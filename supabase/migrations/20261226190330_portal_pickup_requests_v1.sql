@@ -89,7 +89,7 @@ BEGIN
     PERFORM public.upsert_settings_value_v1(
       'pickup_policy', v_row.scope_type, v_row.scope_id,
       v_row.value || jsonb_build_object('portal', public.pickup_policy_default_v1()->'portal'),
-      'migration:20261225190330_portal_pickup_requests_v1.sql',
+      'migration:20261226190330_portal_pickup_requests_v1.sql',
       v_row.schema_version,
       'Let clients and senders ask for a pickup and change its time'
     );

@@ -360,7 +360,7 @@ BEGIN
     IF v_resources IS DISTINCT FROM v_setting.value->'resources' THEN
       PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
         jsonb_set(v_setting.value, '{resources}', v_resources),
-        'migration:20261225190520_marketplace_settlement_reversed_read_v1.sql', v_setting.schema_version,
+        'migration:20261226190520_marketplace_settlement_reversed_read_v1.sql', v_setting.schema_version,
         'Show when a marketplace settlement was reversed');
     END IF;
   END LOOP;

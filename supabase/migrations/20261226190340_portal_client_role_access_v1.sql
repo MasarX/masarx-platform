@@ -35,7 +35,7 @@ ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
 DO $grant_portal_access$
 DECLARE
-  v_actor CONSTANT TEXT := 'migration:20261225190340_portal_client_role_access_v1.sql';
+  v_actor CONSTANT TEXT := 'migration:20261226190340_portal_client_role_access_v1.sql';
   v_shared CONSTANT JSONB := '["support.read","support.write","client_statements.read","client_invoices.read","pickups.request"]';
   v_labels CONSTANT JSONB := '{"client_statements.read":"Client statements read","client_invoices.read":"Client invoices read","pickups.request":"Pickups request"}';
   v_row RECORD;

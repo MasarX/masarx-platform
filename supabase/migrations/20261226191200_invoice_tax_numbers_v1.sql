@@ -63,7 +63,7 @@ SELECT public.upsert_settings_value_v1(
       }
     }
   }$value$::jsonb,
-  'migration:20261225191200_invoice_tax_numbers_v1.sql', 1, 'Check tax numbers'
+  'migration:20261226191200_invoice_tax_numbers_v1.sql', 1, 'Check tax numbers'
 )
 WHERE NOT EXISTS (
   SELECT 1 FROM public.settings WHERE category = 'tax_number_policy' AND scope_type = 'global'

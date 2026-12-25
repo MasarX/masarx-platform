@@ -65,7 +65,7 @@ BEGIN
 
     IF v_value IS DISTINCT FROM v_setting.value THEN
       PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id, v_value,
-        'migration:20261225190020_console_registry_reads_v2.sql', v_setting.schema_version,
+        'migration:20261226190020_console_registry_reads_v2.sql', v_setting.schema_version,
         'Tracking numbers on wrong-basket parcels, only token changes as token changes');
     END IF;
   END LOOP;

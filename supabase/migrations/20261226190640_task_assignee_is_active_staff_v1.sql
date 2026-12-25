@@ -1,7 +1,7 @@
 -- Give a task only to active staff of its organization.
 --
 -- assign_task_v1 checked the organization alone, so a client or sender user, or someone suspended, could be given a
--- task they cannot open. It now asks task_assignee_allowed_v1 (20261225190100). Drivers have organization scope, so
+-- task they cannot open. It now asks task_assignee_allowed_v1 (20261226190100). Drivers have organization scope, so
 -- route and stop tasks still reach them. A repeated call with a key that was already used answers as before, even when
 -- the person has left since.
 --

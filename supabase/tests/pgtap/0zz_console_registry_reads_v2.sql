@@ -1,4 +1,4 @@
--- What 20261225190020_console_registry_reads_v2.sql opened, to whom, and what stays closed.
+-- What 20261226190020_console_registry_reads_v2.sql opened, to whom, and what stays closed.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;

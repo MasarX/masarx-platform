@@ -95,7 +95,7 @@ BEGIN
   LOOP
     IF v_policy.value IS DISTINCT FROM v_policy.old_value THEN
       PERFORM public.upsert_settings_value_v1('access_control_policy', v_policy.scope_type, v_policy.scope_id,
-        v_policy.value, 'migration:20261225190000_console_capability_holders_v1.sql', v_policy.schema_version,
+        v_policy.value, 'migration:20261226190000_console_capability_holders_v1.sql', v_policy.schema_version,
         'Give the automation marketplace, staff messages and marketplace pages a role that can use them');
     END IF;
   END LOOP;
@@ -131,7 +131,7 @@ BEGIN
   LOOP
     IF v_setting.value IS DISTINCT FROM v_setting.old_value THEN
       PERFORM public.upsert_settings_value_v1('ui_command_registry', v_setting.scope_type, v_setting.scope_id,
-        v_setting.value, 'migration:20261225190000_console_capability_holders_v1.sql', v_setting.schema_version,
+        v_setting.value, 'migration:20261226190000_console_capability_holders_v1.sql', v_setting.schema_version,
         'Name the capability the server checks for eight Console commands');
     END IF;
   END LOOP;

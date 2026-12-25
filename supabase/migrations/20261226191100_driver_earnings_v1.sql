@@ -686,7 +686,7 @@ GRANT EXECUTE ON FUNCTION api.ui_driver_earnings_v1(integer) TO authenticated, s
 GRANT EXECUTE ON FUNCTION api.ui_driver_wallet_breakdown_v1(uuid, text) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION api.ui_retry_driver_earnings_v1() TO authenticated, service_role;
 
--- Same as 20261225190110, but entries are grouped by what they are, carry their count, keep their decimals, and
+-- Same as 20261226190110, but entries are grouped by what they are, carry their count, keep their decimals, and
 -- pay that was taken back leaves the week's total.
 CREATE OR REPLACE FUNCTION public.compute_fieldops_wallet_summary_v1(p_organization_id uuid, p_user_id uuid, p_currency text DEFAULT NULL::text)
 RETURNS jsonb

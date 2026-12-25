@@ -1,4 +1,4 @@
--- Partner updates follow the payload mode "shipment_fields", which a client's own settings use (20261225190420).
+-- Partner updates follow the payload mode "shipment_fields", which a client's own settings use (20261226190420).
 -- Only the payload choice and its mark on the queued call are new; the rest is the live body from 202601292350.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;

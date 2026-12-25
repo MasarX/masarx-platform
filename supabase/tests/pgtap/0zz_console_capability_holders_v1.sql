@@ -1,4 +1,4 @@
--- Who holds the capabilities granted by 20261225190000_console_capability_holders_v1.sql, and what stays closed.
+-- Who holds the capabilities granted by 20261226190000_console_capability_holders_v1.sql, and what stays closed.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;

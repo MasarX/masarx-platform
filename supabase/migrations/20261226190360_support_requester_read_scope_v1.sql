@@ -371,7 +371,7 @@ BEGIN
     IF v_next IS DISTINCT FROM v_row.value->'resources' THEN
       PERFORM public.upsert_settings_value_v1(
         'ui_read_registry', v_row.scope_type, v_row.scope_id, jsonb_set(v_row.value, '{resources}', v_next),
-        'migration:20261225190360_support_requester_read_scope_v1.sql', v_row.schema_version,
+        'migration:20261226190360_support_requester_read_scope_v1.sql', v_row.schema_version,
         'Read change requests and case events through the views that hide staff details from clients and senders'
       );
     END IF;

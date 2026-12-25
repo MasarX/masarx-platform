@@ -123,7 +123,7 @@ BEGIN
 
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_value,
-        'migration:20261225190010_console_portal_menu_reachability_v1.sql', v_row.schema_version,
+        'migration:20261226190010_console_portal_menu_reachability_v1.sql', v_row.schema_version,
         'Put every Console page in the menu, drop the item without a page, add three Portal pages');
     END IF;
   END LOOP;

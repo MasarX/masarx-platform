@@ -75,7 +75,7 @@ BEGIN
     END IF;
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1('access_control_policy', v_row.scope_type, v_row.scope_id, v_value,
-        'migration:20261225191000_client_api_keys_v1.sql', v_row.schema_version, 'Let client administrators manage API keys of their own client');
+        'migration:20261226191000_client_api_keys_v1.sql', v_row.schema_version, 'Let client administrators manage API keys of their own client');
     END IF;
   END LOOP;
 END;
@@ -97,7 +97,7 @@ VALUES ('client_api_keys_policy', 1, '{
 }', 'Switch and number of keys for client API keys.', TRUE);
 SELECT public.upsert_settings_value_v1('client_api_keys_policy', 'global', NULL,
   '{"version":1,"enabled":false,"max_active_keys":5}'::jsonb,
-  'migration:20261225191000_client_api_keys_v1.sql', 1, 'Client API keys start turned off');
+  'migration:20261226191000_client_api_keys_v1.sql', 1, 'Client API keys start turned off');
 
 -------------------------------------------------------------------------------
 -- 2) What a client key adds to its gateway token.
