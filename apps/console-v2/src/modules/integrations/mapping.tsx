@@ -1724,6 +1724,7 @@ export function MappingModule() {
     },
     {
       key: 'mapping_version',
+      phone: 'more',
       label: t('integrationsMapping.mappingModule.version'),
       mono: true,
       sortable: true,
