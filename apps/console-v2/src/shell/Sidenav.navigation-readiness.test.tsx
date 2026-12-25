@@ -358,7 +358,7 @@ describe('Sidenav readiness navigation contract', () => {
     const user = userEvent.setup();
     renderWithProviders(<Sidenav pinned onTogglePin={() => {}} />, {
       identity: {
-        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read'],
+        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read', 'requests.read'],
         user: {
           access_scope_type: 'tenant',
           access_scope_id: null,

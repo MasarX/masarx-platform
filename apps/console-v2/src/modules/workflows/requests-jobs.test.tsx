@@ -7,7 +7,6 @@ import { CAP } from '@/lib/capabilities';
 import * as requestsData from '@/lib/data-source/requests-jobs';
 import { resolveLegacyConsoleRoute } from '@/lib/legacy-routes';
 import { HealthPage } from '@/modules/integrations/health-page';
-import { workflow_run_triggers } from '@/lib/seed-raw/workflows.js';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
 import { OverlapsModule } from './overlaps';
@@ -240,10 +239,12 @@ describe('background work', () => {
     search.current = { tab };
     renderWithProviders(<HealthPage />, { locale: 'ar', capabilities: ALL });
     await screen.findAllByRole('row');
-    const names = workflow_run_triggers.flatMap((row) => [
-      row.source_template_name,
-      row.target_template_name,
-    ]);
+    const names = [
+      'Exampleparcel KSA inbound intake',
+      'NDR resolution workflow',
+      'Route plan publish',
+      'Shipment amend & cancel',
+    ];
     expect(findUntranslated(document.body, names)).toEqual([]);
   });
 });

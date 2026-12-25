@@ -62,7 +62,7 @@ export const LEGACY_RESOURCE_REDIRECTS = {
   templates: record('/workflows/templates', 'drawer', 'workflow_templates'),
   workflow_templates: record('/workflows/templates'),
   workflow_template_steps: record('/workflows/templates'),
-  requests: '/workflows/requests',
+  requests: record('/workflows/requests'),
   runs: record('/workflows/runs', 'drawer', 'workflow_runs'),
   workflow_runs: record('/workflows/runs'),
   workflow_run_steps: record('/workflows/runs'),
