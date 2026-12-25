@@ -16,13 +16,18 @@ const ROWS = [
   { id: 'r3', name: 'Charlie', area: 'Finance' },
 ];
 
-function table(defaultView?: Parameters<typeof DataTable>[0]['defaultView'], viewKey: string | undefined = 'default_view_test') {
+function table(
+  defaultView?: Parameters<typeof DataTable>[0]['defaultView'],
+  viewKey: string | undefined = 'default_view_test',
+) {
   return <DataTable columns={COLUMNS} rows={ROWS} viewKey={viewKey} defaultView={defaultView} />;
 }
 const groups = (root: HTMLElement) =>
   [...root.querySelectorAll('.dt-group-row')].map((row) => row.getAttribute('data-group-key'));
 const names = (root: HTMLElement) =>
-  [...root.querySelectorAll('tbody tr:not(.dt-group-row)')].map((row) => row.querySelectorAll('td')[1]?.textContent);
+  [...root.querySelectorAll('tbody tr:not(.dt-group-row)')].map(
+    (row) => row.querySelectorAll('td')[1]?.textContent,
+  );
 
 describe('DataTable defaultView', () => {
   beforeEach(() => {
@@ -31,20 +36,27 @@ describe('DataTable defaultView', () => {
   });
 
   it.each(['en', 'ar'] as const)('opens grouped and sorted when no view is stored in %s', (locale) => {
-    const { container } = renderWithProviders(table({ groupBy: 'area', sort: 'name', sortDir: 'desc' }), { locale });
+    const { container } = renderWithProviders(table({ groupBy: 'area', sort: 'name', sortDir: 'desc' }), {
+      locale,
+    });
     expect(groups(container)).toEqual(['Finance', 'Delivery']);
     expect(names(container)).toEqual(['Charlie', 'Alpha', 'Bravo']);
   });
 
   it('applies without a viewKey', () => {
-    const { container } = renderWithProviders(<DataTable columns={COLUMNS} rows={ROWS} defaultView={{ groupBy: 'area' }} />);
+    const { container } = renderWithProviders(
+      <DataTable columns={COLUMNS} rows={ROWS} defaultView={{ groupBy: 'area' }} />,
+    );
     expect(groups(container)).toEqual(['Finance', 'Delivery']);
   });
 
   it('lets a stored view win, even one with no grouping', () => {
     localStorage.setItem(
       KEY,
-      JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default', sort: 'name', sortDir: 'desc', groupBy: null } } }),
+      JSON.stringify({
+        activeViewId: 'default',
+        views: { default: { name: 'Default', sort: 'name', sortDir: 'desc', groupBy: null } },
+      }),
     );
     const { container } = renderWithProviders(table({ groupBy: 'area', sort: 'name', sortDir: 'asc' }));
     expect(groups(container)).toEqual([]);
@@ -60,7 +72,10 @@ describe('DataTable defaultView', () => {
   });
 
   it('matches a first view that a page wrote to storage itself', () => {
-    localStorage.setItem(KEY, JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default', groupBy: 'area' } } }));
+    localStorage.setItem(
+      KEY,
+      JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default', groupBy: 'area' } } }),
+    );
     const { container } = renderWithProviders(table({ groupBy: 'area' }));
     expect(groups(container)).toEqual(['Finance', 'Delivery']);
   });

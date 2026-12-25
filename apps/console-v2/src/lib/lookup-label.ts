@@ -16,7 +16,11 @@ export function localizedLookupLabel(
   return (
     resolveLookupValueLabel(value, {
       locale,
-      formatOptions: { lookup_category: category, lookup_labels: lookupLabels, lookup_labels_ar: lookupLabelsAr },
+      formatOptions: {
+        lookup_category: category,
+        lookup_labels: lookupLabels,
+        lookup_labels_ar: lookupLabelsAr,
+      },
     }) ?? row.label
   );
 }

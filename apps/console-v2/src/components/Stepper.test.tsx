@@ -14,7 +14,11 @@ describe('Stepper', () => {
     ['ar', ['مسودة', 'محلولة', 'منشورة']],
   ])('marks only the current step in %s', (lang, labels) => {
     const stages = labels.map((label, index) => ({ id: `s${index}`, label }));
-    const { container } = render(<div lang={lang}><Stepper stages={stages} current="s1" /></div>);
+    const { container } = render(
+      <div lang={lang}>
+        <Stepper stages={stages} current="s1" />
+      </div>,
+    );
     const current = container.querySelectorAll('[aria-current]');
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute('aria-current', 'step');

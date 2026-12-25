@@ -5,7 +5,10 @@ import * as api from '@/lib/api';
 import { KvGrid } from './KvGrid';
 
 // Live lookup rows carry an English label and, when a tenant sets one, metadata.label_ar.
-const LOOKUPS: Record<string, Array<{ value: string; label: string; tone?: string; metadata?: Record<string, unknown> }>> = {
+const LOOKUPS: Record<
+  string,
+  Array<{ value: string; label: string; tone?: string; metadata?: Record<string, unknown> }>
+> = {
   shipment_status: [{ value: 'in_transit', label: 'In transit', tone: 'info' }],
   kv_test_kind: [
     { value: 'fragile', label: 'Fragile', metadata: { label_ar: 'قابل للكسر' } },
@@ -14,7 +17,9 @@ const LOOKUPS: Record<string, Array<{ value: string; label: string; tone?: strin
 };
 
 function grid(locale: 'en' | 'ar') {
-  vi.spyOn(api, 'getLookups').mockImplementation((category) => (LOOKUPS[category] ?? []) as ReturnType<typeof api.getLookups>);
+  vi.spyOn(api, 'getLookups').mockImplementation(
+    (category) => (LOOKUPS[category] ?? []) as ReturnType<typeof api.getLookups>,
+  );
   return renderWithProviders(
     <KvGrid
       rows={[
@@ -33,7 +38,8 @@ describe('KvGrid lookup labels', () => {
 
   it('shows the row labels in English', () => {
     grid('en');
-    for (const label of ['In transit', 'Fragile', 'Bulky', 'Leave at desk']) expect(screen.getByText(label)).toBeInTheDocument();
+    for (const label of ['In transit', 'Fragile', 'Bulky', 'Leave at desk'])
+      expect(screen.getByText(label)).toBeInTheDocument();
   });
 
   it('shows Arabic labels from the row, then from the shared catalog, and keeps the tone', () => {

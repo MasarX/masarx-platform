@@ -14,10 +14,11 @@ const AREA = { en: 'Finance', ar: 'المالية' };
 
 describe('DataTable group and sort names', () => {
   beforeEach(() => {
-    vi.spyOn(api, 'getLookups').mockImplementation((category) =>
-      (category === 'shipment_status'
-        ? [{ value: 'in_transit', label: 'In transit', tone: 'info' }]
-        : []) as ReturnType<typeof api.getLookups>,
+    vi.spyOn(api, 'getLookups').mockImplementation(
+      (category) =>
+        (category === 'shipment_status'
+          ? [{ value: 'in_transit', label: 'In transit', tone: 'info' }]
+          : []) as ReturnType<typeof api.getLookups>,
     );
   });
   afterEach(() => vi.restoreAllMocks());
@@ -36,7 +37,8 @@ describe('DataTable group and sort names', () => {
       defaultView={{ groupBy, sort: 'ref_code' }}
     />
   );
-  const heads = (root: HTMLElement) => [...root.querySelectorAll('.dt-group-name')].map((node) => node.textContent);
+  const heads = (root: HTMLElement) =>
+    [...root.querySelectorAll('.dt-group-name')].map((node) => node.textContent);
 
   it('uses the column label and lookup label in English', () => {
     const { container } = renderWithProviders(table('en', 'status_key'), { locale: 'en' });
@@ -74,9 +76,12 @@ describe('DataTable row names', () => {
     entityKind: string,
     columns: Parameters<typeof DataTable>[0]['columns'],
   ) =>
-    renderWithProviders(<DataTable columns={columns} rows={[row]} entityKind={entityKind} onRowClick={() => {}} />, {
-      locale,
-    }).container;
+    renderWithProviders(
+      <DataTable columns={columns} rows={[row]} entityKind={entityKind} onRowClick={() => {}} />,
+      {
+        locale,
+      },
+    ).container;
 
   it.each([
     ['en', 'shipment', 'Open shipment AWB-1'],
@@ -85,7 +90,9 @@ describe('DataTable row names', () => {
     ['en', 'import_jobs', 'Open AWB-1'],
     ['ar', 'import_jobs', 'فتح AWB-1'],
   ] as const)('names a row in %s for %s', (locale, kind, label) => {
-    expect(rowLabel(open(locale, { id: ID, awb: 'AWB-1' }, kind, [{ key: 'awb', label: 'AWB' }]))).toBe(label);
+    expect(rowLabel(open(locale, { id: ID, awb: 'AWB-1' }, kind, [{ key: 'awb', label: 'AWB' }]))).toBe(
+      label,
+    );
   });
 
   it.each([
@@ -96,17 +103,31 @@ describe('DataTable row names', () => {
     const columns = [
       { key: 'id', label: 'ID' },
       { key: 'note', label: 'Note' },
-      { key: 'kind', label: 'Kind', render: () => <span><Chip label={shown} /></span> },
+      {
+        key: 'kind',
+        label: 'Kind',
+        render: () => (
+          <span>
+            <Chip label={shown} />
+          </span>
+        ),
+      },
       { key: 'status', label: 'Status' },
     ];
-    expect(rowLabel(open(locale, { id: ID, note: null, kind: 'card_payment', status: 'x' }, 'finance_event', columns))).toBe(label);
+    expect(
+      rowLabel(
+        open(locale, { id: ID, note: null, kind: 'card_payment', status: 'x' }, 'finance_event', columns),
+      ),
+    ).toBe(label);
   });
 
   it.each([
     ['en', 'Open In transit'],
     ['ar', /^فتح [\u0600-\u06FF ]+$/],
   ] as const)('reads a lookup cell by its label in %s', (locale, label) => {
-    vi.spyOn(api, 'getLookups').mockReturnValue([{ value: 'in_transit', label: 'In transit' }] as ReturnType<typeof api.getLookups>);
+    vi.spyOn(api, 'getLookups').mockReturnValue([{ value: 'in_transit', label: 'In transit' }] as ReturnType<
+      typeof api.getLookups
+    >);
     const columns = [{ key: 'status', label: 'Status', lookup: 'shipment_status' }];
     expect(rowLabel(open(locale, { id: ID, status: 'in_transit' }, 'finance_event', columns))).toMatch(label);
   });
