@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cn } from "@masarx/ui/client";
+import { cn } from "../../../../packages/ui/src/utils";
 
 /** Line icons for Portal screens, drawn on a 24 grid. Always pair one with words or an aria-label on its control. */
 const PATHS = {
@@ -51,6 +51,8 @@ const PATHS = {
   send: "M3 11l19-9-9 19-2-8z",
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
   panel: "M3 4h18v16H3zM15 4v16",
+  copy: "M8 8h12v12H8zM16 8V4H4v12h4",
+  print: "M7 8V3h10v5M7 17H4v-8h16v8h-3M7 14h10v7H7z",
   key: "M4 6h16v12H4zM8 10h.01M12 10h.01M16 10h.01M8 14h8",
 } as const;
 
