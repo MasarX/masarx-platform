@@ -9,7 +9,6 @@ import {
   openShell,
   tab,
 } from "./helpers/app";
-import type { MobileV2MoreOutboxEntry } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 
 // Outbox flow on the V2 More screen: status, sync now, queued entries. The
 // outbox is the offline-first backbone of FieldOps; a regression here
@@ -18,13 +17,13 @@ import type { MobileV2MoreOutboxEntry } from "../../../apps/fieldops/src/mobile-
 const more = STRINGS.more;
 const entries = MOBILE_V2_PREVIEW_MORE_OUTBOX;
 
-function outboxStatus(): string {
+function outboxStatus(rows = entries): string {
   const segments = [
     ["queued", more.outboxQueued],
     ["in-flight", more.outboxInFlight],
     ["failed", more.outboxFailedOther],
   ].flatMap(([status, template]) => {
-    const count = entries.filter((entry) => entry.status === status).length;
+    const count = rows.filter((entry) => entry.status === status).length;
     return count > 0 ? [template.replace("{count}", String(count))] : [];
   });
   return segments.length > 0 ? segments.join(" · ") : more.outboxClear;
@@ -85,20 +84,8 @@ test.describe("FieldOps mobile outbox", () => {
 test.describe("FieldOps mobile outbox: Clear dead on the V2 More screen", () => {
   const copy = STRINGS.outbox;
 
-  function outboxHeading(rows: ReadonlyArray<MobileV2MoreOutboxEntry>): string {
-    const segments = ([
-      ["queued", more.outboxQueued],
-      ["in-flight", more.outboxInFlight],
-      ["failed", more.outboxFailed],
-    ] as const).flatMap(([status, template]) => {
-      const count = rows.filter((row) => row.status === status).length;
-      return count > 0 ? [template.replace("{count}", String(count))] : [];
-    });
-    return more.outboxHeading.replace("{status}", segments.length > 0 ? segments.join(" · ") : more.outboxClear);
-  }
-
-  const before = outboxHeading(entries);
-  const after = outboxHeading(entries.filter((entry) => entry.status !== "failed"));
+  const before = more.outboxHeading.replace("{status}", outboxStatus());
+  const after = more.outboxHeading.replace("{status}", outboxStatus(entries.filter((entry) => entry.status !== "failed")));
 
   test.beforeEach(async ({ page }) => {
     await openShell(page);
