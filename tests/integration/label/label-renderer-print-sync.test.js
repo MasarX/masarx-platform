@@ -180,9 +180,7 @@ if (
         expect(payload.bundle?.timings?.build_preloaded_count).toBe(100);
         expect(payload.bundle?.timings?.build_downloaded_count).toBe(0);
 
-        const pdfRes = await fetch(payload.bundle.signed_url);
-        const bytes = new Uint8Array(await pdfRes.arrayBuffer());
-        const pdfDoc = await PDFDocument.load(bytes);
+        const pdfDoc = await PDFDocument.load(signed.bytes);
         expect(pdfDoc.getPageCount()).toBe(100);
 
         const { rows: pageIndexRows } = await client.query(

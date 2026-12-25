@@ -254,9 +254,7 @@ if (
         expect(signed.contentType).toContain('application/pdf');
         expect(signed.contentLength).toBeGreaterThan(200);
 
-        const pdfRes = await fetch(payload.signed_url);
-        const bytes = new Uint8Array(await pdfRes.arrayBuffer());
-        const pdfDoc = await PDFDocument.load(bytes);
+        const pdfDoc = await PDFDocument.load(signed.bytes);
         expect(pdfDoc.getPageCount()).toBe(3);
 
         const pages = pdfDoc.getPages();
