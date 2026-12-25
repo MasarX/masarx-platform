@@ -4910,6 +4910,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     routeRunId: routeRpc.data?.routeRunId ?? null,
     sortEnabled: isLoaderActionEnabled(loaderPolicy, "sort"),
     hasUnsentScans: !isShowcase && loaderScans.some((scan) => !isMobileV2LoaderReadbackScanEntry(scan)),
+    deviceId: registeredDeviceId,
+    online,
     clearScans: () => setLoaderScans([]),
     setScanAction: setLoaderActionKey,
     notify: (message, kind) => setToast({ id: `hub-${Date.now()}`, message, kind }),
@@ -5560,7 +5562,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               quickActions={
                 // Added here, not by the server: the previous release treats an unknown tile as Sync.
                 liveLoaderToday.quickActions === null ? null : [
-                  ...liveLoaderToday.quickActions.filter((a) => a.id !== "day-count"),
+                  ...liveLoaderToday.quickActions.filter((a) => a.id !== "day-count" && a.id !== "receiving"),
+                  { id: "receiving", icon: "package", label: "", sub: "" },
                   { id: "day-count", icon: "check-double", label: "", sub: "" },
                 ]
               }
@@ -5571,6 +5574,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 else if (id === "loader-manifest") setActiveTabId("mobile-loader-manifest");
                 else if (id === "bay-board") setActiveTabId("mobile-bay-board");
                 else if (id === "inbound") setActiveTabId("mobile-inbound-dock");
+                else if (id === "receiving") setActiveTabId("mobile-receiving");
                 else if (id === "day-count") hub.openDayCount();
                 else if (id === "hold") setActiveTabId("mobile-hold");
                 else handleManualSync();

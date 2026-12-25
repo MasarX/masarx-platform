@@ -32,6 +32,7 @@ export type MobileV2LoaderQuickActionId =
   | "loader-manifest"
   | "bay-board"
   | "inbound"
+  | "receiving"
   | "hold"
   | "day-count"
   | "sync";
@@ -90,6 +91,8 @@ function quickActionCopy(
       return { label: tiles.bayBoard, sub: tiles.bayBoardSub };
     case "inbound":
       return { label: tiles.inboundDock, sub: tiles.inboundDockSub };
+    case "receiving":
+      return { label: strings.receiving.title, sub: strings.receiving.tileSub };
     case "hold":
       return { label: strings.shell.screenTitles.hold, sub: tiles.holdSub };
     case "day-count":

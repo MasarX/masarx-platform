@@ -353,6 +353,7 @@ import {
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
 import { MOBILE_V2_LEGACY_WALLET_CURRENCY, formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
+import { storableReceivingRefusal } from "./mobile-receiving-refusal";
 import { storableRouteLoadRefusal } from "./mobile-route-load-refusal";
 
 // ---------------------------------------------------------------------------
@@ -435,6 +436,8 @@ export interface MobileV2OutboxHandle {
     input: { id?: string; rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
   readonly get?: (id: string) => Promise<MobileV2OutboxEntryView | null>;
+  /** The stored entries, for a screen that shows what is still waiting to be sent. */
+  readonly list?: MobileV2OutboxDrainBundle["list"];
 }
 
 export interface MobileV2RpcContext {
@@ -1011,7 +1014,7 @@ export async function drainMobileV2Outbox(params: {
             return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
           } catch (error) {
             // Keep the writer's refusal code readable in the stored outbox error (#2186).
-            throw storableRouteLoadRefusal(error);
+            throw storableReceivingRefusal(storableRouteLoadRefusal(error));
           }
         }
         return await executeTransport(rpc, args, transport);
