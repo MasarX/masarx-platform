@@ -86,8 +86,14 @@ export function DriverPapers({ driverUserId }: { driverUserId?: string }) {
       render: (raw, row) => <Chip label={String(raw)} kind={TONE[row.state]} size="xs" />,
     },
     { key: 'submitted_at', label: t(`${TEXT}.sent`), format: 'datetime', sortable: true, phone: 'detail' },
-    { key: 'reviewed_at', label: t(`${TEXT}.reviewed`), format: 'datetime', sortable: true },
-    { key: 'reviewed_by_name', label: t(`${TEXT}.reviewedBy`), sortable: true, filterable: true },
+    { key: 'reviewed_at', label: t(`${TEXT}.reviewed`), format: 'datetime', sortable: true, phone: 'more' },
+    {
+      key: 'reviewed_by_name',
+      label: t(`${TEXT}.reviewedBy`),
+      sortable: true,
+      filterable: true,
+      phone: 'more',
+    },
   ];
 
   const denied = <StateView kind="denied" capability={CAP.FLEET_READ} hint={t(`${TEXT}.denied`)} />;

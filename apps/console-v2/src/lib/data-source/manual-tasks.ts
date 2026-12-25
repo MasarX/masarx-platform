@@ -63,7 +63,7 @@ export async function createManualTask(task: NewManualTask): Promise<string> {
       status: task.assignedTo ? 'assigned' : 'open',
       subject: task.subject,
       description: task.description ?? null,
-      reference: task.reference ?? null,
+      reference: task.reference ?? 'TSK-NEW',
       queue: task.queue ?? 'default',
       queue_key: task.queue ?? 'default',
       priority: task.priority,

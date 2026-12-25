@@ -77,6 +77,7 @@ describe('ReturnToQueue', () => {
         disabled={false}
         onReturned={onReturned}
       />,
+      { locale: 'en' },
     );
     await userEvent.click(await screen.findByRole('button', { name: words.returnToQueue }));
     expect(back).not.toHaveBeenCalled();

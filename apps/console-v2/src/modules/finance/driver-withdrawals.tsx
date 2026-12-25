@@ -101,10 +101,17 @@ export function DriverWithdrawals({ switcher }: { switcher?: ReactNode }) {
       phone: 'detail',
       render: money,
     },
-    { key: 'wallet_balance', label: t(`${TEXT}.balance`), align: 'right', sortable: true, render: money },
+    {
+      key: 'wallet_balance',
+      label: t(`${TEXT}.balance`),
+      align: 'right',
+      sortable: true,
+      phone: 'more',
+      render: money,
+    },
     { key: 'requested_at', label: t(`${TEXT}.asked`), format: 'datetime', sortable: true, phone: 'detail' },
-    { key: 'decided_at', label: t(`${TEXT}.answered`), format: 'datetime', sortable: true },
-    { key: 'payment_reference', label: t(`${TEXT}.paymentReference`), filterable: true },
+    { key: 'decided_at', label: t(`${TEXT}.answered`), format: 'datetime', sortable: true, phone: 'more' },
+    { key: 'payment_reference', label: t(`${TEXT}.paymentReference`), filterable: true, phone: 'more' },
   ];
 
   const denied = <StateView kind="denied" capability={CAP.FINANCE_READ} hint={t(`${TEXT}.denied`)} />;
@@ -245,12 +252,9 @@ function WithdrawalDrawer({ row, onClose }: { row: Row; onClose: () => void }) {
     <Drawer
       open
       title={
-        <span className="drawer-title">
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <bdi>{amount}</bdi>
           <Chip label={row.state_label} kind={TONE[row.state]} size="xs" />
-          <small>
-            <bdi>{row.driver}</bdi>
-          </small>
         </span>
       }
       onClose={onClose}

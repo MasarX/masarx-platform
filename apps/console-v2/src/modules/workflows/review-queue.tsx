@@ -2777,7 +2777,8 @@ export function ReviewQueueModule() {
                           ? t('workflowReviewQueue.change')
                           : t('workflowReviewQueue.reviewQueueModule.assign2')}
                       </button>
-                      {item.assigned_to ? (
+                      {/* A route decides who drives a stop, so a stop is not returned here. */}
+                      {item.assigned_to && !activeTaskTerminal && taskTypeValue(item) !== 'route_stop_execute' ? (
                         <ReturnToQueue
                           key={item.id}
                           taskId={item.id}
@@ -2789,7 +2790,11 @@ export function ReviewQueueModule() {
                               ? undefined
                               : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
                           }
-                          onReturned={() => refetchTaskQueueReadback()}
+                          onReturned={() => {
+                            // The saved row now has no owner, so drop what this page remembered about it.
+                            setOverrides(({ [item.id]: _returned, ...rest }) => rest);
+                            return refetchTaskQueueReadback();
+                          }}
                         />
                       ) : null}
                     </div>
