@@ -83,7 +83,7 @@ import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import type { ListResult } from '@/types/domain';
 import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
-import { CreateShipmentDialog, type CreatedShipment } from './shipment-create';
+import type { CreatedShipment } from './shipment-create';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
 import { isLowRating, LOW_RATINGS_VIEW, LowRatingsBar, RatingChip, useShipmentRatings } from './shipment-ratings';
 import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
@@ -94,6 +94,9 @@ const AddressTabLazy = lazy(() =>
   import('./shipments-address-tab').then((module) => ({ default: module.AddressTab })),
 );
 
+const CreateShipmentDialog = lazy(() =>
+  import('./shipment-create').then((module) => ({ default: module.CreateShipmentDialog })),
+);
 const loadShipmentHistory = () => import('./shipment-history');
 const loadShipmentTabs = () => import('./shipment-tabs');
 const loadFeedbackTab = () => import('./shipment-feedback-tab');
@@ -2622,14 +2625,16 @@ export function ShipmentsModule() {
       {drawer.node}
       {modal.node}
       {createOpen ? (
-        <CreateShipmentDialog
-          tenantId={tenantId}
-          clientParam={clientParam}
-          senderParam={senderParam}
-          requireVisibleReadback={requireCreatedShipmentVisibleReadback}
-          onCreated={openCreatedShipment}
-          onClose={() => setCreateOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <CreateShipmentDialog
+            tenantId={tenantId}
+            clientParam={clientParam}
+            senderParam={senderParam}
+            requireVisibleReadback={requireCreatedShipmentVisibleReadback}
+            onCreated={openCreatedShipment}
+            onClose={() => setCreateOpen(false)}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
