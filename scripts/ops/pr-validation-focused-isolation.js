@@ -248,8 +248,10 @@ function inspectDoStatement(statement, depth = 0) {
       const code = classifyFunctionHazard(call.name);
       if (code) hazards.push({ code, line: statement.line, column: statement.column, source: 'do_body' });
     }
-    for (const token of inner.tokens) {
-      if (token.type === 'identifier' && token.value === 'commit') {
+    for (const [index, token] of inner.tokens.entries()) {
+      // ON COMMIT DROP on a temporary table doesn't commit.
+      const onCommit = inner.tokens[index - 1]?.value === 'on' && inner.tokens[index + 1]?.value === 'drop';
+      if (token.type === 'identifier' && token.value === 'commit' && !onCommit) {
         hazards.push({ code: 'transaction_commit', line: statement.line, column: statement.column, source: 'do_body' });
       }
       if (token.type === 'identifier' && token.value === 'rollback') {
