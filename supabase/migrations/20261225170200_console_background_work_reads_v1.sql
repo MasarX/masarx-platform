@@ -9,7 +9,8 @@
 -- The tables behind them stay closed: outbound_calls and comms_attempts hold message texts, contacts and credentials,
 -- so no policy or table grant is added. Each function takes the caller's organization, client and sender from the
 -- signed-in user. A message, event or label returns no text, address or error text, except the label error that the
--- label_jobs list already shows. Lists hold the newest 1,000 rows; messages and events cover the last 30 days.
+-- label_jobs list already shows. Lists hold the newest 1,000 rows. Messages and events cover the last 30 days;
+-- the messages of one shipment go back to its first.
 --
 -- Effective grants: EXECUTE to authenticated on the five functions and their api wrappers. The owner
 -- view and the reason function stay with the database owner. Nothing for PUBLIC or anon.
@@ -98,7 +99,7 @@ BEGIN
     FROM public.outbound_calls oc
     JOIN public.outbound_call_owner_v1 o ON o.id = oc.id
     WHERE oc.call_type IN ('comms_sms', 'comms_whatsapp', 'comms_email', 'comms_voice')
-      AND oc.created_at >= now() - interval '30 days'
+      AND (v_shipment IS NOT NULL OR oc.created_at >= now() - interval '30 days')
       AND (v_shipment IS NULL OR oc.shipment_id = v_shipment)
       AND (v_platform OR (o.organization_id = v_org AND CASE v_scope
         WHEN 'tenant' THEN true

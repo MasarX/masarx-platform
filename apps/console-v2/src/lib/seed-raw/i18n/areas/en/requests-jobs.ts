@@ -46,7 +46,6 @@ const messages = {
       history: 'Activity history',
       taskOpen: 'This record has an open task. Decide it in the review queue.',
       taskUnknown: 'Could not check for an open task on this record.',
-      readOnly: 'Requests are a history. They cannot be cancelled or retried here.',
     },
     kinds: {
       asked: 'Requests',
@@ -82,12 +81,7 @@ const messages = {
     tabs: { label: 'Health views', providers: 'Providers', messages: 'Messages', linkedRuns: 'Linked runs' },
     messages: {
       denied: 'You do not have access to messages.',
-      empty: 'No messages here',
-      platformOnly: 'Messages are listed for the platform team only',
-      platformOnlyHint: 'The full message list is not available to your account.',
       panel: 'Message',
-      openShipment: 'Open shipment messages',
-      sendHint: 'A sent message cannot be retried. You can send a new one from the shipment.',
     },
     linked: {
       denied: 'You do not have access to workflow runs.',

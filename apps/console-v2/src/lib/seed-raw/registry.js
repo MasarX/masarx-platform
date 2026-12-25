@@ -4066,7 +4066,7 @@ export const capabilities = [
   'disputes.read', 'disputes.write',
   'workflows.read', 'workflows.write', 'token_rotation.read',
   // Request history: public.domain_events through the `requests` read resource.
-  'requests.read',
+  'requests.read', 'requests.write',
   'integrations.read', 'integrations.write',
   // Webhook sources use the existing webhook capabilities.
   'webhooks.read', 'webhooks.write',

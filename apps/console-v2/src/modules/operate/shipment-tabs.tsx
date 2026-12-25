@@ -25,6 +25,7 @@ import { useShipmentPodAssets } from '@/lib/shipment-tools-queries';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { MessagesList } from '@/modules/integrations/StoppedWork';
 import {
   routeRunDepartureConfirmedAt,
   routeStopResult,
@@ -890,7 +891,7 @@ function useEnqueueCommsAttempt() {
     mutationFn: api.enqueue_comms_attempt_v1,
     onSettled: (_data, _error, vars) => qc.invalidateQueries({ queryKey: qk.commsChannel(vars.shipment_id) }),
     onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['list', 'comms_attempts'] });
+      qc.invalidateQueries({ queryKey: ['background_work', 'messages'] });
       if (vars.shipment_id) qc.invalidateQueries({ queryKey: qk.resource('shipments', vars.shipment_id) });
     },
   });
@@ -898,10 +899,6 @@ function useEnqueueCommsAttempt() {
 
 export function CommsTab({ shipment }: { shipment: Shipment }) {
   const t = useT();
-  const { data, isLoading } = useResourceList<Record<string, unknown>>('comms_attempts', {
-    filter: { shipment_id: shipment.id },
-    sort: { key: 'occurred_at', dir: 'asc' },
-  });
   const enqueue = useEnqueueCommsAttempt();
   const canSend = useCapability(CAP.COMMS_WRITE);
   const preview = useQuery({
@@ -930,8 +927,6 @@ export function CommsTab({ shipment }: { shipment: Shipment }) {
         return null;
     }
   };
-  if (isLoading) return <StateView kind="loading" />;
-  const rows = data?.rows ?? [];
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--s-2)', marginBottom: 'var(--s-2)' }}>
@@ -963,17 +958,7 @@ export function CommsTab({ shipment }: { shipment: Shipment }) {
           }}
         />
       </div>
-      <DataTable
-        columns={[
-          { key: 'occurred_at', label: t('shipments.common.when'), format: 'datetime' },
-          { key: 'channel', label: t('shipments.common.channel') },
-          { key: 'template', label: t('shipments.comms.template'), mono: true },
-          { key: 'status', label: t('shipments.common.status') },
-        ]}
-        rows={rows}
-        allowSelection={false}
-        emptyText={t('shipments.comms.noCommsAttemptsRecorded')}
-      />
+      <MessagesList shipmentId={shipment.id} />
     </div>
   );
 }

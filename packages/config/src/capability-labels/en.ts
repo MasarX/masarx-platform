@@ -221,6 +221,7 @@ const capabilityLabelsEn = {
   },
   requests: {
     read: "request history",
+    write: "cancel and retry requests",
   },
   tenant_signup_requests: {
     read: "tenant signup",

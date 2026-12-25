@@ -1,7 +1,8 @@
 // requests.tsx: what people and systems asked for, and what became of each request.
 //
-// Reads the `requests` resource. It has no approve, reject or cancel contract, so the
-// panel links to the open task on the record, where a decision can be made.
+// Reads the `requests` resource. A waiting request can be cancelled and a failed one tried
+// again. There is no approve or reject contract, so the panel links to the open task on the
+// record, where a decision can be made.
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -11,7 +12,14 @@ import { KvGrid } from '@/components/KvGrid';
 import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { lookupRow } from '@/lib/api';
+import { useWorkAction } from '@/lib/background-work-queries';
 import { CAP } from '@/lib/capabilities';
+import {
+  CANCELLED_BY_PERSON,
+  cancelRequest,
+  isDecidedElsewhere,
+  retryRequest,
+} from '@/lib/data-source/background-work';
 import {
   REQUEST_KINDS,
   type RequestKind,
@@ -20,7 +28,7 @@ import {
 } from '@/lib/data-source/requests-jobs';
 import { catalogLabel } from '@/lib/decision-labels';
 import { useI18n, type Translate } from '@/lib/i18n';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
 import { useRequests } from '@/lib/requests-jobs-queries';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
@@ -52,6 +60,11 @@ function requestName(row: RequestRow, t: Translate, locale: string): string {
   return catalogLabel(t, 'requestsJobs.names', row.event_type) ?? eventName(row.event_type, t, locale);
 }
 
+function problemText(value: unknown, t: Translate): string | null {
+  if (value === CANCELLED_BY_PERSON) return t('backgroundWork.request.cancelledByPerson');
+  return typeof value === 'string' && value ? value : null;
+}
+
 function StatusChip({ value }: { value: unknown }) {
   const { t, locale } = useI18n();
   if (!value) return '—';
@@ -70,6 +83,15 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
   const canReadTasks = useCapability(CAP.TASKS_READ);
   const canReadRuns = useCapability(CAP.WORKFLOWS_READ);
   const canReadHistory = useCapability(CAP.OBSERVABILITY_READ);
+  // The server changes a request only for organization and platform accounts.
+  const identity = useIdentity();
+  const canWrite = identity.hasCapability(CAP.REQUESTS_WRITE) && !identity.isPortalUser();
+  const canCancel = canWrite && row.status === 'pending' && !isDecidedElsewhere(row.event_type);
+  const canRetry = canWrite && row.status === 'failed';
+  const [confirming, setConfirming] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const cancel = useWorkAction(() => cancelRequest(row.id, cancelReason), onClose);
+  const retry = useWorkAction(() => retryRequest(row.id), onClose);
   const tasks = useResourceList<OpenTask>(
     'tasks',
     { filter: { resource_type: row.resource_type, resource_id: row.resource_id }, page_size: 50 },
@@ -82,7 +104,7 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
   const code = (value: unknown) => (value ? <bdi className="mono">{String(value)}</bdi> : '—');
   const text = (value: unknown) => (typeof value === 'string' && value ? <bdi>{value}</bdi> : null);
   const reason = text(row.payload?.reason);
-  const error = text(row.error_reason);
+  const error = text(problemText(row.error_reason, t));
 
   return (
     <Drawer
@@ -90,36 +112,68 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
       title={requestName(row, t, locale)}
       onClose={onClose}
       footer={
-        <>
-          {recordLink ? (
+        confirming ? (
+          <>
             <Button
-              label={t('requestsJobs.requests.openRecord')}
+              label={t('backgroundWork.request.keep')}
               kind="ghost"
-              onClick={() => go(recordLink(encodeURIComponent(String(row.resource_id))))}
+              disabled={cancel.isPending}
+              onClick={() => setConfirming(false)}
             />
-          ) : null}
-          {row.workflow_run_id && canReadRuns ? (
             <Button
-              label={t('requestsJobs.openRun')}
-              kind="ghost"
-              onClick={() => go(`/workflows/runs?focus=${encodeURIComponent(String(row.workflow_run_id))}`)}
+              label={t('backgroundWork.request.confirm')}
+              kind="danger"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate()}
             />
-          ) : null}
-          {row.correlation_id && canReadHistory ? (
-            <Button
-              label={t('requestsJobs.requests.history')}
-              kind="ghost"
-              onClick={() => go(`/insights/traces?cor=${encodeURIComponent(String(row.correlation_id))}`)}
-            />
-          ) : null}
-          {openTask ? (
-            <Button
-              label={t('requestsJobs.requests.openTask')}
-              kind="primary"
-              onClick={() => go(`/workflows/review-queue?focus=${encodeURIComponent(openTask.id)}`)}
-            />
-          ) : null}
-        </>
+          </>
+        ) : (
+          <>
+            {recordLink ? (
+              <Button
+                label={t('requestsJobs.requests.openRecord')}
+                kind="ghost"
+                onClick={() => go(recordLink(encodeURIComponent(String(row.resource_id))))}
+              />
+            ) : null}
+            {row.workflow_run_id && canReadRuns ? (
+              <Button
+                label={t('requestsJobs.openRun')}
+                kind="ghost"
+                onClick={() => go(`/workflows/runs?focus=${encodeURIComponent(String(row.workflow_run_id))}`)}
+              />
+            ) : null}
+            {row.correlation_id && canReadHistory ? (
+              <Button
+                label={t('requestsJobs.requests.history')}
+                kind="ghost"
+                onClick={() => go(`/insights/traces?cor=${encodeURIComponent(String(row.correlation_id))}`)}
+              />
+            ) : null}
+            {canCancel ? (
+              <Button
+                label={t('backgroundWork.request.cancel')}
+                kind="ghost"
+                onClick={() => setConfirming(true)}
+              />
+            ) : null}
+            {canRetry ? (
+              <Button
+                label={t('backgroundWork.tryAgain')}
+                kind={openTask ? 'ghost' : 'primary'}
+                disabled={retry.isPending}
+                onClick={() => retry.mutate()}
+              />
+            ) : null}
+            {openTask ? (
+              <Button
+                label={t('requestsJobs.requests.openTask')}
+                kind="primary"
+                onClick={() => go(`/workflows/review-queue?focus=${encodeURIComponent(openTask.id)}`)}
+              />
+            ) : null}
+          </>
+        )
       }
     >
       <KvGrid
@@ -142,15 +196,35 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
           { key: 'reference', label: t('requestsJobs.col.reference'), value: code(row.correlation_id) },
         ]}
       />
-      <p className="state__hint">
-        {t(
-          openTask
-            ? 'requestsJobs.requests.taskOpen'
-            : tasks.isError
-              ? 'requestsJobs.requests.taskUnknown'
-              : 'requestsJobs.requests.readOnly',
-        )}
-      </p>
+      {confirming ? (
+        <>
+          <p className="state__hint">{t('backgroundWork.request.hint')}</p>
+          <label className="field">
+            <span className="field__label">{t('backgroundWork.request.reason')}</span>
+            <textarea
+              rows={3}
+              maxLength={500}
+              value={cancelReason}
+              onChange={(event) => setCancelReason(event.target.value)}
+              style={{ width: '100%' }}
+            />
+          </label>
+        </>
+      ) : (
+        <p className="state__hint">
+          {t(
+            openTask
+              ? 'requestsJobs.requests.taskOpen'
+              : tasks.isError
+                ? 'requestsJobs.requests.taskUnknown'
+                : canCancel
+                  ? 'backgroundWork.request.canCancel'
+                  : canRetry
+                    ? 'backgroundWork.request.canRetry'
+                    : 'backgroundWork.request.history',
+          )}
+        </p>
+      )}
     </Drawer>
   );
 }
@@ -192,7 +266,13 @@ export function RequestsModule() {
       },
       { key: 'created_at', label: t('requestsJobs.col.asked'), format: 'datetime', sortable: true },
       { key: 'processed_at', label: t('requestsJobs.col.finished'), format: 'datetime', sortable: true },
-      { key: 'error_reason', label: t('requestsJobs.col.error'), hidden: true },
+      {
+        key: 'error_reason',
+        label: t('requestsJobs.col.error'),
+        hidden: true,
+        searchText: (row) => problemText(row.error_reason, t) ?? '',
+        render: (raw) => problemText(raw, t) ?? '—',
+      },
       { key: 'correlation_id', label: t('requestsJobs.col.reference'), mono: true, hidden: true },
     ],
     [t, locale],

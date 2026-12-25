@@ -4,9 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as apiMod from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
+import * as workData from '@/lib/data-source/background-work';
 import * as requestsData from '@/lib/data-source/requests-jobs';
 import { resolveLegacyConsoleRoute } from '@/lib/legacy-routes';
 import { HealthPage } from '@/modules/integrations/health-page';
+import { clearToasts, getToasts } from '@/components/toastStore';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
 import { OverlapsModule } from './overlaps';
@@ -53,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clearToasts();
   go.mockReset();
   navigate.mockReset();
 });
@@ -133,6 +136,65 @@ describe('requests', () => {
   });
 });
 
+describe('cancelling and retrying a request', () => {
+  const WRITER = [CAP.REQUESTS_READ, CAP.REQUESTS_WRITE];
+  const waiting = request({ event_type: 'shipment.address_change_requested', resource_type: 'shipment' });
+
+  it('cancels a waiting request with a reason, after asking once more', async () => {
+    const cancel = vi.spyOn(workData, 'cancelRequest').mockResolvedValue({ ok: true, status: 'cancelled' });
+    const read = vi.spyOn(requestsData, 'listRequests').mockResolvedValue(list([waiting]));
+    renderWithProviders(<RequestsModule />, { capabilities: WRITER });
+    await userEvent.click(await screen.findByText('Address change requested'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+    expect(cancel).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText('Reason (optional)'), 'Asked twice');
+    const reads = read.mock.calls.length;
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel this request' }));
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+    expect(cancel).toHaveBeenCalledWith('evt_1', 'Asked twice');
+    expect(getToasts().map(({ message }) => message)).toContain('Request cancelled.');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps the panel open and says why when a failed request cannot be tried again', async () => {
+    const retry = vi
+      .spyOn(workData, 'retryRequest')
+      .mockResolvedValue({ ok: false, code: 'retry_limit_reached' });
+    vi.spyOn(requestsData, 'listRequests').mockResolvedValue(list([{ ...waiting, status: 'failed' }]));
+    renderWithProviders(<RequestsModule />, { capabilities: WRITER });
+    await userEvent.click(await screen.findByText('Address change requested'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(getToasts()).toContainEqual(
+        expect.objectContaining({
+          tone: 'warn',
+          message: 'It was already tried 3 times by hand. Fix the cause first.',
+        }),
+      ),
+    );
+    expect(retry).toHaveBeenCalledWith('evt_1');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it.each([
+    ['a settings change', WRITER, 'tenant', request()],
+    ['a reader', [CAP.REQUESTS_READ], 'tenant', waiting],
+    ['a client account', WRITER, 'client', waiting],
+    ['a finished request', WRITER, 'tenant', { ...waiting, status: 'completed' }],
+  ] as const)('offers neither for %s', async (_case, capabilities, scope, row) => {
+    vi.spyOn(requestsData, 'listRequests').mockResolvedValue(list([row]));
+    renderWithProviders(<RequestsModule />, {
+      identity: {
+        capabilities: [...capabilities],
+        user: { access_scope_type: scope, access_scope_id: scope === 'client' ? 'cli_1' : null },
+      },
+    });
+    await userEvent.click(await screen.findByText(/requested$/));
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('button', { name: /Cancel request|Try again/ })).toBeNull();
+  });
+});
+
 describe('workflows with the same steps', () => {
   it('groups equal checksums, largest first, and ignores templates without one', () => {
     const row = (id: string, steps_checksum: string | null) => ({ id, steps_checksum });
@@ -196,34 +258,29 @@ describe('background work', () => {
 
   it('filters failed messages on the server and opens the shipment', async () => {
     search.current = { tab: 'messages' };
-    const read = mockList({
-      comms_attempts: [
-        { id: 'ca_1', channel: 'sms', status: 'failed', shipment_id: 'shp_1', error_message: 'No route' },
-      ],
-    });
+    const read = vi
+      .spyOn(workData, 'listWork')
+      .mockResolvedValue(
+        list([
+          { id: 'msg_1', channel: 'sms', status: 'failed', shipment_id: 'shp_1', reason_code: 'busy' },
+        ]) as never,
+      );
     renderWithProviders(<HealthPage />, { capabilities: ALL });
-    await screen.findByText('No route');
+    await screen.findByText('The provider was busy');
     await userEvent.click(screen.getByRole('button', { name: 'Failed' }));
-    await waitFor(() =>
-      expect(read).toHaveBeenCalledWith('comms_attempts', {
-        filter: { status: 'failed' },
-        sort: { key: 'occurred_at', dir: 'desc' },
-        page: 0,
-        page_size: 100,
-      }),
-    );
-    await userEvent.click(await screen.findByText('No route'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Open shipment messages' }));
+    await waitFor(() => expect(read).toHaveBeenCalledWith('messages', { view: 'failed' }, 0));
+    await userEvent.click(await screen.findByText('The provider was busy'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Open shipment' }));
     expect(go).toHaveBeenCalledWith('/operate/shipments?focus=shp_1&tab=comms');
   });
 
-  it('does not tell a tenant that nothing was sent', async () => {
+  it('tells a tenant when no message was sent, now that the server lists its messages', async () => {
     search.current = { tab: 'messages' };
-    mockList({});
+    vi.spyOn(workData, 'listWork').mockResolvedValue(list([]) as never);
     renderWithProviders(<HealthPage />, {
       identity: { capabilities: ALL, user: { access_scope_type: 'tenant' } },
     });
-    expect(await screen.findByText('Messages are listed for the platform team only')).toBeInTheDocument();
+    expect(await screen.findByText('No messages in the last 30 days')).toBeInTheDocument();
   });
 
   it('names linked runs, shows the problem and opens the first run', async () => {
@@ -244,6 +301,7 @@ describe('background work', () => {
       'NDR resolution workflow',
       'Route plan publish',
       'Shipment amend & cancel',
+      'SHP',
     ];
     expect(findUntranslated(document.body, names)).toEqual([]);
   });
