@@ -1216,6 +1216,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
           external_id: 'DRAWER-RCP-777',
           preferred_language: 'en',
           preferred_comm_channel: 'whatsapp',
+          communication_preferences: { whatsapp: { enabled: true }, sms_opt_in: false },
         };
       }
       return REAL_GET(resource, id);
@@ -1245,10 +1246,13 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
           expect.objectContaining({
             recipient_id: recipientId,
             phone_number: '+966500000778',
-            communication_preferences: expect.objectContaining({
+            // The server replaces the whole object, so the stored preferences go back with the edit.
+            communication_preferences: {
+              whatsapp: { enabled: true },
+              sms_opt_in: false,
               source: 'console_v2.shipments_drawer.recipient_tab',
               shipment_id: shipmentId,
-            }),
+            },
           }),
         );
       });

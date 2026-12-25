@@ -6,8 +6,8 @@ import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
-import { localDateTimeInputToUtc, toDateTimeInputValue } from '@/lib/date-input';
-import { fill, useT } from '@/lib/i18n';
+import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
+import { fill, useI18n } from '@/lib/i18n';
 import { useCompleteResourceList, useResourceRowsByIds } from '@/lib/queries';
 import { createPickupRequestStrict, nonEmptyString } from './pickup-commands';
 import './pickup-request-form.css';
@@ -69,10 +69,6 @@ function partyLabel(row: PartyRow): string {
   return String(row.display_name ?? row.name ?? row.id).trim();
 }
 
-function minutesFromNow(minutes: number): string {
-  return toDateTimeInputValue(new Date(Date.now() + minutes * 60_000));
-}
-
 export function CreatePickupRequestBody({
   orgId,
   existingRequests,
@@ -85,7 +81,7 @@ export function CreatePickupRequestBody({
   onCancel: () => void;
 }) {
   const fieldId = useId();
-  const t = useT();
+  const { t, timeZone } = useI18n();
   const formRef = useRef<HTMLFormElement>(null);
   const clients = useCompleteResourceList<PartyRow>('clients').data?.rows ?? [];
   const allSenders = useCompleteResourceList<SenderRow>('senders').data?.rows ?? [];
@@ -97,8 +93,14 @@ export function CreatePickupRequestBody({
   const fallbackSenderId = allSenders.length ? '' : (existingRequests[0]?.sender_id ?? '');
   const senderId = pickedSender ?? senders[0]?.id ?? fallbackSenderId;
 
-  const [windowStart, setWindowStart] = useState(() => minutesFromNow(60));
-  const [windowEnd, setWindowEnd] = useState(() => minutesFromNow(180));
+  // The window is typed and shown in the tenant's zone. Null until edited, so the default follows that zone once it loads.
+  const [openedAt] = useState(() => Date.now());
+  const minutesAfterOpening = (minutes: number) =>
+    dateTimeInputValueInZone(new Date(openedAt + minutes * 60_000), timeZone);
+  const [typedStart, setWindowStart] = useState<string | null>(null);
+  const [typedEnd, setWindowEnd] = useState<string | null>(null);
+  const windowStart = typedStart ?? minutesAfterOpening(60);
+  const windowEnd = typedEnd ?? minutesAfterOpening(180);
   const [boxCount, setBoxCount] = useState('1');
   const [clientReferenceNumber, setClientReferenceNumber] = useState(() => `PICKUP-CONSOLE-${Date.now()}`);
   const [trackingNumber, setTrackingNumber] = useState('');
@@ -148,8 +150,8 @@ export function CreatePickupRequestBody({
       );
       return;
     }
-    const start = localDateTimeInputToUtc(windowStart);
-    const end = localDateTimeInputToUtc(windowEnd);
+    const start = zonedDateTimeInputToUtc(windowStart, timeZone);
+    const end = zonedDateTimeInputToUtc(windowEnd, timeZone);
     if (!start || !end) {
       setError(t('modules.pickups.invalidWindowTime'));
       return;
