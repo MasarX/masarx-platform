@@ -119,6 +119,11 @@
     }
   }
 
+  // Browsers disagree on the default digits for Arabic, so ask for the Latin digits the rest of the page uses.
+  function intlLocale(lang = root.lang) {
+    return lang === 'ar' ? 'ar-u-nu-latn' : 'en';
+  }
+
   function buildHomeHref(lang) {
     return buildLangPath(lang);
   }
@@ -915,7 +920,7 @@
     const labelType = type === 'license' ? 'driver_license' : type.trim();
     return getText(`driver_documents_label_${labelType}`, lang)
       || getText('driver_documents_file_numbered', lang)
-        .replace('{number}', new Intl.NumberFormat(lang).format(index + 1));
+        .replace('{number}', new Intl.NumberFormat(intlLocale(lang)).format(index + 1));
   }
   function refreshDriverDocumentsUiForLang() {
     if (!driverDocumentsForm || !driverDocumentsFields) return;
@@ -1801,7 +1806,7 @@
   function formatDate(value) {
     if (!value) return getText('track_not_available', root.lang || 'en') || '';
     try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', {
+      const formatter = new Intl.DateTimeFormat(intlLocale(), {
         year: 'numeric',
         month: 'short',
         day: 'numeric',
@@ -2089,7 +2094,7 @@
     const end = new Date(endAt);
     if (!startAt || !endAt || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '';
     try {
-      const formatter = new Intl.DateTimeFormat(root.lang || 'en', options);
+      const formatter = new Intl.DateTimeFormat(intlLocale(), options);
       return formatter.formatRange(start, end);
     } catch {
       return '';
@@ -2101,7 +2106,7 @@
     if (!value || !Number.isFinite(at)) return '';
     const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
     try {
-      return new Intl.RelativeTimeFormat(root.lang || 'en', { numeric: 'auto' }).format(-minutes, 'minute');
+      return new Intl.RelativeTimeFormat(intlLocale(), { numeric: 'auto' }).format(-minutes, 'minute');
     } catch {
       return '';
     }
@@ -2110,7 +2115,7 @@
   function formatAreaDistance(area) {
     // The cell height is the grid size the tenant policy chose; 1 degree of latitude is about 111.32 km.
     const meters = Math.max(100, Math.round(((area.north - area.south) * 111320) / 100) * 100);
-    return new Intl.NumberFormat(root.lang || 'en', { style: 'unit', unit: 'meter', maximumFractionDigits: 0 }).format(meters);
+    return new Intl.NumberFormat(intlLocale(), { style: 'unit', unit: 'meter', maximumFractionDigits: 0 }).format(meters);
   }
 
   function setBdiText(el, text) {
@@ -2138,7 +2143,7 @@
       return;
     }
     const ahead = Math.round(count);
-    el.textContent = new Intl.NumberFormat(root.lang || 'en').format(ahead);
+    el.textContent = new Intl.NumberFormat(intlLocale()).format(ahead);
     if (ahead > 3) return;
     const row = document.createElement('span');
     row.className = 'track-courier-stops';
@@ -2363,7 +2368,7 @@
     const at = new Date(value);
     if (!value || Number.isNaN(at.getTime())) return '';
     try {
-      return new Intl.DateTimeFormat(root.lang || 'en', options).format(at);
+      return new Intl.DateTimeFormat(intlLocale(), options).format(at);
     } catch {
       return '';
     }
@@ -2534,7 +2539,7 @@
     const partial = isProofPartial(state.trackingPayload) && Number(completion.box_count) > 0;
     if (trackProofLock) {
       if (partial) {
-        const number = new Intl.NumberFormat(lang);
+        const number = new Intl.NumberFormat(intlLocale(lang));
         trackProofLock.textContent = getText('track_pod_boxes', lang)
           .replace('{delivered}', number.format(Number(completion.delivered_box_count)))
           .replace('{total}', number.format(Number(completion.box_count)));
@@ -2606,7 +2611,7 @@
         : getText('track_pod_signature_alt', lang);
     }
     if (trackProofDialogMeta) {
-      const number = new Intl.NumberFormat(lang);
+      const number = new Intl.NumberFormat(intlLocale(lang));
       const count = getText('track_pod_position', lang)
         .replace('{index}', number.format(position + 1))
         .replace('{total}', number.format(viewable.length));
@@ -2761,7 +2766,7 @@
   function formatBranchDistance(km) {
     if (typeof km !== 'number' || !Number.isFinite(km)) return '';
     try {
-      return new Intl.NumberFormat(root.lang || 'en', { style: 'unit', unit: 'kilometer', maximumFractionDigits: 1 }).format(km);
+      return new Intl.NumberFormat(intlLocale(), { style: 'unit', unit: 'kilometer', maximumFractionDigits: 1 }).format(km);
     } catch {
       return '';
     }
@@ -2841,7 +2846,7 @@
     const count = trackOptionInstruction ? trackOptionInstruction.value.length : 0;
     const lang = root.lang || 'en';
     trackOptionCounter.textContent = (getText('track_option_other_counter', lang) || '')
-      .replace('{count}', new Intl.NumberFormat(lang).format(count));
+      .replace('{count}', new Intl.NumberFormat(intlLocale(lang)).format(count));
   }
 
   function resolveOptionConsentCopy() {
@@ -2986,7 +2991,7 @@
 
   function formatFeedbackNumber(value) {
     try {
-      return new Intl.NumberFormat(root.lang || 'en').format(value);
+      return new Intl.NumberFormat(intlLocale()).format(value);
     } catch {
       return String(value);
     }
@@ -2996,7 +3001,7 @@
     const at = new Date(value);
     if (!value || Number.isNaN(at.getTime())) return '';
     try {
-      return new Intl.DateTimeFormat(root.lang || 'en', {
+      return new Intl.DateTimeFormat(intlLocale(), {
         year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
       }).format(at);
     } catch {
@@ -3667,7 +3672,7 @@
         trackMapValue.textContent = getText('track_location_map_empty', lang) || '';
       } else {
         const template = getText('track_location_map_value', lang) || 'Pin: {lat}, {lng}';
-        const formatter = new Intl.NumberFormat(lang, { minimumFractionDigits: 5, maximumFractionDigits: 5 });
+        const formatter = new Intl.NumberFormat(intlLocale(lang), { minimumFractionDigits: 5, maximumFractionDigits: 5 });
         const coordinates = { '{lat}': formatter.format(pin.lat), '{lng}': formatter.format(pin.lng) };
         trackMapValue.replaceChildren(...template.split(/(\{lat\}|\{lng\})/).map((part) => {
           if (!Object.hasOwn(coordinates, part)) return part;

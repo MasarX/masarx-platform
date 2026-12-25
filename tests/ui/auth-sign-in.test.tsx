@@ -1,5 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { hydrateRoot, type Root } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { renderWithIntl } from "./test-utils";
 import { AuthSignIn } from "../../packages/ui/src/auth-sign-in";
 import { setUiReporter } from "../../packages/ui/src/reporting";
@@ -221,4 +223,29 @@ test("auth sign-in resets loading state when auth call throws", async () => {
   });
   expect(screen.getByRole("button")).toHaveTextContent(/sign in/i);
   expect(screen.getByRole("button")).toBeEnabled();
+});
+
+test("keeps what was typed before the scripts load", async () => {
+  const user = userEvent.setup();
+  const form = <AuthSignIn appLabel="Portal" methods={["magic_link", "password"]} appBasePath="/portal" />;
+  const container = document.createElement("div");
+  document.body.append(container);
+  container.innerHTML = renderToString(form);
+  container.querySelector<HTMLInputElement>('input[name="email"]')!.value = "early@example.test";
+  container.querySelector<HTMLInputElement>('input[value="password"]')!.checked = true;
+
+  let root: Root | undefined;
+  await act(async () => {
+    root = hydrateRoot(container, form);
+  });
+
+  expect(container.querySelector('input[name="email"]')).toHaveValue("early@example.test");
+  await user.type(container.querySelector<HTMLInputElement>('input[name="password"]')!, "synthetic-password");
+  await user.click(screen.getByRole("button"));
+  await waitFor(() => expect(signInWithPassword).toHaveBeenCalledWith({
+    email: "early@example.test",
+    password: "synthetic-password"
+  }));
+  act(() => root?.unmount());
+  container.remove();
 });
