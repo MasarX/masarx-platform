@@ -452,6 +452,11 @@ export function formatMobileV2WallClock(value: string, locale?: string): string 
   );
 }
 
+/** Every "HH:mm" in a window text, such as "09:00–11:00", in the driver's clock and numerals. */
+export function formatMobileV2ClockTimes(text: string, locale?: string): string {
+  return text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, (time) => formatMobileV2WallClock(time, locale));
+}
+
 /**
  * A plain-number bay label in the FieldOps numerals for the locale (#1748):
  * bare `ar` gives Arabic-Indic, `ar_AE` and `en` give Latin. Digit by digit,

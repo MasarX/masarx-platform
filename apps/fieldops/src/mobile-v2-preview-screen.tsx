@@ -235,7 +235,6 @@ import {
   resolveMobileV2ScanTitle,
   useMobileV2ScanOriginTab,
 } from "./mobile-v2-scan-entry";
-import { localizeMobileV2LookupValues } from "./mobile-v2-server-text";
 import { resolveMobileV2DrivingLockNextStop, useMobileV2DrivingLock } from "./mobile-v2-driving-lock";
 import {
   DEFAULT_MOBILE_DRIVER_SAFETY_POLICY,
@@ -1373,6 +1372,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     return buildMobileV2StopLocationReadback(routeRow, strings, ctx.locale);
   }, [routeRows, activeStopTaskId, strings, ctx.locale]);
   const activeStopTerminalState = mobileV2FindTerminalRouteStopStatus(routeRows, activeStopTaskId);
+  const [podReadbackPending, setPodReadbackPending] = React.useState(false);
+  const [delivered, setDelivered] = React.useState<{
+    readonly stopTaskId: string;
+    readonly receipt: MobileV2DeliveredReceipt;
+  } | null>(null);
   const activePodCapturedArtifacts = React.useMemo(
     () => podCapturedArtifactsByStopId.get(activeStopId) ?? EMPTY_MOBILE_V2_POD_ARTIFACTS,
     [activeStopId, podCapturedArtifactsByStopId],
@@ -1402,11 +1406,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   React.useEffect(() => {
     if (activeStopTerminalState !== null) {
       clearActivePodArtifacts();
-      if (mobileV2ShouldReturnToStopAfterTerminalReadback(activeTabId, activeStopTerminalState)) {
+      // While its own delivery is being confirmed, the proof screen moves on to the Delivered screen itself.
+      if (!podReadbackPending && delivered === null && mobileV2ShouldReturnToStopAfterTerminalReadback(activeTabId, activeStopTerminalState)) {
         setActiveTabId("mobile-stop");
       }
     }
-  }, [activeStopTerminalState, activeTabId, clearActivePodArtifacts]);
+  }, [activeStopTerminalState, activeTabId, clearActivePodArtifacts, delivered, podReadbackPending]);
   const [sortationQuery, setSortationQuery] = React.useState("");
   const [lookupQuery, setLookupQuery] = React.useState("");
   // Fixtures loaded from ./fixtures/ — production cutover deletes that
@@ -1876,7 +1881,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   // optimistic state updates keep flowing.
   // ---------------------------------------------------------------------
   const submitProofMutation = useFieldopsSubmitProofMutation();
-  const [podReadbackPending, setPodReadbackPending] = React.useState(false);
   const advanceTripStageMutation = useFieldopsAdvanceTripStageMutation();
   const [tripStageReadbackPending, setTripStageReadbackPending] = React.useState(false);
   const inductParcelMutation = useFieldopsInductParcelMutation();
@@ -2736,10 +2740,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     // before the first delivery still has the stored list.
     enabled: true,
   });
-  const handoverModes = React.useMemo(
-    () => localizeMobileV2LookupValues(handoverModeRows.data ?? [], strings.stop.handoverModes, ctx.locale),
-    [ctx.locale, handoverModeRows.data, strings.stop.handoverModes],
-  );
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
@@ -2873,10 +2873,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     );
   };
 
-  const [delivered, setDelivered] = React.useState<{
-    readonly stopTaskId: string;
-    readonly receipt: MobileV2DeliveredReceipt;
-  } | null>(null);
   const showDelivered = activeTabId === "mobile-pod" && delivered !== null && delivered.stopTaskId === activeStopTaskId;
   const nextStopAfterDelivery = showDelivered
     ? routeRows.find((row) => row.id !== activeStopTaskId && ["current", "pending", "sla"].includes(row.status)) ?? null
@@ -4845,7 +4841,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     (label === "" ? strings.header.stepOnly : strings.header.stepSub).replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
   const podFullScreen = activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined
-    && (showDelivered || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)));
+    && (showDelivered || podReadbackPending || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)));
 
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
@@ -7065,7 +7061,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }}
             onBackToTasks={() => setActiveTabId("mobile-tasks")}
           />
-        ) : activeTabId === "mobile-pod" && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) ? (
+        ) : activeTabId === "mobile-pod" && (podReadbackPending || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState))) ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
             locale={ctx.locale}
@@ -7105,7 +7101,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
-            handoverModes={isShowcase ? MOBILE_V2_PREVIEW_HANDOVER_MODES : handoverModes}
+            handoverModes={isShowcase ? MOBILE_V2_PREVIEW_HANDOVER_MODES : handoverModeRows.data}
             handoverModesLoading={!isShowcase && handoverModeRows.isLoading}
             handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}

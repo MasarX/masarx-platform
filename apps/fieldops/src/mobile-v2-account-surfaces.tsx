@@ -6,7 +6,7 @@ import * as React from "react";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 
-import { formatFieldOpsTemplate, getStrings, isolateFieldOpsValue, resolveDirectionForLocale, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
+import { EN_STRINGS, formatFieldOpsTemplate, getStrings, isolateFieldOpsValue, resolveDirectionForLocale, resolveFieldOpsWorkRoleLabel, resolveLocaleCode } from "./i18n";
 import { renderMobileV2DisplayChoices } from "./mobile-v2-display-choices";
 import type { MobileV2LocaleCode } from "./mobile-v2-display-prefs";
 import {
@@ -52,8 +52,8 @@ export function mobileV2AccountHeader(tabId: string, displayLocale: string, role
 
 // The app has English and Arabic text; the Urdu display code has none, so it is not offered.
 const LANGUAGES: ReadonlyArray<MobileV2LangOption & { readonly id: MobileV2LocaleCode }> = [
-  { id: "en-SA", label: "English", nativeLabel: "English", dir: "ltr" },
-  { id: "ar-SA", label: "Arabic", nativeLabel: "العربية", dir: "rtl" },
+  { id: "en-SA", label: EN_STRINGS.more.english, nativeLabel: EN_STRINGS.more.locale_en, dir: "ltr" },
+  { id: "ar-SA", label: EN_STRINGS.more.arabic, nativeLabel: EN_STRINGS.more.locale_ar, dir: "rtl" },
 ];
 
 // ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import Svg, { Circle, Defs, G, Path, Pattern, Rect, Text as SvgText } from "react-native-svg";
 
 import { EN_STRINGS, createFieldOpsTimeFormatter, getStrings, resolveDirectionForLocale, resolveLocaleCode, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
-import { formatMobileV2Amount, formatMobileV2CurrencyCompact, formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Amount, formatMobileV2ClockTimes, formatMobileV2CurrencyCompact, formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import type { MobileV2PodFailReason } from "./mobile-v2-pod-policy";
 import type { MobileV2DamageSeverity } from "./mobile-v2-sheet-damage-hold";
 import { localizeMobileV2ServerText, resolveMobileV2StopActivity } from "./mobile-v2-server-text";
@@ -853,7 +853,7 @@ export function MobileV2StopScreen(props: MobileV2StopScreenProps): React.ReactE
             value={strings.stop.distanceKm.replace("{km}", () => formatMobileV2Number(stop.distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }))}
             icon="route"
           />
-          <StopStat theme={theme} label={strings.stop.window} value={stop.window} icon="calendar" />
+          <StopStat theme={theme} label={strings.stop.window} value={formatMobileV2ClockTimes(stop.window, props.locale)} icon="calendar" />
         </FxRow>
 
         <FxCard theme={theme} padding={0} style={{ overflow: "hidden" } as never}>

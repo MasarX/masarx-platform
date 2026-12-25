@@ -769,15 +769,20 @@ export interface ToastHostProps {
 export function ToastHost(props: ToastHostProps): React.ReactElement | null {
   const ctx = useMobileV2ThemeOrFallback();
   const theme = props.theme ?? ctx.theme;
+  // Screens pass a new handler on every render; the running timer must survive that.
+  const dismiss = React.useRef(props.onDismiss);
+  React.useEffect(() => {
+    dismiss.current = props.onDismiss;
+  }, [props.onDismiss]);
   React.useEffect(() => {
     if (props.toast === null) return;
     const duration = resolveToastDuration({
       kind: props.toast.kind,
       durationMs: props.toast.durationMs,
     });
-    const timer = setTimeout(props.onDismiss, duration);
+    const timer = setTimeout(() => dismiss.current(), duration);
     return () => clearTimeout(timer);
-  }, [props.toast, props.onDismiss]);
+  }, [props.toast]);
   if (props.toast === null) return null;
   const kind: ToastKind = props.toast.kind ?? "info";
   const palette = (() => {
@@ -803,6 +808,9 @@ export function ToastHost(props: ToastHostProps): React.ReactElement | null {
         top: MOBILE_V2_SPACING.lg,
         insetInlineStart: MOBILE_V2_SPACING["4xl"],
         insetInlineEnd: MOBILE_V2_SPACING["4xl"],
+        // The soft tones are see-through in the dark themes.
+        backgroundColor: theme.bg,
+        borderRadius: MOBILE_V2_RADII.card,
       }}
     >
       <View
