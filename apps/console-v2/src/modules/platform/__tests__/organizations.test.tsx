@@ -334,426 +334,47 @@ describe('OrganizationsModule', () => {
     expect(marketing).toHaveTextContent(/first tenant launch/i);
   });
 
-  it('tenant row opens profile/logo editor and submits ui_update_organization_profile_v1', async () => {
+  it('tenant row opens the profile form, saves the change and refreshes the table', async () => {
     const user = userEvent.setup();
-    let profileUpdated = false;
-    vi.mocked(api.ui_list_resource_v1).mockImplementation(async (key: string, opts?: unknown) => {
-      const filter = opts && typeof opts === 'object' && 'filter' in opts
-        ? ((opts as { filter?: Record<string, unknown> }).filter ?? {})
-        : {};
-      const filterRows = (rows: Array<Record<string, unknown>>) =>
-        rows.filter((row) =>
-          Object.entries(filter).every(([field, value]) => value == null || row[field] === value),
-        );
-      if (key === 'tenant_signup_requests') {
-        return listResult(filterRows(cloneRows(seedTenantSignupRequests as Array<Record<string, unknown>>)));
-      }
-      if (key === 'tenant_signup_request_summary') {
-        return listResult(filterRows(tenantSignupSummaryRows()));
-      }
-      if (key !== 'organizations') return listResult([]);
-      const rows = filterRows(
-        cloneRows(seedOrganizations as Array<Record<string, unknown>>).map((org) =>
-          org.id === 'org_rashed' && profileUpdated
-            ? {
-                ...org,
-                name: 'Rashed Logistics Group',
-                timezone: 'Asia/Riyadh',
-                locale: 'ar-SA',
-                default_settings: {
-                  ...(org.default_settings as Record<string, unknown> | undefined),
-                  delivery: { cutoff: '18:00' },
-                  cod: { enabled: true },
-                  branding: {
-                    ...((org.default_settings as { branding?: Record<string, unknown> } | undefined)
-                      ?.branding ?? {}),
-                    logo_url: 'https://assets.example/logo.svg',
-                    primary_color: '#0f766e',
-                    secondary_color: '#1d4ed8',
-                  },
-                },
-              }
-            : org,
-        ),
-      );
-      return listResult(rows);
-    });
-    const spy = vi.spyOn(api, 'ui_update_organization_profile_v1').mockImplementation(async () => {
-      profileUpdated = true;
-      return {
-        ok: true,
-        organization_id: 'org_rashed',
-        correlation_id: 'cor_x',
-        settings_resolution_id: 'srlv_x',
-        readback: {
-          id: 'org_rashed',
-          name: 'Rashed Logistics Group',
-          timezone: 'Asia/Riyadh',
-          locale: 'ar-SA',
-          billing_status: 'active',
-          default_settings: {
-            delivery: { cutoff: '18:00' },
-            cod: { enabled: true },
-            branding: {
-              logo_url: 'https://assets.example/logo.svg',
-              logo_file_name: 'rashed-logo.png',
-              logo_content_type: 'image/png',
-              logo_artifact_id: 'artifact_rashed_logo',
-              logo_storage_bucket: 'organization-assets',
-              logo_storage_key: 'org_rashed/branding/rashed-logo.png',
-              primary_color: '#0f766e',
-              secondary_color: '#1d4ed8',
-            },
-          },
-        },
-      };
-    });
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    const name = within(form).getByLabelText(/^Name$/i);
-    await user.clear(name);
-    await user.type(name, 'Rashed Logistics Group');
-    const logoUrl = within(form).getByLabelText(/Logo URL/i);
-    await user.clear(logoUrl);
-    await user.type(logoUrl, 'https://assets.example/logo.svg');
-    const timezone = within(form).getByLabelText(/^Timezone$/i);
-    await user.clear(timezone);
-    await user.type(timezone, 'Asia/Riyadh');
-    const locale = within(form).getByLabelText(/^Locale$/i);
-    await user.clear(locale);
-    await user.type(locale, 'ar-SA');
-    const primaryColor = within(form).getByLabelText(/Primary color/i);
-    await user.clear(primaryColor);
-    await user.type(primaryColor, '#0f766e');
-    const secondaryColor = within(form).getByLabelText(/Secondary color/i);
-    await user.clear(secondaryColor);
-    await user.type(secondaryColor, '#1d4ed8');
-    await user.selectOptions(within(form).getByLabelText(/Default key lookup/i), 'shipment_operation_policy');
-    fireEvent.change(within(form).getByLabelText(/Default value/i), {
-      target: { value: '{"amend_enabled":true}' },
-    });
-    await user.click(within(form).getByRole('button', { name: /Apply default/i }));
-    await user.selectOptions(within(form).getByLabelText(/Default key lookup/i), 'workflow_binding_defaults');
-    fireEvent.change(within(form).getByLabelText(/Default value/i), {
-      target: { value: '{"default_priority":10}' },
-    });
-    await user.click(within(form).getByRole('button', { name: /Apply default/i }));
-    expect(within(form).getByLabelText(/Defaults patch/i)).toHaveValue(
-      JSON.stringify(
-        {
-          shipment_operation_policy: { amend_enabled: true },
-          workflow_binding_defaults: { default_priority: 10 },
-        },
-        null,
-        2,
-      ),
-    );
-    const file = new File(['logo-bytes'], 'rashed-logo.png', { type: 'image/png' });
-    await user.upload(within(form).getByLabelText(/Logo file/i), file);
-    await waitFor(() => expect(within(form).getByText(/rashed-logo\.png/i)).toBeInTheDocument());
-    await user.click(within(form).getByRole('button', { name: /Save profile/i }));
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        organization_id: 'org_rashed',
-        name: 'Rashed Logistics Group',
-        timezone: 'Asia/Riyadh',
-        locale: 'ar-SA',
-        logo_url: 'https://assets.example/logo.svg',
-        primary_color: '#0f766e',
-        secondary_color: '#1d4ed8',
-        file_name: 'rashed-logo.png',
-        file_base64: expect.stringMatching(/^data:image\/png;base64,/),
-        content_type: 'image/png',
-        default_settings_patch: {
-          shipment_operation_policy: { amend_enabled: true },
-          workflow_binding_defaults: { default_priority: 10 },
-          branding: {
-            logo_url: 'https://assets.example/logo.svg',
-            primary_color: '#0f766e',
-            secondary_color: '#1d4ed8',
-          },
-        },
-      }),
-    );
-    const saveReadback = await screen.findByTestId('org-profile-save-readback');
-    expect(saveReadback).toHaveTextContent(/Saved result/i);
-    expect(saveReadback).toHaveTextContent(/Rashed Logistics Group/i);
-    expect(saveReadback).toHaveTextContent(/Profile update confirmed/i);
-    expect(saveReadback).toHaveTextContent(/Saved organization profile/i);
-    expect(saveReadback).toHaveTextContent(/Request trail.*Recorded/i);
-    expect(saveReadback).toHaveTextContent(/Settings status.*Recorded/i);
-    expect(saveReadback).toHaveTextContent(/cod/i);
-    expect(saveReadback).toHaveTextContent(/delivery/i);
-    expect(within(form).getByLabelText(/^Name$/i)).toHaveValue('Rashed Logistics Group');
-    expect(within(form).getByLabelText(/^Locale$/i)).toHaveValue('ar-SA');
-    const logoReadback = within(form).getByTestId('org-profile-logo-readback');
-    expect(logoReadback).toHaveTextContent(/rashed-logo\.png/i);
-    expect(logoReadback).toHaveTextContent(/image\/png/i);
-    expect(logoReadback).not.toHaveTextContent(/artifact_rashed_logo/i);
-    expect(logoReadback).not.toHaveTextContent(/organization-assets/i);
-    expect(logoReadback).not.toHaveTextContent(/org_rashed\/branding\/rashed-logo\.png/i);
-    expect(screen.getByTestId('org-profile-form')).toBeInTheDocument();
-    await user.click(within(form).getByRole('button', { name: /^Cancel$/i }));
-    await waitFor(() => expect(screen.queryByTestId('org-profile-form')).not.toBeInTheDocument());
-    expect(await screen.findByRole('row', { name: /Open Rashed Logistics Group/i }))
-      .toBeInTheDocument();
-  });
-
-  it('profile save refreshes organization and onboarding readiness read models after backend readback', async () => {
-    const user = userEvent.setup();
+    const profile: api.OrganizationProfile = {
+      id: 'org_rashed',
+      name: 'Rashed Logistics',
+      timezone: 'Asia/Riyadh',
+      locale: 'ar-SA',
+      primary_color: '#0f766e',
+      secondary_color: '#1d4ed8',
+      logo: null,
+    };
+    vi.spyOn(api, 'ui_read_organization_profile_v1').mockResolvedValue(profile);
     const spy = vi.spyOn(api, 'ui_update_organization_profile_v1').mockResolvedValue({
-      ok: true,
-      organization_id: 'org_rashed',
-      correlation_id: 'cor_profile_refresh',
-      settings_resolution_id: 'srlv_profile_refresh',
-      readback: {
-        id: 'org_rashed',
-        name: 'Rashed Logistics',
-        timezone: 'Asia/Riyadh',
-        locale: 'ar-SA',
-        billing_status: 'active',
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.masarx.example/rashed-logo.svg',
-            primary_color: '#0f766e',
-            secondary_color: '#1d4ed8',
-          },
-        },
-      },
+      ...profile,
+      name: 'Rashed Logistics Group',
     });
     const { queryClient } = renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'organizations.write'],
     });
+    await user.click((await screen.findByText(/Rashed Logistics/i)).closest('tr')!);
+    const form = await screen.findByTestId('org-profile-form');
+    const name = await within(form).findByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Rashed Logistics Group');
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
     const refetchSpy = vi.spyOn(queryClient, 'refetchQueries');
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
 
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    await user.click(within(form).getByRole('button', { name: /Save profile/i }));
-
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['list', 'organizations'],
-        refetchType: 'active',
-      }));
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['list', 'organizations', 'complete'],
-        refetchType: 'active',
-      }));
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['resources_by_ids', 'organizations'],
-        refetchType: 'active',
-      }));
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['resource', 'organizations', 'org_rashed'],
-        refetchType: 'active',
-      }));
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['settings_resolution'],
-        refetchType: 'active',
-      }));
-      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['onboarding_readiness'],
-        refetchType: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['list', 'organizations'],
-        type: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['list', 'organizations', 'complete'],
-        type: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['resources_by_ids', 'organizations'],
-        type: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['resource', 'organizations', 'org_rashed'],
-        type: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['settings_resolution'],
-        type: 'active',
-      }));
-      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({
-        queryKey: ['onboarding_readiness'],
-        type: 'active',
-      }));
-    });
-  });
-
-  it('profile editor sends null branding values when the operator clears logo/color fields', async () => {
-    const user = userEvent.setup();
-    const spy = vi.spyOn(api, 'ui_update_organization_profile_v1').mockResolvedValue({
-      ok: true,
-      organization_id: 'org_rashed',
-      correlation_id: 'cor_clear_branding',
-      settings_resolution_id: 'srlv_clear_branding',
-      readback: {
-        id: 'org_rashed',
-        name: 'Rashed Logistics',
-        timezone: 'Asia/Riyadh',
-        locale: 'en-US',
-        billing_status: 'active',
-        default_settings: {
-          branding: {
-            logo_url: null,
-            primary_color: null,
-            secondary_color: null,
-          },
-        },
-      },
-    });
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    const logoUrl = within(form).getByLabelText(/Logo URL/i);
-    await user.clear(logoUrl);
-    const primaryColor = within(form).getByLabelText(/Primary color/i);
-    await user.clear(primaryColor);
-    const secondaryColor = within(form).getByLabelText(/Secondary color/i);
-    await user.clear(secondaryColor);
-    await user.click(within(form).getByRole('button', { name: /Save profile/i }));
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        logo_url: undefined,
-        primary_color: undefined,
-        secondary_color: undefined,
-        default_settings_patch: expect.objectContaining({
-          branding: {
-            logo_url: null,
-            primary_color: null,
-            secondary_color: null,
-          },
-        }),
-      }),
-    );
-  });
-
-  it('profile editor rejects non-object default settings patch before calling the RPC', async () => {
-    const user = userEvent.setup();
-    const spy = vi.spyOn(api, 'ui_update_organization_profile_v1');
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    fireEvent.change(within(form).getByLabelText(/Defaults patch/i), {
-      target: { value: '[]' },
-    });
-    await user.click(within(form).getByRole('button', { name: /Save profile/i }));
-    expect(await within(form).findByText(/Organization defaults must be a JSON object/i)).toBeInTheDocument();
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it('profile editor keeps branding defaults on dedicated fields instead of quick defaults', async () => {
-    const user = userEvent.setup();
-    const spy = vi.spyOn(api, 'ui_update_organization_profile_v1');
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    const keyLookup = within(form).getByLabelText(/Default key lookup/i);
-    expect(keyLookup).not.toHaveTextContent('Branding');
-    fireEvent.change(within(form).getByLabelText(/Default value/i), {
-      target: { value: '{"logo_url":"https://bad.example/logo.svg"}' },
-    });
-    expect(within(form).getByRole('button', { name: /Apply default/i })).toBeDisabled();
-    expect((within(form).getByLabelText(/Defaults patch/i) as HTMLTextAreaElement).value)
-      .not.toContain('bad.example');
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it('profile/logo editor advertises only backend-accepted raster logo types', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    const logoFile = within(form).getByLabelText(/Logo file/i);
-    expect(logoFile).toHaveAttribute('accept', 'image/png,image/jpeg,image/webp');
-  });
-
-  it('profile/logo editor blocks non-raster file uploads before the profile RPC', async () => {
-    const user = userEvent.setup();
-    const spy = vi.spyOn(api, 'ui_update_organization_profile_v1');
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-    fireEvent.change(within(form).getByLabelText(/Logo file/i), {
-      target: {
-        files: [new File(['<svg />'], 'rashed-logo.svg', { type: 'image/svg+xml' })],
-      },
-    });
-
-    expect(await within(form).findByText(/Logo file must be PNG, JPEG, or WebP/i)).toBeInTheDocument();
-    expect(within(form).getByRole('button', { name: /Save profile/i })).toBeDisabled();
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it('profile editor hides stale backend logo metadata while a new unsaved logo is selected', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.ui_list_resource_v1).mockImplementation(async (key: string) => {
-      if (key === 'tenant_signup_requests' || key === 'tenant_signup_request_summary') return listResult([]);
-      if (key === 'organizations') {
-        return listResult([
-          {
-            id: 'org_rashed',
-            name: 'Rashed Logistics',
-            slug: 'rashed-logistics',
-            timezone: 'Asia/Riyadh',
-            locale: 'ar-SA',
-            billing_status: 'active',
-            default_settings: {
-              branding: {
-                logo_url: 'https://assets.masarx.example/old-logo.png',
-                logo_file_name: 'old-logo.png',
-                logo_content_type: 'image/png',
-                logo_artifact_id: 'artifact_old_logo',
-                logo_storage_bucket: 'organization-assets',
-                logo_storage_key: 'org_rashed/branding/old-logo.png',
-              },
-            },
-          },
-        ]);
-      }
-      return listResult([]);
-    });
-    renderWithProviders(<OrganizationsModule />, {
-      capabilities: ['organizations.read', 'organizations.write'],
-    });
-    const row = (await screen.findByText(/Rashed Logistics/i)).closest('tr')!;
-    await user.click(row);
-    const form = await screen.findByTestId('org-profile-form');
-
-    expect(await within(form).findByTestId('org-profile-logo-readback')).toHaveTextContent(/old-logo\.png/i);
-    await user.upload(
-      within(form).getByLabelText(/Logo file/i),
-      new File(['new-logo-bytes'], 'new-logo.png', { type: 'image/png' }),
-    );
-
-    await waitFor(() => expect(within(form).getByText(/new-logo\.png/i)).toBeInTheDocument());
-    expect(within(form).queryByTestId('org-profile-logo-readback')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('org-profile-form')).not.toBeInTheDocument());
+    expect(spy).toHaveBeenCalledWith({ organization_id: 'org_rashed', name: 'Rashed Logistics Group' });
+    for (const queryKey of [
+      ['list', 'organizations'],
+      ['list', 'organizations', 'complete'],
+      ['resources_by_ids', 'organizations'],
+      ['resource', 'organizations', 'org_rashed'],
+      ['settings_resolution'],
+      ['onboarding_readiness'],
+    ]) {
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey, refetchType: 'active' }));
+      expect(refetchSpy).toHaveBeenCalledWith(expect.objectContaining({ queryKey, type: 'active' }));
+    }
   });
 
   it.each([
@@ -1005,20 +626,8 @@ describe('OrganizationsModule', () => {
     expect(within(form).getByRole('button', { name: /^Users$/i })).toBeEnabled();
     expect(within(form).getByRole('button', { name: /^Access$/i })).toBeEnabled();
 
-    expect(within(form).getByLabelText(/^Name$/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/^Timezone$/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/^Locale$/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Logo URL/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Logo file/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Primary color/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Secondary color/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Default key lookup/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Default value/i)).toBeDisabled();
-    expect(within(form).getByLabelText(/Defaults patch/i)).toBeDisabled();
-    expect(within(form).getByRole('button', { name: /Apply default/i })).toBeDisabled();
-    expect(within(form).getByRole('button', { name: /Save profile/i })).toBeDisabled();
-
-    await user.click(within(form).getByRole('button', { name: /Save profile/i }));
+    expect(await within(form).findByLabelText('Name')).toBeDisabled();
+    expect(within(form).getByRole('button', { name: /^Save/ })).toBeDisabled();
     expect(spy).not.toHaveBeenCalled();
   });
 

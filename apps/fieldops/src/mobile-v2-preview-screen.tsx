@@ -343,7 +343,6 @@ import {
   formatMobileV2Bay,
   formatMobileV2CodLedgerSubtitle,
   formatMobileV2CurrencyCompact,
-  MOBILE_V2_WALLET_LEDGER_CURRENCY,
   formatMobileV2HeaderCode,
   formatMobileV2Number,
   formatMobileV2ParcelCount,
@@ -1899,7 +1898,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const walletAmount = (amount: number) =>
-    formatMobileV2CurrencyCompact(amount, MOBILE_V2_WALLET_LEDGER_CURRENCY, { locale: ctx.locale, exact: true });
+    formatMobileV2CurrencyCompact(amount, liveWallet.wallet.currency ?? null, { locale: ctx.locale, exact: true });
   const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
@@ -6259,7 +6258,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2WalletScreen
             theme={ctx.theme}
             wallet={liveWallet.wallet}
-            currency={MOBILE_V2_WALLET_LEDGER_CURRENCY}
+            currency={liveWallet.wallet.currency}
             week={liveWallet.week}
             breakdown={liveWallet.breakdown}
             latestWithdrawal={liveWallet.latestWithdrawal ?? null}

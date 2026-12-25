@@ -292,6 +292,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(403, { ok: false, error: { code: "operator_context_required" } }, cors);
   }
 
+  const { error: domainError } = await serviceClient.rpc("assert_organization_email_allowed_v1", {
+    p_organization_id: resolvedOrgId,
+    p_email: email,
+    p_access_scope_type: accessScopeType,
+  });
+  if (domainError) {
+    const code = domainError.message === "organization_sign_in:email_domain_not_allowed"
+      ? "email_domain_not_allowed"
+      : "tenant_user_invite_preflight_failed";
+    return json(400, { ok: false, error: { code, message: domainError.message } }, cors);
+  }
+
   const inviteArgsBase: JsonRecord = {
     actor_user_id: actorUserId,
     organization_id: resolvedOrgId,

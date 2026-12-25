@@ -78,6 +78,7 @@ const ROUTES: Array<[string, string]> = [
   // (Grant/Revoke role + Suspend/Reactivate + Force password reset + Revoke
   // session). Mirrors public.users + user_sessions_v + user_capability_eval_v1.
   ['Platform Users', '/platform/users'],
+  ['Organization settings', '/platform/organization-settings'],
 ];
 
 for (const [name, route] of ROUTES) {

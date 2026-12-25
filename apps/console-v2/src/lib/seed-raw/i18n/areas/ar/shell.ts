@@ -113,7 +113,7 @@ const messages: CatalogShape<typeof English> = {
       density: 'الكثافة',
       themeValue: { system: 'حسب الجهاز', light: 'فاتحة', dark: 'داكنة', hivis: 'وضوح عالٍ' },
       settings: 'الإعدادات',
-      settingsHint: 'إعدادات المستأجر',
+      settingsHint: 'مؤسستك',
       access: 'التحكم في الوصول',
       accessHint: 'سياسة النطاق والأدوار',
       shortcuts: 'اختصارات لوحة المفاتيح',

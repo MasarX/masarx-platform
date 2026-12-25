@@ -38,6 +38,8 @@ export interface MobileV2WalletBalance {
   readonly balanceSar: number;
   readonly weekToDateSar: number;
   readonly postsToBankLabel: string;
+  /** Currency of every amount in the wallet, from the server. */
+  readonly currency?: string;
 }
 
 export interface MobileV2WalletWeekBar {
@@ -68,6 +70,7 @@ export interface MobileV2WalletWithdrawal {
   readonly requestId: string;
   readonly state: string;
   readonly amountSar: number;
+  readonly currency?: string;
   readonly requestedAt: string | null;
 }
 
@@ -184,8 +187,8 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
     currencyDisplay === "code"
       ? currency
       : resolveMobileV2CurrencySymbol(currency);
-  const formatAmount = (n: number): string =>
-    formatMobileV2CurrencyCompact(n, currency, {
+  const formatAmount = (n: number, code = currency): string =>
+    formatMobileV2CurrencyCompact(n, code, {
       locale: displayLocale,
       currencyDisplay,
       grouped: currencyDisplay !== "code",
@@ -247,7 +250,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
               tone="info"
               title={copy.latestWithdrawalHeading}
               sub={formatWalletWithdrawalState(latestWithdrawal.state, copy)}
-              right={<FxLtrText style={{ ...text.value, fontSize: 16 }}>{formatAmount(latestWithdrawal.amountSar)}</FxLtrText>}
+              right={<FxLtrText style={{ ...text.value, fontSize: 16 }}>{formatAmount(latestWithdrawal.amountSar, latestWithdrawal.currency)}</FxLtrText>}
               below={(
                 <>
                   <Text style={text.sub}>

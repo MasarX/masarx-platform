@@ -86,6 +86,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/labels': 'مصمّم الملصقات والقوالب',
       '/platform/warehouse': 'تحويلات المستودع',
       '/platform/imports': 'مهام الاستيراد',
+      '/platform/organization-settings': 'إعدادات المؤسسة',
       '/platform/auth-email': 'سياسة بريد المصادقة',
       '/platform/release-proof': 'إثبات الإصدار',
       '/platform/commands': 'الأوامر',

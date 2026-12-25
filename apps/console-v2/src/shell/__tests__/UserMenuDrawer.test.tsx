@@ -421,7 +421,7 @@ describe('shell/UserMenuDrawer — escape + close', () => {
 });
 
 describe('shell/UserMenuDrawer — quick links', () => {
-  it('Settings link navigates to /platform/config and closes the drawer', async () => {
+  it('Settings link navigates to /platform/organization-settings and closes the drawer', async () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     renderWithProviders(
@@ -434,7 +434,7 @@ describe('shell/UserMenuDrawer — quick links', () => {
       },
     );
     await user.click(screen.getByTestId('user-menu-link-settings'));
-    expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/platform/config' });
+    expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/platform/organization-settings' });
     expect(onClose).toHaveBeenCalled();
   });
 

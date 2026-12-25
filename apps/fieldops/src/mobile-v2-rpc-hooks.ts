@@ -348,7 +348,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { MOBILE_V2_LEGACY_WALLET_CURRENCY, formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 import { storableRouteLoadRefusal } from "./mobile-route-load-refusal";
 
@@ -2528,6 +2528,11 @@ export function useFieldopsWalletRpc(
   });
 }
 
+// A server from before the wallet named its currency only counted this one.
+function parseMobileV2WalletCurrency(raw: unknown): string {
+  return typeof raw === "string" && /^[A-Z]{3}$/.test(raw) ? raw : MOBILE_V2_LEGACY_WALLET_CURRENCY;
+}
+
 function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -2539,6 +2544,7 @@ function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
     requestId,
     state: typeof r.state === "string" && r.state.trim().length > 0 ? r.state : "requested",
     amountSar: parseFiniteNumber(r.amount_sar) ?? 0,
+    currency: parseMobileV2WalletCurrency(r.currency),
     requestedAt:
       typeof r.requested_at === "string" && r.requested_at.trim().length > 0
         ? r.requested_at
@@ -2566,6 +2572,7 @@ export function mapFieldopsWalletEnvelope(
     balanceSar,
     weekToDateSar,
     postsToBankLabel: typeof w.posts_to_bank_label === "string" ? w.posts_to_bank_label : "",
+    currency: parseMobileV2WalletCurrency(w.currency),
   });
   return Object.freeze({
     wallet,

@@ -241,6 +241,7 @@ const messages: CatalogShape<typeof English> = {
     inviteBody: {
       inviteSentTo: 'أُرسلت الدعوة إلى {email}',
       inviteCouldNotBe: 'تعذّر إرسال الدعوة. راجع بيانات المستخدم وحاول مرة أخرى.',
+      emailDomainNotAllowed: 'لا تسمح مؤسستك بنطاق هذا البريد. يمكن للمسؤول تغيير ذلك من إعدادات المؤسسة.',
     },
     securityAction: {
       passwordResetRequested: 'طُلبت إعادة تعيين كلمة المرور',

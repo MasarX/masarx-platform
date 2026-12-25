@@ -86,6 +86,7 @@ const messages = {
       '/platform/labels': 'Label Designer & templates',
       '/platform/warehouse': 'Warehouse transfers',
       '/platform/imports': 'Import jobs',
+      '/platform/organization-settings': 'Organization settings',
       '/platform/auth-email': 'Auth email policy',
       '/platform/release-proof': 'Release proof',
       '/platform/commands': 'Commands',

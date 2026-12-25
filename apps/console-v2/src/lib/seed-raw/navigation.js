@@ -206,6 +206,7 @@ export const navigation = {
         { key: 'labels', label: 'Label Designer & templates', icon: 'file', route: '/platform/labels', capability: 'labels.read' },
         { key: 'warehouse', label: 'Warehouse transfers', icon: 'warehouse', route: '/platform/warehouse', capability: 'warehouse.read' },
         { key: 'imports', label: 'Import jobs', icon: 'inbox', route: '/platform/imports', capability: 'imports.read' },
+        { key: 'organization-settings', label: 'Organization settings', icon: 'settings', route: '/platform/organization-settings', capability: 'settings.read' },
         { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.write' },
         { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read' },
         { key: 'commands', label: 'Commands', icon: 'cmd', route: '/platform/commands', capability: 'audit_log.read' },

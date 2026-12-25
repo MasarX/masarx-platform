@@ -239,6 +239,7 @@ const messages = {
     inviteBody: {
       inviteSentTo: 'Invite sent to {email}',
       inviteCouldNotBe: 'Invite could not be sent. Review the user details and try again.',
+      emailDomainNotAllowed: 'Your organization does not allow this email domain. An administrator can change that in Organization settings.',
     },
     securityAction: {
       passwordResetRequested: 'Password reset requested',

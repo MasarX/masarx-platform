@@ -79,6 +79,7 @@ import { MobilePolicyModule } from '@/modules/platform/mobile-policy';
 import { LabelsModule } from '@/modules/platform/labels';
 import { WarehouseModule } from '@/modules/platform/warehouse';
 import { ImportsModule } from '@/modules/platform/imports';
+import { OrganizationSettingsModule } from '@/modules/platform/organization-settings';
 import { AuthEmailModule } from '@/modules/platform/auth-email';
 import { CommandsModule } from '@/modules/platform/commands';
 // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — feature-flag management surface.
@@ -143,6 +144,7 @@ const MODULES: ModuleEntry[] = [
   ['platform/labels', LabelsModule, /label/i],
   ['platform/warehouse', WarehouseModule, /warehouse|transfer|scan/i],
   ['platform/imports', ImportsModule, /import|bulk/i],
+  ['platform/organization-settings', OrganizationSettingsModule, /organization settings/i],
   ['platform/auth-email', AuthEmailModule, /auth|email/i],
   ['platform/commands', CommandsModule, /command|catalog/i],
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C).
