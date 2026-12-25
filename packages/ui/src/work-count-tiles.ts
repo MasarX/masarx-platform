@@ -1,6 +1,5 @@
-// Home-screen work counts (#2322). The Console and Portal dashboard and the Console V2 dashboard both pick
-// their summary tiles here, from the role's navigation order and the counts `ui_dashboard_metrics_v1`
-// returns, so both apps show the same numbers. This module has no server or framework imports.
+// Both dashboards use this selector for filtered queues and the generic
+// list fallback when the viewer has no applicable queue (#2322).
 
 /** The home screen shows at most this many work counts. */
 export const MAX_WORK_COUNT_TILES = 4;

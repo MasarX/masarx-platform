@@ -3,7 +3,7 @@ import { OnboardingBanner } from "./_components/onboarding-banner";
 import { CONSOLE_ONBOARDING_STEPS } from "./_components/onboarding-steps";
 import { withConsoleConfig } from "./app-context";
 
-export default withConsoleConfig(({ appName, appBasePath, appKey, locale, messages }) => (
+export default withConsoleConfig<{ searchParams?: Record<string, string | string[]> }>(({ appName, appBasePath, appKey, locale, messages }, { searchParams }) => (
   <DashboardPage
     appLabel={appName}
     appKey={appKey}
@@ -11,6 +11,7 @@ export default withConsoleConfig(({ appName, appBasePath, appKey, locale, messag
     testIdPrefix="console-dashboard"
     locale={locale}
     messages={messages}
+    searchParams={searchParams}
     onboarding={{
       steps: CONSOLE_ONBOARDING_STEPS,
       render: (steps) => (
