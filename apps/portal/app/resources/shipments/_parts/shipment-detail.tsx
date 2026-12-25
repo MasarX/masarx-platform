@@ -212,20 +212,20 @@ function Neighbours({ id, search }: { id: string; search: string }) {
   if (index < 0) return null;
   const previous = index > 0 ? { row: items[index - 1], page: read.page } : { row: before?.items.at(-1), page: read.page - 1 };
   const next = index < items.length - 1 ? { row: items[index + 1], page: read.page } : { row: after?.items[0], page: read.page + 1 };
-  const step = (target: typeof next, name: string, icon: "back" | "chevronEnd") => {
+  const step = (target: typeof next, name: string, up: boolean) => {
     const className = cn(buttonClasses("quiet"), "w-11 px-0 md:w-10 max-md:flex-none");
     return target.row ? (
       <Link className={className} aria-label={name} title={name} href={href(`/resources/shipments${detailSearch(search, String(target.row.id), target.page)}`)}>
-        <Icon name={icon} size={18} />
+        <Icon name="chevronDown" size={18} className={up ? "rotate-180" : undefined} />
       </Link>
     ) : (
-      <span aria-hidden className={cn(className, "opacity-40")}><Icon name={icon} size={18} /></span>
+      <span aria-hidden className={cn(className, "opacity-40")}><Icon name="chevronDown" size={18} className={up ? "rotate-180" : undefined} /></span>
     );
   };
   return (
     <nav aria-label={t("neighbours")} className="flex max-md:!flex-none">
-      {step(previous, t("previous"), "back")}
-      {step(next, t("next"), "chevronEnd")}
+      {step(previous, t("previous"), true)}
+      {step(next, t("next"), false)}
     </nav>
   );
 }
@@ -283,9 +283,11 @@ function StaffChanges({ id, changes, status }: { id: string; changes: StaffChang
       )}
       {open.length && blocked.length ? (
         <ul className="mt-3 text-[13px] text-ui-subtle">
-          {blocked.map((change) => (
-            <li key={change.key}>
-              {t(`changes.${change.key}`)}: {t(change.reason === "window" ? "blockedWindow" : change.reason === "status" ? "blockedStatus" : "blocked", { status })}
+          {[...new Set(blocked.map((change) => change.reason))].map((reason) => (
+            <li key={reason}>
+              {blocked.filter((change) => change.reason === reason).map((change) => t(`changes.${change.key}`)).join(t("comma"))}
+              {": "}
+              {t(reason === "window" ? "blockedWindow" : reason === "status" ? "blockedStatus" : "blocked", { status })}
             </li>
           ))}
         </ul>
@@ -307,7 +309,7 @@ function Requests({ requests }: { requests: NonNullable<Core["changes"]>["reques
               <span className="min-w-0 flex-1 font-medium">{named("requestTypes", request.request_type)}</span>
               <Chip tone={request.state === "applied" ? "success" : request.state === "rejected" ? "danger" : "warning"}>{named("requestStates", request.state)}</Chip>
             </div>
-            {request.decision_reason ? <p className="text-ui-muted" dir="auto">{request.decision_reason}</p> : null}
+            {request.decision_reason ? <p className="text-ui-muted"><bdi>{request.decision_reason}</bdi></p> : null}
             <bdi className="text-[13px] text-ui-subtle">{format.dateTime(request.created_at)}</bdi>
           </li>
         ))}

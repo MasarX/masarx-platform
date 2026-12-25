@@ -64,7 +64,7 @@ export function LatestUpdate({ history }: { history: Side<UiShipmentTimelineEven
   if (!latest) return null;
   return (
     <div>
-      <p className="text-lg font-semibold leading-snug" dir="auto">{noteOf(latest) || label(latest)}</p>
+      <p className="text-lg font-semibold leading-snug"><bdi>{noteOf(latest) || label(latest)}</bdi></p>
       <p className="mt-0.5 text-ui-muted">{t("updated", { time: format.dateTime(latest.event_time) })}</p>
     </div>
   );
@@ -112,7 +112,7 @@ export function HistoryCard({ history }: { history: Side<UiShipmentTimelineEvent
                   <span aria-hidden className={cn("absolute start-0 top-1.5 h-2.5 w-2.5 rounded-full", index ? "bg-ui-border-strong" : "bg-ui-accent")} />
                   {index < shown.length - 1 ? <span aria-hidden className="absolute bottom-0 start-1 top-5 w-0.5 bg-ui-border" /> : null}
                   <div className={index ? undefined : "font-semibold"}>{label(event)}</div>
-                  {note ? <div className="text-ui-muted" dir="auto">{note}</div> : null}
+                  {note ? <div className="text-ui-muted"><bdi>{note}</bdi></div> : null}
                   <div className="flex flex-wrap gap-x-2 text-[13px] text-ui-subtle">
                     <bdi>{format.dateTime(event.event_time)}</bdi>
                     {by ? <bdi>{by}</bdi> : null}
@@ -139,7 +139,7 @@ export function HistoryCard({ history }: { history: Side<UiShipmentTimelineEvent
                 <div className="break-words">
                   {label(event)} <span className="text-ui-subtle">{words(text(event.status))}</span>
                 </div>
-                {noteOf(event) ? <div className="text-ui-muted" dir="auto">{noteOf(event)}</div> : null}
+                {noteOf(event) ? <div className="text-ui-muted"><bdi>{noteOf(event)}</bdi></div> : null}
                 <div className="flex flex-wrap gap-x-2 text-[13px] text-ui-subtle">
                   <bdi>{format.dateTime(event.event_time)}</bdi>
                   {event.actor ? <bdi className="break-all">{words(event.actor)}</bdi> : null}
@@ -233,7 +233,7 @@ export function ContentsCards({ boxes, references, labels }: { boxes: Side<Rows>
                   <span className="font-medium">{t("box", { number: String(box.box_number ?? "") })}</span>
                   <bdi className="min-w-0 break-all font-mono text-[13px] text-ui-muted">{text(box.barcode)}</bdi>
                   {size(box).map((part) => <span key={part} className="text-ui-muted"><bdi>{part}</bdi></span>)}
-                  {text(box.contents_description) ? <span className="text-ui-muted" dir="auto">{text(box.contents_description)}</span> : null}
+                  {text(box.contents_description) ? <bdi className="text-ui-muted">{text(box.contents_description)}</bdi> : null}
                   {box.fragile === true ? <Chip tone="warning">{t("fragile")}</Chip> : null}
                   {box.hazmat === true ? <Chip tone="danger">{t("hazmat")}</Chip> : null}
                   {text(box.status) ? <span className="ms-auto text-[13px] text-ui-subtle">{status(box.status).label}</span> : null}

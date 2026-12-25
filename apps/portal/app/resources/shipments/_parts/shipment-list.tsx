@@ -79,7 +79,7 @@ export function ShipmentList() {
           ) : null
         }
       />
-      <div role="status">{note ? <Notice tone={note.tone} icon={note.tone === "success" ? "check" : "tag"}>{note.text}</Notice> : null}</div>
+      <div role="status" className="contents">{note ? <Notice tone={note.tone} icon={note.tone === "success" ? "check" : "tag"}>{note.text}</Notice> : null}</div>
       <Workbench
         id="shipments"
         label={t("title")}
