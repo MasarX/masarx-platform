@@ -115,6 +115,26 @@ function request(name, { origin = HOSTED, base = 'https://edge.example.test', me
   });
 }
 
+describe('request body limit', () => {
+  const marketingJwt = ['e30', Buffer.from(JSON.stringify({ role: 'edge_marketing_role' })).toString('base64url'), 'fixture'].join('.');
+  test.each([
+    ...facades.map(([name, origins]) => [name, 65, { [origins]: HOSTED }]),
+    ['tenant-signup-review', 17, {}],
+    ['marketplace-participant-review', 17, {}],
+    ['tenant-signup-console-request', 17, {}],
+    ['tenant-user-invite', 17, {}],
+  ])('%s answers 413 to a %i KB body before any database or network call', async (name, kilobytes, env) => {
+    const app = loadHandler(name, { env: { MARKETING_DB_JWT: marketingJwt, ...env } });
+    const response = await app.handler(request(name, {
+      headers: { authorization: 'Bearer fixture.user.jwt' },
+      body: { notes: 'x'.repeat(kilobytes * 1024) },
+    }));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ ok: false, error: { code: 'payload_too_large' } });
+    expect(app.calls).toEqual([]);
+  });
+});
+
 describe('driver public entry routing', () => {
   test.each([null, [], 'scalar', false, {ok:false}, {ok:true}, {ok:true,organization_id:'bad',organization_slug:'owned'}])('rejects malformed or denied entry %j', async entryResult => {
     const app=loadHandler('driver-signup-intake',{entryResult});

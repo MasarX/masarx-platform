@@ -346,9 +346,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: IntakePayload;
   try {
-    payload = (await parseRequestBody(req)).json as IntakePayload;
-  } catch {
+    payload = (await parseRequestBody(req, { maxBytes: 64 * 1024 })).json as IntakePayload;
+  } catch (error) {
     logStructured("error", "marketing_lead_intake_failed", { stage: "parse_body" });
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors.headers);
+    }
     return json(400, { ok: false, error: { code: "invalid_json" } }, cors.headers);
   }
 
