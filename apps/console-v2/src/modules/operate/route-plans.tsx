@@ -62,7 +62,7 @@ import { rpc } from '@/lib/supabase';
 import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
 import { PlanValidatePanel } from './route-plan-checks';
 import { PlanNextStep, PlanStepActions, type PlanStepId } from './route-plan-steps';
-import { usePhoneRows } from './use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 
 // Plan lifecycle stages — UX progression. Cloud lookup `route_plan_status`
 // (created/submitted/solved/applied/failed/canceled) maps onto a subset; we
@@ -971,7 +971,7 @@ export function RoutePlansModule() {
   const readQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
   const [deepLinkFocus, setDeepLinkFocus] = useState<RoutePlanDeepLinkFocus>(() => routePlanFocusFromBrowserLocation());
   const [planList, setPlanList] = useState<PlanList>('all');
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const [openedDeepLinkShipmentId, setOpenedDeepLinkShipmentId] = useState<string | null>(null);
 
   // AGENTS.md §2/§3: Validation fail-count tone band + SLA breach window
@@ -1973,6 +1973,7 @@ export function RoutePlansModule() {
   const columns: Array<DataTableColumn<RoutePlanRow>> = [
     {
       key: 'plan_id',
+      phone: 'row',
       label: t('routePlans.columns.plan'),
       mono: true,
       sortable: true,
