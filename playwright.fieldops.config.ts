@@ -184,7 +184,7 @@ if (!process.env.NEXT_PUBLIC_AUTH_METHODS) {
 
 function positiveTimeout(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 120_000) : fallback;
 }
 
 const jsonReport = process.env.FIELDOPS_E2E_JSON_REPORT?.trim();

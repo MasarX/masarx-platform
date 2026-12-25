@@ -1123,6 +1123,7 @@ async function main() {
   assert.equal(testEnv.ENV_FILE, os.devNull);
   assert.equal(testEnv.ENV_FILE_OVERRIDE, '0');
   assert.equal(testEnv.PGTAP_ONLY_FILES, 'one.sql');
+  assert.equal(testEnv.PGTAP_STATEMENT_TIMEOUT_MS, '60000');
   assert.equal(testEnv.DB_LOCAL_PROJECT_ID, 'synthetic');
   assert.equal(testEnv.DATABASE_URL, databaseUrl);
   assert.equal(testEnv.DB_LOCAL_DB_PORT, String(dbPort));

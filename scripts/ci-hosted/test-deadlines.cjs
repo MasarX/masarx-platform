@@ -67,7 +67,7 @@ function checkDeadlines(files) {
   assert(limits.basis?.trim(), 'Missing database command timing basis');
   const prior = JSON.parse(git(['show', base + ':config/ci/hosted-database-command-limits.json']));
   bounded(limits.templateCopyMs, prior.templateCopyMs, 'database template copy');
-  const jest = { 'jest.config.unit.js': 10000, 'jest.config.ui.js': 15000, 'jest.config.ui.fieldops.js': 15000, 'jest.config.js': 90000 };
+  const jest = { 'jest.config.unit.js': 10000, 'jest.config.ui.js': 15000, 'jest.config.ui.fieldops.js': 15000, 'jest.config.js': 60000 };
   for (const [name, ceiling] of Object.entries(jest)) {
     const file = 'config/tooling/' + name;
     bounded(require(path.resolve(file)).testTimeout, ceiling, file);
@@ -90,7 +90,7 @@ function checkDeadlines(files) {
       checkSource(file, text, { conditional: spec || integration,
         reviewedSource: (spec || integration) && /\bskip\b/.test(text) ? previous() : '' });
       if (/\b(?:jest|vi|test|testInfo)\s*\.\s*(?:setConfig|setTimeout)\b/.test(text)) {
-        checkOverrides(file, text, spec ? 60000 : integration ? 90000 : file.startsWith('tests/ui/') ? 15000 : 10000, previous());
+        checkOverrides(file, text, spec || integration ? 60000 : file.startsWith('tests/ui/') ? 15000 : 10000, previous());
       }
     }
   }
