@@ -70,7 +70,7 @@ export function LabelList({ show }: { show: LabelShow }) {
   }
 
   return (
-    <Screen data-testid="portal-labels-ready">
+    <Screen data-testid="portal-resource-ready">
       <PageHead title={t("title")} />
       <nav aria-label={t("which")} className="flex gap-1 overflow-x-auto border-b border-ui-border">
         {SHOWS.map((entry) => (
@@ -164,7 +164,7 @@ export function LabelList({ show }: { show: LabelShow }) {
           </>
         )}
         empty={t(`empty.${show}`)}
-        testId="portal-labels-table"
+        testId="portal-resource-table"
       />
     </Screen>
   );

@@ -15,13 +15,16 @@ export async function portalListWords(page: Page) {
   return (locale === "ar" ? kitAr : kitEn).list;
 }
 
+/** What a list menu offers: ticks where several can be on, one choice where only one can. */
+export const portalMenuChoices = (menu: Locator) => menu.getByRole("menuitemcheckbox").or(menu.getByRole("menuitemradio"));
+
 /** Opens one of the list's menus (filter, sort, group, columns, row height) and returns it. */
 export async function openPortalListMenu(page: Page, testId: string, name: string): Promise<Locator> {
   await waitForPortalList(page, testId);
   await page.getByTestId(testId).getByRole("button", { name: new RegExp(`^${name}( ?\\d+)?$`) }).click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitemcheckbox").first()).toBeVisible();
+  await expect(portalMenuChoices(menu).first()).toBeVisible();
   return menu;
 }
 
@@ -34,7 +37,7 @@ export async function closePortalListMenu(page: Page) {
 export async function sortPortalList(page: Page, testId: string) {
   const words = await portalListWords(page);
   const menu = await openPortalListMenu(page, testId, words.sort);
-  const choice = menu.getByRole("menuitemcheckbox").nth(1);
+  const choice = portalMenuChoices(menu).nth(1);
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
   await closePortalListMenu(page);

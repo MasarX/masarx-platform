@@ -27,7 +27,7 @@ import {
 } from "./utils/ui-events";
 import {
   closePortalListMenu,
-  openPortalListMenu,
+  openPortalListMenu, portalMenuChoices,
   openPortalSaveView,
   portalListWords,
 } from "./utils/portal-list";
@@ -215,7 +215,7 @@ for (const config of appConfigs) {
           }
         };
         const filters = await openPortalListMenu(page, testId, words.filter);
-        await filters.getByRole("menuitemcheckbox").first().click();
+        await portalMenuChoices(filters).first().click();
         await expect.poll(() => page.url()).toContain("f.");
         await closePortalListMenu(page);
         await expectReported("ui.table.filter.apply", true);
@@ -223,7 +223,7 @@ for (const config of appConfigs) {
         await expect.poll(() => page.url()).not.toContain("f.");
 
         const groups = await openPortalListMenu(page, testId, words.group);
-        await groups.getByRole("menuitemcheckbox").nth(1).click();
+        await portalMenuChoices(groups).nth(1).click();
         await closePortalListMenu(page);
         await expect(list.locator('th[scope="colgroup"]').first()).toBeVisible();
         await expectReported("ui.table.group.add", true);

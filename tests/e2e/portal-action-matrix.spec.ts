@@ -95,17 +95,15 @@ test.describe("portal action stats matrix", () => {
                 waitUntil: "domcontentloaded",
                 timeout: 60_000,
               });
-              // Labels open on a page of their own.
-              const name = resourceKey === "labels" ? "portal-labels" : "portal-resource";
-              const ready = page.getByTestId(`${name}-ready`);
+              const ready = page.locator('[data-testid="portal-resource-ready"]');
               const state = page
                 .locator(
-                  '[data-testid="portal-labels-ready"], [data-testid="portal-resource-ready"], [data-testid="portal-resource-error"], [data-testid="portal-resource-blocked"], [data-testid="portal-auth-required"], [data-testid="portal-context-unavailable"], [data-testid="portal-not-found"]'
+                  '[data-testid="portal-resource-ready"], [data-testid="portal-resource-error"], [data-testid="portal-resource-blocked"], [data-testid="portal-auth-required"], [data-testid="portal-context-unavailable"], [data-testid="portal-not-found"]'
                 )
                 .first();
               await expect(
                 page.locator(
-                  '[data-testid="portal-labels-ready"], [data-testid="portal-resource-ready"], [data-testid="portal-resource-error"], [data-testid="portal-resource-blocked"], [data-testid="portal-auth-required"], [data-testid="portal-context-unavailable"], [data-testid="portal-not-found"]'
+                  '[data-testid="portal-resource-ready"], [data-testid="portal-resource-error"], [data-testid="portal-resource-blocked"], [data-testid="portal-auth-required"], [data-testid="portal-context-unavailable"], [data-testid="portal-not-found"]'
                 )
               ).toBeVisible();
               if (!(await ready.isVisible())) {
@@ -119,7 +117,7 @@ test.describe("portal action stats matrix", () => {
               }
 
               // The page frame shows before the rows; wait for the read itself to finish without an error.
-              await expect(page.getByTestId(`${name}-table`)).toHaveAttribute("data-state", /^(ready|empty)$/);
+              await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
               // The list never counts actions at people; what they may do shows on a record and on ticked rows.
               await expect(page.locator('[data-testid^="portal-resource-actions-"]')).toHaveCount(0);
             });
