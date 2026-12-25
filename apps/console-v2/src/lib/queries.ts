@@ -16,6 +16,7 @@ export const qk = {
   completeList: (resource: string, opts?: api.ListOpts) => ['list', resource, 'complete', opts] as const,
   resource: (resource: string, id: string) => ['resource', resource, id] as const,
   metrics: (resource: string, opts?: unknown) => ['metrics', resource, opts] as const,
+  commsChannel: (id: string) => ['comms_channel', id] as const,
   shipmentTimeline: (id: string) => ['shipment_timeline', id] as const,
   shipmentOperationOptions: (id: string) => ['shipment_operation_options', id] as const,
   dashboardKpis: () => ['dashboard_kpis'] as const,
@@ -568,21 +569,22 @@ export function useShipmentAmendCancel() {
   });
 }
 
-// W13-5 — operator-initiated comms attempt enqueue. Closes OPERATIONS D3 §3
-// (CommsTab "Send now" orphan-toast). Invalidates the shipment-scoped
-// `comms_attempts` registry so the drawer's Comms tab re-reads after enqueue
-// and reflects the new `queued` row.
+export function useCommsChannel(shipmentId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.commsChannel(shipmentId),
+    queryFn: () => api.previewCommsChannel(shipmentId),
+    enabled: enabled && Boolean(shipmentId),
+    staleTime: 0,
+  });
+}
+
 export function useEnqueueCommsAttempt() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (args: {
-      shipment_id: string;
-      channel: string;
-      template_id?: string;
-      recipient_override?: Record<string, unknown>;
-    }) => api.enqueue_comms_attempt_v1(args),
+    mutationFn: api.enqueue_comms_attempt_v1,
+    onSettled: (_data, _error, vars) => qc.invalidateQueries({ queryKey: qk.commsChannel(vars.shipment_id) }),
     onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: qk.list('comms_attempts') });
+      qc.invalidateQueries({ queryKey: ['list', 'comms_attempts'] });
       if (vars.shipment_id) qc.invalidateQueries({ queryKey: qk.resource('shipments', vars.shipment_id) });
     },
   });
