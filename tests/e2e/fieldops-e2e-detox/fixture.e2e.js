@@ -648,6 +648,8 @@ describe('FieldOps Android disposable fixture', () => {
     const three = await seedHubPickup(fixture, 3);
     const menu = tab('Open menu');
     const queue = by.id('mobile-v2-hub-pickup-queue');
+    // The steps list repeats the button's words, so look inside the button.
+    const releaseText = text => by.text(text).withAncestor(tab(text));
     await nativeCase('fixture', 'hub-pickup-release-labels', async stage => {
       await device.launchApp({ newInstance: true, delete: true });
       await signIn(one, stage, menu);
@@ -660,13 +662,13 @@ describe('FieldOps Android disposable fixture', () => {
       const first = tab('Select ' + one.customer);
       await visible(first);
       await element(first).tap();
-      await waitFor(element(by.text('Release 1 parcel'))).toExist().withTimeout(15_000);
+      await waitFor(element(releaseText('Release 1 parcel'))).toExist().withTimeout(15_000);
 
       stage('three-parcel-release', 'toExist', 'mobile-v2-hub-pickup-queue');
       const next = tab('Select ' + three.customer);
       await waitFor(element(next)).toBeVisible().whileElement(queue).scroll(120, 'right');
       await element(next).tap();
-      await waitFor(element(by.text('Release 3 parcels'))).toExist().withTimeout(15_000);
+      await waitFor(element(releaseText('Release 3 parcels'))).toExist().withTimeout(15_000);
     }, { driver: 'counter', drivers: [one, three] });
   });
 
