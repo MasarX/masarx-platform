@@ -50,6 +50,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   console_metadata: {
     read: "قراءة البيانات الوصفية لوحدة التحكم",
   },
+  customer_shipment_changes: {
+    request: "طلب تعديل الشحنات",
+  },
   devices: {
     write: "إدارة الأجهزة",
   },
@@ -165,6 +168,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     write: "تحديث التسويات",
   },
   shipments: {
+    create: "إنشاء الشحنات",
     read: "الوصول إلى الشحنات",
     write: "تحديث الشحنات",
   },
