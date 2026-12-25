@@ -66,6 +66,7 @@ export const CAP = Object.freeze({
   BASKETS_READ: 'baskets.read',
   BASKETS_WRITE: 'baskets.write',
   PICKUPS_READ: 'pickups.read',
+  PICKUPS_REQUEST: 'pickups.request',
   FLEET_READ: 'fleet.read',
   FLEET_WRITE: 'fleet.write',
   TASKS_READ: 'tasks.read',

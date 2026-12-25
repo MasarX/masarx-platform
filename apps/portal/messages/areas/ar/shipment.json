@@ -124,7 +124,9 @@
   "requests": "طلبات التغيير",
   "requestTypes": {
     "reschedule_date": "موعد تسليم جديد",
-    "location_change": "عنوان جديد"
+    "location_change": "عنوان جديد",
+    "cancel": "إلغاء الشحنة",
+    "return": "إرجاع الشحنة"
   },
   "requestStates": {
     "pending_review": "بانتظار المراجعة",

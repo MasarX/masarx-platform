@@ -31,7 +31,7 @@ export function MovePickup({
   onDone: () => Promise<void>;
 }) {
   const t = useTranslations("portal.pickups.move");
-  const { timeZone } = usePortal();
+  const { scopeType, timeZone } = usePortal();
   const { toast } = useToast();
   const asked = record(row.pickup_request);
   const [start, setStart] = React.useState(() =>
@@ -69,7 +69,9 @@ export function MovePickup({
     setError(null);
     try {
       const result = await createUiClient().rpc<Result>(
-        "pickup_request_reschedule_v1",
+        scopeType === "client" || scopeType === "sender"
+          ? "portal_pickup_reschedule_v1"
+          : "pickup_request_reschedule_v1",
         {
           p_input: {
             pickup_request_id: text(row.shipment_id),

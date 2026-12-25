@@ -9,10 +9,13 @@ vi.mock('@/lib/supabase', async (original) => ({
 
 import en from '@/lib/seed-raw/i18n/areas/en/exceptions';
 import ar from '@/lib/seed-raw/i18n/areas/ar/exceptions';
+import enStops from '@/lib/seed-raw/i18n/areas/en/change-stops';
+import arStops from '@/lib/seed-raw/i18n/areas/ar/change-stops';
 import {
   CHANGE_REFUSALS,
   NOT_CONFIRMED,
   SORT_REFUSALS,
+  STOP_REFUSALS,
   claimExceptionTasks,
   refusalKey,
   requestExceptionZoneOverride,
@@ -186,6 +189,9 @@ describe('refusal words', () => {
     for (const catalog of [en, ar]) {
       expect(Object.keys(catalog.exceptionQueues.refusal).sort()).toEqual([...SORT_REFUSALS].sort());
       expect(Object.keys(catalog.changeRequests.refusal).sort()).toEqual([...CHANGE_REFUSALS].sort());
+    }
+    for (const catalog of [enStops, arStops]) {
+      expect(Object.keys(catalog.changeStops.refusal).sort()).toEqual([...STOP_REFUSALS].sort());
     }
   });
 

@@ -28,7 +28,9 @@
   },
   "types": {
     "reschedule_date": "يوم تسليم جديد",
-    "location_change": "عنوان جديد"
+    "location_change": "عنوان جديد",
+    "cancel": "إلغاء الشحنة",
+    "return": "إرجاع الشحنة"
   },
   "views": {
     "open": "المفتوحة",

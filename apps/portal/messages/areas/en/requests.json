@@ -28,7 +28,9 @@
   },
   "types": {
     "reschedule_date": "New delivery day",
-    "location_change": "New address"
+    "location_change": "New address",
+    "cancel": "Cancel shipment",
+    "return": "Return shipment"
   },
   "views": {
     "open": "Open",

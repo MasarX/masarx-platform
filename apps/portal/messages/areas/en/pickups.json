@@ -131,7 +131,6 @@
       "boxes": "Enter 1 or more."
     },
     "choicesFailed": "We could not load the choices.",
-    "senderWithoutClient": "This sender is not linked to a client, so a pickup cannot be requested. Ask an administrator.",
     "noOrganization": "Your account is not linked to a company, so it cannot request pickups.",
     "retry": "Try again",
     "cancel": "Cancel",
@@ -142,7 +141,19 @@
     "leave": "Close without requesting this pickup?",
     "keep": "Keep editing",
     "discard": "Discard",
-    "reused": "Filled in from this sender's last pickup. Change it if it is somewhere else."
+    "reused": "Filled in from this sender's last pickup. Change it if it is somewhere else.",
+    "refused": {
+      "window_required": "Choose when the driver can come.",
+      "window_end_before_start": "Choose a time after the start.",
+      "window_in_past": "This time has passed. Choose a later one.",
+      "notice_too_short": "This is too soon. Choose a later time.",
+      "too_far_ahead": "This is too far ahead. Choose an earlier day.",
+      "box_count_invalid": "Enter between 1 and 10,000 boxes.",
+      "address_required": "Enter the street and the city.",
+      "reference_in_use": "This client reference is already on another shipment. Use a different one.",
+      "pickup_request_disabled": "Your delivery company does not take pickup requests here.",
+      "invalid_request": "Something here is not accepted. Check it and try again."
+    }
   },
   "move": {
     "open": "Change time",
@@ -165,7 +176,11 @@
       "window_in_past": "This time has passed. Choose a later one.",
       "window_end_before_start": "Choose a time after the start.",
       "reason_required": "Write why the time changes.",
-      "idempotency_key_conflict": "This change was already sent with other details. Refresh the list to see the pickup."
+      "idempotency_key_conflict": "This change was already sent with other details. Refresh the list to see the pickup.",
+      "notice_too_short": "This is too soon. Choose a later time.",
+      "too_far_ahead": "This is too far ahead. Choose an earlier day.",
+      "window_required": "Choose when the pickup can start and end.",
+      "pickup_reschedule_disabled": "Your delivery company does not let you change pickup times here. Ask them."
     }
   }
 }

@@ -6,6 +6,8 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import * as queues from '@/lib/data-source/exception-queues';
 import en from '@/lib/seed-raw/i18n/areas/en/exceptions';
 import ar from '@/lib/seed-raw/i18n/areas/ar/exceptions';
+import enStops from '@/lib/seed-raw/i18n/areas/en/change-stops';
+import arStops from '@/lib/seed-raw/i18n/areas/ar/change-stops';
 import { SupportCasesModule } from '@/modules/support/cases';
 
 const text = en.changeRequests;
@@ -29,7 +31,7 @@ describe('Customer change requests', () => {
 
   it('starts with what needs review and filters by result', async () => {
     renderWithProviders(<SupportCasesModule />, { capabilities: ['all'] });
-    await waitFor(() => expect(tableRows()).toHaveLength(2));
+    await waitFor(() => expect(tableRows()).toHaveLength(3));
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${text.outcomes.applied}`) }));
     await waitFor(() => expect(tableRows()).toHaveLength(1));
     expect(window.location.search).toContain('request_outcome=applied');
@@ -58,6 +60,38 @@ describe('Customer change requests', () => {
     fireEvent.click(within(panel).getByRole('button', { name: text.approve }));
     await waitFor(() => expect(screen.queryByTestId('change-request-panel')).toBeNull());
     expect(review).toHaveBeenLastCalledWith('case_examplemarket_001', 'approved', 'Checked by phone');
+  });
+
+  it('shows why a client wants to cancel, and says why it cannot be approved', async () => {
+    const review = vi
+      .spyOn(queues, 'reviewChangeRequest')
+      .mockRejectedValueOnce(new Error('shipment_write_required'))
+      .mockResolvedValueOnce({ outcome: 'rejected', alreadyProcessed: false });
+    open('&focus=case_examplemarket_005');
+    renderWithProviders(<SupportCasesModule />, { capabilities: ['all'] });
+    const panel = await screen.findByTestId('change-request-panel');
+    const stops = enStops.changeStops;
+    expect(within(panel).getByText(stops.types.cancel)).toBeInTheDocument();
+    expect(within(panel).getByText(stops.client)).toBeInTheDocument();
+    expect(within(panel).getByText('The customer cancelled the order.')).toBeInTheDocument();
+    expect(within(panel).getByText(stops.effect.cancel)).toBeInTheDocument();
+    expect(within(panel).queryByRole('table')).toBeNull();
+
+    fireEvent.click(within(panel).getByRole('button', { name: text.approve }));
+    expect(await within(panel).findByText(stops.refusal.shipment_write_required)).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: text.reject }));
+    await waitFor(() => expect(screen.queryByTestId('change-request-panel')).toBeNull());
+    expect(review).toHaveBeenLastCalledWith('case_examplemarket_005', 'rejected', '');
+  });
+
+  it('reads a cancellation in Arabic', async () => {
+    open('&focus=case_examplemarket_005');
+    renderWithProviders(<SupportCasesModule />, { capabilities: ['all'], locale: 'ar' });
+    const panel = await screen.findByTestId('change-request-panel');
+    const stops = arStops.changeStops;
+    for (const words of [stops.types.cancel, stops.client, stops.effect.cancel]) {
+      expect(within(panel).getByText(words)).toBeInTheDocument();
+    }
   });
 
   it('opens a finished request from an old link, without a decision to make', async () => {

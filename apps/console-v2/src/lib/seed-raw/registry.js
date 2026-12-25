@@ -4042,7 +4042,7 @@ export const capabilities = [
   'baskets.read', 'baskets.write',
   // Pickups read seam stays distinct; write seam is canonical fleet.write
   // (no pickups.write capability registered in any migration).
-  'pickups.read',
+  'pickups.read', 'pickups.request',
   // CLAIM-FLEET — canonical RBAC keys for the fleet/driver surfaces. These
   // gate every read on `vehicles` / `vehicle_*` / `driver_profiles` /
   // `driver_documents` / `driver_compliance_events` plus every write on

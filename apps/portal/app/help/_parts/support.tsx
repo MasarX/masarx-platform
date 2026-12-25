@@ -16,7 +16,7 @@ export function Support({ signedIn }: { signedIn: boolean }) {
   const t = useTranslations("portal.support");
   const { can, href, scopeType } = usePortal();
   const reads = !signedIn || can("shipments.read");
-  const asks = !signedIn || (scopeType === "sender" && can("customer_shipment_changes.request"));
+  const asks = !signedIn || ((scopeType === "client" || scopeType === "sender") && can("customer_shipment_changes.request"));
   const staff = signedIn && can("shipments.write");
   const creates = !signedIn || can("shipments.create") || can("shipments.write");
 

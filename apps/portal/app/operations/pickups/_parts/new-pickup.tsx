@@ -54,6 +54,19 @@ export function pickupInput(form: PickupForm, organizationId: string, timeZone: 
   };
 }
 
+/** The same form for a client or a sender: the server takes who asks from the signed-in person. */
+export function ownPickupInput(form: PickupForm, timeZone: string, idempotencyKey: string) {
+  return {
+    ...(form.sender ? { sender_id: form.sender } : {}),
+    window_start_at: fromZonedInput(form.start, timeZone),
+    window_end_at: fromZonedInput(form.end, timeZone),
+    box_count: Number(form.boxes),
+    client_reference_number: form.clientReference.trim() || null,
+    origin_address: Object.fromEntries(ADDRESS.map((key) => [key, form[key].trim()])),
+    idempotency_key: idempotencyKey,
+  };
+}
+
 /** Where this sender was collected from last time; most senders ship from one place. */
 export function lastAddress(rows: Row[], sender: string): Partial<PickupForm> | null {
   const last = rows
@@ -79,6 +92,8 @@ async function choices(resource: string, filters: Record<string, string> = {}): 
 
 const nameOf = (row: Row) => text(row.name) || text(row.brand_name) || text(row.code) || text(row.slug);
 
+type OwnResult = { ok?: boolean; tracking_number?: string; error?: { code?: string } } | null;
+
 export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
   const t = useTranslations("portal.pickups.new");
   const { organization, scopeType, scopeId, timeZone } = usePortal();
@@ -96,20 +111,19 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
   const [error, setError] = React.useState<string | null>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
 
-  // A sender's own client comes from the sender's record.
-  const own = useQuery({ queryKey: ["portal-pickup-sender", ownSender], enabled: Boolean(ownSender), queryFn: () => createUiClient().getResource("senders", ownSender!) as Promise<Row | null> });
-  const clients = useQuery({ queryKey: ["portal-pickup-clients"], enabled: !ownClient && !ownSender, queryFn: () => choices("clients") });
-  const client = ownClient ?? (ownSender ? text(own.data?.client_id) : form.client);
+  // The server works out who asks from the signed-in person, and which client a sender belongs to.
+  const own = Boolean(ownClient || ownSender);
+  const clients = useQuery({ queryKey: ["portal-pickup-clients"], enabled: !own, queryFn: () => choices("clients") });
+  const client = ownClient ?? form.client;
   const senders = useQuery({ queryKey: ["portal-pickup-senders", client], enabled: Boolean(client) && !ownSender, queryFn: () => choices("senders", { client_id: client }) });
   const chosen = clients.data?.find((row) => row.id === client);
   const organizationId = text(chosen?.organization_id) || organization?.id || "";
-  const branches = useQuery({ queryKey: ["portal-pickup-branches", organizationId], enabled: Boolean(organizationId), queryFn: () => choices("branches", { organization_id: organizationId }) });
-  // A client or sender may not be allowed to list its own branches or parent; those choices are optional.
-  const choicesError = own.error ?? clients.error ?? (ownClient ? null : senders.error) ?? null;
-  const senderWithoutClient = Boolean(ownSender && own.isSuccess && !client);
+  const branches = useQuery({ queryKey: ["portal-pickup-branches", organizationId], enabled: Boolean(organizationId) && !own, queryFn: () => choices("branches", { organization_id: organizationId }) });
+  // A client may not be allowed to list its senders; that choice is optional.
+  const choicesError = clients.error ?? (ownClient ? null : senders.error) ?? null;
 
   const dirty = Object.entries(form).some(([name, value]) => value !== { ...EMPTY, client: ownClient ?? "", sender: ownSender ?? "" }[name as keyof PickupForm]);
-  const problems = checked ? pickupProblems({ ...form, client }, false) : [];
+  const problems = checked ? pickupProblems({ ...form, client }, own) : [];
   const set = (patch: Partial<PickupForm>) => {
     setForm((current) => ({ ...current, ...patch }));
     setKey(crypto.randomUUID());
@@ -128,18 +142,25 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    const found = pickupProblems({ ...form, client }, false);
-    if (found.length || !organizationId) {
-      if (!organizationId) setError(t("noOrganization"));
+    const found = pickupProblems({ ...form, client }, own);
+    if (found.length || (!own && !organizationId)) {
+      if (!own && !organizationId) setError(t("noOrganization"));
       if (found[0]) formRef.current?.querySelector<HTMLElement>(`#pickup-${found[0]}`)?.focus();
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      const result = await createUiClient().rpc<{ tracking_number?: string } | null>("create_pickup_request_v1", {
-        p_input: pickupInput({ ...form, client }, organizationId, timeZone, key),
-      });
+      const ui = createUiClient();
+      const result = own
+        ? await ui.rpc<OwnResult>("portal_pickup_request_v1", { p_input: ownPickupInput(form, timeZone, key) })
+        : await ui.rpc<OwnResult>("create_pickup_request_v1", { p_input: pickupInput({ ...form, client }, organizationId, timeZone, key) });
+      if (own && result?.ok !== true) {
+        const code = text(result?.error?.code);
+        setError(t.has(`refused.${code}`) ? t(`refused.${code}`) : t("failed"));
+        setSaving(false);
+        return;
+      }
       toast({ tone: "success", title: result?.tracking_number ? t("doneNumber", { number: result.tracking_number }) : t("done") });
       onClose();
       await onDone();
@@ -173,14 +194,14 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
       <ModalContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto text-sm text-ui-ink" data-testid="portal-pickup-requests-create-form">
         <ModalTitle>{t("title")}</ModalTitle>
         <form ref={formRef} className="mt-4 flex flex-col gap-5" onSubmit={submit} noValidate>
-          {choicesError || senderWithoutClient ? (
+          {choicesError ? (
             <Notice
               tone="danger"
               role="alert"
               data-testid="portal-pickup-requests-lookup-error"
-              actions={choicesError ? <ActionButton size="sm" onClick={() => void Promise.all([own, clients, senders].filter((query) => query.isError).map((query) => query.refetch()))}>{t("retry")}</ActionButton> : undefined}
+              actions={<ActionButton size="sm" onClick={() => void Promise.all([clients, senders].filter((query) => query.isError).map((query) => query.refetch()))}>{t("retry")}</ActionButton>}
             >
-              {choicesError ? formatUiError(choicesError, t("choicesFailed")) : t("senderWithoutClient")}
+              {formatUiError(choicesError, t("choicesFailed"))}
             </Notice>
           ) : null}
           {ownSender ? null : (
@@ -227,10 +248,10 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
             <h3 id="pickup-what" className={heading}>{t("what")}</h3>
             <div className="grid gap-4 sm:grid-cols-2">
               {input("boxes", { needed: true, type: "number", min: 1, inputMode: "numeric" })}
-              {input("tracking")}
+              {own ? null : input("tracking")}
               {input("clientReference")}
-              {input("carrierReference")}
-              {select("branch", branches.data, t("noBranch"))}
+              {own ? null : input("carrierReference")}
+              {own ? null : select("branch", branches.data, t("noBranch"))}
             </div>
           </section>
           {error ? <Notice tone="danger" role="alert">{error}</Notice> : null}
