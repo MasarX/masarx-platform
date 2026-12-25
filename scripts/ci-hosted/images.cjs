@@ -182,7 +182,7 @@ async function prepareImages(pins, { env, checked, timed, summary, wait, dockerR
         };
         if (retrySource) {
           await retry(label, pull, wait, {
-            attempts: 2, quiet, retryable: error => !error.failure?.timeout && Date.now() < deadline && transientPullFailure(error),
+            attempts: 2, quiet, retryable: error => !error.failure?.timeout && Date.now() < deadline && transientPullFailure(error) && 'transient registry failure',
           });
         } else {
           await pull();

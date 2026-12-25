@@ -269,6 +269,7 @@ export function jsonRequest(url, options, operation, wait = delay) {
       status: response.status,
     });
   }, wait, {
+    attempts: 3,
     quiet: true,
     retryable: error => error.status === 429 || (error.status >= 500 && error.status < 600)
       || error.name === 'TimeoutError' || error.name === 'AbortError'
@@ -703,7 +704,7 @@ export function verifyServedRoutes(origin, entryPath, entryBytes, wait = delay) 
           'The served entry script differs from the exact checkout build.');
       });
     }
-  }, wait, { quiet: true, retryable: error => error instanceof ServedEntryNotReady });
+  }, wait, { attempts: 3, quiet: true, retryable: error => error instanceof ServedEntryNotReady });
 }
 
 export async function cleanupDevFixtures(environment) {

@@ -81,7 +81,7 @@ async function checkHealth({ origin, path = '/', apiKey, protectionBypass }, req
       if (url.origin !== start.origin) throw new HealthCheckFailure('cross-origin-redirect');
     }
     throw new HealthCheckFailure('redirect-limit');
-  }, wait, { attempts: 3, quiet: true });
+  }, wait, { attempts: 3, retryable: error => error instanceof HealthCheckFailure, quiet: true });
 }
 
 function workerApi(name, account, token, request = fetch) {

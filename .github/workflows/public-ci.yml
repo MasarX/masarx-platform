@@ -191,6 +191,9 @@ jobs:
         id: image_preflight
         if: steps.subject.outputs.present == 'true'
         run: node scripts/ci-hosted/backend.cjs preflight
+      - name: Verify Supabase CLI archive
+        if: steps.image_preflight.outputs.pinned == 'true'
+        uses: ./.github/actions/pinned-supabase
       - name: Restore pinned database service image archives
         if: steps.image_preflight.outputs.pinned == 'true'
         uses: ./.github/actions/ci-pgtap-images
@@ -338,6 +341,9 @@ jobs:
         uses: ./.github/actions/ci-workspace-dependencies
         with:
           restore-only: 'true'
+      - name: Verify Supabase CLI archive
+        if: steps.subject.outputs.present == 'true'
+        uses: ./.github/actions/pinned-supabase
       - name: Restore pinned pgTAP service image archives
         if: steps.subject.outputs.present == 'true'
         uses: ./.github/actions/ci-pgtap-images
