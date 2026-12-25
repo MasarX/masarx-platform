@@ -6622,6 +6622,7 @@ export const ui_get_shipment_timeline_v1 = /* @__PURE__ */ lazyAdapter(loadShipm
 
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export const dashboardKpis = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardKpis);
+export const dashboardPeriodFigures = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardPeriodFigures);
 export const dashboardWorkCounts = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardWorkCounts);
 
 // ----------- KPI rollup resolver (Phase F1 / CLAIM-INSIGHTS-REPORTING) -----------
@@ -10560,6 +10561,7 @@ export const api = {
   ui_get_onboarding_readiness_v1, ui_execute_onboarding_bootstrap_v1, ui_get_shipment_timeline_v1,
   // Dashboard
   dashboardKpis,
+  dashboardPeriodFigures,
   dashboardWorkCounts,
   // KPI rollups (Phase F1 / CLAIM-INSIGHTS-REPORTING) — mirrors the canonical
   // public.kpi_definitions + public.kpi_rollups_daily projection.

@@ -19,6 +19,8 @@ export const qk = {
   shipmentTimeline: (id: string) => ['shipment_timeline', id] as const,
   shipmentOperationOptions: (id: string) => ['shipment_operation_options', id] as const,
   dashboardKpis: () => ['dashboard_kpis'] as const,
+  dashboardPeriodFigures: (minutes: number, organizationId?: string | null) =>
+    ['dashboard_period_figures', minutes, organizationId ?? null] as const,
   dashboardWorkCounts: (resources: string[]) => ['dashboard_work_counts', resources] as const,
   executionCards: () => ['execution_cards'] as const,
   // Phase F1 / CLAIM-INSIGHTS-REPORTING — KPI rollup resolver. Keyed by
@@ -214,6 +216,15 @@ export function useDashboardKpis(
   return useQuery({
     queryKey: qk.dashboardKpis(),
     queryFn: api.dashboardKpis,
+    ...queryOpts,
+  });
+}
+
+/** Operations counted over the last `minutes`, with the period before. */
+export function useDashboardPeriodFigures(minutes: number, organizationId?: string | null, queryOpts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: qk.dashboardPeriodFigures(minutes, organizationId),
+    queryFn: () => api.dashboardPeriodFigures(minutes, organizationId),
     ...queryOpts,
   });
 }
@@ -431,8 +442,15 @@ export function useNdrBranchNextAction(
     enabled: enabled && !!args?.organization_id,
   });
 }
-export function useCodSummary(scope?: unknown) {
-  return useQuery({ queryKey: qk.codSummary(scope), queryFn: () => api.compute_cod_payment_collection_summary_v1(scope) });
+/** Cash on delivery totals, of the last `minutes` when given. */
+export function useCodSummary(scope?: Record<string, unknown>, minutes?: number) {
+  return useQuery({
+    queryKey: qk.codSummary(minutes ? { ...scope, minutes } : scope),
+    queryFn: () =>
+      api.compute_cod_payment_collection_summary_v1(
+        minutes ? { ...scope, window_start_at: new Date(Date.now() - minutes * 60_000).toISOString() } : scope,
+      ),
+  });
 }
 export function useDeliverySlots(args?: unknown) {
   return useQuery({ queryKey: qk.deliverySlots(args), queryFn: () => api.list_delivery_slots_v1(args) });

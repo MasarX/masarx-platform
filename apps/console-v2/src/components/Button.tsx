@@ -29,6 +29,8 @@ export interface ButtonProps {
   title?: string;
   ariaLabel?: string;
   ariaExpanded?: boolean;
+  /** Pressed state of a toggle or one-of-several choice. */
+  ariaPressed?: boolean;
   testId?: string;
   /**
    * Pauses a write action (e.g. offline) while keeping it focusable: sets
@@ -53,6 +55,7 @@ export function Button({
   title,
   ariaLabel,
   ariaExpanded,
+  ariaPressed,
   testId,
   pausedReasonId,
 }: ButtonProps) {
@@ -99,6 +102,7 @@ export function Button({
       aria-describedby={paused ? pausedReasonId : undefined}
       aria-label={ariaLabel}
       aria-expanded={ariaExpanded}
+      aria-pressed={ariaPressed}
       data-testid={testId}
       title={title}
     >

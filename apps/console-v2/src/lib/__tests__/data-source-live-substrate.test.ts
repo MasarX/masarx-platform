@@ -13777,6 +13777,22 @@ describe('data-source live backend substrate', () => {
     }]);
   });
 
+  it('reads the figures of a period from the server', async () => {
+    const reply = { figures: [{ key: 'shipments_delivered', value: 3, previous: 1 }], route_runs: { planned: 2 } };
+    mocks.rpc.mockResolvedValueOnce({ data: { ...reply, from: '2026-05-02T08:00:00Z' }, error: null });
+
+    const ds = await import('../data-source');
+    expect(await ds.dashboardPeriodFigures(1_440, '')).toEqual(reply);
+    expect(mocks.schema).toHaveBeenCalledWith('api');
+    expect(mocks.rpc).toHaveBeenCalledWith('ui_dashboard_period_figures_v1', {
+      p_window_minutes: 1_440,
+      p_organization_id: null,
+    });
+
+    mocks.rpc.mockResolvedValueOnce({ data: {}, error: null });
+    await expect(ds.dashboardPeriodFigures(60)).rejects.toThrow('returned no figures');
+  });
+
   it('routes dashboard audit feed reads through canonical audit_table_changes', async () => {
     mocks.rpc.mockResolvedValueOnce({
       data: {
