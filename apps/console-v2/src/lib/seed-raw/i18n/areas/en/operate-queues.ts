@@ -781,6 +781,7 @@ const messages = {
       title: 'Edit {basket}',
       hint: 'To change the state, use Change state. To move a shipment, sort it again.',
       noChanges: 'No basket changes to submit.',
+      invalidExpiry: 'Enter a valid date and time.',
       failed: 'Basket could not be updated. Check the fields and try again.',
       updated: 'Basket updated',
     },

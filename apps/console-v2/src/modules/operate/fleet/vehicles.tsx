@@ -75,7 +75,7 @@ import {
   ui_list_resource_complete,
 } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { dateInputValueInZone } from '@/lib/date-input';
+import { dateInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { englishT, englishTCount, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
@@ -1828,13 +1828,20 @@ function ScheduleMaintenanceForm({
   const scheduleMutation = useScheduleMaintenance();
 
   async function submit() {
+    // The form takes wall-clock times in the tenant's zone; the server stores instants.
+    const windowStartAt = zonedDateTimeInputToUtc(`${date}T${start}`, timeZone);
+    const windowEndAt = zonedDateTimeInputToUtc(`${date}T${end}`, timeZone);
+    if (!windowStartAt || !windowEndAt) {
+      pushToast(t('modules.pickups.invalidWindowTime'), 'danger');
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await scheduleMutation.mutateAsync({
         organization_id: orgId,
         vehicle_id: vehicle.id,
-        window_start_at: `${date}T${start}:00Z`,
-        window_end_at: `${date}T${end}:00Z`,
+        window_start_at: windowStartAt,
+        window_end_at: windowEndAt,
         reason: kind,
       });
       const windowId = mutationResultId(result, [
