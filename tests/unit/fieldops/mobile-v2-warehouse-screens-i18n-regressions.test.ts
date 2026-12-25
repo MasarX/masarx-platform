@@ -134,12 +134,12 @@ describe("loader home quick-action tiles never show the resolver's English text 
       expect(texts).not.toContain(row.sub);
     }
     for (const label of [
-      AR_STRINGS.taskViews.typeScanOut,
-      AR_STRINGS.trips.manifest,
+      AR_STRINGS.loaderToday.scanOut,
+      AR_STRINGS.loaderToday.quickActionTiles.manifest,
+      AR_STRINGS.loaderToday.quickActionTiles.bayBoard,
+      AR_STRINGS.loaderToday.quickActionTiles.inboundDock,
       AR_STRINGS.shell.screenTitles.hold,
-      AR_STRINGS.header.exceptions,
       AR_STRINGS.taskViews.typeSync,
-      AR_STRINGS.shell.outboxLabel,
     ]) {
       expect(texts).toContain(label);
     }
@@ -174,9 +174,9 @@ describe("inbound dock stage chip comes from the catalog by stage key (#2127 fin
 
     const texts = leafTexts();
     for (const english of ["In transit", "Arrived", "Gate-out"]) expect(texts).not.toContain(english);
-    expect(texts).toContain(AR_STRINGS.trips.stage["in-transit"]);
+    expect(texts).toContain(AR_STRINGS.route.stopStatuses.enroute);
     expect(texts).toContain(AR_STRINGS.trips.stage.arrived);
-    expect(texts).toContain(AR_STRINGS.trips.stage["gate-out"]);
+    expect(texts).toContain(AR_STRINGS.inboundDockScreen.unloading);
   });
 });
 

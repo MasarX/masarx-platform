@@ -30,6 +30,7 @@ import {
   formatMobileV2Number,
 } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
+  formatMobileV2PickupWindow,
   MobileV2PickupsScreen,
   type MobileV2Pickup,
 } from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
@@ -167,9 +168,9 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.hubPickupScreen, "ltr", false, false, "3d", "3d held", "2 parcels", "1,250"],
-    ["ar-SA", AR_STRINGS.hubPickupScreen, "rtl", true, false, "\u2068٣\u2069ي", "محتجز \u2068٣\u2069 أيام", "طردان", "١٬٢٥٠"],
-    ["ar-AE", AR_STRINGS.hubPickupScreen, "rtl", true, true, "\u20683\u2069ي", "محتجز \u20683\u2069 أيام", "طردان", "1,250"],
+    ["en-SA", EN_STRINGS.hubPickupScreen, "ltr", false, false, "Held 3 days", "2 parcels", "1,250"],
+    ["ar-SA", AR_STRINGS.hubPickupScreen, "rtl", true, false, "محفوظ \u2068٣\u2069 أيام", "طردان", "١٬٢٥٠"],
+    ["ar-AE", AR_STRINGS.hubPickupScreen, "rtl", true, true, "محفوظ \u20683\u2069 أيام", "طردان", "1,250"],
   ] as const)(
     "renders populated hub pickup desk with localized copy, digits, currency, and direction in %s",
     (
@@ -178,7 +179,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       dir,
       assertNoLatin,
       assertLatinDigits,
-      expectedBadge,
       expectedHeldChip,
       expectedParcelsText,
       expectedCodDigits,
@@ -194,18 +194,12 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
           currency: "AED",
           onSelect: jest.fn(),
           onOtpChange: jest.fn(),
-          onScanId: jest.fn(),
-          onResendOtp: jest.fn(),
-          onCollectCod: jest.fn(),
           onRelease: jest.fn(),
-          onNotPresent: jest.fn(),
         }),
       );
 
       const joined = collectVisibleAndAccessibleText().join(" ");
       const codFormatted = formatMobileV2CurrencyCompact(1250, "AED", { locale });
-      expect(joined).toContain(copy.selfCollectEyebrow);
-      expect(joined).toContain(expectedBadge);
       expect(joined).toContain(expectedHeldChip);
       expect(joined).toContain(expectedParcelsText);
       expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsText);
@@ -213,24 +207,16 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       expect(joined).toContain(copy.codLabel);
       expect(joined).toContain(expectedCodDigits);
       expect(joined).toContain(copy.verifyRecipientHeading);
-      expect(joined).toContain(copy.scanIdA11y);
-      expect(joined).toContain(copy.scanIdButton);
       expect(joined).toContain(copy.otpPlaceholder);
       expect(joined).toContain(copy.otpInputA11y);
-      expect(joined).toContain(copy.resendOtpA11y);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(copy.resendOtpButton, { last4: "••18" }, locale),
-      );
-      expect(joined).toContain(
-        formatFieldOpsTemplate(copy.collectCodA11y, { amount: codFormatted }, locale),
-      );
+      expect(joined).toContain(copy.collectHint);
+      expect(joined).toContain(copy.releaseHint);
       expect(joined).toContain(
         formatFieldOpsTemplate(copy.collectCodButton, { amount: codFormatted }, locale),
       );
       expect(joined).toContain(
         formatFieldOpsTemplate(copy.releaseParcelsButton, { parcels: expectedParcelsText }, locale),
       );
-      expect(joined).toContain(copy.customerNotPresent);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
@@ -275,10 +261,10 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
 
   test("formats CLDR plurals for parcels and held days across counts in ar-SA and en-SA", () => {
     const cases: ReadonlyArray<readonly [number, number, string, string]> = [
-      [1, 1, "طرد واحد", "محتجز يومًا واحدًا"],
-      [2, 2, "طردان", "محتجز يومين"],
-      [5, 5, "\u2068٥\u2069 طرود", "محتجز \u2068٥\u2069 أيام"],
-      [11, 11, "\u2068١١\u2069 طردًا", "محتجز \u2068١١\u2069 يومًا"],
+      [1, 1, "طرد واحد", "محفوظ يومًا واحدًا"],
+      [2, 2, "طردان", "محفوظ يومين"],
+      [5, 5, "\u2068٥\u2069 طرود", "محفوظ \u2068٥\u2069 أيام"],
+      [11, 11, "\u2068١١\u2069 طردًا", "محفوظ \u2068١١\u2069 يومًا"],
     ];
 
     for (const [parcels, heldDays, expectedParcelsAr, expectedHeldAr] of cases) {
@@ -307,7 +293,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
       );
       const joined = collectVisibleAndAccessibleText().join(" ");
       expect(joined).toContain(expectedParcelsAr);
-      expect(collectVisibleAndAccessibleText()).toContain(expectedParcelsAr);
       expect(joined).toContain(expectedHeldAr);
       expect(untranslatedLatin()).toEqual([]);
       cleanup();
@@ -329,7 +314,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
     expect(untranslatedLatin()).toEqual([]);
   });
 
-  test("isolates customer code, phone, and SAR amounts with bidi markers and LTR spans in Arabic", () => {
+  test("isolates SAR amounts and pins the phone number LTR in Arabic", () => {
     const arView = renderIn(
       "ar-SA",
       React.createElement(MobileV2HubPickupScreen, {
@@ -355,9 +340,6 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
     );
 
     const arText = document.body.textContent ?? "";
-    expect(arText).toContain("\u2068HUB-CUST-1041\u2069");
-    expect(arText).toContain("\u2068+966 50 ••• ••18\u2069");
-    expect(arText).toContain("\u2068••18\u2069");
     expect(arText).toContain(
       isolateFieldOpsValue(formatMobileV2CurrencyCompact(320, "SAR", { locale: "ar-SA" }), "ar-SA"),
     );
@@ -365,8 +347,7 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
     const ltrTexts = Array.from(arView.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).map(
       (el) => el.textContent ?? "",
     );
-    expect(ltrTexts).toContain("HUB-CUST-1041");
-    expect(ltrTexts).toContain("\u2068+966 50 ••• ••18\u2069");
+    expect(ltrTexts).toContain("+966 50 ••• ••18");
     expect(ltrTexts).toContain(formatMobileV2CurrencyCompact(320, "SAR", { locale: "ar-SA" }));
 
     cleanup();
@@ -396,9 +377,9 @@ describe("MobileV2HubPickupScreen localization (#302)", () => {
     );
 
     const enText = document.body.textContent ?? "";
-    expect(enText).toContain("HUB-CUST-1041 · +966 50 ••• ••18");
-    expect(enText).toContain("Resend OTP to ••18");
-    expect(enText).toContain("Collect 320 SAR · cash or card");
+    expect(enText).toContain("+966 50 ••• ••18");
+    expect(enText).not.toContain("HUB-CUST-1041");
+    expect(enText).toContain("Collect 320 SAR");
     expect(enText).toContain("Release 2 parcels");
     expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
@@ -531,7 +512,6 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
       expect(pendingJoined).toContain(copy.mapViewA11y);
       expect(pendingJoined).toContain(copy.priorityBadge);
       expect(pendingJoined).toContain(copy.sealBadge);
-      expect(pendingJoined).toContain(copy.tapToStart);
       expect(pendingJoined).toContain(expectedRatio);
       expect(pendingView.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
@@ -539,7 +519,7 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
         pendingView.container.querySelectorAll<HTMLElement>('[dir="ltr"]'),
       ).map((el) => el.textContent ?? "");
       expect(ltrTexts).toContain(expectedRatio);
-      expect(ltrTexts).toContain("10:00–12:00");
+      expect(pendingJoined).toContain(formatMobileV2PickupWindow("10:00–12:00", locale));
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
@@ -614,7 +594,7 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
       const pendingEmpty = collectVisibleAndAccessibleText().join(" ");
       expect(pendingEmpty).toContain(copy.emptyPendingTitle);
       if (locale === "en-SA") {
-        expect(pendingEmpty).toContain("1 pickup · 5 parcels collected");
+        expect(pendingEmpty).toContain("1 pickup, 5 parcels collected");
       } else if (locale === "ar-SA") {
         expect(pendingEmpty).toContain("١");
         expect(pendingEmpty).toContain("٥");
@@ -661,7 +641,7 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
     },
   );
 
-  test("isolates Latin pickup IDs in Arabic accessible names and pins codes/windows LTR", () => {
+  test("isolates Latin pickup IDs in Arabic accessible names and pins codes LTR", () => {
     const arView = renderIn(
       "ar-SA",
       React.createElement(MobileV2PickupsScreen, {
@@ -696,7 +676,6 @@ describe("MobileV2PickupsScreen localization (#302)", () => {
       (el) => el.textContent ?? "",
     );
     expect(ltrTexts).toContain("PCK-7741");
-    expect(ltrTexts).toContain("10:00–12:00");
     expect(ltrTexts).toContain("٣/٨");
 
     cleanup();

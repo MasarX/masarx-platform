@@ -1152,10 +1152,7 @@ function ReassignSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      stopRef="MX-2026-04421-021"
-      // Design-parity: lead with customer name + action verb; reason
-      // field is captured post-handoff by dispatch.
-      subtitle={`${MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME} · pick a nearby driver`}
+      stopRef={MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME}
       showReason={false}
       candidates={MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES}
       selectedDriverId={drv}
@@ -1215,11 +1212,6 @@ function ReceiveSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      // Subtitle aligned with the design canvas `sh-recv` artboard
-      // ("Line-haul · scan all parcels"). Demonstrates the caller-
-      // controlled subtitle prop introduced for production-state
-      // flexibility.
-      subtitle="Line-haul · scan all parcels"
       supplier={supplier}
       onSupplierChange={setSupplier}
       expectedCount={expected}

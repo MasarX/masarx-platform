@@ -43,8 +43,9 @@ describe("trip navigation", () => {
     render(<MobileV2TripNavScreen theme={theme} trip={unknown} />);
     const text = document.body.textContent ?? "";
     expect(text).toContain("Test Hub");
-    expect(text).toContain(EN_STRINGS.tripNav.notSet);
-    expect(text).toContain(EN_STRINGS.trips.notSealed);
+    // Unknown values are left out, label and all.
+    expect(text).not.toContain(EN_STRINGS.tripNav.plannedArrival);
+    expect(text).not.toContain(EN_STRINGS.trips.seal);
     expect(text).not.toContain(EN_STRINGS.trips.etaNow);
     expect(text).not.toContain(EN_STRINGS.trips.distance);
     expect(screen.queryByRole("img")).toBeNull();
@@ -82,23 +83,23 @@ describe("trips", () => {
   test("search filters the list and the seal button needs a trip that is ready", () => {
     const props = { theme, trips: [trip], tab: "all" as const, onTabChange: jest.fn(), onOpenTrip: jest.fn(), onSearchChange: jest.fn() };
     const view = render(<MobileV2TripsScreen {...props} searchQuery="test-v1" />);
-    expect(screen.queryByRole("button", { name: EN_STRINGS.trips.scanSeal })).toBeNull();
+    expect(screen.queryByRole("button", { name: EN_STRINGS.trips.scanSealA11y })).toBeNull();
     expect(document.body.textContent).toContain("TEST-V1");
     fireEvent.change(screen.getByLabelText(EN_STRINGS.trips.searchLabel), { target: { value: "x" } });
     expect(props.onSearchChange).toHaveBeenCalledWith("x");
     view.rerender(<MobileV2TripsScreen {...props} searchQuery="nothing" onScanSeal={jest.fn()} />);
     expect(document.body.textContent).toContain(EN_STRINGS.trips.noTrips);
-    expect(button(EN_STRINGS.trips.scanSeal)).toBeTruthy();
+    expect(button(EN_STRINGS.trips.scanSealA11y)).toBeTruthy();
   });
 
   test("trip detail hides an unknown distance and a seal that cannot be entered yet", () => {
     render(<MobileV2TripDetailScreen theme={theme} trip={{ ...trip, distance: null, stage: "assigned" }} onScanSeal={jest.fn()} />);
     expect(document.body.textContent).not.toContain(EN_STRINGS.trips.distance);
-    expect(document.body.textContent).not.toContain(EN_STRINGS.trips.scanSeal);
+    expect(document.body.textContent).not.toContain(EN_STRINGS.trips.applySeal);
     cleanup();
     const onScanSeal = jest.fn();
     render(<MobileV2TripDetailScreen theme={theme} trip={{ ...trip, stage: "loading", scanned: trip.totalParcels }} onScanSeal={onScanSeal} />);
-    fireEvent.click(screen.getByText(EN_STRINGS.trips.scanSeal));
+    fireEvent.click(screen.getByText(EN_STRINGS.trips.applySeal));
     expect(onScanSeal).toHaveBeenCalledTimes(1);
   });
 });
@@ -223,7 +224,7 @@ describe("reassign request", () => {
     expect(candidates).toEqual([{ id: DRIVER, name: "Test Driver", code: "DRV-9", etaMin: null, capacityLeft: 3, distanceKm: null }]);
     open(jest.fn());
     const text = document.body.textContent ?? "";
-    expect(text).toContain("DRV-9 · 3 stops");
+    expect(text).toContain("DRV-9, 3 stops");
     expect(text).not.toContain(DRIVER);
     expect(text).not.toMatch(/km away|ETA \+/);
   });

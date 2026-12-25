@@ -25,7 +25,7 @@ describe("opening the parcel scanner", () => {
   test("a driver scans parcels to load; a loader keeps the hub title and the tenant's default", () => {
     const strings = getStrings("en");
     expect(resolveMobileV2ScanTitle("driver", strings)).toBe("Scan parcels");
-    expect(resolveMobileV2ScanTitle("loader", strings)).toBe("Loader · Scan");
+    expect(resolveMobileV2ScanTitle("loader", strings)).toBe("Scan");
     expect(resolveMobileV2ScanActionKey(null, "driver", { defaultAction: "sort" })).toBe("load");
     expect(resolveMobileV2ScanActionKey(null, "loader", { defaultAction: "receive" })).toBe("receive");
     expect(resolveMobileV2ScanActionKey("unload", "driver", { defaultAction: "sort" })).toBe("unload");

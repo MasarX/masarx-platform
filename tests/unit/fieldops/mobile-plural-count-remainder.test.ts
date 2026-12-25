@@ -67,19 +67,7 @@ const FAMILIES: readonly Family[] = [
     ["0 للإرسال", "تغيير واحد للإرسال", "تغييران للإرسال", "3 تغييرات للإرسال", "11 تغييرًا للإرسال", "100 تغيير للإرسال"],
     ["1 to send", "2 to send"]],
   ["taskFiltersSheet", "activeSubtitle", COUNT, ACTIVE, ["1 active", "2 active"]],
-  ["receiveSheet", "missingChip", COUNT,
-    ["0 ناقصات", "ناقصة واحدة", "ناقصتان", "3 ناقصات", "11 ناقصة", "100 ناقصة"],
-    ["1 missing", "2 missing"]],
-  ["receiveSheet", "surplusChip", COUNT,
-    ["0 فائضات ← مراجعة", "فائضة واحدة ← مراجعة", "فائضتان ← مراجعة", "3 فائضات ← مراجعة", "11 فائضة ← مراجعة", "100 فائضة ← مراجعة"],
-    ["1 surplus → check", "2 surplus → check"]],
-  ["receiveSheet", "verifiedChip", COUNT,
-    ["0 مطابقات", "مطابقة واحدة", "مطابقتان", "3 مطابقات", "11 مطابقة", "100 مطابقة"],
-    ["1 verified", "2 verified"]],
   // Ratios and the "/n" unit keep their numerals; the word follows the total.
-  ["header", "pickupsSub", (count) => ({ pending: "4", picked: "1", expected: String(count) }),
-    ["4 قيد الانتظار · 1/0 طرود", "4 قيد الانتظار · 1/1 طرد", "4 قيد الانتظار · 1/2 طردان", "4 قيد الانتظار · 1/3 طرود", "4 قيد الانتظار · 1/11 طردًا", "4 قيد الانتظار · 1/100 طرد"],
-    ["4 pending · 1/1 parcel", "4 pending · 1/2 parcels"]],
   ["header", "vehiclePhotosStep", (count) => ({ captured: "1", total: String(count) }),
     ["تم 1 من 0", "تم 1 من 1", "تم 1 من 2", "تم 1 من 3", "تم 1 من 11", "تم 1 من 100"],
     ["1 of 1 taken", "1 of 2 taken"]],
@@ -89,9 +77,6 @@ const FAMILIES: readonly Family[] = [
   ["eor", "mismatchUnit", COUNT,
     ["/0 غير مطابقات", "/1 غير مطابقة", "/2 غير مطابقتان", "/3 غير مطابقات", "/11 غير مطابقة", "/100 غير مطابقة"],
     ["/1 mismatch", "/2 mismatches"]],
-  ["transferSheet", "parcelsSelectedHeading", (count) => ({ progress: `1/${count}` }),
-    ["الطرود · 1/0 محدّدة", "الطرود · 1/1 محدّد", "الطرود · 1/2 محدّدان", "الطرود · 1/3 محدّدة", "الطرود · 1/11 محدّدًا", "الطرود · 1/100 محدّد"],
-    ["Parcels · 1/1 selected", "Parcels · 1/2 selected"]],
   ["settingsScreen", "notificationsSub", (count) => ({ ratio: `1/${count}` }),
     ["1/0 مفعّلة", "1/1 مفعّل", "1/2 مفعّلان", "1/3 مفعّلة", "1/11 مفعّلًا", "1/100 مفعّل"],
     ["1/1 on", "1/2 on"]],
@@ -101,7 +86,6 @@ const FAMILIES: readonly Family[] = [
 const CALLERS: ReadonlyArray<readonly [string, string]> = [
   ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "savedChanges", locale ?? "en", count)'],
   ["src/mobile-v2-shell.tsx", 'selectFieldOpsPluralForm(shellStrings, "tabPending", ctx.locale, badgeCount)'],
-  ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "pickupsSub", ctx.locale, expected)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "returnsFailed", ctx.locale, liveReturns.failed.length)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "returnsReturned", ctx.locale, liveReturns.returned.length)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "vehiclePhotosStep", ctx.locale, liveVehicleAngles.length)'],
@@ -111,19 +95,15 @@ const CALLERS: ReadonlyArray<readonly [string, string]> = [
   ["src/mobile-v2-today-screen.tsx", 'selectFieldOpsPluralForm(t, "failedCount", locale, props.failed)'],
   ["src/mobile-v2-sheet-incident.tsx", 'selectFieldOpsPluralForm(copy, "evidenceAttachedCount", displayLocale, maxEvidenceItems)'],
   ["src/mobile-v2-eor-screen.tsx", 'selectFieldOpsPluralForm(copy, "mismatchUnit", displayLocale, lastRecon.mismatchCount)'],
-  ["src/mobile-v2-sheet-receive.tsx", 'selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount)'],
-  ["src/mobile-v2-sheet-receive.tsx", 'selectFieldOpsPluralForm(copy, "surplusChip", displayLocale, props.surplusCount)'],
-  ["src/mobile-v2-sheet-receive.tsx", 'selectFieldOpsPluralForm(copy, "verifiedChip", displayLocale, props.verifiedCount)'],
   ["src/mobile-v2-sheet-task-filters.tsx", 'selectFieldOpsPluralForm(copy, "activeSubtitle", displayLocale, props.activeCount)'],
-  ["src/mobile-v2-sheet-transfer.tsx", 'selectFieldOpsPluralForm(copy, "parcelsSelectedHeading", displayLocale, props.parcels.length)'],
   ["src/mobile-v2-settings-screen.tsx", 'selectFieldOpsPluralForm(copy, "notificationsSub", displayLocale, notifications.totalCount)'],
 ];
 
 // A count placeholder, then an Arabic word. Words that never agree with a number are allowed:
-// prepositions and adverbs (من، في، قيد، الآن، حتى، بعد، لدور، أقل) and unit abbreviations (د، س، ث، م، كم).
+// prepositions and adverbs (من، في، قيد، الآن، حتى، بعد، لدور، أقل، بانتظارك) and unit abbreviations (د، س، ث، م، كم).
 const COUNT_WORD =
   /\{(?:count|n|total|expected|max|captured|enabled|pending|failed|returned|actions|digits|progress|ratio|picked|scanned|delivered|visible|steps|confirmed)\}\s+([؀-ۿ]+)/g;
-const NO_AGREEMENT = new Set(["من", "في", "قيد", "الآن", "حتى", "بعد", "لدور", "أقل", "د", "س", "ث", "م", "كم"]);
+const NO_AGREEMENT = new Set(["من", "في", "قيد", "الآن", "حتى", "بعد", "لدور", "أقل", "د", "س", "ث", "م", "كم", "بانتظارك"]);
 const FORM = /(?:Zero|One|Two|Few|Many|Other)$/;
 
 function countWords(value: unknown, path: string, found: Record<string, string[]>): void {
@@ -189,6 +169,9 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
     expect(found).toEqual({
       // The code length is always six (mobile-v2-signup-screen.tsx), a few-category count, so "أرقام" is right.
       "signupScreen.otpSentPrefix": ["أرقام"],
+      // So is the hub pickup code.
+      "hubPickupScreen.enterCode": ["أرقام"],
+      "hubPickupScreen.verifyHint": ["أرقام"],
     });
   });
 });

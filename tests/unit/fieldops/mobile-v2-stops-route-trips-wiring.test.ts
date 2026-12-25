@@ -251,7 +251,7 @@ describe("FieldOps V2 stop, route, pickup and trip controls", () => {
     expect(sheet()).toMatchObject({ visible: true, value: "" });
     act(() => sheet().onChangeValue(" SEAL-77 "));
     await act(async () => sheet().onConfirm());
-    await waitFor(() => expect(latestShell().toast).toMatchObject({ message: "Seal SEAL-77 verified", kind: "success" }));
+    await waitFor(() => expect(latestShell().toast).toMatchObject({ message: "Seal SEAL-77 saved", kind: "success" }));
     expect(tripDetail().trip.stage).toBe("sealed");
   });
 

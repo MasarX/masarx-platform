@@ -373,12 +373,12 @@ describe("MobileV2EODReconSheet localization (#302, #1530)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.eodReconSheet, "ltr", false, false, "7", "9", "1"],
-    ["ar-SA", AR_STRINGS.eodReconSheet, "rtl", true, false, "٧", "٩", "١"],
-    ["ar-AE", AR_STRINGS.eodReconSheet, "rtl", true, true, "7", "9", "1"],
+    ["en-SA", EN_STRINGS.eodReconSheet, "ltr", false, false, "7", "9"],
+    ["ar-SA", AR_STRINGS.eodReconSheet, "rtl", true, false, "٧", "٩"],
+    ["ar-AE", AR_STRINGS.eodReconSheet, "rtl", true, true, "7", "9"],
   ] as const)(
     "renders localized headings, LTR-pinned count fractions, and variance count in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedCount, expectedTarget, expectedVariance) => {
+    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedCount, expectedTarget) => {
       const view = renderIn(
         locale,
         React.createElement(MobileV2EODReconSheet, {
@@ -393,19 +393,10 @@ describe("MobileV2EODReconSheet localization (#302, #1530)", () => {
 
       const values = collectVisibleAndAccessibleText();
       expect(values).toContain(copy.title);
-      expect(values).toContain(copy.subtitle);
+      expect(values).toContain(copy.subtitleDifferencesOne);
       expect(values).toContain(copy.submitA11y);
       expect(values).toContain(copy.submitCta);
-      expect(values).toContain(expectedCount);
-      expect(values).toContain(` / ${expectedTarget}`);
-      expect(values).toContain(
-        formatFieldOpsTemplate(
-          copy.varianceHint,
-          { count: formatMobileV2Number(1, locale) },
-          locale,
-        ),
-      );
-      expect(formatMobileV2Number(1, locale)).toBe(expectedVariance);
+      expect(values).toContain(copy.varianceHint);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       const ltrFractions = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]'))

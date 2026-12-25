@@ -146,6 +146,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
       accessibilityRole="radio"
       accessibilityLabel={label}
       accessibilityState={{ selected: active, checked: active }}
+      aria-checked={active}
       style={{
         minHeight: MIN_TOUCH_TARGET_PX,
         flexDirection: "row",
@@ -306,7 +307,7 @@ export function MobileV2LoaderScanScreen(props: MobileV2LoaderScanScreenProps): 
                 tone={entry.status === "ok" ? "success" : entry.status === "duplicate" ? "warning" : "danger"}
                 title={entry.code}
                 titleMono
-                sub={actionName(entry.action)}
+                sub={entry.status === "duplicate" ? copy.duplicate : entry.status === "error" ? copy.failedScan : actionName(entry.action)}
                 right={
                   <View style={{ alignItems: "flex-end", rowGap: MOBILE_V2_SPACING.xs }}>
                     <Text style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>

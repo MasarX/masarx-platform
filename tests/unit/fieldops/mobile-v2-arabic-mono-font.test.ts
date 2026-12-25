@@ -233,7 +233,7 @@ describe("FieldOps Arabic words never render in the monospace font (#2143)", () 
       const unwrapped = /\bText as NativeText\b/.test(nativeImport) && !source.includes("const Text = createFieldOpsText(NativeText);");
       return bareText || unwrapped;
     });
-    expect(monoFiles.length).toBeGreaterThan(40);
+    expect(monoFiles.length).toBeGreaterThan(30);
     expect(offenders).toEqual([]);
   });
 

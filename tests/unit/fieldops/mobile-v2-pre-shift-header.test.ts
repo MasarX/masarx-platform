@@ -490,7 +490,7 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
     expect(pickupsScreen).toBeDefined();
     act(() => pickupsScreen?.props.onOpenPickup?.(mockPickupsData[0]!));
     const pickupSub = latestShell().sub ?? "";
-    expect(pickupSub).toBe("WB-RYD-7741 · 10:00–12:00");
+    expect(pickupSub).toBe("WB-RYD-7741, 10:00 AM to 12:00 PM");
     expect(pickupSub).not.toMatch(RAW_UUID_RE);
 
     act(() => latestShell().tabs.onPressTab({ id: "mobile-trips", label: "Trips" }));
@@ -501,7 +501,7 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
     expect(tripDetailScreen).toBeDefined();
     act(() => tripDetailScreen?.props.onLiveNav?.());
     const tripSub = latestShell().sub ?? "";
-    expect(tripSub).toBe("TRIP-A1B2C3 · TR-8842");
+    expect(tripSub).toBe("TRIP-A1B2C3, TR-8842");
     expect(tripSub).not.toMatch(RAW_UUID_RE);
 
     view.unmount();
@@ -515,7 +515,7 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
     expect(pickupsUuidOnlyScreen).toBeDefined();
     act(() => pickupsUuidOnlyScreen?.props.onOpenPickup?.(mockPickupsData[0]!));
     const pickupUuidOnlySub = latestShell().sub ?? "";
-    expect(pickupUuidOnlySub).toBe("10:00–12:00");
+    expect(pickupUuidOnlySub).toBe("10:00 AM to 12:00 PM");
     expect(pickupUuidOnlySub).not.toMatch(RAW_UUID_RE);
     viewUuidOnly.unmount();
   });

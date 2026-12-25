@@ -172,10 +172,10 @@ describe("FieldOps web checkboxes emit aria-checked (#1894)", () => {
 
     const view = render(React.createElement(MobileV2TransferSheet, { ...base, selectedIds: [] }));
     await act(async () => undefined);
-    expect(screen.getByRole("checkbox", { name: "Toggle parcel SKU-1" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("checkbox", { name: "Choose parcel SKU-1" }).getAttribute("aria-checked")).toBe("false");
 
     view.rerender(React.createElement(MobileV2TransferSheet, { ...base, selectedIds: ["p-1"] }));
-    expect(screen.getByRole("checkbox", { name: "Toggle parcel SKU-1" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("checkbox", { name: "Choose parcel SKU-1" }).getAttribute("aria-checked")).toBe("true");
   });
 
   test("MobileV2PodScreen fail-sheet photo and escalation checkboxes emit aria-checked", async () => {

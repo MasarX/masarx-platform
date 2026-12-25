@@ -50,9 +50,7 @@ const NOT_TAP_TARGETS: readonly string[] = [
 ];
 
 // Literal 44s caught above that size a box which is not the tap target.
-const EXEMPT: Readonly<Record<string, { count: number; reason: string }>> = {
-  },
-};
+const EXEMPT: Readonly<Record<string, { count: number; reason: string }>> = {};
 
 function findMatches(text: string): string[] {
   const found: string[] = [];

@@ -1,40 +1,29 @@
-// Mobile V2 Hold Queue screen: parcels waiting for a decision. Each card shows
-// why the parcel is held, how long, and the usual decision for that reason; the
-// "more" button opens a sheet with every decision.
+// Parcels on hold: why each one stopped, the usual next step for that reason,
+// and the other choices behind the "more" button.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
-import {
-  formatFieldOpsTemplate,
-  getStrings,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-  type FieldOpsStrings,
-} from "./i18n";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import { FxButton, FxCard, FxChip, FxChipButton, FxCol, FxIconButton, FxIconTile, FxListCard, FxListRow, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
-import type { FxChipTone } from "./mobile-v2-primitives-styles";
+import {
+  HkBody,
+  HkCard,
+  HkEmpty,
+  HkList,
+  HkNote,
+  HkPills,
+  HkRow,
+  HkScreen,
+  HkText as Text,
+  HkTile,
+  hkText,
+  useHkLocale,
+  type HkTone,
+} from "./mobile-v2-hub-kit";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_RADII,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_SIZES,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-import {
-  formatMobileV2Number,
-  minutesSinceMs,
-  shortFieldOpsId,
-} from "./mobile-v2-ops-helpers";
-
-const Text = createFieldOpsText(NativeText);
+import { minutesSinceMs } from "./mobile-v2-ops-helpers";
+import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export type MobileV2HoldReason = "addr" | "damage" | "wrong_route" | "other";
 export type MobileV2HoldAction = "requeue" | "rto" | "destroy";
@@ -66,342 +55,169 @@ export interface MobileV2HoldScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-interface ReasonMeta {
+const REASON_META: Readonly<Record<MobileV2HoldReason, {
   readonly icon: MobileV2IconName;
-  readonly tone: FxChipTone;
-}
-
-const REASON_REGISTRY: Readonly<Record<MobileV2HoldReason, ReasonMeta>> = Object.freeze({
-  addr: Object.freeze({ icon: "pin", tone: "warning" }),
-  damage: Object.freeze({ icon: "alert", tone: "danger" }),
-  wrong_route: Object.freeze({ icon: "sort-bay", tone: "warning" }),
-  other: Object.freeze({ icon: "flag", tone: "neutral" }),
-});
-
-function formatDecisionAction(
-  action: MobileV2HoldDecisionSummary["action"],
-  copy: FieldOpsStrings["holdQueueScreen"],
-): string {
-  if (action === "reinduct") return copy.decisionActions.reinduct;
-  if (action === "escalate") return copy.decisionActions.escalate;
-  return copy.decisionActions.discard;
-}
-
-function formatDecisionStatus(
-  status: MobileV2HoldDecisionSummary["status"],
-  copy: FieldOpsStrings["holdQueueScreen"],
-): string {
-  if (Object.hasOwn(copy.decisionStatuses, status)) {
-    return copy.decisionStatuses[status];
-  }
-  return copy.decisionStatuses.resolved;
-}
-
-function resolveReasonLabel(
-  reason: MobileV2HoldReason,
-  copy: FieldOpsStrings["holdQueueScreen"],
-): string {
-  if (Object.hasOwn(copy.reasons, reason)) {
-    return copy.reasons[reason];
-  }
-  return copy.reasons.other;
-}
-
-function shortHoldDecisionId(value: string): string {
-  return shortFieldOpsId(value.trim());
-}
+  readonly tone: HkTone;
+  readonly usual: Exclude<MobileV2HoldAction, "destroy">;
+}>> = {
+  addr: { icon: "pin", tone: "warning", usual: "requeue" },
+  damage: { icon: "alert", tone: "danger", usual: "rto" },
+  wrong_route: { icon: "split", tone: "warning", usual: "requeue" },
+  other: { icon: "flag", tone: "neutral", usual: "requeue" },
+};
+const REASONS = Object.keys(REASON_META) as ReadonlyArray<MobileV2HoldReason>;
+const reasonOf = (item: MobileV2HoldItem): MobileV2HoldReason =>
+  Object.hasOwn(REASON_META, item.reason) ? item.reason : "other";
 
 export function MobileV2HoldQueueScreen(
   props: MobileV2HoldScreenProps,
 ): React.ReactElement {
   const { theme, items } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const copy = getStrings(locale).holdQueueScreen;
-  const writingDirection = resolveDirectionForLocale(locale);
-  const [reasonFilter, setReasonFilter] = React.useState<MobileV2HoldReason | null>(null);
+  const { strings, num, fill } = useHkLocale(props.locale);
+  const copy = strings.holdQueueScreen;
+  const text = hkText(theme);
+  const [filter, setFilter] = React.useState<"all" | MobileV2HoldReason>("all");
   const [moreId, setMoreId] = React.useState<string | null>(null);
+  const reasons = REASONS.filter((reason) => items.some((item) => reasonOf(item) === reason));
+  // A filter whose last parcel was decided falls back to the full list.
+  const active = filter !== "all" && reasons.includes(filter) ? filter : "all";
+  const shown = active === "all" ? items : items.filter((item) => reasonOf(item) === active);
+  const more = items.find((item) => item.id === moreId);
 
-  const holdReason = (h: MobileV2HoldItem): MobileV2HoldReason =>
-    Object.hasOwn(REASON_REGISTRY, h.reason) ? h.reason : "other";
-  const reasons = (Object.keys(REASON_REGISTRY) as MobileV2HoldReason[]).filter((reason) => items.some((h) => holdReason(h) === reason));
-  // The filter clears itself once its last parcel is decided.
-  const activeReason = reasonFilter !== null && reasons.length > 1 && reasons.includes(reasonFilter) ? reasonFilter : null;
-  const more = items.find((h) => h.id === moreId) ?? null;
-  const heldFor = (h: MobileV2HoldItem, template: string): string =>
-    formatFieldOpsTemplate(template, { minutes: formatMobileV2Number(minutesSinceMs(h.atMs), displayLocale) }, displayLocale);
-  /** The two reversible decisions, the usual one for this hold reason first. */
-  const decisionsFor = (h: MobileV2HoldItem) => {
-    const sorting = { action: "requeue", icon: "sort-bay", label: copy.reinduct, hint: copy.reinductHint, a11y: copy.reinductA11y } as const;
-    const merchant = { action: "rto", icon: "undo", label: copy.returnToMerchant, hint: copy.returnToMerchantHint, a11y: copy.returnToMerchantA11y } as const;
-    return h.reason === "damage" ? ([merchant, sorting] as const) : ([sorting, merchant] as const);
+  const timeOnHold = (item: MobileV2HoldItem): string => {
+    const minutes = minutesSinceMs(item.atMs);
+    if (minutes < 60) return fill(copy.minutesOnHold, { minutes: num(minutes) });
+    const hours = Math.floor(minutes / 60);
+    return hours < 48
+      ? fill(copy.hoursOnHold, { hours: num(hours) })
+      : fill(copy.daysOnHold, { days: num(Math.floor(hours / 24)) });
   };
-  const decide = (id: string, action: MobileV2HoldAction): void => {
+  const choices = {
+    requeue: { icon: "split" as const, label: copy.reinduct, a11y: copy.reinductA11y },
+    rto: { icon: "undo" as const, label: copy.returnToMerchant, a11y: copy.returnToMerchantA11y },
+  };
+  const choose = (action: MobileV2HoldAction): void => {
+    if (more === undefined) return;
     setMoreId(null);
-    props.onResolve(id, action);
+    props.onResolve(more.id, action);
   };
 
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 96,
-        }}
-      >
+    <>
+      <HkScreen theme={theme} locale={props.locale} style={props.style}>
         {props.latestDecision ? (
-          <FxCard theme={theme} padding={14}>
-            <FxCol gap={MOBILE_V2_SPACING.sm}>
-              <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    textTransform: "uppercase",
-                    writingDirection,
-                  }}
-                >
-                  {copy.latestDecisionSaved}
-                </Text>
-                <FxChip
-                  theme={theme}
-                  tone={props.latestDecision.status === "discarded" ? "warning" : "success"}
-                  dense
-                >
-                  {formatDecisionStatus(props.latestDecision.status, copy)}
-                </FxChip>
-              </FxRow>
-              <Text
-                style={{
-                  fontSize: 13,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  writingDirection,
-                }}
-              >
-                {formatFieldOpsTemplate(
-                  copy.decisionSummary,
-                  {
-                    action: formatDecisionAction(props.latestDecision.action, copy),
-                    holdId: shortHoldDecisionId(props.latestDecision.holdId),
-                  },
-                  displayLocale,
-                )}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                  writingDirection,
-                }}
-              >
-                {formatFieldOpsTemplate(
-                  copy.decisionRef,
-                  {
-                    decisionId: shortHoldDecisionId(props.latestDecision.decisionLogId),
-                  },
-                  displayLocale,
-                )}
-              </Text>
-            </FxCol>
-          </FxCard>
+          <HkNote theme={theme} tone="success" icon="check">
+            {fill(copy.decisionSummary, { action: copy.decisionActions[props.latestDecision.action] })}
+          </HkNote>
         ) : null}
-        {props.resolving === true ? (
-          <FxCard theme={theme} padding={14}>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {copy.confirmingDecision}
-            </Text>
-          </FxCard>
-        ) : null}
-        {props.readbackError ? (
-          <FxCard theme={theme} padding={14}>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.danger,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {props.readbackError}
-            </Text>
-          </FxCard>
-        ) : null}
-        {reasons.length > 1 ? (
-          <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
-            {([null, ...reasons] as const).map((reason) => {
-              const count = reason === null ? items.length : items.filter((h) => holdReason(h) === reason).length;
-              const label = `${reason === null ? copy.all : resolveReasonLabel(reason, copy)} ${formatMobileV2Number(count, displayLocale)}`;
-              return (
-                <FxChipButton
-                  key={reason ?? "all"}
-                  theme={theme}
-                  selectable
-                  active={activeReason === reason}
-                  onPress={() => setReasonFilter(reason)}
-                  label={label}
-                  accessibilityLabel={label}
-                />
-              );
-            })}
-          </FxRow>
-        ) : null}
-        {items.length > 0 ? (
-          items.filter((h) => activeReason === null || holdReason(h) === activeReason).map((h) => {
-            const meta = REASON_REGISTRY[holdReason(h)];
-            const [main] = decisionsFor(h);
-            return (
-              <FxCard key={h.id} theme={theme}>
-                <FxCol gap={MOBILE_V2_SPACING.xl}>
-                  <FxRow gap={MOBILE_V2_SPACING.xl} align="center">
-                    <FxIconTile theme={theme} icon={meta.icon} tone={meta.tone} />
-                    <FxCol gap={MOBILE_V2_SPACING.sm} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
-                      <FxLtrText
-                        style={{
-                          fontSize: 15,
-                          color: theme.ink,
-                          fontFamily: MOBILE_V2_FONT_MONO,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        }}
-                      >
-                        {h.parcel}
-                      </FxLtrText>
-                      <FxChip theme={theme} tone={meta.tone}>
-                        {resolveReasonLabel(h.reason, copy)}
-                      </FxChip>
-                    </FxCol>
-                    <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
-                      {heldFor(h, copy.minutesHeld)}
-                    </Text>
-                  </FxRow>
-                  <Text
-                    style={{
-                      fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {h.note}
-                  </Text>
-                  <FxRow gap={MOBILE_V2_SPACING.lg}>
-                    <FxButton
-                      theme={theme}
-                      variant="soft"
-                      icon={main.icon}
-                      onPress={() => props.onResolve(h.id, main.action)}
-                      accessibilityLabel={formatFieldOpsTemplate(main.a11y, { parcel: h.parcel }, displayLocale)}
-                      style={{ flex: 1 }}
-                    >
-                      {main.label}
-                    </FxButton>
-                    <FxIconButton
-                      icon="more"
-                      iconSize={20}
-                      slot={46}
-                      tile={{ backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong, borderRadius: MOBILE_V2_RADII.button }}
-                      color={theme.ink}
-                      accessibilityLabel={formatFieldOpsTemplate(copy.moreA11y, { parcel: h.parcel }, displayLocale)}
-                      onPress={() => setMoreId(h.id)}
-                    />
-                  </FxRow>
-                </FxCol>
-              </FxCard>
-            );
-          })
-        ) : (
-          <FxCard theme={theme} padding={20}>
-            <FxCol gap={MOBILE_V2_SPACING.md} style={{ alignItems: "center" }}>
-              <View
-                style={{
-                  width: 48,
-                  height: 48,
-                  borderRadius: 14,
-                  backgroundColor: theme.successSoft,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name="check" size={22} color={theme.success} />
-              </View>
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.emptyTitle}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  textAlign: "center",
-                  writingDirection,
-                }}
-              >
-                {copy.emptyBody}
-              </Text>
-            </FxCol>
-          </FxCard>
+        {props.resolving === true ? <HkNote theme={theme} tone="neutral" icon="clock">{copy.confirmingDecision}</HkNote> : null}
+        {props.readbackError ? <HkNote theme={theme} tone="danger">{props.readbackError}</HkNote> : null}
+        {items.length === 0 ? <HkEmpty theme={theme} title={copy.emptyTitle} body={copy.emptyBody} /> : null}
+        {reasons.length < 2 ? null : (
+          <HkPills
+            theme={theme}
+            scroll
+            items={[
+              {
+                key: "all",
+                label: fill(copy.filterAll, { count: num(items.length) }),
+                active: active === "all",
+                onPress: () => setFilter("all"),
+              },
+              ...reasons.map((reason) => ({
+                key: reason,
+                label: `${copy.reasons[reason]} ${num(items.filter((item) => reasonOf(item) === reason).length)}`,
+                active: active === reason,
+                onPress: () => setFilter(reason),
+              })),
+            ]}
+          />
         )}
-      </ScrollView>
-      {more !== null ? (
-        <MobileV2BottomSheet
-          theme={theme}
-          visible
-          onClose={() => setMoreId(null)}
-          title={more.parcel}
-          subtitle={`${resolveReasonLabel(more.reason, copy)}${locale === "ar" ? "، " : ", "}${heldFor(more, copy.minutesOnHold)}`}
-        >
-          <FxCol gap={MOBILE_V2_SPACING["3xl"]}>
-            <FxListCard theme={theme}>
-              {decisionsFor(more).map((d) => (
-                <FxListRow
-                  key={d.action}
+        {shown.map((item) => {
+          const reason = reasonOf(item);
+          const meta = REASON_META[reason];
+          const usual = choices[meta.usual];
+          return (
+            <HkCard key={item.id} theme={theme}>
+              <View style={{ flexDirection: "row", alignItems: "center", columnGap: 12 }}>
+                <HkTile theme={theme} icon={meta.icon} tone={meta.tone} />
+                <View style={{ flex: 1, minWidth: 0, rowGap: 4, alignItems: "flex-start" }}>
+                  <FxLtrText style={text.value}>{item.parcel}</FxLtrText>
+                  <FxChip theme={theme} tone={meta.tone} dense>{copy.reasons[reason]}</FxChip>
+                </View>
+                <Text style={text.sub}>{timeOnHold(item)}</Text>
+              </View>
+              {item.note === "" ? null : <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20, color: theme.ink }}>{item.note}</Text>}
+              <View style={{ flexDirection: "row", columnGap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <FxButton
+                    theme={theme}
+                    variant="soft"
+                    full
+                    icon={usual.icon}
+                    disabled={props.resolving}
+                    onPress={() => props.onResolve(item.id, meta.usual)}
+                    accessibilityLabel={fill(usual.a11y, { parcel: item.parcel })}
+                  >
+                    {usual.label}
+                  </FxButton>
+                </View>
+                <FxButton
                   theme={theme}
-                  icon={d.icon}
-                  title={d.label}
-                  sub={d.hint}
-                  chevron
-                  accessibilityLabel={formatFieldOpsTemplate(d.a11y, { parcel: more.parcel }, displayLocale)}
-                  onPress={() => decide(more.id, d.action)}
+                  variant="soft"
+                  icon="more"
+                  disabled={props.resolving}
+                  onPress={() => setMoreId(item.id)}
+                  accessibilityLabel={fill(copy.moreA11y, { parcel: item.parcel })}
                 />
-              ))}
-            </FxListCard>
-            <FxListCard theme={theme}>
-              <FxListRow
+              </View>
+            </HkCard>
+          );
+        })}
+      </HkScreen>
+      <MobileV2BottomSheet
+        theme={theme}
+        visible={more !== undefined}
+        onClose={() => setMoreId(null)}
+        title={more?.parcel ?? copy.more}
+        subtitle={more === undefined ? undefined : fill(copy.moreSub, { reason: copy.reasons[reasonOf(more)], time: timeOnHold(more) })}
+      >
+        {more === undefined ? null : (
+          <HkBody locale={props.locale}>
+            <HkList theme={theme}>
+              <HkRow
                 theme={theme}
-                icon="x"
-                tone="danger"
+                lead={<HkTile theme={theme} icon={choices.rto.icon} />}
+                title={copy.returnToMerchant}
+                chevron
+                onPress={() => choose("rto")}
+                accessibilityLabel={fill(copy.returnToMerchantA11y, { parcel: more.parcel })}
+              />
+              <HkRow
+                theme={theme}
+                lead={<HkTile theme={theme} icon={choices.requeue.icon} />}
+                title={copy.reinduct}
+                sub={copy.reinductHint}
+                chevron
+                onPress={() => choose("requeue")}
+                accessibilityLabel={fill(copy.reinductA11y, { parcel: more.parcel })}
+              />
+            </HkList>
+            <HkList theme={theme}>
+              <HkRow
+                theme={theme}
+                lead={<HkTile theme={theme} icon="x" tone="danger" />}
                 title={copy.destroy}
                 titleTone="danger"
                 sub={copy.destroyHint}
                 chevron
-                accessibilityLabel={formatFieldOpsTemplate(copy.destroyA11y, { parcel: more.parcel }, displayLocale)}
-                onPress={() => decide(more.id, "destroy")}
+                onPress={() => choose("destroy")}
+                accessibilityLabel={fill(copy.destroyA11y, { parcel: more.parcel })}
               />
-            </FxListCard>
-          </FxCol>
-        </MobileV2BottomSheet>
-      ) : null}
-    </View>
+            </HkList>
+          </HkBody>
+        )}
+      </MobileV2BottomSheet>
+    </>
   );
 }

@@ -671,7 +671,7 @@ test.describe('warehouse parcel load confirmation', () => {
       const barcodeInput = page.getByTestId('mobile-v2-loader-barcode-input');
       const openLoad = async (home: string, strings: FieldOpsStrings) => {
         await page.getByRole('tab', { name: home, exact: true }).click();
-        await page.getByRole('button', { name: strings.taskViews.typeScanOut }).click();
+        await page.getByRole('button', { name: strings.loaderToday.scanOut }).click();
         await page.getByRole('radio', { name: strings.loaderScan.actions.load, exact: true }).click();
         await expect(barcodeInput).toBeVisible();
       };
@@ -1756,7 +1756,7 @@ test.describe('rider pickup', () => {
       await row(rider.routeStopId).click();
       await expect(page.getByText(rider.trackingNumber, { exact: true })).toBeVisible();
 
-      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.scanParcelBarcode, exact: true }).click();
+      await page.getByRole('button', { name: EN_STRINGS.pickupDetail.continueScanningOne, exact: true }).click();
       const scanner = page.getByTestId('mobile-v2-stop-scan-scanner-input');
       await expect(scanner).toBeVisible();
       await expect(scanner).toBeFocused();
@@ -1821,7 +1821,7 @@ test.describe('rider pickup', () => {
             row(rider.routeStopId, strings).getByText(strings.pickupsScreen.statusPickedUp, { exact: true }),
           ).toBeVisible();
           await row(rider.routeStopId, strings).click();
-          const quantity = strings.pickupDetail.pickedOfExpected.replace('{picked}', language === 'ar' ? '١' : '1').replace('{expected}', language === 'ar' ? '١' : '1');
+          const quantity = language === 'ar' ? '١/١' : '1/1';
           for (const [size, dimensions] of [['desktop', desktop], ['phone', { width: 390, height: 844 }]] as const) {
             await page.setViewportSize(dimensions);
             const complete = page.getByText(quantity, { exact: true });

@@ -30,6 +30,7 @@ import {
   type HubLoadParcel,
   type HubTruck,
 } from "./mobile-v2-hub-rpc";
+import { joinHkFacts } from "./mobile-v2-hub-kit";
 import { MobileV2InboundDockScreen } from "./mobile-v2-inbound-dock-screen";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import { MobileV2LoaderManifestScreen } from "./mobile-v2-loader-manifest-screen";
@@ -273,7 +274,8 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
             locale={locale}
             bays={bays.map((b): MobileV2BayEntry => ({
               id: b.id,
-              driver: b.driver ?? parcelCount(b.count),
+              driver: b.driver ?? (b.transfer || b.exception ? b.label : null),
+              note: b.count > 0 ? parcelCount(b.count) : undefined,
               route: b.routeId,
               status: b.status ?? (b.count > 0 ? "waiting" : "free"),
               pct: b.loadedPct ?? 0,
@@ -286,7 +288,7 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
     if (activeTabId === "mobile-bay-detail") {
       const count = bayRead.data?.count ?? 0;
       return {
-        title: fill(strings.loaderScan.bay, { bay: bayName(bayId) }),
+        title: joinHkFacts([fill(strings.loaderScan.bay, { bay: bayName(bayId) }), bay?.driver ?? bay?.label ?? ""], locale),
         sub: bay?.routeId ?? "",
         onBack: () => setActiveTabId(bayReturnTab),
         body: wrap(bayRead, (
@@ -315,8 +317,9 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
       };
     }
     if (activeTabId === "mobile-loader-manifest") {
+      const hasManyRoutes = new Set(loadList.map((p) => p.route)).size > 1;
       return {
-        title: strings.trips.manifest,
+        title: strings.loaderToday.quickActionTiles.manifest,
         sub: loadRead.data === undefined ? "" : fill(copy.loadListSub, {
           parcels: parcelCount(loadList.length), routes: numeral(new Set(loadList.map((p) => p.route)).size),
         }),
@@ -330,7 +333,7 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
               id: `${p.routeStopId}:${p.boxId}`,
               code: p.barcode,
               destStopId: p.routeStopId,
-              stopLabel: fill(copy.stopGroup, { route: p.route, stop: numeral(p.stop) }),
+              stopLabel: joinHkFacts([hasManyRoutes ? p.route : "", fill(copy.stopGroup, { stop: numeral(p.stop) })], locale),
               weightKg: p.weightKg,
               cold: p.cold,
               scanned: p.status === "scanned",
@@ -346,7 +349,7 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
                 p_note: null,
                 p_idempotency_key: key,
               }), () => notify(
-                parcel.status === "missing" ? strings.routeLoad.pending : strings.manifestDetailScreen.statusNotes.missing,
+                parcel.status === "missing" ? strings.loaderManifestScreen.notLoaded : strings.manifestDetailScreen.statusNotes.missing,
                 "success",
               ));
             }}
@@ -398,12 +401,12 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
         const parcel = manifest?.parcels.find((p) => p.key === key);
         if (parcel === undefined) return;
         recordTripAction({ action, routeStopId: parcel.routeStopId, parcelId: parcel.parcelId }, () => notify(
-          action === "mark_missing" ? strings.manifestDetailScreen.statusNotes.missing : strings.routeLoad.pending,
+          action === "mark_missing" ? strings.manifestDetailScreen.statusNotes.missing : strings.loaderManifestScreen.notLoaded,
           "success",
         ));
       };
       return {
-        title: strings.trips.manifest,
+        title: strings.manifestDetailScreen.title,
         sub: leg,
         onBack: () => setActiveTabId("mobile-trip-detail"),
         body: wrap(tripRead, (
