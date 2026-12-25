@@ -1163,7 +1163,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.upsert_shipment_reference_number_v1(uuid,uuid,uuid,text,text,text,uuid,jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.upsert_shipment_reference_numbers_v1(uuid,uuid,uuid,jsonb,text,uuid,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.upsert_tenant_domain_event_policy(uuid,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
-  ('public.upsert_webhook_ingest_policy(text,uuid,jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.user_can_write()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.user_capability_eval_for_user_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.user_capability_eval_for_user_v1(uuid,text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
