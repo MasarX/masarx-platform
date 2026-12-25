@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createUiClient } from "@masarx/api";
 import { usePortal } from "../../_kit/client";
-import { record, text, type NameKind } from "./spec";
+import { record, text, type NameKind } from "./resource-spec";
 
 /** Stands where a name will be, for the moment it takes to read it. */
 export const LOADING_NAME = "…";

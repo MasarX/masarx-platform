@@ -9,7 +9,7 @@ import { EditDialog, useEditable } from "./edit-dialog";
 import { LinkTabs } from "./link-tabs";
 import { hasActions, ResourceActions, useRefresh } from "./resource-actions";
 import { RouteStops } from "./resource-list";
-import { isStatusKey, searchKeys, titleKey, type RelatedList, type ResourceSpec } from "./spec";
+import { isStatusKey, searchKeys, titleKey, type RelatedList, type ResourceSpec } from "./resource-spec";
 import { useProfile } from "./use-profile";
 
 /** Fields that only mean something to the system. */

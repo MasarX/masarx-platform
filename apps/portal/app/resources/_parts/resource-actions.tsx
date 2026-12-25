@@ -13,7 +13,7 @@ import { ActionDialog, useRunAction } from "./action-dialog";
 import { AssignDialog, canAssign } from "./assign-dialog";
 import { runsHere, takesMany } from "./run-action";
 import { useTransferStep } from "./use-transfer-step";
-import { alwaysPossible, possibleCommands, record, type ResourceSpec } from "./spec";
+import { alwaysPossible, possibleCommands, record, type ResourceSpec } from "./resource-spec";
 
 const CLAIM = "unassigned_exceptions.claim";
 

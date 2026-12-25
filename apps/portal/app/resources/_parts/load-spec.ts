@@ -25,7 +25,7 @@ import { extractLookupLabelMaps } from "../../../../../packages/ui/src/resource-
 import { buildHref } from "../../../../../packages/ui/src/url";
 import type { AppViewContextWithConfig } from "../../../../shared/app-layout";
 import type { ListRule } from "../../_kit/workbench-state";
-import type { RelatedList, ResourceSpec, SearchParams } from "./spec";
+import type { RelatedList, ResourceSpec, SearchParams } from "./resource-spec";
 
 /** Address words that are the page's own, never list filters. */
 const RESERVED = new Set(["id", "detail_open", "detail_layout", "limit", "offset", "page", "paging_mode", "sort", "direction", "view", "filters", "q", "open", "list", "lane"]);

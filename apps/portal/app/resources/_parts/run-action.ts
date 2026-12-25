@@ -1,5 +1,5 @@
 import type { UiCommandDefinition } from "@masarx/api";
-import { record, text } from "./spec";
+import { record, text } from "./resource-spec";
 
 export type Outcome = "done" | "waiting" | "blocked" | "notScanned" | "taken" | "failed";
 

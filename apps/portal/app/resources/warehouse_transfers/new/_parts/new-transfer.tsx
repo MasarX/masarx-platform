@@ -10,7 +10,7 @@ import { isTimeoutError, resolveUiRpcTimeoutMs, withTimeout } from "../../../../
 import { useUnsavedChangesGuard } from "../../../../../../../packages/ui/src/use-unsaved-changes";
 import { ActionButton, ActionLink, Blank, Card, Field, fieldClasses, Icon, Notice, PageHead, Screen } from "../../../../_kit";
 import { useFormat, usePortal, type Row } from "../../../../_kit/client";
-import { text } from "../../../_parts/spec";
+import { text } from "../../../_parts/resource-spec";
 import { fromZonedInput } from "../../../_parts/zoned";
 
 const TEST_ID = "portal-warehouse-transfer-manifest-create";

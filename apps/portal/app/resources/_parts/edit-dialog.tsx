@@ -9,7 +9,7 @@ import { hasCapability } from "../../../../../packages/ui/src/capabilities";
 import { isUuidValue } from "../../../../../packages/ui/src/resource-utils";
 import { ActionButton, Field, fieldClasses, Notice } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
-import { changedFields, type ResourceSpec } from "./spec";
+import { changedFields, type ResourceSpec } from "./resource-spec";
 import type { Fields } from "./use-fields";
 import { fromZonedInput, toZonedInput } from "./zoned";
 

@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import type { UiSort } from "@masarx/api";
 import { Chip, type Tone } from "../../_kit";
 import { useFormat, type Row, type WorkbenchColumn, type WorkbenchFilter, type WorkbenchView } from "../../_kit/client";
-import { isCounted, isolate, isStatusKey, joinFacts, orderColumns, record, searchKeys, startsHidden, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
+import { isCounted, isolate, isStatusKey, joinFacts, orderColumns, record, searchKeys, startsHidden, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./resource-spec";
 import { OneLine, useFields } from "./use-fields";
 
 type Status = { label: string; tone: Tone };

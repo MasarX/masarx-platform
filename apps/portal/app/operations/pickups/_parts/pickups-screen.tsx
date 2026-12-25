@@ -8,7 +8,7 @@ import { ActionButton, ActionLink, Blank, Chip, Facts, Notice, PageHead, Screen,
 import { useFormat, usePortal, Workbench, type Row, type WorkbenchColumn, type WorkbenchView } from "../../../_kit/client";
 import { AssignDialog, canAssign } from "../../../resources/_parts/assign-dialog";
 import { LinkTabs } from "../../../resources/_parts/link-tabs";
-import { record, text } from "../../../resources/_parts/spec";
+import { record, text } from "../../../resources/_parts/resource-spec";
 import { OneLine, useFields } from "../../../resources/_parts/use-fields";
 import { NewPickup } from "./new-pickup";
 import { NewRun } from "./new-run";

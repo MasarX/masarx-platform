@@ -1,7 +1,7 @@
 import { portalPage } from "../../_kit/portal-page";
 import { exceptionOptions, firstExceptionList } from "../../resources/_parts/areas";
 import { ResourceScreen } from "../../resources/_parts/resource-screen";
-import type { SearchParams } from "../../resources/_parts/spec";
+import type { SearchParams } from "../../resources/_parts/resource-spec";
 
 export default portalPage<{ searchParams: SearchParams }>((context, { searchParams }) => {
   const key = firstExceptionList(context, searchParams.lane);

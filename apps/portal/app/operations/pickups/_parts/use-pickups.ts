@@ -6,7 +6,7 @@ import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import type { Tone } from "../../../_kit";
 import { useFormat, usePortal, type Row } from "../../../_kit/client";
-import { record, text } from "../../../resources/_parts/spec";
+import { record, text } from "../../../resources/_parts/resource-spec";
 
 export type PickupKind = "requests" | "waves" | "failures";
 

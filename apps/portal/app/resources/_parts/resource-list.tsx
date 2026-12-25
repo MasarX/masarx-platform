@@ -10,7 +10,7 @@ import { ActionButton, ActionLink, buttonClasses, Chip, Facts, Icon, Notice, Pag
 import { useFormat, usePortal, Workbench, type Row, type WorkbenchView } from "../../_kit/client";
 import { LinkTabs, type LinkTab } from "./link-tabs";
 import { BulkDialog, ResourceActions, useBulk } from "./resource-actions";
-import { isStatusKey, record, statusTone, text, type ResourceSpec } from "./spec";
+import { isStatusKey, record, statusTone, text, type ResourceSpec } from "./resource-spec";
 import { useProfile } from "./use-profile";
 
 export type ListHead = {

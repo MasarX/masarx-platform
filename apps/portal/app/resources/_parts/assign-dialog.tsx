@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ActionButton, Field, fieldClasses, Notice } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
-import { record, text } from "./spec";
+import { record, text } from "./resource-spec";
 
 type Option = { value: string; label: string };
 type Options = Record<"drivers" | "vehicles" | "partners" | "branches", Option[]>;

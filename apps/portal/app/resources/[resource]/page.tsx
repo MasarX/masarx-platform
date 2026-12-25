@@ -1,7 +1,7 @@
 import { portalPage } from "../../_kit/portal-page";
 import { listOptions } from "../_parts/areas";
 import { ResourceScreen } from "../_parts/resource-screen";
-import type { SearchParams } from "../_parts/spec";
+import type { SearchParams } from "../_parts/resource-spec";
 
 type PageProps = { params: { resource: string }; searchParams: SearchParams };
 

@@ -6,7 +6,7 @@ import { ActionLink, Blank, Card, Facts, PageHead, Screen, Technical } from "../
 import { loadSpec, type SpecResult } from "./load-spec";
 import { ResourceList, type ListHead } from "./resource-list";
 import { ResourceRecord } from "./resource-record";
-import type { SearchParams } from "./spec";
+import type { SearchParams } from "./resource-spec";
 
 const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
 

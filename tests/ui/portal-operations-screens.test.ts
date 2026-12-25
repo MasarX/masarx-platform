@@ -5,7 +5,7 @@ import { firstExceptionList, listOptions } from "../../apps/portal/app/resources
 import { assignmentCall, canAssign, pickupOwned } from "../../apps/portal/app/resources/_parts/assign-dialog";
 import { outcomeOf, runEach, runFields, runPayload, runsHere, takesMany } from "../../apps/portal/app/resources/_parts/run-action";
 import { transferStep } from "../../apps/portal/app/resources/_parts/use-transfer-step";
-import { changedFields, orderColumns, possibleCommands, searchKeys, titleKey } from "../../apps/portal/app/resources/_parts/spec";
+import { changedFields, orderColumns, possibleCommands, searchKeys, titleKey } from "../../apps/portal/app/resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../apps/portal/app/resources/_parts/zoned";
 import { safeReturn, splitNumbers, transferProblem } from "../../apps/portal/app/resources/warehouse_transfers/new/_parts/new-transfer";
 import { suggestCode } from "../../apps/portal/app/resources/warehouse_transfers/new/_parts/suggest-code";

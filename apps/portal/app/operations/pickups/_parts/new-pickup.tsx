@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
 import { usePortal, type Row } from "../../../_kit/client";
-import { text } from "../../../resources/_parts/spec";
+import { text } from "../../../resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
 
 const ADDRESS = ["line1", "line2", "building_number", "district", "city", "province", "postal_code", "country", "additional_directions"] as const;

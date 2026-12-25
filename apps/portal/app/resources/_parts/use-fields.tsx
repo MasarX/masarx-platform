@@ -14,7 +14,7 @@ import {
 import { resolveTrustedExternalDataUrl } from "../../../../../packages/ui/src/url-guard";
 import { Chip } from "../../_kit";
 import { useFormat, usePortal, type Row, type WorkbenchColumn } from "../../_kit/client";
-import { isObjectKey, isStatusKey, nameKind, record, statusTone, text, type NameKind } from "./spec";
+import { isObjectKey, isStatusKey, nameKind, record, statusTone, text, type NameKind } from "./resource-spec";
 import { useNames } from "./use-names";
 
 const RECORD_PAGES: Partial<Record<NameKind, string>> = {
