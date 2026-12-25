@@ -16,6 +16,7 @@ const TITLES: Record<string, string> = {
   "/resources/label_jobs": "labels",
   "/labels/designer": "labelDesigner",
   "/help": "support",
+  "/releases": "releases",
   "/operations/routes": "routes",
   "/operations/routes/*": "routes",
   "/resources/routes": "routes",
