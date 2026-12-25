@@ -17,7 +17,7 @@ const { pool } = createDbHarness({
 });
 const EFFECT_CAPABILITY_KEY = 'manual_review.read';
 const EFFECT_NAVIGATION_ITEM_ID = 'portal-approvals';
-const EFFECT_NAVIGATION_LABEL = 'Approvals';
+const EFFECT_NAVIGATION_LABEL = 'Reviews';
 
 function buildAccessPolicyWithRequesterEffect({ requesterUserId, includeEffect }) {
   const requesterRole = 'e2e_access_policy_requester';
