@@ -13,7 +13,14 @@ const messages = {
     edit: 'Edit',
     publish: 'Publish',
     archive: 'Archive',
-    columns: { version: 'Version', title: 'Title', status: 'State', changes: 'Changes', published: 'Published', updated: 'Last change' },
+    columns: {
+      version: 'Version',
+      title: 'Title',
+      status: 'State',
+      changes: 'Changes',
+      published: 'Published',
+      updated: 'Last change',
+    },
     editor: {
       back: 'Back to releases',
       newTitle: 'New release',
@@ -38,7 +45,8 @@ const messages = {
       removeChange: 'Remove change {number}',
       saveDraft: 'Save draft',
       save: 'Save',
-      incomplete: 'To publish, add a version and at least one change, and write every text in English and Arabic.',
+      incomplete:
+        'To publish, add a version and at least one change, and write every text in English and Arabic.',
     },
     done: {
       saved: 'Saved · {version}',

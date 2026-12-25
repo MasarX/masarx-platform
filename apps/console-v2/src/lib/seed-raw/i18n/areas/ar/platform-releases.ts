@@ -16,7 +16,14 @@ const messages: CatalogShape<typeof English> = {
     edit: 'تعديل',
     publish: 'نشر',
     archive: 'أرشفة',
-    columns: { version: 'الإصدار', title: 'العنوان', status: 'الحالة', changes: 'التغييرات', published: 'تاريخ النشر', updated: 'آخر تغيير' },
+    columns: {
+      version: 'الإصدار',
+      title: 'العنوان',
+      status: 'الحالة',
+      changes: 'التغييرات',
+      published: 'تاريخ النشر',
+      updated: 'آخر تغيير',
+    },
     editor: {
       back: 'العودة إلى الإصدارات',
       newTitle: 'إصدار جديد',
