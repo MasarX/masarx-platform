@@ -75,10 +75,16 @@ function setup({ recipientId = null, capabilities = ['all'], locale = 'en', lock
       shipment: { id: 'shp_1', recipient_id: recipient.id, recipient },
     };
   });
-  renderWithProviders(<ShipmentContextPanel shipmentId="shp_1" initialTab="recipient" />, {
-    capabilities,
-    locale,
-  });
+  renderWithProviders(
+    <ShipmentContextPanel
+      shipmentId="shp_1"
+      initialTab="recipient"
+      directoryOverride={
+        { id: 'shp_1', recipient_label: people.find((row) => row.id === recipientId)?.name ?? null } as never
+      }
+    />,
+    { capabilities, locale },
+  );
   return { user: userEvent.setup(), save, list };
 }
 
@@ -158,6 +164,8 @@ describe('Set the recipient of a shipment', () => {
         idempotency_key: expect.any(String),
       }),
     );
+    // The summary above the sections follows, even though the list row it opened with is old.
+    await waitFor(() => expect(screen.queryByText(CURRENT.name)).toBeNull());
   });
 
   it('checks the form before sending and moves to the field to fix', async () => {

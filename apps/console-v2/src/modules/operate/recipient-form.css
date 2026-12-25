@@ -24,6 +24,10 @@
   justify-self: start;
   margin-block-start: var(--s-1);
 }
+/* Always present so it is announced; takes no room while empty. */
+.shipment-recipient__saved:empty {
+  margin-block-start: calc(-1 * var(--s-3));
+}
 .shipment-recipient__saved:not(:empty) {
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-3);
