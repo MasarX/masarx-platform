@@ -97,6 +97,8 @@ const ROUTES = [
   ['insights-domain-events', '/insights/domain-events'],
   ['platform-config', '/platform/config'],
   ['platform-access', '/platform/access'],
+  ['platform-subscription', '/platform/subscription'],
+  ['platform-plans', '/platform/plans'],
   ['platform-organizations', '/platform/organizations'],
   ['platform-mobile-policy', '/platform/mobile-policy'],
   ['platform-labels', '/platform/labels'],
