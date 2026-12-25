@@ -67,8 +67,6 @@ const ROUTES: Array<[string, string]> = [
   // parity feature-flag management surface (feature_flags table).
   ['Platform Feature Flags', '/platform/feature-flags'],
   ['Platform Releases', '/platform/releases'],
-  ['Plan and billing', '/platform/subscription'],
-  ['Plans and subscriptions', '/platform/plans'],
   ['Onboarding Readiness', '/platform/onboarding-readiness'],
   ['Release Proof', '/platform/release-proof'],
   ['Tenants', '/platform/tenants'],
