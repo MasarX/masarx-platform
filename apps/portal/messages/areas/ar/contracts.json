@@ -197,8 +197,8 @@
     "kinds": {
       "pay": "للدفع",
       "receive": "للاستلام",
-      "payReversed": "معكوسة، لم تعد مستحقة",
-      "receiveReversed": "معكوسة، لن تُستلم"
+      "payReversed": "معكوسة",
+      "receiveReversed": "معكوسة"
     }
   },
   "events": {

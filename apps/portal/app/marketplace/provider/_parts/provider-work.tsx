@@ -9,7 +9,7 @@ import { ActionButton, ActionLink, Blank, Card, Chip, Field, fieldClasses, Notic
 import { useFormat, usePortal } from "../../../_kit/client";
 import { loadCompanyNames, unique } from "../../_partner/queries";
 import {
-  accepted, agreedPrice, FINISHABLE_WORK, isOpenRequest, isoToWallTime, parseAmount, record, records, splitList, text, wallTimeToIso, type Json,
+  accepted, agreedPrice, FINISHABLE_WORK, isOpenRequest, isolate, isoToWallTime, joinFacts, parseAmount, record, records, splitList, text, wallTimeToIso, type Json,
 } from "../../_partner/records";
 import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, NoAccess, ReadFailed, ShortList, usePriceText, useStatus, useWord } from "../../_partner/shared";
 
@@ -98,8 +98,8 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
   const offerById = new Map(offers.map((offer) => [offer.id, offer]));
   const workByContract = new Map(work.map((entry) => [entry.contract_id, entry]));
   const company = (id: unknown) => names.get(text(id)) ?? "";
-  const line = (...parts: unknown[]) => parts.filter(Boolean).join(" · ");
-  const titleOf = (requestId: unknown, entry?: Json) => text(requestById.get(requestId)?.title) || text(record(entry?.summary).title) || t("untitledRequest");
+  const titleOf = (requestId: unknown, entry?: Json) =>
+    isolate(text(requestById.get(requestId)?.title) || text(record(entry?.summary).title)) || t("untitledRequest");
   const dueOf = (entry: Json) => text(record(requestById.get(entry.request_id)?.request_details).service_date);
   const today = isoToWallTime(new Date().toISOString(), timeZone).slice(0, 10);
 
@@ -125,7 +125,7 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
   );
   const requestFacts = (request: Json) => {
     const details = record(request.request_details);
-    return line(
+    return joinFacts(
       company(request.requester_organization_id),
       text(details.city),
       typeof details.shipment_capacity === "number" ? t("shipments", { count: details.shipment_capacity }) : "",
@@ -161,10 +161,10 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
               </div>
               <h2 className="text-base font-semibold"><bdi>{titleOf(award.request_id)}</bdi></h2>
               <p className="text-ui-muted">
-                {line(company(award.requester_organization_id), priceText(agreedPrice({ offer, award, request: requestById.get(award.request_id) })))}
+                {joinFacts(company(award.requester_organization_id), priceText(agreedPrice({ offer, award, request: requestById.get(award.request_id) })))}
               </p>
               <p className="text-[13px] text-ui-subtle">
-                {line(dueOf(award) ? t("forDay", { day: format.day(dueOf(award)) }) : "", proof ? t("award.proof", { list: proof }) : "", text(award.award_reason))}
+                {joinFacts(dueOf(award) ? t("work.due", { day: format.day(dueOf(award)) }) : "", proof ? t("award.proof", { list: proof }) : "", text(award.award_reason))}
               </p>
             </div>
             {mayAnswer ? (
@@ -193,7 +193,7 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
                         title={titleOf(entry.request_id, entry)}
                         sub={
                           <>
-                            {line(company(entry.requester_organization_id), typeof estimate === "number" ? t("shipments", { count: estimate }) : "")}
+                            {joinFacts(company(entry.requester_organization_id), typeof estimate === "number" ? t("shipments", { count: estimate }) : "")}
                             {due ? <span className={late ? "font-medium text-ui-danger" : undefined}> · {late ? t("work.late", { day: format.day(due) }) : t("work.due", { day: format.day(due) })}</span> : null}
                           </>
                         }
@@ -238,8 +238,8 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
                           ) : null
                         }
                       >
-                        {text(request.summary) ? <p className="mt-1 text-[13px]">{text(request.summary)}</p> : null}
-                        {offer?.status === "countered" && text(offer.message) ? <p className="mt-1 text-[13px] text-ui-muted">{text(offer.message)}</p> : null}
+                        {text(request.summary) ? <p className="mt-1 text-[13px]"><bdi>{text(request.summary)}</bdi></p> : null}
+                        {offer?.status === "countered" && text(offer.message) ? <p className="mt-1 text-[13px] text-ui-muted"><bdi>{text(offer.message)}</bdi></p> : null}
                       </Item>
                     );
                   }}

@@ -7,6 +7,10 @@ export const record = (value: unknown): Json =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 export const records = (value: unknown): Json[] =>
   Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)) : [];
+/** Text people typed keeps its own direction inside a sentence of the other one. */
+export const isolate = (value: string) => (value ? `\u2068${value}\u2069` : "");
+/** One line of short facts, each with its own direction. */
+export const joinFacts = (...parts: unknown[]) => parts.filter(Boolean).map((part) => isolate(String(part))).join(" · ");
 export const words = (value: unknown) => text(value).replace(/[_-]+/g, " ");
 
 /** Grey not started or closed, blue moving, green done, amber needs an answer, red in trouble. */

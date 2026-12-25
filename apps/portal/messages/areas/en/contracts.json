@@ -197,8 +197,8 @@
     "kinds": {
       "pay": "To pay",
       "receive": "To receive",
-      "payReversed": "Reversed, no longer owed",
-      "receiveReversed": "Reversed, not received"
+      "payReversed": "Reversed",
+      "receiveReversed": "Reversed"
     }
   },
   "events": {

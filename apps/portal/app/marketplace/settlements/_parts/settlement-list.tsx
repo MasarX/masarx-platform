@@ -71,7 +71,7 @@ export function SettlementList() {
             { key: "company", label: t("columns.company"), value: company },
             { key: "kind", label: t("payments.type"), value: (row) => kind(row).label, cell: (row) => <Chip tone={kind(row).tone}>{kind(row).label}</Chip> },
             { key: "status", label: t("columns.status"), sortable: true, value: (row) => statusOf(row.status).label },
-            { key: "created_at", label: t("payments.date"), sortable: true, value: (row) => format.date(row.created_at) },
+            { key: "created_at", label: t("payments.date"), sortable: true, value: (row) => format.date(row.created_at), cell: (row) => <span className="whitespace-nowrap">{format.date(row.created_at)}</span> },
             { key: "amount", label: t("payments.amount"), align: "end", value: loadedAmount, cell: (row) => <Amount row={row} /> },
           ]}
           panel={(row) => (

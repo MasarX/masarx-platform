@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { ActionButton, ActionLink, Chip, Facts, Field, fieldClasses, PageHead, Screen, type Tone } from "../../../_kit";
 import { useFormat, usePortal, Workbench } from "../../../_kit/client";
 import { listAll, unique } from "../../_partner/queries";
-import { accepted, OPEN_REQUEST, poolAnswer, record, records, text, type Json, type PoolAnswer } from "../../_partner/records";
+import { accepted, isolate, OPEN_REQUEST, poolAnswer, record, records, text, type Json, type PoolAnswer } from "../../_partner/records";
 import { ActionDialog, DoneNotice, NoAccess, ReadFailed } from "../../_partner/shared";
 
 const ANSWER_TONES: Record<PoolAnswer, Tone> = {
@@ -131,15 +131,15 @@ export function PoolList() {
       {dialog?.kind === "invite" ? <InviteDialog onClose={() => setDialog(null)} onDone={(message) => void finish(message)} /> : null}
       {dialog?.kind === "remove" ? (
         <ActionDialog
-          title={t("removeTitle", { partner: partner(dialog.row) })}
-          description={t("removeText", { request: request(dialog.row) })}
+          title={t("removeTitle", { partner: isolate(partner(dialog.row)) })}
+          description={t("removeText", { request: isolate(request(dialog.row)) })}
           submit={t("remove")}
           kind="danger"
           testId="portal-marketplace-private-pools-remove"
           onClose={() => setDialog(null)}
           onSubmit={async () => {
             await changePool(text(dialog.row.request_id), (pool) => pool.filter((id) => id !== dialog.row.supplier_organization_id));
-            void finish(t("removed", { partner: partner(dialog.row) }));
+            void finish(t("removed", { partner: isolate(partner(dialog.row)) }));
           }}
         />
       ) : null}
@@ -195,7 +195,7 @@ function InviteDialog({ onClose, onDone }: { onClose: () => void; onDone: (messa
         const partnerId = text(data.get("partner"));
         await changePool(text(data.get("request")), (pool) => (pool.includes(partnerId) ? pool : [...pool, partnerId]));
         const chosen = partners.find((row) => row.organization_id === partnerId);
-        onDone(t("invited", { partner: text(chosen?.display_name) }));
+        onDone(t("invited", { partner: isolate(text(chosen?.display_name) || text(chosen?.legal_name)) }));
       }}
     >
       <Field label={t("columns.request")} htmlFor="pool-request">

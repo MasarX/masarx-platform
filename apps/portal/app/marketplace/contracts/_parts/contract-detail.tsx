@@ -10,7 +10,7 @@ import { ActionButton, ActionLink, Blank, Card, Chip, Facts, Field, fieldClasses
 import { useFormat, usePortal } from "../../../_kit/client";
 import { loadCompanyNames, unique } from "../../_partner/queries";
 import {
-  accepted, agreedPrice, FINISHABLE_WORK, OPEN_DISPUTE, paymentState, record, records, RefusedError, text, words,
+  accepted, agreedPrice, FINISHABLE_WORK, isolate, joinFacts, OPEN_DISPUTE, paymentState, record, records, RefusedError, text, words,
   type Json, type PaymentState,
 } from "../../_partner/records";
 import { ActionDialog, DoneNotice, Item, LoadingBlock, Metrics, NoAccess, ReadFailed, usePriceText, useStatus, useWord } from "../../_partner/shared";
@@ -97,7 +97,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
   const partnerId = text(contract.supplier_organization_id);
   const isCustomer = customerId === organization?.id;
   const isPartner = partnerId === organization?.id;
-  const company = (id: unknown) => names.get(text(id)) || (text(id) === customerId ? t("theCustomer") : t("thePartner"));
+  const company = (id: unknown) => isolate(names.get(text(id)) ?? "") || (text(id) === customerId ? t("theCustomer") : t("thePartner"));
   const ownEvents = records(data.finance_events).filter((event) => staff || event.organization_id === organization?.id);
 
   const price = agreedPrice({ offer, award, contract, request });
@@ -110,7 +110,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
   const mayDispute = can("marketplace_disputes.write") && (isCustomer || isPartner);
   const firstReady = states.find(({ state }) => state === "ready")?.entry;
   const name = text(request.title) || text(record(work[0]?.summary).title) || t("untitled", { date: format.date(contract.created_at) });
-  const workName = (entry: Json) => text(record(entry.summary).title) || t("workPackage");
+  const workName = (entry: Json) => isolate(text(record(entry.summary).title)) || t("workPackage");
   const status = openDisputes.length ? { label: t("status.disputed"), tone: "danger" as const } : statusOf(contract.status);
 
   // Read again after every try: when an answer is lost, the page shows what was really saved.
@@ -157,13 +157,13 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
   const performance = (entry: Json) => {
     const given = record(record(entry.metadata).proof);
     const estimate = record(entry.summary).shipment_estimate;
-    return [
+    return joinFacts(
       typeof given.delivered === "number" ? t("work.delivered", { count: given.delivered }) : "",
       typeof given.returned === "number" ? t("work.returned", { count: given.returned }) : "",
       typeof given.delivered !== "number" && typeof estimate === "number" ? t("work.planned", { count: estimate }) : "",
       given.proof_quality ? t("work.quality", { score: format.number(given.proof_quality) }) : "",
       entry.completed_at ? t("work.finishedOn", { date: format.date(entry.completed_at) }) : "",
-    ].filter(Boolean).join(" · ");
+    );
   };
   const workAction = (entry: Json, state: PaymentState) => {
     if (state === "ready" && maySettle) {
@@ -237,7 +237,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                         }
                       >
                         {state === "disputed" ? <p className="mt-1 text-[13px] text-ui-danger">{t("work.blocked")}</p> : null}
-                        {text(record(record(entry.metadata).proof).notes) ? <p className="mt-1 text-[13px]">{text(record(record(entry.metadata).proof).notes)}</p> : null}
+                        {text(record(record(entry.metadata).proof).notes) ? <p className="mt-1 text-[13px]"><bdi>{text(record(record(entry.metadata).proof).notes)}</bdi></p> : null}
                       </Item>
                     ))}
                   </ul>
@@ -254,14 +254,14 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                       <Item
                         key={text(dispute.id)}
                         title={text(dispute.title) || t("dispute.untitled")}
-                        sub={[
+                        sub={joinFacts(
                           t.has(`dispute.categories.${text(dispute.category)}`) ? t(`dispute.categories.${text(dispute.category)}`) : words(dispute.category),
                           t("dispute.openedBy", { company: company(dispute.opened_by_organization_id), date: format.date(dispute.created_at) }),
-                        ].filter(Boolean).join(" · ")}
+    )}
                         chip={statusOf(dispute.status)}
                       >
-                        {text(dispute.description) ? <p className="mt-1">{text(dispute.description)}</p> : null}
-                        {text(dispute.resolution) ? <p className="mt-1 text-[13px] text-ui-muted">{t("dispute.resolution", { text: text(dispute.resolution) })}</p> : null}
+                        {text(dispute.description) ? <p className="mt-1"><bdi>{text(dispute.description)}</bdi></p> : null}
+                        {text(dispute.resolution) ? <p className="mt-1 text-[13px] text-ui-muted">{t("dispute.resolution", { text: isolate(text(dispute.resolution)) })}</p> : null}
                       </Item>
                     ))}
                   </ul>
@@ -278,10 +278,10 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                       <Item
                         key={text(event.id)}
                         title={t.has(`events.${text(event.event_type)}`) ? t(`events.${text(event.event_type)}`) : words(event.event_type)}
-                        sub={[staff ? company(event.organization_id) : "", format.dateTime(event.occurred_at)].filter(Boolean).join(" · ")}
+                        sub={joinFacts(staff ? company(event.organization_id) : "", format.dateTime(event.occurred_at))}
                         actions={<bdi className="font-medium tabular-nums">{format.money(event.amount, event.currency)}</bdi>}
                       >
-                        {text(record(event.metadata).reason) ? <p className="mt-1 text-[13px]">{text(record(event.metadata).reason)}</p> : null}
+                        {text(record(event.metadata).reason) ? <p className="mt-1 text-[13px]"><bdi>{text(record(event.metadata).reason)}</bdi></p> : null}
                       </Item>
                     ))}
                   </ul>

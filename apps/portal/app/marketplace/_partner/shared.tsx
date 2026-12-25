@@ -161,7 +161,7 @@ export function ActionDialog({ title, description, submit, kind = "main", onSubm
 export function DoneNotice({ message, onClose, testId }: { message: string; onClose: () => void; testId: string }) {
   const t = useTranslations("portal.contracts");
   return (
-    <div role="status">
+    <div role="status" className={message ? undefined : "absolute"}>
       {message ? (
         <Notice tone="success" icon="check" data-testid={testId} actions={<ActionButton kind="quiet" size="sm" icon="x" aria-label={t("close")} onClick={onClose} />}>
           {message}

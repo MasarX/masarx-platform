@@ -174,12 +174,12 @@ Sources:
 | Marketplace requests | `/marketplace/requests` | loading, empty, error, denied, stale | Marketplace demand board for tenant requesters. |
 | Marketplace request create | `/marketplace/requests/new` | loading, error, denied, submitted | Schema-driven request composer using request-kind registry metadata. |
 | Marketplace request workspace | `/marketplace/requests/:id` | loading, error, denied, stale, submitted | Request detail with release, counter, award, and work-package timeline. |
-| Marketplace provider workboard | `/marketplace/provider` | loading, empty, error, denied, stale, submitted | Provider-facing board for offers, pending awards, availability, and active work packages. |
-| Marketplace private pools | `/marketplace/private-pools` | loading, empty, error, denied, stale, submitted | Preferred provider and pool membership management. |
+| Marketplace provider workboard | `/marketplace/provider` | loading, empty, error, denied, submitted | A partner's own work: awards to answer, work to finish, open requests and offers, availability and active contracts. A company without a partner profile is told so. |
+| Marketplace private pools | `/marketplace/private-pools` | loading, empty, error, denied, submitted | Who is invited to each private request and what they answered; invite or remove a partner. A partner sees only its own invitations. |
 | Marketplace network | `/marketplace/network` | loading, empty, error, denied, stale | Curated network browse and eligibility visibility preview. |
-| Marketplace contracts | `/marketplace/contracts` | loading, empty, error, denied, stale | Contract list for awarded marketplace work. |
-| Marketplace contract room | `/marketplace/contracts/:id` | loading, error, denied, stale, submitted | Contract room with terms, milestones, dispute entry, and settlement summary. |
-| Marketplace settlements | `/marketplace/settlements` | loading, empty, error, denied, stale, submitted | Internal settlement visibility for tenant-side marketplace work. |
+| Marketplace contracts | `/marketplace/contracts` | loading, empty, error, denied | Contracts with company, status and open disputes; search, views and side panel over the newest 600. |
+| Marketplace contract room | `/marketplace/contracts/:id` | loading, not found, error, denied, submitted | Terms, work and payment, disputes and recorded payments; approve or reverse a payment and open a dispute. |
+| Marketplace settlements | `/marketplace/settlements` | loading, empty, error, denied | The company's own marketplace payments and reversals, with amount and currency; each row opens its contract. |
 | Marketplace work packages | `/marketplace/work-packages` | loading, empty, error, denied, stale | Awarded execution bridge from contract to operational work packages. |
 | My tasks | `/workflows/tasks` | loading, empty, error, denied | Personal/manual task listing. |
 | Workflow overlaps | `/workflows/overlaps` | loading, empty, error, denied, stale | Overlap/conflict analysis workspace. |
