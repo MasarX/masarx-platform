@@ -788,6 +788,7 @@ test("resource table uses open mode to control row href", () => {
       ]}
       items={[{ id: "123", name: "Shipment 123" }]}
       idKey="id"
+      resourceKey="shipments"
       baseHref="/resources/shipments"
     />
   );
@@ -800,6 +801,24 @@ test("resource table uses open mode to control row href", () => {
   const href = link.getAttribute("href");
   expect(href).toContain("detail_layout=full");
   expect(href).toContain("id=123");
+  expect(href).not.toContain("detail_open");
+  expect(localStorage.getItem("detail-mode:shipments")).toBe("full");
+  fireEvent.click(link);
+  expect(pushMock).toHaveBeenLastCalledWith(href);
+
+  // Center peek and side peek share a route but retain distinct preferences.
+  for (const mode of ["modal", "peek"]) {
+    fireEvent.change(openModeSelect, { target: { value: mode } });
+    expect(openModeSelect).toHaveValue(mode);
+    expect(localStorage.getItem("detail-mode:shipments")).toBe(mode);
+    const current = screen.getByRole("link", { name: /Shipment 123/i });
+    const target = "/resources/shipments?id=123&detail_open=1";
+    expect(current).toHaveAttribute("href", target);
+    pushMock.mockClear();
+    fireEvent.click(current);
+    expect(pushMock).toHaveBeenLastCalledWith(target);
+  }
+  localStorage.removeItem("detail-mode:shipments");
 });
 
 test("resource table shows paging mode selector when enabled", () => {

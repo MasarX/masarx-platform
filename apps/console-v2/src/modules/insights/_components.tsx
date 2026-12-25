@@ -32,7 +32,10 @@ export interface RangeChipsProps {
   label?: string;
 }
 
+// The chips wrap onto a new line on a phone instead of breaking inside a word.
+const GROUP_STYLE = { flexWrap: 'wrap' } as const;
 const CHIP_BTN_STYLE = {
+  flex: 'none',
   background: 'none',
   border: 0,
   padding: 0,
@@ -49,7 +52,7 @@ export function RangeChips({ value, onChange, label }: RangeChipsProps) {
   const resolvedLabel = label ?? t('insightsCommon.timeRange');
   const options = getRangeOptions(t);
   return (
-    <div role="group" aria-label={resolvedLabel} className="view-bar__group">
+    <div role="group" aria-label={resolvedLabel} className="view-bar__group" style={GROUP_STYLE}>
       <span className="eyebrow" aria-hidden>
         {resolvedLabel}
       </span>
@@ -68,7 +71,6 @@ export function RangeChips({ value, onChange, label }: RangeChipsProps) {
               label={opt.label}
               kind={active ? 'info' : 'neutral'}
               size="xs"
-              className="mono"
             />
           </button>
         );
@@ -94,7 +96,7 @@ export function ScopeChips({ value, onChange, label }: ScopeChipsProps) {
   // registry has not yet resolved, so the chip rail never renders empty.
   const options = useScopeOptions();
   return (
-    <div role="group" aria-label={resolvedLabel} className="view-bar__group">
+    <div role="group" aria-label={resolvedLabel} className="view-bar__group" style={GROUP_STYLE}>
       <span className="eyebrow" aria-hidden>
         {resolvedLabel}
       </span>
@@ -115,7 +117,6 @@ export function ScopeChips({ value, onChange, label }: ScopeChipsProps) {
               label={chipLabel}
               kind={active ? 'info' : 'neutral'}
               size="xs"
-              className="mono"
             />
           </button>
         );

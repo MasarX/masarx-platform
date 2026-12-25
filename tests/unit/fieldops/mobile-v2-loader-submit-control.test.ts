@@ -1,6 +1,5 @@
 import { parseMobileV2LoaderPolicy } from "../../../apps/fieldops/src/mobile-v2-loader-policy";
 import {
-  MOBILE_V2_LOADER_INLINE_SUBMIT_TEST_ID,
   MOBILE_V2_LOADER_STICKY_SUBMIT_TEST_ID,
   buildMobileV2LoaderSubmitControlState,
 } from "../../../apps/fieldops/src/mobile-v2-loader-submit-control";
@@ -26,11 +25,9 @@ describe("buildMobileV2LoaderSubmitControlState", () => {
 
     expect(state).toMatchObject({
       disabled: false,
-      inlineVisible: true,
       label: "Submit 1 scan",
       pendingScanCount: 1,
       stickyTestId: MOBILE_V2_LOADER_STICKY_SUBMIT_TEST_ID,
-      inlineTestId: MOBILE_V2_LOADER_INLINE_SUBMIT_TEST_ID,
       willConfirmBulk: false,
     });
   });
@@ -44,7 +41,6 @@ describe("buildMobileV2LoaderSubmitControlState", () => {
     });
 
     expect(state.disabled).toBe(false);
-    expect(state.inlineVisible).toBe(true);
     expect(state.label).toBe("Confirm 4 scans");
     expect(state.willConfirmBulk).toBe(true);
   });
@@ -58,7 +54,6 @@ describe("buildMobileV2LoaderSubmitControlState", () => {
     });
 
     expect(state.disabled).toBe(true);
-    expect(state.inlineVisible).toBe(false);
     expect(state.label).toBe("Submit 0 scans");
   });
 
@@ -72,7 +67,6 @@ describe("buildMobileV2LoaderSubmitControlState", () => {
 
     expect(state.allVisibleScansConfirmed).toBe(true);
     expect(state.disabled).toBe(true);
-    expect(state.inlineVisible).toBe(false);
     expect(state.label).toBe("Scans confirmed");
   });
 });

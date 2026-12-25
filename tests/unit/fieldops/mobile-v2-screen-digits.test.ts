@@ -143,7 +143,7 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     codExpected: 150, codCurrency: "SAR",
     blockers: ["A", "B", "C", "D", "E", "F"].map((key) => ({ key, title: `Check ${key}` })),
     activeStop: { id: "stop-1", seq: 5, customer: "Test Recipient", address: "Test Address", sla: "10:30", cod: 50, codCurrency: "SAR", fragile: false, parcels: 47 },
-    onOpenPreShift: noop, onOptimizeRoute: noop, onContinueStop: noop,
+    onOpenPreShift: noop, onShowLateStops: noop, onContinueStop: noop,
   }));
   const text = shown();
   const t = strings.today;
@@ -151,9 +151,9 @@ test.each(TODAY_LOCALES)("today shows every count and the distance in %s digits"
     t.preShiftNeeded.replace("{count}", d.blockers),
     `${d.done}/${d.total}`,
     `${d.pct}%`,
-    strings === EN_STRINGS ? "4 pending · 1 failed" : d === LATIN ? "4 معلّقات · فاشلة واحدة" : "٤ معلّقات · فاشلة واحدة",
+    strings === EN_STRINGS ? "4 to go, 1 failed" : d === LATIN ? "بقي 4، فاشلة واحدة" : "بقي ٤، فاشلة واحدة",
     strings.stop.distanceKm.replace("{km}", d.km),
-    strings === EN_STRINGS ? "7 stops at SLA risk" : d === LATIN ? "محطات معرّضة لخطر تجاوز مهلة الخدمة: 7" : "محطات معرّضة لخطر تجاوز مهلة الخدمة: ٧",
+    strings === EN_STRINGS ? "7 stops may be late" : d === LATIN ? "المحطات التي قد تتأخر: 7" : "المحطات التي قد تتأخر: ٧",
     t.continueA11y.replace("{seq}", d.seq),
     t.continueStop.replace("{seq}", d.seq),
     t.parcels.replace("{count}", d.parcels),
@@ -175,8 +175,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
 
   test("the sync banner shows the queued count in the label and the chip", () => {
     renderIn(locale, React.createElement(SyncBanner, { online: false, syncing: false, queueCount: 47 }));
-    expect(shown()).toContain(strings.shell.pendingOfflineMany.replace("{count}", d.parcels));
-    expect(shown()).toContain(strings.shell.queuedRequests.replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.savedChangesMany.replace("{count}", d.parcels));
   });
 
   test("the tab badge and the tab label show the pending count", () => {
@@ -195,7 +194,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
   });
 
   test.each([false, true])("the map pins and clusters show stop numbers and counts (mini %s)", (mini) => {
-    renderIn(locale, React.createElement(MobileV2FxMap, { theme, locale, mini, stops: [{ id: "stop-a", seq: 47 }, { id: "stop-b", seq: 58 }] }));
+    renderIn(locale, React.createElement(MobileV2FxMap, { theme, locale, mini, stops: [{ id: "stop-a", seq: 47, latitude: 24.7, longitude: 46.7 }, { id: "stop-b", seq: 58, latitude: 24.8, longitude: 46.8 }] }));
     expect(shown()).toContain(d.parcels);
     expect(shown()).toContain(d.n58);
     cleanup();
@@ -227,10 +226,10 @@ test("the proof-of-delivery scan gate follows a switch from ar-SA to ar-AE", () 
 });
 
 const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactElement]> = [
-  ["more (outbox age)", (locale) => React.createElement(MobileV2MoreScreen, {
+  ["more (changes to send)", (locale) => React.createElement(MobileV2MoreScreen, {
     theme, locale, timeZone: null, activeThemeKey: "light", availableThemeKeys: ["light"], onSelectTheme: noop,
-    activeRole: "driver", availableRoles: ["driver"], onSelectRole: noop, capabilities: ["scan"], online: true,
-    outbox: [{ ...MOBILE_V2_PREVIEW_MORE_OUTBOX[0]!, ageMin: 47 }],
+    activeRole: "driver", availableRoles: ["driver"], onSelectRole: noop, online: true,
+    outbox: Array.from({ length: 47 }, (_, i) => ({ ...MOBILE_V2_PREVIEW_MORE_OUTBOX[0]!, id: `o-${i}` })),
     userName: MOBILE_V2_PREVIEW_USER.name, userBadge: "DRV", onOpenIncident: noop,
   })],
   ["loader scan (recent scans)", (locale) => React.createElement(MobileV2LoaderScanScreen, {
@@ -241,9 +240,8 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["map (active stop)", (locale) => React.createElement(MobileV2MapScreen, {
     theme, locale, routeId: route.mapRouteId, pendingCount: route.mapPendingCount, distanceLeftKm: route.mapDistanceLeftKm,
-    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 }, followEnabled: true, trafficEnabled: true,
-    onToggleFollow: noop, onToggleTraffic: noop, onOptimize: noop, onOpenList: noop, onSelectStop: noop,
-    onCallActive: noop, onMessageActive: noop, onOpenActive: noop,
+    alerts: [], upcoming: [], active: { ...route.mapActive, seq: 47 },
+    onSelectStop: noop, onOpenActive: noop,
   })],
   ["route (stop number)", (locale) => React.createElement(MobileV2RouteScreen, {
     theme, locale, activeView: route.activeView, views: route.views, rows: [{ ...route.rows[0]!, seq: 47 }], totalStops: 1,
@@ -257,7 +255,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   ["rider today (trip count)", (locale) => React.createElement(MobileV2RiderTodayScreen, {
     theme, locale, greetingName: "Test Rider", employeeId: "0001", online: true, earningsToday: 120, tripsCompleted: 47,
     rating: 4.8, shiftDuration: "3:20", active: null, upcoming: [], currency: "SAR",
-    onNavigatePickup: noop, onCallVendor: noop, onMessageVendor: noop, onPauseQueue: noop,
+    onNavigatePickup: noop,
   })],
   ["proof of delivery (parcels to scan)", (locale) => React.createElement(MobileV2PodScreen, {
     theme, locale, policy: POD_SCAN_POLICY, contextKey: "stop-test-1", scanExpectedParcels: POD_PARCELS,
@@ -266,7 +264,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["pickup detail (picked count)", (locale) => React.createElement(MobileV2PickupDetailScreen, {
     theme, locale, pickup: { ...MOBILE_V2_PREVIEW_PICKUPS[0]!, picked: 47 },
-    onGo: noop, onCall: noop, onWhatsApp: noop, onScanParcel: noop, onAddManually: noop, onConfirm: noop, onFail: noop,
+    onGo: noop, onBack: noop, onScanParcel: noop, onAddManually: noop, onConfirm: noop, onFail: noop,
   })],
   ["tasks (total)", (locale) => React.createElement(MobileV2TasksScreen, {
     theme, locale, query: "", onQueryChange: noop, viewMode: "list", onViewModeChange: noop, onTaskPress: noop,
@@ -274,7 +272,7 @@ const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactEl
   })],
   ["trip navigation (distance)", (locale) => React.createElement(MobileV2TripNavScreen, {
     theme, locale,
-    trip: { id: "trip-1", vehicle: "Test Vehicle", destName: "Test Hub", etaMin: 75, distanceKm: 47, plannedArrive: "10:30", nextInstructionPrimary: "Turn right", nextInstructionSecondary: "Then left" },
+    trip: { id: "trip-1", vehicle: "Test Vehicle", sealNo: null, dest: { name: "Test Hub" }, etaMin: 75, distanceKm: 47, plannedArrive: "10:30" },
   })],
   ["stop detail (stop number)", (locale) => React.createElement(MobileV2StopScreen, {
     theme, locale, stop: { ...MOBILE_V2_PREVIEW_STOP, seq: 47 }, onCall: noop, onWhatsApp: noop, onNavigate: noop, onScanParcel: noop,

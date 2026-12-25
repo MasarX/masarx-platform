@@ -1,7 +1,8 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { loadDemoContext } from "./utils/demo-accounts";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
-import { ensureSignedInAtUrl } from "./utils/session";
+import { expectSignedIn } from "./utils/auth";
+import { ensureSignedInAtUrl, signInIfAuthRequired } from "./utils/session";
 import { waitForAppShellHydrated } from "./utils/layout-guards";
 import { isStrictE2EEnv } from "./utils/env";
 
@@ -45,11 +46,10 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   }
 }
 
-async function signOut(page: import("@playwright/test").Page, baseUrl: string) {
-  await page.goto(`${baseUrl}/auth/sign-out`, {
-    waitUntil: "domcontentloaded",
-    timeout: 60_000,
-  });
+async function signOut(page: Page, baseUrl: string, authTestId: string) {
+  // Both apps redirect to the auth gate. Use it without reloading the app.
+  await page.goto(`${baseUrl}/auth/sign-out`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  await expect(page.getByTestId(authTestId)).toBeVisible();
 }
 
 for (const config of appCases) {
@@ -63,7 +63,7 @@ for (const config of appCases) {
     test.beforeAll(() => enforceDemoContext(config.label, scopedUsers));
 
     test(`${config.label} sidebar state does not bleed across users`, async ({ page }) => {
-      test.setTimeout(600_000);
+      test.setTimeout(60000);
 
       const [userA, userB] = scopedUsers;
       if (!userA || !userB) {
@@ -72,6 +72,8 @@ for (const config of appCases) {
 
       const baseUrl = config.baseUrl();
       const sidebar = page.locator(`[data-testid="${config.appKey}-app-shell-sidebar"]`);
+      // The Portal menu stays as icons; the Console hides its sidebar.
+      const collapsed = (config.appKey === "portal" ? ["data-collapsed", "true"] : ["aria-hidden", "true"]) as [string, string];
       const sidebarToggle = page.locator(
         `[data-testid="${config.appKey}-app-shell-sidebar-toggle-main"]`
       );
@@ -85,36 +87,28 @@ for (const config of appCases) {
         scopeType: userA.scope_type ?? null,
       });
       await waitForAppShellHydrated(page, config.appKey);
-      await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).not.toHaveAttribute(...collapsed);
 
       await sidebarToggle.click();
-      await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).toHaveAttribute(...collapsed);
 
-      await signOut(page, baseUrl);
+      const switchUser = async (user: typeof userA) => {
+        await signOut(page, baseUrl, config.authTestId);
+        await signInIfAuthRequired({
+          page,
+          authTestId: config.authTestId,
+          email: user.email,
+          password: demoContext.password ?? "",
+        });
+        await expectSignedIn(page, user.email, user.scope_type);
+        await waitForAppShellHydrated(page, config.appKey);
+      };
 
-      await ensureSignedInAtUrl({
-        page,
-        baseUrl,
-        authTestId: config.authTestId,
-        email: userB.email,
-        password: demoContext.password ?? "",
-        scopeType: userB.scope_type ?? null,
-      });
-      await waitForAppShellHydrated(page, config.appKey);
-      await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
+      await switchUser(userB);
+      await expect(sidebar).not.toHaveAttribute(...collapsed);
 
-      await signOut(page, baseUrl);
-
-      await ensureSignedInAtUrl({
-        page,
-        baseUrl,
-        authTestId: config.authTestId,
-        email: userA.email,
-        password: demoContext.password ?? "",
-        scopeType: userA.scope_type ?? null,
-      });
-      await waitForAppShellHydrated(page, config.appKey);
-      await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+      await switchUser(userA);
+      await expect(sidebar).toHaveAttribute(...collapsed);
     });
   });
 }

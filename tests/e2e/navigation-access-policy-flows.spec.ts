@@ -124,6 +124,8 @@ for (const config of appConfigs) {
         const resolution = page.getByTestId(`${config.testIdPrefix}-summary-settings-resolution`);
         await expect(summaryScope).toBeVisible();
         await expect(summaryScope).not.toContainText(uuid);
+        // The new Portal keeps record details closed until someone asks for them.
+        if (config.label === "portal") await page.getByTestId(`${config.testIdPrefix}-technical`).locator("summary").first().click();
         await expect(resolution).toBeVisible();
         await expect(resolution).not.toContainText(uuid);
         if (await scopeReference.count()) {
@@ -153,6 +155,10 @@ for (const config of appConfigs) {
       const requestControl = page.locator(
         `[data-testid="${config.testIdPrefix}-request"]`
       );
+      if (config.label === "portal" && !canRequest) {
+        await expect(requestControl).toHaveCount(0);
+        return;
+      }
       if ((await requestControl.count()) === 0) {
         throw new Error(`Access policy request control missing for ${config.label}.`);
       }

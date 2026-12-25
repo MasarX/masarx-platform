@@ -602,7 +602,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
     const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops apps/console-v2; do');
     expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" >"$log_file" 2>&1 &');
@@ -705,7 +705,7 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['signed-in-browser'].if).toBe(browserEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
   test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
@@ -1383,7 +1383,7 @@ unzip() { printf 'unpacked\n'; }
     const save = action.runs.steps.find(step => step.uses?.startsWith('actions/cache/save@'));
     expect(action.inputs['restore-only'].default).toBe('false');
     expect(action.outputs['workspace-cache-hit'].value).toContain('steps.workspace.outputs.cache-hit');
-    expect(install.if).toBe("inputs.keys-only != 'true' && inputs.restore-only != 'true'");
+    expect(install.if).toBe("inputs.deploy-tools != 'only' && inputs.keys-only != 'true' && inputs.restore-only != 'true'");
     expect(save.if).toContain("inputs.restore-only != 'true'");
   });
 });

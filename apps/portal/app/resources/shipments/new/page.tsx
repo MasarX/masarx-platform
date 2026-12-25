@@ -1,17 +1,16 @@
-import { ShipmentManualCreatePage } from "@masarx/ui";
-import { withPortalConfig } from "../../../app-context";
+import { resolveSafeHref } from "@masarx/ui";
+import { portalPage } from "../../../_kit/portal-page";
+import { ShipmentCreate } from "./_parts/shipment-create";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
-const firstValue = (value: string | string[] | undefined) =>
-  Array.isArray(value) ? value[0] : value;
-
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
-  <ShipmentManualCreatePage
-    appBasePath={appBasePath}
-    returnTo={firstValue(searchParams.return_to) ?? `${appBasePath}/resources/shipments`}
-    testIdPrefix="portal-shipment-manual-create"
-  />
-));
+export default portalPage<PageProps>(({ appBasePath }, { searchParams }) => {
+  const list = `${appBasePath}/resources/shipments`;
+  const asked = [searchParams.return_to].flat()[0] ?? "";
+  // Only back to the shipment list, with its search and filters.
+  const back =
+    asked.split(/[?#]/, 1)[0] === list ? resolveSafeHref("", asked) : null;
+  return <ShipmentCreate back={back ?? list} />;
+});

@@ -45,6 +45,11 @@ declare module "expo-camera" {
     takePictureAsync(options?: Record<string, unknown>): Promise<CameraCapturedPicture>;
   }
 
+  export const Camera: {
+    getCameraPermissionsAsync(): Promise<CameraPermissionResponse>;
+    requestCameraPermissionsAsync(): Promise<CameraPermissionResponse>;
+  };
+
   export function useCameraPermissions(): [
     CameraPermissionResponse | null,
     () => Promise<CameraPermissionResponse>,

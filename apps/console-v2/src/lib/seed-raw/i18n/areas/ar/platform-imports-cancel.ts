@@ -5,6 +5,8 @@ import type English from '../en/platform-imports-cancel';
 const messages: CatalogShape<typeof English> = {
   platformImportsCancel: {
     importCancelReasonForm: {
+      job: 'المهمة',
+      whatHappens: 'يوقف الإلغاء مهمة الاستيراد النشطة ويحفظ السبب معها.',
       enterTheOperatorReason: 'أدخل سبب المشغل قبل إلغاء مهمة الاستيراد هذه.',
       importCancellationFailed: 'فشل إلغاء الاستيراد',
       currentStatus: 'الحالة الحالية',

@@ -30,7 +30,6 @@ describe('security transitive overrides', () => {
     });
     expect(root.overrides['js-yaml@^3.0.0']).toBe('3.15.2');
     expect(root.overrides['js-yaml@^4.0.0']).toBe('4.3.2');
-    expect(root.overrides['nx@22.7.12']['smol-toml']).toBe('1.9.0');
     expect(root.overrides['fast-uri']).toBe('3.1.9');
     expect(root.overrides['node-forge']).toBe('1.4.4');
     expect(root.overrides['zod@^4.0.0']).toBe('4.6.7');
@@ -96,16 +95,27 @@ describe('security transitive overrides', () => {
       if (semver.satisfies(version, '0.8.x')) return semver.gte(version, '0.8.15');
       return semver.gte(version, '0.9.12');
     })).toBe(true);
-    expect(lock.packages['node_modules/nx'].version).toBe('22.7.12');
+    expect(lock.packages['node_modules/nx'].version).toBe('24.2.1');
   });
 
   test.each([
-    ['axios', '1.21.0'], ['compression', '1.8.2'], ['follow-redirects', '1.16.2'], ['handlebars', '4.7.10'],
+    ['compression', '1.8.2'], ['handlebars', '4.7.10'],
     ['next', '16.4.6'], ['node-forge', '1.4.3'], ['shell-quote', '1.12.0'], ['smol-toml', '1.9.0'], ['source-map-js', '1.2.2'],
     ['undici', '6.29.1'], ['webpack-dev-middleware', '7.4.6'],
   ])('preserves every %s consumer at its supported patched floor', (packageName, floor) => {
     const versions = lockVersions(readJson('package-lock.json'), packageName);
     expect(versions.length).toBeGreaterThan(0);
+    expect(versions.every(({ version }) => semver.gte(version, floor))).toBe(true);
+  });
+
+  // nx 24 dropped axios and its follow-redirects dependency. The root overrides stay so that
+  // any dependency that brings them back resolves to a patched version.
+  test.each([
+    ['axios', '1.21.0'], ['follow-redirects', '1.16.2'],
+  ])('%s is absent or at its patched floor', (packageName, floor) => {
+    const root = readJson('package.json');
+    const versions = lockVersions(readJson('package-lock.json'), packageName);
+    expect(root.overrides[packageName]).toBe(floor);
     expect(versions.every(({ version }) => semver.gte(version, floor))).toBe(true);
   });
 

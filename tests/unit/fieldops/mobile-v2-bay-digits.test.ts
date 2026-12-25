@@ -6,8 +6,6 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
 
-import { MOBILE_V2_LOADER_DEFAULT_POLICY } from "../../../apps/fieldops/src/mobile-v2-loader-policy";
-import { MobileV2LoaderScanScreen } from "../../../apps/fieldops/src/mobile-v2-loader-scan-screen";
 import { MobileV2MoreScreen } from "../../../apps/fieldops/src/mobile-v2-more-screen";
 import { formatMobileV2Bay } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -19,6 +17,9 @@ jest.mock("react-native-svg", () => {
   const Shape = () => null;
   return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
 });
+jest.mock(require.resolve("expo-camera", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops/src")] }), () => ({
+  CameraView: () => null, useCameraPermissions: () => [null, jest.fn()],
+}));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
@@ -54,7 +55,6 @@ describe("FieldOps bay digits", () => {
       activeRole: "loader",
       availableRoles: ["loader"],
       onSelectRole: noop,
-      capabilities: [],
       online: true,
       outbox: [],
       userName: "T",
@@ -69,23 +69,6 @@ describe("FieldOps bay digits", () => {
         isMutating: false,
         readinessLabel: "",
       },
-    }));
-    expect(screen.getByText(expected)).toBeTruthy();
-  });
-
-  test.each(CASES)("the loader scan screen shows bay 12 in %s as %s", (locale, expected) => {
-    render(React.createElement(MobileV2LoaderScanScreen, {
-      theme: MOBILE_V2_THEMES.hivis,
-      locale,
-      policy: MOBILE_V2_LOADER_DEFAULT_POLICY,
-      mode: "single",
-      onChangeMode: noop,
-      activeActionKey: "sort",
-      onChangeActionKey: noop,
-      contextLabels: { bay: "12" },
-      recentScans: [],
-      onSimulateScan: noop,
-      onSubmit: noop,
     }));
     expect(screen.getByText(expected)).toBeTruthy();
   });

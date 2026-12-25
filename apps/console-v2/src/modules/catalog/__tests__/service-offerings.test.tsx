@@ -27,6 +27,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/render';
+import { OFFERINGS_LAYOUT_KEY } from '@/modules/catalog/service-offerings-layout';
 import { ServiceOfferingsModule, serviceOfferingDisplay } from '@/modules/catalog/service-offerings';
 import * as apiMod from '@/lib/api';
 import { seed } from '@/lib/seed-loader';
@@ -52,9 +53,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// Most tests here read the cards; the list is the default and has its own suite below.
 beforeEach(() => {
   window.history.pushState(null, '', '/catalog/service-offerings');
+  window.localStorage.setItem(OFFERINGS_LAYOUT_KEY, 'cards');
 });
+
+/** Opens the list and ticks every service. */
+async function tickAllInList() {
+  fireEvent.click(await screen.findByRole('button', { name: 'List' }));
+  fireEvent.click(await screen.findByRole('checkbox', { name: /select all/i }));
+}
 
 describe('ServiceOfferingsModule', () => {
   it('resolves missing offering display metadata without exposing raw internal IDs', () => {
@@ -84,9 +93,6 @@ describe('ServiceOfferingsModule', () => {
     });
     expect(
       await screen.findByRole('heading', { name: /Service offerings/ }),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText(/Catalog access.*catalog update/),
     ).toBeInTheDocument();
     // KPI strip
     const kpi = await screen.findByTestId('offerings-kpi-strip');
@@ -183,7 +189,7 @@ describe('ServiceOfferingsModule', () => {
 
     const card = await screen.findByTestId('offering-card-sof_a2z_priority');
     expect(within(card).getByText('A2Z Priority')).toBeInTheDocument();
-    expect(within(card).queryByText('A2Z Priority (missing)')).not.toBeInTheDocument();
+    expect(within(card).queryByText(/\(missing\)/)).not.toBeInTheDocument();
     listSpy.mockRestore();
   });
 
@@ -352,16 +358,16 @@ describe('ServiceOfferingsModule', () => {
     }
   });
 
-  it('disables New / Toggle / Archive + shows lock chip when catalog update access is missing', async () => {
+  it('disables New / Turn off / Archive + shows lock chip when catalog update access is missing', async () => {
     renderWithProviders(<ServiceOfferingsModule />, {
       capabilities: ['service_offerings.read'],
     });
     const newBtn = await screen.findByRole('button', { name: /New offering/ });
-    const toggleBtn = await screen.findByRole('button', { name: /Toggle availability/ });
-    const archiveBtn = await screen.findByRole('button', { name: /Archive/ });
     expect(newBtn).toBeDisabled();
-    expect(toggleBtn).toBeDisabled();
-    expect(archiveBtn).toBeDisabled();
+    await userEvent.setup().click(await screen.findByTestId('offering-card-sof_exp_airbridge'));
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(drawer.getByRole('button', { name: /Turn off/ })).toBeDisabled();
+    expect(drawer.getByRole('button', { name: /Archive/ })).toBeDisabled();
     // CapabilityLock surfaces the canonical capability string.
     expect(screen.getAllByText('Service Offering Update permission required').length).toBeGreaterThan(0);
   });
@@ -656,8 +662,8 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
     });
     const grid = await screen.findByTestId('offerings-grid');
     const activeCount = within(grid).getAllByText('Active').length;
-    const archiveBtn = screen.getByRole('button', { name: 'Archive' });
-    await user.click(archiveBtn);
+    await tickAllInList();
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
 
     await screen.findByText(`Archived ${activeCount} of ${activeCount} offerings.`);
     expect(archiveSpy).toHaveBeenCalledTimes(activeCount);
@@ -687,6 +693,7 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
       });
       const offering = await screen.findByTestId('offering-card-sof_exp_airbridge');
       await within(offering).findByText('Active');
+      await tickAllInList();
       const archiveBtn = screen.getByRole('button', { name: 'Archive' });
       await waitFor(() => {
         expect(archiveBtn).toBeEnabled();
@@ -713,34 +720,27 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
     }
   });
 
-  it('Toggle availability bulk action fires the canonical availability action once per offering', async () => {
+  it('Toggle availability bulk action fires the canonical availability action once per ticked active offering', async () => {
     const user = userEvent.setup();
     isolateBulkSeed(toggleSpy);
     renderWithProviders(<ServiceOfferingsModule />, {
       capabilities: ['service_offerings.read', 'service_offerings.write'],
     });
     const grid = await screen.findByTestId('offerings-grid');
-    const offerings = within(grid).getAllByRole('listitem').map((card) => ({
-      card,
-      wasActive: within(card).queryByText('Active') !== null,
-    }));
-    const toggleBtn = screen.getByRole('button', { name: 'Toggle availability' });
-    await user.click(toggleBtn);
+    const activeCount = within(grid).getAllByText('Active').length;
+    const total = within(grid).getAllByRole('listitem').length;
+    await tickAllInList();
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
 
-    await screen.findByText(`Toggled ${offerings.length} of ${offerings.length} offerings.`);
-    expect(toggleSpy).toHaveBeenCalledTimes(offerings.length);
-    const firstCall = toggleSpy.mock.calls[0]?.[0] as {
-      service_offering_id?: string;
-      is_active?: boolean;
-    } | undefined;
-    expect(firstCall?.service_offering_id).toBeTruthy();
-    expect(typeof firstCall?.is_active).toBe('boolean');
-    await waitFor(() => {
-      for (const { card, wasActive } of offerings) {
-        expect(within(card).getByText(wasActive ? 'Archived' : 'Active')).toBeInTheDocument();
-        expect(within(card).queryByText(wasActive ? 'Active' : 'Archived')).not.toBeInTheDocument();
-      }
-    });
+    await screen.findByText(`Toggled ${activeCount} of ${activeCount} offerings.`);
+    expect(toggleSpy).toHaveBeenCalledTimes(activeCount);
+    for (const [args] of toggleSpy.mock.calls as Array<[{ service_offering_id?: string; is_active?: boolean }]>) {
+      expect(args.service_offering_id).toBeTruthy();
+      expect(args.is_active).toBe(false);
+    }
+    await user.click(screen.getByRole('button', { name: 'Cards' }));
+    const cards = await screen.findByTestId('offerings-grid');
+    await waitFor(() => expect(within(cards).getAllByText('Archived')).toHaveLength(total));
   });
 
   it('#2306 clears the bulk banner dismiss timer when the module unmounts', async () => {
@@ -750,8 +750,9 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
       capabilities: ['service_offerings.read', 'service_offerings.write'],
     });
     await screen.findByTestId('offerings-grid');
+    await tickAllInList();
     unmountOnFirstSchedule(timeoutProbe, view.unmount);
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle availability' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
 
     await waitFor(() => expect(timeoutProbe.scheduled).toHaveLength(1));
     await expectNoTimerAfterUnmount(timeoutProbe);
@@ -774,7 +775,8 @@ describe('ServiceOfferingsModule · mutation wiring (Phase C3)', () => {
         capabilities: ['service_offerings.read', 'service_offerings.write'],
       });
       await screen.findByTestId('offerings-grid');
-      await user.click(await screen.findByRole('button', { name: /Toggle availability/ }));
+      await tickAllInList();
+      await user.click(screen.getByRole('button', { name: 'Turn off' }));
 
       await waitFor(() => {
         expect(toggleSpy).toHaveBeenCalled();

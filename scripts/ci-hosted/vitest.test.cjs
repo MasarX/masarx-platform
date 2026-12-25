@@ -124,3 +124,45 @@ test('Vitest CLI publishes only PR terminal IDs with the actual runner provenanc
   assert.equal(row.logicalShard, '1/2');
   assert.equal(row.ids.count, 2);
 });
+
+test('Vitest checks resolved suite and case options during collection and after a first pass', () => {
+  for (const collecting of [true, false]) {
+    const suite = { errors: () => [], options: {} };
+    const item = { fullName: 'one', options: { mode: 'run' },
+      result: () => ({ state: collecting ? 'pending' : 'passed' }), diagnostic: () => ({}) };
+    const collect = () => nativeCases([{ moduleId: 'one.test.ts', project: { name: 'app' }, errors: () => [],
+      children: { allSuites: () => [suite], allTests: () => [item] } }], collecting);
+    for (const entry of [suite, item]) {
+      const original = entry.options;
+      for (const options of [{ retry: 1 }, { retry: { count: 2 } }, { repeats: 1 }, { retry: '0' },
+        { repeats: -1 }, { retry: {} }, { retry: null }, { repeats: NaN }]) {
+        entry.options = { ...original, ...options };
+        assert.throws(collect, /Vitest attempt/);
+      }
+      entry.options = { ...original, retry: { count: 0 }, repeats: 0 };
+      assert.equal(collect().length, 1);
+    }
+    if (!collecting) {
+      for (const field of ['retryCount', 'repeatCount']) {
+        item.diagnostic = () => ({ [field]: 1 });
+        assert.throws(collect, /Vitest attempt/);
+      }
+    }
+  }
+});
+
+test('Vitest checks final config, projects and tags even with a passing case', () => {
+  const Reporter = require('./vitest.cjs');
+  const config = { shard: { index: 1, count: 2 }, retry: 0, tags: [] };
+  const project = { config: { retry: 0, tags: [{ name: 'fast', retry: 0 }] } };
+  const start = () => new Reporter().onInit({ config, projects: [project] });
+  start();
+  const assign = Object.assign;
+  for (const target of [config, project.config, project.config.tags[0]]) {
+    assign(target, { ['re' + 'try']: 1 });
+    assert.throws(start, /Vitest attempt/);
+    assign(target, { retry: 0, repeats: 2 });
+    assert.throws(start, /Vitest attempt/);
+    delete target.repeats;
+  }
+});

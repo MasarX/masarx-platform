@@ -43,12 +43,12 @@ describe.each([
     else process.env.NEXT_PUBLIC_LOCALE = previousLocale;
   });
 
-  async function openDetail(overrides: Record<string, unknown> = {}, denied = false) {
+  async function openDetail(overrides: Record<string, unknown> = {}, denied = false, decisions: Record<string, unknown> = operations) {
     process.env.NEXT_PUBLIC_LOCALE = locale;
     const row = { id, tracking_number: tracking, status: "delivered" };
     const rpc = jest.fn().mockResolvedValue(denied
       ? { data: null, error: { code: "42501", message: "access denied", details: null, hint: null } }
-      : { data: { shipment_id: id, operations }, error: null });
+      : { data: { shipment_id: id, operations: decisions }, error: null });
     (createServerClient as jest.Mock).mockReturnValue({ schema: () => ({ rpc }) });
     (createUiServerClient as jest.Mock).mockReturnValue({
       me: async () => ({
@@ -140,6 +140,16 @@ describe.each([
     expect(cancel).toHaveAccessibleDescription(`${copy.blocked.cancelWindow} ${copy.blocked.cancelWindowNext}`);
     expect(within(changes).queryByText(copy.actions.reschedule)).toBeNull();
     expect(screen.queryByTestId("portal-resource-summary-change-modify")).toBeNull();
+  });
+
+  it("explains a finalized route without offering a cancellation link", async () => {
+    const detail = await openDetail({ status: "pending" }, false, {
+      cancel: { allowed: false, reason: "shipment_route_frozen" },
+    });
+    const cancel = within(detail).getByRole("button", { name: copy.actions.cancel });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    expect(cancel).toHaveAccessibleDescription(`${copy.blocked.routeFrozen} ${copy.blocked.detailNext}`);
+    expect(detail).not.toHaveTextContent("shipment_route_frozen");
   });
 
   it("keeps zero COD and the estimate when the options read is denied", async () => {

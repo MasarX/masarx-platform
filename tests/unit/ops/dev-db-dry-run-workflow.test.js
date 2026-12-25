@@ -56,6 +56,8 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(job.steps.filter(step => step.uses).map(step => step.uses)).toEqual([
     expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     './.github/actions/pinned-deno',
+    './.github/actions/ci-workspace-dependencies',
+    './.github/actions/pinned-supabase',
   ]);
 });
 
@@ -579,11 +581,13 @@ test('accepts only project refs with exactly 20 lowercase letters', () => {
   }
 });
 
-test('copies the deploy CLI pin and link command, and always pushes with dry-run enabled', () => {
+test('shares the deploy CLI pin and link command, and always pushes with dry-run enabled', () => {
   const deploy = workflow.jobs.database;
-  const deployInstall = deploy.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
+  const deployInstall = deploy.steps.find(step => step.name === 'Install pinned Supabase CLI');
   const dryRunInstall = job.steps.find(step => step.name === 'Install pinned Supabase CLI');
-  expect(deployInstall.run).toContain(dryRunInstall.run);
+  expect(deployInstall.uses).toBe('./.github/actions/pinned-supabase');
+  expect(deployInstall.with).toEqual({ deploy: 'true' });
+  expect(dryRunInstall).toMatchObject({ uses: deployInstall.uses, with: deployInstall.with });
   const deployStep = deploy.steps.find(step => step.id === 'deploy');
   const link = deployStep.run.split('\n').find(line => line.includes(' link --project-ref '));
   expect(link).toBeDefined();

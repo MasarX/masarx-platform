@@ -5,6 +5,7 @@
 const messages = {
   shipments: {
     policy: {
+      routeFrozen: 'The delivery route is final. You can no longer change or cancel this shipment.',
       allowedStatuses: ' Allowed statuses: {statuses}.',
       blocksAction: 'Shipment policy blocks {action}: {reason}.{allowed}',
       actionReschedule: 'reschedule',
@@ -565,8 +566,16 @@ const messages = {
     },
     comms: {
       sendNow: 'Send now',
-      noApprovedCommunicationChannelIs: 'No approved communication channel is configured.',
-      messageQueuedForDelivery: 'Message queued for delivery.',
+      channels: { whatsapp: 'WhatsApp', sms: 'SMS', email: 'Email', voice: 'Phone call' },
+      checking: 'Checking available channels…',
+      checkAgain: 'Check again',
+      checkFailed: 'Could not check which channel to use.',
+      permissionRequired: 'You need permission to send messages.',
+      disabled: 'The communication policy does not allow manual messages.',
+      recipientUnavailable: 'No recipient is available for this shipment.',
+      noEligibleChannel: 'No allowed channel matches the recipient’s preferences and contact details.',
+      setupIncomplete: 'A provider or message template is missing for this channel.',
+      messageQueuedForDelivery: 'Message queued via {channel}.',
       messageCouldNotBeQueued: 'Message could not be queued. Try again.',
       template: 'Template',
       noCommsAttemptsRecorded: 'No messages sent yet.',

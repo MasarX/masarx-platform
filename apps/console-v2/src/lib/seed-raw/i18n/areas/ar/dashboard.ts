@@ -27,6 +27,18 @@ const messages: CatalogShape<typeof English> = {
       '7d': 'آخر 7 أيام',
       '30d': 'آخر 30 يومًا',
     },
+    // Operations counted over the picked period, shared by Home and Dispatch.
+    figure: {
+      shipments_created: 'شحنات جديدة',
+      shipments_delivered: 'تم تسليمها',
+      delivery_problems: 'مشكلات التوصيل',
+      runs_completed: 'رحلات مكتملة',
+      out_for_delivery_now: 'قيد التوصيل',
+      runs_on_the_road_now: 'رحلات على الطريق',
+      before: '{count} في الفترة السابقة',
+      was: '{range} · سابقًا {count}',
+      now: 'الآن',
+    },
     refresh: {
       off: 'متوقف',
       '30s': '30 ثانية',
@@ -48,8 +60,20 @@ const messages: CatalogShape<typeof English> = {
     },
     // Home work counts (#2322), worded like the Console and Portal home.
     work: {
+      pickups: 'طلبات الاستلام المستحقة اليوم',
+      late: 'مسارات متأخرة',
+      unassigned: 'شحنات غير مسندة',
+      exceptions: 'استثناءات مفتوحة',
+      settlements: 'تسويات بانتظار المراجعة',
+      cod: 'مبالغ الدفع عند الاستلام بانتظار المطابقة',
+      timeUnavailable: 'تعذّر عرض الأوقات لعدم توفّر المنطقة الزمنية للمؤسسة.',
+      unavailable: 'تعذّر تحميل بعض الأعداد. حدّث الصفحة للمحاولة مجددًا.',
+      empty: 'لا توجد عناصر تتطلب إجراءً.',
+      back: 'العودة إلى لوحة المعلومات',
+      previous: 'السابق',
+      next: 'التالي',
       title: 'عملك',
-      noCounts: 'لا توجد أعداد لعرضها لدورك بعد.',
+      noCounts: 'لا توجد أعداد في قوائمك بعد.',
       open: 'فتح {page}',
     },
     toolbar: {
@@ -99,11 +123,11 @@ const messages: CatalogShape<typeof English> = {
       activityNotConfigured: 'لم يُحدَّد مصدر لهذا النشاط بعد.',
       // Empty widget bodies (#2573).
       noKpis: 'لا توجد أرقام مباشرة بعد.',
-      noDecisions: 'لم تُسجَّل أي قرارات بعد.',
-      noAudit: 'لا يوجد نشاط تدقيق بعد.',
-      noWebhooks: 'لم يصل أي وارد عبر الويب هوك بعد.',
+      noDecisions: 'لا توجد قرارات في هذه الفترة.',
+      noAudit: 'لا يوجد نشاط تدقيق في هذه الفترة.',
+      noWebhooks: 'لم يصل أي وارد عبر الويب هوك في هذه الفترة.',
       noProviders: 'لا توجد فحوصات للاتصالات بعد.',
-      noRouteRuns: 'لا توجد جولات بعد.',
+      noRouteRuns: 'لا توجد رحلات مفتوحة أو منتهية في هذه الفترة.',
       noCommands: 'لا توجد إجراءات سريعة بعد.',
     },
     // A list with a filter reads as one name.
@@ -154,7 +178,7 @@ const messages: CatalogShape<typeof English> = {
       webhook_inbox: 'الويب هوك الوارد',
     },
     counter: {
-      route_runs: 'الجولات',
+      route_runs: 'الرحلات',
       cod: 'النقد',
     },
     settingCategory: {

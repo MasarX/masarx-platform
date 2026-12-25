@@ -1,9 +1,11 @@
 import { resolveLegacyConsoleLocation, type LegacyRedirectPath } from './legacy-routes';
 import { ROUTE_TITLES, type RoutePath } from './route-meta';
+import { consoleSearchOptions, type ConsoleSearch } from './url-params';
 
 export interface ConsoleNavigationTarget {
   to: RoutePath | LegacyRedirectPath;
-  search: Record<string, string>;
+  search: ConsoleSearch;
+  hash?: string;
 }
 
 function splitPathAndSearch(value: string): { path: string; search: string } {
@@ -20,19 +22,25 @@ export function resolveLegacyHashNavigation(hash: string): ConsoleNavigationTarg
   const withoutHash = hash.startsWith('#') ? hash.slice(1) : hash;
   if (!withoutHash.startsWith('/')) return null;
 
-  const { path, search } = splitPathAndSearch(withoutHash);
+  const fragment = withoutHash.indexOf('#');
+  const anchor = fragment === -1 ? '' : withoutHash.slice(fragment + 1);
+  const { path, search } = splitPathAndSearch(fragment === -1 ? withoutHash : withoutHash.slice(0, fragment));
   const target = Object.hasOwn(ROUTE_TITLES, path)
     ? { to: path as RoutePath, search }
     : resolveLegacyConsoleLocation(path, search);
   if (!target) return null;
-  return { to: target.to, search: Object.fromEntries(new URLSearchParams(target.search)) };
+  return {
+    to: target.to,
+    search: consoleSearchOptions.parseSearch(target.search),
+    ...(anchor && { hash: anchor }),
+  };
+}
+
+export function consoleTargetHref({ to, search, hash }: ConsoleNavigationTarget): string {
+  return `${to}${consoleSearchOptions.stringifySearch(search)}${hash ? `#${hash}` : ''}`;
 }
 
 export function normalizeConsoleHref(href: string): string {
   const target = resolveLegacyHashNavigation(href);
-  if (!target) return href;
-
-  const params = new URLSearchParams(target.search);
-  const query = params.toString();
-  return query ? `${target.to}?${query}` : target.to;
+  return target ? consoleTargetHref(target) : href;
 }

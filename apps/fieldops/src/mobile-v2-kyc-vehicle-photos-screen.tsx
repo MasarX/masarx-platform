@@ -10,7 +10,6 @@
 import * as React from "react";
 import { formatMobileV2UserError } from "./mobile-display-error";
 import {
-  ActivityIndicator,
   Pressable,
   ScrollView,
   Text as NativeText,
@@ -19,7 +18,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { useCameraPermissions } from "expo-camera";
 import Svg, { Circle, G, Path, Rect } from "react-native-svg";
 
 import {
@@ -32,15 +31,12 @@ import {
   type FieldOpsStrings,
 } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { MobileV2CameraCard, type MobileV2CameraHandle } from "./mobile-v2-camera-card";
+import { AK_SCREEN, AkFooter, AkGroup, AkNote, AkSteps, akText } from "./mobile-v2-account-kit";
+import { FxButton } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_FONT_SANS, MOBILE_V2_TYPE_WEIGHTS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -87,6 +83,8 @@ export interface MobileV2KycVehiclePhotosScreenProps {
   readonly submitting?: boolean;
   readonly readbackError?: string | null;
   readonly latestReadback?: MobileV2VehiclePhotosReadbackCard | null;
+  /** Photos taken since the last save, or a rejected set: save again before moving on. */
+  readonly unsavedPhotos?: boolean;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -188,19 +186,17 @@ export function MobileV2KycVehiclePhotosScreen(
   const copy = strings.kycVehiclePhotosScreen;
   const sharedCopy = strings.kycOnboarding;
   const writingDirection = resolveDirectionForLocale(locale);
-  const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const text = akText(theme, writingDirection);
   const [cameraAngle, setCameraAngle] = React.useState<MobileV2VehicleAngleId | null>(null);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
+  const cameraRef = React.useRef<MobileV2CameraHandle | null>(null);
   const capturedSet = React.useMemo(() => new Set(capturedAngleIds), [capturedAngleIds]);
   const allDone = angles.length > 0 && angles.every((a) => capturedSet.has(a.id));
-  const captureCount = capturedAngleIds.length;
-  const totalCount = angles.length;
-  const formattedCaptureCount = formatMobileV2Number(captureCount, displayLocale);
-  const formattedTotalCount = formatMobileV2Number(totalCount, displayLocale);
-  const progressLabel = `${formattedCaptureCount}/${formattedTotalCount}`;
-  const hasBackendReadback = props.latestReadback !== null && props.latestReadback !== undefined;
+  const nextAngle = angles.find((a) => !capturedSet.has(a.id));
+  const hasBackendReadback = props.latestReadback !== null && props.latestReadback !== undefined
+    && props.unsavedPhotos !== true;
+  const rejected = props.latestReadback?.state === "rejected";
   const submitCtaLabel = hasBackendReadback ? copy.continueCleaningCta : copy.submitPhotosCta;
   const submitAccessibilityLabel = hasBackendReadback
     ? copy.continueCleaningA11y
@@ -235,6 +231,7 @@ export function MobileV2KycVehiclePhotosScreen(
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
+        imageType: "jpg",
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
@@ -257,314 +254,122 @@ export function MobileV2KycVehiclePhotosScreen(
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Vehicle photos", sub "Step 3 of 4 · 4 angles"). */}
-      <ScrollView contentContainerStyle={{ paddingBottom: 140 }}>
-        <FxCol gap={12} style={{ padding: 16 }}>
-          <FxCard theme={theme} soft padding={12}>
-            <FxRow gap={10} align="flex-start">
-              <FxIcon name="camera" size={16} color={theme.muted} />
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  lineHeight: 18,
-                  flex: 1,
-                  minWidth: 0,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.guidanceBody}
-              </Text>
-            </FxRow>
-          </FxCard>
+      <ScrollView contentContainerStyle={AK_SCREEN}>
+        <AkSteps theme={theme} step={3} total={4} />
+        <Text style={text.sub}>{copy.guidanceBody}</Text>
 
-          {cameraAngle !== null ? (
-            <FxCard theme={theme} padding={0} style={{ overflow: "hidden" }}>
-              <View style={{ height: 220, backgroundColor: theme.chrome }}>
-                <CameraView
-                  ref={cameraRef as unknown as React.Ref<CameraView>}
-                  style={{ flex: 1 }}
-                />
-              </View>
-              <View style={{ padding: 12 }}>
-                <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                  <FxButton
-                    theme={theme}
-                    variant="primary"
-                    size="md"
-                    icon="camera"
-                    disabled={busy}
-                    onPress={() => { void captureCameraPhoto(); }}
-                  >
-                    {busy
-                      ? sharedCopy.registering
-                      : formatFieldOpsTemplate(
-                          copy.captureAngleCta,
-                          { angle: resolveAngleLabel(cameraAngle, angles, copy) },
-                          displayLocale,
-                        )}
-                  </FxButton>
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    size="md"
-                    icon="x"
-                    disabled={busy}
-                    onPress={() => setCameraAngle(null)}
-                  >
-                    {sharedCopy.cancel}
-                  </FxButton>
-                  {busy ? <ActivityIndicator color={theme.accent} /> : null}
-                </FxRow>
-              </View>
-            </FxCard>
-          ) : null}
+        {cameraAngle !== null ? (
+          <MobileV2CameraCard
+            theme={theme}
+            cameraRef={cameraRef}
+            busy={busy}
+            captureLabel={busy ? sharedCopy.registering : formatFieldOpsTemplate(copy.captureAngleCta, { angle: resolveAngleLabel(cameraAngle, angles, copy) }, displayLocale)}
+            cancelLabel={sharedCopy.cancel}
+            onCapture={() => { void captureCameraPhoto(); }}
+            onCancel={() => setCameraAngle(null)}
+          />
+        ) : null}
 
-          <View
-            style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              margin: -5,
-            }}
-          >
-            {angles.map((a) => {
-              const has = capturedSet.has(a.id);
-              return (
-                <View
-                  key={a.id}
-                  style={{ width: "50%", padding: 5 }}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", margin: -4 }}>
+          {angles.map((a) => {
+            const has = capturedSet.has(a.id);
+            return (
+              <View key={a.id} style={{ width: "50%", padding: 4 }}>
+                <Pressable
+                  onPress={() => { void handleAnglePress(a.id); }}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel={formatFieldOpsTemplate(
+                    copy.captureAngleA11y,
+                    { label: a.label, hint: a.hint },
+                    displayLocale,
+                  )}
+                  accessibilityState={{ selected: has }}
                 >
-                  <Pressable
-                    onPress={() => { void handleAnglePress(a.id); }}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    accessibilityLabel={formatFieldOpsTemplate(
-                      copy.captureAngleA11y,
-                      { label: a.label, hint: a.hint },
-                      displayLocale,
-                    )}
-                    accessibilityState={{ selected: has }}
-                  >
-                    <FxCard theme={theme} padding={0} style={{ overflow: "hidden" }}>
-                      <View
-                        style={{
-                          height: 110,
-                          backgroundColor: has ? theme.chrome : theme.surfaceAlt,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          position: "relative",
-                        }}
-                      >
-                        {has ? (
-                          <>
-                            <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
-                              <VehicleSilhouette
-                                angle={a.id}
-                                chrome={theme.chrome}
-                                onChrome={theme.onChrome}
-                              />
-                            </View>
-                            <View style={{ position: "absolute", top: 6, end: 6 }}>
-                              <FxChip theme={theme} tone="success" dense icon="check">
-                                {copy.capturedBadge}
-                              </FxChip>
-                            </View>
-                          </>
-                        ) : (
-                          <FxCol gap={4} style={{ alignItems: "center" }}>
-                            <FxIcon name="camera" size={22} color={theme.muted} />
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                color: theme.muted,
-                                fontFamily: MOBILE_V2_FONT_SANS,
-                                writingDirection,
-                              }}
-                            >
-                              {copy.tapToCapture}
-                            </Text>
-                          </FxCol>
-                        )}
+                  <AkGroup theme={theme}>
+                    <View style={{ height: 96, backgroundColor: has ? theme.chrome : theme.surfaceAlt, alignItems: "center", justifyContent: "center", rowGap: 6 }}>
+                      {has ? (
+                        <VehicleSilhouette angle={a.id} chrome={theme.chrome} onChrome={theme.onChrome} />
+                      ) : (
+                        <>
+                          <FxIcon name="camera" size={24} color={theme.ink} />
+                          <Text style={{ ...text.sub, color: theme.ink, textAlign: "center", fontFamily: MOBILE_V2_FONT_SANS, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+                            {copy.tapToCapture}
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                    <View style={{ flexDirection: "row", alignItems: "flex-start", columnGap: 8, paddingHorizontal: 12, paddingVertical: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
+                        <Text style={text.title}>{a.label}</Text>
+                        <Text style={text.sub}>{a.hint}</Text>
                       </View>
-                      <View style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-                        <Text
-                          style={{
-                            fontSize: 13,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                            color: theme.ink,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                            textAlign,
-                          }}
-                        >
-                          {a.label}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            color: theme.muted,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                            textAlign,
-                          }}
-                        >
-                          {a.hint}
-                        </Text>
-                      </View>
-                    </FxCard>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
+                      {has ? <FxIcon name="check" size={18} color={theme.success} /> : null}
+                    </View>
+                  </AkGroup>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
 
-          {captureError !== null && captureError !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={16} color={theme.danger} />
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.danger,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    flex: 1,
-                    minWidth: 0,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {captureError}
-                </Text>
-              </FxRow>
-            </FxCard>
-          ) : null}
-
-          {props.readbackError !== null && props.readbackError !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={16} color={theme.danger} />
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.danger,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    flex: 1,
-                    minWidth: 0,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {props.readbackError}
-                </Text>
-              </FxRow>
-            </FxCard>
-          ) : null}
-
-          {props.latestReadback !== null && props.latestReadback !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.successSoft, borderColor: theme.success }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="check" size={16} color={theme.success} />
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.updateConfirmedTitle}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {formatFieldOpsTemplate(
-                      copy.readbackSummary,
-                      {
-                        state: formatFieldOpsVehicleState(props.latestReadback.state, strings),
-                        photos: formatPhotoCount(props.latestReadback.photoCount, displayLocale, copy),
-                      },
-                      displayLocale,
-                    )}
-                  </Text>
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          ) : null}
-        </FxCol>
+        {captureError !== null && captureError !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{captureError}</AkNote>
+        ) : null}
+        {props.readbackError !== null && props.readbackError !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{props.readbackError}</AkNote>
+        ) : null}
+        {rejected ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{copy.retakeTitle}</AkNote>
+        ) : props.latestReadback !== null && props.latestReadback !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="check" tone="success">
+            {formatFieldOpsTemplate(
+              copy.readbackSummary,
+              {
+                state: formatFieldOpsVehicleState(props.latestReadback.state, strings),
+                photos: formatPhotoCount(props.latestReadback.photoCount, displayLocale, copy),
+              },
+              displayLocale,
+            )}
+          </AkNote>
+        ) : null}
       </ScrollView>
 
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 14,
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
-          backgroundColor: theme.surface,
-        }}
-      >
-        <FxButton
-          theme={theme}
-          variant={allDone ? "primary" : "soft"}
-          full
-          size="lg"
-          iconRight="arrow-right"
-          disabled={!allDone || props.submitting === true}
-          onPress={() => {
-            if (!allDone || props.submitting === true) return;
-            if (hasBackendReadback && props.onContinue !== undefined) {
-              props.onContinue();
-              return;
-            }
-            props.onSubmit();
-          }}
-          accessibilityLabel={
-            allDone
-              ? submitAccessibilityLabel
-              : formatFieldOpsTemplate(
-                  copy.captureAllAnglesA11y,
-                  { total: formattedTotalCount, captured: formattedCaptureCount },
-                  displayLocale,
-                )
-          }
-        >
-          {props.submitting === true
-            ? copy.savingPhotos
-            : allDone
-              ? submitCtaLabel
-              : formatFieldOpsTemplate(
-                  copy.captureAllAnglesCta,
-                  { total: formattedTotalCount, progress: progressLabel },
-                  displayLocale,
-                )}
-        </FxButton>
-      </View>
+      <AkFooter theme={theme}>
+        {nextAngle !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="primary"
+            full
+            size="lg"
+            icon="camera"
+            disabled={busy || cameraAngle !== null}
+            onPress={() => { void handleAnglePress(nextAngle.id); }}
+          >
+            {formatFieldOpsTemplate(copy.captureAngleCta, { angle: nextAngle.label }, displayLocale)}
+          </FxButton>
+        ) : (
+          <FxButton
+            theme={theme}
+            variant="primary"
+            full
+            size="lg"
+            iconRight="chevron-right"
+            disabled={!allDone || props.submitting === true}
+            onPress={() => {
+              if (!allDone || props.submitting === true) return;
+              if (hasBackendReadback && props.onContinue !== undefined) {
+                props.onContinue();
+                return;
+              }
+              props.onSubmit();
+            }}
+            accessibilityLabel={submitAccessibilityLabel}
+          >
+            {props.submitting === true ? copy.savingPhotos : submitCtaLabel}
+          </FxButton>
+        )}
+      </AkFooter>
     </View>
   );
 }

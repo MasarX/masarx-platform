@@ -18,6 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { pickGatewayFilter } from './api-gateway-filters.fixtures';
 import { renderWithProviders } from '@/test/render';
 import { ApiGatewayModule } from '../api-gateway';
 import * as api from '@/lib/api';
@@ -113,6 +114,8 @@ function getControlSourceTableRow() {
 }
 
 describe('ApiGatewayModule — REAUDIT INSIGHTS §D2-A (W9-3)', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/insights/api-gateway'));
+
   beforeEach(() => {
     localStorage.clear();
     vi.useRealTimers();
@@ -268,8 +271,7 @@ describe('ApiGatewayModule — REAUDIT INSIGHTS §D2-A (W9-3)', () => {
     );
     // Click "All" range so we always have rendered rows (proves the page has
     // hydrated all parallel useResourceList queries including rate_limits).
-    const allRangeBtn = document.querySelector('[data-range="all"]') as HTMLButtonElement;
-    await user.click(allRangeBtn);
+    pickGatewayFilter('Time', 'all');
     await waitFor(() => {
       expect(document.querySelector('.dt__table tbody tr')).toBeTruthy();
     });
@@ -372,6 +374,28 @@ describe('ApiGatewayModule — REAUDIT INSIGHTS §D2-A (W9-3)', () => {
       const row = getControlSourceTableRow();
       expect(within(row).getByText('Disabled')).toBeTruthy();
     });
+  });
+
+  it('opens Block source and Adjust rate limit for the row the operator picked', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ApiGatewayModule />, { capabilities: ['all'] });
+    await screen.findByTestId('api-gateway-filter-bar');
+    await user.click(screen.getByRole('tab', { name: /^Sources/ }));
+    const rows = await waitFor(() => {
+      const found = Array.from(document.querySelectorAll<HTMLTableRowElement>('.dt__table tbody tr'));
+      const enabled = found.filter((candidate) => candidate.textContent?.includes('Enabled'));
+      expect(enabled.length).toBeGreaterThan(1);
+      return enabled;
+    });
+    const row = rows[rows.length - 1]!;
+    const name = row.querySelector('strong')!.textContent!;
+    await user.click(within(row).getByRole('button', { name: /Row actions/ }));
+    const block = await screen.findByRole('option', { name: /^Block source/ });
+    expect(block).not.toHaveClass('is-disabled');
+    await user.click(block);
+    const form = await screen.findByTestId('api-gateway-block-source-form');
+    const select = within(form).getByLabelText(/Source/i) as HTMLSelectElement;
+    expect(select.selectedOptions[0]!.textContent).toBe(name);
   });
 
   it('Adjust rate limit reconciles the Sources tab from backend readback without reload', async () => {

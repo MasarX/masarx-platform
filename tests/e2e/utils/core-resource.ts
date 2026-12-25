@@ -35,8 +35,8 @@ type ResourceActionTarget = {
 
 const fallbackTranslate: TranslateFn = (key) => key;
 
-// Portal routes these resources to a dedicated customer list with no operator table,
-// row selection or bulk actions (#1926).
+// The Portal has its own page for these resources: rows can be ticked to export them or download labels,
+// but the registry's operator actions are never offered there (#1926).
 export const PORTAL_CUSTOMER_LIST_RESOURCES: ReadonlySet<string> = new Set(["shipments"]);
 
 export function usesOperatorTable(app: "console" | "portal", resourceKey: string) {

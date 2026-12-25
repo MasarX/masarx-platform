@@ -299,7 +299,7 @@ export function MobileV2RescheduleSheet(
                   <Text
                     numberOfLines={1}
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.success,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       // Design canvas s-sheet-reschedule renders the
@@ -313,7 +313,7 @@ export function MobileV2RescheduleSheet(
                 ) : compact ? null : (
                   <FxLtrText
                     style={{
-                      fontSize: 10.5,
+                      fontSize: 11,
                       color: theme.muted,
                       fontFamily: MOBILE_V2_FONT_MONO,
                     }}

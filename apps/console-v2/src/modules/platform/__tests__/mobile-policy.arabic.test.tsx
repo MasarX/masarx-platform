@@ -1,6 +1,6 @@
 // mobile-policy.arabic.test.tsx: the mobile-policy page renders its own copy in Arabic (issue #302).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { MobilePolicyModule } from '@/modules/platform/mobile-policy';
@@ -41,6 +41,16 @@ describe('MobilePolicyModule in Arabic', () => {
     expect(findUntranslated(title)).toEqual([]);
     const [copy] = await screen.findAllByText(ar.platformMobilePolicy.mobileShellPreview.resolvedViewPreview);
     expect(findUntranslated(copy)).toEqual([]);
+  });
+
+  it('names every policy and its values in Arabic', async () => {
+    renderWithProviders(<MobilePolicyModule />, { locale: 'ar', capabilities: ['settings.read', 'settings.write'] });
+    for (const button of screen.getAllByTestId(/^policy-nav-/)) {
+      expect(findUntranslated(button)).toEqual([]);
+      fireEvent.click(button);
+      const card = await screen.findByTestId(button.dataset.testid!.replace('nav', 'card'));
+      expect(findUntranslated(card)).toEqual([]);
+    }
   });
 
   it('shows the denied state in Arabic', async () => {

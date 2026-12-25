@@ -149,14 +149,13 @@ describe("FieldOps V2 route and trip navigation screens in Arabic (#302)", () =>
       trip: {
         id: "trip-1",
         vehicle: "مركبة تجريبية",
-        destName: "مركز تجريبي",
+        sealNo: null,
+        dest: { name: "مركز تجريبي" },
         etaMin: 45,
         distanceKm: 120,
         plannedArrive: "14:20",
-        nextInstructionPrimary: "تابع على الطريق التجريبي",
-        nextInstructionSecondary: "ثم اتجه نحو البوابة",
       },
-      onCallHub: noop,
+      onOpenDirections: noop,
       onReportIncident: noop,
       onArrived: noop,
     }));

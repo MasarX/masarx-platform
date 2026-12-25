@@ -10,7 +10,6 @@
 
 import * as React from "react";
 import {
-  Pressable,
   ScrollView,
   Text as NativeText,
   View,
@@ -28,20 +27,15 @@ import {
   selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AK_SCREEN, AkCheckRow, AkFooter, AkGroup, AkLabel, AkNote, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxChip } from "./mobile-v2-primitives";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import {
   formatFieldOpsCleaningCadence,
   formatMobileV2Number,
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_FONT_SANS, MOBILE_V2_TYPE_WEIGHTS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -93,6 +87,8 @@ export interface MobileV2PreShiftGateScreenProps {
   /** All blockers — health is filtered out and rendered inline. */
   readonly blockers: ReadonlyArray<MobileV2PreShiftBlocker>;
   readonly cadence: MobileV2PreShiftCadenceSummary;
+  /** Every check this shift asks for, done or not; shows how far along the driver is. */
+  readonly checkTotal?: number;
   readonly healthOk: boolean;
   readonly onToggleHealth: (next: boolean) => void;
   readonly onOpenBlocker: (blocker: MobileV2PreShiftBlocker) => void;
@@ -101,22 +97,9 @@ export interface MobileV2PreShiftGateScreenProps {
   readonly latestReadback?: MobileV2PreShiftReadbackCard | null;
   readonly readbackError?: string | null;
   readonly submitting?: boolean;
+  /** Where to go once this shift is cleared; replaces the start button. */
+  readonly nextStep?: { readonly label: string; readonly onPress: () => void };
   readonly style?: StyleProp<ViewStyle>;
-}
-
-function resolveSoftPair(
-  theme: MobileV2Theme,
-  severity: MobileV2PreShiftBlockerSeverity,
-): { readonly bg: string; readonly fg: string } {
-  switch (severity) {
-    case "high":
-      return { bg: theme.dangerSoft, fg: theme.danger };
-    case "med":
-      return { bg: theme.warningSoft, fg: theme.warning };
-    case "low":
-    default:
-      return { bg: theme.accentSoft, fg: theme.accent };
-  }
 }
 
 function formatCadenceSummary(
@@ -172,7 +155,7 @@ export function MobileV2PreShiftGateScreen(
   const strings = getStrings(locale);
   const copy = strings.preShiftGateScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const text = akText(theme, writingDirection);
 
   // "health" is a synthetic blocker handled inline.
   const externalBlockers = blockers.filter((b) => b.id !== "health");
@@ -184,12 +167,19 @@ export function MobileV2PreShiftGateScreen(
   const remainingCount =
     externalBlockers.length + (cadence.healthAttestation && !healthOk && hasHealthBlocker ? 1 : 0);
   const remainingStepsLabel = formatRemainingSteps(remainingCount, displayLocale, copy);
-  const ctaLabel = props.submitting
+  const total = Math.max(props.checkTotal ?? 0, remainingCount);
+  const progress = total === 0 ? 0 : (total - remainingCount) / total;
+  const nextStep = ready ? props.nextStep : undefined;
+  const ctaLabel = nextStep !== undefined
+    ? nextStep.label
+    : props.submitting
     ? copy.startingRouteCta
     : ready
       ? copy.startRouteCta
       : remainingStepsLabel;
-  const ctaA11yLabel = props.submitting
+  const ctaA11yLabel = nextStep !== undefined
+    ? nextStep.label
+    : props.submitting
     ? copy.startingRouteA11y
     : ready
       ? copy.startRouteCta
@@ -197,383 +187,111 @@ export function MobileV2PreShiftGateScreen(
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Before you start", sub `Shift <shiftId> · <n> stop(s)`). */}
-      <ScrollView contentContainerStyle={{ paddingBottom: 140 }}>
-        <FxCol gap={12} style={{ padding: 16 }}>
-          <FxCard theme={theme} soft padding={12}>
-            <FxRow gap={10} align="flex-start">
-              <FxIcon name="info" size={16} color={theme.muted} />
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {copy.dailyReadinessTitle}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {formatCadenceSummary(cadence, displayLocale, copy)}
-                </Text>
-              </FxCol>
-            </FxRow>
-          </FxCard>
-
-          {/* External blockers */}
-          {externalBlockers.map((b) => {
-            const pair = resolveSoftPair(theme, b.severity);
-            return (
-              <Pressable
-                key={b.id}
-                onPress={() => props.onOpenBlocker(b)}
-                accessibilityRole="button"
-                accessibilityLabel={formatFieldOpsTemplate(
-                  copy.blockerA11y,
-                  { title: b.title, sub: b.sub, cta: b.cta },
+      <ScrollView contentContainerStyle={AK_SCREEN}>
+        <View style={{ rowGap: 8 }}>
+          <AkLabel
+            theme={theme}
+            dir={writingDirection}
+            right={props.checkTotal === undefined ? undefined : (
+              <Text style={{ ...text.sub, color: theme.inkSoft }}>
+                {formatFieldOpsTemplate(
+                  copy.checksDone,
+                  {
+                    done: formatMobileV2Number(total - remainingCount, displayLocale),
+                    total: formatMobileV2Number(total, displayLocale),
+                  },
                   displayLocale,
                 )}
-              >
-                <FxCard theme={theme} padding={14}>
-                  <FxRow gap={12} align="center">
-                    <View
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 11,
-                        backgroundColor: pair.bg,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <FxIcon name={b.icon} size={20} color={pair.fg} stroke={2.2} />
-                    </View>
-                    <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                      <FxRow justify="space-between" align="center">
-                        <Text
-                          style={{
-                            fontSize: 14,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                            color: theme.ink,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            flex: 1,
-                            minWidth: 0,
-                            writingDirection,
-                            textAlign,
-                          }}
-                        >
-                          {b.title}
-                        </Text>
-                        <FxChip
-                          theme={theme}
-                          dense
-                          tone={b.severity === "high" ? "danger" : b.severity === "med" ? "warning" : "neutral"}
-                        >
-                          {copy.requiredBadge}
-                        </FxChip>
-                      </FxRow>
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: theme.muted,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                          textAlign,
-                        }}
-                      >
-                        {b.sub}
-                      </Text>
-                      <FxRow gap={MOBILE_V2_SPACING.md} align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
-                        <Text
-                          style={{
-                            fontSize: 11.5,
-                            color: theme.accent,
-                            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                            fontFamily: MOBILE_V2_FONT_SANS,
-                            writingDirection,
-                            textAlign,
-                          }}
-                        >
-                          {b.cta}
-                        </Text>
-                        <FxIcon name="arrow-right" size={14} color={theme.accent} />
-                      </FxRow>
-                    </FxCol>
-                  </FxRow>
-                </FxCard>
-              </Pressable>
-            );
-          })}
+              </Text>
+            )}
+          >
+            {copy.dailyReadinessTitle}
+          </AkLabel>
+          {props.checkTotal === undefined ? null : (
+            <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.borderStrong }}>
+              <View style={{ height: 4, borderRadius: 2, width: `${Math.round(progress * 100)}%`, backgroundColor: theme.accent }} />
+            </View>
+          )}
+        </View>
 
-          {/* Health attestation — inline */}
-          {cadence.healthAttestation ? (
-            <FxCard theme={theme}>
-              <FxRow gap={12} align="flex-start">
-                <View
-                  style={{
-                    width: 42,
-                    height: 42,
-                    borderRadius: 11,
-                    backgroundColor: theme.successSoft,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxIcon name="shield" size={20} color={theme.success} />
-                </View>
-                <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.healthTitle}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      lineHeight: 18,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.healthBody}
-                  </Text>
-                </FxCol>
-              </FxRow>
-              <Pressable
-                onPress={() => props.onToggleHealth(!healthOk)}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: healthOk }}
-                aria-checked={healthOk}
-                accessibilityLabel={copy.healthConfirmA11y}
-                style={{
-                  flexDirection: "row",
-                  gap: 10,
-                  alignItems: "center",
-                  marginTop: 12,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  backgroundColor: healthOk ? theme.successSoft : theme.surfaceAlt,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: healthOk ? theme.success : theme.border,
-                }}
-              >
-                <View
-                  style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 6,
-                    backgroundColor: healthOk ? theme.success : "transparent",
-                    borderWidth: 1.5,
-                    borderColor: healthOk ? theme.success : theme.border,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  {healthOk ? <FxIcon name="check" size={14} color="#FFFFFF" stroke={2.6} /> : null}
-                </View>
+        {externalBlockers.map((b) => (
+          <AkGroup key={b.id} theme={theme}>
+            <AkRow
+              theme={theme}
+              dir={writingDirection}
+              leading={<AkTile theme={theme} size={44} icon={b.icon} tone={b.severity === "high" ? "danger" : b.severity === "med" ? "warning" : "accent"} />}
+              title={b.title}
+              sub={b.sub}
+              below={(
                 <Text
                   style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: healthOk ? theme.success : theme.ink,
+                    ...text.sub,
+                    marginTop: 4,
+                    color: theme.accent,
                     fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                    textAlign,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   }}
                 >
-                  {copy.healthConfirmLabel}
+                  {b.cta}
                 </Text>
-              </Pressable>
-            </FxCard>
-          ) : null}
+              )}
+              right={<FxChip theme={theme} tone={b.severity === "high" ? "danger" : "warning"}>{copy.requiredBadge}</FxChip>}
+              onPress={() => props.onOpenBlocker(b)}
+              accessibilityLabel={formatFieldOpsTemplate(
+                copy.blockerA11y,
+                { title: b.title, sub: b.sub, cta: b.cta },
+                displayLocale,
+              )}
+            />
+          </AkGroup>
+        ))}
 
-          {/* Already-OK summary */}
-          {allExternalCleared && (!cadence.healthAttestation || healthOk) ? (
-            <FxCard
+        {cadence.healthAttestation ? (
+          <AkGroup theme={theme}>
+            <AkCheckRow
               theme={theme}
-              padding={16}
-              style={{
-                backgroundColor: theme.successSoft,
-                borderColor: theme.success,
-              }}
-            >
-              <FxRow gap={12} align="center">
-                <FxIcon name="check-double" size={26} color={theme.success} />
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.clearedTitle}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.success,
-                      opacity: 0.85,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.clearedSub}
-                  </Text>
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          ) : null}
+              dir={writingDirection}
+              title={copy.healthTitle}
+              sub={copy.healthBody}
+              checked={healthOk}
+              onPress={() => props.onToggleHealth(!healthOk)}
+              accessibilityLabel={copy.healthConfirmA11y}
+            />
+          </AkGroup>
+        ) : null}
 
-          {props.readbackError !== undefined && props.readbackError !== null ? (
-            <FxCard
-              theme={theme}
-              padding={14}
-              style={{
-                backgroundColor: theme.dangerSoft,
-                borderColor: theme.danger,
-              }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={18} color={theme.danger} />
-                <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.danger,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.confirmationNeededTitle}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      color: theme.danger,
-                      lineHeight: 17,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {props.readbackError}
-                  </Text>
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          ) : props.latestReadback !== undefined && props.latestReadback !== null ? (
-            <FxCard
-              theme={theme}
-              padding={14}
-              style={{
-                backgroundColor: theme.successSoft,
-                borderColor: theme.success,
-              }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="check-double" size={18} color={theme.success} />
-                <FxCol gap={4} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.shiftStartSavedTitle}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      color: theme.success,
-                      lineHeight: 17,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {formatFieldOpsTemplate(
-                      copy.shiftSavedState,
-                      { state: formatFieldOpsReadbackState(props.latestReadback.state, strings) },
-                      displayLocale,
-                    )}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 10.5,
-                      color: theme.success,
-                      opacity: 0.8,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.shiftCheckRecorded}
-                  </Text>
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          ) : null}
-        </FxCol>
+        {props.readbackError !== undefined && props.readbackError !== null ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{props.readbackError}</AkNote>
+        ) : props.latestReadback !== undefined && props.latestReadback !== null ? (
+          <AkNote theme={theme} dir={writingDirection} icon="check-double" tone="success">
+            {formatFieldOpsTemplate(
+              copy.shiftSavedState,
+              { state: formatFieldOpsReadbackState(props.latestReadback.state, strings) },
+              displayLocale,
+            )}
+          </AkNote>
+        ) : allExternalCleared && (!cadence.healthAttestation || healthOk) ? (
+          <AkNote theme={theme} dir={writingDirection} icon="check-double" tone="success">{copy.clearedTitle}</AkNote>
+        ) : null}
+
+        <Text style={text.sub}>{formatCadenceSummary(cadence, displayLocale, copy)}</Text>
       </ScrollView>
 
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 14,
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
-          backgroundColor: theme.surface,
-        }}
-      >
+      <AkFooter theme={theme}>
         <FxButton
           theme={theme}
-          variant={canStart ? "success" : "soft"}
+          variant={canStart ? "primary" : "soft"}
           full
           size="lg"
-          icon={canStart ? "flag" : "alert"}
-          iconRight={canStart ? "arrow-right" : undefined}
+          icon={ready ? undefined : "alert"}
+          iconRight={canStart ? "chevron-right" : undefined}
           disabled={!canStart}
-          onPress={() => canStart && props.onStart()}
+          onPress={() => canStart && (nextStep?.onPress ?? props.onStart)()}
           accessibilityLabel={ctaA11yLabel}
         >
           {ctaLabel}
         </FxButton>
-      </View>
+      </AkFooter>
     </View>
   );
 }

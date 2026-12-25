@@ -252,6 +252,17 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     expect(reasons(rows)).toEqual(expected);
   });
 
+  test('rejects effective Playwright project attempts even with one passing result', () => {
+    const rows = [['a', passed()], ['b', passed()]];
+    for (const options of [{ retries: 1 }, { repeatEach: 2 }, { repeatEach: 0 }, { retries: '0' }]) {
+      const config = { rootDir, projects: [{ retries: 0, repeatEach: 1, ...options }] };
+      expect(reasons(rows, 0, { config })).toContain('INVALID_PLAYWRIGHT_ATTEMPTS');
+      expect(() => playwrightCases({ ...listed(['a', 'b']), config }, 'ui', 'en')).toThrow(/Playwright attempt/);
+    }
+    expect(reasons([['a', passed()], ['b', passed({ results: [{ status: 'passed', retry: 1 }] })]]))
+      .toContain('RETRIED_TEST_IDS');
+  });
+
   test('rejects run errors, a non-zero exit and a missing or malformed report', () => {
     const rows = [['a', passed()], ['b', passed()]];
     expect(reasons(rows, 0, { errors: [{ message: 'Timed out waiting 150s for the test suite to run' }] })).toEqual(['RUN_ERRORS']);
@@ -382,6 +393,65 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
       try {
         await expect(runPlaywright(file, { env: env() })).rejects.toThrow('MISSING_TEST_IDS, SKIPPED_TEST_IDS');
         expect(log).toHaveBeenCalledWith('PLAYWRIGHT-TERMINAL planned=2 executed=1 failed MISSING_TEST_IDS SKIPPED_TEST_IDS');
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
+
+    test('listing checks resolved suite retries from a shared fixture without executing its case', () => {
+      const { listPlaywrightReport } = require('../../../scripts/ci-hosted/playwright-terminal.cjs');
+      const helper = path.join(dir, 'helper.js');
+      const file = write(`const run = test.extend({}); require('./helper')(run); run('passes', () => {});`);
+      const list = () => listPlaywrightReport(file, { env: env() });
+      fs.writeFileSync(helper, "module.exports = run => run.describe.configure({ mode: 'parallel', retries: 0 });");
+      expect(list().stats.skipped).toBe(1);
+      fs.writeFileSync(helper, "module.exports = run => run.describe.configure({ ['re' + 'tries']: 1 });");
+      expect(list).toThrow(/Playwright attempt/);
+    });
+
+    test('listing checks generated project settings after config mutation', () => {
+      const { listPlaywrightReport } = require('../../../scripts/ci-hosted/playwright-terminal.cjs');
+      const file = write("test('passes', () => {});");
+      fs.appendFileSync(file, `
+        const projects = [{ name: 'web', repeatEach: 1 }];
+        projects.map = () => [{ name: 'web', repeatEach: 3 }];
+        module.exports.projects = projects.map(project => project);`);
+      expect(() => listPlaywrightReport(file, { env: env() })).toThrow(/Playwright attempt/);
+    });
+
+    test('fails a first-pass browser run if execution alone enables suite retries', async () => {
+      const file = write(`test.describe.configure({ retries: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? 1 : 0 });
+        test('passes', () => {});`);
+      await expect(runPlaywright(file, { env: env() })).rejects.toThrow(/Playwright failed/);
+    });
+
+    // Deadline-bound or cancellable runs list and execute through the process-group runner.
+    const managed = () => ({ env: env(), timeout: 60_000, signal: new AbortController().signal });
+
+    test('a deadline-bound, cancellable run proves one terminal attempt per case', async () => {
+      const file = write("test('first', () => {});\ntest('second', () => {});");
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, managed())).resolves.toEqual({ planned: 2, executed: 2, reasons: [] });
+      } finally {
+        log.mockRestore();
+      }
+    }, 60_000);
+
+    test('a deadline-bound listing refuses suite retries without executing the case', async () => {
+      const marker = path.join(dir, 'executed');
+      const file = write(`test.describe.configure({ retries: 1 });
+        test('passes', () => { require('node:fs').writeFileSync(${JSON.stringify(marker)}, ''); });`);
+      await expect(runPlaywright(file, managed())).rejects.toThrow(/failed \(exit 1\)/);
+      expect(fs.existsSync(marker)).toBe(false);
+    }, 60_000);
+
+    test('a deadline-bound run fails if execution alone enables suite retries', async () => {
+      const file = write(`test.describe.configure({ retries: process.env.PLAYWRIGHT_JSON_OUTPUT_NAME ? 1 : 0 });
+        test('passes', () => {});`);
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        await expect(runPlaywright(file, managed())).rejects.toThrow(/failed \(exit 1\)/);
       } finally {
         log.mockRestore();
       }

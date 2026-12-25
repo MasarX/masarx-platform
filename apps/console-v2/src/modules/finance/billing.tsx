@@ -58,6 +58,10 @@ import { CAP } from '@/lib/capabilities';
 import { useI18n, useFmtList, useT, useTCount, fill, englishT, resolveIntlLocale, type Translate } from '@/lib/i18n';
 import { agingBucket, formatDueDays } from './_matcher';
 import { SeamLine } from './_shared';
+import { financeLabel, humanizeCode } from './_labels';
+import { FinanceTabs } from './_tabs';
+import { promiseState, waitingLabel } from './_time';
+import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { getLookups } from '@/lib/api';
 
 // ─── Strict canonical lookup row resolver (NO fallback constants) ─────────
@@ -85,6 +89,17 @@ function numericValue(value: unknown, fallback = 0): number {
 function dateOnly(value: unknown): string {
   if (typeof value !== 'string' || !value) return '';
   return value.includes('T') ? value.slice(0, 10) : value;
+}
+
+/** Billing dates are calendar days stored in UTC, so they are read in UTC. */
+function dayText(locale: string, start: unknown, end?: unknown): string {
+  return (
+    formatDateTimeRange(start, end, resolveIntlLocale(locale as Parameters<typeof resolveIntlLocale>[0]), 'UTC', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }) ?? '—'
+  );
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -487,11 +502,25 @@ function isOverdueDisplayRow(row: BillingInvoiceRow, now: Date): boolean {
   return outstandingAmountForInvoice(row) > 0 && isOverdueRow(row, now);
 }
 
+type InvoiceListTab = 'all' | 'late' | 'sent' | 'drafts' | 'paid';
+
+function InvoiceStatusChip({ status }: { status: unknown }) {
+  const { t } = useI18n();
+  return (
+    <Chip
+      label={financeLabel(t, 'invoiceStatus', status)}
+      kind={(lookupRow('invoice_status', status)?.tone as ChipKind) ?? 'danger'}
+      size="xs"
+    />
+  );
+}
+
 export function BillingModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.BILLING_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, tCount, locale, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, tCount, locale, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
+  const [listTab, setListTab] = useState<InvoiceListTab>('all');
   const drawer = useDrawer();
   const modal = useModal();
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
@@ -1229,6 +1258,17 @@ export function BillingModule() {
     );
   }
 
+  const withMeta = (key: 'is_overdue' | 'is_issued' | 'is_draft') =>
+    decoratedInvoices.filter((row) => lookupRow('invoice_status', row.effective_status)?.metadata?.[key] === true);
+  // Refunded and void invoices are in All only.
+  const tabRows: Record<InvoiceListTab, typeof decoratedInvoices> = {
+    all: decoratedInvoices,
+    late: withMeta('is_overdue'),
+    sent: withMeta('is_issued'),
+    drafts: withMeta('is_draft'),
+    paid: decoratedInvoices.filter((row) => invoiceLifecycleIs(row.effective_status, 'paid')),
+  };
+
   // ─── DataTable columns ────────────────────────────────────────────────
   const columns: Array<
     DataTableColumn<BillingInvoiceRow & { effective_status: string }>
@@ -1245,7 +1285,7 @@ export function BillingModule() {
       label: t('billing.columns.period'),
       sortable: false,
       render: (_raw, row) =>
-        `${String(row.period_start)} → ${String(row.period_end)}`,
+        <bdi>{dayText(locale, row.period_start, row.period_end)}</bdi>,
     },
     {
       key: 'client_label',
@@ -1253,12 +1293,7 @@ export function BillingModule() {
       sortable: true,
       filterable: true,
       render: (_raw, row) => (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-          <span>{String(row.client_label ?? row.client_id)}</span>
-          <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-            {String(row.client_id)}
-          </span>
-        </span>
+        <bdi title={String(row.client_id)}>{String(row.client_label ?? row.client_id)}</bdi>
       ),
     },
     {
@@ -1275,22 +1310,7 @@ export function BillingModule() {
       sortable: true,
       filterable: true,
       lookup: 'invoice_status',
-      // W34c — invoice status chip tone resolves canonically from the
-      // `invoice_status` lookup_values (added in Cycle C closure). Missing
-      // rows render fail-loud as a danger chip with the (missing) marker.
-      render: (_raw, row) => {
-        const statusRow = lookupRow('invoice_status', row.effective_status);
-        if (!statusRow) {
-          return (
-            <Chip
-              label={fill(t('billing.missing'), { ref: `invoice_status/${row.effective_status}` })}
-              kind="danger"
-              size="xs"
-            />
-          );
-        }
-        return <Chip label={statusRow.label} kind={(statusRow.tone as ChipKind) ?? 'neutral'} size="xs" />;
-      },
+      render: (_raw, row) => <InvoiceStatusChip status={row.effective_status} />,
     },
     {
       key: 'due_date',
@@ -1302,9 +1322,9 @@ export function BillingModule() {
         if (!Number.isFinite(dueMs)) return '—';
         const rel = formatDueDays(dueMs, now.getTime(), resolveIntlLocale(locale));
         return (
-          <span title={String(row.due_date)}>
-            <span className="mono">{String(row.due_date)}</span>
-            <span style={{ marginLeft: 6, color: 'var(--ink-3)', fontSize: '10.5px' }}>· {rel}</span>
+          <span>
+            <bdi>{dayText(locale, row.due_date)}</bdi>
+            <span style={{ marginInlineStart: 6, color: 'var(--ink-3)', fontSize: '10.5px' }}>· {rel}</span>
           </span>
         );
       },
@@ -1316,12 +1336,13 @@ export function BillingModule() {
       render: (_raw, row) => {
         if (!isOverdueDisplayRow(row, now)) return null;
         const a = agingBucket(String(row.due_date), now, agingSlaHours);
+        const age = waitingLabel(String(row.due_date), now, fmtNumber) ?? '—';
         return (
           <Chip
-            label={fill(t('billing.aging.chip'), { age: a.label })}
+            label={promiseState(String(row.due_date), 0, now, t, fmtNumber)?.label ?? '—'}
             kind={a.tone === 'info' ? 'warn' : a.tone}
             size="xs"
-            title={fill(t('billing.aging.title'), { age: a.label, days: agingSlaHours / 24 })}
+            title={fill(t('billing.aging.title'), { age, days: fmtNumber(agingSlaHours / 24) })}
           />
         );
       },
@@ -1472,7 +1493,7 @@ export function BillingModule() {
         ]}
       />
 
-      <div className="kpi-strip" data-testid="billing-kpi-strip">
+      <div className="kpi-strip kpi-strip--compact" data-testid="billing-kpi-strip">
         <KPICard
           label={t('billing.kpi.totalOutstanding')}
           value={fmtCurrency(totalOutstanding)}
@@ -1502,88 +1523,99 @@ export function BillingModule() {
       {invoicesLoading ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<BillingInvoiceRow & { effective_status: string }>
-          columns={columns}
-          rows={decoratedInvoices}
-          viewKey="billing_invoices"
-          entityKind="billing_invoice"
-          getRowClass={(r) => (lookupRow('invoice_status', r.effective_status)?.metadata?.is_overdue === true ? 'is-risk' : '')}
-          onRowClick={openInvoiceDrawer}
-          rowActions={[
-            {
-              label: t('billing.actions.openInvoice'),
-              icon: 'eye',
-              kind: 'primary',
-              onClick: openInvoiceDrawer,
-            },
-            {
-              label: t('billing.actions.editDraft'),
-              icon: 'edit',
-              capability: CAP.BILLING_WRITE,
-              disabled: (inv) => Boolean(editDraftInvoiceDisabledReason(inv)),
-              disabledReason: editDraftInvoiceDisabledReason,
-              onClick: editDraftInvoice,
-            },
-            {
-              label: t('billing.actions.sendInvoice'),
-              icon: 'upload',
-              capability: CAP.INVOICES_SEND,
-              disabled: (inv) => Boolean(sendInvoiceDisabledReason(inv)),
-              disabledReason: sendInvoiceDisabledReason,
-              onClick: sendInvoice,
-            },
-            {
-              label: t('billing.actions.recordPayment'),
-              icon: 'wallet',
-              capability: CAP.BILLING_WRITE,
-              disabled: (inv) => Boolean(recordPaymentDisabledReason(inv)),
-              disabledReason: recordPaymentDisabledReason,
-              onClick: recordPayment,
-            },
-            {
-              label: t('billing.actions.recordRefund'),
-              icon: 'refresh',
-              capability: CAP.INVOICES_REFUND,
-              disabled: (inv) => Boolean(refundInvoiceDisabledReason(inv)),
-              disabledReason: refundInvoiceDisabledReason,
-              onClick: recordRefund,
-            },
-            {
-              label: t('billing.actions.voidAction'),
-              icon: 'close',
-              kind: 'danger',
-              capability: CAP.BILLING_WRITE,
-              disabled: (inv) => Boolean(voidInvoiceDisabledReason(inv)),
-              disabledReason: voidInvoiceDisabledReason,
-              onClick: voidInvoice,
-            },
-          ]}
-          bulkActions={[
-            {
-              label: t('billing.actions.send'),
-              icon: 'upload',
-              kind: 'primary',
-              capability: CAP.INVOICES_SEND,
-              disabled: (rs) => Boolean(bulkSendInvoicesDisabledReason(rs)),
-              disabledReason: bulkSendInvoicesDisabledReason,
-              onClick: (rs) => {
-                if (!rs.length) return;
-                bulkSendInvoicesMutation.mutate(
-                  { billing_invoice_ids: rs.map((inv) => inv.id) },
-                  {
-                    onSuccess: (res) => {
-                      pushToast(
-                        tCount('billing.toast.bulkSent', res.succeeded_count) + (res.failed_count ? fill(t('billing.toast.bulkFailed'), { n: res.failed_count }) : ''),
-                        res.failed_count ? 'warn' : 'good',
-                      );
-                    },
-                    onError: (err: Error) => pushToast(err.message, 'danger'),
-                  },
-                );
+        <FinanceTabs
+          label={t('financeUi.billing.tabs.label')}
+          tabs={(['all', 'late', 'sent', 'drafts', 'paid'] as const).map((key) => ({
+            key,
+            label: t(`financeUi.billing.tabs.${key}`),
+            count: tabRows[key].length,
+          }))}
+          active={listTab}
+          onChange={setListTab}
+        >
+          <DataTable<BillingInvoiceRow & { effective_status: string }>
+            columns={columns}
+            rows={tabRows[listTab]}
+            viewKey="billing_invoices"
+            entityKind="billing_invoice"
+            getRowClass={(r) => (lookupRow('invoice_status', r.effective_status)?.metadata?.is_overdue === true ? 'is-risk' : '')}
+            onRowClick={openInvoiceDrawer}
+            rowActions={[
+              {
+                label: t('billing.actions.openInvoice'),
+                icon: 'eye',
+                kind: 'primary',
+                onClick: openInvoiceDrawer,
               },
-            },
-          ]}
-        />
+              {
+                label: t('billing.actions.editDraft'),
+                icon: 'edit',
+                capability: CAP.BILLING_WRITE,
+                disabled: (inv) => Boolean(editDraftInvoiceDisabledReason(inv)),
+                disabledReason: editDraftInvoiceDisabledReason,
+                onClick: editDraftInvoice,
+              },
+              {
+                label: t('billing.actions.sendInvoice'),
+                icon: 'upload',
+                capability: CAP.INVOICES_SEND,
+                disabled: (inv) => Boolean(sendInvoiceDisabledReason(inv)),
+                disabledReason: sendInvoiceDisabledReason,
+                onClick: sendInvoice,
+              },
+              {
+                label: t('billing.actions.recordPayment'),
+                icon: 'wallet',
+                capability: CAP.BILLING_WRITE,
+                disabled: (inv) => Boolean(recordPaymentDisabledReason(inv)),
+                disabledReason: recordPaymentDisabledReason,
+                onClick: recordPayment,
+              },
+              {
+                label: t('billing.actions.recordRefund'),
+                icon: 'refresh',
+                capability: CAP.INVOICES_REFUND,
+                disabled: (inv) => Boolean(refundInvoiceDisabledReason(inv)),
+                disabledReason: refundInvoiceDisabledReason,
+                onClick: recordRefund,
+              },
+              {
+                label: t('billing.actions.voidAction'),
+                icon: 'close',
+                kind: 'danger',
+                capability: CAP.BILLING_WRITE,
+                disabled: (inv) => Boolean(voidInvoiceDisabledReason(inv)),
+                disabledReason: voidInvoiceDisabledReason,
+                onClick: voidInvoice,
+              },
+            ]}
+            bulkActions={[
+              {
+                label: t('billing.actions.send'),
+                icon: 'upload',
+                kind: 'primary',
+                capability: CAP.INVOICES_SEND,
+                disabled: (rs) => Boolean(bulkSendInvoicesDisabledReason(rs)),
+                disabledReason: bulkSendInvoicesDisabledReason,
+                onClick: (rs) => {
+                  if (!rs.length) return;
+                  bulkSendInvoicesMutation.mutate(
+                    { billing_invoice_ids: rs.map((inv) => inv.id) },
+                    {
+                      onSuccess: (res) => {
+                        pushToast(
+                          tCount('billing.toast.bulkSent', res.succeeded_count) + (res.failed_count ? fill(t('billing.toast.bulkFailed'), { n: res.failed_count }) : ''),
+                          res.failed_count ? 'warn' : 'good',
+                        );
+                      },
+                      onError: (err: Error) => pushToast(err.message, 'danger'),
+                    },
+                  );
+                },
+              },
+            ]}
+          />
+        </FinanceTabs>
       )}
 
       {drawer.node}
@@ -1625,7 +1657,7 @@ function BillingDrawerBody({
   initialTab = 'lines',
   onTabChange,
 }: BillingDrawerBodyProps) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<TabId>(initialTab);
   useEffect(() => {
     setTab(initialTab);
@@ -1653,53 +1685,25 @@ function BillingDrawerBody({
       >
         <div style={{ flex: 1, minWidth: 160 }}>
           <div className="eyebrow">{t('billing.drawer.customer')}</div>
-          <div className="serif" style={{ fontSize: '18px' }}>{invoice.client_label}</div>
+          <div className="serif" style={{ fontSize: '18px' }}><bdi>{invoice.client_label}</bdi></div>
           <div className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px' }}>
-            {invoice.client_id}
+            <bdi>{invoice.client_id}</bdi>
           </div>
         </div>
         <div style={{ minWidth: 120 }}>
           <div className="eyebrow">{t('billing.drawer.period')}</div>
-          <div className="mono" style={{ fontSize: '12px' }}>
-            {invoice.period_start} → {invoice.period_end}
-          </div>
+          <bdi>{dayText(locale, invoice.period_start, invoice.period_end)}</bdi>
         </div>
         <div style={{ minWidth: 120 }}>
           <div className="eyebrow">{t('billing.drawer.total')}</div>
           <div className="mono" style={{ fontSize: '18px', fontWeight: 600 }}>
-            {fmtCurrency(invoice.total_amount, invoice.currency)}
+            <bdi>{fmtCurrency(invoice.total_amount, invoice.currency)}</bdi>
           </div>
         </div>
         <div style={{ minWidth: 120, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {(() => {
-            // W27 Cycle D — drawer header status chip resolves canonically
-            // through the same `invoice_status` lookup pattern used by the
-            // table column at line 685-697. Replaces the inline tone ternary
-            // (overdue/paid/issued/void). When `overdue` is the
-            // derived effective status we look up the canonical 'overdue'
-            // row directly. Missing canonical row renders a fail-loud
-            // danger-toned `(missing)` chip.
-            const effectiveStatus = overdue ? 'overdue' : invoice.status;
-            const statusRow = lookupRow('invoice_status', effectiveStatus);
-            if (!statusRow) {
-              return (
-                <Chip
-                  label={fill(t('billing.missing'), { ref: `invoice_status/${effectiveStatus}` })}
-                  kind="danger"
-                  size="xs"
-                />
-              );
-            }
-            return (
-              <Chip
-                label={statusRow.label}
-                kind={(statusRow.tone as ChipKind) ?? 'neutral'}
-                size="xs"
-              />
-            );
-          })()}
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px' }}>
-            {t('billing.drawer.due')} <bdi>{invoice.due_date}</bdi>
+          <InvoiceStatusChip status={overdue ? 'overdue' : invoice.status} />
+          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', direction: 'inherit' }}>
+            {t('billing.drawer.due')} <bdi>{dayText(locale, invoice.due_date)}</bdi>
           </span>
         </div>
       </div>
@@ -1737,7 +1741,7 @@ function BillingDrawerBody({
           />
         ) : null}
         {tab === 'agreement' ? (
-          <AgreementTab agreement={agreement} terms={terms} fmtDateTime={fmtDateTime} />
+          <AgreementTab agreement={agreement} terms={terms} />
         ) : null}
       </div>
     </div>
@@ -1943,7 +1947,7 @@ function humanizeEvent(eventType: BillingInvoiceEventRow['event_type'], t: Trans
   // inline switch literal which mirrored a category that already exists in
   // the canonical lookup SSOT.
   const row = lookupRow('billing_invoice_event_type', eventType);
-  return row?.label ?? fill(t('billing.missing'), { ref: `billing_invoice_event_type/${eventType}` });
+  return row?.label ?? humanizeCode(eventType);
 }
 
 // ─── Tab: Subscription source ────────────────────────────────────────────
@@ -1956,7 +1960,7 @@ function SubscriptionTab({
   fmtCurrency: (n: number, ccy?: string) => string;
   onCancelSubscription?: (subscription: SubscriptionRow) => void;
 }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   if (!subscription) {
     return (
       <StateView
@@ -1981,12 +1985,11 @@ function SubscriptionTab({
     },
     { key: 'client_id', label: t('billing.subscription.client'), value: subscription.client_id, mono: true },
     { key: 'billing_period', label: t('billing.subscription.period'), value: billingPeriod ?? '—' },
-    { key: 'started_at', label: t('billing.subscription.started'), value: subscription.started_at, mono: true },
+    { key: 'started_at', label: t('billing.subscription.started'), value: dayText(locale, subscription.started_at) },
     {
       key: 'ended_at',
       label: t('billing.subscription.ended'),
-      value: subscription.ended_at ?? '—',
-      mono: true,
+      value: dayText(locale, subscription.ended_at),
     },
     {
       key: 'base_fee',
@@ -2053,13 +2056,11 @@ function SubscriptionTab({
 function AgreementTab({
   agreement,
   terms,
-  fmtDateTime,
 }: {
   agreement: CommercialAgreementRow | null;
   terms: CommercialAgreementTermRow[];
-  fmtDateTime: (iso: string | number | Date) => string;
 }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   if (!agreement) {
     return (
       <StateView
@@ -2073,13 +2074,13 @@ function AgreementTab({
   const headerRows: KvRow[] = [
     { key: 'id', label: t('billing.agreement.id'), value: agreement.id, mono: true },
     { key: 'terms', label: t('billing.agreement.terms'), value: agreementLabelOf(agreement) },
-    { key: 'signed_at', label: t('billing.agreement.signed'), value: agreement.signed_at, mono: true },
-    { key: 'expires_at', label: t('billing.agreement.expires'), value: agreement.expires_at, mono: true },
+    { key: 'signed_at', label: t('billing.agreement.signed'), value: dayText(locale, agreement.signed_at) },
+    { key: 'expires_at', label: t('billing.agreement.expires'), value: dayText(locale, agreement.expires_at) },
     { key: 'status', label: t('billing.agreement.status'), value: agreement.status, lookup: 'agreement_status' },
   ];
   const termRows: KvRow[] = terms.map((term) => ({
     key: term.id,
-    label: term.category,
+    label: humanizeCode(term.category),
     value: termValueOf(term),
     lookup: undefined,
   }));
@@ -2099,7 +2100,7 @@ function AgreementTab({
       <div className="card" style={{ fontSize: '11px', lineHeight: 1.6 }}>
         <SeamLine k={t('billing.agreement.seamAgreement')} v={t('billing.agreement.seamAgreementValue')} />
         <SeamLine k={t('billing.agreement.seamTermSheet')} v={t('billing.agreement.seamTermSheetValue')} />
-        <SeamLine k={t('billing.agreement.seamLastReviewed')} v={fmtDateTime(agreement.signed_at)} />
+        <SeamLine k={t('billing.agreement.seamLastReviewed')} v={dayText(locale, agreement.signed_at)} />
       </div>
     </div>
   );

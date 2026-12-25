@@ -165,7 +165,7 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
 // ============================================================================
 
 describe('ZonesModule · Phase C2 mutation wiring', () => {
-  it('Suspend zone (page header) dispatches suspend_zone_v1 once per active zone', async () => {
+  it('Suspend all active asks first, then dispatches suspend_zone_v1 once per active zone', async () => {
     const user = userEvent.setup();
     const suspendSpy = vi.spyOn(apiMod, 'suspend_zone_v1');
     renderWithProviders(<ZonesModule />, {
@@ -176,8 +176,10 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
       expect(screen.getByTestId('zones-side-list')).toBeInTheDocument(),
     );
 
-    const suspendBtn = await screen.findByRole('button', { name: /Suspend zone/ });
+    const suspendBtn = await screen.findByRole('button', { name: 'Suspend all active' });
     await user.click(suspendBtn);
+    expect(suspendSpy).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Suspend these zones' }));
 
     await waitFor(() => {
       expect(suspendSpy).toHaveBeenCalled();
@@ -189,7 +191,7 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
     expect(args?.reason).toBe('bulk_suspend');
   });
 
-  it('Restore zone (page header) dispatches restore_zone_v1 once per suspended zone', async () => {
+  it('Restore all suspended asks first, then dispatches restore_zone_v1 once per suspended zone', async () => {
     const user = userEvent.setup();
     const restoreSpy = vi.spyOn(apiMod, 'restore_zone_v1');
     renderWithProviders(<ZonesModule />, {
@@ -200,8 +202,10 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
       expect(screen.getByTestId('zones-side-list')).toBeInTheDocument(),
     );
 
-    const restoreBtn = await screen.findByRole('button', { name: /Restore zone/ });
+    const restoreBtn = await screen.findByRole('button', { name: 'Restore all suspended' });
     await user.click(restoreBtn);
+    expect(restoreSpy).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Restore these zones' }));
 
     await waitFor(() => {
       expect(restoreSpy).toHaveBeenCalled();
@@ -211,6 +215,38 @@ describe('ZonesModule · Phase C2 mutation wiring', () => {
       | undefined;
     expect(args?.zone_id).toBeTruthy();
     expect(args?.reason).toBe('bulk_restore');
+  });
+
+  it('suspends one zone from its own drawer', async () => {
+    const user = userEvent.setup();
+    const suspendSpy = vi.spyOn(apiMod, 'suspend_zone_v1');
+    renderWithProviders(<ZonesModule />, { capabilities: ['zones.read', 'zones.write'] });
+    const sideList = await screen.findByTestId('zones-side-list');
+    await user.click(within(sideList).getByLabelText(/Riyadh North/));
+    // The drawer body is a lazy chunk, so its first load can be slow on a busy machine.
+    await user.click(
+      await screen.findByRole('button', { name: 'Suspend zone' }, { timeout: 10_000 }),
+    );
+    await waitFor(() =>
+      expect(suspendSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ zone_id: 'zn_ruh_north', reason: 'console_v2_zone_suspend' }),
+      ),
+    );
+    expect(suspendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores one suspended zone from its own drawer', async () => {
+    const user = userEvent.setup();
+    const restoreSpy = vi.spyOn(apiMod, 'restore_zone_v1');
+    renderWithProviders(<ZonesModule />, { capabilities: ['zones.read', 'zones.write'] });
+    const sideList = await screen.findByTestId('zones-side-list');
+    await user.click(within(sideList).getByLabelText(/Jeddah Heritage/));
+    await user.click(await screen.findByRole('button', { name: 'Restore zone' }));
+    await waitFor(() =>
+      expect(restoreSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: 'console_v2_zone_restore' }),
+      ),
+    );
   });
 
   it('Create zone modal dispatches zone_create_v1', async () => {

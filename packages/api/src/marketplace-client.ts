@@ -197,15 +197,23 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
         p_offer_id: params.offerId,
         p_reason: params.reason ?? null,
       }),
+    /** Names of the caller's own company and the companies it works with, by organization id. */
+    marketplaceOrganizationNames: (organizationIds: string[]) =>
+      rpc<Record<string, string>>("marketplace_organization_names_v1", {
+        p_organization_ids: organizationIds,
+      }),
     marketplacePrivatePoolUpsert: (params: {
       requestId: string;
       privatePool?: string[] | null;
       metadata?: Record<string, unknown> | null;
+      /** The request's `updated_at` as last read; a newer change is refused with `request_changed`. */
+      expectedUpdatedAt?: string | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_private_pool_upsert_v1", {
         p_request_id: params.requestId,
         p_private_pool: params.privatePool ?? [],
         p_metadata: params.metadata ?? {},
+        ...(params.expectedUpdatedAt ? { p_expected_updated_at: params.expectedUpdatedAt } : {}),
       }),
     marketplaceRequestRelease: (params: {
       requestId: string;
@@ -326,6 +334,8 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
       description?: string | null;
       category?: string | null;
       metadata?: Record<string, unknown> | null;
+      /** Sending the same key again returns the dispute the first call opened. */
+      idempotencyKey?: string | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_dispute_open_v1", {
         p_contract_id: params.contractId ?? null,
@@ -334,6 +344,7 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
         p_description: params.description ?? null,
         p_category: params.category ?? "general",
         p_metadata: params.metadata ?? {},
+        ...(params.idempotencyKey ? { p_idempotency_key: params.idempotencyKey } : {}),
       }),
     marketplaceResolveDispute: (params: {
       disputeId: string;

@@ -1,5 +1,5 @@
-// auth-email.tsx — Read-only viewer for auth-email-url-policy.<env>.json. Renders
-// structured allowlist + redirect URL highlights and a copyable JSON dump. Marked
+// auth-email.tsx — Read-only viewer for auth-email-url-policy.<env>.json. Shows the
+// state first, then the allowed addresses in two groups, and a raw file panel. Marked
 // explicitly read-only because production governance lives in the CI workflow
 // .github/workflows/sync-auth-email-url.yml — operators audit here, never edit.
 
@@ -9,10 +9,12 @@ import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { pushToast } from '@/components/toastStore';
 import { useCapability } from '@/lib/identity';
+import { useDrawer } from '@/hooks/useOverlay';
 import { useResourceList } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { ToolFacts } from './tool-tabs';
 
 interface AuthEmailPolicy {
   env: string;
@@ -50,61 +52,93 @@ function policyJson(policy: AuthEmailPolicy): string {
   return JSON.stringify(policy, null, 2);
 }
 
-function CopyableUrl({ url }: { url: string }) {
+const AUDIT_STATUSES = new Set(['green', 'yellow', 'red']);
+const ENVIRONMENTS = new Set(['ci', 'dev', 'stg', 'prod']);
+
+function UrlGroup({ title, hint, urls }: { title: string; hint: string; urls: string[] }) {
+  const { t, fmtNumber } = useI18n();
+  return (
+    <section className="card">
+      <h2 style={{ margin: 0, fontSize: '13px' }}>
+        {title} <span className="mono">{fmtNumber(urls.length)}</span>
+      </h2>
+      <p className="state__hint" style={{ margin: '2px 0 6px', textAlign: 'start' }}>
+        {hint}
+      </p>
+      <ul style={{ padding: 0, margin: 0, listStyle: 'none' }}>
+        {urls.map((url) => (
+          <li
+            key={url}
+            style={{ padding: '4px 0', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '8px' }}
+          >
+            <bdi className="mono" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontSize: '12px' }}>
+              {url}
+            </bdi>
+            <Button
+              ariaLabel={fill(t('platformAuthEmail.copyableUrl.copyOne'), { url })}
+              title={t('platformAuthEmail.copyableUrl.copyUrl')}
+              iconName="copy"
+              kind="ghost"
+              size="sm"
+              testId="auth-email-copy-url"
+              onClick={() => copy(t, url, t('platformAuthEmail.copy.url'))}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RawFile({ policy }: { policy: AuthEmailPolicy }) {
   const { t } = useI18n();
   return (
-    <li
-      className="mono"
-      style={{
-        padding: '4px 0',
-        borderBottom: '1px solid var(--line)',
-        fontSize: '11px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-      }}
-    >
-      <span style={{ flex: 1, wordBreak: 'break-all' }}>{url}</span>
-      <button
-        type="button"
-        title={t('platformAuthEmail.copyableUrl.copyUrl')}
-        onClick={() => copy(t, url, t('platformAuthEmail.copy.url'))}
-        style={{
-          background: 'transparent',
-          border: '1px solid var(--line)',
-          padding: '0 6px',
-          fontSize: '9.5px',
-          cursor: 'pointer',
-          color: 'var(--ink-3)',
-          borderRadius: '3px',
-        }}
-        data-testid="auth-email-copy-url"
-      >
-        {t('platformAuthEmail.copyableUrl.copy')}
-      </button>
-    </li>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <Button
+          label={t('platformAuthEmail.authEmailModule.copyRawJson')}
+          iconName="copy"
+          size="sm"
+          onClick={() => copy(t, policyJson(policy), t('platformAuthEmail.copy.rawPolicyJson'))}
+        />
+        <Button
+          label={t('platformAuthEmail.authEmailModule.copySummary')}
+          iconName="copy"
+          kind="ghost"
+          size="sm"
+          onClick={() => copy(t, policySummary(policy, t), t('platformAuthEmail.copy.policySummary'))}
+        />
+        <Button
+          label={t('platformAuthEmail.authEmailModule.copyPolicyReference')}
+          iconName="copy"
+          kind="ghost"
+          size="sm"
+          testId="auth-email-copy-source"
+          onClick={() => copy(t, policy.source_file, t('platformAuthEmail.copy.policyReference'))}
+        />
+      </div>
+      <bdi className="mono" style={{ fontSize: '11px', overflowWrap: 'anywhere' }}>
+        {policy.source_file}
+      </bdi>
+      <pre dir="ltr" className="mono" style={{ margin: 0, fontSize: '11px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+        {policyJson(policy)}
+      </pre>
+    </div>
   );
 }
 
 export function AuthEmailModule() {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const canRead = useCapability(CAP.SETTINGS_READ);
-  // W56-B-2 closure (F6) — `api.seed.planningOsModule()` indirection migrated
-  // to canonical `useResourceList<AuthEmailPolicy>('auth_email_url_policy')`.
-  // The single-row config surfaces as a 1-row list per registry uniformity;
-  // we project the single row into the surface contract for rendering.
-  const policyQuery = useResourceList<AuthEmailPolicy>('auth_email_url_policy');
+  const drawer = useDrawer();
+  // Single-row config: the registry returns it as a 1-row list.
+  const policyQuery = useResourceList<AuthEmailPolicy>('auth_email_url_policy', undefined, { enabled: canRead });
   const policy = policyQuery.data?.rows?.[0];
 
   if (!canRead) {
     return (
       <div className="page">
-        <PageHeader
-          moduleKey="authEmail"
-          eyebrow={t('platformAuthEmail.authEmailModule.platform')}
-          titleAccent={t('platformAuthEmail.authEmailModule.titleAccent')}
-          titlePlain={t('platformAuthEmail.authEmailModule.titlePlain')}
-        />
+        <PageHeader moduleKey="authEmail" />
         <StateView
           kind="denied"
           capability={CAP.SETTINGS_READ}
@@ -114,164 +148,90 @@ export function AuthEmailModule() {
     );
   }
 
+  const auditKnown = policy != null && AUDIT_STATUSES.has(policy.audit_status);
+  const auditLabel = auditKnown
+    ? t(`platformAuthEmail.status.${policy.audit_status}`)
+    : t('platformAuthEmail.status.unknown');
+  const auditTone = policy ? (lookupRow('email_auth_audit_status', policy.audit_status)?.tone as ChipKind | undefined) ?? 'warn' : 'warn';
+
   return (
     <div className="page">
       <PageHeader
         moduleKey="authEmail"
-        eyebrow={t('platformAuthEmail.authEmailModule.platform')}
-        titleAccent={t('platformAuthEmail.authEmailModule.titleAccent')}
-        titlePlain={t('platformAuthEmail.authEmailModule.titlePlain')}
-        pills={[
-          <Chip key="ro" label={t('platformAuthEmail.authEmailModule.readOnly')} kind="info" size="xs" />,
-          <span key="src" className="chip chip--xs">{t('platformAuthEmail.authEmailModule.managedByPlatformRelease')}</span>,
-        ]}
+        pills={[<Chip key="ro" label={t('platformAuthEmail.authEmailModule.readOnly')} kind="info" size="xs" />]}
         actions={
           policy
             ? [
                 <Button
-                  key="copy-raw"
-                  label={t('platformAuthEmail.authEmailModule.copyRawJson')}
+                  key="copy-all"
+                  label={t('platformAuthEmail.authEmailModule.copyAll')}
                   iconName="copy"
                   kind="ghost"
-                  onClick={() => copy(t, policyJson(policy), t('platformAuthEmail.copy.rawPolicyJson'))}
+                  onClick={() =>
+                    copy(
+                      t,
+                      [...new Set([...policy.callback_urls, ...policy.redirect_urls])].join('\n'),
+                      t('platformAuthEmail.copy.allUrls'),
+                    )
+                  }
                 />,
               ]
             : []
         }
       />
 
-      {policyQuery.isLoading || !policy ? (
+      {policyQuery.isLoading ? (
         <StateView kind="loading" />
+      ) : policyQuery.isError ? (
+        <StateView kind="error" onRetry={() => void policyQuery.refetch()} />
+      ) : !policy ? (
+        <StateView kind="empty" hint={t('platformAuthEmail.authEmailModule.emptyHint')} />
       ) : (
-        <div
-          style={{
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-            overflow: 'auto',
-          }}
-        >
-          <div className="card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className="eyebrow">{t('platformAuthEmail.authEmailModule.environment')}</span>
-              <Chip label={policy.env} kind="info" />
-              {/*
-                W27-cycle-D §10 — audit status chip resolves through the
-                canonical `email_auth_audit_status` lookup catalog (green /
-                yellow / red traffic-light) instead of the prior boolean
-                green-vs-warn ternary. Default `'warn'` keeps the historical
-                fallback when the policy file ships an unrecognized value.
-              */}
-              <Chip
-                label={fill(t('platformAuthEmail.authEmailModule.audit'), { audit_status: String(policy.audit_status) })}
-                kind={(lookupRow('email_auth_audit_status', policy.audit_status)?.tone as ChipKind | undefined) ?? 'warn'}
-                size="xs"
-              />
-            </div>
-            <div className="mono" style={{ fontSize: '11px', marginTop: '8px', color: 'var(--ink-3)' }}>
-              {fill(t('platformAuthEmail.authEmailModule.lastReviewed'), { last_audit_at: String(policy.last_audit_at) })}
-            </div>
-            <div className="mono" style={{ fontSize: '11px', marginTop: '4px', color: 'var(--ink-3)' }}>
-              {policy.source_file}
-            </div>
-            <div
-              style={{
-                fontSize: '11px',
-                color: 'var(--ink-3)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <span>{t('platformAuthEmail.authEmailModule.managedThroughPlatformRelease')}</span>
-              <button
-                type="button"
-                title={t('platformAuthEmail.authEmailModule.copyPolicyReference')}
-                onClick={() => copy(t, policy.source_file, t('platformAuthEmail.copy.policyReference'))}
-                style={{
-                  background: 'transparent',
-                  border: '1px solid var(--line)',
-                  padding: '0 6px',
-                  fontSize: '9.5px',
-                  cursor: 'pointer',
-                  color: 'var(--ink-3)',
-                  borderRadius: '3px',
-                }}
-                data-testid="auth-email-copy-source"
-              >
-                {t('platformAuthEmail.authEmailModule.copy')}
-              </button>
-            </div>
+        <div style={{ padding: '16px', overflow: 'auto', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'flex-start' }}>
+          <div style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <ToolFacts
+              rows={[
+                [
+                  t('platformAuthEmail.authEmailModule.state'),
+                  <Chip key="state" label={auditLabel} kind={auditTone} title={auditKnown ? undefined : policy.audit_status} />,
+                ],
+                [
+                  t('platformAuthEmail.authEmailModule.environment'),
+                  ENVIRONMENTS.has(policy.env) ? t(`platformAuthEmail.environments.${policy.env}`) : <bdi key="env">{policy.env}</bdi>,
+                ],
+                [
+                  t('platformAuthEmail.authEmailModule.lastChecked'),
+                  <bdi key="at">{policy.last_audit_at ? fmtDateTime(policy.last_audit_at) : '—'}</bdi>,
+                ],
+                [t('platformAuthEmail.authEmailModule.changedBy'), t('platformAuthEmail.authEmailModule.releaseProcess')],
+              ]}
+            />
+            <p className="state__hint" style={{ margin: 0, textAlign: 'start' }}>
+              {t('platformAuthEmail.authEmailModule.cannotEdit')}
+            </p>
+            <Button
+              label={t('platformAuthEmail.authEmailModule.showRawFile')}
+              iconName="code"
+              onClick={() =>
+                drawer.open({ title: t('platformAuthEmail.authEmailModule.rawFile'), body: <RawFile policy={policy} /> })
+              }
+            />
           </div>
-
-          <div className="card">
-            <div className="eyebrow">{fill(t('platformAuthEmail.authEmailModule.callbackUrls'), { length: String(policy.callback_urls.length) })}</div>
-            <ul style={{ padding: 0, listStyle: 'none', marginTop: '6px' }}>
-              {policy.callback_urls.map((u) => (
-                <CopyableUrl key={u} url={u} />
-              ))}
-            </ul>
+          <div style={{ flex: '2 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <UrlGroup
+              title={t('platformAuthEmail.authEmailModule.callbackTitle')}
+              hint={t('platformAuthEmail.authEmailModule.callbackHint')}
+              urls={policy.callback_urls}
+            />
+            <UrlGroup
+              title={t('platformAuthEmail.authEmailModule.redirectTitle')}
+              hint={t('platformAuthEmail.authEmailModule.redirectHint')}
+              urls={policy.redirect_urls}
+            />
           </div>
-
-          <div className="card">
-            <div className="eyebrow">{fill(t('platformAuthEmail.authEmailModule.redirectUrls'), { length: String(policy.redirect_urls.length) })}</div>
-            <ul style={{ padding: 0, listStyle: 'none', marginTop: '6px' }}>
-              {policy.redirect_urls.map((u) => (
-                <CopyableUrl key={u} url={u} />
-              ))}
-            </ul>
-          </div>
-
-          <div className="card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span className="eyebrow">{t('platformAuthEmail.authEmailModule.policySummary')}</span>
-              <div style={{ flex: 1 }} />
-              <Button
-                label={t('platformAuthEmail.authEmailModule.copy2')}
-                iconName="copy"
-                kind="ghost"
-                size="sm"
-                onClick={() => copy(t, policySummary(policy, t), t('platformAuthEmail.copy.policySummary'))}
-              />
-            </div>
-            <div
-              className="kvgrid"
-              style={{
-                background: 'var(--paper-3)',
-                padding: '10px',
-                borderRadius: '4px',
-                margin: 0,
-              }}
-            >
-              <div className="kvgrid__row">
-                <span className="kvgrid__key">{t('platformAuthEmail.authEmailModule.environment')}</span>
-                <span className="kvgrid__val">{policy.env}</span>
-              </div>
-              <div className="kvgrid__row">
-                <span className="kvgrid__key">{t('platformAuthEmail.authEmailModule.auditStatus')}</span>
-                <span className="kvgrid__val">{policy.audit_status}</span>
-              </div>
-              <div className="kvgrid__row">
-                <span className="kvgrid__key">{t('platformAuthEmail.authEmailModule.lastReviewed2')}</span>
-                <span className="kvgrid__val">{policy.last_audit_at}</span>
-              </div>
-              <div className="kvgrid__row">
-                <span className="kvgrid__key">{t('platformAuthEmail.authEmailModule.callbackUrls2')}</span>
-                <span className="kvgrid__val">{policy.callback_urls.length}</span>
-              </div>
-              <div className="kvgrid__row">
-                <span className="kvgrid__key">{t('platformAuthEmail.authEmailModule.redirectUrls2')}</span>
-                <span className="kvgrid__val">{policy.redirect_urls.length}</span>
-              </div>
-            </div>
-          </div>
-
-          <p className="state__hint">
-            {t('platformAuthEmail.authEmailModule.hostedCallbackUrlsAre')}
-          </p>
         </div>
       )}
+      {drawer.node}
     </div>
   );
 }

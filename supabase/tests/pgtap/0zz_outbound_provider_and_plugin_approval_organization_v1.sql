@@ -26,7 +26,7 @@ $installed_scope$;
 
 SELECT set_config('test.organization_scope.' || fixture, gen_random_uuid()::text, TRUE)
 FROM unnest(ARRAY['org', 'peer_org', 'actor', 'peer_actor', 'platform_actor', 'client', 'sender', 'shipment',
-  'provider', 'peer_provider', 'mapping', 'workflow', 'draft_plugin', 'draft_version',
+  'recipient', 'provider', 'peer_provider', 'mapping', 'workflow', 'draft_plugin', 'draft_version',
   'review_plugin', 'review_version', 'active_plugin', 'active_version']) AS fixtures(fixture);
 CREATE FUNCTION pg_temp.scope_id(TEXT) RETURNS UUID LANGUAGE sql AS $$
   SELECT current_setting('test.organization_scope.' || $1)::uuid
@@ -78,9 +78,13 @@ INSERT INTO public.clients(id, organization_id, name, slug, status)
 VALUES (pg_temp.scope_id('client'), pg_temp.scope_id('org'), 'Synthetic client', 'scope-' || pg_temp.scope_id('client'), 'active');
 INSERT INTO public.senders(id, client_id, name, brand_name, status)
 VALUES (pg_temp.scope_id('sender'), pg_temp.scope_id('client'), 'Synthetic sender', 'Synthetic sender', 'active');
-INSERT INTO public.shipments(id, organization_id, client_id, sender_id, tracking_number, service_type, status)
+-- Use reachable destinations so both channels exercise the provider boundary.
+INSERT INTO public.recipients(id, organization_id, client_id, name, phone_number, email)
+VALUES (pg_temp.scope_id('recipient'), pg_temp.scope_id('org'), pg_temp.scope_id('client'),
+        'Synthetic recipient', '+12025550123', 'recipient@example.test');
+INSERT INTO public.shipments(id, organization_id, client_id, sender_id, recipient_id, tracking_number, service_type, status)
 VALUES (pg_temp.scope_id('shipment'), pg_temp.scope_id('org'), pg_temp.scope_id('client'), pg_temp.scope_id('sender'),
-        'scope-' || pg_temp.scope_id('shipment'), 'delivery', 'pending');
+        pg_temp.scope_id('recipient'), 'scope-' || pg_temp.scope_id('shipment'), 'delivery', 'pending');
 INSERT INTO public.providers(id, organization_id, name, provider_type)
 VALUES (pg_temp.scope_id('provider'), pg_temp.scope_id('org'), 'Synthetic provider', 'comms'),
        (pg_temp.scope_id('peer_provider'), pg_temp.scope_id('peer_org'), 'Synthetic provider', 'comms');

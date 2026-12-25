@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 const repoRoot = path.resolve(__dirname, '../../../../..');
 const resourceImportSource = readFileSync(path.join(repoRoot, 'supabase/functions/resource-import-studio/index.ts'), 'utf8').replace(/\r\n/g, '\n');
 const preparationSource = readFileSync(path.join(repoRoot, 'supabase/functions/resource-import-studio/preparation.ts'), 'utf8');
-const importStudioSource = readFileSync(path.join(repoRoot, 'apps/console-v2/src/modules/platform/imports.tsx'), 'utf8');
+const importStudioSource = readFileSync(path.join(repoRoot, 'apps/console-v2/src/modules/platform/imports-upload.tsx'), 'utf8');
 
 describe('resource-import-studio edge contract', () => {
   it('uses the configured Supabase origin for import RPC and storage clients', () => {

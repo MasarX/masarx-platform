@@ -62,9 +62,9 @@ test("accepts only an explicit approval capability from the live queue", () => {
 });
 
 test.each([
-  ["en-SA", "Approve", "approve", "Reason (required)", "Save decision", "Approval saved."],
-  ["en-SA", "Reject", "reject", "Reason (required)", "Save decision", "Rejection saved."],
-  ["ar-SA", "طلب توضيح", "clarify", "السبب (مطلوب)", "حفظ القرار", "تم حفظ قرار طلب التوضيح."],
+  ["en-SA", "Approve", "approve", "Reason (required)", "Save decision", "Approved."],
+  ["en-SA", "Reject", "reject", "Reason (required)", "Save decision", "Rejected."],
+  ["ar-SA", "سؤال السائق", "clarify", "السبب (مطلوب)", "حفظ القرار", "حُفظ السؤال."],
 ] as const)("records the selected decision in %s using %s", async (locale, actionLabel, action, reasonLabel, saveLabel, result) => {
   const onDecide = jest.fn().mockResolvedValue(true);
   const props = { ...fixture, locale, onDecide };
@@ -97,31 +97,32 @@ test("retains the reason on a failed write and offers a refresh after a saved de
   fireEvent.change(reason, { target: { value: "Reviewed" } });
   fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
 
-  expect(await screen.findByText(/unable to confirm the decision/i)).toBeTruthy();
+  expect(await screen.findByText("The decision was not saved. Check your connection and try again.")).toBeTruthy();
   expect(reason.value).toBe("Reviewed");
-  expect(screen.queryByText("Approval saved.")).toBeNull();
+  expect(screen.queryByText("Approved.")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
-  expect(await screen.findByText(/approval saved.*queue could not be refreshed/i)).toBeTruthy();
+  expect(await screen.findByText("Approved. The list did not refresh.")).toBeTruthy();
   expect(onDecide.mock.calls[1]).toEqual(onDecide.mock.calls[0]);
-  fireEvent.click(screen.getByRole("button", { name: "Refresh queue" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   expect(onRefresh).toHaveBeenCalledTimes(1);
-  expect(await screen.findByText("Approval saved.")).toBeTruthy();
+  expect(await screen.findByText("Approved.")).toBeTruthy();
 });
 
-test("hides actions without permission and disables showcase actions", () => {
+test("hides actions without permission; a showcase decision takes the request off the sample list", async () => {
   const { rerender } = render(React.createElement(MobileV2SupervisorScreen, fixture));
-  for (const label of ["Approve", "Ask for clarification", "Reject"]) {
+  for (const label of ["Approve", "Ask the driver", "Reject"]) {
     expect(screen.queryByRole("button", { name: label })).toBeNull();
   }
 
   rerender(React.createElement(MobileV2SupervisorScreen, { ...fixture, showDemoActions: true }));
-  for (const label of ["Approve", "Ask for clarification", "Reject"]) {
-    const button = screen.getByRole("button", { name: label });
-    expect(button.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(button);
+  for (const label of ["Approve", "Ask the driver", "Reject"]) {
+    expect(screen.getByRole("button", { name: label })).toBeTruthy();
   }
-  expect(screen.queryByLabelText("Reason (required)")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "Reviewed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
+  expect(await screen.findByText("Nothing to approve")).toBeTruthy();
 });
 
 test("allows another clarification after reload and records a received answer", async () => {
@@ -130,30 +131,30 @@ test("allows another clarification after reload and records a received answer", 
   const { rerender } = render(React.createElement(MobileV2SupervisorScreen, props));
 
   async function askForClarification() {
-    fireEvent.click(screen.getByRole("button", { name: "Ask for clarification" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask the driver" }));
     fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "When did it happen?" } });
     fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
-    expect(await screen.findByText("Clarification decision saved.")).toBeTruthy();
+    expect(await screen.findByText("Question saved.")).toBeTruthy();
   }
 
   await askForClarification();
   rerender(React.createElement(MobileV2SupervisorScreen, { ...props, queue: [{ ...item, reviewState: "clarify" }] }));
-  expect(screen.getByRole("button", { name: /Clarification requested/ })).toBeTruthy();
+  expect(screen.getByText("Waiting for an answer")).toBeTruthy();
   await askForClarification();
   expect(onDecide.mock.calls[1].slice(0, 3)).toEqual(onDecide.mock.calls[0].slice(0, 3));
   expect(onDecide.mock.calls[1][3]).not.toBe(onDecide.mock.calls[0][3]);
 
-  fireEvent.click(screen.getByRole("button", { name: "Record received answer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Record the answer" }));
   fireEvent.change(screen.getByLabelText("Answer (required)"), { target: { value: "During loading" } });
   fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
   expect(onDecide).toHaveBeenLastCalledWith(item.id, "answer", "During loading", expect.any(String));
-  expect(await screen.findByText("Clarification answer saved.")).toBeTruthy();
+  expect(await screen.findByText("Answer saved.")).toBeTruthy();
 
   rerender(React.createElement(MobileV2SupervisorScreen, { ...props, queue: [{ ...item, reviewState: "answer" }] }));
-  expect(screen.getByRole("button", { name: /Clarification received/ })).toBeTruthy();
+  expect(screen.getByText("Answer received")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Record received answer" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Record the answer" })).toBeNull();
 });
 
 test("formats the queue age with Arabic-Indic digits", () => {
@@ -162,7 +163,7 @@ test("formats the queue age with Arabic-Indic digits", () => {
     const { rerender } = render(
       React.createElement(MobileV2SupervisorScreen, { ...fixture, locale: "ar-SA", timeZone: "Asia/Riyadh" }),
     );
-    expect(screen.getAllByText("قبل دقيقتين")).toHaveLength(2);
+    expect(screen.getByText("قبل دقيقتين")).toBeTruthy();
     rerender(
       React.createElement(MobileV2SupervisorScreen, {
         ...fixture,
@@ -171,7 +172,7 @@ test("formats the queue age with Arabic-Indic digits", () => {
         queue: [{ ...item, atMs: now - 180_000 }],
       }),
     );
-    expect(screen.getAllByText("قبل ٣ دقائق")).toHaveLength(2);
+    expect(screen.getByText("قبل ٣ دقائق")).toBeTruthy();
   } finally {
     clock.mockRestore();
   }

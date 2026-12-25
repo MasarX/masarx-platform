@@ -286,7 +286,7 @@ DECLARE
   v_stop_b UUID := gen_random_uuid();
   v_ship   UUID := gen_random_uuid();
   v_ship_b UUID := gen_random_uuid();
-  v_parcel UUID := gen_random_uuid();
+  v_parcel UUID := v_ship;
   v_resp   JSONB;
   v_resp2  JSONB;
   v_log_id UUID;

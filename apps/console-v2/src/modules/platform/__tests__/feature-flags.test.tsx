@@ -77,17 +77,14 @@ describe('FeatureFlagsModule', () => {
       capabilities: ['feature_flags.read', 'feature_flags.write'],
     });
     expect(await screen.findByText(/Feature flags/)).toBeInTheDocument();
-    expect(
-      await screen.findByText(/Feature flag access · feature flag update/),
-    ).toBeInTheDocument();
 
     // KPI strip
     const kpi = await screen.findByTestId('ff-kpi-strip');
-    expect(within(kpi).getByText(/Total flags/)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^All$/)).toBeInTheDocument();
     expect(within(kpi).getByText(/^On$/)).toBeInTheDocument();
     expect(within(kpi).getByText(/^Off$/)).toBeInTheDocument();
-    expect(within(kpi).getByText(/^Rollout$/)).toBeInTheDocument();
-    expect(within(kpi).getByText(/Kill-switched/)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Rolling out$/)).toBeInTheDocument();
+    expect(within(kpi).getByText(/^Stopped$/)).toBeInTheDocument();
 
     // DataTable lands and renders the canonical seeded flag key cell.
     expect(
@@ -117,7 +114,7 @@ describe('FeatureFlagsModule', () => {
     // must override status and read "Killed" with danger tone.
     const killedPill = await screen.findByTestId('ff-status-pill-ff_mobile_offline_writes');
     expect(killedPill.className).toMatch(/chip--danger/);
-    expect(within(killedPill).getByText(/Killed/)).toBeInTheDocument();
+    expect(within(killedPill).getByText(/Stopped/)).toBeInTheDocument();
   });
 
   it('disables New flag + Bulk toggle when feature_flags.write is missing', async () => {
@@ -125,7 +122,7 @@ describe('FeatureFlagsModule', () => {
       capabilities: ['feature_flags.read'],
     });
     const newBtn = await screen.findByRole('button', { name: /New flag/ });
-    const bulkBtn = await screen.findByRole('button', { name: /Bulk toggle/ });
+    const bulkBtn = await screen.findByRole('button', { name: /Switch many/ });
     expect(newBtn).toBeDisabled();
     expect(bulkBtn).toBeDisabled();
     // CapabilityLock surfaces the canonical capability string for both.
@@ -186,7 +183,7 @@ describe('FeatureFlagsModule', () => {
     });
   });
 
-  it('kill switch engage button fires the canonical RPC engage_kill_switch_v1 in toast', async () => {
+  it('emergency stop says what it stopped', async () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(toastStore, 'pushToast');
     renderWithProviders(<FeatureFlagsModule />, {
@@ -198,12 +195,14 @@ describe('FeatureFlagsModule', () => {
     const tabs = await screen.findByTestId('ff-editor-tabs');
     await user.click(within(tabs).getByTestId('ff-tab-kill_switch'));
 
-    const engage = await screen.findByRole('button', { name: /Engage kill switch/ });
+    const engage = await screen.findByRole('button', { name: /Stop now/ });
+    expect(engage).toBeDisabled();
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
     await user.click(engage);
     // Phase C6 — toast now reflects the canonical Phase B RPC name.
     await waitFor(() => {
       expect(spy).toHaveBeenCalledWith(
-        expect.stringMatching(/^engage_kill_switch_v1 · unified_dispatch_v2/),
+        'Stopped for everyone · Unified dispatch v2',
         'warn',
       );
     });
@@ -226,13 +225,48 @@ describe('FeatureFlagsModule', () => {
     await user.click(cell);
     const tabs = await screen.findByTestId('ff-editor-tabs');
     await user.click(within(tabs).getByTestId('ff-tab-kill_switch'));
-    const engage = await screen.findByRole('button', { name: /Engage kill switch/ });
+    const engage = await screen.findByRole('button', { name: /Stop now/ });
+    expect(engage).toBeDisabled();
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
     await user.click(engage);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({ feature_flag_id: expect.any(String) }),
+      { feature_flag_id: expect.any(String), reason: 'Orders fail' },
     );
     spy.mockRestore();
+  });
+
+  it('does not show a feature as stopped when the stop fails', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'engage_kill_switch_v1').mockRejectedValue(new Error('Not saved'));
+    const toast = vi.spyOn(toastStore, 'pushToast');
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+    await user.click(await screen.findByText('unified_dispatch_v2'));
+    await user.click(await screen.findByTestId('ff-tab-kill_switch'));
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
+    await user.click(screen.getByRole('button', { name: /Stop now/ }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Not saved', 'danger'));
+    expect(screen.getByText('Emergency stop is off')).toBeInTheDocument();
+    expect(screen.queryByText('Emergency stop is on')).not.toBeInTheDocument();
+  });
+
+  it('sends the flags and the target state the bulk switch RPC reads', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'bulk_toggle_feature_flags_v1').mockResolvedValue({ ok: true, correlation_id: 'cor_x' });
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+    await screen.findByText('unified_dispatch_v2');
+    await user.click(screen.getByRole('button', { name: /Switch many/ }));
+    const form = await screen.findByTestId('ff-bulk-form');
+    await user.click(within(form).getByRole('button', { name: /Toggle \d+ flags/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]).toEqual({
+      flags: expect.arrayContaining([{ feature_flag_id: 'ff_unified_dispatch_v2' }]),
+      enabled: false,
+    });
   });
 
   it('New flag form Create button calls create RPC with canonical envelope', async () => {
@@ -346,7 +380,7 @@ describe('FeatureFlagsModule', () => {
     await user.click(cell);
     const tabs = await screen.findByTestId('ff-editor-tabs');
     await user.click(within(tabs).getByTestId('ff-tab-targeting'));
-    const save = await screen.findByRole('button', { name: /Save targeting/ });
+    const save = await screen.findByRole('button', { name: /Save who gets it/ });
     await user.click(save);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy).toHaveBeenCalledWith(
@@ -383,13 +417,13 @@ describe('FeatureFlagsModule', () => {
     // count is populated (otherwise empty `flags` triggers the synthetic warn
     // toast and the modal isn't opened).
     await screen.findByText('unified_dispatch_v2');
-    const bulkBtn = await screen.findByRole('button', { name: /Bulk toggle/ });
+    const bulkBtn = await screen.findByRole('button', { name: /Switch many/ });
     await user.click(bulkBtn);
     const form = await screen.findByTestId('ff-bulk-form');
     expect(within(form).getByTestId('ff-bulk-target')).toBeInTheDocument();
     // Target chip surfaces a populated count (the entire seed list is selected
     // when invoked from the page-header action).
-    expect(within(form).getByText(/Targets · \d+/)).toBeInTheDocument();
+    expect(within(form).getByText(/Features · \d+/)).toBeInTheDocument();
   });
 
   it('kill icon column surfaces for kill-switched rows', async () => {
@@ -402,6 +436,26 @@ describe('FeatureFlagsModule', () => {
     // Seed has 3 kill-switched flags (mobile_offline_writes, ai_address_correction,
     // partner_marketplace_bidding_v3). Assert at least one (visible page).
     expect(killIcons.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('shows who a flag is on for and keeps stopped flags in their own tab', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FeatureFlagsModule />, { capabilities: ['feature_flags.read', 'feature_flags.write'] });
+    const row = (key: string) => screen.getByText(key).closest('tr')!;
+
+    await screen.findByText('unified_dispatch_v2');
+    expect(within(row('unified_dispatch_v2')).getByText('Everyone')).toBeInTheDocument();
+    expect(within(row('pod_evidence_strict')).getByText('Tenant 50%')).toBeInTheDocument();
+    expect(within(row('mobile_offline_writes')).getByText('Nobody')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /^Stopped/ }));
+    expect(screen.queryByText('unified_dispatch_v2')).not.toBeInTheDocument();
+    expect(row('mobile_offline_writes')).toBeInTheDocument();
+
+    // "Switch many" works on the flags in view, not on the hidden ones.
+    await user.click(screen.getByRole('button', { name: /Switch many/ }));
+    const listed = screen.getAllByTestId('ff-kill-icon').length;
+    expect(within(await screen.findByTestId('ff-bulk-form')).getByText(`Features · ${listed}`)).toBeInTheDocument();
   });
 
   // Phase G3 — assert LadderViz consumes canonical `scope_type_registry.ladder_rank`

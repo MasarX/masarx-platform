@@ -88,6 +88,10 @@ function installOrganizationSeedListMocks(): void {
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(listOrganizationSeedResource);
 }
 
+function openOnRequests(): void {
+  window.history.pushState(null, '', '/platform/organizations?tab=requests');
+}
+
 describe('OrganizationsModule', () => {
   beforeEach(() => {
     // Reset between tests so spies/mocks don't leak.
@@ -102,10 +106,59 @@ describe('OrganizationsModule', () => {
     window.history.pushState(null, '', '/platform/organizations');
   });
 
-  it('renders the tenants section', async () => {
-    renderWithProviders(<OrganizationsModule />, { capabilities: ['tenant_signup_requests.read'] });
+  it('keeps organizations and sign-up requests on two tabs', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<OrganizationsModule />, {
+      capabilities: ['organizations.read', 'tenant_signup_requests.read'],
+    });
     expect(await screen.findByTestId('organizations-page')).toHaveClass('page--split-table');
-    expect(await screen.findByText(/^Tenants$/)).toBeInTheDocument();
+    expect(screen.getByTestId('organizations-tab-organizations')).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText(/Rashed Logistics/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('signup-status-all')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /^Sign-up requests/ }));
+    expect(await screen.findByTestId('signup-status-all')).toHaveTextContent('All');
+    expect(screen.queryByText(/Rashed Logistics/i)).not.toBeInTheDocument();
+    const row = screen.getByText(/Riyadh Express LLC/i).closest('tr')!;
+    expect(within(row).getByText('Pending')).toBeInTheDocument();
+    expect(row).not.toHaveTextContent(/\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('starts on the requests when they are all the reader can see', async () => {
+    renderWithProviders(<OrganizationsModule />, { capabilities: ['tenant_signup_requests.read'] });
+    expect(await screen.findByTestId('signup-status-all')).toBeInTheDocument();
+    expect(screen.getByTestId('organizations-tab-requests')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows how ready an organization is on its record, only with settings permission', async () => {
+    const user = userEvent.setup();
+    const readiness = vi.spyOn(api, 'ui_get_onboarding_readiness_v1').mockResolvedValue({
+      generated_at: '2026-05-16T00:00:00.000Z',
+      scope_type: 'tenant',
+      scope_id: 'org_rashed',
+      ready: false,
+      overall_status: 'blocked',
+      settings_defaults: { status: 'healthy', required_count: 3, present_count: 3 },
+      workflow_bindings: { status: 'blocked', blocking_count: 1, required_count: 2, present_count: 1 },
+      integration_plugins: { status: 'warning', warning_count: 1 },
+      blocking_findings: [],
+    } as unknown as Awaited<ReturnType<typeof api.ui_get_onboarding_readiness_v1>>);
+    const view = renderWithProviders(<OrganizationsModule />, {
+      capabilities: ['organizations.read', 'settings.read'],
+    });
+    await user.click((await screen.findByText(/Rashed Logistics/i)).closest('tr')!);
+    const panel = await screen.findByTestId('org-profile-readiness');
+    expect(await within(panel).findByText('Workflow bindings')).toBeInTheDocument();
+    expect(within(panel).getAllByRole('listitem')[0]).toHaveTextContent('Workflow bindings');
+    expect(readiness).toHaveBeenCalledWith({ scope_type: 'tenant', scope_id: 'org_rashed' });
+    view.unmount();
+
+    readiness.mockClear();
+    renderWithProviders(<OrganizationsModule />, { capabilities: ['organizations.read'] });
+    await user.click((await screen.findByText(/Rashed Logistics/i)).closest('tr')!);
+    expect(await screen.findByTestId('org-profile-form')).toBeInTheDocument();
+    expect(screen.queryByTestId('org-profile-readiness')).not.toBeInTheDocument();
+    expect(readiness).not.toHaveBeenCalled();
   });
 
   it('renders an operator-specific empty tenant registry state', async () => {
@@ -129,6 +182,7 @@ describe('OrganizationsModule', () => {
       if (key === 'organizations') return listResult(cloneRows(seedOrganizations as Array<Record<string, unknown>>));
       return listResult([]);
     });
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -251,6 +305,7 @@ describe('OrganizationsModule', () => {
       return listResult([]);
     });
 
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: [
         'organizations.read',
@@ -445,7 +500,7 @@ describe('OrganizationsModule', () => {
     expect(screen.getByTestId('org-profile-form')).toBeInTheDocument();
     await user.click(within(form).getByRole('button', { name: /^Cancel$/i }));
     await waitFor(() => expect(screen.queryByTestId('org-profile-form')).not.toBeInTheDocument());
-    expect(await screen.findByRole('row', { name: /Open organizations Rashed Logistics Group/i }))
+    expect(await screen.findByRole('row', { name: /Open Rashed Logistics Group/i }))
       .toBeInTheDocument();
   });
 
@@ -789,6 +844,7 @@ describe('OrganizationsModule', () => {
         ],
       };
     });
+    openOnRequests();
     const { queryClient } = renderWithProviders(<OrganizationsModule />, {
       capabilities: [
         'organizations.read',
@@ -855,6 +911,7 @@ describe('OrganizationsModule', () => {
     const user = userEvent.setup();
     const spy = vi.spyOn(api, 'tenant_signup_console_request_v1');
     const listSpy = vi.spyOn(api, 'ui_list_resource_v1');
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       identity: {
         capabilities: [
@@ -1014,6 +1071,7 @@ describe('OrganizationsModule', () => {
   });
 
   it('shows denied state when capability is missing', async () => {
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, { capabilities: [] });
     // The denial state surfaces the hint about the missing capability.
     expect(
@@ -1035,6 +1093,7 @@ describe('OrganizationsModule', () => {
     });
 
     expect(await screen.findByText(/Tenant list requires organization permission/i)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByTestId('organizations-tab-requests'));
     expect(
       await screen.findByText(/Tenant signup review creates or rejects organizations and must run from platform scope/i),
     ).toBeInTheDocument();
@@ -1070,6 +1129,7 @@ describe('OrganizationsModule', () => {
       return original(key, opts as never);
     });
 
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read'],
     });
@@ -1087,6 +1147,7 @@ describe('OrganizationsModule', () => {
       return original(key, opts as never);
     });
 
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read'],
     });
@@ -1258,6 +1319,7 @@ describe('OrganizationsModule', () => {
       };
     });
 
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -1269,8 +1331,9 @@ describe('OrganizationsModule', () => {
     await user.click(screen.getByRole('button', { name: /^Close$/i }));
     await waitFor(() => expect(screen.queryByTestId('org-signup-drawer')).not.toBeInTheDocument());
 
+    await user.click(screen.getByTestId('organizations-tab-organizations'));
     expect(
-      await screen.findByRole('row', { name: /Open organizations Activation Proof Logistics/i }),
+      await screen.findByRole('row', { name: /Open Activation Proof Logistics/i }),
     ).toBeInTheDocument();
   });
 
@@ -1444,6 +1507,7 @@ describe('OrganizationsModule', () => {
       correlation_id: 'cor_existing_org_link',
       settings_resolution_id: 'srlv_existing_org_link',
     });
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -1494,6 +1558,7 @@ describe('OrganizationsModule', () => {
       correlation_id: 'cor_invite_fallback',
       settings_resolution_id: 'srlv_invite_fallback',
     });
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -1507,7 +1572,7 @@ describe('OrganizationsModule', () => {
     expect(within(activation).getByText(/invite failed/i)).toBeInTheDocument();
     expect(within(activation).getByText(/invite_email_failed/i)).toBeInTheDocument();
     expect(within(activation).getByText(/SMTP provider refused recipient/i)).toBeInTheDocument();
-    expect(within(activation).getByText(/2026-05-16T08:15:00\.000Z/i)).toBeInTheDocument();
+    expect(within(activation).getByText(/16 May 2026|May 16, 2026/i)).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: /^Open readiness$/i })).toBeInTheDocument();
     expect(within(drawer).getByRole('button', { name: /^Approve request$/i })).toBeDisabled();
     expect(within(drawer).getByRole('button', { name: /^Reject$/i })).toBeDisabled();
@@ -1589,6 +1654,7 @@ describe('OrganizationsModule', () => {
 
   it('approved signup drawer exposes invite status and links to onboarding readiness', async () => {
     const user = userEvent.setup();
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -1610,6 +1676,7 @@ describe('OrganizationsModule', () => {
 
   it('approved signup drawer links to the provisioned user access handoff', async () => {
     const user = userEvent.setup();
+    openOnRequests();
     renderWithProviders(<OrganizationsModule />, {
       capabilities: ['organizations.read', 'tenant_signup_requests.read', 'tenant_signup_requests.review'],
     });
@@ -1829,7 +1896,7 @@ describe('OrganizationsModule', () => {
       const decisionAge = within(chips).getByTestId(
         'org-signup-summary-decision-age',
       );
-      expect(decisionAge.textContent).toMatch(/decision age · \d+s/);
+      expect(decisionAge.textContent).toMatch(/^decided .+ ago$/);
     });
   });
 });

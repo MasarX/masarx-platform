@@ -11,6 +11,13 @@ import {
   resolveResourceKeysForUser,
   resolveResourceWithSample,
 } from "./utils/core-resource";
+import {
+  closePortalListMenu,
+  openPortalListMenu,
+  openPortalSaveView,
+  portalListWords,
+} from "./utils/portal-list";
+import { selectFirstTableRow } from "./utils/table-actions";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -155,7 +162,20 @@ for (const config of appConfigs) {
       ).toBeVisible();
       if (!(await ready.isVisible())) return;
 
-      const panelKeys = [
+      if (config.app === "portal") {
+        const words = await portalListWords(page);
+        for (const name of [words.filter, words.sort, words.group, words.columns, words.density]) {
+          await openPortalListMenu(page, config.tableTestIdPrefix, name);
+          await expectNoAxeViolations(new AxeBuilder({ page }).include('[role="menu"]'), `portal ${name} menu`);
+          await closePortalListMenu(page);
+        }
+        await openPortalSaveView(page, config.tableTestIdPrefix);
+        await expectNoAxeViolations(new AxeBuilder({ page }), "portal save view form");
+        expect(await selectFirstTableRow(page)).toBe(true);
+        await expect(page.getByTestId(`${config.tableTestIdPrefix}-selection-bar`)).toBeVisible();
+        await expectNoAxeViolations(new AxeBuilder({ page }), "portal selection bar");
+      }
+      const panelKeys = config.app === "portal" ? [] : [
         { key: "views", label: "Views" },
         { key: "export", label: "Export" },
         { key: "filters", label: "Filters" },

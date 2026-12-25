@@ -69,10 +69,30 @@ describe('UsersModule', () => {
   });
 
   // ── 1. mount + capability gating ───────────────────────────────────
-  it('renders the page header + KPI strip when granted users.read', async () => {
+  it('has one status filter that counts and names each status', async () => {
+    const user = userEvent.setup();
     renderWithProviders(<UsersModule />, { capabilities: ['users.read'] });
     expect(await screen.findByTestId('users-page')).toBeInTheDocument();
-    expect(await screen.findByTestId('users-kpi-strip')).toBeInTheDocument();
+    const count = async (status: string) =>
+      Number((await screen.findByTestId(`users-status-${status}`)).querySelector('bdi')?.textContent);
+    const total = await count('all');
+    expect(total).toBeGreaterThan(0);
+    expect((await count('active')) + (await count('invited')) + (await count('suspended'))).toBe(total);
+    expect(screen.getByTestId('users-status-all')).toHaveTextContent(/^All \d+$/);
+
+    await user.click(screen.getByTestId('users-status-suspended'));
+    expect(screen.getByTestId('users-status-suspended')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByLabelText('Select row')).toHaveLength(await count('suspended'));
+  });
+
+  it('shows dates on the record in the reader format, never as stored text', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<UsersModule />, { capabilities: ['users.read'] });
+    await user.click((await screen.findByText(/Layla Bin Saeed/i)).closest('tr')!);
+    const profile = await screen.findByTestId('users-drawer-profile');
+    expect(profile).toHaveTextContent(/Created/);
+    expect(profile).not.toHaveTextContent(/\d{4}-\d{2}-\d{2}T/);
+    expect(profile).toHaveTextContent(/Role\s*Ops Admin/);
   });
 
   it('shows denied state when users.read is missing (capability gate · negative)', async () => {
@@ -1780,7 +1800,7 @@ describe('UsersModule', () => {
         /1 active role$/,
       );
       expect(within(hint).getByTestId('users-drawer-active-role-keys').textContent).toMatch(
-        /ops_admin/,
+        /Ops Admin/,
       );
     });
   });

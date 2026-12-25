@@ -57,6 +57,12 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { openWorkflowRunContextDrawer } from '@/modules/workflows/workflow-run-context';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
+import { IntakeTabs } from './IntakeTabs';
+import { resetSavedDefaultColumns } from './_reset-saved-columns';
+import { lookupWord } from './_lookup-words';
+import { phoneColumns } from './_phone-columns';
+import { usePhoneWidth } from './_use-phone-width';
+import { intakeOutcomeLabel, readInboundTab, replayActionLabel, writeInboundTab, type InboundTab } from './_inbound-labels';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 
 const CONSOLE_LOCATION_CHANGE_EVENT = 'console-v2:locationchange';
@@ -201,7 +207,7 @@ function inboxRowFromDirectory(row: WebhookInboxDirectoryRow): WebhookInboxRow {
     created_at:
       readOptionalString(record, 'created_at') ??
       readOptionalString(record, 'processed_at') ??
-      new Date(0).toISOString(),
+      '',
     processing_status: readOptionalString(record, 'processing_status') ?? 'pending',
     event_type:
       readOptionalString(record, 'event_type') ??
@@ -264,20 +270,10 @@ function CanonicalChip({ category, value }: { category: string; value: string })
   const { t } = useI18n();
   const row = lookupRow(category, value);
   return row ? (
-    <Chip label={row.label ?? value} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
+    <Chip label={lookupWord(t, category, value, row.label)} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
   ) : (
     <Chip label={fill(t('integrationsIntake.canonicalChip.unknown'), { category: lookupCategoryLabels(t)[category] ?? t('integrationsIntake.lookupCategory.status'), value: String(value) })} kind="danger" size="xs" />
   );
-}
-
-function shortReference(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return 'none';
-  if (/^[a-z]+_[a-z0-9_]+$/i.test(raw)) {
-    return raw.split('_').filter(Boolean).at(-1) ?? raw.slice(-6);
-  }
-  if (raw.length <= 12) return raw;
-  return `${raw.slice(0, 4)}...${raw.slice(-6)}`;
 }
 
 type ReferenceKind =
@@ -286,20 +282,14 @@ type ReferenceKind =
 
 function operatorReference(t: Translate, kind: ReferenceKind, value: unknown): string {
   const raw = String(value ?? '').trim();
-  const friendly = shortReference(raw);
-  const shown = !raw ? t('integrationsIntake.reference.none') : friendly === raw ? raw : `${friendly} (${raw})`;
-  return fill(t(`integrationsIntake.reference.${kind}`), { value: shown });
+  return fill(t(`integrationsIntake.reference.${kind}`), { value: raw || t('integrationsIntake.reference.none') });
 }
 
 function humanizeWebhookOutcome(t: Translate, value: unknown): string {
   const raw = String(value ?? '').trim();
   if (!raw) return t('integrationsIntake.intakeModule.noAcknowledgementYet');
   if (raw === 'ack_replayed' || raw === 'response_replayed') return t('integrationsIntake.intakeModule.duplicateReplayed');
-  return raw
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+  return intakeOutcomeLabel(t, raw);
 }
 
 function receiverOutcomeTone(value: unknown): ChipKind {
@@ -352,9 +342,13 @@ function replayLedgerTimestamp(row: Partial<WebhookInboxDirectoryRow>): string {
 }
 
 function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtDateTime } = useI18n();
   const replayCount = replayLedgerCount(row);
-  const ledgerDetails = [row.last_replay_action, row.last_replay_actor, row.last_replay_at]
+  const ledgerDetails = [
+    row.last_replay_action ? replayActionLabel(t, row.last_replay_action) : null,
+    row.last_replay_actor,
+    row.last_replay_at ? fmtDateTime(row.last_replay_at) : null,
+  ]
     .filter(Boolean)
     .join(' · ');
   if (!Number.isFinite(replayCount) || replayCount <= 0) {
@@ -362,20 +356,16 @@ function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
       return (
         <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
           <Chip label={t('integrationsIntake.replayLedgerCell.ledgerUpdate')} kind="info" size="xs" />
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>
-            {ledgerDetails}
-          </span>
+          <bdi style={{ color: 'var(--ink-3)' }}>{ledgerDetails}</bdi>
         </span>
       );
     }
-    return <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.replayLedgerCell.noReplay')}</span>;
+    return <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.replayLedgerCell.noReplay')}</span>;
   }
   return (
     <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
       <Chip label={tCount('integrationsIntake.replayLedgerCell.replayCount', replayCount)} kind="info" size="xs" />
-      <span className="mono" style={{ color: 'var(--ink-3)' }}>
-        {ledgerDetails}
-      </span>
+      <bdi style={{ color: 'var(--ink-3)' }}>{ledgerDetails}</bdi>
     </span>
   );
 }
@@ -402,7 +392,8 @@ function ShipmentReferenceButton({
       iconName="package"
       kind="ghost"
       size="sm"
-      label={operatorReference(t, 'shipment', shipmentId)}
+      label={<bdi>{shipmentId}</bdi>}
+      ariaLabel={fill(t('integrationsIntake.shipmentReferenceButton.openContext'), { value: operatorReference(t, 'shipment', shipmentId) })}
       title={fill(t('integrationsIntake.shipmentReferenceButton.openContext'), { value: String(operatorReference(t, 'shipment', shipmentId)) })}
       onClick={(event) => {
         event.stopPropagation();
@@ -436,7 +427,7 @@ function marketingColumns(t: Translate): Array<DataTableColumn<MarketingIntakeEv
       ),
     },
     { key: 'email', label: t('integrationsIntake.marketingColumns.email'), sortable: true, filterable: true },
-    { key: 'ip_hash', label: t('integrationsIntake.marketingColumns.ipHash'), mono: true },
+    { key: 'ip_hash', label: t('integrationsIntake.marketingColumns.ipHash'), mono: true, hidden: true },
     {
       key: 'turnstile_status',
       label: t('integrationsIntake.marketingColumns.turnstile'),
@@ -474,10 +465,10 @@ function marketingColumns(t: Translate): Array<DataTableColumn<MarketingIntakeEv
         const workflowRunId = readOptionalString(row, 'workflow_run_id');
         const dispatchId = readOptionalString(row, 'dispatch_id');
         if (!taskId && !workflowRunId && !dispatchId) {
-          return <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.marketingColumns.pendingLineage')}</span>;
+          return <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.marketingColumns.pendingLineage')}</span>;
         }
         return (
-          <span className="mono">
+          <span>
             {taskId ? operatorReference(t, 'task', taskId) : t('integrationsIntake.marketingColumns.taskPending')}
             {workflowRunId ? ` - ${operatorReference(t, 'workflow', workflowRunId)}` : ''}
             {dispatchId ? ` - ${operatorReference(t, 'dispatch', dispatchId)}` : ''}
@@ -507,6 +498,12 @@ const WEBHOOK_INBOX_SEARCH_KEYS = [
   'shipment_id',
   'tracking_number',
 ] as const;
+
+const REFRESH_LABEL: Record<InboundTab, string> = {
+  inbox: 'refreshWebhookInbox',
+  refused: 'refreshRejectedWebhookRequests',
+  leads: 'refreshMarketingLeadIntake',
+};
 
 export function IntakeModule() {
   const { t } = useI18n();
@@ -600,6 +597,18 @@ export function IntakeModule() {
   const retryInboxAsNewIntake = useRetryWebhookInboxAsNewIntake();
   const forceInboxStatus = useForceWebhookInboxStatus();
   const drawer = useDrawer();
+  const [tab, setTab] = useState<InboundTab>(readInboundTab);
+  const isPhone = usePhoneWidth();
+  useState(() => {
+    for (const viewKey of ['webhook_inbox', 'webhook_auth_rejections', 'marketing_intake']) {
+      resetSavedDefaultColumns(viewKey, '1');
+    }
+    return null;
+  });
+  function selectTab(next: InboundTab) {
+    setTab(next);
+    writeInboundTab(next);
+  }
   const autoOpenedInboxId = useRef<string | null>(null);
   const [intakeActionReadback, setIntakeActionReadback] = useState<IntakeActionReadback | null>(null);
 
@@ -643,7 +652,8 @@ export function IntakeModule() {
     for (const row of (focusedInboxDirectoryQuery.data?.rows ?? []) as WebhookInboxDirectoryRow[]) {
       if (!merged.has(row.id)) merged.set(row.id, inboxRowFromDirectory(row));
     }
-    return Array.from(merged.values());
+    // Newest first, so the request that just arrived is on top.
+    return Array.from(merged.values()).sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
   }, [inboxDirectoryQuery.data, focusedInboxDirectoryQuery.data]);
   const workflowRunFilters = useMemo(() => {
     const ids = Array.from(
@@ -904,7 +914,7 @@ export function IntakeModule() {
         />
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%' }}>
           <Button
             label={t('integrationsIntake.intakeModule.retryInbox')}
             iconName="refresh"
@@ -1007,7 +1017,7 @@ export function IntakeModule() {
         { label: t('integrationsIntake.intakeModule.receiverOutcome'), value: <ReceiverOutcomeCell row={rowProjection} /> },
         {
           label: t('integrationsIntake.intakeModule.mapping'),
-          value: rowProjection.mapping_label ?? rowProjection.mapping_config_id ?? 'pending confirmation',
+          value: rowProjection.mapping_label ?? rowProjection.mapping_config_id ?? '—',
         },
       ],
       deepLink: `/workflows/runs?focus=${encodeURIComponent(workflowRunId)}`,
@@ -1067,14 +1077,11 @@ export function IntakeModule() {
         const ref = sourceReference(t, row as WebhookInboxRow & Partial<WebhookInboxDirectoryRow>);
         if (sourceLabel) {
           return (
-            <span>
-              <span style={{ fontWeight: 500 }}>{sourceLabel}</span>{' '}
+            <span title={ref}>
+              <span style={{ fontWeight: 500 }}>{sourceLabel}</span>
               {providerLabel ? (
-                <span style={{ color: 'var(--ink-3)' }}>{providerLabel} </span>
+                <span style={{ color: 'var(--ink-3)', display: 'block' }}>{providerLabel}</span>
               ) : null}
-              <span className="mono" style={{ color: 'var(--ink-3)' }}>
-                · {ref}
-              </span>
             </span>
           );
         }
@@ -1084,6 +1091,7 @@ export function IntakeModule() {
     {
       key: 'mapping_config_id',
       label: t('integrationsIntake.intakeModule.mapping'),
+      hidden: true,
       sortable: true,
       filterable: true,
       render: (_raw, row) => {
@@ -1104,12 +1112,12 @@ export function IntakeModule() {
       },
     },
     { key: 'event_type', label: t('integrationsIntake.intakeModule.event2'), sortable: true, filterable: true },
-    { key: 'payload_size', label: t('integrationsIntake.intakeModule.size'), align: 'right', sortable: true },
+    { key: 'payload_size', label: t('integrationsIntake.intakeModule.size'), align: 'right', sortable: true, hidden: true },
     {
       key: 'external_id',
       label: t('integrationsIntake.intakeModule.externalReference'),
       mono: true,
-      render: (raw) => <span className="mono">{operatorReference(t, 'external', raw)}</span>,
+      render: (raw) => <bdi className="mono">{String(raw ?? '—')}</bdi>,
     },
     {
       key: 'ack_outcome',
@@ -1121,6 +1129,7 @@ export function IntakeModule() {
     {
       key: 'replay_count',
       label: t('integrationsIntake.intakeModule.replay'),
+      hidden: true,
       align: 'right',
       sortable: true,
       render: (_raw, row) => <ReplayLedgerCell row={row as Partial<WebhookInboxDirectoryRow>} />,
@@ -1140,10 +1149,11 @@ export function IntakeModule() {
     {
       key: 'workflow_run_id',
       label: t('integrationsIntake.intakeModule.workflowReference'),
+      hidden: true,
       mono: true,
       render: (raw) => (
         raw
-          ? <span className="mono">{operatorReference(t, 'run', raw)}</span>
+          ? <bdi className="mono">{String(raw)}</bdi>
           : <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>
       ),
     },
@@ -1243,8 +1253,13 @@ export function IntakeModule() {
             );
             return;
           }
-          const reason = typeof result.reason === 'string' ? result.reason : 'external resend required';
-          pushToast(fill(t('integrationsIntake.intakeModule.freshIntakeRequiresExternal'), { reason: String(reason) }), 'warn');
+          const reason = typeof result.reason === 'string' ? result.reason : '';
+          pushToast(
+            reason && reason !== 'source_token_not_recoverable'
+              ? fill(t('integrationsIntake.intakeModule.freshIntakeRequiresExternal'), { reason: intakeOutcomeLabel(t, reason) })
+              : t('intakeScreens.inbound.askSenderToResend'),
+            'warn',
+          );
         } catch (err) {
           pushToast(fill(t('integrationsIntake.intakeModule.freshIntakeFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
         }
@@ -1275,6 +1290,7 @@ export function IntakeModule() {
           // lookup key). One SSOT for the terminal-failure taxonomy.
           const rows = (getLookups('processing_status') ?? []) as Array<{
             value: string;
+            label?: string;
             metadata?: { is_terminal_failure?: boolean };
           }>;
           const failedRow = rows.find((r) => r.metadata?.is_terminal_failure === true);
@@ -1304,7 +1320,7 @@ export function IntakeModule() {
             lastReplayActor: readback.last_replay_actor ?? null,
             lastReplayAt: readback.last_replay_at ?? null,
           });
-          pushToast(fill(t('integrationsIntake.intakeModule.forced'), { value: String(lookupRow('processing_status', failedRow.value)?.label ?? failedRow.value), value2: String(operatorReference(t, 'event', row.id)) }), 'warn');
+          pushToast(fill(t('integrationsIntake.intakeModule.forced'), { value: lookupWord(t, 'processing_status', failedRow.value, failedRow.label), value2: String(operatorReference(t, 'event', row.id)) }), 'warn');
         } catch (err) {
           pushToast(fill(t('integrationsIntake.intakeModule.forceStatusFailed2'), { value: String((err as Error)?.message ?? '') }), 'danger');
         }
@@ -1329,7 +1345,7 @@ export function IntakeModule() {
       sortable: true,
       render: (raw) => (
         <Chip
-          label={raw ? t('integrationsIntake.intakeModule.rejected') : t('integrationsIntake.intakeModule.rejected')}
+          label={t('integrationsIntake.intakeModule.rejected')}
           kind={Number(raw) === 403 ? 'warn' : 'danger'}
           size="xs"
           className="mono"
@@ -1339,6 +1355,7 @@ export function IntakeModule() {
     {
       key: 'failure_code',
       label: t('integrationsIntake.intakeModule.failure'),
+      hidden: true,
       mono: true,
       sortable: true,
       filterable: true,
@@ -1393,21 +1410,6 @@ export function IntakeModule() {
     );
   }
 
-  if (inboxDirectoryQuery.isLoading || (Boolean(focusedInboxId) && focusedInboxDirectoryQuery.isLoading)) {
-    return (
-      <div className="page">
-        <PageHeader
-          moduleKey="int-intake"
-          eyebrow={t('integrationsIntake.intakeModule.externalIntake')}
-          titleAccent={t('integrationsIntake.intakeModule.titleAccent')}
-          titlePlain={t('integrationsIntake.intakeModule.titlePlain')}
-          pills={[]}
-        />
-        <StateView kind="loading" />
-      </div>
-    );
-  }
-
   if (focusedInboxDirectoryQuery.error) {
     return (
       <div className="page">
@@ -1418,9 +1420,27 @@ export function IntakeModule() {
           titlePlain={t('integrationsIntake.intakeModule.titlePlain')}
           pills={[]}
         />
-        <StateView kind="error" hint={String(focusedInboxDirectoryQuery.error)} />
+        <StateView
+          kind="error"
+          hint={t('intakeScreens.inbound.requestNotLoaded')}
+          onRetry={() => void focusedInboxDirectoryQuery.refetch()}
+        />
       </div>
     );
+  }
+
+  const refreshing = {
+    inbox: inboxDirectoryQuery.isFetching,
+    refused: authRejectionsQuery.isFetching,
+    leads: intakeRecentQuery.isFetching || intakeMetricsQuery.isFetching,
+  }[tab];
+  function refreshActiveTab() {
+    if (tab === 'inbox') void refreshWebhookInbox();
+    else if (tab === 'refused') void authRejectionsQuery.refetch();
+    else {
+      void intakeRecentQuery.refetch();
+      void intakeMetricsQuery.refetch();
+    }
   }
 
   const intakeRelatedError =
@@ -1443,12 +1463,23 @@ export function IntakeModule() {
         titlePlain={t('integrationsIntake.intakeModule.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <span key="dir" className="chip chip--xs mono" title={t('integrationsIntake.intakeModule.webhookInboxProjection')}>
-            {t('integrationsIntake.intakeModule.webhookInboxDirectory')}
-          </span>,
-          <span key="policy" className="chip chip--xs mono" title={t('integrationsIntake.intakeModule.resolvedFromMarketingIntake')}>
-            {t('integrationsIntake.intakeModule.policyFailClosedTurnstile')}
-          </span>,
+        ]}
+        actions={[
+            <Button
+              key="test"
+              kind="ghost"
+              iconName="play"
+              label={t('intakeScreens.inbound.testWebhook')}
+              onClick={() => go('/integrations/webhook-tester')}
+            />,
+            <Button
+              key="refresh"
+              iconName="refresh"
+              label={refreshing ? t('integrationsIntake.intakeModule.refreshing') : t('integrationsIntake.intakeModule.refresh')}
+              ariaLabel={t(`integrationsIntake.intakeModule.${REFRESH_LABEL[tab]}`)}
+              onClick={refreshActiveTab}
+              disabled={refreshing}
+            />,
         ]}
       />
       <ExternalIntakeWorkspaceToolbar activePath="/integrations/intake" />
@@ -1457,7 +1488,7 @@ export function IntakeModule() {
           className="state state--warn"
           data-testid="inbound-intake-related-data-warning"
           role="status"
-          style={{ padding: '10px 12px', borderRadius: 8 }}
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: 8 }}
         >
           <div className="state__title">{t('integrationsIntake.intakeModule.inboundIntakeRelatedData')}</div>
           <div className="state__hint">{intakeRelatedWarning}</div>
@@ -1468,15 +1499,15 @@ export function IntakeModule() {
           className="state state--good"
           data-testid="inbound-intake-action-readback"
           role="status"
-          style={{ padding: '10px 12px', borderRadius: 8 }}
+          style={{ flex: 'none', padding: '10px 12px', borderRadius: 8 }}
         >
           <div className="state__title">{t('integrationsIntake.intakeModule.inboundActionConfirmed')}</div>
           <div className="state__hint">
-            <span className="mono">{intakeActionReadback.actionLabel}</span>
+            <span>{intakeActionReadback.actionLabel}</span>
             {t('integrationsIntake.intakeModule.event3')}
-            <span className="mono">{operatorReference(t, 'event', intakeActionReadback.eventId)}</span>
+            <span>{operatorReference(t, 'event', intakeActionReadback.eventId)}</span>
             {t('integrationsIntake.intakeModule.status2')}
-            <span className="mono">{intakeActionReadback.processingStatus}</span>
+            <span>{lookupWord(t, 'processing_status', intakeActionReadback.processingStatus, intakeOutcomeLabel(t, intakeActionReadback.processingStatus))}</span>
             {t('integrationsIntake.intakeModule.replay2')}
             <span className="mono">{intakeActionReadback.replayCount}</span>
             {t('integrationsIntake.intakeModule.force')}
@@ -1484,144 +1515,134 @@ export function IntakeModule() {
             {intakeActionReadback.lastReplayAction ? (
               <>
                 {t('integrationsIntake.intakeModule.ledger')}
-                <span className="mono">{intakeActionReadback.lastReplayAction}</span>
+                <span>{replayActionLabel(t, intakeActionReadback.lastReplayAction)}</span>
               </>
             ) : null}
             {intakeActionReadback.newInboxId ? (
               <>
                 {t('integrationsIntake.intakeModule.fresh')}
-                <span className="mono">{operatorReference(t, 'event', intakeActionReadback.newInboxId)}</span>
+                <span>{operatorReference(t, 'event', intakeActionReadback.newInboxId)}</span>
               </>
             ) : null}
           </div>
         </div>
       ) : null}
-      <div
-        className="section-eyebrow"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-      >
-        <span>{t('integrationsIntake.intakeModule.webhookInbox')}</span>
-        <Button
-          kind="ghost"
-          size="sm"
-          iconName="refresh"
-          label={inboxDirectoryQuery.isFetching ? t('integrationsIntake.intakeModule.refreshing') : t('integrationsIntake.intakeModule.refresh')}
-          onClick={() => void refreshWebhookInbox()}
-          disabled={inboxDirectoryQuery.isFetching}
-          ariaLabel={t('integrationsIntake.intakeModule.refreshWebhookInbox')}
-        />
-      </div>
-      <div className="intake-table-frame intake-table-frame--primary">
-        {inboxDirectoryQuery.isError ? (
-          <StateView
-            kind="error"
-            title={t('integrationsIntake.intakeModule.webhookInboxUnavailable')}
-            hint={t('integrationsIntake.intakeModule.webhookInboxDirectoryCould')}
-          />
-        ) : (
-          <DataTable<WebhookInboxRow>
-            columns={inboxColumns}
-            rows={inbox}
-            viewKey="webhook_inbox"
-            entityKind="webhook_inbox"
-            // Risk row class derives from canonical tone (`danger`) — no inline
-            // value branch. Mirrors the chip resolution so seed updates flow
-            // through one SSOT.
-            getRowClass={(r) =>
-              lookupRow('processing_status', r.processing_status)?.tone === 'danger' ? 'is-risk' : undefined
-            }
-            searchKeys={[...WEBHOOK_INBOX_SEARCH_KEYS]}
-            rowActions={inboxRowActions}
-            onRowClick={openProvenanceDrawer}
-          />
-        )}
-      </div>
-      <div
-        className="section-eyebrow"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-      >
-        <span>{t('integrationsIntake.intakeModule.rejectedWebhookRequests')}</span>
-        <Button
-          kind="ghost"
-          size="sm"
-          iconName="refresh"
-          label={authRejectionsQuery.isFetching ? t('integrationsIntake.intakeModule.refreshing') : t('integrationsIntake.intakeModule.refresh')}
-          onClick={() => void authRejectionsQuery.refetch()}
-          disabled={authRejectionsQuery.isFetching}
-          ariaLabel={t('integrationsIntake.intakeModule.refreshRejectedWebhookRequests')}
-        />
-      </div>
-      {authRejectionsQuery.isError ? (
-        <StateView
-          kind="error"
-          title={t('integrationsIntake.intakeModule.rejectedWebhookRequestsUnavailable')}
-          hint={t('integrationsIntake.intakeModule.rejectedSourceTokenAttempts')}
-        />
-      ) : authRejectionsQuery.isLoading ? (
-        <StateView kind="loading" hint={t('integrationsIntake.intakeModule.loadingRejectedWebhookRequests')} />
-      ) : authRejections.length === 0 ? (
-        <StateView
-          kind="empty"
-          title={t('integrationsIntake.intakeModule.noRejectedWebhookRequests')}
-          hint={t('integrationsIntake.intakeModule.missingInvalidDisabledOr')}
-        />
-      ) : (
-        <DataTable<WebhookAuthRejectionRow>
-          columns={authRejectionColumns}
-          rows={authRejections}
-          viewKey="webhook_auth_rejections"
-          entityKind="webhook_auth_rejection"
-          rowActions={authRejectionRowActions}
-          onRowClick={openAuthRejectionDrawer}
-        />
-      )}
-      <div
-        className="section-eyebrow"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-      >
-        <span>{t('integrationsIntake.intakeModule.marketingLeadIntakeRecent')}</span>
-        <Button
-          kind="ghost"
-          size="sm"
-          iconName="refresh"
-          label={intakeRecentQuery.isFetching || intakeMetricsQuery.isFetching ? t('integrationsIntake.intakeModule.refreshing') : t('integrationsIntake.intakeModule.refresh')}
-          onClick={() => {
-            void intakeRecentQuery.refetch();
-            void intakeMetricsQuery.refetch();
-          }}
-          disabled={intakeRecentQuery.isFetching || intakeMetricsQuery.isFetching}
-          ariaLabel={t('integrationsIntake.intakeModule.refreshMarketingLeadIntake')}
-        />
-      </div>
-      {m ? (
-        <div className="kpi-strip">
-          <KPICard label={t('integrationsIntake.intakeModule.totalEvents24h')} value={m.total} tone="neutral" />
-          <KPICard label={t('integrationsIntake.intakeModule.verified')} value={verifiedPct == null ? `${m.verified}` : `${m.verified} (${verifiedPct}%)`} tone="good" />
-          <KPICard label={t('integrationsIntake.intakeModule.turnstileFailed')} value={m.turnstile_failed} tone="warn" />
-          <KPICard label={t('integrationsIntake.intakeModule.rateLimited')} value={m.rate_limited} tone="warn" />
-          <KPICard label={t('integrationsIntake.intakeModule.dedupeDropped')} value={m.dedupe_dropped} tone="info" />
-        </div>
-      ) : (
-        <StateView
-          kind="error"
-          title={t('integrationsIntake.intakeModule.marketingIntakeMetricsUnavailable')}
-          hint={t('integrationsIntake.intakeModule.the24HourAggregate')}
-        />
-      )}
-      <DataTable<MarketingIntakeEvent>
-        columns={marketingCols}
-        rows={intakeRecent}
-        viewKey="marketing_intake"
-        entityKind="marketing_intake_event"
-        // Cycle E P1 #2 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
-        // risk row class derives from canonical `marketing_decision` tone
-        // — `tone === 'danger'` (turnstile_failed/rejected) is the
-        // canonical risk signal; missing canonical row also flags risk so
-        // operators see the seed gap. No inline 'accepted' literal.
-        getRowClass={(r) =>
-          lookupRow('marketing_decision', r.decision)?.tone === 'danger' ? 'is-risk' : undefined
-        }
+      <IntakeTabs<InboundTab>
+        idPrefix="inbound"
+        label={t('intakeScreens.inbound.tabsLabel')}
+        active={tab}
+        onSelect={selectTab}
+        tabs={[
+          { id: 'inbox', label: t('intakeScreens.inbound.inbox'), count: inboxDirectoryQuery.data ? inbox.length : undefined },
+          { id: 'refused', label: t('intakeScreens.inbound.refused'), count: authRejectionsQuery.data ? authRejections.length : undefined },
+          { id: 'leads', label: t('intakeScreens.inbound.leads'), count: intakeRecentQuery.data ? intakeRecent.length : undefined },
+        ]}
       />
+      <div id="inbound-panel" role="tabpanel" aria-labelledby={`inbound-tab-${tab}`}>
+        {tab === 'inbox' ? (
+          <div className="intake-table-frame intake-table-frame--primary">
+            {inboxDirectoryQuery.isLoading || (Boolean(focusedInboxId) && focusedInboxDirectoryQuery.isLoading) ? (
+              <StateView kind="loading" />
+            ) : inboxDirectoryQuery.isError ? (
+              <StateView
+                kind="error"
+                title={t('integrationsIntake.intakeModule.webhookInboxUnavailable')}
+                hint={t('integrationsIntake.intakeModule.webhookInboxDirectoryCould')}
+                onRetry={() => void refreshWebhookInbox()}
+              />
+            ) : (
+              <DataTable<WebhookInboxRow>
+                columns={phoneColumns(inboxColumns, isPhone, ['source_label', 'webhook_source_id', 'processing_status', 'created_at'])}
+                rows={inbox}
+                viewKey="webhook_inbox"
+                entityKind="webhook_inbox"
+                // Risk row class derives from canonical tone (`danger`) — no inline
+                // value branch. Mirrors the chip resolution so seed updates flow
+                // through one SSOT.
+                getRowClass={(r) =>
+                  lookupRow('processing_status', r.processing_status)?.tone === 'danger' ? 'is-risk' : undefined
+                }
+                searchKeys={[...WEBHOOK_INBOX_SEARCH_KEYS]}
+                rowActions={inboxRowActions}
+                emptyText={t('intakeScreens.inbound.emptyInbox')}
+                onRowClick={openProvenanceDrawer}
+              />
+            )}
+          </div>
+        ) : null}
+        {tab === 'refused' ? (
+          authRejectionsQuery.isError ? (
+            <StateView
+              kind="error"
+              title={t('integrationsIntake.intakeModule.rejectedWebhookRequestsUnavailable')}
+              hint={t('integrationsIntake.intakeModule.rejectedSourceTokenAttempts')}
+              onRetry={() => void authRejectionsQuery.refetch()}
+            />
+          ) : authRejectionsQuery.isLoading ? (
+            <StateView kind="loading" hint={t('integrationsIntake.intakeModule.loadingRejectedWebhookRequests')} />
+          ) : authRejections.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={t('integrationsIntake.intakeModule.noRejectedWebhookRequests')}
+              hint={t('integrationsIntake.intakeModule.missingInvalidDisabledOr')}
+            />
+          ) : (
+            <DataTable<WebhookAuthRejectionRow>
+              columns={authRejectionColumns}
+              rows={authRejections}
+              viewKey="webhook_auth_rejections"
+              entityKind="webhook_auth_rejection"
+              rowActions={authRejectionRowActions}
+              onRowClick={openAuthRejectionDrawer}
+            />
+          )
+        ) : null}
+        {tab === 'leads' ? (
+          <>
+          {m ? (
+            <div className="kpi-strip">
+              <KPICard label={t('integrationsIntake.intakeModule.totalEvents24h')} value={m.total} tone="neutral" />
+              <KPICard label={t('integrationsIntake.intakeModule.verified')} value={verifiedPct == null ? `${m.verified}` : `${m.verified} (${verifiedPct}%)`} tone="good" />
+              <KPICard label={t('integrationsIntake.intakeModule.turnstileFailed')} value={m.turnstile_failed} tone="warn" />
+              <KPICard label={t('integrationsIntake.intakeModule.rateLimited')} value={m.rate_limited} tone="warn" />
+              <KPICard label={t('integrationsIntake.intakeModule.dedupeDropped')} value={m.dedupe_dropped} tone="info" />
+            </div>
+          ) : intakeMetricsQuery.isLoading ? null : (
+            <StateView
+              kind="error"
+              title={t('integrationsIntake.intakeModule.marketingIntakeMetricsUnavailable')}
+              hint={t('integrationsIntake.intakeModule.the24HourAggregate')}
+              onRetry={() => void intakeMetricsQuery.refetch()}
+            />
+          )}
+          {intakeRecentQuery.isError ? (
+            <StateView
+              kind="error"
+              title={t('intakeScreens.inbound.leadsNotLoaded')}
+              onRetry={() => void intakeRecentQuery.refetch()}
+            />
+          ) : intakeRecentQuery.isLoading ? (
+            <StateView kind="loading" />
+          ) : (
+          <DataTable<MarketingIntakeEvent>
+            columns={marketingCols}
+            rows={intakeRecent}
+            viewKey="marketing_intake"
+            emptyText={t('intakeScreens.inbound.emptyLeads')}
+            entityKind="marketing_intake_event"
+            // Cycle E P1 #2 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
+            // risk row class derives from canonical `marketing_decision` tone
+            // — `tone === 'danger'` (turnstile_failed/rejected) is the
+            // canonical risk signal; missing canonical row also flags risk so
+            // operators see the seed gap. No inline 'accepted' literal.
+            getRowClass={(r) =>
+              lookupRow('marketing_decision', r.decision)?.tone === 'danger' ? 'is-risk' : undefined
+            }
+          />
+          )}
+          </>
+        ) : null}
+      </div>
       {drawer.node}
     </div>
   );
@@ -1630,7 +1651,7 @@ export function IntakeModule() {
 /* ---------- Provenance drawer ---------- */
 
 function WebhookAuthRejectionDrawerBody({ row }: { row: WebhookAuthRejectionRow }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const headerEntries = Object.entries(row.request_headers ?? {}).filter(([, value]) => value != null);
   const kvRows = [
     { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.correlationId'), value: row.correlation_id ?? '-', mono: true },
@@ -1648,16 +1669,18 @@ function WebhookAuthRejectionDrawerBody({ row }: { row: WebhookAuthRejectionRow 
     { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.client'), value: row.client_label ?? (row.client_id ? t('integrationsIntake.webhookAuthRejectionDrawerBody.linkedClient') : '—') },
     { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.sender'), value: row.sender_label ?? (row.sender_id ? t('integrationsIntake.webhookAuthRejectionDrawerBody.linkedSender') : '—') },
     { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.tokenCheck'), value: row.token_fingerprint ? t('integrationsIntake.webhookAuthRejectionDrawerBody.completed') : '—' },
-    { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.rejectedAt'), value: row.occurred_at, mono: true },
+    { label: t('integrationsIntake.webhookAuthRejectionDrawerBody.rejectedAt'), value: fmtDateTime(row.occurred_at) },
   ];
 
   return (
     <div data-testid="webhook-auth-rejection-drawer-body">
-      <div className="chain" style={{ marginBottom: 14 }}>
+      <div className="kvgrid" style={{ marginBottom: 14 }}>
         {kvRows.map((item) => (
-          <div key={item.label} className="chain__row">
-            <span>{item.label}</span>
-            <span className={item.mono ? 'mono' : undefined}>{item.value}</span>
+          <div key={item.label} className="kvgrid__row">
+            <span className="kvgrid__key">{item.label}</span>
+            <span className="kvgrid__val" style={{ overflowWrap: 'anywhere' }}>
+              <bdi className={item.mono ? 'mono' : undefined}>{item.value}</bdi>
+            </span>
           </div>
         ))}
       </div>
@@ -1744,10 +1767,10 @@ function ProvenanceDrawerBody({
       detail: (
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
           <span>{(row as Partial<WebhookInboxDirectoryRow>).source_label ?? t('integrationsIntake.provenanceDrawerBody.intakeSource')}</span>
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>
+          <span style={{ color: 'var(--ink-3)' }}>
             {sourceReference(t, row as WebhookInboxRow & Partial<WebhookInboxDirectoryRow>)}
           </span>
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>
+          <span style={{ color: 'var(--ink-3)' }}>
             {fill(t('integrationsIntake.provenanceDrawerBody.id'), { webhook_source_id: String(row.webhook_source_id) })}
           </span>
         </span>
@@ -1758,7 +1781,7 @@ function ProvenanceDrawerBody({
       key: 'inbox',
       label: t('integrationsIntake.provenanceDrawerBody.inboxEvent'),
       detail: (
-        <span className="mono">
+        <span>
           {operatorReference(t, 'event', row.id)} · <CanonicalChip category="processing_status" value={row.processing_status} />
         </span>
       ),
@@ -1771,7 +1794,7 @@ function ProvenanceDrawerBody({
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
           <ReceiverOutcomeCell row={row as Partial<WebhookInboxDirectoryRow>} />
           {receiverStatusCode(row as Partial<WebhookInboxDirectoryRow>) != null ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {fill(t('integrationsIntake.provenanceDrawerBody.http'), { value: String(receiverStatusCode(row as Partial<WebhookInboxDirectoryRow>)) })}
             </span>
           ) : null}
@@ -1800,12 +1823,12 @@ function ProvenanceDrawerBody({
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_label ? (
             <span className="mono">{(row as Partial<WebhookInboxDirectoryRow>).mapping_label}</span>
           ) : (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {operatorReference(t, 'mapping', (row as Partial<WebhookInboxDirectoryRow>).mapping_config_id)}
             </span>
           )}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_target ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {fill(t('integrationsIntake.provenanceDrawerBody.target'), { mapping_target: String((row as Partial<WebhookInboxDirectoryRow>).mapping_target) })}
             </span>
           ) : null}
@@ -1815,7 +1838,7 @@ function ProvenanceDrawerBody({
             </span>
           ) : null}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count != null ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {tCount('integrationsIntake.provenanceDrawerBody.rules', Number((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count))}
             </span>
           ) : null}
@@ -1836,7 +1859,7 @@ function ProvenanceDrawerBody({
       key: 'run',
       label: t('integrationsIntake.provenanceDrawerBody.workflowRun'),
       detail: hasWorkflowRun ? (
-        <span className="mono">
+        <span>
           {operatorReference(t, 'run', prov?.workflow_run?.id ?? projectedWorkflowRunId)}
           {runStatus ? (
             <>
@@ -1860,7 +1883,7 @@ function ProvenanceDrawerBody({
           testId="prov-shipment-context-button"
         />
       ) : (
-        <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.provenanceDrawerBody.notYetEmitted')}</span>
+        <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.provenanceDrawerBody.notYetEmitted')}</span>
       ),
       tone: shipmentTone,
     },
@@ -1868,13 +1891,19 @@ function ProvenanceDrawerBody({
 
   return (
     <div className="rail-body" style={{ paddingBottom: 0 }}>
+      {row.error_message ? (
+        <div className="state state--error" style={{ padding: '10px 12px', marginBottom: '12px' }}>
+          <div className="state__title">{t('integrationsIntake.provenanceDrawerBody.error')}</div>
+          <div className="state__hint"><bdi>{redactSensitiveText(row.error_message)}</bdi></div>
+        </div>
+      ) : null}
       <h4 className="eyebrow">{t('integrationsIntake.provenanceDrawerBody.ingestProvenance')}</h4>
       <p className="state__hint" style={{ marginBottom: '12px' }}>
         {t('integrationsIntake.provenanceDrawerBody.showsHowTheInbound')}
       </p>
       <ol style={{ display: 'flex', flexDirection: 'column', gap: '6px', listStyle: 'none', padding: 0, margin: 0 }}>
         {chain.map((s, i) => (
-          <li key={s.key} className="card" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <li key={s.key} className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
             <span
               className="mono"
               aria-hidden
@@ -1901,16 +1930,10 @@ function ProvenanceDrawerBody({
       {prov?.correlation_id ? (
         <p className="state__hint" style={{ marginTop: '12px' }}>
           {t('integrationsIntake.provenanceDrawerBody.activityReference')}{' '}
-          <a className="mono" href={buildTraceDeepLink(prov.correlation_id)}>
+          <a href={buildTraceDeepLink(prov.correlation_id)}>
             {operatorReference(t, 'activity', prov.correlation_id)}
           </a>
         </p>
-      ) : null}
-      {row.error_message ? (
-        <div className="card" style={{ marginTop: '12px' }}>
-          <h4 className="eyebrow" style={{ color: 'var(--danger-ink)' }}>{t('integrationsIntake.provenanceDrawerBody.error')}</h4>
-          <p className="mono" style={{ fontSize: '12px' }}>{redactSensitiveText(row.error_message)}</p>
-        </div>
       ) : null}
     </div>
   );

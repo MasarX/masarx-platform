@@ -14,6 +14,7 @@
 // envelope honestly — a resolver-NULL business field degrades to a
 // neutral empty/zero/null value, never to fixture business data.
 
+import type { MobileV2PolicyItem } from "./mobile-v2-start-of-day";
 import * as React from "react";
 import {
   useMutation,
@@ -30,7 +31,7 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 
 import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
-import type { FieldOpsStrings } from "./i18n";
+import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 
 import {
   emitMobileV2TraceEvent,
@@ -294,11 +295,9 @@ export interface MobileV2OnboardingPolicy {
   readonly healthAttestation: boolean;
   readonly requiredDocuments: ReadonlyArray<string>;
   readonly vehiclePhotoAngles: ReadonlyArray<string>;
-  readonly cleaningItems: ReadonlyArray<{
-    readonly id: string;
-    readonly label: string;
-    readonly sub: string;
-  }>;
+  readonly cleaningItems: ReadonlyArray<MobileV2PolicyItem>;
+  /** Vehicle and safety checks to tick before the pre-shift gate clears. */
+  readonly checklistItems: ReadonlyArray<MobileV2PolicyItem>;
 }
 
 export interface MobileV2OnboardingRequirements {
@@ -347,7 +346,7 @@ import {
   type MobileV2Task,
 } from "./mobile-v2-tasks-types";
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
-import { totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
+import { formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 
 // ---------------------------------------------------------------------------
@@ -618,7 +617,7 @@ export function formatFieldOpsRoleSwitchFailure(error: unknown, strings: Pick<Fi
   return isMobileV2RpcAccessDenied(error) ? strings.more.roleSwitchDeniedBody : strings.more.roleSwitchFailedBody;
 }
 
-async function callRpc<TParams extends Record<string, unknown>>(
+export async function callRpc<TParams extends Record<string, unknown>>(
   input: RpcCallInput<TParams>,
 ): Promise<unknown> {
   if (input.supabase === null) {
@@ -818,6 +817,13 @@ export function isRetryableRpcError(error: unknown, responseStatus?: number): bo
  * Jest is not possible: the Expo app pins React 19 while the root test
  * env runs React 18).
  */
+const queuedOfflineErrors = new WeakSet<object>();
+
+/** True when the failed write is stored on the phone and will be sent again when it is online. */
+export function isMobileV2WriteQueued(error: unknown): boolean {
+  return typeof error === "object" && error !== null && queuedOfflineErrors.has(error);
+}
+
 export async function callRpcOrEnqueue(
   ctx: MobileV2RpcContext,
   rpcName: string,
@@ -842,6 +848,7 @@ export async function callRpcOrEnqueue(
       // logged but never masks the original RPC error.
       try {
         await outbox.enqueue({ rpc: rpcName, args: params });
+        if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
         emitMobileV2TraceEvent("rpc.outbox.enqueued", { rpc: rpcName });
       } catch (enqueueError) {
         emitMobileV2TraceEvent("rpc.outbox.enqueue_failed", {
@@ -1209,7 +1216,7 @@ const TASKS_RPC = "resolve_fieldops_tasks_v2";
  */
 export function readFieldopsTaskList(
   raw: unknown,
-  rpcName = "resolve_fieldops_tasks_v1",
+  rpcName = TASKS_RPC,
 ): ReadonlyArray<MobileV2Task> {
   if (!Array.isArray(raw)) throw mobileV2MalformedPayload(rpcName);
   const tasks = parseMobileV2TaskList(raw);
@@ -1322,8 +1329,10 @@ export function mapMobileV2TaskToRouteStop(
   return Object.freeze({
     id: task.task_id,
     seq,
-    customer: task.title,
-    address: task.sub ?? task.area ?? "",
+    customer: asNonEmpty(meta.customer_name) ?? task.title,
+    // `sub` starts with the service level, so it is the last resort for a place.
+    address: [asNonEmpty(meta.district), asNonEmpty(meta.street)].filter((part) => part !== null).join(" · ")
+      || (task.area ?? task.sub ?? ""),
     ...projectEta(task.eta_iso),
     status,
     cod,
@@ -1456,18 +1465,10 @@ function readRouteStopMetaNumber(
   return null;
 }
 
-function humanizeMobileV2Token(value: string | null): string | null {
-  if (value === null) return null;
-  return value
-    .replace(/[_-]+/g, " ")
-    .trim()
-    .replace(/\s+/g, " ")
-    .replace(/^./, (first) => first.toUpperCase());
-}
-
 export function parseMobileV2RouteManifestSummary(
   raw: unknown,
   routeLabelFallback: string | null,
+  locale = "en",
 ): MobileV2RouteManifestSummary | null {
   const manifest = asRecord(raw);
   if (manifest === null) return null;
@@ -1476,13 +1477,14 @@ export function parseMobileV2RouteManifestSummary(
   if (routeLabel === null) return null;
 
   const assignment = asRecord(manifest.route_assignment) ?? {};
-  const assignmentStatus = humanizeMobileV2Token(asNonEmpty(assignment.assignment_status));
-  const assignmentMode = humanizeMobileV2Token(asNonEmpty(assignment.assignment_mode));
-  const assignmentLabel = assignmentStatus
-    ? `Assignment ${assignmentStatus}`
-    : assignmentMode
-      ? `Assignment ${assignmentMode}`
-      : "Assignment pending";
+  const text = getStrings(resolveLocaleCode(locale)).route.manifest;
+  const number = (value: number): string => formatMobileV2Number(value, locale);
+  // The assignment mode is set as soon as a driver or partner has the route.
+  const status = asNonEmpty(assignment.assignment_status)?.toLowerCase()
+    ?? (asNonEmpty(assignment.assignment_mode) === null ? "pending" : "assigned");
+  const assignmentLabel = Object.hasOwn(text.assignment, status)
+    ? text.assignment[status as keyof typeof text.assignment]
+    : text.assignment.assigned;
 
   const scanOut = asRecord(manifest.scan_out) ?? {};
   const expectedStops = Math.max(0, Math.round(asFiniteNumber(scanOut.expected_stop_count) ?? 0));
@@ -1491,18 +1493,18 @@ export function parseMobileV2RouteManifestSummary(
   const unexpectedScans = Math.max(0, Math.round(asFiniteNumber(scanOut.unexpected_scan_count) ?? 0));
   const readyForDeparture = scanOut.ready_for_departure === true;
   const scanOutLabel = readyForDeparture
-    ? `Scan-out ready ${scannedStops}/${expectedStops}`
+    ? text.scanReady.replace("{scanned}", () => number(scannedStops)).replace("{expected}", () => number(expectedStops))
     : unexpectedScans > 0
-      ? `Scan-out exception ${unexpectedScans}`
-      : `Scan-out missing ${missingStops}/${expectedStops}`;
+      ? text.scanUnexpected.replace("{count}", () => number(unexpectedScans))
+      : text.scanMissing.replace("{missing}", () => number(missingStops)).replace("{expected}", () => number(expectedStops));
 
   const routeDeparture = asRecord(manifest.route_departure);
   const departed = routeDeparture !== null && asNonEmpty(routeDeparture.confirmed_at) !== null;
   const departureLabel = departed
-    ? "Departed"
+    ? text.departed
     : readyForDeparture
-      ? "Ready to depart"
-      : "Departure gated";
+      ? text.readyToDepart
+      : text.notReadyToDepart;
 
   return Object.freeze({
     routeLabel,
@@ -1518,6 +1520,7 @@ async function fetchMobileV2RouteManifestSummary(
   supabase: MobileV2SupabaseClient,
   routeRunId: string,
   routeLabel: string | null,
+  locale: string,
 ): Promise<MobileV2RouteManifestSummary | null> {
   const name = "ui_route_run_execution_manifest_v1";
   try {
@@ -1527,7 +1530,7 @@ async function fetchMobileV2RouteManifestSummary(
       name,
       params: { p_route_run_id: routeRunId },
     });
-    return parseMobileV2RouteManifestSummary(raw, routeLabel);
+    return parseMobileV2RouteManifestSummary(raw, routeLabel, locale);
   } catch (error) {
     if (isMissingRpcError(error, `api.${name}`)) return null;
     throw error;
@@ -1632,7 +1635,8 @@ export function projectMobileV2TodaySummary(
   rows: ReadonlyArray<MobileV2RouteStop>,
 ): MobileV2TodaySummary {
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
-  const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
+  // A partly delivered stop is finished: it is never the next stop.
+  const active = open.find((r) => r.status === "current") ?? open.find((r) => r.status !== "partial") ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
   const codTotals = totalMobileV2CodByCurrency(open.map((r) => ({ currency: r.codCurrency ?? null, amount: r.cod })));
   const codUnrecordedCount = open.filter((r) => r.cod > 0 && r.codCurrency == null).length;
@@ -2038,13 +2042,13 @@ export function fieldopsRouteQuery(
     ...fieldopsSurfaceQuery<MobileV2RouteEnvelope>(ctx.supabase, options.fallback, async (supabase) => {
       const raw = await callRpc({
         supabase,
-        name: "resolve_fieldops_tasks_v1",
+        name: TASKS_RPC,
         params: {
           p_active_role: ctx.activeRole,
           p_context: ctx.policyContext ?? {},
         },
       });
-      const tasks = readFieldopsTaskList(raw);
+      const tasks = readFieldopsTaskList(raw, TASKS_RPC);
       // Route rows are scoped to one backend route run so pickup cards
       // and stale stops cannot render under the selected manifest.
       const routeSelection = selectMobileV2RouteTasks(
@@ -2069,7 +2073,7 @@ export function fieldopsRouteQuery(
         .slice()
         .sort((a, b) => a.seq - b.seq);
       const manifestSummary = routeRunId
-        ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId)
+        ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId, locale)
         : null;
       return Object.freeze({
         rows: Object.freeze(rows),
@@ -2211,13 +2215,16 @@ export function parsePickupList(raw: unknown, _fallback?: ReadonlyArray<MobileV2
         merchant: readStringField(row, meta, ["merchant", "sender_name", "title"]) ?? idRaw,
         address: readStringField(row, meta, ["address", "origin_address", "area"]) ?? "",
         area: readStringField(row, meta, ["area"]) ?? "",
-        window: readStringField(row, meta, ["window", "planned_window", "sub"]) ?? "",
+        window: readStringField(row, meta, ["window", "planned_window"]) ?? "",
         instructions: readStringField(row, meta, ["instructions"]) ?? undefined,
         expectedQty,
         picked,
         status,
         priority: priorityIn === "high" ? "high" : "normal",
         sealRequired: row.seal_required === true || meta.seal_required === true,
+        latitude: readNumberField(row, meta, ["latitude"]),
+        longitude: readNumberField(row, meta, ["longitude"]),
+        sequence: readNumberField(row, meta, ["sequence_order"]),
       }),
     );
   }
@@ -2309,15 +2316,15 @@ export function parseTripList(raw: unknown, _fallback?: ReadonlyArray<MobileV2Tr
         driver: typeof row.driver === "string" ? row.driver : "—",
         vehicle: typeof row.vehicle === "string" ? row.vehicle : "—",
         stage: stage as MobileV2Trip["stage"],
-        origin: Object.freeze({ id: origin.id, name: origin.name }),
-        dest: Object.freeze({ id: dest.id, name: dest.name }),
+        origin: Object.freeze({ id: origin.id, name: origin.name, latitude: readNumberField(origin, {}, ["latitude"]), longitude: readNumberField(origin, {}, ["longitude"]) }),
+        dest: Object.freeze({ id: dest.id, name: dest.name, latitude: readNumberField(dest, {}, ["latitude"]), longitude: readNumberField(dest, {}, ["longitude"]) }),
         plannedDepart: typeof row.plannedDepart === "string" ? row.plannedDepart : "",
         plannedArrive: typeof row.plannedArrive === "string" ? row.plannedArrive : "",
         // 2nd-pass audit P2: default to null (not 0) so the FE renders
         // "—" for unknown ETAs instead of misleadingly showing "0m" /
         // "Now". MobileV2Trip.etaMin is typed `number | null`.
         etaMin: typeof row.etaMin === "number" && Number.isFinite(row.etaMin) ? row.etaMin : null,
-        distance: typeof row.distance === "number" && Number.isFinite(row.distance) ? row.distance : 0,
+        distance: typeof row.distance === "number" && Number.isFinite(row.distance) ? row.distance : null,
         totalParcels:
           typeof row.totalParcels === "number" && Number.isFinite(row.totalParcels) ? row.totalParcels : 0,
         scanned: typeof row.scanned === "number" && Number.isFinite(row.scanned) ? row.scanned : 0,
@@ -4019,6 +4026,7 @@ const EMPTY_ONBOARDING_POLICY: MobileV2OnboardingPolicy = Object.freeze({
   requiredDocuments: Object.freeze([]),
   vehiclePhotoAngles: Object.freeze([]),
   cleaningItems: Object.freeze([]),
+  checklistItems: Object.freeze([]),
 });
 
 const EMPTY_ONBOARDING_REQUIREMENTS: MobileV2OnboardingRequirements = Object.freeze({
@@ -4181,31 +4189,37 @@ function parseOnboardingPreShift(row: unknown): MobileV2OnboardingPreShiftReadba
   });
 }
 
+function parseOnboardingPolicyItems(raw: unknown): ReadonlyArray<MobileV2PolicyItem> {
+  if (!Array.isArray(raw)) return Object.freeze([]);
+  const items: MobileV2PolicyItem[] = [];
+  for (const item of raw) {
+    const row = asRecord(item);
+    const id = asNonEmpty(row?.id);
+    const label = asNonEmpty(row?.label);
+    if (row === null || id === null || label === null) continue;
+    const labelAr = asNonEmpty(row.label_ar);
+    const subAr = asNonEmpty(row.sub_ar);
+    items.push(Object.freeze({
+      id,
+      label,
+      sub: asNonEmpty(row.sub) ?? "",
+      ...(labelAr !== null ? { labelAr } : {}),
+      ...(subAr !== null ? { subAr } : {}),
+    }));
+  }
+  return Object.freeze(items);
+}
+
 function parseOnboardingPolicy(raw: unknown): MobileV2OnboardingPolicy {
   const p = asRecord(raw) ?? {};
-  const cleaningItems = Array.isArray(p.cleaning_items)
-    ? p.cleaning_items
-        .map((item) => {
-          const row = asRecord(item);
-          if (row === null) return null;
-          const id = asNonEmpty(row.id);
-          const label = asNonEmpty(row.label);
-          if (id === null || label === null) return null;
-          return Object.freeze({
-            id,
-            label,
-            sub: asNonEmpty(row.sub) ?? "",
-          });
-        })
-        .filter((item): item is { readonly id: string; readonly label: string; readonly sub: string } => item !== null)
-    : [];
   return Object.freeze({
     photoCadenceHours: Math.max(1, Math.round(asFiniteNumber(p.photo_cadence_hours) ?? 24)),
     cleaningCadenceHours: Math.max(1, Math.round(asFiniteNumber(p.cleaning_cadence_hours) ?? 24)),
     healthAttestation: p.health_attestation !== false,
     requiredDocuments: asStringArray(p.required_documents),
     vehiclePhotoAngles: asStringArray(p.vehicle_photo_angles),
-    cleaningItems: Object.freeze(cleaningItems),
+    cleaningItems: parseOnboardingPolicyItems(p.cleaning_items),
+    checklistItems: parseOnboardingPolicyItems(p.checklist_items),
   });
 }
 
@@ -4344,9 +4358,14 @@ export function mobileV2PreShiftMatchesWrite(
   write: MobileV2WriteEnvelope,
   shiftId: string,
   healthOk: boolean,
+  checkedItemIds: ReadonlyArray<string> = [],
 ): boolean {
   if (latestPreShift === null || latestPreShift === undefined) return false;
   const writeState = typeof write.state === "string" ? write.state : null;
+  const recorded = asStringArray(write.checked_item_ids);
+  if (recorded.length !== checkedItemIds.length || !checkedItemIds.every((id) => recorded.includes(id))) {
+    return false;
+  }
   return (
     healthOk === true &&
     latestPreShift.healthOk === true &&
@@ -5249,10 +5268,12 @@ export function useFieldopsRecordCleaningCheckMutation(
   });
 }
 
-// 14) pass_fieldops_pre_shift_gate_v1 — confirm shift readiness gate.
+// 14) pass_fieldops_pre_shift_gate_v2 — confirm shift readiness gate with the ticked checks.
 export interface PassFieldopsPreShiftGateInput {
   readonly p_shift_id: string;
-  readonly p_health_ok: boolean;
+  /** Null when the policy does not ask for the fit-to-drive attestation. */
+  readonly p_health_ok: boolean | null;
+  readonly p_checked_item_ids: ReadonlyArray<string>;
 }
 
 export function useFieldopsPassPreShiftGateMutation(
@@ -5264,15 +5285,16 @@ export function useFieldopsPassPreShiftGateMutation(
     mutationFn: async (input) => {
       const key = newIdempotencyKey();
       if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope(input.p_health_ok ? "cleared" : "blocked", {
+        return previewEnvelope(input.p_health_ok === false ? "blocked" : "cleared", {
           shift_id: input.p_shift_id,
+          checked_item_ids: input.p_checked_item_ids,
         });
       }
-      const raw = await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v1", {
+      const raw = await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v2", {
         ...input,
         p_idempotency_key: key,
       });
-      return parseWriteEnvelope(raw, input.p_health_ok ? "cleared" : "blocked");
+      return parseWriteEnvelope(raw, input.p_health_ok === false ? "blocked" : "cleared");
     },
   });
 }
@@ -5302,33 +5324,6 @@ export function useFieldopsSubmitIncidentMutation(
         p_idempotency_key: key,
       });
       return parseWriteEnvelope(raw, "incident-filed");
-    },
-  });
-}
-
-// 16) submit_fieldops_reassign_v1 — escalate a stop to dispatch for reassign.
-export interface SubmitFieldopsReassignInput {
-  readonly p_stop_id: string;
-  readonly p_target_driver_id: string;
-  readonly p_reason: string;
-}
-
-export function useFieldopsSubmitReassignMutation(
-  options?: WriteMutationOptions<SubmitFieldopsReassignInput>,
-): UseMutationResult<MobileV2WriteEnvelope, Error, SubmitFieldopsReassignInput> {
-  const ctx = useMobileV2Rpc();
-  return useMutation<MobileV2WriteEnvelope, Error, SubmitFieldopsReassignInput>({
-    ...(options ?? {}),
-    mutationFn: async (input) => {
-      const key = newIdempotencyKey();
-      if (isPreviewMode(ctx.supabase)) {
-        return previewEnvelope("requested", { stop_id: input.p_stop_id });
-      }
-      const raw = await callRpcOrEnqueue(ctx, "submit_fieldops_reassign_v1", {
-        ...input,
-        p_idempotency_key: key,
-      });
-      return parseWriteEnvelope(raw, "requested");
     },
   });
 }
@@ -5451,6 +5446,9 @@ const FIELDOPS_POLICY_RPCS = {
   pickup_policy: "resolve_pickup_policy",
   mobile_damage_severity_policy: "resolve_mobile_damage_severity_policy_v1",
   delivery_slot_policy: "resolve_delivery_slot_policy_v1",
+  mobile_support_policy: "resolve_mobile_support_policy_v1",
+  communication_policy: "resolve_communication_policy",
+  driver_safety_policy: "resolve_driver_safety_policy",
 } as const;
 
 type FieldopsPolicyCategory = keyof typeof FIELDOPS_POLICY_RPCS;

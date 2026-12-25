@@ -37,11 +37,7 @@ function runtimePlatformDigest(bytes, digest) {
   return matching[0].digest;
 }
 
-function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}) {
-  const cliVersion = String(runtimeEnv.SUPABASE_CLI_VERSION || '').trim();
-  if (!/^\d+\.\d+\.\d+$/.test(cliVersion)) {
-    throw new Error('Edge runtime cache requires an exact SUPABASE_CLI_VERSION.');
-  }
+function readSupabaseContract(repoRoot, fsImpl, options = {}) {
   const contractPath = path.resolve(
     options.cliContractPath || path.join(repoRoot, 'config', 'ci', 'deploy-cli-contract.json'),
   );
@@ -51,10 +47,28 @@ function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}
   } catch (error) {
     throw new Error(`Edge runtime cache CLI contract is unreadable: ${error.message}`);
   }
-  const supabase = Array.isArray(contract?.tools)
+  return Array.isArray(contract?.tools)
     ? contract.tools.find((tool) => tool?.tool_id === 'supabase')
     : null;
-  const runtime = supabase?.local_edge_runtime;
+}
+
+function resolvePreviewRuntimeImage(repoRoot, fsImpl) {
+  const supabase = readSupabaseContract(repoRoot, fsImpl);
+  const versions = Object.keys(supabase?.local_intake_bootstrap_by_version ?? {});
+  if (versions.length !== 1) throw new Error('Expected one reviewed Supabase CLI bootstrap version');
+  return resolveRuntimeImage(repoRoot, fsImpl, supabase.local_edge_runtime, versions[0]);
+}
+
+function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}) {
+  const cliVersion = String(runtimeEnv.SUPABASE_CLI_VERSION || '').trim();
+  const supabase = readSupabaseContract(repoRoot, fsImpl, options);
+  return resolveRuntimeImage(repoRoot, fsImpl, supabase?.local_edge_runtime, cliVersion);
+}
+
+function resolveRuntimeImage(repoRoot, fsImpl, runtime, cliVersion) {
+  if (!/^\d+\.\d+\.\d+$/.test(cliVersion)) {
+    throw new Error('Edge runtime cache requires an exact SUPABASE_CLI_VERSION.');
+  }
   if (!Array.isArray(runtime?.cli_versions) || !runtime.cli_versions.includes(cliVersion)) {
     throw new Error(`Edge runtime cache has no exact image contract for Supabase CLI ${cliVersion}.`);
   }
@@ -77,5 +91,5 @@ function resolveEdgeRuntimeCacheImage(repoRoot, runtimeEnv, fsImpl, options = {}
 
 module.exports = {
   EDGE_RUNTIME_IMAGE_PATTERN, readHostedIntegrationPins, registryEndpoint, resolveEdgeRuntimeCacheImage,
-  runtimePlatform, runtimePlatformDigest, verifiedManifest,
+  resolvePreviewRuntimeImage, runtimePlatform, runtimePlatformDigest, verifiedManifest,
 };

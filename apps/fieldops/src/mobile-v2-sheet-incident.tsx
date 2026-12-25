@@ -1,9 +1,6 @@
-// Mobile V2 Incident sheet — pixel-faithful port of design source
-// flow-extras.jsx SheetIncident. Collision / theft / breakdown /
-// complaint report with severity-aware UX: high-severity types open a
-// danger banner + danger-tone primary CTA; low-severity types use the
-// neutral path. Required artefacts (photo, statement) gate the submit
-// button by composing flags from the incident-type registry.
+// Mobile V2 Incident sheet: call for help first, then pick what happened and
+// fill what that type needs. The types, what they need and the emergency numbers
+// come from the server's incident policy.
 
 import * as React from "react";
 import {
@@ -16,9 +13,8 @@ import {
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxListCard, FxListRow, FxRow, FxSectionHead } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
-import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import { MobileV2ListStateView } from "./mobile-v2-list-state-view";
 import { isMobileV2IncidentReady } from "./mobile-v2-sheet-readiness";
@@ -31,7 +27,6 @@ import type {
 } from "./mobile-v2-incident-types";
 import type { MobileV2IncidentReadback } from "./mobile-v2-rpc-hooks";
 import {
-  EN_STRINGS,
   formatFieldOpsSubmittedTime,
   getStrings,
   resolveDirectionForLocale,
@@ -59,7 +54,6 @@ export type {
   MobileV2IncidentType,
 } from "./mobile-v2-incident-types";
 import {
-  MOBILE_V2_DIMENSIONS,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
@@ -84,6 +78,8 @@ export interface MobileV2IncidentSheetProps {
   readonly onTogglePhoto: (capture?: MobileV2IncidentPhotoCapture) => void | Promise<void>;
   readonly onStatementChange: (next: string) => void;
   readonly onSubmit: () => void;
+  /** Opens the phone's dialer; the call buttons show only with it. */
+  readonly onCall?: (phone: string) => void;
   readonly submitting?: boolean;
   readonly photoCaptureElement?: React.ReactNode;
   readonly captureBusy?: boolean;
@@ -130,17 +126,23 @@ export function resolveMobileV2IncidentTypesState(input: {
   };
 }
 
-function chipToneForNeed(need: MobileV2IncidentNeed): FxChipTone {
-  return need === "call_112" || need === "call_999" ? "danger" : "info";
-}
+// The labels the server's default policy ships with. A type still carrying its default
+// shows this app's own words; a label the tenant changed is shown as written.
+const DEFAULT_POLICY_LABELS: Readonly<Record<string, string>> = {
+  collision: "Vehicle collision",
+  medical: "Medical emergency",
+  theft: "Theft / robbery",
+  damage: "Vehicle damage (no incident)",
+  complaint: "Customer complaint",
+  breakdown: "Vehicle breakdown",
+};
 
 function incidentTypeLabel(
   type: MobileV2IncidentType,
   strings: FieldOpsStrings,
 ): string {
-  const defaults: Readonly<Record<string, string>> = EN_STRINGS.incident.types;
   const localized: Readonly<Record<string, string>> = strings.incident.types;
-  if (defaults[type.id] === type.label) {
+  if (DEFAULT_POLICY_LABELS[type.id] === type.label) {
     return localized[type.id] ?? type.label;
   }
   return formatMobileV2StopIncidentOptionLabel(type, strings);
@@ -242,9 +244,19 @@ export function MobileV2IncidentSheet(
         ) : undefined
       }
     >
-      {/* Type picker — full-bleed rows separated by 1px borders. The
-          negative side margin escapes the sheet content's 14px inset so
-          the rows reach the panel edges, matching design SheetIncident. */}
+      {props.onCall !== undefined && types.some((type) => type.needs.includes("call_112")) ? (
+        <FxButton
+          theme={theme}
+          variant="outline-danger"
+          size="lg"
+          full
+          icon="phone"
+          onPress={() => props.onCall!("112")}
+          style={{ marginBottom: MOBILE_V2_SPACING["2xl"] }}
+        >
+          {copy.emergencyCall.replace("{number}", () => isolateFieldOpsValue("112", locale))}
+        </FxButton>
+      ) : null}
       <MobileV2ListStateView
         theme={theme}
         locale={props.locale}
@@ -254,82 +266,27 @@ export function MobileV2IncidentSheet(
         retryLabel={props.typesState?.retryLabel}
         onRetry={props.typesState?.onRetry}
       >
-      <View
-        style={{
-          marginHorizontal: -MOBILE_V2_SPACING["3xl"],
-          backgroundColor: theme.border,
-          borderTopWidth: 1,
-          borderBottomWidth: 1,
-          borderColor: theme.border,
-          rowGap: 1,
-        }}
-      >
+      <FxListCard theme={theme}>
         {types.map((i) => {
-          const on = props.selectedTypeId === i.id;
-          const iconBg =
-            i.severity === "high"
-              ? theme.dangerSoft
-              : i.severity === "med"
-                ? theme.warningSoft
-                : theme.surfaceAlt;
-          const iconFg =
-            i.severity === "high"
-              ? theme.danger
-              : i.severity === "med"
-                ? theme.warning
-                : theme.muted;
+          const selected = props.selectedTypeId === i.id;
           const typeLabel = incidentTypeLabel(i, strings);
+          const needs = i.needs.map((n) => incidentNeedLabel(n, copy)).join(locale === "ar" ? "، " : ", ");
           return (
-            <Pressable
+            <FxListRow
               key={i.id}
-              onPress={() => props.onSelectType(i.id)}
-              accessibilityRole="button"
+              theme={theme}
+              icon={i.icon}
+              tone={i.severity === "high" ? "danger" : i.severity === "med" ? "warning" : "neutral"}
+              title={typeLabel}
+              sub={needs.charAt(0).toUpperCase() + needs.slice(1)}
+              selected={selected}
+              chevron={!selected}
               accessibilityLabel={copy.selectTypeAccessibilityLabel.replace("{type}", () => typeLabel)}
-              style={{
-                backgroundColor: theme.surface,
-                paddingVertical: MOBILE_V2_SPACING["3xl"],
-                paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-                flexDirection: "row",
-                alignItems: "center",
-                columnGap: MOBILE_V2_SPACING["2xl"],
-              }}
-            >
-              <View
-                style={{
-                  width: MOBILE_V2_DIMENSIONS.sheetTypeIcon,
-                  height: MOBILE_V2_DIMENSIONS.sheetTypeIcon,
-                  borderRadius: MOBILE_V2_RADII.iconDisk,
-                  backgroundColor: iconBg,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name={i.icon} size={16} color={iconFg} />
-              </View>
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: MOBILE_V2_TYPE_SIZES.rowLabel,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {typeLabel}
-                </Text>
-                <FxRow gap={4} wrap>
-                  {i.needs.map((n) => (
-                    <FxChip key={n} theme={theme} tone={chipToneForNeed(n)} dense>
-                      {incidentNeedLabel(n, copy)}
-                    </FxChip>
-                  ))}
-                </FxRow>
-              </FxCol>
-              {on ? <FxIcon name="check" size={18} color={theme.danger} /> : null}
-            </Pressable>
+              onPress={() => props.onSelectType(i.id)}
+            />
           );
         })}
-      </View>
+      </FxListCard>
       </MobileV2ListStateView>
 
       {/* Detail / required-fields panel — only shown after a type is picked */}
@@ -482,20 +439,14 @@ export function MobileV2IncidentSheet(
               </FxRow>
             </FxCard>
           ) : null}
+          {props.onCall !== undefined && picked.needs.includes("call_999") ? (
+            <FxButton theme={theme} variant="outline-danger" full icon="phone" onPress={() => props.onCall!("999")}>
+              {copy.callNumber.replace("{number}", () => isolateFieldOpsValue("999", locale))}
+            </FxButton>
+          ) : null}
           {reqPhoto ? (
             <FxCol gap={MOBILE_V2_SPACING.md}>
-              <Text
-                style={{
-                  fontSize: MOBILE_V2_TYPE_SIZES.label,
-                  color: theme.muted,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {copy.photosHeading}
-              </Text>
+              <FxSectionHead theme={theme} label={copy.photosHeading} />
               {props.photoCaptureElement !== undefined ? (
                 props.photoCaptureElement
               ) : (
@@ -511,7 +462,7 @@ export function MobileV2IncidentSheet(
                       paddingVertical: MOBILE_V2_SPACING["3xl"],
                       paddingHorizontal: MOBILE_V2_SPACING.lg,
                       backgroundColor: hasPhoto ? theme.successSoft : theme.surfaceAlt,
-                      borderColor: hasPhoto ? theme.success : theme.border,
+                      borderColor: hasPhoto ? theme.success : theme.borderStrong,
                       borderWidth: 1,
                       borderRadius: MOBILE_V2_RADII.button,
                       flexDirection: "row",
@@ -592,18 +543,7 @@ export function MobileV2IncidentSheet(
           ) : null}
           {reqStatement ? (
             <FxCol gap={MOBILE_V2_SPACING.md}>
-              <Text
-                style={{
-                  fontSize: MOBILE_V2_TYPE_SIZES.label,
-                  color: theme.muted,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {copy.statementHeading}
-              </Text>
+              <FxSectionHead theme={theme} label={copy.statementHeading} />
               <TextInput
                 value={props.statement}
                 onChangeText={props.onStatementChange}
@@ -612,10 +552,10 @@ export function MobileV2IncidentSheet(
                 multiline
                 numberOfLines={4}
                 style={{
-                  borderColor: theme.border,
+                  borderColor: theme.borderStrong,
                   borderWidth: 1,
                   borderRadius: MOBILE_V2_RADII.button,
-                  backgroundColor: theme.surface,
+                  backgroundColor: theme.surfaceAlt,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   fontSize: MOBILE_V2_TYPE_SIZES.body,
@@ -626,17 +566,6 @@ export function MobileV2IncidentSheet(
               />
             </FxCol>
           ) : null}
-          <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-            <FxChip theme={theme} icon="phone" tone="danger">
-              {copy.callDispatch}
-            </FxChip>
-            <FxChip theme={theme} icon="message" tone="info">
-              {copy.openChat}
-            </FxChip>
-            <FxChip theme={theme} icon="pin" tone="info">
-              {copy.shareLocation}
-            </FxChip>
-          </FxRow>
         </FxCol>
       ) : null}
 

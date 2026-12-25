@@ -1,4 +1,4 @@
-// Pure ready/state-derivation helpers for the 6 inline action sheets
+// Pure ready/state-derivation helpers for the inline action sheets
 // whose primary CTA gates on multiple discriminated inputs. Extracting
 // the logic here lets Jest cover every state transition without
 // rendering React Native trees, and mirrors the inline derivation each
@@ -116,48 +116,6 @@ export function resolveMobileV2DamageHoldCtaTone(
 }
 
 // ---------------------------------------------------------------------------
-// Cash drop sheet
-// ---------------------------------------------------------------------------
-
-export interface MobileV2CashDropReadinessInput {
-  /** Counted amount (whole SAR) entered on the numberpad. */
-  readonly countedSar: number;
-  /** mobile_cash_policy: a sealed-envelope photo is required. */
-  readonly requirePhoto: boolean;
-  readonly photoCaptured: boolean;
-  /** mobile_cash_policy: a hub-cashier acknowledgement is required. */
-  readonly requireCounterSig: boolean;
-  readonly cashierId: string;
-}
-
-/**
- * `counted − expected`. Positive = overage, negative = shortage,
- * zero = exact.
- */
-export function computeMobileV2CashDropVariance(
-  countedSar: number,
-  expectedSar: number,
-): number {
-  return countedSar - expectedSar;
-}
-
-/**
- * `true` when a positive amount has been counted AND every policy-required
- * proof is present (sealed-envelope photo + hub-cashier acknowledgement).
- * Variance does NOT gate the primary CTA — the sheet surfaces variance as
- * a banner rather than a block so end-of-shift cash drops can still
- * complete with explicit mismatch acknowledgement.
- */
-export function isMobileV2CashDropReady(
-  input: MobileV2CashDropReadinessInput,
-): boolean {
-  if (input.countedSar <= 0) return false;
-  if (input.requirePhoto && !input.photoCaptured) return false;
-  if (input.requireCounterSig && input.cashierId.trim().length <= 2) return false;
-  return true;
-}
-
-// ---------------------------------------------------------------------------
 // Receive sheet
 // ---------------------------------------------------------------------------
 
@@ -184,25 +142,4 @@ export function resolveMobileV2ReceiveSubtitle(input: {
     { manifestId: input.manifestId },
     displayLocale,
   );
-}
-
-// ---------------------------------------------------------------------------
-// Return sheet
-// ---------------------------------------------------------------------------
-
-export interface MobileV2ReturnReadinessInput {
-  readonly selectedTypeId: string | null;
-  readonly photoCaptured: boolean;
-}
-
-/**
- * `true` when the user has picked a return reason AND captured the
- * mandatory photo of the parcel state on hand-back.
- */
-export function isMobileV2ReturnReady(
-  input: MobileV2ReturnReadinessInput,
-): boolean {
-  if (input.selectedTypeId === null) return false;
-  if (!input.photoCaptured) return false;
-  return true;
 }

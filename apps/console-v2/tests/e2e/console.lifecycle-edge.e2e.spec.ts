@@ -10,11 +10,12 @@ import {
 test('Lifecycle edge - Tenant signup reject path uses canonical review seam', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Organizations/i, '/platform/organizations');
 
+  await page.getByTestId('organizations-tab-requests').click();
   const pendingTab = page.getByTestId('signup-status-pending');
   await pendingTab.click();
   await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
-  const signupTable = page.locator('.dt__table tbody').nth(1);
+  const signupTable = page.locator('.dt__table tbody').first();
   const rejectableRow = signupTable.locator('tr', { hasText: /Jazira Couriers/i }).first();
   await expect(rejectableRow, 'Expected a pending signup row with reject action coverage').toBeVisible();
   await rejectableRow.click();
@@ -63,15 +64,16 @@ test('Lifecycle edge - Basket UI rejects invalid local inputs before RPC submiss
 test('Lifecycle edge - Provider credentials opens rotation history for the selected config', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Provider credentials/i, '/integrations/credentials');
   const main = page.getByRole('main');
-  const configCell = main.locator('.dt__table tbody tr td.mono').first();
-  await expect(configCell).toBeVisible();
-  const configId = (await configCell.innerText()).trim();
-  expect(configId).toBeTruthy();
-  await main.locator('.dt-tb-search input').fill(configId);
-  await main.getByRole('cell', { name: configId, exact: true }).click();
+  // The list names each credential by its provider.
+  const providerCell = main.locator('.dt__table tbody tr').first().getByRole('cell').nth(1);
+  await expect(providerCell).toBeVisible();
+  const provider = (await providerCell.innerText()).trim();
+  expect(provider).toBeTruthy();
+  await main.locator('.dt-tb-search input').fill(provider);
+  await main.getByRole('cell', { name: provider, exact: true }).click();
   const history = page.getByRole('dialog', { name: /rotation history/i });
   await expect(history).toBeVisible();
-  await expect(history.getByText(configId, { exact: true })).toBeVisible();
+  await expect(history.getByText(provider, { exact: true }).first()).toBeVisible();
 });
 
 test('Lifecycle edge - Provider credential editor rejects invalid JSON before live upsert', async ({

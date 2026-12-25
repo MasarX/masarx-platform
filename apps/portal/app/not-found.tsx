@@ -1,14 +1,3 @@
-import path from "path";
-import { fileURLToPath } from "url";
-import { createNotFoundPage } from "../../shared/app-fallbacks";
-import { resolveAppBasePath } from "../../shared/app-base-path";
-import { loadMessages } from "../i18n";
+import { NotFound } from "./_frame/page-error";
 
-const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const appBasePath = resolveAppBasePath(appDir);
-
-export default createNotFoundPage({
-  appKey: "portal",
-  appBasePath,
-  loadMessages,
-});
+export default NotFound;

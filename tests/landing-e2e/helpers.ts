@@ -226,15 +226,18 @@ export function routePayload(data: Record<string, unknown> = {}, status = 200) {
   };
 }
 
-export function routePayloadWithDelay(
-  data: Record<string, unknown> = {},
-  status = 200,
-  delayMs = 250,
-) {
-  return async (route: Route): Promise<void> => {
-    // eslint-disable-next-line no-restricted-syntax -- Simulate an in-flight response so tests can interact before it completes.
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-    await routePayload(data, status)(route);
+export function holdRoutePayload(data: Record<string, unknown>, status = 200) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fulfill = routePayload(data, status);
+  return {
+    release,
+    async respond(route: Route) {
+      await gate;
+      await fulfill(route);
+    },
   };
 }
 

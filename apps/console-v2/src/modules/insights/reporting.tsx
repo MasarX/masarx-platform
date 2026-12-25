@@ -25,17 +25,22 @@
 // Capability gate: surface-level `insights.read` (declared in registry.js
 // capabilities array; navigation.js `insights → reporting`).
 
-import { useMemo, type CSSProperties, type ReactElement } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { KPICard, type KPITone } from '@/components/KPICard';
 import { StateView } from '@/components/StateView';
-import { useDashboardKpis, useKpiRollup, useResourceList } from '@/lib/queries';
-import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { useDashboardPeriodFigures, useKpiRollup, useResourceList } from '@/lib/queries';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { useIdentity, useCapability } from '@/lib/identity';
 import type { KpiRollupResolution } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
+import { catalogLabel } from '@/lib/decision-labels';
+import { humanizeToken } from '@/lib/display-text';
+import { useFmtDate } from '../customers/customer-dates';
+import { PeriodFigureCards } from '../period-figures';
+import { InsightsTabs } from './_tabs';
 
 // W30 — `KpiRollupDirectoryRow` mirrors the SQL view
 // `public.v_kpi_rollup_directory` (supabase/migrations/202604302800_v_kpi_rollup_directory.sql).
@@ -55,6 +60,10 @@ interface KpiRollupDirectoryRow extends Record<string, unknown> {
   is_fresh: boolean;
   is_stale: boolean;
   has_rollup: boolean;
+  /** The day the value was worked out for. */
+  day?: string | null;
+  /** Recent values, oldest first, when the read has them. */
+  spark?: unknown;
 }
 
 // W50 — KPI card catalog derives from canonical `kpi_definitions` resource
@@ -73,6 +82,8 @@ interface KpiDefinitionRow extends Record<string, unknown> {
   id: string;
   /** SSOT: kpi_definitions.key (matches kpi_rollups_daily.kpi_key). */
   key: string;
+  /** SSOT: kpi_definitions.name */
+  name?: string;
   /** SSOT: kpi_definitions.is_active */
   is_active?: boolean;
   /** SSOT: kpi_definitions.definition jsonb (carries `group` etc.). */
@@ -82,7 +93,38 @@ interface KpiDefinitionRow extends Record<string, unknown> {
 type KpiGroup = string;
 interface KpiCardDef {
   definition_key: string;
+  name: string;
   group: KpiGroup;
+  target: KpiTarget | null;
+}
+
+/** The value a definition itself calls good, and which side of it is good. */
+interface KpiTarget {
+  value: number;
+  direction: 'atLeast' | 'atMost';
+}
+
+function targetOfDefinition(row: KpiDefinitionRow): KpiTarget | null {
+  const block = row.definition?.['tone_thresholds'] as Record<string, unknown> | undefined;
+  if (typeof block?.good_at_or_above === 'number') {
+    return { value: block.good_at_or_above, direction: 'atLeast' };
+  }
+  if (typeof block?.good_at_or_below === 'number') {
+    return { value: block.good_at_or_below, direction: 'atMost' };
+  }
+  return null;
+}
+
+const TARGET_STATUS: Partial<Record<KPITone, 'onTarget' | 'watch' | 'offTarget'>> = {
+  good: 'onTarget',
+  warn: 'watch',
+  danger: 'offTarget',
+};
+
+/** A trend line needs at least two values. */
+function trendValues(spark: unknown): number[] | undefined {
+  if (!Array.isArray(spark) || spark.length < 2) return undefined;
+  return spark.every((value) => typeof value === 'number') ? (spark as number[]) : undefined;
 }
 
 function groupOfDefinition(row: KpiDefinitionRow): string {
@@ -90,25 +132,70 @@ function groupOfDefinition(row: KpiDefinitionRow): string {
   return typeof g === 'string' && g.length > 0 ? g : '';
 }
 
-const GRID_STYLE: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-  gap: '12px',
-  padding: '16px',
-  overflow: 'auto',
-  flex: 1,
-};
+// Labels live in the catalog under dashboard.range.<id>, shared with Home.
+const PERIODS = { '24h': 1_440, '7d': 10_080, '30d': 43_200 } as const;
+type Period = keyof typeof PERIODS;
 
-const SPAN_FULL_ROW: CSSProperties = { gridColumn: '1 / -1' };
+/** Operations counted from the records themselves over the picked period. */
+function PeriodStrip({ organizationId }: { organizationId: string | null }): ReactElement | null {
+  const { t } = useI18n();
+  const [period, setPeriod] = useState<Period>('7d');
+  const { data, isLoading, isError, refetch } = useDashboardPeriodFigures(PERIODS[period], organizationId);
+  if (data && data.figures.length === 0) return null;
+  return (
+    <section aria-label={t('insightsReporting.periodFigures')}>
+      <div className="section-eyebrow" style={SECTION_HEADER_STYLE}>
+        <span>{t('insightsReporting.periodFigures')}</span>
+        <select
+          className="dt-inline-input"
+          style={{ width: 'auto' }}
+          aria-label={t('insightsCommon.timeRange')}
+          value={period}
+          onChange={(event) => setPeriod(event.target.value as Period)}
+        >
+          {(Object.keys(PERIODS) as Period[]).map((key) => (
+            <option key={key} value={key}>
+              {t(`dashboard.range.${key}`)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {isError ? (
+        <StateView
+          kind="error"
+          hint={t('insightsReporting.states.errorHint')}
+          onRetry={() => void refetch()}
+        />
+      ) : isLoading || !data ? (
+        <StateView kind="loading" />
+      ) : (
+        <div className="kpi-strip" data-testid="kpi-strip-canonical">
+          <PeriodFigureCards figures={data.figures} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 const SECTION_HEADER_STYLE: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: '8px',
 };
 
+const TARGET_ROW_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: '6px',
+};
+
 interface KpiRollupCardProps {
-  definition_key: string;
+  card: KpiCardDef;
   scopeOrgId: string | null;
+  trend?: number[];
+  /** Set when the figure is more than a day old: the day it stands for. */
+  staleDay?: string | null;
 }
 
 /**
@@ -116,18 +203,51 @@ interface KpiRollupCardProps {
  * component so each card is its own React Query subscription — invalidating
  * one rollup (e.g. a worker job rolling forward) doesn't refetch the others.
  */
-function KpiRollupCard({ definition_key, scopeOrgId }: KpiRollupCardProps): ReactElement {
+function KpiRollupCard({ card, scopeOrgId, trend, staleDay }: KpiRollupCardProps): ReactElement {
   const { t, fmtNumber } = useI18n();
-  const { data, isLoading, isError } = useKpiRollup(definition_key, {
+  const fmtDate = useFmtDate();
+  const { data, isLoading, isError } = useKpiRollup(card.definition_key, {
     scope: { organization_id: scopeOrgId },
   });
+  const tone = resolveTone(data, isLoading, isError);
+  const status = card.target && data?.value_num != null ? TARGET_STATUS[tone] : undefined;
+  const target =
+    card.target && data
+      ? fillNodes(t(`insightsReporting.target.${card.target.direction}`), {
+          value: <bdi>{formatKpiValue(card.target.value, data.format, fmtNumber, t)}</bdi>,
+        })
+      : null;
+  const asOf = staleDay && data?.value_num != null ? fmtDate(staleDay) : null;
+  const details: ReactNode = (
+    <>
+      {status || target ? (
+        <span style={TARGET_ROW_STYLE}>
+          {status ? (
+            <Chip label={t(`insightsReporting.target.${status}`)} kind={tone} size="xs" />
+          ) : null}
+          {target ? <span>{target}</span> : null}
+        </span>
+      ) : null}
+      {data?.delta ? (
+        <span style={{ display: 'block' }}>
+          <bdi>{data.delta}</bdi>
+        </span>
+      ) : null}
+      {asOf ? (
+        <span style={{ display: 'block' }}>
+          {fillNodes(t('insightsReporting.asOf'), { date: <bdi>{asOf}</bdi> })}
+        </span>
+      ) : null}
+    </>
+  );
   return (
-    <div data-testid={`kpi-card-${definition_key}`} style={{ display: 'contents' }}>
+    <div data-testid={`kpi-card-${card.definition_key}`} style={{ display: 'contents' }}>
       <KPICard
-        label={data?.label ?? definition_key}
+        label={catalogLabel(t, 'insightsReporting.kpi', card.definition_key) ?? data?.label ?? card.name}
         value={renderKpiValue(data, isLoading, isError, fmtNumber, t)}
-        tone={resolveTone(data, isLoading, isError)}
-        delta={data?.delta ?? undefined}
+        tone={tone}
+        delta={status || target || data?.delta || asOf ? details : undefined}
+        spark={trend}
       />
     </div>
   );
@@ -148,22 +268,31 @@ function renderKpiValue(
 ): string {
   if (isLoading) return '…';
   if (isError || !data || data.value_num === null) return '—';
-  const meta = (lookupRow('kpi_format', data.format)?.metadata ?? null) as
+  return formatKpiValue(data.value_num, data.format, fmtNumber, t);
+}
+
+function formatKpiValue(
+  value: number,
+  format: string,
+  fmtNumber: (n: number) => string,
+  t: Translate,
+): string {
+  const meta = (lookupRow('kpi_format', format)?.metadata ?? null) as
     | { suffix?: string; decimals?: number | null }
     | null;
   if (!meta) {
     // Missing canonical row — numeric default with 2-decimal precision so the
     // operator still sees the underlying value while the gap surfaces
     // through the missing lookup row (catch in pgTAP/lookup-parity test).
-    return fmtNumber(roundTo(data.value_num, 2));
+    return fmtNumber(roundTo(value, 2));
   }
   const decimals = meta.decimals;
   const formatted =
     decimals == null
-      ? fmtNumber(Math.round(data.value_num))
-      : fmtNumber(roundTo(data.value_num, decimals));
+      ? fmtNumber(Math.round(value))
+      : fmtNumber(roundTo(value, decimals));
   if (!meta.suffix) return formatted;
-  const formatKey = `insightsReporting.format.${data.format}`;
+  const formatKey = `insightsReporting.format.${format}`;
   const template = t(formatKey);
   if (template !== formatKey) {
     return fill(template, { value: formatted });
@@ -191,7 +320,6 @@ export function ReportingModule(): ReactElement {
   const { user, currentTenantId } = useIdentity();
   const scopeOrgId = currentTenantId() ?? user?.organization_id ?? null;
   const canRead = useCapability(CAP.INSIGHTS_READ);
-  const { data: kpis, isLoading, isError } = useDashboardKpis();
 
   // W30 — paired projection view `public.v_kpi_rollup_directory`
   // (supabase/migrations/202604302800_v_kpi_rollup_directory.sql) surfaces
@@ -200,7 +328,9 @@ export function ReportingModule(): ReactElement {
   // booleans (is_active / is_fresh / is_stale / has_rollup). Consumed
   // additively as a freshness indicator chip source — the canonical
   // per-card resolution path stays `useKpiRollup(definition_key)`.
-  const directoryQuery = useResourceList<KpiRollupDirectoryRow>('kpi_rollup_directory');
+  const directoryQuery = useResourceList<KpiRollupDirectoryRow>('kpi_rollup_directory', undefined, {
+    enabled: canRead,
+  });
   const directory = useMemo(
     () => directoryQuery.data?.rows ?? [],
     [directoryQuery.data],
@@ -225,7 +355,9 @@ export function ReportingModule(): ReactElement {
   // W50 — Card catalog resolves from canonical `kpi_definitions` resource
   // (active rows only). Order is determined by canonical seed order; cards
   // populate within each group as definitions load. No parallel registry.
-  const definitionsQuery = useResourceList<KpiDefinitionRow>('kpi_definitions');
+  const definitionsQuery = useResourceList<KpiDefinitionRow>('kpi_definitions', undefined, {
+    enabled: canRead,
+  });
   const definitions = useMemo<KpiDefinitionRow[]>(
     () => (definitionsQuery.data?.rows ?? []).filter((d) => d.is_active !== false),
     [definitionsQuery.data],
@@ -247,10 +379,31 @@ export function ReportingModule(): ReactElement {
       const group = groupOfDefinition(row);
       if (!group || !row.key) continue;
       if (!groupsOut[group]) groupsOut[group] = [];
-      groupsOut[group].push({ definition_key: row.key, group });
+      groupsOut[group].push({
+        definition_key: row.key,
+        name: row.name || humanizeToken(row.key),
+        group,
+        target: targetOfDefinition(row),
+      });
     }
     return groupsOut;
   }, [definitions, groupOrder]);
+
+  const trendByKey = useMemo(
+    () => new Map(directory.map((row) => [row.kpi_key, trendValues(row.spark)])),
+    [directory],
+  );
+
+  const staleDayByKey = useMemo(
+    () => new Map(directory.map((row) => [row.kpi_key, row.is_stale ? row.day : null])),
+    [directory],
+  );
+
+  // The page filter: one area at a time, or everything.
+  const [area, setArea] = useState('all');
+  // An organization without figures for an area does not see an empty one.
+  const filledGroups = groupOrder.filter((group) => groups[group]?.length);
+  const shownGroups = area === 'all' ? filledGroups : filledGroups.filter((group) => group === area);
 
   // W50 — Group labels resolve via canonical `kpi_group` lookup with locale
   // catalog translation. Returns the raw key (with first-letter uppercase
@@ -304,7 +457,6 @@ export function ReportingModule(): ReactElement {
             label={t('insightsReporting.pills.sourceLabel')}
             kind="good"
             size="xs"
-            className="mono"
             title={t('insightsReporting.pills.sourceTitle')}
           />,
           // W30 — Freshness summary pill, sourced from
@@ -317,7 +469,6 @@ export function ReportingModule(): ReactElement {
               label={freshnessLabel}
               kind={directoryStats.stale > 0 ? 'warn' : 'good'}
               size="xs"
-              className="mono"
               data-testid="kpi-freshness-pill"
               title={freshnessTitle}
             />
@@ -326,32 +477,37 @@ export function ReportingModule(): ReactElement {
         actions={[]}
       />
 
-      {isError ? (
-        <StateView kind="error" hint={t('insightsReporting.states.errorHint')} />
-      ) : isLoading || !kpis ? (
+      {definitionsQuery.isError ? (
+        <StateView
+          kind="error"
+          hint={t('insightsReporting.states.errorHint')}
+          onRetry={() => void definitionsQuery.refetch()}
+        />
+      ) : definitionsQuery.isLoading ? (
         <StateView kind="loading" hint={t('insightsReporting.states.loadingHint')} />
       ) : (
-        <>
-          <div className="kpi-strip" data-testid="kpi-strip-canonical">
-            {kpis.map((k) => (
-              <KPICard
-                key={k.key}
-                label={k.label}
-                value={typeof k.value === 'number' ? fmtNumber(k.value) : k.value}
-                tone={(k.tone as KPITone | undefined) ?? 'neutral'}
-                delta={k.delta}
-                spark={k.spark}
-              />
-            ))}
-          </div>
+        <InsightsTabs
+          label={t('insightsReporting.areaFilter')}
+          value={area}
+          onChange={setArea}
+          tabs={[
+            { key: 'all', label: t('common.all'), count: definitions.length },
+            ...filledGroups.map((group) => ({
+              key: group,
+              label: groupLabel(group),
+              count: groups[group]?.length ?? 0,
+            })),
+          ]}
+        >
+          {area === 'all' ? <PeriodStrip organizationId={scopeOrgId} /> : null}
 
-          <div style={GRID_STYLE} data-testid="kpi-rollup-groups">
-            {groupOrder.map((groupKey) => {
+          <div data-testid="kpi-rollup-groups">
+            {shownGroups.map((groupKey) => {
               const cards = groups[groupKey] ?? [];
               return (
-                <div key={groupKey} style={{ display: 'contents' }}>
+                <section key={groupKey} aria-label={groupLabel(groupKey)}>
                   <div
-                    style={{ ...SPAN_FULL_ROW, ...SECTION_HEADER_STYLE }}
+                    style={SECTION_HEADER_STYLE}
                     className="section-eyebrow"
                     data-testid={`kpi-group-${groupKey}`}
                   >
@@ -360,22 +516,25 @@ export function ReportingModule(): ReactElement {
                       label={t('insightsReporting.pills.sourceLabel')}
                       kind="good"
                       size="xs"
-                      className="mono"
                       title={t('insightsReporting.pills.groupSourceTitle')}
                     />
                   </div>
-                  {cards.map((c) => (
-                    <KpiRollupCard
-                      key={c.definition_key}
-                      definition_key={c.definition_key}
-                      scopeOrgId={scopeOrgId}
-                    />
-                  ))}
-                </div>
+                  <div className="kpi-strip" style={{ borderTop: '1px solid var(--line)' }}>
+                    {cards.map((c) => (
+                      <KpiRollupCard
+                        key={c.definition_key}
+                        card={c}
+                        staleDay={staleDayByKey.get(c.definition_key)}
+                        trend={trendByKey.get(c.definition_key)}
+                        scopeOrgId={scopeOrgId}
+                      />
+                    ))}
+                  </div>
+                </section>
               );
             })}
           </div>
-        </>
+        </InsightsTabs>
       )}
     </div>
   );

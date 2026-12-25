@@ -23,6 +23,7 @@ import { createFieldOpsText } from "./mobile-v2-text";
 
 import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import { StatusText } from "./mobile-status-announcement";
+import { akText } from "./mobile-v2-account-kit";
 import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import {
   MOBILE_V2_FONT_MONO,
@@ -110,7 +111,7 @@ export function MobileV2LoginScreen(
               width: 48,
               height: 48,
               borderRadius: 14,
-              backgroundColor: theme.chrome,
+              backgroundColor: theme.accent,
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -119,7 +120,7 @@ export function MobileV2LoginScreen(
           >
             <Text
               style={{
-                color: theme.onChrome,
+                color: theme.accentInk,
                 fontSize: 22,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                 fontFamily: MOBILE_V2_FONT_MONO,
@@ -158,15 +159,7 @@ export function MobileV2LoginScreen(
           {/* Input */}
           <View style={{ marginTop: 28 }}>
             <Text
-              style={{
-                fontSize: 11,
-                color: theme.muted,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                marginBottom: MOBILE_V2_SPACING.md,
-              }}
+              style={{ ...akText(theme).label, marginBottom: 8 }}
             >
               {isEmpStep ? t.employeeId : t.otpLabel}
             </Text>
@@ -188,7 +181,7 @@ export function MobileV2LoginScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   backgroundColor: theme.surface,
-                  borderColor: theme.border,
+                  borderColor: theme.borderStrong,
                   borderWidth: 1,
                   borderRadius: 12,
                   color: theme.ink,
@@ -215,7 +208,7 @@ export function MobileV2LoginScreen(
                   fontFamily: MOBILE_V2_FONT_MONO,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
                   backgroundColor: theme.surface,
-                  borderColor: theme.border,
+                  borderColor: theme.borderStrong,
                   borderWidth: 1,
                   borderRadius: 12,
                   color: theme.ink,
@@ -275,10 +268,10 @@ export function MobileV2LoginScreen(
 
           {/* Trust chips */}
           <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING["5xl"] }}>
-            <FxChip theme={theme} icon="shield" tone="info" dense>
+            <FxChip theme={theme} icon="shield" tone="info">
               {t.deviceVerified}
             </FxChip>
-            <FxChip theme={theme} icon="globe" tone="neutral" dense>
+            <FxChip theme={theme} icon="globe" tone="neutral">
               {t.languages}
             </FxChip>
           </FxRow>
@@ -297,7 +290,7 @@ export function MobileV2LoginScreen(
             variant={valid ? "primary" : "soft"}
             full
             size="lg"
-            iconRight="arrow-right"
+            iconRight="chevron-right"
             disabled={!valid}
             onPress={handleSubmit}
             accessibilityLabel={isEmpStep ? strings.auth.sendCode : t.verifyContinueA11y}

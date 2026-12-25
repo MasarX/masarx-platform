@@ -197,7 +197,7 @@ describe('AuditModule EN/AR rendering (#302)', () => {
     expect(await screen.findByText('Audit activity · governed access')).toBeInTheDocument();
     expect(screen.getByText('window · 24h')).toBeInTheDocument();
     expect(await screen.findByText('When')).toBeInTheDocument();
-    const enHeaders = ['Schema', 'Table', 'Op', 'PK', 'Actor', 'Activity reference'];
+    const enHeaders = ['Who', 'What changed', 'Item', 'Action', 'Table', 'Activity reference'];
     for (const header of enHeaders) {
       expect(screen.getByText(header)).toBeInTheDocument();
     }
@@ -208,7 +208,7 @@ describe('AuditModule EN/AR rendering (#302)', () => {
     expect(await screen.findByText('نشاط التدقيق · وصول خاضع للحوكمة')).toBeInTheDocument();
     expect(screen.getByText('النافذة · 24 س')).toBeInTheDocument();
     expect(await screen.findByText('الوقت')).toBeInTheDocument();
-    const arHeaders = ['المخطط', 'الجدول', 'العملية', 'المفتاح الأساسي', 'المنفّذ', 'مرجع النشاط'];
+    const arHeaders = ['المنفّذ', 'ما الذي تغيّر', 'العنصر', 'العملية', 'الجدول', 'مرجع النشاط'];
     for (const header of arHeaders) {
       expect(screen.getByText(header)).toBeInTheDocument();
     }
@@ -217,9 +217,11 @@ describe('AuditModule EN/AR rendering (#302)', () => {
 
     expect(await screen.findByRole('heading', { name: 'نشاط التدقيق' })).toBeInTheDocument();
     expect(screen.getByText('ملخص التغيير')).toBeInTheDocument();
-    expect(screen.getByText(/التغيير: إدراج/)).toBeInTheDocument();
-    expect(screen.getByText(/عُدِّل بواسطة: مسجّل/)).toBeInTheDocument();
-    expect(screen.getByText(/مرجع النشاط: مسجّل/)).toBeInTheDocument();
+    const details = screen.getByTestId('audit-drawer-body');
+    expect(details).toHaveTextContent(/التغيير: إدراج/);
+    expect(details).toHaveTextContent('عُدِّل بواسطة: usr_ops_1');
+    expect(details).toHaveTextContent('مرجع النشاط: cor_123');
+    expect(findUntranslated(details)).toEqual([]);
     const bdiNodes = [...document.querySelectorAll('bdi')].map((el) => el.textContent);
     expect(bdiNodes).toContain('route_runs');
   });

@@ -51,7 +51,6 @@ function renderV2(locale: LocaleCode, openedAt: string, timeZone: string | undef
     activeRole: "driver",
     availableRoles: ["driver"],
     onSelectRole: noop,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "Driver",

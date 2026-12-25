@@ -1507,6 +1507,7 @@ module.exports = {
   createMappingConfig,
   createWebhookSource,
   createWebhookInboxEntry,
+  ensureSettingsCategoryContract,
   applySetting,
   createWorkflowTemplate,
   createWorkflowContext,

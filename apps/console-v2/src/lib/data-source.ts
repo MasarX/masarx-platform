@@ -6512,6 +6512,8 @@ export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: Li
   };
 }
 
+const COMPLETE_LIST_PARALLEL_PAGES = 6;
+
 export async function ui_list_resource_complete<T = ResourceRow>(
   key: string,
   opts: ListOpts = {},
@@ -6531,19 +6533,24 @@ export async function ui_list_resource_complete<T = ResourceRow>(
     return { ...first, rows, total, page: 0, page_size: rows.length };
   }
 
+  // The remaining pages are read a few at a time, so long lists do not wait for one page after another.
   const maxPages = Math.ceil(total / pageSize);
-  for (let page = 1; page < maxPages && rows.length < total; page += 1) {
-    const next = await ui_list_resource_v1<T>(key, {
-      ...opts,
-      page,
-      page_size: pageSize,
+  for (let start = 1; start < maxPages && rows.length < total; start += COMPLETE_LIST_PARALLEL_PAGES) {
+    const pages = Array.from(
+      { length: Math.min(COMPLETE_LIST_PARALLEL_PAGES, maxPages - start) },
+      (_, index) => start + index,
+    );
+    const results = await Promise.all(
+      pages.map((page) => ui_list_resource_v1<T>(key, { ...opts, page, page_size: pageSize })),
+    );
+    results.forEach((next, index) => {
+      if (next.rows.length === 0) {
+        throw new Error(
+          `ui_list_resource_complete(${key}) readback incomplete: page ${pages[index]} returned 0 rows after ${rows.length} of ${total}`,
+        );
+      }
+      rows.push(...next.rows);
     });
-    if (next.rows.length === 0) {
-      throw new Error(
-        `ui_list_resource_complete(${key}) readback incomplete: page ${page} returned 0 rows after ${rows.length} of ${total}`,
-      );
-    }
-    rows.push(...next.rows);
   }
   if (rows.length < total) {
     throw new Error(
@@ -6622,6 +6629,7 @@ export const ui_get_shipment_timeline_v1 = /* @__PURE__ */ lazyAdapter(loadShipm
 
 // ----------- Dashboard projection (mirrors a planned api.ui_resource_metrics_v1('dashboard_kpis')) -----------
 export const dashboardKpis = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardKpis);
+export const dashboardPeriodFigures = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardPeriodFigures);
 export const dashboardWorkCounts = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.dashboardWorkCounts);
 
 // ----------- KPI rollup resolver (Phase F1 / CLAIM-INSIGHTS-REPORTING) -----------
@@ -7652,6 +7660,7 @@ export async function ui_execute_shipment_update_geocode_v1(
   return ui_execute_shipment_update_geocode_v1(shipmentId, params);
 }
 
+export const previewCommsChannel = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.previewCommsChannel);
 export const enqueue_comms_attempt_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.enqueue_comms_attempt_v1);
 export async function ui_execute_shipment_batch_operation_v1(
   ids: string[],
@@ -9837,7 +9846,13 @@ export interface RunPluginTestResult extends Record<string, unknown> {
   plugin_version_id?: string;
   validation_run_id?: string;
   duration_ms: number;
-  steps: Array<Record<string, unknown>>;
+  steps: Array<{
+    name: string;
+    ok: boolean;
+    ms: number;
+    failure_class?: string | null;
+    [key: string]: unknown;
+  }>;
   correlation_id?: string;
   settings_resolution_id?: string;
 }
@@ -10560,6 +10575,7 @@ export const api = {
   ui_get_onboarding_readiness_v1, ui_execute_onboarding_bootstrap_v1, ui_get_shipment_timeline_v1,
   // Dashboard
   dashboardKpis,
+  dashboardPeriodFigures,
   dashboardWorkCounts,
   // KPI rollups (Phase F1 / CLAIM-INSIGHTS-REPORTING) — mirrors the canonical
   // public.kpi_definitions + public.kpi_rollups_daily projection.

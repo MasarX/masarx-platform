@@ -7,6 +7,7 @@ import type English from '../en/shipments';
 const messages: CatalogShape<typeof English> = {
   shipments: {
     policy: {
+      routeFrozen: 'اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها.',
       allowedStatuses: ' الحالات المسموح بها: {statuses}.',
       blocksAction: 'تمنع سياسة الشحنة إجراء {action}: {reason}.{allowed}',
       actionReschedule: 'إعادة الجدولة',
@@ -567,8 +568,16 @@ const messages: CatalogShape<typeof English> = {
     },
     comms: {
       sendNow: 'إرسال الآن',
-      noApprovedCommunicationChannelIs: 'لم تُضبط قناة اتصال معتمدة.',
-      messageQueuedForDelivery: 'أُضيفت الرسالة إلى قائمة الإرسال.',
+      channels: { whatsapp: 'واتساب', sms: 'رسالة نصية', email: 'البريد الإلكتروني', voice: 'مكالمة هاتفية' },
+      checking: 'جارٍ التحقق من القنوات المتاحة…',
+      checkAgain: 'إعادة التحقق',
+      checkFailed: 'تعذّر تحديد قناة الإرسال.',
+      permissionRequired: 'تحتاج إلى صلاحية لإرسال الرسائل.',
+      disabled: 'لا تسمح سياسة التواصل بإرسال الرسائل يدويًا.',
+      recipientUnavailable: 'لا يوجد مستلم متاح لهذه الشحنة.',
+      noEligibleChannel: 'لا توجد قناة مسموح بها تتوافق مع تفضيلات المستلم وبيانات الاتصال به.',
+      setupIncomplete: 'لم يُضبط مزوّد الخدمة أو قالب الرسالة لهذه القناة.',
+      messageQueuedForDelivery: 'أُضيفت الرسالة إلى قائمة الإرسال عبر {channel}.',
       messageCouldNotBeQueued: 'تعذرت إضافة الرسالة إلى قائمة الإرسال. حاول مرة أخرى.',
       template: 'القالب',
       noCommsAttemptsRecorded: 'لم تُرسل أي رسائل بعد.',

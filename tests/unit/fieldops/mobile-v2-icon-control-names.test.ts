@@ -83,7 +83,7 @@ describe("icon-only control names come from the catalogs (#1139)", () => {
     expect(screen.getByRole("button", { name: "إغلاق النافذة" })).toBeTruthy();
   });
 
-  test("the map follow-location button is named from the display locale", () => {
+  test("the map save-location button is named from the display locale", () => {
     const props = {
       theme,
       routeId: "TEST-ROUTE",
@@ -92,13 +92,12 @@ describe("icon-only control names come from the catalogs (#1139)", () => {
       alerts: [],
       upcoming: [],
       active: null,
-      followEnabled: false,
-      trafficEnabled: false,
+      onRecordLocation: () => undefined,
     };
     render(React.createElement(MobileV2MapScreen, { ...props, locale: "en-SA" }));
-    expect(screen.getByRole("button", { name: "Follow my location" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save current location" })).toBeTruthy();
     render(React.createElement(MobileV2MapScreen, { ...props, locale: "ar-SA" }));
-    expect(screen.getByRole("button", { name: "تتبع موقعي" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "حفظ الموقع الحالي" })).toBeTruthy();
   });
 
   test("the gallery app bar action is named from the catalog, never from its icon name", async () => {

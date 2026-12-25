@@ -30,14 +30,40 @@ async function mountAndWait() {
 describe('BindingsModule', () => {
   beforeEach(() => {
     window.history.pushState(null, '', '/workflows/bindings');
+    localStorage.removeItem('demo-v2.view.workflow_bindings');
+  });
+
+  it('shows who decides, a test and past dispatches in the panel tabs', async () => {
+    const user = userEvent.setup();
+    await mountAndWait();
+    await user.click(screen.getByRole('button', { name: 'Open binding Webhook: Shipment created' }));
+    const panel = await screen.findByRole('dialog');
+    expect(within(panel).getByText('Sender is exampleparcel_ksa')).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('tab', { name: 'Test' }));
+    expect(within(panel).getAllByText(/^(Would run|Skipped)$/).length).toBeGreaterThan(0);
+    await user.click(within(panel).getByRole('tab', { name: 'History' }));
+    expect(within(panel).getAllByRole('button', { name: 'Open run' }).length).toBeGreaterThan(0);
+    await user.click(within(panel).getByRole('tab', { name: 'Who decides' }));
+    expect(panel.querySelector('[role="tabpanel"]')?.textContent).toBeTruthy();
+  });
+
+  it('keeps a view the user already saved', async () => {
+    const saved = JSON.stringify({ activeViewId: 'default', views: { default: { name: 'Default' } } });
+    localStorage.setItem('demo-v2.view.workflow_bindings', saved);
+    await mountAndWait();
+    expect(screen.queryByText('Orders and shipments')).not.toBeInTheDocument();
   });
 
   it('renders the page header and bindings table', async () => {
     await mountAndWait();
     expect(screen.getAllByText(/Bindings/i).length).toBeGreaterThan(0);
-    expect(screen.getByText('Stage')).toBeInTheDocument();
-    // Event catalog visible.
-    expect(screen.getByLabelText(/event catalog/i)).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('When this happens')).toBeInTheDocument();
+    // One table holds every binding, grouped by area.
+    expect(within(table).getByText('Orders and shipments')).toBeInTheDocument();
+    expect(within(table).getByText('Planning and warehouse')).toBeInTheDocument();
+    expect(within(table).queryByText('webhook.shipment.created')).not.toBeInTheDocument();
   });
 
   it('shows a denied state without issuing protected workflow binding reads', async () => {
@@ -60,7 +86,7 @@ describe('BindingsModule', () => {
     }
   });
 
-  it('opens a binding from the event catalog with the keyboard (WCAG 2.5.7, #301)', async () => {
+  it('opens a binding from the table with the keyboard (WCAG 2.5.7, #301)', async () => {
     const user = userEvent.setup();
     await mountAndWait();
     const card = screen.getAllByLabelText(/Open binding/i)[0]!;

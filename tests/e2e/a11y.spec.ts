@@ -239,7 +239,7 @@ test("portal workflow tasks meets a11y baseline", async ({ page }) => {
   await page.goto(`${portalBaseUrl}/workflows/tasks`);
   await expectReady(
     page,
-    '[data-testid="portal-manual-review-tasks-ready"], [data-testid="portal-manual-review-tasks-error"], [data-testid="portal-auth-required"], [data-testid="portal-missing-env"]'
+    '[data-testid="portal-manual-review-queue-ready"], [data-testid="portal-manual-review-queue-error"], [data-testid="portal-auth-required"], [data-testid="portal-missing-env"]'
   );
   await expectNoAxeViolations(new AxeBuilder({ page }));
 });

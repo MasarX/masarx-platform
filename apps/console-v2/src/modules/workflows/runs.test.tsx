@@ -164,7 +164,7 @@ describe('RunsModule (Workflow Run History)', () => {
       await waitFor(() => expect(screen.getByText('WFR-3221')).toBeInTheDocument());
       const rowSelectors = await screen.findAllByRole('checkbox', { name: /Select row/ });
       await user.click(rowSelectors[0]!);
-      await user.click(await screen.findByRole('button', { name: /Mark inspected/ }));
+      await user.click(await screen.findByRole('button', { name: /Mark as checked/ }));
 
       await waitFor(() => expect(logSpy).toHaveBeenCalled());
       expect(logSpy).toHaveBeenCalledWith(

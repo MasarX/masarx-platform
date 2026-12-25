@@ -3,7 +3,7 @@
 //   • opens a partner drawer with chip header + KvGrid + insets + quick links.
 //   • partner row click is wired through useDrawer (drawer.node mounted).
 import { describe, it, expect } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { CAP } from '@/lib/capabilities';
@@ -74,5 +74,39 @@ describe('PartnersModule (claim H)', () => {
       expect(window.location.pathname).toBe('/finance/ledger');
       expect(new URLSearchParams(window.location.search).get('partner')).toBe('mpp_exampledepot');
     });
+  });
+
+  it('shows words, not stored codes, for type, listing and compliance', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<PartnersModule />);
+    const row = (await screen.findByText('Exampledepot')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Carrier')).toBeInTheDocument();
+    expect(within(row).getByText('Saudi Arabia')).toBeInTheDocument();
+    expect(within(row).getByText('Approved')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/partner_carrier|\(missing\)|marketplace_participants|settlement_balance_sar/);
+
+    await user.click(within(row).getByText('Exampledepot'));
+    await screen.findByText('Quick links');
+    const drawer = document.querySelector('.drawer') as HTMLElement;
+    expect(within(drawer).getByText('Compliance · Approved')).toBeInTheDocument();
+    expect(drawer.textContent).not.toMatch(/partner_carrier|partner_compliance_status|\(missing\)/);
+  });
+
+  it('counts and filters partners by view', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<PartnersModule />);
+    await user.click(await screen.findByRole('tab', { name: 'Needs compliance 1' }));
+    expect(screen.getByText('FleetCo Riyadh')).toBeInTheDocument();
+    expect(screen.queryByText('Exampledepot')).not.toBeInTheDocument();
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('tab', { name: 'All 4' })).toHaveFocus();
+    expect(await screen.findByText('Exampledepot')).toBeInTheDocument();
+  });
+
+  it('opens the partner named in the address', async () => {
+    window.history.replaceState(null, '', '/network/partners?focus=mpp_examplecourier');
+    renderWithProviders(<PartnersModule />);
+    expect((await screen.findAllByText('Partner · Examplecourier')).length).toBeGreaterThan(0);
+    window.history.replaceState(null, '', '/');
   });
 });

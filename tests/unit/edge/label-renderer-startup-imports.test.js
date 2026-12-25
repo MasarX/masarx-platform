@@ -555,6 +555,83 @@ describe('label renderer response privacy', () => {
     expect(JSON.stringify(rpc.mock.calls)).not.toContain(upstreamText);
   });
 
+  test.each([
+    ['recovered', 1],
+    ['exhausted single', 1],
+    ['exhausted', 2],
+    ['lost acknowledgement', 1],
+    ['legacy database', 1],
+  ])('reports failed job persistence when completion is %s', async (outcome, count) => {
+    const started = '2026-01-01T00:00:00.123456Z';
+    const leased = Array.from({ length: count }, (_, index) => ({
+      ...job, id: String(index), attempts: index + 1,
+      last_attempt_at: started, lease_expires_at: '2026-01-01T00:02:00.123456Z',
+    }));
+    const complete = jest.fn();
+    if (outcome === 'lost acknowledgement') {
+      complete.mockRejectedValueOnce(new Error(upstreamText)).mockResolvedValueOnce(failure({ ...dbError, code: 'P0001' }));
+    } else if (outcome === 'legacy database') {
+      complete.mockImplementation(({ p_results }) => Array.isArray(p_results) ? success() : failure());
+    } else {
+      complete.mockResolvedValueOnce(failure({ ...dbError, code: '40001' }));
+      if (outcome === 'recovered') complete.mockResolvedValueOnce(success());
+      else complete.mockRejectedValueOnce(new Error(upstreamText));
+    }
+    const rpc = jest.fn((name, params) => {
+      switch (name) {
+        case 'lease_label_job': return { single: async () => success(leased[0]) };
+        case 'lease_label_jobs': return success(leased);
+        case 'compose_label_payload': return { single: async () => failure() };
+        case 'complete_label_jobs': return complete(params);
+        default: return success();
+      }
+    });
+    const renderer = loadRenderer({
+      env: { ...env, LABEL_RENDERER_DB_JWT: randomUUID() },
+      client: { rpc, from: () => ({ insert: async () => success() }) },
+      fetch: async () => Response.json({}),
+      authorized: true,
+      setTimeout: resolve => queueMicrotask(resolve),
+    });
+    const response = await renderer.handler(new Request(env.EDGE_SUPABASE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ max_jobs: count }),
+    }));
+    const body = await response.json();
+    const saved = outcome === 'recovered';
+    const fields = leased.map(item => ({
+      job_id: item.id, status: 'failed', reason: 'compose_label_payload_failed',
+      error_class: '42501', state_persisted: saved,
+    }));
+    expectSafe({ statusCode: response.status, body }, saved ? 200 : 500, count === 1 ? fields[0] : { jobs: fields });
+    if (!saved) {
+      expect(body.state_persisted).toBe(false);
+      expect(body.counts.state_not_persisted).toBe(count);
+      expect(body.error.code).toBe('renderer_internal');
+    }
+    expect(complete.mock.calls[0][0].p_results.leased_results_v1).toEqual(leased.map(item => expect.objectContaining({
+      job_id: item.id, status: 'failed', error_reason: 'compose_label_payload_failed',
+      expected_lease: { attempts: item.attempts, last_attempt_at: started, lease_expires_at: item.lease_expires_at },
+    })));
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls.some(([name]) => name === 'get_label_jobs_status')).toBe(false);
+    expect(complete.mock.calls[1]).toEqual(complete.mock.calls[0]);
+    expect(rpc.mock.calls.filter(([name]) => name.startsWith('lease_'))).toHaveLength(1);
+    expect(rpc.mock.calls.filter(([name]) => name === 'compose_label_payload')).toHaveLength(count);
+    for (const item of leased) {
+      expect(renderer.logStructured).toHaveBeenCalledWith('warn', 'label_renderer.complete_label_jobs_retry',
+        expect.objectContaining({ job_id: item.id, attempt: 1 }));
+      if (!saved) {
+        expect(renderer.logStructured).toHaveBeenCalledWith('error', 'label_renderer.complete_label_jobs_failed',
+          expect.objectContaining({
+            job_id: item.id, attempt: 2, stage: 'complete_label_jobs',
+          }));
+      }
+    }
+    expect(JSON.stringify(renderer.logStructured.mock.calls)).not.toContain(upstreamText);
+  });
+
   test.each(['embedded font', 'embedding error', 'save error', 'encoder error'])(
     'handles the Arabic label fixture with %s', async result => {
     const pdf = require('pdf-lib');

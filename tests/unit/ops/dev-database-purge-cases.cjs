@@ -1504,5 +1504,139 @@ function dependentHistory(root, epoch) {
   });
 }
 
-const scenarios = { dependentHistory, historicalOwnership, contractHistory, phaseHistory, typedTenantHistory, providerHistory, capturedOwnershipCases, executeCases };
+// The seven bounded scope inputs, in the order of the completeness check.
+const scopeInputs = ['fixture_events', 'tenant_children', 'fixture_senders', 'identity_history',
+  'scope_relations', 'subject_events', 'young_scopes'];
+
+// Drive each bounded input to its limit and one row past it, alone and together.
+// A refusal may name inputs and their capped sizes, never a row, identifier or marker.
+function scopeLimits(root) {
+  const failures = [];
+  rehearse(root, stack => {
+    const { query } = stack;
+    setup(stack, root);
+    const { summarizePurge } = require('../../../scripts/deploy/dev-database-size.cjs');
+    const relations = Number(query(`SELECT count(*) FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')`));
+    const base = { fixture_events: 1, tenant_children: 1, fixture_senders: 0, identity_history: 2,
+      scope_relations: relations, subject_events: 2, young_scopes: 1 };
+    // A reference limit above every base size, so only padded inputs can reach it.
+    const limit = 2 * Math.ceil((relations + 8) / 2);
+    const nil = '00000000-0000-0000-0000-000000000000';
+    const events = (rows, table, image, offset) => `
+      INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+      SELECT org, 'public', '${table}', ${image}, to_timestamp(${cutoff} + ${offset})
+      FROM fixture CROSS JOIN generate_series(1, ${rows});`;
+    // Each generator adds the stated rows to one input. Active tenants with markers,
+    // removed-tenant clients and old shipments keep the plan valid. Unowned
+    // identifiers and young shipments cannot become candidates.
+    const pad = {
+      liveMarkers: rows => `WITH live AS (
+          INSERT INTO public.organizations SELECT gen_random_uuid() FROM generate_series(1, ${rows}) RETURNING id)
+        INSERT INTO public.audit_table_changes (organization_id, schema_name, table_name, row_new, created_at)
+        SELECT id, 'public', 'organizations', jsonb_build_object('id', id, 'name', 'dev-label-probe-' || id,
+          'slug', 'dev-label-probe-' || id), to_timestamp(${cutoff} - 30) FROM live;`,
+      unownedClients: rows => events(rows, 'clients', `jsonb_build_object('id', '${nil}'::uuid, 'organization_id', org)`, -20),
+      clients: rows => events(rows, 'clients', "jsonb_build_object('id', gen_random_uuid(), 'organization_id', org)", -20),
+      unownedSenders: rows => events(rows, 'senders', `jsonb_build_object('id', '${nil}'::uuid, 'client_id', client)`, -20),
+      shipments: rows => events(rows, 'shipments', `jsonb_build_object('id', gen_random_uuid(), 'organization_id', org,
+        'client_id', client, 'sender_id', NULL)`, -10),
+      // Each young shipment refers to both the removed tenant and its client.
+      youngShipments: rows => events(rows, 'shipments', `jsonb_build_object('organization_id', org,
+        'client_id', client, 'sender_id', NULL)`, 10),
+    };
+    const snapshot = () => query('SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM public.audit_table_changes a');
+    const check = (label, fn) => {
+      query('TRUNCATE public.audit_table_changes; INSERT INTO public.audit_table_changes TABLE original_rows');
+      try { fn(); } catch (error) { failures.push(new Error(label, { cause: error })); }
+      finally { query('TRUNCATE public.organizations, public.clients, public.providers'); }
+    };
+    const refused = (result, scopeRows, inputs) => {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /DEV purge refused/);
+      // Only the stop line leaves the refused transaction, and it carries no row data.
+      assert.deepEqual(result.lines.map(line => line.reason), ['fixture-scope-limit']);
+      assert.doesNotMatch(result.stdout, /[0-9a-f]{8}-[0-9a-f]{4}-|dev-|probe/i);
+      const [stop] = result.lines;
+      assert.deepEqual(Object.keys(stop).sort(), ['inputs', 'reason', 'scope_rows', 'section']);
+      assert.equal(stop.scope_rows, scopeRows);
+      assert.deepEqual(Object.keys(stop.inputs).sort(), [...scopeInputs].sort());
+      assert.deepEqual(stop.inputs, inputs);
+      const exceeded = scopeInputs.filter(name => inputs[name] > scopeRows);
+      assert(exceeded.length > 0);
+      assert.equal(summarizePurge([{ section: 'purge', apply: false }, ...result.lines]).text,
+        `stopped: fixture-scope-limit scope_rows=${scopeRows} exceeded=${exceeded.join(',')} `
+        + `rows=${scopeInputs.map(name => `${name}:${inputs[name]}`).join(',')}`);
+    };
+    const admitted = (result, reason) => {
+      assert(!result.lines.some(line => line.reason === 'fixture-scope-limit'), result.stdout);
+      if (reason) {
+        assert.notEqual(result.status, 0);
+        assert.equal(result.lines.at(-1)?.reason, reason, result.stderr);
+      } else {
+        assert.equal(result.status, 0, result.stderr);
+        assert(result.lines.some(line => line.section === 'preview'));
+      }
+    };
+    // [input, generator, rows past the limit, rows at the limit, extra sizes past the limit,
+    //  refusal at the limit (none: the plan completes), limit override]
+    const cases = [
+      ['fixture_events', 'liveMarkers', limit, limit - 1, {}],
+      ['tenant_children', 'unownedClients', limit, limit - 1, {}, 'fixture-ownership-ambiguous'],
+      ['fixture_senders', 'unownedSenders', limit + 1, limit, {}, 'fixture-ownership-ambiguous'],
+      // Clients also appear in identity history, so the limit is reached there first.
+      ['identity_history', 'clients', limit - 1, limit - 2, { tenant_children: limit }],
+      ['subject_events', 'shipments', limit - 1, limit - 2, {}],
+    ];
+    for (const [input, generator, over, at, sizes, atReason] of cases) {
+      check(`${input} is named one row past the limit`, () => {
+        query(pad[generator](over));
+        const before = snapshot();
+        refused(plan(stack, false, { scope_rows: limit }), limit, { ...base, ...sizes, [input]: limit + 1 });
+        assert.equal(snapshot(), before);
+      });
+      check(`${input} at the limit passes the scope check`, () => {
+        query(pad[generator](at));
+        admitted(plan(stack, false, { scope_rows: limit }), atReason);
+      });
+    }
+    // Two references per young event: the next odd size is past an even limit.
+    const young = limit / 2;
+    check('young_scopes is named one row past the limit', () => {
+      query(pad.youngShipments(young));
+      refused(plan(stack, false, { scope_rows: 2 * young }), 2 * young, { ...base, young_scopes: 2 * young + 1 });
+    });
+    check('young_scopes at the limit passes the scope check', () => {
+      query(pad.youngShipments(young));
+      admitted(plan(stack, false, { scope_rows: 2 * young + 1 }));
+    });
+    check('scope_relations is named one relation past the limit', () => {
+      refused(plan(stack, false, { scope_rows: relations - 1 }), relations - 1, base);
+    });
+    check('scope_relations at the limit passes the scope check', () => {
+      admitted(plan(stack, false, { scope_rows: relations }));
+    });
+    check('one cause past two limits names both', () => {
+      query(pad.clients(limit));
+      refused(plan(stack, false, { scope_rows: limit }), limit,
+        { ...base, tenant_children: limit + 1, identity_history: limit + 1 });
+    });
+    check('every input past the limit is named and both plans roll back', () => {
+      const scopeRows = relations - 1;
+      query([pad.liveMarkers(scopeRows), pad.clients(scopeRows), pad.unownedSenders(scopeRows + 1),
+        pad.shipments(scopeRows), pad.youngShipments(scopeRows)].join('\n'));
+      const before = snapshot();
+      const every = Object.fromEntries(scopeInputs.map(name => [name, scopeRows + 1]));
+      refused(plan(stack, false, { scope_rows: scopeRows }), scopeRows, every);
+      const write = apply(stack, { cutoff_epoch: cutoff, plan_id: 'a'.repeat(64), wal_bytes: 0, wal_insert_bytes: 0 },
+        { scope_rows: scopeRows, run_id: 51 });
+      refused(write, scopeRows, every);
+      assert.equal(snapshot(), before);
+      assert.equal(query('SELECT count(*) FROM archive.dev_fixture_purge_receipts WHERE run_id = 51'), '0');
+    });
+  });
+  if (failures.length) throw new AggregateError(failures, failures.map(err => `${err.message}: ${err.cause.message}`).join('\n'));
+}
+
+const scenarios = { dependentHistory, historicalOwnership, contractHistory, phaseHistory, typedTenantHistory, providerHistory, capturedOwnershipCases, executeCases, scopeLimits };
 scenarios[process.argv[2]](repo, Number(process.argv[3]));

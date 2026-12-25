@@ -10,13 +10,34 @@ function partitionCases(cases) {
   return { files: [...new Set(rows.map(row => row.file))], ids: rows.map(caseKey) };
 }
 
+function checkAttempts(options, context) {
+  const { retry, repeats } = options;
+  const count = typeof retry === 'object' ? retry?.count : retry;
+  assert((retry === undefined || count === 0) && (repeats === undefined || repeats === 0),
+    'Invalid Vitest attempt settings in ' + context);
+}
+
+function checkVitestConfig(ctx) {
+  for (const { config } of [ctx, ...ctx.projects]) {
+    const name = config.name || 'default project';
+    checkAttempts(config, name);
+    for (const tag of config.tags || []) checkAttempts(tag, name + ' tag ' + tag.name);
+  }
+}
+
 function nativeCases(testModules, collecting) {
   const cases = [];
   for (const testModule of testModules) {
     for (const suite of [testModule, ...testModule.children.allSuites()]) {
+      if (suite.options) checkAttempts(suite.options, testModule.moduleId);
       assert(!suite.errors().length, 'Vitest suite failed to load: ' + testModule.moduleId);
     }
     for (const test of testModule.children.allTests()) {
+      checkAttempts(test.options, testModule.moduleId);
+      if (!collecting) {
+        const { retryCount, repeatCount } = test.diagnostic?.() || {};
+        checkAttempts({ retry: retryCount, repeats: repeatCount }, testModule.moduleId);
+      }
       const status = test.result().state;
       if (collecting) assert(test.options.mode === 'run' && status === 'pending', 'Disabled Vitest case: ' + testModule.moduleId);
       cases.push({ suite: 'vitest', job: 'ui', project: testModule.project.name || 'default', leg: 'hosted',
@@ -36,6 +57,7 @@ async function discover({ shards, shard }) {
   const ctx = await createVitest('test', { watch: false, run: true, isolate: false });
   try {
     assert(!ctx.config.testNamePattern && !ctx.config.shard && !ctx.config.allowOnly, 'Filtered Vitest inventory');
+    checkVitestConfig(ctx);
     const specs = await ctx.getRelevantTestSpecifications();
     const select = shard => {
       const sequencer = new ctx.config.sequence.sequencer({ config: { ...ctx.config, shard } });
@@ -64,4 +86,4 @@ async function discover({ shards, shard }) {
 }
 
 if (require.main === module) discover({ shards: process.argv.slice(2).map(Number) }).then(files => console.log(JSON.stringify(files)));
-module.exports = { discover, nativeCases, partitionCases };
+module.exports = { checkVitestConfig, discover, nativeCases, partitionCases };

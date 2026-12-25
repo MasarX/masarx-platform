@@ -24,7 +24,10 @@ describe('BranchesModule in Arabic', () => {
     expect(chrome.length).toBe(3);
     expect(chrome.flatMap((element) => findUntranslated(element))).toEqual([]);
     expect(within(container.querySelector('.kpi-strip') as HTMLElement).getByText(ar.branches.kpi.utilization)).toBeInTheDocument();
-    expect(screen.getByText(ar.branches.sourceChip)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: ar.branches.view.list }));
+    const table = await screen.findByRole('table');
+    expect(within(table).getAllByText('مركز').length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('tab', { name: ar.branches.view.cards }));
 
     await user.click(await screen.findByTestId('branch-card-hub_ruh_n'));
     const tablist = await screen.findByRole('tablist', { name: ar.branches.drawer.tabsLabel });

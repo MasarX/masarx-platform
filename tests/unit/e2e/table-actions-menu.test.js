@@ -69,7 +69,7 @@ function harness({ inline = false, open = false, present = true, triggerPresent 
     },
   });
   const exports = {};
-  new Function('exports', 'expect', 'selectFirstTableRow', compiled)(exports, assertLocator,
+  new Function('exports', 'expect', 'waitForPortalList', 'selectFirstTableRow', compiled)(exports, assertLocator, async () => {},
     () => { throw new Error('Existing selection must be preserved'); });
   return {
     run: () => exports.ensureBulkActionVisible({ page, actionKey, testIdPrefix: 'console-resource-table' }),

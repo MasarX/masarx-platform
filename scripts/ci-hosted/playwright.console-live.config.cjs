@@ -28,7 +28,7 @@ module.exports = defineConfig({
   ],
   reporter: [[require.resolve('./dev-e2e-reporter.cjs'), {
     title: 'Console V2 live-readiness',
-    specs: ['console.e2e.spec.ts', 'console.label-designer.e2e.spec.ts', 'console.lifecycle-edge.e2e.spec.ts'],
+    specs: ['console.e2e.spec.ts', 'console.label-designer.e2e.spec.ts', 'console.lifecycle-edge.e2e.spec.ts', 'console.operations.e2e.spec.ts'],
     reportPath: path.join(process.env.RUNNER_TEMP, 'console-v2-readiness.json'),
     summaryPath: process.env.GITHUB_STEP_SUMMARY,
     rejectSkipped: true,

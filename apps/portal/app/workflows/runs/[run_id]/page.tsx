@@ -1,16 +1,6 @@
-import { WorkflowRunPage } from "../../../_components/workflow-run-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { RunView } from "../../_parts/run-view";
 
-type PageProps = {
-  params: { run_id: string };
-};
+type PageProps = { params: { run_id: string } };
 
-export default withPortalConfig<PageProps>(({ appBasePath, t }, { params }) => (
-  <WorkflowRunPage
-    runId={params.run_id}
-    appBasePath={appBasePath}
-    t={t}
-    includeTraceLink
-    testIdPrefix="portal-workflow-run"
-  />
-));
+export default portalPage<PageProps>((_context, { params }) => <RunView runId={params.run_id} />);

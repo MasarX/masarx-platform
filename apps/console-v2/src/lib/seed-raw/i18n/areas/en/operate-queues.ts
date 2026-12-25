@@ -567,7 +567,7 @@ const messages = {
       title: 'Change rules',
       lockAfter: 'Changes allowed until',
       lock: {
-        route_freeze: 'The route is locked',
+        route_freeze: 'The delivery route is final',
         dispatched: 'The driver has left',
         out_for_delivery: 'Out for delivery',
       },

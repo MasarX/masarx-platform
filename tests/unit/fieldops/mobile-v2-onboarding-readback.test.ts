@@ -78,6 +78,11 @@ describe("Mobile V2 onboarding readback mapping", () => {
         required_documents: ["national_id"],
         vehicle_photo_angles: ["front", "rear", "left", "right"],
         cleaning_items: [{ id: "cabin", label: "Cabin", sub: "Wipe down" }],
+        checklist_items: [
+          { id: "fuel", label: "Fuel", label_ar: "الوقود", sub_ar: "أو عبّئ أولاً" },
+          { id: "", label: "No id" },
+          "raw",
+        ],
       },
       requirements: {
         docs_uploaded_count: 1,
@@ -98,6 +103,9 @@ describe("Mobile V2 onboarding readback mapping", () => {
     expect(envelope.latestVehiclePhotos?.photoCount).toBe(4);
     expect(envelope.latestPreShift?.state).toBe("cleared");
     expect(envelope.policy.vehiclePhotoAngles).toEqual(["front", "rear", "left", "right"]);
+    expect(envelope.policy.checklistItems).toEqual([
+      { id: "fuel", label: "Fuel", sub: "", labelAr: "الوقود", subAr: "أو عبّئ أولاً" },
+    ]);
     expect(envelope.policy.cleaningItems[0]?.id).toBe("cabin");
     expect(envelope.requirements.requiredDocumentsCount).toBe(1);
     expect(envelope.requirements.requiredDocumentsSatisfiedCount).toBe(1);
@@ -308,6 +316,9 @@ describe("Mobile V2 onboarding readback mapping", () => {
 
     expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, write("dec-pre", { state: "cleared" }), "shift-1", true)).toBe(true);
     expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, write("dec-pre", { state: "cleared" }), "shift-2", true)).toBe(false);
+    const ticked = write("dec-pre", { state: "cleared", checked_item_ids: ["fuel", "tires"] });
+    expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, ticked, "shift-1", true, ["tires", "fuel"])).toBe(true);
+    expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, ticked, "shift-1", true, ["fuel"])).toBe(false);
     expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, write("dec-pre", { state: "cleared" }), "shift-1", false)).toBe(false);
     expect(mobileV2PreShiftMatchesWrite(envelope.latestPreShift, write("dec-pre", { state: "blocked_health" }), "shift-1", true)).toBe(false);
     const blocked = mapFieldopsOnboardingReadbackEnvelope({

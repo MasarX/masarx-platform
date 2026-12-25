@@ -1,10 +1,5 @@
-// Mobile V2 FxMap — pixel-faithful port of design source `_kit.jsx`
-// FxMap. Renders a stylized cartographic background (grid + roads +
-// route polyline + numbered stops) for the Map and TripNav screens.
-//
-// Production swaps this for a real map provider; this synthetic SVG is
-// used by the audit gallery so the Map screen matches the FieldOps
-// V2.html canvas frame-for-frame.
+// Mobile V2 FxMap — a plain grid with the numbered stops at their real relative
+// positions, for the Tasks, Map, TripNav and driving lock screens.
 
 import * as React from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -41,7 +36,8 @@ export interface MobileV2FxMapProps {
    * canvas variant.
    */
   readonly mini?: boolean;
-  readonly stops?: ReadonlyArray<{
+  /** A stop without coordinates has no place on the map and is not drawn. */
+  readonly stops: ReadonlyArray<{
     readonly id: string;
     readonly seq: number;
     readonly active?: boolean;
@@ -54,27 +50,6 @@ export interface MobileV2FxMapProps {
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
-
-const STOPS_FULL: ReadonlyArray<{ readonly x: number; readonly y: number }> =
-  Object.freeze([
-    Object.freeze({ x: 50, y: 540 }),
-    Object.freeze({ x: 110, y: 380 }),
-    Object.freeze({ x: 200, y: 240 }),
-    Object.freeze({ x: 260, y: 120 }),
-    Object.freeze({ x: 320, y: 60 }),
-  ]);
-
-const ROUTE_PIN_ANCHORS: ReadonlyArray<{ readonly x: number; readonly y: number }> =
-  Object.freeze([
-    Object.freeze({ x: 50, y: 540 }),
-    Object.freeze({ x: 110, y: 380 }),
-    Object.freeze({ x: 200, y: 240 }),
-    Object.freeze({ x: 260, y: 120 }),
-    Object.freeze({ x: 320, y: 60 }),
-    Object.freeze({ x: 336, y: 190 }),
-    Object.freeze({ x: 232, y: 332 }),
-    Object.freeze({ x: 94, y: 492 }),
-  ]);
 
 type CanvasPin = {
   readonly id: string;
@@ -101,7 +76,7 @@ function pctToCanvasY(value: number, mini: boolean): number {
 
 function toCanvasPin(
   pin: RouteMapPin,
-  stopsById: Map<string, NonNullable<MobileV2FxMapProps["stops"]>[number]>,
+  stopsById: Map<string, MobileV2FxMapProps["stops"][number]>,
   mini: boolean,
 ): CanvasPin {
   const stop = stopsById.get(pin.id);
@@ -131,9 +106,8 @@ function resolveCoordinatePins(
 ): {
   readonly pins: readonly CanvasPin[];
   readonly clusters: readonly CanvasCluster[];
-  readonly coordinateBacked: boolean;
 } | null {
-  if (stops === undefined || stops.length === 0) return null;
+  if (stops.length === 0) return null;
   const points = stops
     .filter(
       (stop) =>
@@ -154,36 +128,13 @@ function resolveCoordinatePins(
   return Object.freeze({
     pins: Object.freeze(model.pins.map((pin) => toCanvasPin(pin, stopsById, mini))),
     clusters: Object.freeze(model.clusters.map((cluster) => toCanvasCluster(cluster, mini))),
-    coordinateBacked: true,
-  });
-}
-
-function resolveFallbackMapPins(
-  stops: MobileV2FxMapProps["stops"],
-): ReadonlyArray<CanvasPin> {
-  if (stops === undefined || stops.length === 0) {
-    return STOPS_FULL.map((s, index) => Object.freeze({
-      id: `fallback-${index + 1}`,
-      ...s,
-      seq: index + 1,
-      active: index === 0,
-    }));
-  }
-  return stops.slice(0, ROUTE_PIN_ANCHORS.length).map((stop, index) => {
-    const anchor = ROUTE_PIN_ANCHORS[index] ?? ROUTE_PIN_ANCHORS[ROUTE_PIN_ANCHORS.length - 1]!;
-    return Object.freeze({
-      id: stop.id,
-      x: anchor.x,
-      y: anchor.y,
-      seq: stop.seq,
-      active: stop.active === true,
-    });
   });
 }
 
 function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
   const ordered = pins
-    .filter((pin) => Number.isFinite(pin.x) && Number.isFinite(pin.y))
+    // Stops with no sequence number have no known order, so no line joins them.
+    .filter((pin) => pin.seq > 0 && Number.isFinite(pin.x) && Number.isFinite(pin.y))
     .slice()
     .sort((a, b) => a.seq - b.seq);
   if (ordered.length < 2) return null;
@@ -192,11 +143,51 @@ function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
     .join(" ");
 }
 
-/**
- * Route map canvas. Coordinates from the task resolver drive the visible
- * pins/clusters; fixed anchors are only used when no mappable coordinates
- * exist in the current route envelope.
- */
+/** The yellow route over a dark casing, so it stays visible on the light map too. */
+function RouteLine(props: { readonly theme: MobileV2Theme; readonly d: string; readonly width: number }): React.ReactElement {
+  const line = { d: props.d, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
+  return (
+    <G>
+      <Path {...line} stroke={props.theme.chrome} strokeWidth={props.width + 4} />
+      <Path {...line} stroke={props.theme.mapRoute} strokeWidth={props.width} />
+    </G>
+  );
+}
+
+function StopPin(props: {
+  readonly theme: MobileV2Theme;
+  readonly pin: CanvasPin;
+  readonly r: number;
+  readonly label: string;
+}): React.ReactElement {
+  const { theme, pin, r } = props;
+  return (
+    <G>
+      <Circle cx={pin.x} cy={pin.y} r={r + (pin.active ? 5 : 3)} fill={theme.chrome} />
+      <Circle
+        cx={pin.x}
+        cy={pin.y}
+        r={r + (pin.active ? 2 : 0)}
+        fill={pin.active ? theme.mapRoute : theme.chrome}
+        stroke={theme.mapRoute}
+        strokeWidth={2.5}
+      />
+      <SvgText
+        x={pin.x}
+        y={pin.y + 5}
+        textAnchor="middle"
+        fontSize={r}
+        fontWeight="bold"
+        fill={pin.active ? theme.chrome : theme.onChrome}
+        fontFamily={MOBILE_V2_FONT_MONO}
+      >
+        {props.label}
+      </SvgText>
+    </G>
+  );
+}
+
+/** Route map canvas: only real coordinates place a pin, a cluster or the line between stops. */
 export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
   const { theme } = props;
   const stroke = theme.border;
@@ -208,11 +199,9 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
     props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY,
     mini,
   );
-  const pins = coordinateLayer?.pins ?? resolveFallbackMapPins(props.stops);
+  const pins = coordinateLayer?.pins ?? [];
   const clusters = coordinateLayer?.clusters ?? [];
-  const routePath = coordinateLayer?.coordinateBacked === true
-    ? buildCoordinateRoutePath(pins)
-    : null;
+  const routePath = buildCoordinateRoutePath(pins);
 
   if (mini) {
     return (
@@ -235,51 +224,18 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </Pattern>
           </Defs>
           <Rect width="380" height="200" fill="url(#gridmini)" />
-          <Path
-            d="M0 70 Q 120 60 380 130"
-            stroke={stroke}
-            strokeWidth={12}
-            fill="none"
-            opacity={0.7}
-          />
-          <Path
-            d="M0 70 Q 120 60 380 130"
-            stroke={theme.surface}
-            strokeWidth={8}
-            fill="none"
-          />
-          <Path
-            d="M40 0 Q 80 100 200 160 Q 300 200 380 180"
-            stroke={stroke}
-            strokeWidth={9}
-            fill="none"
-            opacity={0.6}
-          />
-          <Path
-            d="M40 0 Q 80 100 200 160 Q 300 200 380 180"
-            stroke={theme.surface}
-            strokeWidth={5}
-            fill="none"
-          />
-          <Path
-            d={routePath ?? "M260 30 Q 200 90 190 150"}
-            stroke={theme.mapRoute}
-            strokeWidth={3.5}
-            fill="none"
-            strokeDasharray={routePath ? undefined : "6 4"}
-            strokeLinecap="round"
-          />
+          {routePath !== null ? <RouteLine theme={theme} d={routePath} width={4} /> : null}
           {clusters.map((cluster) => (
             <G key={cluster.key}>
               <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.mapRoute} opacity={0.2} />
-              <Circle cx={cluster.x} cy={cluster.y} r={11} fill={theme.surface} stroke={theme.mapRoute} strokeWidth={2} />
+              <Circle cx={cluster.x} cy={cluster.y} r={11} fill={theme.chrome} stroke={theme.mapRoute} strokeWidth={2} />
               <SvgText
                 x={cluster.x}
                 y={cluster.y + 4}
                 textAnchor="middle"
                 fontSize={10}
                 fontWeight="bold"
-                fill={theme.ink}
+                fill={theme.onChrome}
                 fontFamily={MOBILE_V2_FONT_MONO}
               >
                 {formatMobileV2Number(cluster.count, props.locale)}
@@ -287,31 +243,8 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </G>
           ))}
           {pins.map((pin) => (
-            <G key={pin.id}>
-              {pin.active ? <Circle cx={pin.x} cy={pin.y} r={18} fill={theme.accent} opacity={0.18} /> : null}
-              <Circle
-                cx={pin.x}
-                cy={pin.y}
-                r={11}
-                fill={theme.surface}
-                stroke={pin.active ? theme.accent : theme.mapRoute}
-                strokeWidth={pin.active ? 3 : 2.25}
-              />
-              <SvgText
-                x={pin.x}
-                y={pin.y + 4}
-                textAnchor="middle"
-                fontSize={10}
-                fontWeight="bold"
-                fill={theme.ink}
-                fontFamily={MOBILE_V2_FONT_MONO}
-              >
-                {pinLabel(pin.seq)}
-              </SvgText>
-            </G>
+            <StopPin key={pin.id} theme={theme} pin={pin} r={12} label={pinLabel(pin.seq)} />
           ))}
-          <Circle cx={pins[0]?.x ?? 260} cy={pins[0]?.y ?? 30} r={20} fill={theme.accent} opacity={0.18} />
-          <Circle cx={pins[0]?.x ?? 260} cy={pins[0]?.y ?? 30} r={6} fill={theme.accent} />
         </Svg>
       </View>
     );
@@ -337,78 +270,19 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
           </Pattern>
         </Defs>
         <Rect width="380" height="600" fill="url(#grid)" />
-        {/* Roads — outer stroke (border) + inner highlight (surface) */}
-        <Path
-          d="M0 120 Q 120 110 380 200"
-          stroke={stroke}
-          strokeWidth={14}
-          fill="none"
-          opacity={0.7}
-        />
-        <Path
-          d="M0 120 Q 120 110 380 200"
-          stroke={theme.surface}
-          strokeWidth={9}
-          fill="none"
-        />
-        <Path
-          d="M40 0 Q 60 200 200 320 Q 320 400 380 380"
-          stroke={stroke}
-          strokeWidth={10}
-          fill="none"
-          opacity={0.7}
-        />
-        <Path
-          d="M40 0 Q 60 200 200 320 Q 320 400 380 380"
-          stroke={theme.surface}
-          strokeWidth={6}
-          fill="none"
-        />
-        <Path
-          d="M0 480 Q 200 460 380 510"
-          stroke={stroke}
-          strokeWidth={8}
-          fill="none"
-          opacity={0.6}
-        />
-        <Path
-          d="M0 480 Q 200 460 380 510"
-          stroke={theme.surface}
-          strokeWidth={5}
-          fill="none"
-        />
-        <Path
-          d="M250 0 Q 270 250 230 600"
-          stroke={stroke}
-          strokeWidth={8}
-          fill="none"
-          opacity={0.6}
-        />
-        <Path
-          d="M250 0 Q 270 250 230 600"
-          stroke={theme.surface}
-          strokeWidth={5}
-          fill="none"
-        />
-        {/* Route polyline */}
-        <Path
-          d={routePath ?? "M50 540 Q 120 480 110 380 Q 100 280 200 240 Q 280 210 260 120 Q 250 80 320 60"}
-          stroke={theme.mapRoute}
-          strokeWidth={4}
-          fill="none"
-          strokeLinecap="round"
-        />
+          {/* Route polyline */}
+        {routePath !== null ? <RouteLine theme={theme} d={routePath} width={5} /> : null}
         {clusters.map((cluster) => (
           <G key={cluster.key}>
             <Circle cx={cluster.x} cy={cluster.y} r={22} fill={theme.mapRoute} opacity={0.2} />
-            <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.surface} stroke={theme.mapRoute} strokeWidth={2.5} />
+            <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.chrome} stroke={theme.mapRoute} strokeWidth={2.5} />
             <SvgText
               x={cluster.x}
               y={cluster.y + 5}
               textAnchor="middle"
               fontSize={12}
               fontWeight="bold"
-              fill={theme.ink}
+              fill={theme.onChrome}
               fontFamily={MOBILE_V2_FONT_MONO}
             >
               {formatMobileV2Number(cluster.count, props.locale)}
@@ -417,32 +291,8 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
         ))}
         {/* Numbered stops from the resolver-backed route projection. */}
         {pins.map((s, index) => (
-          <G key={`${s.id}-${index}`}>
-            {s.active ? <Circle cx={s.x} cy={s.y} r={22} fill={theme.accent} opacity={0.18} /> : null}
-            <Circle
-              cx={s.x}
-              cy={s.y}
-              r={14}
-              fill={theme.surface}
-              stroke={s.active ? theme.accent : theme.mapRoute}
-              strokeWidth={s.active ? 3 : 2.5}
-            />
-            <SvgText
-              x={s.x}
-              y={s.y + 5}
-              textAnchor="middle"
-              fontSize={13}
-              fontWeight="bold"
-              fill={theme.ink}
-              fontFamily={MOBILE_V2_FONT_MONO}
-            >
-              {pinLabel(s.seq)}
-            </SvgText>
-          </G>
+          <StopPin key={`${s.id}-${index}`} theme={theme} pin={s} r={15} label={pinLabel(s.seq)} />
         ))}
-        {/* Driver position halo */}
-        <Circle cx={pins[0]?.x ?? 50} cy={pins[0]?.y ?? 540} r={22} fill={theme.accent} opacity={0.18} />
-        <Circle cx={pins[0]?.x ?? 50} cy={pins[0]?.y ?? 540} r={6} fill={theme.accent} />
       </Svg>
     </View>
   );

@@ -86,8 +86,6 @@ function renderMap(locale: Locale): void {
       alerts: [],
       upcoming: [ACTIVE],
       active: ACTIVE,
-      followEnabled: false,
-      trafficEnabled: false,
       locale,
     }),
   );

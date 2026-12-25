@@ -343,6 +343,7 @@ jobs:
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY
           npm exec --offline --yes=false --workspace @masarx/console-v2 -- vite build --logLevel error
           node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/playwright.console-live.config.cjs
+          node scripts/ci-hosted/console-v2-readiness-fixture.cjs verify-exception
       - name: Build the Arabic Portal and Console V2 for the delivery journey
         id: journey_build
         if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
@@ -443,6 +444,24 @@ jobs:
           include-hidden-files: false
       - name: Require successful upload
         if: always() && steps.upload_console_v2_assignment.outcome == 'failure'
+        run: exit 1
+      - name: Upload Console V2 tracking map screenshots
+        if: ${{ !cancelled() && steps.console_readiness.outcome == 'success' }}
+        id: upload_console_v2_tracking_map
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-tracking-map-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-desktop-light.png
+            ${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-desktop-dark.png
+            ${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-phone-light.png
+            ${{ runner.temp }}/console-v2-readiness-results/*/tracking-map-phone-dark.png
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_tracking_map.outcome == 'failure'
         run: exit 1
       - name: Upload Console V2 readiness results
         if: ${{ !cancelled() && (steps.console_readiness.outcome == 'success' || steps.console_readiness.outcome == 'failure') }}

@@ -7,6 +7,11 @@ const { readAndroidWindowHierarchy } = require('./android-window-hierarchy.cjs')
 module.exports = class HostedDetoxEnvironment extends DetoxEnvironment {
   caseNumber = 0;
 
+  async setup() {
+    await super.setup();
+    require('../../../scripts/ci-hosted/test-selection-guard.cjs').guardJestRetries(this.global);
+  }
+
   async handleTestEvent(event, state) {
     await super.handleTestEvent(event, state);
     if (event.name !== 'test_done') return;

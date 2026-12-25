@@ -67,14 +67,15 @@ test.each([
   }
 }, 20_000);
 
+const terminal = require.resolve('../../../scripts/ci-hosted/playwright-terminal.cjs');
 const runLandingE2e = () => browserTest('landing-e2e')();
 const makeChild = pid => Object.assign(new EventEmitter(), {
   pid, stdout: new PassThrough(), stderr: new PassThrough(), kill: jest.fn(),
 });
 
-function completeListing(child) {
+function completeListing(child, project = { retries: 0, repeatEach: 1 }) {
   child.stdout.emit('data', JSON.stringify({
-    config: { rootDir: path.resolve('tests/landing-e2e') }, errors: [], stats: { skipped: 1 },
+    config: { rootDir: path.resolve('tests/landing-e2e'), projects: [project] }, errors: [], stats: { skipped: 1 },
     suites: [{ file: 'example.spec.ts', specs: [{ id: 'a', title: 'a', file: 'example.spec.ts', tests: [{ projectName: 'landing' }] }] }],
   }));
   child.emit('close', 0);
@@ -93,7 +94,7 @@ test('terminates a hung Playwright process inside the hosted step limit without 
     const failure = expect(runLandingE2e()).rejects.toThrow('Process exceeded 165000ms');
     expect(execFileSync).not.toHaveBeenCalled();
     expect(spawn).toHaveBeenNthCalledWith(1, process.execPath, [
-      cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs', '--list', '--reporter=json', '--forbid-only',
+      cli, 'test', '-c', 'scripts/ci-hosted/playwright.landing.config.cjs', '--list', '--reporter=json,' + terminal, '--forbid-only',
     ], expect.any(Object));
     completeListing(listing);
     await jest.advanceTimersByTimeAsync(0);
@@ -213,6 +214,48 @@ test.each([
     fetchSpy.mockRestore();
     jest.useRealTimers();
   }
+});
+
+test.each([
+  { name: 'retries', project: { retries: 1, repeatEach: 1 } },
+  { name: 'repeatEach', project: { retries: 0, repeatEach: 2 } },
+])('a deadline-bound listing with project $name launches no test and keeps one attempt', async ({ project }) => {
+  jest.useFakeTimers();
+  const listing = makeChild(4001);
+  spawn.mockReset().mockReturnValueOnce(listing);
+  const kill = jest.spyOn(process, 'kill').mockReturnValue(true);
+  try {
+    const pending = runLandingE2e();
+    expect(spawn).toHaveBeenNthCalledWith(1, process.execPath, expect.arrayContaining(['--list', '--reporter=json,' + terminal]),
+      expect.any(Object));
+    completeListing(listing, project);
+    await expect(pending).rejects.toThrow('Invalid Playwright attempt settings in scripts/ci-hosted/playwright.landing.config.cjs');
+    expect(spawn).toHaveBeenCalledTimes(1);
+  } finally {
+    kill.mockRestore();
+    jest.useRealTimers();
+  }
+});
+
+test.each([['--retries=1'], ['--repeat-each', '2'], ['--retries', '0', '--repeat-each=3']])(
+  'refuses attempt options %p before a cancellable, deadline-bound listing starts', async (...args) => {
+    const { runPlaywright } = require(terminal);
+    spawn.mockReset();
+    const controller = new AbortController();
+    await expect(runPlaywright('scripts/ci-hosted/playwright.landing.config.cjs', { args, timeout: 1_000, signal: controller.signal }))
+      .rejects.toThrow('Unauthorized test attempt option');
+    expect(spawn).not.toHaveBeenCalled();
+    expect(execFileSync).not.toHaveBeenCalled();
+  });
+
+test('an aborted signal wins before attempt options are read', async () => {
+  const { runPlaywright } = require(terminal);
+  spawn.mockReset();
+  const controller = new AbortController();
+  controller.abort(new Error('cancelled before discovery'));
+  await expect(runPlaywright('scripts/ci-hosted/playwright.landing.config.cjs', { args: ['--retries=1'], timeout: 1_000, signal: controller.signal }))
+    .rejects.toThrow('cancelled before discovery');
+  expect(spawn).not.toHaveBeenCalled();
 });
 
 test.each(['stdout', 'stderr'])('stops discovery when %s exceeds the listing buffer', async stream => {

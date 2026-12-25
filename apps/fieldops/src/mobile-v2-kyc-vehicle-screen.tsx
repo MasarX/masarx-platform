@@ -10,7 +10,6 @@
 import * as React from "react";
 import { formatMobileV2UserError } from "./mobile-display-error";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -21,26 +20,22 @@ import {
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { useCameraPermissions } from "expo-camera";
 
 import {
   formatFieldOpsTemplate,
   formatFieldOpsVehicleState,
   getStrings,
+  isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
-import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { formatMobileV2Number, normalizeFieldOpsDigits } from "./mobile-v2-ops-helpers";
+import { MobileV2CameraCard, type MobileV2CameraHandle } from "./mobile-v2-camera-card";
+import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkNote, AkSteps, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_FONT_MONO, MOBILE_V2_FONT_SANS, MOBILE_V2_RADII, MOBILE_V2_TYPE_WEIGHTS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -70,7 +65,8 @@ export interface MobileV2KycVehicleScreenProps {
   readonly year: string;
   readonly model: string;
   readonly onScanIstimara: (capture?: MobileV2IstimaraCapture) => void | Promise<void>;
-  readonly onUploadIstimara: () => void;
+  /** Omit when no file picker backs it; the button is then left out. */
+  readonly onUploadIstimara?: () => void;
   readonly onPlateChange: (next: string) => void;
   readonly onVinChange: (next: string) => void;
   readonly onYearChange: (next: string) => void;
@@ -86,20 +82,13 @@ export interface MobileV2KycVehicleScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const FIELD_LABEL = {
-  fontSize: 10,
-  letterSpacing: 0.6,
-  textTransform: "uppercase" as const,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  fontFamily: MOBILE_V2_FONT_SANS,
-};
-
 const INPUT_BASE = {
+  minHeight: 50,
   paddingHorizontal: 14,
-  paddingVertical: 12,
   borderWidth: 1,
-  borderRadius: 10,
+  borderRadius: MOBILE_V2_RADII.button,
   width: "100%" as const,
+  fontSize: 15,
 };
 
 export function MobileV2KycVehicleScreen(
@@ -114,6 +103,18 @@ export function MobileV2KycVehicleScreen(
   const sharedCopy = strings.kycOnboarding;
   const writingDirection = resolveDirectionForLocale(locale);
   const textAlign = writingDirection === "rtl" ? "right" : "left";
+  const text = akText(theme, writingDirection);
+  // Plates, years and chassis numbers read left to right in both languages.
+  const codeInput = {
+    ...INPUT_BASE,
+    fontFamily: MOBILE_V2_FONT_MONO,
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+    backgroundColor: theme.surface,
+    borderColor: theme.borderStrong,
+    color: theme.ink,
+    writingDirection: "ltr",
+    textAlign,
+  } as const;
   const platePlaceholder = formatFieldOpsTemplate(
     copy.platePlaceholder,
     { digits: formatMobileV2Number(0, displayLocale, { minimumIntegerDigits: 4 }) },
@@ -122,10 +123,12 @@ export function MobileV2KycVehicleScreen(
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [cameraError, setCameraError] = React.useState<string | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
+  const cameraRef = React.useRef<MobileV2CameraHandle | null>(null);
   const busy = props.submitting === true || props.captureBusy === true;
   const valid =
-    plate.trim().length >= 5 && vin.length >= 8 && istimaraStatus !== "pending" && !busy;
+    plate.trim().length >= 5 && vin.trim().length >= 8 && /^\d{4}$/.test(year) && model.trim() !== ""
+    // A rejected card needs a new photo.
+    && (istimaraStatus === "uploaded" || istimaraStatus === "approved") && !busy;
   const captureError = props.captureError ?? cameraError;
   const handleScanPress = React.useCallback(async (): Promise<void> => {
     if (busy) return;
@@ -153,6 +156,7 @@ export function MobileV2KycVehicleScreen(
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
+        imageType: "jpg",
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
@@ -172,6 +176,7 @@ export function MobileV2KycVehicleScreen(
       setCameraError(formatMobileV2UserError(error, copy.cameraCaptureFailedError, strings.routeReadAccess.title));
     }
   };
+  const captured = istimaraStatus === "uploaded" || istimaraStatus === "approved";
   const statusTone =
     istimaraStatus === "approved"
       ? "success"
@@ -194,420 +199,141 @@ export function MobileV2KycVehicleScreen(
       style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      {/* App bar is rendered by the gallery / host ScreenShell via FxAppBar
-          (title "Vehicle registration", sub "Step 2 of 4 · Istimara"). */}
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: 140 }}
-      >
-        <FxCol gap={12} style={{ padding: 16 }}>
-          {/* Istimara scan card */}
-          <FxCard theme={theme}>
-            <FxRow justify="space-between" align="center">
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.cardTitle}
-              </Text>
-              <FxChip theme={theme} tone={statusTone} dense>
-                {statusLabel}
-              </FxChip>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={AK_SCREEN}>
+        <AkSteps theme={theme} step={2} total={4} />
+        <AkGroup theme={theme}>
+          <View style={{ padding: 14, rowGap: 12 }}>
+            <FxRow justify="space-between" align="center" gap={12}>
+              <Text style={{ ...text.title, flexShrink: 1 }}>{copy.cardTitle}</Text>
+              <FxChip theme={theme} tone={statusTone}>{statusLabel}</FxChip>
             </FxRow>
-            <View
-              style={{
-                // Height 122 = the design's rendered box: the design canvas
-                // uses content-box, so its `height:120` div + 1px dashed
-                // borders occupies 122px. RN borders are inside the box, so
-                // the impl needs height:122 for the same vertical footprint.
-                height: 122,
-                marginTop: MOBILE_V2_SPACING.xl,
-                borderRadius: 10,
-                backgroundColor: theme.surfaceAlt,
-                borderColor: theme.border,
-                borderWidth: 1,
-                borderStyle: "dashed",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {istimaraStatus === "pending" ? (
-                <FxCol gap={4} style={{ alignItems: "center" }}>
-                  <FxIcon name="scan" size={28} color={theme.muted} />
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {copy.tapToScan}
-                  </Text>
-                </FxCol>
-              ) : (
-                <FxCol gap={4} style={{ alignItems: "center" }}>
-                  <FxIcon name="check" size={28} color={theme.success} stroke={2.4} />
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {copy.capturedOcrHint}
-                  </Text>
-                </FxCol>
+            <FxRow gap={12} align="center">
+              <AkTile theme={theme} size={44} icon={captured ? "check" : "scan"} tone={captured ? "success" : "neutral"} />
+              <Text style={{ ...text.sub, flex: 1, minWidth: 0, color: theme.inkSoft }}>
+                {captured ? copy.capturedHint : copy.tapToScan}
+              </Text>
+            </FxRow>
+            <FxRow gap={8}>
+              {props.onUploadIstimara === undefined ? null : (
+                <FxButton
+                  theme={theme}
+                  variant="ghost"
+                  size="md"
+                  icon="doc"
+                  disabled={busy}
+                  onPress={props.onUploadIstimara}
+                  accessibilityLabel={copy.uploadDocA11y}
+                >
+                  {sharedCopy.uploadCta}
+                </FxButton>
               )}
-            </View>
-            <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING.xl }}>
               <FxButton
                 theme={theme}
-                variant="primary"
-                size="sm"
+                variant={captured ? "soft" : "primary"}
+                size="md"
                 icon="scan"
                 disabled={busy}
                 onPress={() => { void handleScanPress(); }}
                 accessibilityLabel={copy.scanCardA11y}
                 style={{ flex: 1 }}
               >
-                {copy.scanCardCta}
-              </FxButton>
-              <FxButton
-                theme={theme}
-                variant="ghost"
-                size="sm"
-                icon="doc"
-                disabled={busy}
-                onPress={props.onUploadIstimara}
-                accessibilityLabel={copy.uploadDocA11y}
-              >
-                {sharedCopy.uploadCta}
+                {captured ? copy.scanAgainCta : copy.scanCardCta}
               </FxButton>
             </FxRow>
-          </FxCard>
+          </View>
+        </AkGroup>
 
-          {cameraOpen ? (
-            <FxCard theme={theme} padding={0} style={{ overflow: "hidden" }}>
-              <View style={{ height: 220, backgroundColor: theme.chrome }}>
-                <CameraView
-                  ref={cameraRef as unknown as React.Ref<CameraView>}
-                  style={{ flex: 1 }}
-                />
-              </View>
-              <View style={{ padding: 12 }}>
-                <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                  <FxButton
-                    theme={theme}
-                    variant="primary"
-                    size="md"
-                    icon="camera"
-                    disabled={busy}
-                    onPress={() => { void captureCameraPhoto(); }}
-                  >
-                    {busy ? sharedCopy.registering : copy.captureIstimaraCta}
-                  </FxButton>
-                  <FxButton
-                    theme={theme}
-                    variant="ghost"
-                    size="md"
-                    icon="x"
-                    disabled={busy}
-                    onPress={() => setCameraOpen(false)}
-                  >
-                    {sharedCopy.cancel}
-                  </FxButton>
-                  {busy ? <ActivityIndicator color={theme.accent} /> : null}
-                </FxRow>
-              </View>
-            </FxCard>
-          ) : null}
+        {cameraOpen ? (
+          <MobileV2CameraCard
+            theme={theme}
+            cameraRef={cameraRef}
+            busy={busy}
+            captureLabel={busy ? sharedCopy.registering : copy.captureIstimaraCta}
+            cancelLabel={sharedCopy.cancel}
+            onCapture={() => { void captureCameraPhoto(); }}
+            onCancel={() => setCameraOpen(false)}
+          />
+        ) : null}
 
-          {/* OCR-filled fields */}
-          <FxCol gap={MOBILE_V2_SPACING.xl}>
-            <View>
-              <Text
-                style={[
-                  FIELD_LABEL,
-                  { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
-                ]}
-              >
-                {copy.plateLabel}
-              </Text>
-              <TextInput
-                value={plate}
-                onChangeText={(t) => props.onPlateChange(t.toUpperCase())}
-                placeholder={platePlaceholder}
-                placeholderTextColor={theme.muted}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                accessibilityLabel={copy.plateA11y}
-                style={resolveFieldOpsInputStyle(
-                  [
-                    INPUT_BASE,
-                    {
-                      fontSize: 15,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.ink,
-                      writingDirection: "ltr",
-                      textAlign,
-                    },
-                  ],
-                  plate,
-                  platePlaceholder,
-                )}
-              />
-            </View>
-            <FxRow gap={MOBILE_V2_SPACING.xl}>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[
-                    FIELD_LABEL,
-                    { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
-                  ]}
-                >
-                  {copy.yearLabel}
-                </Text>
-                <TextInput
-                  value={year}
-                  onChangeText={(t) => props.onYearChange(t.replace(/\D/g, "").slice(0, 4))}
-                  keyboardType="number-pad"
-                  accessibilityLabel={copy.yearA11y}
-                  style={resolveFieldOpsInputStyle(
-                    [
-                      INPUT_BASE,
-                      {
-                        fontSize: 15,
-                        fontFamily: MOBILE_V2_FONT_MONO,
-                        backgroundColor: theme.surface,
-                        borderColor: theme.border,
-                        color: theme.ink,
-                        writingDirection: "ltr",
-                        textAlign,
-                      },
-                    ],
-                    year,
-                  )}
-                />
-              </View>
-              <View style={{ flex: 2 }}>
-                <Text
-                  style={[
-                    FIELD_LABEL,
-                    { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
-                  ]}
-                >
-                  {copy.makeModelLabel}
-                </Text>
-                <TextInput
-                  value={model}
-                  onChangeText={props.onModelChange}
-                  accessibilityLabel={copy.makeModelA11y}
-                  style={[
-                    INPUT_BASE,
-                    {
-                      fontSize: 14,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.ink,
-                      writingDirection,
-                      textAlign,
-                    },
-                  ]}
-                />
-              </View>
-            </FxRow>
-            <View>
-              <Text
-                style={[
-                  FIELD_LABEL,
-                  { color: theme.muted, marginBottom: 4, writingDirection, textAlign },
-                ]}
-              >
-                {copy.vinLabel}
-              </Text>
-              <TextInput
-                value={vin}
-                onChangeText={(t) => props.onVinChange(t.toUpperCase())}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                accessibilityLabel={copy.vinA11y}
-                style={resolveFieldOpsInputStyle(
-                  [
-                    INPUT_BASE,
-                    {
-                      fontSize: 13,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      backgroundColor: theme.surface,
-                      borderColor: theme.border,
-                      color: theme.ink,
-                      writingDirection: "ltr",
-                      textAlign,
-                    },
-                  ],
-                  vin,
-                )}
-              />
-            </View>
-          </FxCol>
+        <View style={{ rowGap: 8 }}>
+          <AkLabel theme={theme} dir={writingDirection}>{copy.plateLabel}</AkLabel>
+          <TextInput
+            value={plate}
+            onChangeText={(t) => props.onPlateChange(t.toUpperCase())}
+            placeholder={platePlaceholder}
+            placeholderTextColor={theme.muted}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            accessibilityLabel={copy.plateA11y}
+            style={resolveFieldOpsInputStyle(codeInput, plate, platePlaceholder)}
+          />
+        </View>
+        <FxRow gap={12} align="flex-start">
+          <View style={{ flex: 1, minWidth: 0, rowGap: 8 }}>
+            <AkLabel theme={theme} dir={writingDirection}>{copy.yearLabel}</AkLabel>
+            <TextInput
+              value={year}
+              onChangeText={(t) => props.onYearChange(normalizeFieldOpsDigits(t).replace(/\D/g, "").slice(0, 4))}
+              keyboardType="number-pad"
+              accessibilityLabel={copy.yearA11y}
+              style={resolveFieldOpsInputStyle(codeInput, year)}
+            />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, rowGap: 8 }}>
+            <AkLabel theme={theme} dir={writingDirection}>{copy.makeModelLabel}</AkLabel>
+            <TextInput
+              value={model}
+              onChangeText={props.onModelChange}
+              accessibilityLabel={copy.makeModelA11y}
+              style={{ ...codeInput, fontFamily: MOBILE_V2_FONT_SANS, writingDirection }}
+            />
+          </View>
+        </FxRow>
+        <View style={{ rowGap: 8 }}>
+          <AkLabel theme={theme} dir={writingDirection}>{copy.vinLabel}</AkLabel>
+          <TextInput
+            value={vin}
+            onChangeText={(t) => props.onVinChange(t.toUpperCase())}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            accessibilityLabel={copy.vinA11y}
+            style={resolveFieldOpsInputStyle(codeInput, vin)}
+          />
+        </View>
+        <Text style={text.sub}>{copy.fieldsNotice}</Text>
 
-          <FxCard theme={theme} soft padding={12}>
-            <FxRow gap={10} align="flex-start">
-              <FxIcon name="info" size={16} color={theme.muted} />
-              <Text
-                style={{
-                  fontSize: 11.5,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  lineHeight: 17,
-                  flex: 1,
-                  minWidth: 0,
-                  writingDirection,
-                  textAlign,
-                }}
-              >
-                {copy.motRegistryNotice}
-              </Text>
-            </FxRow>
-          </FxCard>
-
-          {captureError !== null && captureError !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={16} color={theme.danger} />
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.danger,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    flex: 1,
-                    minWidth: 0,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {captureError}
-                </Text>
-              </FxRow>
-            </FxCard>
-          ) : props.readbackError !== null && props.readbackError !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.dangerSoft, borderColor: theme.danger }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="alert" size={16} color={theme.danger} />
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.danger,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    lineHeight: 17,
-                    flex: 1,
-                    minWidth: 0,
-                    writingDirection,
-                    textAlign,
-                  }}
-                >
-                  {props.readbackError}
-                </Text>
-              </FxRow>
-            </FxCard>
-          ) : props.latestReadback !== null && props.latestReadback !== undefined ? (
-            <FxCard
-              theme={theme}
-              padding={12}
-              style={{ backgroundColor: theme.successSoft, borderColor: theme.success }}
-            >
-              <FxRow gap={10} align="flex-start">
-                <FxIcon name="check" size={16} color={theme.success} />
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                      textAlign,
-                    }}
-                  >
-                    {copy.updateConfirmedTitle}
-                  </Text>
-                  <FxRow gap={4} align="center" wrap>
-                    <FxLtrText
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_MONO,
-                      }}
-                    >
-                      {props.latestReadback.plate}
-                    </FxLtrText>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        writingDirection,
-                        textAlign,
-                      }}
-                    >
-                      {formatFieldOpsTemplate(
-                        copy.readbackState,
-                        { state: formatFieldOpsVehicleState(props.latestReadback.state, strings) },
-                        displayLocale,
-                      )}
-                    </Text>
-                  </FxRow>
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          ) : null}
-        </FxCol>
+        {captureError !== null && captureError !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{captureError}</AkNote>
+        ) : props.readbackError !== null && props.readbackError !== undefined ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="danger">{props.readbackError}</AkNote>
+        ) : props.latestReadback !== null && props.latestReadback !== undefined && istimaraStatus !== "rejected" ? (
+          <AkNote theme={theme} dir={writingDirection} icon="check" tone="success">
+            {formatFieldOpsTemplate(
+              copy.updateConfirmed,
+              {
+                plate: isolateFieldOpsValue(props.latestReadback.plate, displayLocale),
+                state: formatFieldOpsVehicleState(props.latestReadback.state, strings),
+              },
+              displayLocale,
+            )}
+          </AkNote>
+        ) : null}
       </ScrollView>
 
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 14,
-          borderTopColor: theme.border,
-          borderTopWidth: 1,
-          backgroundColor: theme.surface,
-        }}
-      >
+      <AkFooter theme={theme}>
         <FxButton
           theme={theme}
           variant={valid ? "primary" : "soft"}
           full
           size="lg"
-          iconRight="arrow-right"
+          iconRight={valid ? "chevron-right" : undefined}
           disabled={!valid}
           onPress={() => valid && props.onSubmit()}
           accessibilityLabel={copy.submitA11y}
         >
           {copy.submitCta}
         </FxButton>
-      </View>
+      </AkFooter>
     </KeyboardAvoidingView>
   );
 }

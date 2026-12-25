@@ -970,6 +970,7 @@ describe('MappingModule', () => {
       expect(screen.getByText('Archived')).toBeInTheDocument();
       expect(screen.getByText('0/1 rule active')).toBeInTheDocument();
 
+      await user.click(screen.getByRole('tab', { name: 'Sources' }));
       await user.click(screen.getAllByRole('button', { name: /Open source/i })[0]!);
       await waitFor(() => {
         expect(window.location.pathname).toBe('/integrations/sources');
@@ -2504,6 +2505,89 @@ describe('MappingModule', () => {
       expect(await screen.findByText('duplicate.source_copy')).toBeInTheDocument();
     } finally {
       seedModeSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+  });
+
+  it('splits the list by type and state, and says what each mapping creates', async () => {
+    const mapping = (id: string, type: string, target: string, enabled: boolean) => ({
+      id,
+      organization_id: 'org_rashed',
+      mapping_type: type,
+      mapping_key: `${id}.key`,
+      mapping_config: { label: `Map ${id}`, target, enabled },
+      mapping_version: 2,
+      updated_at: '2026-05-15T09:00:00.000Z',
+    });
+    const data: Record<string, unknown[]> = {
+      mapping_configs: [
+        mapping('one', 'webhook_inbound', 'shipments.create', true),
+        mapping('two', 'provider_response', 'shipments.update_status', false),
+        mapping('three', 'unlisted_type', '', true),
+      ],
+      mapping_config_directory: [{ id: 'one', source_count: 3, is_in_use: true }],
+    };
+    const listSpy = vi
+      .spyOn(apiMod, 'ui_list_resource_v1')
+      .mockImplementation(async (resource: string) => {
+        const rows = (data[resource] ?? []) as Record<string, unknown>[];
+        return { rows, total: rows.length, page: 1, page_size: 25 };
+      });
+    const user = userEvent.setup();
+    try {
+      renderWithProviders(<MappingModule />, { capabilities: ['all'] });
+      const first = (await screen.findByText('Map one')).closest('tr') as HTMLElement;
+      expect(first).toHaveTextContent('Orders in');
+      expect(first).toHaveTextContent('Shipment create');
+      await waitFor(() =>
+        expect((screen.getByText('Map one').closest('tr') as HTMLElement)).toHaveTextContent('3'),
+      );
+      expect(screen.getByText('Map three').closest('tr')).toHaveTextContent('Unlisted type');
+      expect(screen.getByText('Map three').closest('tr')).toHaveTextContent('Not set');
+      expect(document.body).not.toHaveTextContent('Unknown mapping type');
+
+      await user.click(screen.getByRole('button', { name: 'Off 1' }));
+      expect(screen.queryByText('Map one')).not.toBeInTheDocument();
+      expect(screen.getByText('Map two')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Orders in 1' }));
+      expect(screen.queryByText('Map two')).not.toBeInTheDocument();
+      await user.click(screen.getByText('Map one'));
+      expect(await screen.findByText('A change here affects 3 sources')).toBeInTheDocument();
+    } finally {
+      listSpy.mockRestore();
+    }
+  });
+
+  it('lists the field pairs of a mapping and hides secrets in them', async () => {
+    const row = {
+      id: 'mc_pairs',
+      organization_id: 'org_rashed',
+      mapping_type: 'webhook_inbound',
+      mapping_key: 'pairs.key',
+      mapping_config: {
+        target: 'shipments.create',
+        field_mappings: { recipient_phone: '$.customer.phone', city: 'token=raw-pair-secret' },
+      },
+      mapping_version: 1,
+      updated_at: '2026-05-15T09:00:00.000Z',
+    };
+    const listSpy = vi
+      .spyOn(apiMod, 'ui_list_resource_v1')
+      .mockImplementation(async (resource: string) => {
+        const rows = resource === 'mapping_configs' ? [row] : [];
+        return { rows, total: rows.length, page: 1, page_size: 25 };
+      });
+    const user = userEvent.setup();
+    try {
+      renderWithProviders(<MappingModule />, { capabilities: ['all'] });
+      await user.click(await screen.findByText('pairs.key'));
+      const panel = await screen.findByRole('tabpanel', { name: 'Fields' });
+      expect(within(panel).getByText('Recipient phone')).toBeInTheDocument();
+      expect(within(panel).getByText('$.customer.phone')).toBeInTheDocument();
+      expect(panel).not.toHaveTextContent('raw-pair-secret');
+      await user.click(screen.getByRole('tab', { name: 'Details' }));
+      expect(screen.getByRole('tabpanel', { name: 'Details' })).not.toHaveTextContent('2026-05-15T');
+    } finally {
       listSpy.mockRestore();
     }
   });

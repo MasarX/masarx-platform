@@ -15,8 +15,6 @@ import {
   type EdgeTypes,
   type DefaultEdgeOptions,
   type Connection,
-  applyNodeChanges,
-  applyEdgeChanges,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "./workflow-canvas-theme.css";
@@ -140,18 +138,16 @@ export function WorkflowCanvas({
     store.edges.length > 0 ? store.edges : derivedEdges;
 
   /* Handlers. */
-  const handleNodesChange: OnNodesChange = React.useCallback(
+  const handleNodesChange: OnNodesChange<WorkflowNode> = React.useCallback(
     (changes) => {
-      const updated = applyNodeChanges(changes, nodes) as WorkflowNode[];
-      store.setNodes(updated);
+      store.setNodes(changes.applyTo(nodes));
     },
     [nodes, store]
   );
 
-  const handleEdgesChange: OnEdgesChange = React.useCallback(
+  const handleEdgesChange: OnEdgesChange<WorkflowEdge> = React.useCallback(
     (changes) => {
-      const updated = applyEdgeChanges(changes, edges) as WorkflowEdge[];
-      store.setEdges(updated);
+      store.setEdges(changes.applyTo(edges));
     },
     [edges, store]
   );

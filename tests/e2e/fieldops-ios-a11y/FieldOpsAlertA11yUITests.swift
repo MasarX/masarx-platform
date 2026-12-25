@@ -123,14 +123,14 @@ final class FieldOpsAlertA11yUITests: XCTestCase {
 
     // 10. PodCaptureError (MobileV2PodScreen)
     try advanceScenario(app, to: "pod_capture_error")
-    let capturePhotoButton = app.buttons["Capture parcel photo"]
+    let capturePhotoButton = app.buttons["Take a photo of the parcel"]
     XCTAssertTrue(
       capturePhotoButton.waitForExistence(timeout: elementTimeout),
       "POD photo capture button must exist."
     )
     capturePhotoButton.tap()
     dismissSystemPermissionAlertIfPresent(app)
-    let podErrorExpected = "Camera permission is required to capture POD evidence."
+    let podErrorExpected = "Allow the camera first, then try again."
     try assertVisibleLabel(app, expectedText: podErrorExpected)
     try assertAnnouncementRecorded(app, expectedSubstring: podErrorExpected)
     try runAccessibilityAudit(app, scenario: "pod_capture_error")

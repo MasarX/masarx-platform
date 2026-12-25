@@ -45,3 +45,10 @@ export interface PublicTrackingReviewInfo {
   requestedSnapshot: Record<string, unknown> | null;
   currentSnapshot: Record<string, unknown> | null;
 }
+
+/** One value of a mutation response, wherever the RPC nests it. */
+export function mutationResponseValue(res: unknown, key: string): string | null {
+  if (!res || typeof res !== 'object') return null;
+  const value = (res as Record<string, unknown>)[key];
+  return value == null ? null : String(value);
+}

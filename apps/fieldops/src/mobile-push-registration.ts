@@ -206,6 +206,8 @@ export interface MobilePushTokenLifecycleOptions {
   readonly platform: string;
   readonly isDevice: boolean;
   readonly constants: unknown;
+  /** Change it to ask for a token again, for example once the driver allows notifications. */
+  readonly retryKey?: number;
   readonly loadNotifications?: () => Promise<MobilePushNotificationsAdapter>;
   readonly onError?: (context: string, error: unknown) => void;
 }
@@ -334,6 +336,7 @@ export function useMobilePushTokenLifecycle(
     provider,
     registerOnStartup,
     requestPermission,
+    options.retryKey,
   ]);
 
   return expoPushToken;

@@ -369,8 +369,8 @@ describe('public CI workflow contract', () => {
     const gate = "steps.chromium.outcome == 'success'";
     const gatedSteps = {
       ui: {
-        'Capture signed-in previews': `\${{ !cancelled() && ${gate} }}`,
-        'Run Next.js Console and Portal signed-in journeys': `\${{ !cancelled() && ${gate} }}`,
+        'Capture signed-in previews': `\${{ !cancelled() && matrix.shard == 2 && ${gate} }}`,
+        'Run Next.js Console and Portal signed-in journeys': `\${{ !cancelled() && matrix.shard == 1 && ${gate} }}`,
       },
       'build-console': { 'Build and measure Console V2': gate },
       'build-portal-landing': { 'Build present portal': `steps.subject.outputs.portal == 'true' && ${gate}` },

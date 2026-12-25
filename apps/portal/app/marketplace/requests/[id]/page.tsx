@@ -1,15 +1,10 @@
-import { MarketplaceRequestWorkspacePage } from "../../../_components/marketplace-request-workspace-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { RequestScreen } from "../../_parts/request-screen";
 
 type PageProps = {
   params: { id: string };
 };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { params }) => (
-  <MarketplaceRequestWorkspacePage
-    appBasePath={appBasePath}
-    requestsHref={`${appBasePath}/marketplace/requests`}
-    requestId={params.id}
-    testIdPrefix="portal-marketplace-request-workspace"
-  />
+export default portalPage<PageProps>((_context, { params }) => (
+  <RequestScreen key={params.id} id={params.id} />
 ));

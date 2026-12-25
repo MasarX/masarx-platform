@@ -297,6 +297,7 @@ export function PickupsModule() {
             onChanged={() => {
               requests.refetch?.();
               waves.refetch?.();
+              failures.refetch?.();
             }}
             modal={modal}
             drawer={drawer}

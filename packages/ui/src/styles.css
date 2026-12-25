@@ -65,8 +65,8 @@
   --table-header-bg: rgb(var(--ui-highlight) / 0.40);
   --table-hover-bg: rgb(var(--ui-ink) / 0.03);
   --table-selected-bg: rgb(var(--ui-accent) / 0.05);
-  --table-transition-fast: 100ms;
-  --table-transition-normal: 200ms;
+  --table-transition-fast: var(--ui-dur-fast);
+  --table-transition-normal: var(--ui-dur-base);
 
   /* Tag pastel palette (Notion-inspired) */
   --tag-gray-bg: #f1f1ef;

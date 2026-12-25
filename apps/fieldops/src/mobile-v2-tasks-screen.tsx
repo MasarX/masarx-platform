@@ -13,15 +13,14 @@ import * as React from "react";
 import {
   Pressable,
   ScrollView,
-  StyleSheet,
   Text as NativeText,
-  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MobileV2FxMap } from "./mobile-v2-fx-map";
@@ -31,7 +30,11 @@ import {
   FxChip,
   FxChipButton,
   FxCol,
+  FxGroupHead,
+  FxIconTile,
+  FxListCard,
   FxRow,
+  FxSearchBar,
 } from "./mobile-v2-primitives";
 import {
   type FxChipTone,
@@ -60,7 +63,9 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2ListCount } from "./mobile-v2-tasks-views";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { mapMobileV2TaskToRouteStop } from "./mobile-v2-rpc-hooks";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -98,42 +103,17 @@ function toneToChipTone(tone: MobileV2TaskTone): FxChipTone {
 const TASK_URGENCY_META: Readonly<
   Record<string, { readonly icon: MobileV2IconName; readonly tone: FxChipTone }>
 > = Object.freeze({
-  now: { icon: "alert", tone: "danger" },
+  now: { icon: "flame", tone: "danger" },
   today: { icon: "clock", tone: "warning" },
   later: { icon: "check", tone: "neutral" },
 });
-
-/**
- * Leading icon-disk colours for a task row — mirrors the design ScrTasks
- * `TaskRow` icon disk (flow-tasks.jsx): a toned soft fill + saturated glyph
- * per tone, with the accent pair as the default for untoned tasks.
- */
-function resolveTaskIconDisk(
-  theme: MobileV2Theme,
-  tone: MobileV2TaskTone,
-): { readonly bg: string; readonly fg: string } {
-  switch (tone) {
-    case "danger":
-      return { bg: theme.dangerSoft, fg: theme.danger };
-    case "warning":
-      return { bg: theme.warningSoft, fg: theme.warning };
-    case "success":
-      return { bg: theme.successSoft, fg: theme.success };
-    case "info":
-      return { bg: theme.infoSoft, fg: theme.info };
-    case "accent":
-    case "neutral":
-    default:
-      return { bg: theme.accentSoft, fg: theme.accent };
-  }
-}
 
 // `computeMobileV2TaskKpiCounts` is re-exported from this file as a convenience
 // for screen code; the pure implementation lives in mobile-v2-tasks-types.ts so
 // Jest unit tests can import it without pulling in JSX.
 export { computeMobileV2TaskKpiCounts, type MobileV2TaskKpiCounts } from "./mobile-v2-tasks-types";
 
-const TYPE_ICON: Readonly<Record<string, "package" | "box" | "truck" | "split" | "navigate" | "check-double" | "shield">> = Object.freeze({
+const TYPE_ICON: Readonly<Record<string, MobileV2IconName>> = Object.freeze({
   delivery: "package",
   pickup: "box",
   load: "box",
@@ -142,10 +122,11 @@ const TYPE_ICON: Readonly<Record<string, "package" | "box" | "truck" | "split" |
   sortation: "split",
   trip: "truck",
   route_review: "shield",
+  sync: "upload",
   default: "navigate",
 } as const);
 
-function resolveTypeIcon(type: string): "package" | "box" | "truck" | "split" | "navigate" | "check-double" | "shield" {
+function resolveTypeIcon(type: string): MobileV2IconName {
   return TYPE_ICON[type] ?? TYPE_ICON.default ?? "navigate";
 }
 
@@ -162,113 +143,87 @@ interface TaskRowProps {
   readonly onPress: (task: MobileV2Task) => void;
 }
 
-// Pixel-faithful port of the design ScrTasks `TaskRow` (flow-tasks.jsx:
-// 723-764): toned icon disk | [title, up to two lines] / [`code` mono]
-// / [`sub`] / [chip row: Priority chip + meta chip] | trailing
-// `chevron-right`. Priority/meta inputs are derived from the typed task
-// envelope (priority INT band + structured `meta`). The `sub` line also
-// leads with the planned window in the organization zone (#2321); there is
-// no CTA-text chip, which is not in the design.
+// [tile: stop number or type icon] [title / code / second line / chips]
+// [start time] [chevron]. A planned range is too wide to sit beside the title,
+// so it leads the second line instead (#2321).
 function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowProps): React.ReactElement {
-  const chipTone = toneToChipTone(task.tone);
-  const icon = resolveTypeIcon(task.type);
-  const disk = resolveTaskIconDisk(theme, task.tone);
   const highPriority = isMobileV2TaskHighPriority(task);
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const rowText = deriveMobileV2TaskRowText(task, locale, timeZone);
-  const secondLine = joinMobileV2TaskSecondLine(rowText);
-  const showChipRow = highPriority || metaLabel !== null;
-  // Urgent rows ("now" urgency + danger tone) get a danger-tinted full-row
-  // fill and a 3px danger start border — design ScrTasks TaskRow.
+  const startTime = taskStartTime(rowText.window);
+  const secondLine = joinMobileV2TaskSecondLine(startTime === null ? rowText : { ...rowText, window: null });
   const urgent = task.urgency === "now" && task.tone === "danger";
-
-  const containerStyle: ViewStyle = {
-    backgroundColor: urgent ? theme.dangerSoft : theme.surface,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderStartWidth: 3,
-    borderStartColor: urgent ? theme.danger : "transparent",
-    flexDirection: "row",
-    alignItems: "flex-start",
-    columnGap: 12,
-  };
-
-  const titleStyle = {
-    color: theme.ink,
-    fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-    fontFamily: MOBILE_V2_FONT_SANS,
-  } as const;
-
-  const subStyle = {
-    color: theme.muted,
-    fontSize: MOBILE_V2_TYPE_SIZES.body,
-    fontFamily: MOBILE_V2_FONT_SANS,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-  } as const;
-
-  const codeStyle = {
-    color: theme.muted,
-    fontSize: MOBILE_V2_TYPE_SIZES.chip,
-    fontFamily: MOBILE_V2_FONT_MONO,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-    // Codes read left to right in both locales; the box hugs the code at the stack's start edge.
-    writingDirection: "ltr",
-    alignSelf: "flex-start",
-  } as const;
+  const current = task.meta.route_stop_status === "in_progress";
 
   return (
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, secondLine, task.cta, task.urgency].filter(Boolean).join(" · ")}
-      style={containerStyle}
+      accessibilityLabel={[rowText.title, rowText.code, joinMobileV2TaskSecondLine(rowText), deriveMobileV2TaskMetaLabel(task, locale), strings.taskViews[task.urgency]].filter(Boolean).join(" · ")}
+      style={{
+        minHeight: 56,
+        paddingVertical: MOBILE_V2_SPACING["2xl"],
+        paddingStart: 11,
+        paddingEnd: MOBILE_V2_SPACING["3xl"],
+        borderStartWidth: 3,
+        borderStartColor: current ? theme.accent : urgent ? theme.danger : "transparent",
+        flexDirection: "row",
+        alignItems: "center",
+        columnGap: MOBILE_V2_SPACING["2xl"],
+      }}
       testID="mobile-v2-task-row"
     >
-      {/* Toned icon disk — design ScrTasks TaskRow leading element. */}
-      <View
-        style={{
-          width: 38,
-          height: 38,
-          borderRadius: 10,
-          backgroundColor: disk.bg,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <FxIcon name={icon} size={18} color={disk.fg} />
-      </View>
+      <TaskTile theme={theme} task={task} locale={locale} />
 
-      {/* Title / code / sub / chip-row stack. The title and the tracking code
-          stack at every width: side by side, the code's natural width left a
-          phone one title character (#1106). The code shows once, never under
-          a title that already reads the same (#2321). */}
+      {/* The title and the tracking code stack at every width: side by side,
+          the code's natural width left a phone one title character (#1106). */}
       <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
-        <Text style={titleStyle} numberOfLines={2} testID="mobile-v2-task-title">
+        <Text
+          style={{
+            color: theme.ink,
+            fontSize: 15,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            fontFamily: MOBILE_V2_FONT_SANS,
+          }}
+          numberOfLines={2}
+          testID="mobile-v2-task-title"
+        >
           {rowText.title}
         </Text>
         {rowText.code !== null ? (
-          <Text style={codeStyle} testID="mobile-v2-task-tracking-code">
+          <Text
+            style={{
+              color: theme.muted,
+              fontSize: MOBILE_V2_TYPE_SIZES.chip,
+              fontFamily: MOBILE_V2_FONT_MONO,
+              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+              // Codes read left to right in both locales; the box hugs the code at the stack's start edge.
+              writingDirection: "ltr",
+              alignSelf: "flex-start",
+            }}
+            testID="mobile-v2-task-tracking-code"
+          >
             {rowText.code}
           </Text>
         ) : null}
-        {/* Where and when: the window leads so a narrow row never cuts it off (#2321). */}
         {secondLine !== null ? (
-          <Text style={subStyle} numberOfLines={2} testID="mobile-v2-task-sub">
+          <Text
+            style={{ color: theme.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}
+            numberOfLines={2}
+            testID="mobile-v2-task-sub"
+          >
             {secondLine}
           </Text>
         ) : null}
-        {/* Chip row — Priority chip (high-priority band) + meta chip. Design
-            ScrTasks TaskRow renders this only when there is something to show. */}
-        {showChipRow ? (
-          <FxRow gap={MOBILE_V2_SPACING.sm} wrap style={{ marginTop: MOBILE_V2_SPACING.xs }}>
+        {highPriority || metaLabel !== null ? (
+          <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ marginTop: MOBILE_V2_SPACING.xs }}>
             {highPriority ? (
-              <FxChip theme={theme} tone="danger" icon="alert" dense>
+              <FxChip theme={theme} tone="danger" icon="alert">
                 {strings.taskControls.priority}
               </FxChip>
             ) : null}
             {metaLabel !== null ? (
-              <FxChip theme={theme} tone={chipTone} dense>
+              <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
                 {metaLabel}
               </FxChip>
             ) : null}
@@ -276,14 +231,37 @@ function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowPro
         ) : null}
       </View>
 
-      {/* Trailing chevron — design ScrTasks TaskRow affordance. The 10px
-          top offset aligns the glyph with the title baseline (the row is
-          flex-start, mirroring the design's `marginTop:10`). */}
-      <View style={{ marginTop: 10 }}>
-        <FxIcon name="chevron-right" size={16} color={theme.muted} />
-      </View>
+      {startTime !== null ? (
+        <Text
+          style={{
+            alignSelf: "flex-start",
+            color: theme.ink,
+            fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+            fontFamily: MOBILE_V2_FONT_MONO,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+          }}
+          testID="mobile-v2-task-time"
+        >
+          {startTime}
+        </Text>
+      ) : null}
+      <FxIcon name="chevron-right" size={16} color={theme.muted} />
     </Pressable>
   );
+}
+
+/** The window when it is one time rather than a range. */
+function taskStartTime(window: string | null): string | null {
+  return window !== null && !/[–—-]/.test(window) ? window : null;
+}
+
+function TaskTile({ theme, task, locale }: { readonly theme: MobileV2Theme; readonly task: MobileV2Task; readonly locale: string }): React.ReactElement {
+  const seq = Number(task.meta.sequence_order ?? 0);
+  // An untoned task keeps the accent tile, as before.
+  const tone = task.tone === "neutral" ? "accent" : toneToChipTone(task.tone);
+  return Number.isFinite(seq) && seq > 0
+    ? <FxIconTile theme={theme} tone={tone} text={formatMobileV2Number(Math.round(seq), locale)} />
+    : <FxIconTile theme={theme} tone={tone} icon={resolveTypeIcon(task.type)} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,11 +343,11 @@ export interface MobileV2TasksScreenProps {
 
 const VIEW_MODE_CELLS: ReadonlyArray<{
   readonly k: MobileV2TasksViewMode;
-  readonly icon: "list" | "split" | "pin";
+  readonly icon: MobileV2IconName;
 }> = Object.freeze([
   Object.freeze({ k: "list", icon: "list" }),
-  Object.freeze({ k: "board", icon: "split" }),
-  Object.freeze({ k: "map", icon: "pin" }),
+  Object.freeze({ k: "board", icon: "grid" }),
+  Object.freeze({ k: "map", icon: "map" }),
 ]);
 
 function viewModeLabel(mode: MobileV2TasksViewMode, strings: FieldOpsStrings): string {
@@ -390,40 +368,44 @@ function ViewModeSegmented({ theme, strings, active, onChange }: ViewModeSegment
     <View
       style={{
         flexDirection: "row",
-        columnGap: 0,
-        backgroundColor: theme.surfaceAlt,
-        borderColor: theme.border,
+        columnGap: MOBILE_V2_SPACING.xs,
+        backgroundColor: theme.surface,
+        borderColor: theme.borderStrong,
         borderWidth: 1,
-        borderRadius: 10,
+        borderRadius: MOBILE_V2_RADII.button,
         padding: 2,
       }}
     >
       {VIEW_MODE_CELLS.map((v) => {
         const on = v.k === active;
         const label = viewModeLabel(v.k, strings);
+        const color = on ? theme.ink : theme.muted;
         return (
           <Pressable
             key={v.k}
             onPress={() => onChange?.(v.k)}
             accessibilityRole="button"
             accessibilityLabel={strings.tasksScreen.showView.replace("{view}", () => label.toLowerCase())}
+            accessibilityState={{ selected: on }}
             style={{
               flex: 1,
-              height: 30,
+              minHeight: MIN_TOUCH_TARGET_PX,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              columnGap: 5,
-              borderRadius: 8,
-              backgroundColor: on ? theme.surface : "transparent",
+              columnGap: 7,
+              borderRadius: 9,
+              borderWidth: 1,
+              borderColor: on ? theme.borderStrong : "transparent",
+              backgroundColor: on ? theme.surfaceAlt : "transparent",
             }}
           >
-            <FxIcon name={v.icon} size={13} color={on ? theme.ink : theme.muted} />
+            <FxIcon name={v.icon} size={16} color={color} />
             <Text
               style={{
-                color: on ? theme.ink : theme.muted,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                fontSize: 12,
+                color,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                fontSize: MOBILE_V2_TYPE_SIZES.body,
                 fontFamily: MOBILE_V2_FONT_SANS,
               }}
             >
@@ -446,37 +428,28 @@ interface KpiStatProps {
   readonly theme: MobileV2Theme;
   readonly value: number;
   readonly label: string;
-  readonly tone: "danger" | "warning" | "muted" | "accent";
+  readonly color?: string;
   readonly first?: boolean;
-  readonly last?: boolean;
   readonly locale?: string;
 }
 
-function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): React.ReactElement {
-  const color =
-    tone === "danger"
-      ? theme.danger
-      : tone === "warning"
-        ? theme.warning
-        : tone === "accent"
-          ? theme.accent
-          : theme.ink;
+function KpiStat({ theme, value, label, color, first, locale }: KpiStatProps): React.ReactElement {
   return (
     <View
       style={{
         flex: 1,
-        paddingVertical: 4,
+        minHeight: 64,
         alignItems: "center",
-        borderLeftWidth: first === true ? 0 : 1,
-        borderLeftColor: theme.border,
+        justifyContent: "center",
+        borderStartWidth: first === true ? 0 : 1,
+        borderStartColor: theme.borderStrong,
       }}
     >
       <Text
         style={{
-          fontSize: 22,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          color,
-          lineHeight: 22,
+          fontSize: MOBILE_V2_TYPE_SIZES.metricValue,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+          color: color ?? theme.ink,
           fontFamily: MOBILE_V2_FONT_MONO,
         }}
       >
@@ -484,12 +457,9 @@ function KpiStat({ theme, value, label, tone, first, locale }: KpiStatProps): Re
       </Text>
       <Text
         style={{
-          fontSize: 10,
+          fontSize: MOBILE_V2_TYPE_SIZES.caption,
           color: theme.muted,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          letterSpacing: 0.6,
-          textTransform: "uppercase",
-          marginTop: 4,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
           fontFamily: MOBILE_V2_FONT_SANS,
         }}
       >
@@ -514,83 +484,65 @@ interface TaskCardProps {
 }
 
 function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): React.ReactElement {
-  const disk = resolveTaskIconDisk(theme, task.tone);
-  const icon = resolveTypeIcon(task.type);
-  const chipTone = toneToChipTone(task.tone);
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const rowText = deriveMobileV2TaskRowText(task, locale, timeZone);
-  const secondLine = joinMobileV2TaskSecondLine(rowText);
-  const showFooter = metaLabel !== null || rowText.code !== null;
+  const startTime = taskStartTime(rowText.window);
+  const secondLine = joinMobileV2TaskSecondLine(startTime === null ? rowText : { ...rowText, window: null });
+  const current = task.meta.route_stop_status === "in_progress";
   return (
     <Pressable
       onPress={() => onPress(task)}
       accessibilityRole="button"
-      accessibilityLabel={[rowText.title, rowText.code, task.cta].filter(Boolean).join(" · ")}
+      accessibilityLabel={[rowText.title, rowText.code, deriveMobileV2TaskMetaLabel(task, locale)].filter(Boolean).join(" · ")}
       style={{
         backgroundColor: theme.surface,
-        borderColor: theme.border,
+        borderColor: current ? theme.accent : theme.borderStrong,
         borderWidth: 1,
-        borderRadius: 10,
-        padding: 10,
+        borderRadius: MOBILE_V2_RADII.card,
+        padding: MOBILE_V2_SPACING["3xl"],
+        rowGap: MOBILE_V2_SPACING.sm,
       }}
     >
-      <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
-        <View
+      <FxRow gap={MOBILE_V2_SPACING.lg} align="flex-start">
+        <Text
           style={{
-            width: 28,
-            height: 28,
-            borderRadius: 8,
-            backgroundColor: disk.bg,
-            alignItems: "center",
-            justifyContent: "center",
+            flex: 1,
+            fontSize: 15,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            color: theme.ink,
+            fontFamily: MOBILE_V2_FONT_SANS,
           }}
+          numberOfLines={2}
         >
-          <FxIcon name={icon} size={14} color={disk.fg} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
+          {rowText.title}
+        </Text>
+        {startTime !== null ? (
           <Text
             style={{
-              fontSize: 12.5,
+              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
               fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
               color: theme.ink,
-              fontFamily: MOBILE_V2_FONT_SANS,
+              fontFamily: MOBILE_V2_FONT_MONO,
             }}
-            numberOfLines={2}
           >
-            {rowText.title}
+            {startTime}
           </Text>
-          {secondLine !== null ? (
-            <Text
-              style={{
-                fontSize: 10.5,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-              numberOfLines={2}
-            >
-              {secondLine}
-            </Text>
-          ) : null}
-        </View>
+        ) : null}
       </FxRow>
-      {/* Footer chip row — meta chip + `code` mono. Design ScrTasks
-          TaskCard (flow-tasks.jsx:824-829) renders this only when there
-          is a meta label or a code to show. */}
-      {showFooter ? (
-        <FxRow gap={MOBILE_V2_SPACING.sm} wrap align="center" style={{ marginTop: MOBILE_V2_SPACING.md }}>
+      {secondLine !== null ? (
+        <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }} numberOfLines={2}>
+          {secondLine}
+        </Text>
+      ) : null}
+      {metaLabel !== null || rowText.code !== null ? (
+        <FxRow gap={MOBILE_V2_SPACING.md} wrap align="center">
           {metaLabel !== null ? (
-            <FxChip theme={theme} tone={chipTone} dense>
+            <FxChip theme={theme} tone={toneToChipTone(task.tone)}>
               {metaLabel}
             </FxChip>
           ) : null}
           {rowText.code !== null ? (
-            <Text
-              style={{
-                fontSize: 10,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_MONO,
-              }}
-            >
+            <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.caption, color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO }}>
               {rowText.code}
             </Text>
           ) : null}
@@ -625,66 +577,39 @@ function TaskBoard({ theme, groups, locale, timeZone, onTaskPress }: TaskBoardPr
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{
-        columnGap: MOBILE_V2_SPACING.xl,
-        padding: MOBILE_V2_SPACING["3xl"],
+        columnGap: MOBILE_V2_SPACING["2xl"],
+        paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+        paddingBottom: MOBILE_V2_SPACING["4xl"],
       }}
     >
       {groups.map((group) => {
-        const dot =
-          group.key === "now"
-            ? theme.danger
-            : group.key === "today"
-              ? theme.warning
-              : theme.muted;
+        const urgent = group.key === "now" || group.key === "today";
+        const color = group.key === "now" ? theme.danger : group.key === "today" ? theme.warning : theme.muted;
         return (
-          <View
-            key={group.key}
-            style={{
-              width: 240,
-              backgroundColor: theme.surfaceAlt,
-              borderColor: theme.border,
-              borderWidth: 1,
-              borderRadius: 14,
-              overflow: "hidden",
-            }}
-          >
-            <FxRow
-              justify="space-between"
-              align="center"
-              style={{
-                paddingVertical: MOBILE_V2_SPACING.lg,
-                paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-                backgroundColor: theme.surface,
-                borderBottomColor: theme.border,
-                borderBottomWidth: 1,
-              }}
-            >
-              <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                <View
-                  style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }}
-                />
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    letterSpacing: 0.6,
-                    textTransform: "uppercase",
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {group.label}
-                </Text>
-              </FxRow>
-              <FxChip theme={theme} dense mono>
+          <View key={group.key} style={{ width: 262, rowGap: MOBILE_V2_SPACING.lg }}>
+            <View style={{ height: 3, borderRadius: 2, backgroundColor: urgent ? color : theme.borderStrong }} />
+            <FxRow justify="space-between" align="center">
+              <Text
+                style={{
+                  fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+                  letterSpacing: 0.8,
+                  textTransform: "uppercase",
+                  color,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                }}
+              >
+                {group.label}
+              </Text>
+              <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong, color: theme.ink, fontFamily: MOBILE_V2_FONT_MONO, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
                 {formatMobileV2Number(group.count, locale)}
-              </FxChip>
+              </Text>
             </FxRow>
-            <View style={{ padding: MOBILE_V2_SPACING.md, rowGap: MOBILE_V2_SPACING.md }}>
+            <ScrollView contentContainerStyle={{ rowGap: MOBILE_V2_SPACING.xl, paddingBottom: MOBILE_V2_SPACING["4xl"] }}>
               {group.tasks.map((task) => (
                 <TaskCard key={task.task_id} theme={theme} locale={locale} timeZone={timeZone} task={task} onPress={onTaskPress} />
               ))}
-            </View>
+            </ScrollView>
           </View>
         );
       })}
@@ -693,9 +618,7 @@ function TaskBoard({ theme, groups, locale, timeZone, onTaskPress }: TaskBoardPr
 }
 
 // ---------------------------------------------------------------------------
-// TaskMap — faux map background + area swimlanes. Pixel-faithful port of
-// the design's `TaskMap` (flow-tasks.jsx:837-892): tasks grouped by
-// `area`, a 200px synthetic map header, then per-area row groups.
+// TaskMap — the tasks whose place the server recorded, then every task by area.
 // ---------------------------------------------------------------------------
 
 interface TaskMapProps {
@@ -705,19 +628,6 @@ interface TaskMapProps {
   readonly strings: FieldOpsStrings;
   readonly tasks: ReadonlyArray<MobileV2Task>;
   readonly onTaskPress: (task: MobileV2Task) => void;
-}
-
-/**
- * Deterministic 0..1 position from an area name + salt — mirrors the
- * design `TaskMap` `pos()` hash (flow-tasks.jsx:844-847) so each area
- * pin lands in a stable spot on the faux-map header.
- */
-function taskMapPinPos(s: string, salt: number): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs((h + salt) % 1000) / 1000;
 }
 
 function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskMapProps): React.ReactElement {
@@ -731,173 +641,60 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
     return [...buckets.entries()].sort((a, b) => b[1].length - a[1].length);
   }, [tasks]);
 
+  // A task without recorded coordinates has no pin; with none, only the area list shows.
+  const mapStops = React.useMemo(() => tasks.flatMap((task) => {
+    const latitude = taskCoordinate(task.meta.latitude);
+    const longitude = taskCoordinate(task.meta.longitude);
+    if (latitude === null || longitude === null) return [];
+    const seq = Number(task.meta.sequence_order ?? 0);
+    return [{
+      id: task.task_id,
+      seq: Number.isFinite(seq) ? seq : 0,
+      active: task.meta.route_stop_status === "in_progress",
+      latitude,
+      longitude,
+    }];
+  }), [tasks]);
+
   return (
-    <View style={{ flex: 1 }}>
-      {/* Faux map header */}
-      <View
-        style={{
-          height: 200,
-          backgroundColor: theme.surfaceAlt,
-          borderBottomColor: theme.border,
-          borderBottomWidth: 1,
-        }}
-      >
-        <MobileV2FxMap theme={theme} locale={locale} mini />
-        {/* Per-area map pins — design TaskMap (flow-tasks.jsx:853-865):
-            one pin per area, hash-positioned, with an area-name label
-            chip above a count circle (danger when the area has a "now"
-            task, accent otherwise). U3 fix: the pin loop was absent. */}
-        {byArea.map(([area, areaTasks]) => {
-          const x = 8 + taskMapPinPos(area, 1) * 84;
-          const y = 12 + taskMapPinPos(area, 7) * 72;
-          const hot = areaTasks.some((tk) => tk.urgency === "now");
-          return (
-            <View
-              key={area}
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: `${x}%`,
-                top: `${y}%`,
-                alignItems: "center",
-                rowGap: 2,
-                // translate(-50%,-100%): anchor the pin tip at (x,y).
-                transform: [{ translateX: -22 }, { translateY: -44 }],
-              }}
-            >
-              <View
-                style={{
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: 8,
-                  paddingHorizontal: 6,
-                  paddingVertical: 2,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 10,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                  numberOfLines={1}
-                >
-                  {area}
-                </Text>
-              </View>
-              <View
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 13,
-                  backgroundColor: hot ? theme.danger : theme.accent,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderWidth: 2,
-                  borderColor: theme.surface,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    // White on a saturated danger fill — same precedent
-                    // as the FxButton "danger" variant (#FFFFFF on
-                    // theme.danger); accentInk on the accent fill.
-                    color: hot ? "#FFFFFF" : theme.accentInk,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {formatMobileV2Number(areaTasks.length, locale)}
-                </Text>
-              </View>
-            </View>
-          );
-        })}
-        <View
-          style={{
-            position: "absolute",
-            bottom: 8,
-            right: 8,
-            backgroundColor: theme.surface,
-            borderColor: theme.border,
-            borderWidth: 1,
-            borderRadius: 8,
-            paddingHorizontal: 8,
-            paddingVertical: 4,
-          }}
-        >
-          <Text
-            style={{
-              fontSize: 10,
-              color: theme.muted,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-              fontFamily: MOBILE_V2_FONT_SANS,
-            }}
-          >
-            {strings.tasksScreen.mapSummary
-              .replace("{areas}", () => formatMobileV2Number(byArea.length, locale))
-              .replace("{tasks}", () => formatMobileV2Number(tasks.length, locale))}
-          </Text>
-        </View>
-      </View>
-      {/* Area swimlanes */}
-      <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
-        {byArea.map(([area, areaTasks]) => {
-          const hot = areaTasks.filter((t) => t.urgency === "now").length;
-          return (
-            <View key={area}>
-              <FxRow
-                justify="space-between"
-                align="center"
-                style={{
-                  paddingTop: MOBILE_V2_SPACING["2xl"],
-                  paddingBottom: MOBILE_V2_SPACING.md,
-                  paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-                }}
-              >
-                <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                  <FxIcon name="pin" size={13} color={theme.muted} />
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.6,
-                      textTransform: "uppercase",
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {area}
-                  </Text>
-                  <FxChip theme={theme} dense mono>
-                    {formatMobileV2Number(areaTasks.length, locale)}
-                  </FxChip>
-                  {hot > 0 ? (
-                    <FxChip theme={theme} dense tone="danger" icon="alert">
-                      {strings.tasksScreen.hotCount.replace("{count}", () => formatMobileV2Number(hot, locale))}
-                    </FxChip>
-                  ) : null}
-                </FxRow>
-              </FxRow>
-              <View
-                style={{
-                  backgroundColor: theme.border,
-                  rowGap: 1,
-                }}
-              >
-                {areaTasks.map((task) => (
-                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={onTaskPress} />
-                ))}
-              </View>
-            </View>
-          );
-        })}
-      </ScrollView>
-    </View>
+    <ScrollView
+      contentContainerStyle={{ paddingHorizontal: MOBILE_V2_SPACING["4xl"], paddingBottom: MOBILE_V2_SPACING["6xl"], rowGap: MOBILE_V2_SPACING["2xl"] }}
+    >
+      {mapStops.length > 0 ? (
+        <FxCard theme={theme} padding={0} style={{ height: 220, overflow: "hidden" }}>
+          <MobileV2FxMap theme={theme} locale={locale} mini stops={mapStops} />
+        </FxCard>
+      ) : null}
+      <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+        {strings.tasksScreen.mapSummary
+          .replace("{areas}", () => formatMobileV2Number(byArea.length, locale))
+          .replace("{tasks}", () => formatMobileV2ListCount("taskCount", tasks.length, strings, locale))}
+      </Text>
+      {byArea.map(([area, areaTasks]) => {
+        const hot = areaTasks.some((t) => t.urgency === "now");
+        return (
+          <View key={area} style={{ rowGap: MOBILE_V2_SPACING.lg }}>
+            <FxGroupHead
+              theme={theme}
+              icon="pin"
+              tone={hot ? "danger" : "neutral"}
+              label={area}
+              count={formatMobileV2Number(areaTasks.length, locale)}
+            />
+            <FxListCard theme={theme}>
+              {areaTasks.map((task) => (
+                <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={onTaskPress} />
+              ))}
+            </FxListCard>
+          </View>
+        );
+      })}
+    </ScrollView>
   );
+}
+
+function taskCoordinate(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.ReactElement {
@@ -974,122 +771,33 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* Hero KPI strip — Now / Today / Later / Total per design ScrTasks. */}
-      {props.state.kind === "ready" ? (
-        <View
-          style={{
-            paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-            paddingTop: MOBILE_V2_SPACING["2xl"],
-          }}
-        >
-          <FxCard theme={theme} padding={14}>
-            <FxRow gap={0} align="center">
-              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} tone="danger" first locale={props.locale} />
-              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} tone="warning" locale={props.locale} />
-              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} tone="muted" locale={props.locale} />
-              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} tone="accent" last locale={props.locale} />
+      <View style={{ padding: MOBILE_V2_SPACING["4xl"], paddingTop: MOBILE_V2_SPACING["3xl"], rowGap: 11 }}>
+        {props.state.kind === "ready" ? (
+          <FxCard theme={theme} padding={0}>
+            <FxRow gap={0} align="stretch">
+              <KpiStat theme={theme} value={kpiCounts.now} label={strings.taskControls.now} color={theme.danger} first locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.today} label={strings.taskControls.today} color={theme.warning} locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.later} label={strings.taskControls.later} locale={props.locale} />
+              <KpiStat theme={theme} value={kpiCounts.all} label={strings.taskControls.total} locale={props.locale} />
             </FxRow>
           </FxCard>
-        </View>
-      ) : null}
-
-      {/* Search bar */}
-      <View
-        style={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING.lg,
-          backgroundColor: theme.surface,
-          borderBottomColor: theme.border,
-          borderBottomWidth: StyleSheet.hairlineWidth,
-        }}
-      >
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            backgroundColor: theme.surfaceAlt,
-            borderRadius: MOBILE_V2_RADII.button,
-            borderColor: theme.border,
-            borderWidth: 1,
-            paddingLeft: MOBILE_V2_SPACING["2xl"],
-            columnGap: MOBILE_V2_SPACING.lg,
-            overflow: "hidden",
-          }}
-        >
-          <FxIcon name="search" size={16} color={theme.muted} />
-          {/* U2 fix: a real editable TextInput bound to the query state
-              (design FxSearchBar flow-network.jsx:16-27) — was a static
-              Text placeholder with no input. The TextInput keeps the
-              prior 2xl vertical padding so the search-bar height (and
-              visual baseline) is unchanged. */}
-          <TextInput
-            value={props.query}
-            onChangeText={props.onQueryChange}
-            placeholder={strings.tasksScreen.searchPlaceholder}
-            placeholderTextColor={theme.muted}
-            autoCorrect={false}
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-            accessibilityLabel={strings.tasksScreen.searchLabel}
-            style={{
-              flex: 1,
-              color: theme.ink,
-              paddingVertical: MOBILE_V2_SPACING["2xl"],
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-            }}
-          />
-          {/* Design FxSearchBar (flow-network.jsx:16-25) renders the scan
-              affordance as a solid accent-filled pill: theme.accent
-              background, accentInk text, borderRadius 8, padded. */}
-          <Pressable
-            onPress={props.onScanPress}
-            accessibilityRole="button"
-            accessibilityLabel={strings.tasksScreen.scanBarcode}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              columnGap: MOBILE_V2_SPACING.md,
-              backgroundColor: theme.accent,
-              height: 32,
-              borderRadius: 8,
-              paddingHorizontal: MOBILE_V2_SPACING.xl,
-            }}
-          >
-            <FxIcon name="scan" size={14} color={theme.accentInk} stroke={2.4} />
-            <Text
-              style={{
-                fontSize: 11.5,
-                color: theme.accentInk,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {strings.tasksScreen.scan}
-            </Text>
-          </Pressable>
-        </View>
-
-        {/* View-mode segmented (list / board / map) — pixel-faithful port of
-            design ScrTasks segmented control (flow-tasks.jsx:534-555). The
-            list pane is always rendered below; board / map surfaces are wired
-            into the production preview shell. */}
-        <ViewModeSegmented
+        ) : null}
+        <FxSearchBar
           theme={theme}
-          strings={strings}
-          active={props.viewMode ?? "list"}
-          onChange={props.onViewModeChange}
+          value={props.query}
+          onChangeText={props.onQueryChange}
+          placeholder={strings.tasksScreen.searchPlaceholder}
+          accessibilityLabel={strings.tasksScreen.searchLabel}
+          scanLabel={strings.tasksScreen.scan}
+          scanAccessibilityLabel={strings.tasksScreen.scanBarcode}
+          onScan={props.onScanPress}
         />
-
-        {/* Filter / Group / Sort toolbar — design ScrTasks ChipBtn pill row
-            (flow-tasks.jsx:555-560): rounded-999 pills. The Group chip is
-            list-mode only (the Board/Map views own their own grouping),
-            matching the design's `{viewMode==='list' && ...}` guard. */}
-        <FxRow gap={MOBILE_V2_SPACING.md} wrap>
+        <ViewModeSegmented theme={theme} strings={strings} active={viewMode} onChange={props.onViewModeChange} />
+        {/* The Group chip is list-only: Board and Map own their grouping. */}
+        <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
           <FxChipButton
             theme={theme}
-            icon="filter"
+            icon="sliders"
             label={props.filterLabel ?? strings.tasksScreen.filters}
             active={props.filterActive === true}
             onPress={props.onFilterPress}
@@ -1098,9 +806,8 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
           {viewMode === "list" ? (
             <FxChipButton
               theme={theme}
-              icon="list"
+              icon="layers"
               label={props.groupLabel ?? (grouped ? strings.tasksScreen.grouped : strings.taskControls.group)}
-              active={grouped}
               onPress={props.onGroupPress}
               accessibilityLabel={strings.tasksScreen.changeGrouping}
             />
@@ -1108,7 +815,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
           <FxChipButton
             theme={theme}
             icon="chevron-down"
-            label={strings.tasksScreen.sortChip.replace("{label}", () => props.sortLabel ?? sortModeLabels[sortMode])}
+            label={props.sortLabel ?? sortModeLabels[sortMode]}
             onPress={props.onSortPress}
             accessibilityLabel={strings.tasksScreen.changeSort}
           />
@@ -1230,84 +937,29 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
       ) : (
         <ScrollView
           contentContainerStyle={{
-            padding: MOBILE_V2_SPACING["4xl"],
+            paddingHorizontal: MOBILE_V2_SPACING["4xl"],
             rowGap: MOBILE_V2_SPACING["3xl"],
-            paddingBottom: 96,
+            paddingBottom: MOBILE_V2_SPACING["6xl"],
           }}
         >
           {groups.map((group) => {
-            // Group header — design ScrTasks (flow-tasks.jsx:603-610):
-            // [leading urgency icon] [uppercase label] [count FxChip
-            // dense/mono, urgency-toned] on the left + trailing
-            // `chevron-down`. Structurally consistent with the already-
-            // correct Route screen group header. The urgency glyph/tone
-            // come from `TASK_URGENCY_META` and are absent for any
-            // non-urgency key (the design renders the icon conditionally).
+            // Only the urgency buckets carry an icon and a tone.
             const urgencyMeta = TASK_URGENCY_META[group.key];
             return (
-            <View key={group.key} style={{ rowGap: MOBILE_V2_SPACING["2xl"] }}>
-              <FxRow
-                justify="space-between"
-                align="center"
-                style={{
-                  paddingTop: 14,
-                  paddingBottom: MOBILE_V2_SPACING.md,
-                  paddingHorizontal: 16,
-                }}
-              >
-                <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
-                  {urgencyMeta !== undefined ? (
-                    <FxIcon
-                      name={urgencyMeta.icon}
-                      size={12}
-                      color={
-                        urgencyMeta.tone === "danger"
-                          ? theme.danger
-                          : urgencyMeta.tone === "warning"
-                            ? theme.warning
-                            : theme.muted
-                      }
-                    />
-                  ) : null}
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      color: theme.muted,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      letterSpacing: 0.8,
-                      textTransform: "uppercase",
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                  >
-                    {group.label}
-                  </Text>
-                  <FxChip
-                    theme={theme}
-                    dense
-                    mono
-                    tone={urgencyMeta?.tone ?? undefined}
-                  >
-                    {formatMobileV2Number(group.count, props.locale)}
-                  </FxChip>
-                </FxRow>
-                <FxIcon name="chevron-down" size={16} color={theme.muted} />
-              </FxRow>
-              {/* Edge-to-edge stacked rows over a 1px border divider —
-                  design ScrTasks `TaskRows` (FxCol gap=1, bg=border). The
-                  negative margin cancels the ScrollView gutter so rows run
-                  full-bleed to the screen edges. */}
-              <View
-                style={{
-                  backgroundColor: theme.border,
-                  rowGap: 1,
-                  marginHorizontal: -MOBILE_V2_SPACING["4xl"],
-                }}
-              >
-                {group.tasks.map((task) => (
-                  <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={props.onTaskPress} />
-                ))}
+              <View key={group.key} style={{ rowGap: MOBILE_V2_SPACING.lg }}>
+                <FxGroupHead
+                  theme={theme}
+                  icon={urgencyMeta?.icon}
+                  tone={urgencyMeta?.tone}
+                  label={group.label}
+                  count={formatMobileV2Number(group.count, props.locale)}
+                />
+                <FxListCard theme={theme}>
+                  {group.tasks.map((task) => (
+                    <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={props.onTaskPress} />
+                  ))}
+                </FxListCard>
               </View>
-            </View>
             );
           })}
         </ScrollView>

@@ -1,9 +1,4 @@
-import { MarketplacePrivatePoolsPage } from "../../_components/marketplace-private-pools-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { PoolList } from "./_parts/pool-list";
 
-export default withPortalConfig(({ appBasePath }) => (
-  <MarketplacePrivatePoolsPage
-    appBasePath={appBasePath}
-    testIdPrefix="portal-marketplace-private-pools"
-  />
-));
+export default portalPage(() => <PoolList />);

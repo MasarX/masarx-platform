@@ -115,6 +115,7 @@ export function RecipientModeSwitch({
       <Button
         label={t('shipments.create.existing')}
         className={mode === 'existing' ? 'is-selected' : undefined}
+        ariaPressed={mode === 'existing'}
         onClick={() => onChange('existing')}
         disabled={existingDisabled}
       />
@@ -122,6 +123,7 @@ export function RecipientModeSwitch({
         label={t('shipments.create.newRecipient')}
         className={mode === 'new' ? 'is-selected' : undefined}
         capability={CAP.RECIPIENTS_WRITE}
+        ariaPressed={mode === 'new'}
         onClick={() => onChange('new')}
       />
     </div>

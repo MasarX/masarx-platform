@@ -18,8 +18,8 @@
 //      (Block source / Adjust rate limit).
 //   2. KPI strip (4 cards): requests last 1h / error rate last 1h /
 //      p95 latency last 1h / rate-limited count last 1h.
-//   3. Filter chips bar: time range (1h/6h/24h/7d), route_pack, status class
-//      (2xx/4xx/5xx), source, "rate-limited only" toggle, live-tail toggle.
+//   3. Tabs with counts, then one filter bar (`_api-gateway.filter-bar.tsx`)
+//      that offers only the filters the open tab uses.
 //   4. DataTable (most-recent first) with method/path/status/duration/source
 //      columns. Live-tail prepends new rows when toggled on (see below).
 //   5. Multi-tab Drawer per row: Request / Response / Latency / Rate limit /
@@ -54,7 +54,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
 } from 'react';
 import { PageHeader } from '@/components/PageHeader';
@@ -83,7 +82,8 @@ import {
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { pushToast } from '@/components/toastStore';
-import { clampByRange, RANGE_OPTIONS, type RangeKey } from './_shared';
+import { clampByRange, type RangeKey } from './_shared';
+import { ApiGatewayFilterBar, type ApiGatewayFilterKey, type StatusClassFilter } from './_api-gateway.filter-bar';
 import { formatApiGatewayRoutePayloadTemplate } from './_api-gateway.payload';
 import {
   clearExternalIntakeSourceToken,
@@ -133,6 +133,11 @@ import {
 export type { ProviderHealthRow } from './_api-gateway.helpers';
 import { getSupabaseClient } from '@/lib/supabase';
 import { ExternalIntakeWorkspaceToolbar } from '@/modules/integrations/ExternalIntakeWorkspaceToolbar';
+import { IntakeTabs } from '@/modules/integrations/IntakeTabs';
+import { resetSavedDefaultColumns } from '@/modules/integrations/_reset-saved-columns';
+import { lookupWord } from '@/modules/integrations/_lookup-words';
+import { phoneColumns } from '@/modules/integrations/_phone-columns';
+import { usePhoneWidth } from '@/modules/integrations/_use-phone-width';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 
@@ -423,7 +428,16 @@ interface ApiGatewaySourceControlRow extends Record<string, unknown> {
 
 // ─── Filter / live-tail state ─────────────────────────────────────────────
 
-const STATUS_CLASSES: Array<'2xx' | '3xx' | '4xx' | '5xx'> = ['2xx', '3xx', '4xx', '5xx'];
+/** The filters that really narrow each tab. The bar shows no others. */
+const VIEW_FILTERS: Record<ApiGatewayView, readonly ApiGatewayFilterKey[]> = {
+  live: ['range', 'status', 'routePack', 'source', 'rateLimited'],
+  requests: ['status', 'routePack'],
+  auth: ['status', 'source'],
+  routes: ['routePack'],
+  sources: [],
+};
+
+const TRIMMED_TABLES = ['api_call_log', 'api_gateway_requests', 'api_gateway_auth_rejections', 'api_routes', 'api_gateway_source_controls'];
 
 function requestStatusLabel(t: Translate, code: number | null | undefined, state?: string | null): string {
   if (typeof code === 'number' && Number.isFinite(code)) {
@@ -495,6 +509,19 @@ function providerStatusLabel(t: Translate, status: unknown): string {
 function formatOptionalDurationMs(value: unknown, t: Translate): string {
   const numeric = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(numeric) ? fill(t('insightsApiGateway.units.ms'), { ms: String(Math.round(numeric)) }) : '—';
+}
+
+function LookupChip({ category, value }: { category: string; value: string }) {
+  const { t } = useI18n();
+  const row = lookupRow(category, value);
+  return (
+    <Chip label={lookupWord(t, category, value, row?.label)} kind={(row?.tone as ChipKind) ?? 'neutral'} size="xs" />
+  );
+}
+
+function routeScopeName(t: Translate, scope: unknown): string {
+  const code = String(scope ?? 'global');
+  return t(`intakeScreens.apiIntake.scopes.${code}`, code);
 }
 
 function redactGatewayTokenPath(value: string): string {
@@ -1114,8 +1141,12 @@ function isCapabilityDenied(err: unknown): boolean {
 // ─── Module ──────────────────────────────────────────────────────────────
 
 export function ApiGatewayModule() {
-  const { t, fmtRelative } = useI18n();
+  const { t, fmtRelative, fmtDateTime, fmtNumber } = useI18n();
   const tl = useMemo(() => scopeT(t, 'insightsApiGateway.apiGatewayModule'), [t]);
+  useState(() => {
+    for (const viewKey of TRIMMED_TABLES) resetSavedDefaultColumns(viewKey, '1');
+    return null;
+  });
   // Capability gate at the module entry — fail-closed, per AGENTS.md
   // ladder/identity policy. The data-source seam exposes the api_gateway_*
   // resources unconditionally (no per-resource RPC capability check is
@@ -1194,10 +1225,11 @@ export function ApiGatewayModule() {
   // Filter state — local only. URL-scoped persistence is a follow-up; the
   // page intentionally remains URL-light so the live tail does not thrash
   // the router on every prepend.
+  const isPhone = usePhoneWidth();
   const [range, setRange] = useState<RangeKey>('1h');
   const [routePackId, setRoutePackId] = useState<string>(() => apiGatewayRoutePackFromLocation());
   const [focusRouteId] = useState<string>(() => apiGatewayFocusRouteFromLocation());
-  const [statusKlass, setStatusKlass] = useState<'' | '2xx' | '3xx' | '4xx' | '5xx'>('');
+  const [statusKlass, setStatusKlass] = useState<StatusClassFilter>('');
   const [sourceFilter, setSourceFilter] = useState<string>('');
   const [rateLimitOnly, setRateLimitOnly] = useState(false);
   const [liveOn, setLiveOn] = useState(false);
@@ -1408,6 +1440,14 @@ export function ApiGatewayModule() {
     window.addEventListener('popstate', syncViewFromLocation);
     return () => window.removeEventListener('popstate', syncViewFromLocation);
   }, []);
+
+  function selectView(next: ApiGatewayView) {
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === 'live') url.searchParams.delete('view');
+    else url.searchParams.set('view', next);
+    window.history.replaceState(window.history.state ?? {}, '', `${url.pathname}${url.search}${url.hash}`);
+  }
 
   // Combined rows: live-prepended first, then base rows. Apply filters.
   const rows = useMemo<ApiCallRow[]>(() => {
@@ -1642,21 +1682,45 @@ export function ApiGatewayModule() {
   }, [last1h]);
 
   // Action handlers ─ Block source + Adjust rate limit (capability-gated).
-  const onBlockSource = useCallback(() => {
+  const onBlockSource = useCallback((sourceId?: string | null) => {
     modal.open({
       title: tl('blockSource'),
-      body: <BlockSourceForm sources={sourceOptions} onClose={() => modal.close()} />,
+      body: (
+        <BlockSourceForm sources={sourceOptions} initialSourceId={sourceId} onClose={() => modal.close()} />
+      ),
     });
   }, [modal, sourceOptions, tl]);
 
-  const onAdjustRateLimit = useCallback(() => {
+  const onAdjustRateLimit = useCallback((sourceId?: string | null) => {
     modal.open({
       title: tl('adjustRateLimit'),
       body: (
-        <AdjustRateLimitForm rateLimits={rateLimitRows} onClose={() => modal.close()} />
+        <AdjustRateLimitForm rateLimits={rateLimitRows} initialSourceId={sourceId} onClose={() => modal.close()} />
       ),
     });
   }, [modal, rateLimitRows, tl]);
+  const sourceActions = useMemo<Array<DataTableAction<ApiCallRow | ApiGatewaySourceControlRow>>>(
+    () => [
+      {
+        label: tl('adjustRateLimit'),
+        icon: 'bolt',
+        capability: CAP.API_GATEWAY_WRITE,
+        disabled: (row) => !rateLimitRows.some((limit) => limit.source_id === row.source_id),
+        disabledReason: () => t('intakeScreens.apiIntake.noLimitYet'),
+        onClick: (row) => onAdjustRateLimit(row.source_id),
+      },
+      {
+        label: tl('blockSource'),
+        icon: 'shield',
+        kind: 'danger',
+        capability: CAP.API_GATEWAY_WRITE,
+        disabled: (row) => !sourceOptions.some((source) => source.id === row.source_id),
+        disabledReason: () => t('intakeScreens.apiIntake.cannotBlock'),
+        onClick: (row) => onBlockSource(row.source_id),
+      },
+    ],
+    [onAdjustRateLimit, onBlockSource, rateLimitRows, sourceOptions, t, tl],
+  );
   const isRefreshingGatewayData =
     callsQ.isFetching ||
     requestsQ.isFetching ||
@@ -1746,6 +1810,17 @@ export function ApiGatewayModule() {
   const columns = useMemo<Array<DataTableColumn<ApiCallRow>>>(
     () => [
       {
+        key: 'occurred_at',
+        label: tl('when'),
+        sortable: true,
+        format: 'datetime',
+        render: (raw) => (
+          <span title={fmtDateTime(String(raw))}>
+            {fmtRelative(String(raw))}
+          </span>
+        ),
+      },
+      {
         key: 'request_id',
         label: tl('request'),
         mono: true,
@@ -1809,7 +1884,6 @@ export function ApiGatewayModule() {
         key: 'duration_ms',
         label: tl('duration'),
         align: 'right',
-        mono: true,
         sortable: true,
         type: 'number',
         render: (raw) => {
@@ -1824,7 +1898,6 @@ export function ApiGatewayModule() {
               label={fill(t('insightsApiGateway.units.ms'), { ms: String(raw) })}
               kind={kind ?? 'neutral'}
               size="xs"
-              className="mono"
               title={
                 kind === null
                   ? tl('responseTimingThresholdsAre')
@@ -1840,21 +1913,10 @@ export function ApiGatewayModule() {
         sortable: true,
         filterable: true,
       },
-      {
-        key: 'occurred_at',
-        label: tl('when'),
-        sortable: true,
-        format: 'datetime',
-        render: (raw) => (
-          <span title={String(raw)} className="mono" style={{ fontSize: 11 }}>
-            {fmtRelative(String(raw))}
-          </span>
-        ),
-      },
     ],
     // W54-D — depend on resolved thresholds so the column tones recompute
     // when the canonical policy resolves after mount.
-    [apiGwThresholds, t, fmtRelative],
+    [apiGwThresholds, t, fmtRelative, fmtDateTime],
   );
 
   const rowActions = useMemo<Array<DataTableAction<ApiCallRow>>>(
@@ -1872,8 +1934,9 @@ export function ApiGatewayModule() {
           }
         },
       },
+      ...(sourceActions as Array<DataTableAction<ApiCallRow>>),
     ],
-    [openRow, t],
+    [openRow, sourceActions, tl],
   );
 
   const readGatewayRequestReadback = useCallback(async (row: ApiGatewayRequestRow): Promise<ApiGatewayRequestRow> => {
@@ -1977,7 +2040,7 @@ export function ApiGatewayModule() {
               </>
             ),
           },
-          { label: tl('intakeState'), value: latest.intake_state ?? tl('pendingConfirmation') },
+          { label: tl('intakeState'), value: latest.intake_state ? requestIntakeLabel(t, latest.intake_state) : tl('pendingConfirmation') },
           { label: tl('providerHandoff'), value: latest.outbound_call_id ?? tl('pendingConfirmation') },
           { label: tl('shipment'), value: latest.tracking_number ?? latest.shipment_id ?? tl('pendingConfirmation') },
         ],
@@ -1990,7 +2053,7 @@ export function ApiGatewayModule() {
         },
       });
     },
-    [canOpenWorkflowContext, drawer, go, readGatewayRequestReadback, tl],
+    [canOpenWorkflowContext, drawer, go, readGatewayRequestReadback, t, tl],
   );
 
   const openGatewayOutboundLifecycle = useCallback(
@@ -2433,7 +2496,7 @@ export function ApiGatewayModule() {
         sortable: true,
         format: 'datetime',
         render: (raw) => (
-          <span title={String(raw)} className="mono" style={{ fontSize: 11 }}>
+          <span title={fmtDateTime(String(raw))}>
             {fmtRelative(String(raw))}
           </span>
         ),
@@ -2459,6 +2522,7 @@ export function ApiGatewayModule() {
       },
       {
         key: 'failure_code',
+        hidden: true,
         label: tl('failure'),
         sortable: true,
         filterable: true,
@@ -2486,14 +2550,26 @@ export function ApiGatewayModule() {
       },
       { key: 'correlation_id', label: tl('trackingKey'), mono: true, sortable: true, filterable: true },
     ],
-    [t, fmtRelative],
+    [t, fmtRelative, fmtDateTime],
   );
 
   // W7 D1-A: column defs for the api_gateway_requests joined projection.
   const requestColumns = useMemo<Array<DataTableColumn<ApiGatewayRequestRow>>>(
     () => [
       {
+        key: 'occurred_at',
+        label: tl('when'),
+        sortable: true,
+        format: 'datetime',
+        render: (raw) => (
+          <span title={fmtDateTime(String(raw))}>
+            {fmtRelative(String(raw))}
+          </span>
+        ),
+      },
+      {
         key: 'request_id',
+        hidden: true,
         label: tl('requestConfirmation'),
         mono: true,
         sortable: true,
@@ -2536,6 +2612,7 @@ export function ApiGatewayModule() {
       },
       {
         key: 'route_pack_name',
+        hidden: true,
         label: tl('routePack'),
         sortable: true,
         filterable: true,
@@ -2601,6 +2678,7 @@ export function ApiGatewayModule() {
       },
       {
         key: 'intake_state',
+        hidden: true,
         label: tl('intakeState'),
         sortable: true,
         filterable: true,
@@ -2614,24 +2692,14 @@ export function ApiGatewayModule() {
       },
       {
         key: 'error_code',
+        hidden: true,
         label: tl('requestOutcome'),
         sortable: true,
         filterable: true,
         render: (raw) => (raw ? <Chip label={tl('needsReview')} kind="warn" size="xs" /> : <span>—</span>),
       },
-      {
-        key: 'occurred_at',
-        label: tl('when'),
-        sortable: true,
-        format: 'datetime',
-        render: (raw) => (
-          <span title={String(raw)} className="mono" style={{ fontSize: 11 }}>
-            {fmtRelative(String(raw))}
-          </span>
-        ),
-      },
     ],
-    [openGatewayShipment, t, fmtRelative],
+    [openGatewayShipment, t, fmtRelative, fmtDateTime],
   );
 
   // W7 D1-B: column defs for the api_routes registry.
@@ -2653,8 +2721,8 @@ export function ApiGatewayModule() {
         sortable: true,
         filterable: true,
         render: (raw, row) => (
-          <div style={{ display: 'grid', gap: 3 }}>
-            <Chip label={String(raw ?? 'global')} kind={String(raw ?? 'global') === 'client' ? 'info' : 'neutral'} size="xs" />
+          <div style={{ display: 'grid', gap: 3, justifyItems: 'start' }}>
+            <Chip label={routeScopeName(t, raw)} kind={String(raw ?? 'global') === 'client' ? 'info' : 'neutral'} size="xs" />
             {row.scope_id ? (
               <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{row.scope_id}</span>
             ) : null}
@@ -2687,7 +2755,7 @@ export function ApiGatewayModule() {
           const ref = routeRequestMappingRef(row);
           const directory = routeMappingDirectoryRow(row);
           return (
-            <div style={{ display: 'grid', gap: 4 }}>
+            <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
               <Chip
                 label={ref ? routeMappingLabel(row) : tl('notLinked')}
                 kind={ref ? 'good' : 'warn'}
@@ -2703,7 +2771,7 @@ export function ApiGatewayModule() {
           );
         },
       },
-      { key: 'route_pack_id', label: tl('routePack'), mono: true, sortable: true, filterable: true },
+      { key: 'route_pack_id', hidden: true, label: tl('routePack'), mono: true, sortable: true, filterable: true },
       {
         key: 'provider_account_readiness',
         label: tl('providerAccount'),
@@ -2746,8 +2814,8 @@ export function ApiGatewayModule() {
           <div>
             <strong>{String(raw)}</strong>
             {row.source_identifier ? (
-              <div className="mono" style={{ fontSize: 11, opacity: 0.72 }}>
-                {row.source_identifier}
+              <div style={{ fontSize: 11, opacity: 0.72 }}>
+                <bdi className="mono">{row.source_identifier}</bdi>
               </div>
             ) : null}
           </div>
@@ -2766,6 +2834,7 @@ export function ApiGatewayModule() {
       },
       {
         key: 'provider_type',
+        hidden: true,
         label: tl('provider'),
         sortable: true,
         filterable: true,
@@ -2782,7 +2851,6 @@ export function ApiGatewayModule() {
             label={typeof raw === 'number' ? fill(t('insightsApiGateway.units.perMinute'), { count: String(raw) }) : '—'}
             kind="info"
             size="xs"
-            className="mono"
           />
         ),
       },
@@ -2792,7 +2860,7 @@ export function ApiGatewayModule() {
         align: 'right',
         sortable: true,
         type: 'number',
-        render: (raw) => <span className="mono">{typeof raw === 'number' ? raw.toLocaleString() : '—'}</span>,
+        render: (raw) => <span className="mono">{typeof raw === 'number' ? fmtNumber(raw) : '—'}</span>,
       },
       {
         key: 'current_usage',
@@ -2802,7 +2870,7 @@ export function ApiGatewayModule() {
         type: 'number',
         render: (raw, row) => (
           <Chip
-            label={typeof raw === 'number' ? raw.toLocaleString() : '—'}
+            label={typeof raw === 'number' ? fmtNumber(raw) : '—'}
             kind={row.saturated ? 'danger' : 'neutral'}
             size="xs"
             className="mono"
@@ -2812,7 +2880,7 @@ export function ApiGatewayModule() {
       { key: 'client_label', label: tl('client'), sortable: true, filterable: true },
       { key: 'sender_label', label: tl('sender'), sortable: true, filterable: true },
     ],
-    [t, tl],
+    [fmtNumber, t, tl],
   );
 
   // Filter requests by route_pack + status class (mirrors live tab where
@@ -2917,13 +2985,6 @@ export function ApiGatewayModule() {
         titleAccent={tl('titleAccent')}
         titlePlain={tl('titlePlain')}
         pills={[
-          <Chip
-            key="src"
-            label={tl('apiIntakeActivity')}
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
           liveOn ? (
             <Chip
               key="live"
@@ -2932,9 +2993,7 @@ export function ApiGatewayModule() {
               size="xs"
               className="mono"
             />
-          ) : (
-            <Chip key="live" label={tl('liveUpdatesPaused')} kind="neutral" size="xs" />
-          ),
+          ) : null,
           realtimeMode ? (
             <Chip
               key="preview"
@@ -2976,6 +3035,22 @@ export function ApiGatewayModule() {
             onClick={() => void refreshGatewayData()}
             disabled={!canRead || isRefreshingGatewayData}
           />,
+          <button
+            key="live"
+            type="button"
+            className={`btn ${liveOn ? 'btn--primary' : 'btn--ghost'}`}
+            aria-pressed={liveOn}
+            disabled={!liveTailAvailable}
+            onClick={() => setLiveOn((on) => !on)}
+            title={t(`insightsApiGateway.filterBar.${
+              !liveTailAvailable ? 'liveUpdatesAreNot' : realtimeMode ? 'followsIncomingApiGateway' : 'runsUpdateChecks'
+            }`)}
+            data-testid="api-gateway-live-toggle"
+          >
+            {t(`insightsApiGateway.filterBar.${
+              !liveTailAvailable ? 'liveTailUnavailable' : liveOn ? 'pauseLiveTail' : 'startLiveTail'
+            }`)}
+          </button>,
           <Button
             key="test-api"
             label={tl('testShipmentApi')}
@@ -2990,7 +3065,7 @@ export function ApiGatewayModule() {
             iconName="shield"
             kind="danger"
             capability={CAP.API_GATEWAY_WRITE}
-            onClick={onBlockSource}
+            onClick={() => onBlockSource()}
           />,
           <Button
             key="rate"
@@ -2998,7 +3073,7 @@ export function ApiGatewayModule() {
             iconName="bolt"
             kind="ghost"
             capability={CAP.API_GATEWAY_WRITE}
-            onClick={onAdjustRateLimit}
+            onClick={() => onAdjustRateLimit()}
           />,
         ]}
       />
@@ -3007,203 +3082,156 @@ export function ApiGatewayModule() {
 
       <KpiStrip kpi={kpi} thresholds={apiGwThresholds ?? null} />
 
-      <FilterBar
-        range={range}
-        onRangeChange={setRange}
-        routePackId={routePackId}
-        onRoutePackChange={setRoutePackId}
-        routePacks={routePackRows}
-        statusKlass={statusKlass}
-        onStatusChange={setStatusKlass}
-        sourceFilter={sourceFilter}
-        onSourceChange={setSourceFilter}
-        sourceOptions={sourceOptions}
-        rateLimitOnly={rateLimitOnly}
-        onRateLimitOnlyChange={setRateLimitOnly}
-        liveOn={liveOn}
-        onLiveChange={setLiveOn}
-        liveTailAvailable={liveTailAvailable}
-        realtimeMode={realtimeMode}
-      />
-
-      {/* W7 D1-A + D1-B: view-switcher tabs surface registered-but-unrendered
-          api_gateway_requests + api_routes resources (registry.js:708 + 737). */}
-      <div
-        className="tabs"
-        role="tablist"
-        aria-label={tl('apiRequestEvidence')}
-        data-testid="api-gateway-view-tabs"
-        style={{ marginBottom: 12 }}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'live'}
-          data-key="live"
-          className={`tabs__tab ${view === 'live' ? 'is-active' : ''}`}
-          onClick={() => setView('live')}
-        >
-          {fill(tl('liveCallsCount'), { count: String(callRows.length + liveRows.length) })}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'requests'}
-          data-key="requests"
-          className={`tabs__tab ${view === 'requests' ? 'is-active' : ''}`}
-          onClick={() => setView('requests')}
-        >
-          {fill(tl('requestsCount'), { count: String(requestRows.length) })}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'auth'}
-          data-key="auth"
-          className={`tabs__tab ${view === 'auth' ? 'is-active' : ''}`}
-          onClick={() => setView('auth')}
-        >
-          {fill(tl('rejectedIntakeCount'), { count: String(authRejectionRows.length) })}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'routes'}
-          data-key="routes"
-          className={`tabs__tab ${view === 'routes' ? 'is-active' : ''}`}
-          onClick={() => setView('routes')}
-        >
-          {fill(tl('routesCount'), { count: String(routeRows.length) })}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={view === 'sources'}
-          data-key="sources"
-          className={`tabs__tab ${view === 'sources' ? 'is-active' : ''}`}
-          onClick={() => setView('sources')}
-        >
-          {fill(tl('sourcesCount'), { count: String(sourceControlRows.length) })}
-        </button>
+      <div data-testid="api-gateway-view-tabs">
+        <IntakeTabs<ApiGatewayView>
+          idPrefix="api-intake"
+          label={tl('apiRequestEvidence')}
+          active={view}
+          onSelect={selectView}
+          tabs={[
+            { id: 'live', label: t('intakeScreens.apiIntake.tabs.live'), count: callsQ.data ? callRows.length + liveRows.length : undefined },
+            { id: 'requests', label: t('intakeScreens.apiIntake.tabs.requests'), count: requestsQ.data ? requestRows.length : undefined },
+            { id: 'auth', label: t('intakeScreens.apiIntake.tabs.rejected'), count: authRejectionsQ.data ? authRejectionRows.length : undefined },
+            { id: 'routes', label: t('intakeScreens.apiIntake.tabs.routes'), count: routesQ.data ? routeRows.length : undefined },
+            { id: 'sources', label: t('intakeScreens.apiIntake.tabs.sources'), count: rateLimitsQ.data ? sourceControlRows.length : undefined },
+          ]}
+        />
       </div>
 
-      {view === 'auth' ? (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '-4px 0 10px' }}>
-          <Button
-            kind="ghost"
-            size="sm"
-            iconName="refresh"
-            label={authRejectionsQ.isFetching ? tl('refreshing') : tl('refreshRejectedRequests')}
-            onClick={() => void authRejectionsQ.refetch()}
-            disabled={authRejectionsQ.isFetching}
-            ariaLabel={tl('refreshRejectedApiRequests')}
-          />
-        </div>
-      ) : null}
+      <div id="api-intake-panel" role="tabpanel" aria-labelledby={`api-intake-tab-${view}`}>
+        <ApiGatewayFilterBar
+          show={VIEW_FILTERS[view]}
+          range={range}
+          onRangeChange={setRange}
+          routePackId={routePackId}
+          onRoutePackChange={setRoutePackId}
+          routePacks={routePackRows}
+          statusKlass={statusKlass}
+          onStatusChange={setStatusKlass}
+          sourceFilter={sourceFilter}
+          onSourceChange={setSourceFilter}
+          sourceOptions={sourceOptions}
+          rateLimitOnly={rateLimitOnly}
+          onRateLimitOnlyChange={setRateLimitOnly}
+        />
 
-      {view === 'live' ? (
-        isError ? (
-          <StateView kind="error" hint={tl('couldNotLoadApi')} />
-        ) : isLoading ? (
-          <StateView kind="loading" hint={tl('loadingApiGatewayRequests')} />
-        ) : rows.length === 0 ? (
-          <StateView
-            kind="empty"
-            title={tl('noMatchingRequests')}
-            hint={tl('tryAWiderWindow')}
-          />
+        {view === 'live' ? (
+          isError ? (
+            <StateView kind="error" hint={tl('couldNotLoadApi')} onRetry={() => void callsQ.refetch()} />
+          ) : isLoading ? (
+            <StateView kind="loading" hint={tl('loadingApiGatewayRequests')} />
+          ) : rows.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={tl('noMatchingRequests')}
+              hint={tl('tryAWiderWindow')}
+            />
+          ) : (
+            <DataTable<ApiCallRow>
+              key="api_call_log"
+              columns={phoneColumns(columns, isPhone, ['status_code', 'path', 'occurred_at'])}
+              rows={rows}
+              viewKey="api_call_log"
+              entityKind="api_request"
+              onRowClick={openRow}
+              rowActions={rowActions}
+            />
+          )
+        ) : view === 'requests' ? (
+          requestsQ.isError ? (
+            <StateView kind="error" hint={tl('couldNotLoadSaved')} onRetry={() => void requestsQ.refetch()} />
+          ) : requestsQ.isLoading ? (
+            <StateView kind="loading" hint={tl('loadingSavedIntakeRequests')} />
+          ) : filteredRequests.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={tl('noMatchingRequests')}
+              hint={tl('tryClearingTheRoute')}
+            />
+          ) : (
+            <DataTable<ApiGatewayRequestRow>
+              key="api_gateway_requests"
+              columns={phoneColumns(requestColumns, isPhone, ['status_code', 'path', 'occurred_at'])}
+              rows={filteredRequests}
+              viewKey="api_gateway_requests"
+              entityKind="api_gateway_request"
+              onRowClick={openGatewayRequestRow}
+              rowActions={requestRowActions}
+            />
+          )
+        ) : view === 'auth' ? (
+          authRejectionsQ.isError ? (
+            <StateView kind="error" hint={tl('couldNotLoadRejected')} onRetry={() => void authRejectionsQ.refetch()} />
+          ) : authRejectionsQ.isLoading ? (
+            <StateView kind="loading" hint={tl('loadingRejectedIntakeRequests')} />
+          ) : filteredAuthRejections.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={tl('noRejectedApiRequests')}
+              hint={tl('invalidOrDisabledSource')}
+            />
+          ) : (
+            <DataTable<ApiGatewayAuthRejectionRow>
+              key="api_gateway_auth_rejections"
+              columns={phoneColumns(authRejectionColumns, isPhone, ['source_label', 'http_status', 'occurred_at'])}
+              rows={filteredAuthRejections}
+              viewKey="api_gateway_auth_rejections"
+              entityKind="api_gateway_auth_rejection"
+              onRowClick={openAuthRejectionRow}
+              rowActions={authRejectionRowActions}
+            />
+          )
+        ) : view === 'routes' ? (
+          routesQ.isError ? (
+            <StateView kind="error" hint={tl('couldNotLoadApi2')} onRetry={() => void routesQ.refetch()} />
+          ) : routesQ.isLoading ? (
+            <StateView kind="loading" hint={tl('loadingApiRoutes')} />
+          ) : filteredRoutes.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={tl('noMatchingRoutes')}
+              hint={tl('tryClearingTheRoute2')}
+            />
+          ) : (
+            <DataTable<ApiRouteRow>
+              key="api_routes"
+              columns={routeColumns}
+              rows={filteredRoutes}
+              viewKey="api_routes"
+              entityKind="api_route"
+              rowActions={routeRowActions}
+            />
+          )
         ) : (
-          <DataTable<ApiCallRow>
-            columns={columns}
-            rows={rows}
-            viewKey="api_call_log"
-            entityKind="api_request"
-            onRowClick={openRow}
-            rowActions={rowActions}
-          />
-        )
-      ) : view === 'requests' ? (
-        requestsQ.isError ? (
-          <StateView kind="error" hint={tl('couldNotLoadSaved')} />
-        ) : requestsQ.isLoading ? (
-          <StateView kind="loading" hint={tl('loadingSavedIntakeRequests')} />
-        ) : filteredRequests.length === 0 ? (
-          <StateView
-            kind="empty"
-            title={tl('noMatchingRequests')}
-            hint={tl('tryClearingTheRoute')}
-          />
-        ) : (
-          <DataTable<ApiGatewayRequestRow>
-            columns={requestColumns}
-            rows={filteredRequests}
-            viewKey="api_gateway_requests"
-            entityKind="api_gateway_request"
-            onRowClick={openGatewayRequestRow}
-            rowActions={requestRowActions}
-          />
-        )
-      ) : view === 'auth' ? (
-        authRejectionsQ.isError ? (
-          <StateView kind="error" hint={tl('couldNotLoadRejected')} />
-        ) : authRejectionsQ.isLoading ? (
-          <StateView kind="loading" hint={tl('loadingRejectedIntakeRequests')} />
-        ) : filteredAuthRejections.length === 0 ? (
-          <StateView
-            kind="empty"
-            title={tl('noRejectedApiRequests')}
-            hint={tl('invalidOrDisabledSource')}
-          />
-        ) : (
-          <DataTable<ApiGatewayAuthRejectionRow>
-            columns={authRejectionColumns}
-            rows={filteredAuthRejections}
-            viewKey="api_gateway_auth_rejections"
-            entityKind="api_gateway_auth_rejection"
-            onRowClick={openAuthRejectionRow}
-            rowActions={authRejectionRowActions}
-          />
-        )
-      ) : view === 'routes' ? (
-        routesQ.isError ? (
-          <StateView kind="error" hint={tl('couldNotLoadApi2')} />
-        ) : routesQ.isLoading ? (
-          <StateView kind="loading" hint={tl('loadingApiRoutes')} />
-        ) : filteredRoutes.length === 0 ? (
-          <StateView
-            kind="empty"
-            title={tl('noMatchingRoutes')}
-            hint={tl('tryClearingTheRoute2')}
-          />
-        ) : (
-          <DataTable<ApiRouteRow>
-            columns={routeColumns}
-            rows={filteredRoutes}
-            viewKey="api_routes"
-            entityKind="api_route"
-            rowActions={routeRowActions}
-          />
-        )
-      ) : (
-        sourceDirectoryQ.isError || rateLimitsQ.isError ? (
-          <StateView kind="error" hint={tl('couldNotLoadApi3')} />
-        ) : sourceDirectoryQ.isLoading || rateLimitsQ.isLoading ? (
-          <StateView kind="loading" hint={tl('loadingApiGatewaySource')} />
-        ) : sourceControlRows.length === 0 ? (
-          <StateView
-            kind="empty"
-            title={tl('noApiSources')}
-            hint={tl('createOrBindAn')}
-          />
-        ) : (
-          <DataTable<ApiGatewaySourceControlRow>
-            columns={sourceControlColumns}
-            rows={sourceControlRows}
-            viewKey="api_gateway_source_controls"
-            entityKind="api_gateway_source"
-          />
-        )
-      )}
+          sourceDirectoryQ.isError || rateLimitsQ.isError ? (
+            <StateView
+              kind="error"
+              hint={tl('couldNotLoadApi3')}
+              onRetry={() => {
+                void sourceDirectoryQ.refetch();
+                void rateLimitsQ.refetch();
+              }}
+            />
+          ) : sourceDirectoryQ.isLoading || rateLimitsQ.isLoading ? (
+            <StateView kind="loading" hint={tl('loadingApiGatewaySource')} />
+          ) : sourceControlRows.length === 0 ? (
+            <StateView
+              kind="empty"
+              title={tl('noApiSources')}
+              hint={tl('createOrBindAn')}
+            />
+          ) : (
+            <DataTable<ApiGatewaySourceControlRow>
+              key="api_gateway_source_controls"
+              columns={sourceControlColumns}
+              rows={sourceControlRows}
+              viewKey="api_gateway_source_controls"
+              entityKind="api_gateway_source"
+              rowActions={sourceActions as Array<DataTableAction<ApiGatewaySourceControlRow>>}
+            />
+          )
+        )}
+      </div>
 
       {drawer.node}
       {modal.node}
@@ -3253,8 +3281,11 @@ function kpiWindowLabel(windowMs: number | undefined, t: Translate): string {
 }
 
 function KpiStrip({ kpi, thresholds }: KpiStripProps) {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.kpiStrip');
+  // With no calls there is no rate and no speed, so none is shown as good.
+  const quiet = kpi.total === 0;
+  const noCalls = t('intakeScreens.apiIntake.noCalls');
   const errorPct = kpi.total === 0 ? 0 : (kpi.errors / kpi.total) * 100;
   // Strict no-fallback: pass thresholds through unchanged. When a
   // boundary is undefined, the corresponding tone falls through to
@@ -3299,233 +3330,45 @@ function KpiStrip({ kpi, thresholds }: KpiStripProps) {
       : fill(tl('errorsOfTotal'), { errors: String(kpi.errors), total: String(kpi.total) });
   const latencyDelta =
     latencyWarn == null || latencyDanger == null
-      ? fill(tl('policySettingMissing'), { setting: 'api_gateway_thresholds.latency_p95_warn_ms/danger_ms' })
+      ? t('intakeScreens.apiIntake.noAlertLevel')
       : kpi.p95Latency >= latencyWarn
         ? fill(tl('overSloLatencywarnMs'), { latencyWarn: String(latencyWarn) })
         : tl('withinSlo');
   const rateDelta =
     rateLimitedWarn == null || rateLimitedDanger == null
-      ? fill(tl('policySettingMissing'), { setting: 'api_gateway_thresholds.rate_limited_warn_count/danger_count' })
+      ? t('intakeScreens.apiIntake.noAlertLevel')
       : kpi.rateLimited > 0
         ? tl('rateLimitedResponses')
         : tl('noSaturation');
   return (
     <div
-      className="kpi-strip"
+      className="kpi-strip kpi-strip--compact"
       data-testid="api-gateway-kpi-strip"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-        gap: 12,
-        marginBottom: 16,
-      }}
     >
       <KPICard
         label={fill(tl('requestsWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={kpi.total.toLocaleString()}
+        value={fmtNumber(kpi.total)}
         tone="info"
         delta={tCount('insightsApiGateway.kpiStrip.errorsCount', kpi.errors)}
       />
       <KPICard
         label={fill(tl('errorRateWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={pct(kpi.errors, kpi.total)}
-        tone={errorTone}
-        delta={errorDelta}
+        value={quiet ? '—' : pct(kpi.errors, kpi.total)}
+        tone={quiet ? 'neutral' : errorTone}
+        delta={quiet ? noCalls : errorDelta}
       />
       <KPICard
         label={fill(tl('p95LatencyWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={fill(t('insightsApiGateway.units.ms'), { ms: kpi.p95Latency.toLocaleString() })}
-        tone={latencyTone}
-        delta={latencyDelta}
+        value={quiet ? '—' : fill(t('insightsApiGateway.units.ms'), { ms: fmtNumber(kpi.p95Latency) })}
+        tone={quiet ? 'neutral' : latencyTone}
+        delta={quiet ? noCalls : latencyDelta}
       />
       <KPICard
         label={fill(tl('rateLimitedWindowlabel'), { windowLabel: String(windowLabel) })}
-        value={kpi.rateLimited.toLocaleString()}
+        value={fmtNumber(kpi.rateLimited)}
         tone={rateTone}
         delta={rateDelta}
       />
-    </div>
-  );
-}
-
-// ─── Filter bar ───────────────────────────────────────────────────────────
-
-interface FilterBarProps {
-  range: RangeKey;
-  onRangeChange: (next: RangeKey) => void;
-  routePackId: string;
-  onRoutePackChange: (id: string) => void;
-  routePacks: RoutePackRow[];
-  statusKlass: '' | '2xx' | '3xx' | '4xx' | '5xx';
-  onStatusChange: (next: '' | '2xx' | '3xx' | '4xx' | '5xx') => void;
-  sourceFilter: string;
-  onSourceChange: (next: string) => void;
-  sourceOptions: Array<{ id: string; label: string }>;
-  rateLimitOnly: boolean;
-  onRateLimitOnlyChange: (next: boolean) => void;
-  liveOn: boolean;
-  onLiveChange: (next: boolean) => void;
-  liveTailAvailable: boolean;
-  realtimeMode: boolean;
-}
-
-const CHIP_BTN_STYLE: CSSProperties = {
-  background: 'none',
-  border: 0,
-  padding: 0,
-  cursor: 'pointer',
-};
-
-function FilterBar({
-  range,
-  onRangeChange,
-  routePackId,
-  onRoutePackChange,
-  routePacks,
-  statusKlass,
-  onStatusChange,
-  sourceFilter,
-  onSourceChange,
-  sourceOptions,
-  rateLimitOnly,
-  onRateLimitOnlyChange,
-  liveOn,
-  onLiveChange,
-  liveTailAvailable,
-  realtimeMode,
-}: FilterBarProps) {
-  const { t } = useI18n();
-  const tl = scopeT(t, 'insightsApiGateway.filterBar');
-  // W27-cycle-D §7 — derive the FilterBar range options from the canonical
-  // `RANGE_OPTIONS` SSOT in `_shared.ts` instead of duplicating the key list +
-  // label record inline. Filter to the four windows surfaced by the api-gateway
-  // FilterBar (1h/24h/7d/all). New ranges added upstream automatically light
-  // up the helper map; the FilterBar stays opt-in via this filter.
-  const FILTER_BAR_RANGES = new Set<RangeKey>(['1h', '24h', '7d', 'all']);
-  const ranges: RangeKey[] = RANGE_OPTIONS
-    .filter((r) => FILTER_BAR_RANGES.has(r.key))
-    .map((r) => r.key);
-  const rangeLabel: Record<RangeKey, string> = RANGE_OPTIONS.reduce(
-    (acc, r) => {
-      acc[r.key] = r.label;
-      return acc;
-    },
-    {} as Record<RangeKey, string>,
-  );
-  return (
-    <div className="view-bar" data-testid="api-gateway-filter-bar">
-      <div className="view-bar__group" role="group" aria-label={tl('timeRange')}>
-        <span className="eyebrow" aria-hidden>{tl('window')}</span>
-        {ranges.map((r) => (
-          <button
-            key={r}
-            type="button"
-            aria-pressed={range === r}
-            data-range={r}
-            onClick={() => onRangeChange(r)}
-            style={CHIP_BTN_STYLE}
-          >
-            <Chip
-              label={rangeLabel[r] ?? r}
-              kind={range === r ? 'info' : 'neutral'}
-              size="xs"
-              className="mono"
-            />
-          </button>
-        ))}
-      </div>
-      <div className="view-bar__group" role="group" aria-label={tl('statusClass')}>
-        <span className="eyebrow" aria-hidden>{tl('status')}</span>
-        <button
-          type="button"
-          aria-pressed={statusKlass === ''}
-          onClick={() => onStatusChange('')}
-          style={CHIP_BTN_STYLE}
-        >
-          <Chip label={tl('all')} kind={statusKlass === '' ? 'info' : 'neutral'} size="xs" className="mono" />
-        </button>
-        {STATUS_CLASSES.map((s) => {
-          // W27-cycle-D §6 — tone resolves through the canonical
-          // `api_status_class` lookup catalog (2xx/3xx/4xx/5xx). The helper
-          // mirrors `statusKind` from `_api-gateway.helpers.ts` (which
-          // operates on integer status codes); here we resolve directly off
-          // the class label since the FilterBar uses the class string.
-          const tone: ChipKind =
-            (lookupRow('api_status_class', s)?.tone as ChipKind | undefined) ?? 'danger';
-          return (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={statusKlass === s}
-              data-status={s}
-              onClick={() => onStatusChange(s)}
-              style={CHIP_BTN_STYLE}
-            >
-              <Chip label={s} kind={statusKlass === s ? tone : 'neutral'} size="xs" className="mono" />
-            </button>
-          );
-        })}
-      </div>
-      <div className="view-bar__group">
-        <label className="eyebrow" htmlFor="apigw-route-pack">{tl('routePack')}</label>
-        <select
-          id="apigw-route-pack"
-          value={routePackId}
-          onChange={(e) => onRoutePackChange(e.target.value)}
-        >
-          <option value="">{tl('allPacks')}</option>
-          {routePacks.map((p) => (
-            <option key={p.id} value={p.id}>
-              {/* W13-2: rendered name only — `version` was a fictional FE field. */}
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="view-bar__group">
-        <label className="eyebrow" htmlFor="apigw-source">{tl('source')}</label>
-        <select
-          id="apigw-source"
-          value={sourceFilter}
-          onChange={(e) => onSourceChange(e.target.value)}
-        >
-          <option value="">{tl('allSources')}</option>
-          {sourceOptions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <button
-        type="button"
-        className={`btn btn--sm ${rateLimitOnly ? 'btn--primary' : 'btn--ghost'}`}
-        aria-pressed={rateLimitOnly}
-        onClick={() => onRateLimitOnlyChange(!rateLimitOnly)}
-        title={tl('filterToRateLimited')}
-      >
-        {rateLimitOnly ? tl('rateLimitedOnlyOn') : tl('rateLimitedOnly')}
-      </button>
-      <div className="view-bar__spacer" />
-      <button
-        type="button"
-        className={`btn btn--sm ${liveOn ? 'btn--primary' : 'btn--ghost'}`}
-        aria-pressed={liveOn}
-        disabled={!liveTailAvailable}
-        onClick={() => {
-          if (liveTailAvailable) onLiveChange(!liveOn);
-        }}
-        title={
-          liveTailAvailable
-            ? realtimeMode
-              ? tl('followsIncomingApiGateway')
-              : tl('runsUpdateChecks')
-            : tl('liveUpdatesAreNot')
-        }
-        data-testid="api-gateway-live-toggle"
-      >
-        {liveTailAvailable ? (liveOn ? tl('pauseLiveTail') : tl('startLiveTail')) : tl('liveTailUnavailable')}
-      </button>
     </div>
   );
 }
@@ -3562,7 +3405,7 @@ interface ApiCallDrawerBodyProps {
 }
 
 function ApiGatewayAuthRejectionDrawerBody({ row }: { row: ApiGatewayAuthRejectionRow }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.apiGatewayAuthRejectionDrawerBody');
   const requestPath = redactGatewayTokenPath(
     row.query_string ? `${row.path ?? '—'}?${row.query_string}` : row.path ?? '—',
@@ -3585,7 +3428,7 @@ function ApiGatewayAuthRejectionDrawerBody({ row }: { row: ApiGatewayAuthRejecti
     { key: 'client', label: tl('client'), value: row.client_label ?? (row.client_id ? tl('linkedClient') : '—') },
     { key: 'sender', label: tl('sender'), value: row.sender_label ?? (row.sender_id ? tl('linkedSender') : '—') },
     { key: 'token_fingerprint', label: tl('tokenCheck'), value: row.token_fingerprint ? tl('completed') : '—' },
-    { key: 'occurred_at', label: tl('rejectedAt'), value: row.occurred_at, mono: true },
+    { key: 'occurred_at', label: tl('rejectedAt'), value: fmtDateTime(row.occurred_at) },
   ];
 
   return (
@@ -3623,7 +3466,7 @@ function ApiGatewayAuthRejectionDrawerBody({ row }: { row: ApiGatewayAuthRejecti
 }
 
 function ApiGatewayRequestDrawerBody({ row, route }: { row: ApiGatewayRequestRow; route?: ApiRouteRow | null }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.apiGatewayRequestDrawerBody');
   const headerEntries = Object.entries(row.request_headers ?? {}).filter(([, value]) => value != null);
   const requestPath = redactGatewayTokenPath(row.query_string ? `${row.path}?${row.query_string}` : row.path);
@@ -3652,9 +3495,9 @@ function ApiGatewayRequestDrawerBody({ row, route }: { row: ApiGatewayRequestRow
     { key: 'outbound_call_id_value', label: tl('providerCallId'), value: row.outbound_call_id ?? '-', mono: true },
     { key: 'outbound_status', label: tl('providerStatus'), value: providerStatusLabel(t, row.outbound_status) },
     { key: 'shipment', label: tl('shipment'), value: row.tracking_number ?? row.shipment_id ?? '—', mono: !row.tracking_number },
-    { key: 'shipment_status', label: tl('shipmentStatus'), value: row.shipment_status ?? '—', mono: true },
+    { key: 'shipment_status', label: tl('shipmentStatus'), value: row.shipment_status ? <LookupChip category="shipment_status" value={row.shipment_status} /> : '—' },
     { key: 'settings_resolution_id', label: tl('settingsConfirmation'), value: row.settings_resolution_id ? tl('confirmed') : '—' },
-    { key: 'occurred_at', label: tl('received'), value: row.occurred_at, mono: true },
+    { key: 'occurred_at', label: tl('received'), value: fmtDateTime(row.occurred_at) },
   ];
 
   return (
@@ -3792,30 +3635,22 @@ function ApiCallDrawerBody({ row, rateRow, provider, usagePctWarn, downstreamDom
         </div>
         <div style={{ minWidth: 100 }}>
           <Chip label={String(row.status_code)} kind={statusKind(row.status_code)} size="xs" className="mono" />
-          <div className="mono" style={{ marginTop: 4, fontSize: 11 }}>
+          <div style={{ marginTop: 4, fontSize: 11 }}>
             {formatOptionalDurationMs(row.duration_ms, t)}
           </div>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="tabs" role="tablist" aria-label={t('insightsApiGateway.apiCallDrawerBody.apiRequestDrawerTabs')}>
-        {drawerTabs(t).map((entry) => (
-          <button
-            key={entry.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === entry.id}
-            data-key={entry.id}
-            className={`tabs__tab ${tab === entry.id ? 'is-active' : ''}`}
-            onClick={() => setTab(entry.id)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
+      <IntakeTabs<DrawerTab>
+        idPrefix="api-call"
+        label={t('insightsApiGateway.apiCallDrawerBody.apiRequestDrawerTabs')}
+        tabs={drawerTabs(t)}
+        active={tab}
+        onSelect={setTab}
+      />
 
-      <div style={{ marginTop: 14 }}>
+      <div id="api-call-panel" role="tabpanel" aria-labelledby={`api-call-tab-${tab}`} style={{ marginTop: 14 }}>
         {tab === 'request' ? <RequestTab row={row} /> : null}
         {tab === 'response' ? <ResponseTab row={row} /> : null}
         {tab === 'latency' ? <LatencyTab row={row} provider={provider} downstreamDominancePct={downstreamDominancePct} /> : null}
@@ -3829,7 +3664,7 @@ function ApiCallDrawerBody({ row, rateRow, provider, usagePctWarn, downstreamDom
 // ─── Tab: Request ─────────────────────────────────────────────────────────
 
 function RequestTab({ row }: { row: ApiCallRow }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.requestTab');
   // W14-2: dropped fictional `source_ip` + `source_kind` per
   // `__audit__/SCHEMA-DRIFT/INSIGHTS.md §1`. The canonical projection view
@@ -3842,7 +3677,7 @@ function RequestTab({ row }: { row: ApiCallRow }) {
     { key: 'route_id', label: tl('route'), value: row.route_id ? tl('linkedRoute') : '—' },
     { key: 'route_pack_id', label: tl('routePack'), value: row.route_pack_id ? tl('linkedRoutePack') : '—' },
     { key: 'source_id', label: tl('source'), value: row.source_id ? tl('linkedSource') : '—' },
-    { key: 'occurred_at', label: tl('when'), value: row.occurred_at, mono: true },
+    { key: 'occurred_at', label: tl('when'), value: fmtDateTime(row.occurred_at) },
   ];
   const hasRequestHeaders = row.has_request_headers
     ?? Object.values(row.request_headers ?? {}).some((value) => value != null);
@@ -3867,7 +3702,7 @@ function ResponseTab({ row }: { row: ApiCallRow }) {
   const kvRows: KvRow[] = [
     { key: 'status_code', label: tl('status'), value: row.status_code, mono: true },
     { key: 'error_code', label: tl('requestOutcome'), value: row.error_code ? tl('needsReview') : '—' },
-    { key: 'duration_ms', label: tl('duration'), value: formatOptionalDurationMs(row.duration_ms, t), mono: true },
+    { key: 'duration_ms', label: tl('duration'), value: formatOptionalDurationMs(row.duration_ms, t) },
     { key: 'response_size_bytes', label: tl('responseSize'), value: fill(t('insightsApiGateway.units.bytes'), { count: row.response_size_bytes.toLocaleString() }), mono: true },
   ];
   return (
@@ -3900,7 +3735,7 @@ function LatencyTab({
   // to an inline `?? 30` literal.
   downstreamDominancePct: number | undefined;
 }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.latencyTab');
   // Segmented bar — gateway own time vs downstream provider time. The
   // canonical gateway projection does not yet split these explicitly so we
@@ -3994,14 +3829,13 @@ function LatencyTab({
         <KvGrid
           rows={[
             { key: 'provider_id', label: tl('provider'), value: provider.provider_id, mono: true },
-            { key: 'status', label: tl('status'), value: provider.status, lookup: 'provider_health_status' },
+            { key: 'status', label: tl('status'), value: <LookupChip category="provider_health_status" value={provider.status} /> },
             {
               key: 'latency_ms',
               label: tl('latency'),
               value: downstream == null ? '—' : fill(t('insightsApiGateway.units.ms'), { ms: String(downstream) }),
-              mono: true,
             },
-            { key: 'occurred_at', label: tl('when'), value: provider.occurred_at, mono: true },
+            { key: 'occurred_at', label: tl('when'), value: fmtDateTime(provider.occurred_at) },
             { key: 'error_message', label: tl('note'), value: provider.error_message ?? '—' },
           ]}
         />
@@ -4015,7 +3849,7 @@ function LatencyTab({
 // ─── Tab: Rate limit ──────────────────────────────────────────────────────
 
 function RateLimitTab({ row, rateRow, usagePctWarn }: { row: ApiCallRow; rateRow: RateLimitRow | null; usagePctWarn: number }) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.rateLimitTab');
   // W14-2: dropped fictional per-route fields (`route_id`, `route_path`,
   // `route_method`) per `__audit__/SCHEMA-DRIFT/INSIGHTS.md §2`. Canonical
@@ -4044,7 +3878,7 @@ function RateLimitTab({ row, rateRow, usagePctWarn }: { row: ApiCallRow; rateRow
           { key: 'limit_per_min', label: tl('limitMin'), value: rateRow.limit_per_min, mono: true },
           { key: 'limit_per_hour', label: tl('limitHour'), value: rateRow.limit_per_hour ?? rateRow.limit_per_min * 60, mono: true },
           { key: 'current_usage', label: tl('currentUsage'), value: rateRow.current_usage, mono: true },
-          { key: 'window_start', label: tl('windowStart'), value: rateRow.window_start, mono: true },
+          { key: 'window_start', label: tl('windowStart'), value: rateRow.window_start ? fmtDateTime(rateRow.window_start) : '—' },
         ]}
       />
       <div className="eyebrow" style={{ marginTop: 12 }}>{tl('windowSaturation')}</div>
@@ -5073,15 +4907,17 @@ function ApiGatewayShipmentTestForm({
 
 function BlockSourceForm({
   sources,
+  initialSourceId,
   onClose,
 }: {
   sources: Array<{ id: string; label: string }>;
+  initialSourceId?: string | null;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const tl = scopeT(t, 'insightsApiGateway.blockSourceForm');
   const allowed = useCapability(CAP.API_GATEWAY_WRITE);
-  const [sourceId, setSourceId] = useState(sources[0]?.id ?? '');
+  const [sourceId, setSourceId] = useState(initialSourceId || (sources[0]?.id ?? ''));
   const [reason, setReason] = useState('');
   const blockSource = useBlockApiGatewaySource();
   return (
@@ -5095,14 +4931,14 @@ function BlockSourceForm({
             source_id: sourceId,
             reason: reason || undefined,
           });
-          pushToast(fill(tl('sourceBlockedSourceid'), { sourceId: String(sourceId) }), 'good');
+          pushToast(fill(tl('sourceBlockedSourceid'), { sourceId: sources.find((s) => s.id === sourceId)?.label ?? sourceId }), 'good');
           onClose();
         } catch (err) {
           const message = err instanceof Error ? err.message : tl('blockFailed');
           pushToast(message, 'danger');
         }
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 320 }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 'min(320px, 100%)' }}
     >
       <label className="eyebrow" htmlFor="block-source">{tl('source')}</label>
       <select
@@ -5161,9 +4997,11 @@ function BlockSourceForm({
 
 function AdjustRateLimitForm({
   rateLimits,
+  initialSourceId,
   onClose,
 }: {
   rateLimits: RateLimitRow[];
+  initialSourceId?: string | null;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -5182,7 +5020,9 @@ function AdjustRateLimitForm({
     | undefined;
   const defaultRateLimitPerMin = apiGwThresholds?.default_rate_limit_per_min;
   const policyMissing = defaultRateLimitPerMin == null;
-  const [bucketId, setBucketId] = useState(rateLimits[0]?.id ?? '');
+  const [bucketId, setBucketId] = useState(
+    (rateLimits.find((row) => row.source_id === initialSourceId) ?? rateLimits[0])?.id ?? '',
+  );
   const bucket = rateLimits.find((b) => b.id === bucketId) ?? rateLimits[0] ?? null;
   const [limit, setLimit] = useState<number | null>(
     bucket?.limit_per_min ?? defaultRateLimitPerMin ?? null,
@@ -5212,7 +5052,7 @@ function AdjustRateLimitForm({
           pushToast(message, 'danger');
         }
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 360 }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 'min(360px, 100%)' }}
     >
       {policyMissing ? (
         <Chip
@@ -5224,6 +5064,7 @@ function AdjustRateLimitForm({
       <label className="eyebrow" htmlFor="rate-bucket">{tl('bucket')}</label>
       <select
         id="rate-bucket"
+        style={{ width: '100%', minWidth: 0 }}
         value={bucketId}
         onChange={(e) => setBucketId(e.target.value)}
         required

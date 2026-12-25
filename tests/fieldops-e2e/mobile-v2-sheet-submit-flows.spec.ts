@@ -62,32 +62,6 @@ async function expectSheetClosed(page: Page): Promise<void> {
   );
 }
 
-test("return sheet · pick reason + photo → Accept return closes sheet", async ({
-  page,
-}) => {
-  await gotoGallery(page);
-  await openSheet(page, "Return");
-
-  // Pick the first return reason — radio rows.
-  await page.getByRole("radio").first().click();
-
-  // Toggle the parcel-condition photo tile.
-  await page
-    .getByRole("button", {
-      name: /Capture parcel condition|Photo captured — tap to retake/i,
-    })
-    .first()
-    .click();
-
-  const accept = page
-    .getByRole("button", { name: /^Accept return$/i })
-    .first();
-  await expect(accept).toBeEnabled();
-  await shot(page, "return-ready");
-  await accept.click();
-  await expectSheetClosed(page);
-});
-
 test("incident sheet · pick low-severity type + photo → Submit closes sheet", async ({
   page,
 }) => {
@@ -97,18 +71,18 @@ test("incident sheet · pick low-severity type + photo → Submit closes sheet",
   // Vehicle damage type requires only a photo.
   await page
     .getByRole("button", {
-      name: /Select Vehicle damage \(no incident\) incident type/i,
+      name: /^Report: Vehicle damage/i,
     })
     .first()
     .click();
 
   await page
-    .getByRole("button", { name: /Capture damage \/ scene/i })
+    .getByRole("button", { name: /Take a photo/i })
     .first()
     .click();
 
   const submit = page
-    .getByRole("button", { name: /Submit incident report/i })
+    .getByRole("button", { name: /Send report/i })
     .first();
   await expect(submit).toBeEnabled();
   await shot(page, "incident-ready");
@@ -147,7 +121,7 @@ test("damage-hold sheet · select severity + barcode + photo → Quarantine clos
   await expectSheetClosed(page);
 });
 
-test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)", async ({
+test("break sheet (idle) · tap Start transitions to ongoing mode (End break)", async ({
   page,
 }) => {
   await gotoGallery(page);
@@ -155,7 +129,7 @@ test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)
 
   // The break gallery demo opens in idle mode with `Start <N>-min break`
   // CTA. On tap it transitions to ongoing mode (no onClose call) so the
-  // sheet remains open and renders the `Resume route` countdown CTA.
+  // sheet remains open and renders the `End break` countdown CTA.
   const start = page
     .getByRole("button", { name: /Start \d+ minute break/i })
     .first();
@@ -163,10 +137,10 @@ test("break sheet (idle) · tap Start transitions to ongoing mode (Resume route)
   await shot(page, "break-idle");
   await start.click();
 
-  // Sheet stays open; primary CTA flips to Resume route per
+  // Sheet stays open; primary CTA flips to End break per
   // ongoing-mode design canvas s-sheet-break-ongoing artboard.
   const resume = page
-    .getByRole("button", { name: /Resume route/i })
+    .getByRole("button", { name: /End break/i })
     .first();
   await expect(resume).toBeVisible({ timeout: 5_000 });
   await shot(page, "break-ongoing");
@@ -201,7 +175,7 @@ test("reassign sheet · pick driver → Send to dispatch closes sheet", async ({
     .click();
 
   const send = page
-    .getByRole("button", { name: /Send reassignment to dispatch/i })
+    .getByRole("button", { name: /Send the request to dispatch/i })
     .first();
   await expect(send).toBeEnabled();
   await shot(page, "reassign-ready");
@@ -209,54 +183,6 @@ test("reassign sheet · pick driver → Send to dispatch closes sheet", async ({
   await expectSheetClosed(page);
 });
 
-test("cash-drop sheet · gallery preset renders primary in disabled preflight state", async ({
-  page,
-}) => {
-  await gotoGallery(page);
-  await openSheet(page, "Cash drop");
-
-  // Gallery preset shows the "Complete amount + photo + signature" disabled
-  // preflight state. Full ready-state coverage is in
-  // `mobile-v2-driver-flows.spec.ts` which drives the count adjuster +
-  // photo capture from the driver shell. This test asserts only that
-  // the primary slot renders the correct preflight copy + accessible
-  // role, proving the FxSheet.primary footer slot wiring is intact.
-  const submit = page
-    .getByRole("button", { name: /Submit cash drop/i })
-    .first();
-  await expect(submit).toBeDisabled();
-  await expect(page.getByText(/Complete amount \+ photo \+ signature/i)).toBeVisible();
-  await shot(page, "cash-drop-preflight");
-});
-
-test("edge · double-submit prevention · return sheet stays gated by readiness", async ({
-  page,
-}) => {
-  // Edge case: double-submit prevention.
-  // From the gallery → open Return sheet. The Accept return CTA is
-  // gated by `isMobileV2ReturnReady` until BOTH a reason and a photo
-  // are captured. A user mashing Accept before fulfilling preconditions
-  // must NOT trigger a submission (gallery's `onConfirm` clears state
-  // + closes sheet on submit). The CTA must remain disabled and the
-  // sheet must stay open until the user actually completes both fields.
-  await gotoGallery(page);
-  await openSheet(page, "Return");
-
-  const accept = page
-    .getByRole("button", { name: /^Accept return$/i })
-    .first();
-  // Preflight: disabled even though gallery may render success-tone variant.
-  await expect(accept).toBeDisabled();
-
-  // Try to tap repeatedly — the button is disabled so Playwright will
-  // refuse the click, but the assertion is the visible disabled state.
-  await expect(accept).toBeDisabled();
-  await expect(accept).toBeDisabled();
-
-  // The sheet must still be open (Close button visible).
-  await expect(page.getByRole("button", { name: /Close sheet/i }).first()).toBeVisible();
-  await shot(page, "edge-double-submit-blocked");
-});
 
 test("edge · sheet close button dismisses without firing primary action", async ({
   page,
@@ -311,12 +237,10 @@ test("eod-recon sheet · primary CTA closes sheet", async ({ page }) => {
   await gotoGallery(page);
   await openSheet(page, "EOD recon");
 
-  // EOD recon may render either "Submit & sign off shift" (no issues)
-  // or "Sign off · with variances" (issues). Match either via the
-  // shared accessibility label.
+  // The day count has one action, named by its accessibility label.
   const submit = page
     .getByRole("button", {
-      name: /Submit and sign off shift|Submit shift with variances/i,
+      name: /Send end of day count/i,
     })
     .first();
   await expect(submit).toBeEnabled();

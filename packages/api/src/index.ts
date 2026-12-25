@@ -581,6 +581,60 @@ export type UiShipmentTimeline = {
   timeline_events?: UiShipmentTimelineEvent[] | null;
 };
 
+export type UiShipmentChangeRequestType = "reschedule_date" | "location_change";
+
+/** What a sender may ask to change on one of their shipments, and what was asked before. */
+export type UiShipmentChangeRequestStatus = {
+  ok: boolean;
+  error?: { code?: string | null } | null;
+  shipment_id?: string;
+  request_types?: {
+    request_type: UiShipmentChangeRequestType;
+    allowed: boolean;
+    reason?: string | null;
+    pending_support_case_id?: string | null;
+    available_dates?: string[] | null;
+  }[];
+  requests?: {
+    support_case_id: string;
+    request_type: UiShipmentChangeRequestType;
+    requested_by: "sender" | "recipient";
+    state: "pending_review" | "apply_failed" | "applied" | "rejected";
+    requested_value?: {
+      requested_date?: string | null;
+      address_text?: string | null;
+      short_national_address?: string | null;
+      landmark?: string | null;
+      drop_point?: string | null;
+      map_pin?: { lat: number; lng: number } | null;
+    } | null;
+    decision_reason?: string | null;
+    created_at: string;
+    resolved_at?: string | null;
+  }[];
+};
+
+export type UiShipmentChangeRequestInput = {
+  shipment_id: string;
+  /** One UUID per request the person makes; sending it again returns the first result. */
+  client_request_id: string;
+} & (
+  | { request_type: "reschedule_date"; payload: { requested_date: string; notes?: string } }
+  | {
+      request_type: "location_change";
+      payload: { address_text: string; short_national_address: string; map_pin: { lat: number; lng: number }; notes?: string };
+    }
+);
+
+export type UiShipmentChangeRequestResult = {
+  ok: boolean;
+  submitted?: boolean;
+  deduped?: boolean;
+  support_case_id?: string;
+  outcome?: string;
+  error?: { code?: string | null; reason?: string | null; support_case_id?: string | null } | null;
+};
+
 export type UiShipmentPodAsset = {
   shipment_id: string;
   shipment_action_id?: string | null;

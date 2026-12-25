@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { mkdir } = require('node:fs/promises');
+const { mkdir, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { appOrigins, coreScreens, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
@@ -9,12 +9,16 @@ const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
 const messages = require('../../packages/config/messages/' + locale + '.json');
-// Each Next.js app's empty Shipments title: Console keeps the resource wording, Portal names shipments.
-const emptyMessages = {
-  console: messages.ui.resourcePage.table.empty,
-  portal: messages.ui.portalShipmentList.empty.title,
+const portalWords = area => require('../../apps/portal/messages/areas/' + locale + '/' + area + '.json');
+// The Portal list keeps its frame and names its state; each state has one piece of text or skeleton to show.
+const portalMarkers = {
+  loading: list => list.getByRole('status').locator(':scope > div').first(),
+  empty: list => list.getByText(portalWords('shipments').empty, { exact: true }),
+  error: list => list.getByRole('alert'),
 };
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
+// Each capture's record names the commit the job checked out, so Design reviews screens at one exact commit.
+const commit = process.env.GITHUB_SHA;
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
 const viewports = {
   desktop: { width: 1440, height: 900 },
@@ -23,6 +27,7 @@ const viewports = {
 let fixture;
 
 test.beforeAll(async () => {
+  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error('Preview captures require the checked-out GITHUB_SHA');
   await mkdir(output, { recursive: true });
   fixture = await startFixture();
 });
@@ -37,6 +42,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
         const path = v2 ? '/operate/shipments' : '/resources/shipments';
         const reader = app === 'portal' ? 'sender_user' : 'dispatcher';
         const checkpoint = stage => console.log('\nSWEEP', app, locale, theme, size, stage);
+        let activeRole;
 
         async function check(state, code, run) {
           try {
@@ -52,6 +58,7 @@ for (const app of ['console', 'console-v2', 'portal']) {
 
         async function withPage(role, state, capture, route = path) {
           checkpoint('session');
+          activeRole = role;
           const account = await check(state, 'new-session', () => fixture.session(role, state));
           const context = await check(state, 'new-context', () => browser.newContext({
             baseURL, viewport, colorScheme: theme, reducedMotion: 'reduce',
@@ -179,16 +186,31 @@ for (const app of ['console', 'console-v2', 'portal']) {
             if (!v2) await expect(page.locator('[data-evidence-mask="context-identity"]')).not.toHaveCount(0);
             await assertMasksUncovered(masks);
           });
+          const name = [app, locale, theme, size, state].join('-');
           await check(state, 'screenshot', () => page.screenshot({
-            path: join(output, [app, locale, theme, size, state].join('-') + '.png'),
+            path: join(output, name + '.png'),
             animations: 'disabled',
             mask: [masks],
             maskColor: '#777777',
             style: 'nextjs-portal { display: none }',
           }));
+          await check(state, 'record', () => writeFile(join(output, name + '.json'), JSON.stringify({
+            image: name + '.png', app, route: new URL(page.url()).pathname, state, role: activeRole,
+            locale, theme, viewport, commit,
+          }, null, 2) + '\n', { flag: 'wx' }));
         }
 
+        const portalList = async (page, state) => {
+          const list = page.getByRole('main').getByTestId('portal-resource-ready')
+            .locator('[data-testid="portal-resource-table"][data-state="' + state + '"]');
+          await screenshot(page, state, list, portalMarkers[state](list));
+        };
         await withPage(reader, 'empty', async (page, release) => {
+          if (app === 'portal') {
+            await portalList(page, 'loading');
+            release();
+            return portalList(page, 'empty');
+          }
           const main = page.getByRole('main');
           const loading = v2 ? main.locator('.state--loading') : main.getByTestId('route-loading-page');
           await screenshot(page, 'loading', loading, v2 ? undefined : loading.getByTestId('loading-state-header'));
@@ -196,17 +218,18 @@ for (const app of ['console', 'console-v2', 'portal']) {
           if (v2) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
-            const emptyMessage = emptyMessages[app];
+            const emptyMessage = messages.ui.resourcePage.table.empty;
             const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
               hasText: emptyMessage,
             });
             await screenshot(page, 'empty', empty, empty.getByText(emptyMessage, { exact: true }));
           }
         });
-        await withPage(reader, 'error', page => screenshot(page, 'error',
+        await withPage(reader, 'error', page => app === 'portal' ? portalList(page, 'error') : screenshot(page, 'error',
           page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
         await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
-          v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
+          v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked'),
+          app === 'portal' ? page.getByText(portalWords('shipment').problem.denied, { exact: true }) : undefined));
         if (!v2) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
           await withPage(reader, 'dashboard', async (page, release) => {
@@ -228,9 +251,9 @@ for (const app of ['console', 'console-v2', 'portal']) {
           const screens = coreScreens[app].filter(entry => entry.role === role);
           await withPage(role, screens[0].screen, async (page, release) => {
             release();
-            const main = page.getByRole('main');
-            const heading = main.getByRole('heading', { level: 1 });
-            for (const [index, { screen, path: route, region, phone }] of screens.entries()) {
+            const pageMain = page.getByRole('main');
+            const heading = pageMain.getByRole('heading', { level: 1 });
+            for (const [index, { screen, path: route, region, phone, scope, marker }] of screens.entries()) {
               if (index && v2) {
                 // Console V2 is a single-page app: follow its history like an in-app link, then wait for the new title.
                 const previous = await heading.textContent();
@@ -245,20 +268,27 @@ for (const app of ['console', 'console-v2', 'portal']) {
                 await check(screen, 'open-route', () => page.goto(route, { waitUntil: 'domcontentloaded' }));
               }
               await check(screen, 'shell-theme', () => expect(page.locator('html')).toHaveAttribute('data-theme', theme));
+              await check(screen, 'open-route', () => expect(page).toHaveURL(url => url.pathname === route));
               if (v2) {
                 // Console V2 widgets load in parallel, so a lower region can settle first. Wait for every widget, and
                 // on Home the work-count strip that renders nothing while loading, so the first region stays first.
                 await check(screen, 'marker', async () => {
-                  await expect(main.locator('.state--loading')).toHaveCount(0);
+                  await expect(pageMain.locator('.state--loading')).toHaveCount(0);
                   if (screen === 'home') {
-                    await expect(main.locator('[data-testid="dashboard-work-counts"], [data-testid="dashboard-work-view-only"]'))
+                    await expect(pageMain.locator('[data-testid="dashboard-work-counts"], [data-testid="dashboard-work-view-only"]'))
                       .toBeVisible();
                   }
                 });
               }
               const selector = (size === 'phone' && phone) || region;
+              const main = scope ? pageMain.locator(scope) : pageMain;
               // Some layouts keep a hidden copy of a region; capture the first visible one.
               const container = main.locator(selector).filter({ visible: true }).first();
+              if (marker) {
+                // A ready wrapper can contain an error or fallback. Bring the actual empty result into view.
+                await screenshot(page, screen, container, container.locator(marker));
+                continue;
+              }
               await screenshot(page, screen, container, selector.startsWith('.state--') ? undefined : heading);
             }
           }, screens[0].path);

@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(46);
+SELECT plan(50);
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -245,6 +245,21 @@ BEGIN
     '42501', 'Capability denied: recipients.write', 'creating needs recipients.write');
   RETURN NEXT is(pg_temp.set_recipient(v_ops, v_input || jsonb_build_object('shipment_id', v_ship_routed,
     'idempotency_key', gen_random_uuid())) #>> '{shipment,recipient_id}', v_rec::text, 'linking an existing recipient does not');
+
+  -- Changes made outside this function, such as the resource editor
+  SET CONSTRAINTS trg_shipments_recipient_change_history_v1 IMMEDIATE;
+  RETURN NEXT is((SELECT count(*) FROM shipment_actions WHERE organization_id = v_org AND action_data->>'surface' = 'direct_edit'),
+    1::bigint, 'only the change made without the function was recorded here');
+  UPDATE tracking_sessions SET status = 'active', revoked_at = NULL, recipient_id = v_rec WHERE id = v_session;
+  PERFORM pg_temp.act_as(v_ops);
+  UPDATE shipments SET recipient_id = NULL WHERE id = v_ship_routed AND client_id = v_client;
+  RETURN NEXT ok(EXISTS (SELECT 1 FROM shipment_actions sa WHERE sa.shipment_id = v_ship_routed AND sa.action_type = 'recipient_update'
+    AND sa.action_data->>'surface' = 'direct_edit' AND sa.action_data->>'previous_recipient_id' = v_rec::text
+    AND NOT sa.action_data ? 'recipient_id' AND sa.performed_by_user_id = v_ops), 'removing a recipient directly records who and from');
+  RETURN NEXT is((SELECT status FROM tracking_sessions WHERE id = v_session), 'revoked', 'and ends the tracking of the previous recipient');
+  UPDATE shipments SET recipient_id = NULL, special_instructions = 'Gate 2' WHERE id = v_ship_routed AND client_id = v_client;
+  RETURN NEXT is((SELECT count(*) FROM shipment_actions WHERE shipment_id = v_ship_routed AND action_data->>'surface' = 'direct_edit'),
+    2::bigint, 'saving the same recipient records nothing');
 END;
 $$;
 

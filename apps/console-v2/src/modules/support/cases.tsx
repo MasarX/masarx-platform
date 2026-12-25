@@ -55,7 +55,6 @@ import {
   useBulkResolveSupportCases,
   useReopenSupportCase,
   useSendSupportMessage,
-  useAddSupportTag,
   usePublicTrackingReviewRequest,
 } from '@/lib/queries';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
@@ -69,6 +68,9 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { ViewTabs } from '@/modules/customers/view-tabs';
+import { SlaClock } from './sla-clock';
+import { useStackedScroll } from './use-stacked-scroll';
 import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
@@ -82,11 +84,13 @@ import {
 import {
   formatPayloadValue,
   humanizeKey,
+  mutationResponseValue,
   shortReference,
   type PublicTrackingReviewDecision,
   type PublicTrackingReviewInfo,
 } from './support-case-format';
 
+const TagEditor = lazy(() => import('./tag-editor').then((m) => ({ default: m.TagEditor })));
 // The public tracking review and contact panels only show on public tracking cases, so they load on demand.
 const PublicTrackingReviewPanel = lazy(() =>
   import('./public-tracking-panels').then((m) => ({ default: m.PublicTrackingReviewPanel })),
@@ -345,11 +349,6 @@ function supportMutationLabel(kind: SupportMutationKind, t: Translate): string {
   }
 }
 
-function mutationResponseValue(res: unknown, key: string): string | null {
-  if (!res || typeof res !== 'object') return null;
-  const value = (res as Record<string, unknown>)[key];
-  return value == null ? null : String(value);
-}
 
 function clientDisplay(row: DecoratedSupportCase, t: Translate): string {
   return row.client_label ?? operatorReference(t, t('supportCases.operatorReference.client'), row.client_id);
@@ -777,6 +776,34 @@ function queueFilters(t: Translate): ReadonlyArray<{ id: QueueFilter; label: str
   ];
 }
 
+/** One rule decides both a view's rows and its count. */
+function caseInQueue(
+  row: DecoratedSupportCase,
+  filter: QueueFilter,
+  userId: string,
+  messages: SupportMessageRow[],
+  resolvedStatuses: ReadonlyArray<string>,
+): boolean {
+  switch (filter) {
+    case 'mine':
+      return row.assigned_to === userId;
+    case 'unassigned':
+      return !row.assigned_to;
+    case 'open':
+      return row.effective_is_open;
+    case 'pending':
+      // Wave 5 RE-AUDIT (SUPPORT.md §8 D3): re-derived from message
+      // direction (no canonical `pending` status).
+      return isPendingReply(row, messages);
+    case 'resolved':
+      return resolvedStatuses.includes(row.status);
+    case 'sla_breached':
+      return row.effective_sla_breached;
+    default:
+      return true;
+  }
+}
+
 // ─── Module ────────────────────────────────────────────────────────────────
 
 export function SupportCasesModule() {
@@ -1004,32 +1031,7 @@ export function SupportCasesModule() {
   // ─── Queue state ─────────────────────────────────────────────────────────
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const filteredCases = useMemo(() => {
-    let rows = decoratedCases;
-    switch (queueFilter) {
-      case 'mine':
-        rows = rows.filter((c) => c.assigned_to === user.id);
-        break;
-      case 'unassigned':
-        rows = rows.filter((c) => !c.assigned_to);
-        break;
-      case 'open':
-        rows = rows.filter((c) => c.effective_is_open);
-        break;
-      case 'pending':
-        // Wave 5 RE-AUDIT (SUPPORT.md §8 D3): re-derived from message
-        // direction (no canonical `pending` status).
-        rows = rows.filter((c) => isPendingReply(c, allMessages));
-        break;
-      case 'resolved':
-        rows = rows.filter((c) => resolvedLifecycleStatuses.includes(c.status));
-        break;
-      case 'sla_breached':
-        rows = rows.filter((c) => c.effective_sla_breached);
-        break;
-      case 'all':
-      default:
-        break;
-    }
+    const rows = decoratedCases.filter((c) => caseInQueue(c, queueFilter, user.id, allMessages, resolvedLifecycleStatuses));
     // Sort: priority asc, then opened_at desc. Rank comes from the canonical
     // `support_case_priority` lookup row; missing rows sort last (the chip
     // render path will surface the gap as a danger "missing" chip).
@@ -1039,7 +1041,19 @@ export function SupportCasesModule() {
       if (pa !== pb) return pa - pb;
       return Date.parse(b.opened_at) - Date.parse(a.opened_at);
     });
-  }, [decoratedCases, queueFilter, user.id, allMessages, openLifecycleStatuses, resolvedLifecycleStatuses]);
+  }, [decoratedCases, queueFilter, user.id, allMessages, resolvedLifecycleStatuses]);
+  const queueTabs = useMemo(
+    () =>
+      queueFilters(t).map((f) => ({
+        ...f,
+        count: decoratedCases.filter((c) => caseInQueue(c, f.id, user.id, allMessages, resolvedLifecycleStatuses)).length,
+      })),
+    [t, decoratedCases, user.id, allMessages, resolvedLifecycleStatuses],
+  );
+  // Bulk actions run on the ticked open cases in the view on screen, never on cases out of sight.
+  const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set());
+  const checkedCases = filteredCases.filter((c) => c.effective_is_open && checkedIds.has(c.id));
+  const { paneRef: threadPaneRef, scrollIfStacked } = useStackedScroll();
 
   // ─── Active case selection ──────────────────────────────────────────────
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
@@ -1388,6 +1402,7 @@ export function SupportCasesModule() {
       },
       {
         onSuccess: () => {
+          setCheckedIds(new Set());
           const assignee = supportUsers.find((u) => u.id === assigneeUserId)?.name ?? t('supportCases.supportCasesModule.selectedOperator');
           pushToast(fill(tCount('supportCases.supportCasesModule.assignedLengthSupportCases', selected.length), { assignee: String(assignee) }), 'good');
         },
@@ -1404,7 +1419,10 @@ export function SupportCasesModule() {
         resolution: statusReason,
       },
       {
-        onSuccess: () => pushToast(fill(tCount('supportCases.supportCasesModule.resolvedLengthSupportCases', selected.length), { statusReason: String(statusReason) }), 'good'),
+        onSuccess: () => {
+          setCheckedIds(new Set());
+          pushToast(fill(tCount('supportCases.supportCasesModule.resolvedLengthSupportCases', selected.length), { statusReason: String(statusReason) }), 'good');
+        },
         onError: (err: Error) => pushToast(err.message, 'danger'),
       },
     );
@@ -1568,16 +1586,6 @@ export function SupportCasesModule() {
   // ─── Page-header pills ───────────────────────────────────────────────────
   const pills: ReactNode[] = [
     <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-    <span key="seam" className="chip chip--xs">
-      {t('supportCases.supportCasesModule.caseWorkflowActive')}
-    </span>,
-    <Chip
-      key="sla"
-      label={fill(t('supportCases.supportCasesModule.slaBreachedBreachedcount'), { breachedCount: String(breachedCount) })}
-      kind={breachedCount > 0 ? 'danger' : 'good'}
-      size="xs"
-      title={tCount('supportCases.supportCasesModule.breachedcountActiveCasesPast', breachedCount)}
-    />,
   ];
 
   // ─── Detail drawer (full takeover) ───────────────────────────────────────
@@ -1655,23 +1663,18 @@ export function SupportCasesModule() {
             // canonical operator identity (`useIdentity().user.id`); no
             // hardcoded `usr_*` fallback. Action fails closed when the
             // operator identity is unavailable so we never invent a user id.
-            disabled={!(user as { id?: string })?.id}
+            disabled={!(user as { id?: string })?.id || checkedCases.length === 0}
             onClick={() => {
-              // Phase C6 — bulk assign through canonical RPC. Default
-              // selection is the open queue; production should expose a
-              // multi-select picker. The assignee is the current operator —
-              // when no operator identity is resolvable we fail closed
-              // (button is disabled above).
+              // Phase C6 — bulk assign through canonical RPC on the ticked
+              // open cases. The assignee is the current operator; when no
+              // operator identity is resolvable we fail closed (button is
+              // disabled above).
               const operatorId = (user as { id?: string })?.id;
               if (!operatorId) {
                 pushToast(t('supportCases.supportCasesModule.cannotBulkAssignWithout'), 'warn');
                 return;
               }
-              // W27 Cycle D — canonical lifecycle-driven filter. Production
-              // prefers the directory projection's `is_open` readback, with
-              // lookup lifecycle fallback inside decoratedCases.
-              const selected = decoratedCases.filter((c) => c.effective_is_open);
-              bulkAssignAction(selected, operatorId);
+              bulkAssignAction(checkedCases, operatorId);
             }}
           />,
           <Button
@@ -1680,14 +1683,9 @@ export function SupportCasesModule() {
             iconName="check"
             kind="ghost"
             capability={CAP.SUPPORT_WRITE}
-            onClick={() => {
-              // Phase C6 — bulk resolve through canonical RPC.
-              // W27 Cycle D — canonical lifecycle-driven filter. Production
-              // prefers the directory projection's `is_open` readback, with
-              // lookup lifecycle fallback inside decoratedCases.
-              const selected = decoratedCases.filter((c) => c.effective_is_open);
-              bulkResolveAction(selected, 'resolved');
-            }}
+            disabled={checkedCases.length === 0}
+            // Phase C6 — bulk resolve through canonical RPC on the ticked open cases.
+            onClick={() => bulkResolveAction(checkedCases, 'resolved')}
           />,
         ]}
       />
@@ -1724,51 +1722,71 @@ export function SupportCasesModule() {
         />
       </div>
 
+      <ViewTabs
+        label={t('supportCases.queuePane.queueFilters')}
+        tabs={queueTabs}
+        value={queueFilter}
+        onChange={setQueueFilter}
+      />
+
+      {/* Three panes side by side; they wrap below each other when the page is too narrow. */}
       <div
         className="support-shell"
         data-testid="support-shell"
         style={{
-          display: 'grid',
-          gridTemplateColumns: '280px minmax(0, 1fr) 320px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-start',
+          flexShrink: 0,
           gap: '12px',
-          marginTop: '12px',
+          padding: '12px',
           minHeight: '560px',
         }}
       >
-        <QueuePane
-          filter={queueFilter}
-          onFilterChange={setQueueFilter}
-          rows={filteredCases}
-          activeCaseId={activeCaseId}
-          onPickCase={setActiveCaseId}
-          users={supportUsers}
-          now={now}
-        />
-        <ThreadPane
-          caseRow={activeCase}
-          messages={activeMessages}
-          messageDirectoryById={messageDirectoryById}
-          users={supportUsers}
-          canWrite={canWrite}
-          escalationTargetPriority={supportEscalationPolicy?.target_priority ?? null}
-          onSendMessage={sendMessageAction}
-          onChangeAssignee={changeAssignee}
-          onEscalateCase={() => escalateCaseAction()}
-          onResolveCase={() => resolveCaseAction('resolved')}
-          onReopenCase={reopenCaseAction}
-          onReviewRequest={publicTrackingReviewAction}
-          onEditCase={openEditCaseModal}
-          onOpenDetail={openDetailDrawer}
-        />
-        <ProfilePane
-          caseRow={activeCase}
-          client={activeClient}
-          sender={activeSender}
-          recipient={activeRecipient}
-          shipments={recentClientShipments}
-          decisions={recentClientDecisions}
-          onOpenContext={openLinkedSupportContext}
-        />
+        <div style={{ ...PANE, flex: '1 1 280px' }}>
+          <QueuePane
+            canSelect={canWrite}
+            checkedIds={checkedIds}
+            onCheckedChange={setCheckedIds}
+            rows={filteredCases}
+            activeCaseId={activeCaseId}
+            onPickCase={(id) => {
+              setActiveCaseId(id);
+              scrollIfStacked();
+            }}
+            users={supportUsers}
+            now={now}
+          />
+        </div>
+        <div ref={threadPaneRef} style={{ ...PANE, flex: '4 1 420px' }}>
+          <ThreadPane
+            caseRow={activeCase}
+            messages={activeMessages}
+            messageDirectoryById={messageDirectoryById}
+            users={supportUsers}
+            canWrite={canWrite}
+            escalationTargetPriority={supportEscalationPolicy?.target_priority ?? null}
+            onSendMessage={sendMessageAction}
+            onChangeAssignee={changeAssignee}
+            onEscalateCase={() => escalateCaseAction()}
+            onResolveCase={() => resolveCaseAction('resolved')}
+            onReopenCase={reopenCaseAction}
+            onReviewRequest={publicTrackingReviewAction}
+            onEditCase={openEditCaseModal}
+            onOpenDetail={openDetailDrawer}
+          />
+        </div>
+        <div style={{ ...PANE, flex: '1 1 300px' }}>
+          <ProfilePane
+            caseRow={activeCase}
+            client={activeClient}
+            sender={activeSender}
+            recipient={activeRecipient}
+            shipments={recentClientShipments}
+            decisions={recentClientDecisions}
+            onOpenContext={openLinkedSupportContext}
+          />
+        </div>
       </div>
 
       {drawer.node}
@@ -1855,9 +1873,14 @@ function SupportMutationReadbackCard({ readback }: { readback: SupportMutationRe
   );
 }
 
+/** A 24px target around a small checkbox. */
+const CHECK_TARGET = { display: 'inline-grid', placeItems: 'center', width: 24, height: 24, flexShrink: 0 } as const;
+const PANE = { minWidth: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } as const;
+
 interface QueuePaneProps {
-  filter: QueueFilter;
-  onFilterChange: (next: QueueFilter) => void;
+  canSelect: boolean;
+  checkedIds: ReadonlySet<string>;
+  onCheckedChange: (next: ReadonlySet<string>) => void;
   rows: Array<DecoratedSupportCase>;
   activeCaseId: string | null;
   onPickCase: (id: string) => void;
@@ -1866,8 +1889,9 @@ interface QueuePaneProps {
 }
 
 function QueuePane({
-  filter,
-  onFilterChange,
+  canSelect,
+  checkedIds,
+  onCheckedChange,
   rows,
   activeCaseId,
   onPickCase,
@@ -1875,6 +1899,13 @@ function QueuePane({
   now,
 }: QueuePaneProps) {
   const { t, tCount } = useI18n();
+  const openIds = rows.filter((row) => row.effective_is_open).map((row) => row.id);
+  const allChecked = openIds.length > 0 && openIds.every((id) => checkedIds.has(id));
+  const check = (ids: string[], checked: boolean) => {
+    const next = new Set(checkedIds);
+    ids.forEach((id) => (checked ? next.add(id) : next.delete(id)));
+    onCheckedChange(next);
+  };
   return (
     <aside
       className="card support-queue"
@@ -1884,6 +1915,8 @@ function QueuePane({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
+        // A long queue scrolls on its own, so the conversation and the reply box stay near.
+        maxHeight: '75vh',
         overflow: 'hidden',
         padding: 0,
       }}
@@ -1898,38 +1931,26 @@ function QueuePane({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Icon name="filter" size={12} />
+          {canSelect && openIds.length > 0 ? (
+            <label style={CHECK_TARGET}>
+              <input
+                type="checkbox"
+                aria-label={t('supportViews.selectAllOpen')}
+                checked={allChecked}
+                onChange={(e) => check(openIds, e.target.checked)}
+              />
+            </label>
+          ) : null}
           <span className="eyebrow">{t('supportCases.queuePane.queue')}</span>
           <span style={{ flex: 1 }} />
           <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
             {tCount('supportCases.queuePane.caseCount', rows.length)}
           </span>
         </div>
-        <div
-          role="group"
-          aria-label={t('supportCases.queuePane.queueFilters')}
-          data-testid="support-queue-filters"
-          style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}
-        >
-          {queueFilters(t).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="radio"
-              aria-checked={filter === f.id}
-              data-testid={`queue-filter-${f.id}`}
-              onClick={() => onFilterChange(f.id)}
-              className={`chip chip--xs ${filter === f.id ? 'chip--info' : 'chip--neutral'}`}
-              style={{ cursor: 'pointer', border: 'none' }}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
       </header>
 
       <div
-        role="listbox"
+        role="list"
         aria-label={t('supportCases.queuePane.cases')}
         data-testid="support-queue-list"
         style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}
@@ -1943,14 +1964,35 @@ function QueuePane({
           </div>
         ) : (
           rows.map((c) => (
-            <QueueRow
+            <div
               key={c.id}
-              row={c}
-              isActive={c.id === activeCaseId}
-              onPick={() => onPickCase(c.id)}
-              users={users}
-              now={now}
-            />
+              role="listitem"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                borderBottom: '1px solid var(--line)',
+                background: c.id === activeCaseId ? 'var(--paper-3)' : 'transparent',
+              }}
+            >
+              {canSelect && !c.effective_is_open ? <span style={{ width: 30, flexShrink: 0 }} /> : null}
+              {canSelect && c.effective_is_open ? (
+                <label style={{ ...CHECK_TARGET, marginBlockStart: 6, marginInlineStart: 6 }}>
+                  <input
+                    type="checkbox"
+                    aria-label={fill(t('supportViews.selectCase'), { subject: String(c.subject) })}
+                    checked={checkedIds.has(c.id)}
+                    onChange={(e) => check([c.id], e.target.checked)}
+                  />
+                </label>
+              ) : null}
+              <QueueRow
+                row={c}
+                isActive={c.id === activeCaseId}
+                onPick={() => onPickCase(c.id)}
+                users={users}
+                now={now}
+              />
+            </div>
           ))
         )}
       </div>
@@ -1979,19 +2021,17 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
   return (
     <button
       type="button"
-      role="option"
-      aria-selected={isActive}
+      aria-current={isActive || undefined}
       data-testid={`queue-row-${row.id}`}
       onClick={onPick}
       className={`support-queue__row ${isActive ? 'is-active' : ''}`}
       style={{
-        display: 'block',
-        width: '100%',
+        flex: 1,
+        minWidth: 0,
         textAlign: 'inherit',
         padding: '10px 12px',
         border: 'none',
-        borderBottom: '1px solid var(--line)',
-        background: isActive ? 'var(--paper-3)' : 'transparent',
+        background: 'transparent',
         cursor: 'pointer',
       }}
     >
@@ -2026,9 +2066,9 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           <Chip label={publicTrackingContactKindLabel(publicTrackingContact.kind, t)} kind="info" size="xs" />
         ) : null}
         <span style={{ flex: 1 }} />
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+        <bdi style={{ fontSize: 10.5, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
           {fmtRelative(row.opened_at, now.getTime())}
-        </span>
+        </bdi>
       </div>
       <div
         style={{
@@ -2052,11 +2092,15 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           color: 'var(--ink-3)',
         }}
       >
-        <span title={clientDisplay(row, t)}>
+        <bdi
+          title={clientDisplay(row, t)}
+          style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        >
           {clientDisplay(row, t)}
-        </span>
+        </bdi>
         <span>·</span>
-        <span>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
+        <span style={{ whiteSpace: 'nowrap' }}>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
+        {row.effective_is_open ? <SlaClock dueAt={row.sla_due_at} now={now} /> : null}
         <span style={{ flex: 1 }} />
         {assigneeLabel ? (
           <span
@@ -2211,7 +2255,7 @@ function ThreadPane({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h3
-            style={{ fontSize: 14, margin: 0, flex: 1, minWidth: 0 }}
+            style={{ fontSize: 14, margin: 0, flex: '1 1 220px', minWidth: 0 }}
             title={subject}
             data-testid="support-thread-subject"
           >
@@ -2456,7 +2500,7 @@ function SupportClientContextBody({
         rows={[
           { key: 'name', label: t('supportCases.supportClientContextBody.name'), value: client.name },
           { key: 'slug', label: t('supportCases.supportClientContextBody.slug'), value: client.slug, mono: true },
-          { key: 'status', label: t('supportCases.supportClientContextBody.status'), value: client.status },
+          { key: 'status', label: t('supportCases.supportClientContextBody.status'), value: client.status, lookup: 'client_status' },
           { key: 'sla_tier', label: t('supportCases.supportClientContextBody.slaTier'), value: client.sla_tier, lookup: 'sla_tier' },
           {
             key: 'account_manager',
@@ -2545,7 +2589,7 @@ function ProfilePane({
   decisions,
   onOpenContext,
 }: ProfilePaneProps) {
-  const { t } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   if (!caseRow) {
     return (
       <aside
@@ -2595,7 +2639,7 @@ function ProfilePane({
         mono: false,
       },
       { key: 'sla_tier', label: t('supportCases.profilePane.slaTier'), value: client.sla_tier, lookup: 'sla_tier' },
-      { key: 'status', label: t('supportCases.profilePane.status'), value: client.status },
+      { key: 'status', label: t('supportCases.profilePane.status'), value: client.status, lookup: 'client_status' },
     );
   } else if (clientName) {
     profileRows.push(
@@ -2682,6 +2726,14 @@ function ProfilePane({
         true,
       ),
       mono: false,
+    });
+  }
+
+  if (caseRow.sla_due_at && caseRow.effective_is_open) {
+    profileRows.unshift({
+      key: 'sla_due_at',
+      label: t('supportViews.answerBy'),
+      value: <bdi>{fmtDateTime(caseRow.sla_due_at)}</bdi>,
     });
   }
 
@@ -2962,193 +3014,10 @@ function DetailDrawerBody({
           <h4 className="eyebrow" style={{ marginTop: 14, marginBottom: 6 }}>
             {t('supportCases.detailDrawerBody.tags')}
           </h4>
-          <TagEditor caseId={caseRow.id} tags={caseRow.tags} />
+          <Suspense fallback={null}>
+            <TagEditor caseId={caseRow.id} tags={caseRow.tags} />
+          </Suspense>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function TagEditor({ caseId, tags }: { caseId: string; tags: string[] }) {
-  const { t } = useI18n();
-  const canWrite = useCapability(CAP.SUPPORT_WRITE);
-  const [draft, setDraft] = useState('');
-  const [pendingTagReadback, setPendingTagReadback] = useState<{
-    action: 'added' | 'removed';
-    tag: string;
-    caseId: string;
-    expectedPresent: boolean;
-    correlationId: string | null;
-    settingsResolutionId: string | null;
-    alreadyProcessed: boolean;
-  } | null>(null);
-  const [tagReadback, setTagReadback] = useState<{
-    action: 'added' | 'removed';
-    tag: string;
-    caseId: string;
-    correlationId: string | null;
-    settingsResolutionId: string | null;
-    alreadyProcessed: boolean;
-    tagCount: number;
-  } | null>(null);
-  const { data: liveCasesResp } = useResourceList<SupportCaseRow>('support_cases');
-  const liveTags =
-    liveCasesResp?.rows.find((row) => row.id === caseId)?.tags ?? tags;
-  // CLAIM-SUPPORT-CASES / Phase C6 — canonical add_support_tag_v1 RPC.
-  // (Phase B3 also adds the canonical `tags TEXT[]` column to support_cases
-  // so the FE row interface aligns with the backend SSOT.)
-  const addTagMutation = useAddSupportTag();
-
-  useEffect(() => {
-    setPendingTagReadback(null);
-    setTagReadback(null);
-    setDraft('');
-  }, [caseId]);
-
-  useEffect(() => {
-    if (!pendingTagReadback) return;
-    const hasTag = liveTags.includes(pendingTagReadback.tag);
-    if (hasTag !== pendingTagReadback.expectedPresent) return;
-    setTagReadback({
-      action: pendingTagReadback.action,
-      tag: pendingTagReadback.tag,
-      caseId: pendingTagReadback.caseId,
-      correlationId: pendingTagReadback.correlationId,
-      settingsResolutionId: pendingTagReadback.settingsResolutionId,
-      alreadyProcessed: pendingTagReadback.alreadyProcessed,
-      tagCount: liveTags.length,
-    });
-    setPendingTagReadback(null);
-  }, [liveTags, pendingTagReadback]);
-
-  function submitTagMutation(action: 'add' | 'remove', rawTag: string) {
-    const tag = rawTag.trim().toLowerCase();
-    if (!tag) return;
-    addTagMutation.mutate(
-      {
-        support_case_id: caseId,
-        tag,
-        ...(action === 'remove' ? { action } : {}),
-      },
-      {
-        onSuccess: (res) => {
-          setPendingTagReadback({
-            action: action === 'remove' ? 'removed' : 'added',
-            tag,
-            caseId,
-            expectedPresent: action !== 'remove',
-            correlationId: mutationResponseValue(res, 'correlation_id'),
-            settingsResolutionId: mutationResponseValue(res, 'settings_resolution_id'),
-            alreadyProcessed: mutationResponseValue(res, 'already_processed') === 'true',
-          });
-          if (action !== 'remove') setDraft('');
-          pushToast(fill(t('supportCases.tagEditor.tagValueTag'), { value: String(action === 'remove' ? 'removed' : 'added'), tag: String(tag) }), 'good');
-        },
-        onError: (err: Error) => pushToast(err.message, 'danger'),
-      },
-    );
-  }
-
-  return (
-    <div data-testid="support-detail-tags">
-      {tagReadback ? (
-        <div
-          className="insight-card"
-          data-testid="support-tag-readback"
-          style={{ display: 'grid', gap: 6, marginBottom: 8 }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span className="insight-card__label">{t('supportCases.tagEditor.tagUpdateConfirmed')}</span>
-            <Chip
-              label={tagReadback.action === 'removed' ? t('supportCases.tagEditor.removed') : t('supportCases.tagEditor.added')}
-              kind="good"
-              size="xs"
-            />
-            <Chip label={`#${tagReadback.tag}`} kind="neutral" size="xs" />
-            {tagReadback.alreadyProcessed ? (
-              <Chip label={t('supportCases.tagEditor.alreadyCurrent')} kind="info" size="xs" />
-            ) : null}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, fontSize: 11 }}>
-            <div>
-              <div className="eyebrow">{t('supportCases.tagEditor.case')}</div>
-              <div className="mono" title={tagReadback.caseId}>{shortReference(tagReadback.caseId)}</div>
-            </div>
-            <div>
-              <div className="eyebrow">{t('supportCases.tagEditor.tags')}</div>
-              <div>{tagReadback.tagCount}</div>
-            </div>
-            <div>
-              <div className="eyebrow">{t('supportCases.tagEditor.confirmation')}</div>
-              <div>{tagReadback.alreadyProcessed ? t('supportCases.tagEditor.alreadyUpdated') : t('supportCases.tagEditor.saved')}</div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      <div
-        data-testid="support-tag-list"
-        style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}
-      >
-        {liveTags.length === 0 ? (
-          <span className="state__hint" style={{ fontSize: 11 }}>
-            {t('supportCases.tagEditor.noTagsYet')}
-          </span>
-        ) : (
-          liveTags.map((tag) => (
-            <span
-              key={tag}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            >
-              <Chip label={`#${tag}`} kind="neutral" size="xs" />
-              {canWrite ? (
-                <Button
-                  label={fill(t('supportCases.tagEditor.removeTag'), { tag })}
-                  iconName="x"
-                  kind="ghost"
-                  size="sm"
-                  capability={CAP.SUPPORT_WRITE}
-                  disabled={addTagMutation.isPending}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    submitTagMutation('remove', tag);
-                  }}
-                />
-              ) : null}
-            </span>
-          ))
-        )}
-      </div>
-      <div style={{ display: 'flex', gap: 4 }}>
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={t('supportCases.tagEditor.addTag')}
-          aria-label={t('supportCases.tagEditor.addTag2')}
-          disabled={!canWrite}
-          style={{
-            flex: 1,
-            fontSize: 11,
-            padding: '4px 6px',
-            background: 'var(--paper-2)',
-            border: '1px solid var(--line)',
-            borderRadius: 4,
-            color: 'var(--ink)',
-          }}
-        />
-        <Button
-          label={t('supportCases.tagEditor.add')}
-          kind="ghost"
-          size="sm"
-          capability={CAP.SUPPORT_WRITE}
-          disabled={!draft.trim() || addTagMutation.isPending}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            submitTagMutation('add', draft);
-          }}
-        />
       </div>
     </div>
   );

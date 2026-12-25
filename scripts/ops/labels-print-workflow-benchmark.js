@@ -8,10 +8,24 @@ const { parseArgs } = require('util');
 const { Pool } = require('pg');
 const { loadEnv } = require('../utils/load-env');
 const { buildDbConnectionCandidates } = require('../utils/pg-candidates');
+
+const disposablePrint = process.env.PRINT_STAGE || process.env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true';
+if (disposablePrint) {
+  const { checkedEnvironment } = require('../ci-hosted/shipment-print.cjs');
+  const local = checkedEnvironment(process.env, ['--runTestsByPath', process.env.PRINT_SUITE], 'nested');
+  // This child owns the process. Bind SDK cleanup and direct requests to the same origin.
+  process.env = local;
+  const request = globalThis.fetch;
+  globalThis.fetch = (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== local.SUPABASE_URL) throw new Error('Unexpected shipment print destination');
+    return request(input, { ...options, redirect: 'error' });
+  };
+} else {
+  loadEnv();
+}
+
 const { removeStoragePaths } = require('../utils/supabase-storage');
-
-loadEnv();
-
 const { upsertSettings } = require('../../tests/utils/policies');
 
 const ENV = {
@@ -516,13 +530,13 @@ async function callLabelRendererPrintSync({
             box_ids: boxIds,
           },
         ];
-  const response = await fetchWithRetry(`${base}/functions/v1/label-renderer`, {
+  const url = `${base}/functions/v1/label-renderer`;
+  const headers = disposablePrint
+    ? await require('../../tests/integration/helpers/renderer-request').signedRendererHeaders(url)
+    : { 'content-type': 'application/json', authorization: `Bearer ${labelRendererAuth}`, apikey: apiKey };
+  const response = await fetchWithRetry(url, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${labelRendererAuth}`,
-      apikey: apiKey,
-    },
+    headers,
     body: JSON.stringify({
       mode: 'print',
       organization_id: organizationId,
@@ -748,6 +762,10 @@ const extractOutputPath = (payload) =>
   ).trim();
 
 async function selectDbConnection({ logPrefix }) {
+  if (disposablePrint) {
+    const pool = new Pool({ connectionString: ENV.DATABASE_URL });
+    return { pool, client: await pool.connect(), dbCandidate: 'DATABASE_URL' };
+  }
   const projectRef = inferProjectRefFromSupabaseUrl();
   const previewDirectDsn = buildPreviewDirectDsn({
     projectRef,

@@ -64,8 +64,9 @@ describe('OrganizationsModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.platformOrganizations.organizationsModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformOrganizations.organizationsModule.tenantRegistrySignupQueue);
-    expect(findUntranslated(copy)).toEqual([]);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(2);
+    for (const tab of tabs) expect(findUntranslated(tab)).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {
@@ -73,9 +74,18 @@ describe('OrganizationsModule in Arabic', () => {
     expect(await screen.findByText(ar.platformOrganizations.organizationsModule.tenantListRequiresOrganization)).toBeInTheDocument();
   });
 
+  it('names every request status in Arabic', async () => {
+    mockSignupRequests();
+    renderWithProviders(<OrganizationsModule />, { locale: 'ar', capabilities: ['tenant_signup_requests.read'] });
+    for (const status of ['all', 'pending', 'approved', 'rejected'] as const) {
+      expect(await screen.findByTestId(`signup-status-${status}`)).toHaveTextContent(ar.platformOrganizations.signupStatus[status]);
+    }
+    expect((await screen.findAllByText(ar.platformOrganizations.signupStatus.pending)).length).toBeGreaterThan(1);
+  });
+
   it('keeps the English copy and reads Arabic from the catalog', () => {
-    expect(englishT('platformOrganizations.organizationsModule.titleAccent')).toBe('Organizations');
-    expect(englishT('platformOrganizations.organizationsModule.tenants')).toBe('Tenants');
+    expect(englishT('platformOrganizations.organizationsModule.titleAccent')).toBe('Organizations & requests');
+    expect(englishT('platformOrganizations.organizationsModule.tenants')).toBe('Organizations');
     expect(lookup(ar, 'platformOrganizations.organizationsModule.titleAccent')).toMatch(/[؀-ۿ]/);
   });
 

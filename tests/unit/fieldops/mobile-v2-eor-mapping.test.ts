@@ -122,8 +122,8 @@ describe("FieldOps end-of-route cash by currency", () => {
   });
 
   test.each([
-    ["en", "Hand over COD cash", "collected", "ltr", "latn"],
-    ["ar", "سلّم نقد الدفع عند الاستلام", "تم تحصيل", "rtl", "arab"],
+    ["en", "Hand over cash", "collected", "ltr", "latn"],
+    ["ar", "تسليم النقد", "تم تحصيل", "rtl", "arab"],
   ])("the %s checklist labels both currency amounts in its reading direction", (locale, title, collected, direction, nu) => {
     const mockNative = () => ({ Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", View: "View" });
     jest.doMock("react-native", mockNative);
@@ -146,6 +146,11 @@ describe("FieldOps end-of-route cash by currency", () => {
     });
     function findCashText(node: unknown): { children: string; style: { writingDirection: string } } | undefined {
       if (Array.isArray(node)) return node.map(findCashText).find(Boolean);
+      const { type } = (node ?? {}) as { type?: unknown };
+      // The account kit's rows are read as drawn.
+      if (typeof type === "function" && /^Ak[A-Z]/.test(type.name)) {
+        return findCashText(type((node as { props: unknown }).props));
+      }
       const { props } = (node ?? {}) as { props?: { children: unknown; style: { writingDirection: string } } };
       if (props && typeof props.children === "string" && props.children.includes("AED")) {
         return { ...props, children: props.children };
@@ -198,7 +203,7 @@ describe("FieldOps end-of-route cash by currency", () => {
     expect(JSON.stringify(historicalScreen)).toContain('"disabled":false');
     const legacyAmount = locale === "ar" ? "١٢٠٫٧٥" : "120.75";
     const amountForms = [...new Set(["120.75", "١٢٠٫٧٥", new Intl.NumberFormat(locale).format(120.75)])];
-    const childStrings = JSON.stringify(historicalScreen).match(/"children":"[^"]*"/g) ?? [];
+    const childStrings = JSON.stringify(historicalScreen).match(/"(?:children|sub|title)":"[^"]*"/g) ?? [];
     expect(childStrings.filter((child) => amountForms.some((form) => child.includes(form)))).toHaveLength(2);
     expect(childStrings.filter((child) => child.includes(legacyAmount))).toHaveLength(2);
     expect(childStrings.filter((child) => child.includes("\u2068" + legacyAmount + "\u2069"))).toHaveLength(2);

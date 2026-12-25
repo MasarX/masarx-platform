@@ -13,12 +13,13 @@ import { useOnboardingReadiness, useResourceList } from '@/lib/queries';
 import { readUrlParam } from '@/lib/url-params';
 import * as api from '@/lib/api';
 import type {
-  OnboardingReadinessComponent,
-  OnboardingReadinessFinding,
   OnboardingReadinessPluginItem,
   UiOnboardingReadiness,
 } from '@/types/domain';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { formatRoleName } from '@masarx/config';
+import { ReadinessChecklist, ReadinessSummary, readinessLabel, readinessStatusLabel } from './readiness-checklist';
+import { settingName } from './setting-labels';
 
 type ReadinessScopeType = UiOnboardingReadiness['scope_type'];
 
@@ -64,25 +65,6 @@ function urlScopeOverride(): { type: ReadinessScopeType; id: string | null } | n
   };
 }
 
-function readinessLabel(value: unknown, fallback: string): string {
-  if (typeof value !== 'string' || !value.trim()) return fallback;
-  return value
-    .trim()
-    .replace(/^plg[_-]/i, '')
-    .replace(/[._-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase());
-}
-
-function readinessMessage(value: unknown, t: Translate): string {
-  if (typeof value !== 'string' || !value.trim()) return t('platformOnboardingReadiness.helpers.noReadinessMessage');
-  return value
-    .trim()
-    .replace(/\b(tenant|client|sender)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, (_match, scope: string) => t(`platformOnboardingReadiness.helpers.inlineScope.${scope.toLowerCase()}`))
-    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, t('platformOnboardingReadiness.helpers.selectedScope'))
-    .replace(/\b[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+\b/gi, (token) => readinessLabel(token, token));
-}
-
 function queryErrorHint(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -92,12 +74,6 @@ function chipKindForStatus(status?: string | null): ChipKind {
   if (status === 'pending_credentials' || status === 'warning' || status === 'pending' || status === 'degraded') return 'warn';
   if (status === 'blocked' || status === 'disabled' || status === 'rollback') return 'danger';
   return 'neutral';
-}
-
-function countLabel(component: OnboardingReadinessComponent): string {
-  const present = component.present_count ?? component.healthy_count ?? 0;
-  const required = component.required_count ?? present;
-  return `${present}/${required}`;
 }
 
 function asResultRecord(value: unknown): Record<string, unknown> | null {
@@ -168,6 +144,7 @@ function summarizeBootstrapResult(
   };
 }
 
+/** The result keeps the server's codes in the closed raw response; the lists use plain names. */
 function BootstrapEvidencePanel({
   evidence,
   scopeLabel,
@@ -175,7 +152,7 @@ function BootstrapEvidencePanel({
   evidence: BootstrapResultEvidence;
   scopeLabel: string;
 }) {
-  const { t } = useI18n();
+  const { t, locale, fmtDateTime } = useI18n();
   const seededCount = evidence.scopeDefaults.seeded.length;
   const globalSeededCount = evidence.globalDefaults.seeded.length;
   const globalSkippedCount = evidence.globalDefaults.skipped.length;
@@ -199,7 +176,7 @@ function BootstrapEvidencePanel({
         </div>
         <div className="kvgrid__row">
           <span className="kvgrid__key">{t('platformOnboardingReadiness.bootstrapEvidencePanel.scopeId')}</span>
-          <span className="kvgrid__val mono">{evidence.scopeId || '—'}</span>
+          <span className="kvgrid__val mono"><bdi>{evidence.scopeId || '—'}</bdi></span>
         </div>
         <div className="kvgrid__row">
           <span className="kvgrid__key">{t('platformOnboardingReadiness.bootstrapEvidencePanel.scopeDefaultsSeeded')}</span>
@@ -220,7 +197,7 @@ function BootstrapEvidencePanel({
         {readiness ? (
           <div className="kvgrid__row">
             <span className="kvgrid__key">{t('platformOnboardingReadiness.bootstrapEvidencePanel.readinessAfterBootstrap')}</span>
-            <span className="kvgrid__val">{readinessLabel(readiness.overall_status, t('platformOnboardingReadiness.helpers.unknown'))}</span>
+            <span className="kvgrid__val">{readinessStatusLabel(readiness.overall_status, t, t('platformOnboardingReadiness.helpers.unknown'))}</span>
           </div>
         ) : null}
         {evidence.reason ? (
@@ -231,15 +208,15 @@ function BootstrapEvidencePanel({
         ) : null}
         <div className="kvgrid__row">
           <span className="kvgrid__key">{t('platformOnboardingReadiness.bootstrapEvidencePanel.recordedAt')}</span>
-          <span className="kvgrid__val mono">{evidence.generatedAt}</span>
+          <span className="kvgrid__val"><bdi>{fmtDateTime(evidence.generatedAt)}</bdi></span>
         </div>
       </div>
       {seededCount > 0 ? (
         <div>
           <div className="wf-insp__section-eyebrow">{t('platformOnboardingReadiness.bootstrapEvidencePanel.scopeDefaultsApplied')}</div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}>
+          <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 12 }}>
             {evidence.scopeDefaults.seeded.map((category) => (
-              <li key={category}>{category}</li>
+              <li key={category}><bdi>{settingName(category, t)}</bdi></li>
             ))}
           </ul>
         </div>
@@ -247,9 +224,9 @@ function BootstrapEvidencePanel({
       {templatesCount > 0 ? (
         <div>
           <div className="wf-insp__section-eyebrow">{t('platformOnboardingReadiness.bootstrapEvidencePanel.rbacTemplatesProvisioned')}</div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}>
+          <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 12 }}>
             {evidence.rbacTemplates.map((template) => (
-              <li key={template}>{template}</li>
+              <li key={template}><bdi>{formatRoleName({ key: template }, locale)}</bdi></li>
             ))}
           </ul>
         </div>
@@ -257,51 +234,33 @@ function BootstrapEvidencePanel({
       {globalSkippedCount > 0 ? (
         <div>
           <div className="wf-insp__section-eyebrow">{t('platformOnboardingReadiness.bootstrapEvidencePanel.globalDefaultsSkipped')}</div>
-          <ul style={{ margin: 0, paddingLeft: 18, fontFamily: 'var(--font-mono, monospace)', fontSize: 12 }}>
+          <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 12 }}>
             {evidence.globalDefaults.skipped.map((entry) => (
               <li key={entry.category}>
-                {entry.category}: {entry.reason || t('platformOnboardingReadiness.helpers.skippedWithoutReason')}
+                <bdi>{settingName(entry.category, t)}</bdi>: <bdi>{entry.reason || t('platformOnboardingReadiness.helpers.skippedWithoutReason')}</bdi>
               </li>
             ))}
           </ul>
         </div>
       ) : null}
-      <div>
-        <div className="wf-insp__section-eyebrow">{t('platformOnboardingReadiness.bootstrapEvidencePanel.backendResponse')}</div>
-        <pre className="wf-code-block">
+      <details>
+        <summary style={{ cursor: 'pointer' }}>{t('platformOnboardingReadiness.bootstrapEvidencePanel.backendResponse')}</summary>
+        <pre className="wf-code-block" dir="ltr">
 {JSON.stringify(evidence.raw, null, 2)}
         </pre>
-      </div>
+      </details>
     </div>
   );
 }
 
-function ReadinessCard({
-  title,
-  component,
-}: {
-  title: string;
-  component: OnboardingReadinessComponent;
-}) {
+function StatusChip({ value, fallback }: { value: unknown; fallback: string }) {
   const { t } = useI18n();
   return (
-    <div className="card" style={{ padding: 14, minHeight: 118 }}>
-      <div className="section-eyebrow" style={{ padding: 0, marginBottom: 8 }}>{title}</div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <Chip label={readinessLabel(component.status, t('platformOnboardingReadiness.helpers.unknown'))} kind={chipKindForStatus(component.status)} />
-        <span className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{countLabel(component)}</span>
-      </div>
-      <div className="kvgrid" style={{ marginTop: 12 }}>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key">{t('platformOnboardingReadiness.readinessCard.blocking')}</span>
-          <span className="kvgrid__val mono">{component.blocking_count ?? 0}</span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key">{t('platformOnboardingReadiness.readinessCard.warning')}</span>
-          <span className="kvgrid__val mono">{component.warning_count ?? 0}</span>
-        </div>
-      </div>
-    </div>
+    <Chip
+      label={<bdi>{readinessStatusLabel(value, t, fallback)}</bdi>}
+      kind={chipKindForStatus(typeof value === 'string' ? value : null)}
+      size="xs"
+    />
   );
 }
 
@@ -454,18 +413,10 @@ export function OnboardingReadinessModule() {
   });
   const canRunBootstrap = (canWriteSettings || canWriteSystem) && scopeType !== 'global' && Boolean(effectiveScopeId);
 
-  const findingColumns = useMemo<Array<DataTableColumn<OnboardingReadinessFinding>>>(() => [
-    { key: 'severity', label: t('platformOnboardingReadiness.onboardingReadinessModule.severity'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.onboardingReadinessModule.severity')) },
-    { key: 'component', label: t('platformOnboardingReadiness.onboardingReadinessModule.area'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.helpers.readinessItem')) },
-    { key: 'code', label: t('platformOnboardingReadiness.onboardingReadinessModule.finding'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.helpers.readinessItem')) },
-    { key: 'message', label: t('platformOnboardingReadiness.onboardingReadinessModule.message'), type: 'text', render: (raw) => readinessMessage(raw, t) },
-    { key: 'action', label: t('platformOnboardingReadiness.onboardingReadinessModule.action'), type: 'text', render: (raw) => readinessMessage(raw, t) },
-  ], [t]);
-
   const pluginColumns = useMemo<Array<DataTableColumn<OnboardingReadinessPluginItem>>>(() => [
-    { key: 'plugin_key', label: t('platformOnboardingReadiness.onboardingReadinessModule.integration'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.helpers.readinessItem')) },
-    { key: 'status', label: t('platformOnboardingReadiness.onboardingReadinessModule.status'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.helpers.unknown')) },
-    { key: 'credentials_status', label: t('platformOnboardingReadiness.onboardingReadinessModule.credentials'), type: 'text', render: (raw) => readinessLabel(raw, t('platformOnboardingReadiness.helpers.notRequired')) },
+    { key: 'plugin_key', label: t('platformOnboardingReadiness.onboardingReadinessModule.integration'), type: 'text', render: (raw) => <bdi>{readinessLabel(raw, t('platformOnboardingReadiness.helpers.readinessItem'))}</bdi> },
+    { key: 'status', label: t('platformOnboardingReadiness.onboardingReadinessModule.status'), type: 'text', render: (raw) => <StatusChip value={raw} fallback={t('platformOnboardingReadiness.helpers.unknown')} />, searchText: (row) => readinessStatusLabel(row.status, t, '') },
+    { key: 'credentials_status', label: t('platformOnboardingReadiness.onboardingReadinessModule.credentials'), type: 'text', render: (raw) => <StatusChip value={raw} fallback={t('platformOnboardingReadiness.helpers.notRequired')} />, searchText: (row) => readinessStatusLabel(row.credentials_status, t, '') },
     { key: 'enabled', label: t('platformOnboardingReadiness.onboardingReadinessModule.enabled'), type: 'boolean' },
     { key: 'blocking', label: t('platformOnboardingReadiness.onboardingReadinessModule.blocking'), type: 'boolean' },
   ], [t]);
@@ -488,17 +439,13 @@ export function OnboardingReadinessModule() {
         eyebrow={t('platformOnboardingReadiness.onboardingReadinessModule.platform')}
         titleAccent={t('platformOnboardingReadiness.onboardingReadinessModule.titleAccent')}
         titlePlain={t('platformOnboardingReadiness.onboardingReadinessModule.titlePlain')}
-        pills={[
-          <span key="readiness" className="chip chip--xs">{t('platformOnboardingReadiness.onboardingReadinessModule.readinessChecks')}</span>,
-          <span key="settings" className="chip chip--xs mono">{t('platformOnboardingReadiness.onboardingReadinessModule.settingsDefaults')}</span>,
-          <span key="workflows" className="chip chip--xs mono">{t('platformOnboardingReadiness.onboardingReadinessModule.workflowBindings')}</span>,
-          <span key="plugins" className="chip chip--xs mono">{t('platformOnboardingReadiness.onboardingReadinessModule.integrationPlugins')}</span>,
-          <span key="labels" className="chip chip--xs mono">{t('platformOnboardingReadiness.onboardingReadinessModule.labelDesign')}</span>,
-        ]}
         actions={[
+          <Button key="refresh" iconName="refresh" kind="ghost" onClick={() => readiness.refetch()} disabled={!hasScope}>
+            {t('platformOnboardingReadiness.onboardingReadinessModule.refresh')}
+          </Button>,
           <Button
             key="bootstrap"
-            size="sm"
+            iconName="play"
             kind="primary"
             anyCapabilities={[CAP.SETTINGS_WRITE, CAP.SYSTEM_WRITE]}
             onClick={() => bootstrapMutation.mutate()}
@@ -506,14 +453,29 @@ export function OnboardingReadinessModule() {
           >
             {bootstrapMutation.isPending ? t('platformOnboardingReadiness.onboardingReadinessModule.running') : t('platformOnboardingReadiness.onboardingReadinessModule.runBootstrap')}
           </Button>,
-          <Button key="refresh" size="sm" kind="ghost" onClick={() => readiness.refetch()} disabled={!hasScope}>
-            {t('platformOnboardingReadiness.onboardingReadinessModule.refresh')}
-          </Button>,
         ]}
       />
 
-      <div className="dt-toolbar" style={{ alignItems: 'flex-end' }}>
-        <label className="field" style={{ minWidth: 180 }}>
+      <div
+        className="card"
+        style={{ margin: '12px 16px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px 16px' }}
+      >
+        <div style={{ flex: '999 1 240px', minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}><bdi>{resolvedScopeLabel}</bdi></h2>
+            {data ? (
+              <Chip
+                label={readinessStatusLabel(data.overall_status, t, t('platformOnboardingReadiness.helpers.unknownReadiness'))}
+                kind={chipKindForStatus(data.overall_status)}
+                data-testid="onboarding-readiness-status"
+              />
+            ) : null}
+          </div>
+          {data ? (
+            <p className="state__hint" style={{ margin: '4px 0 0' }}><ReadinessSummary data={data} /></p>
+          ) : null}
+        </div>
+        <label className="field" style={{ flex: '1 1 160px', marginBottom: 0 }}>
           <span className="field__label">{t('platformOnboardingReadiness.onboardingReadinessModule.scopeType')}</span>
           <select
             value={scopeType}
@@ -529,7 +491,7 @@ export function OnboardingReadinessModule() {
             ))}
           </select>
         </label>
-        <label className="field" style={{ minWidth: 320, flex: '1 1 320px' }}>
+        <label className="field" style={{ flex: '1 1 220px', marginBottom: 0 }}>
           <span className="field__label">{t('platformOnboardingReadiness.onboardingReadinessModule.scopeReference')}</span>
           {scopeType === 'global' ? (
             <input value="" disabled placeholder={t('platformOnboardingReadiness.onboardingReadinessModule.globalReadiness')} />
@@ -551,13 +513,6 @@ export function OnboardingReadinessModule() {
             />
           )}
         </label>
-        {data ? (
-          <Chip
-            label={readinessLabel(data.overall_status, t('platformOnboardingReadiness.helpers.unknownReadiness'))}
-            kind={chipKindForStatus(data.overall_status)}
-            data-testid="onboarding-readiness-status"
-          />
-        ) : null}
       </div>
 
       {scopeRegistryQuery.isLoading ? (
@@ -594,36 +549,30 @@ export function OnboardingReadinessModule() {
         <StateView
           kind="error"
           title={t('platformOnboardingReadiness.onboardingReadinessModule.readinessCheckFailed')}
+          onRetry={() => void readiness.refetch()}
           hint={readiness.error instanceof Error ? readiness.error.message : t('platformOnboardingReadiness.onboardingReadinessModule.readinessChecksCouldNot')}
         />
       ) : data ? (
         <>
-          <div className="status-grid">
-            <ReadinessCard title={t('platformOnboardingReadiness.onboardingReadinessModule.settingsDefaults2')} component={data.settings_defaults} />
-            <ReadinessCard title={t('platformOnboardingReadiness.onboardingReadinessModule.workflowBindings2')} component={data.workflow_bindings} />
-            <ReadinessCard title={t('platformOnboardingReadiness.onboardingReadinessModule.integrationPlugins2')} component={data.integration_plugins} />
-            {data.label_design ? (
-              <ReadinessCard title={t('platformOnboardingReadiness.onboardingReadinessModule.labelDesign2')} component={data.label_design} />
-            ) : null}
-          </div>
+          <section style={{ padding: '0 16px 16px' }}>
+            <h2 style={{ fontSize: '14px', fontWeight: 600, margin: '4px 0 8px' }}>
+              {t('platformOnboardingReadiness.checklist.title')}
+            </h2>
+            <ReadinessChecklist data={data} />
+          </section>
 
-          <div className="section-eyebrow">{t('platformOnboardingReadiness.onboardingReadinessModule.blockingFindings')}</div>
-          <DataTable
-            viewKey="platform.onboarding-readiness.findings"
-            columns={findingColumns}
-            rows={data.blocking_findings}
-            emptyText={t('platformOnboardingReadiness.onboardingReadinessModule.noBlockingOnboardingFindings')}
-            searchKeys={['component', 'code', 'message', 'action']}
-          />
-
-          <div className="section-eyebrow">{t('platformOnboardingReadiness.onboardingReadinessModule.integrationPluginReadiness')}</div>
-          <DataTable
-            viewKey="platform.onboarding-readiness.plugins"
-            columns={pluginColumns}
-            rows={pluginItems}
-            emptyText={t('platformOnboardingReadiness.onboardingReadinessModule.noPluginReadinessRows')}
-            searchKeys={['plugin_key', 'status', 'credentials_status']}
-          />
+          <section>
+            <h2 style={{ fontSize: '14px', fontWeight: 600, margin: '4px 16px 8px' }}>
+              {t('platformOnboardingReadiness.onboardingReadinessModule.integrationPluginReadiness')}
+            </h2>
+            <DataTable
+              viewKey="platform.onboarding-readiness.plugins"
+              columns={pluginColumns}
+              rows={pluginItems}
+              emptyText={t('platformOnboardingReadiness.onboardingReadinessModule.noPluginReadinessRows')}
+              searchKeys={['plugin_key', 'status', 'credentials_status']}
+            />
+          </section>
         </>
       ) : null}
       {modal.node}

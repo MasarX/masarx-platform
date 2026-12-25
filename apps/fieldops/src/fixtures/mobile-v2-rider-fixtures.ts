@@ -8,7 +8,7 @@ const ACTIVE: MobileV2RiderTicket = Object.freeze({
   kind: "food" as const,
   vendor: "Najd Coffee",
   pickup: "Olaya Mall G-12",
-  drop: "Wurud · 226",
+  drop: "Al Wurud 226",
   payout: 18,
   etaMin: 8,
   status: "active" as const,

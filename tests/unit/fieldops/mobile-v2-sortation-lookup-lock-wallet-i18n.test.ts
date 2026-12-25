@@ -203,12 +203,12 @@ describe("MobileV2SortationScreen localization (#302)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.sortationScreen, "ltr", false, false, "42", "90%", "18/20", "30/60", "50"],
-    ["ar-SA", AR_STRINGS.sortationScreen, "rtl", true, false, "٤٢", "٩٠%", "١٨/٢٠", "٣٠/٦٠", "٥٠"],
-    ["ar-AE", AR_STRINGS.sortationScreen, "rtl", true, true, "42", "90%", "18/20", "30/60", "50"],
+    ["en-SA", EN_STRINGS.sortationScreen, "ltr", false, false, "90%", "18/20", "50"],
+    ["ar-SA", AR_STRINGS.sortationScreen, "rtl", true, false, "٩٠%", "١٨/٢٠", "٥٠"],
+    ["ar-AE", AR_STRINGS.sortationScreen, "rtl", true, true, "90%", "18/20", "50"],
   ] as const)(
     "renders populated sortation screen with localized labels, numerals, ratios, and direction in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, inductedDigits, pctLabel, bayRatio, capRatio, capPctDigits) => {
+    (locale, copy, dir, assertNoLatin, assertLatinDigits, pctLabel, bayRatio, capPctDigits) => {
       const view = renderIn(
         locale,
         React.createElement(MobileV2SortationScreen, {
@@ -216,11 +216,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
           locale,
           bays: buildBays(assertNoLatin),
           recent: buildRecent(assertNoLatin),
-          inductedThisSession: 42,
-          throughputPerHour: 120,
-          minutesElapsed: 21,
-          query: "",
-          onQueryChange: jest.fn(),
           onScanInduct: jest.fn(),
           onOpenBay: jest.fn(),
         }),
@@ -228,42 +223,21 @@ describe("MobileV2SortationScreen localization (#302)", () => {
 
       const nodes = collectVisibleAndAccessibleText();
       const joined = nodes.join(" ");
-      expect(nodes).toContain(copy.inductedThisSession);
-      expect(nodes).toContain(copy.capacity);
+      expect(nodes).toContain(copy.lastScan);
       expect(nodes).toContain(copy.scanParcelAutoRoute);
       expect(nodes).toContain(copy.sortBays);
-      expect(nodes).toContain(copy.recentInductions);
       expect(nodes).toContain(copy.interHub);
       expect(nodes).toContain(copy.review);
-      expect(nodes).toContain(inductedDigits);
       expect(nodes).toContain(pctLabel);
       expect(nodes).toContain(bayRatio);
-      expect(nodes).toContain(capRatio);
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.throughputElapsed,
-          {
-            rate: formatMobileV2Number(120, locale),
-            minutes: formatMobileV2Number(21, locale),
-          },
-          locale,
-        ),
-      );
       expect(nodes).toContain(
         formatFieldOpsTemplate(copy.percentFull, { pct: capPctDigits }, locale),
-      );
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.recentSessionCount,
-          { count: formatMobileV2Number(1, locale) },
-          locale,
-        ),
       );
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
-        expect(nodes).not.toContain(EN_STRINGS.sortationScreen.inductedThisSession);
+        expect(nodes).not.toContain(EN_STRINGS.sortationScreen.lastScan);
         expect(nodes).not.toContain(EN_STRINGS.sortationScreen.sortBays);
       } else {
         expect(joined).not.toMatch(/[\u2068\u2069]/);
@@ -286,11 +260,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
         locale,
         bays: [],
         recent: [],
-        inductedThisSession: 0,
-        throughputPerHour: 0,
-        minutesElapsed: 0,
-        query: "",
-        onQueryChange: jest.fn(),
         onScanInduct: jest.fn(),
         onOpenBay: jest.fn(),
       }),
@@ -330,11 +299,6 @@ describe("MobileV2SortationScreen localization (#302)", () => {
             at: "12:04",
           },
         ],
-        inductedThisSession: 5,
-        throughputPerHour: 60,
-        minutesElapsed: 5,
-        query: "",
-        onQueryChange: jest.fn(),
         onScanInduct: jest.fn(),
         onOpenBay: jest.fn(),
       }),
@@ -561,9 +525,7 @@ describe("MobileV2DrivingLockScreen and unit helpers localization (#302)", () =>
   const buildNextStop = (arabic: boolean): MobileV2DrivingLockNextStop => ({
     tracking: "784521",
     addressLine1: arabic ? "برج خالد بن الوليد، العليا، الرياض" : "Khalid bin Walid Tower, Al Olaya, Riyadh",
-    etaMinutes: 22,
-    distanceKm: 1.4,
-    window: "12:00–14:00",
+    arrival: "14:05",
   });
 
   test("formatMobileV2Speed and formatMobileV2Distance localize units and numerals", () => {
@@ -580,12 +542,12 @@ describe("MobileV2DrivingLockScreen and unit helpers localization (#302)", () =>
   });
 
   test.each([
-    ["en-SA", EN_STRINGS, "ltr", false, false, "1.4", "22", "45 kph", "15 kph"],
-    ["ar-SA", AR_STRINGS, "rtl", true, false, "١٫٤", "٢٢", "٤٥ كم/س", "١٥ كم/س"],
-    ["ar-AE", AR_STRINGS, "rtl", true, true, "1.4", "22", "45 كم/س", "15 كم/س"],
+    ["en-SA", EN_STRINGS, "ltr", false, false, "45 kph", "15 kph"],
+    ["ar-SA", AR_STRINGS, "rtl", true, false, "٤٥ كم/س", "١٥ كم/س"],
+    ["ar-AE", AR_STRINGS, "rtl", true, true, "45 كم/س", "15 كم/س"],
   ] as const)(
-    "renders driving lock hazard banner, map overlay, next stop, and bypass notice in %s",
-    (locale, strings, dir, assertNoLatin, assertLatinDigits, expectedDistance, expectedEta, expectedSpeed, expectedThreshold) => {
+    "renders driving lock hazard banner, map, next stop, and bypass notice in %s",
+    (locale, strings, dir, assertNoLatin, assertLatinDigits, expectedSpeed, expectedThreshold) => {
       const copy = strings.drivingLockScreen;
       const view = renderIn(
         locale,
@@ -595,6 +557,7 @@ describe("MobileV2DrivingLockScreen and unit helpers localization (#302)", () =>
           currentSpeedKph: 45,
           thresholdKph: 15,
           nextStop: buildNextStop(assertNoLatin),
+          mapStops: [{ id: "s1", seq: 1, latitude: 24.7, longitude: 46.6 }],
           onNavigate: jest.fn(),
           onSafetyBypass: jest.fn(),
         }),
@@ -611,22 +574,9 @@ describe("MobileV2DrivingLockScreen and unit helpers localization (#302)", () =>
         ),
       );
       expect(nodes).toContain(copy.activeRouteMapA11y);
-      expect(nodes).toContain(
-        formatFieldOpsTemplate(
-          copy.mapOverlaySummary,
-          {
-            distance: expectedDistance,
-            distanceUnit: strings.units.km,
-            eta: expectedEta,
-            etaUnit: copy.minUnit,
-          },
-          locale,
-        ),
-      );
       expect(nodes).toContain(copy.nextStop);
       expect(nodes).toContain(copy.etaLabel);
-      expect(nodes).toContain(copy.distanceLabel);
-      expect(nodes).toContain(copy.windowLabel);
+      expect(nodes).toContain("14:05");
       expect(nodes).toContain(copy.navigate);
       expect(nodes).toContain(copy.safetyBypassA11y);
       expect(nodes).toContain(copy.safetyBypassNotice);

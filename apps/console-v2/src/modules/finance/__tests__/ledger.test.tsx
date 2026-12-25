@@ -290,7 +290,7 @@ describe('LedgerModule COD/finance closeout actions', () => {
       expect(screen.queryByRole('dialog', { name: /Reverse ledger event/i })).not.toBeInTheDocument();
       expect(screen.getByText('Reversal confirmed')).toBeInTheDocument();
       expect(screen.getByText('fe_reverse_readback_1')).toBeInTheDocument();
-      expect(screen.getByText('adjustment')).toBeInTheDocument();
+      expect(screen.getByText('Adjustment')).toBeInTheDocument();
       expect(screen.getAllByText('cod_collected_clearing').length).toBeGreaterThanOrEqual(2);
     });
     await user.click((await screen.findAllByRole('button', { name: /Row actions/ }))[1]!);

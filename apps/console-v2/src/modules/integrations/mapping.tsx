@@ -31,6 +31,11 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { prettyOperatorJson, redactJsonForOperator, redactSensitiveText } from '@/lib/operator-redaction';
 import type { ChipKind } from '@/components/Chip';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
+import { CountTabs } from './CountTabs';
+import { MappingFields, MappingReach, MappingSample } from './MappingDrawerParts';
+import { PanelTabs } from './PanelTabs';
+import { useMappingWords } from './_mapping-words';
+import { KvGrid } from '@/components/KvGrid';
 import { fill, useI18n } from '@/lib/i18n';
 
 // W18-4 schema-drift closure (see __audit__/SCHEMA-DRIFT/INTEGRATIONS.md §6):
@@ -238,21 +243,9 @@ function mappingEnabled(row: Pick<MappingConfig, 'mapping_config'>): boolean {
   return mappingConfigRecord(row).enabled !== false;
 }
 
-function enabledStateKey(value: boolean): string {
-  const rows = (getLookups('enabled_state') as Array<{ value: string; is_default?: boolean }> | undefined) ?? [];
-  if (value) return rows.find((row) => row.is_default)?.value ?? 'enabled';
-  return rows.find((row) => row.value === 'disabled')?.value ?? 'disabled';
-}
-
 function MappingEnabledChip({ value }: { value: boolean }) {
-  const { t } = useI18n();
-  const state = enabledStateKey(value);
-  const row = lookupRow('enabled_state', state);
-  return row ? (
-    <Chip label={row.label} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
-  ) : (
-    <Chip label={fill(t('integrationsMapping.mappingEnabledChip.enabledStateMissing'), { state: humanizeToken(state) })} kind="danger" size="xs" />
-  );
+  const words = useMappingWords();
+  return <Chip label={words.enabled(value)} kind={value ? 'good' : 'neutral'} size="xs" />;
 }
 
 function sourceDisplayLabel(row: WebhookSourceDirectoryRow): string {
@@ -443,22 +436,16 @@ function remediationPayload(row: WebhookInboxRemediationRow | null | undefined):
   return null;
 }
 
-// Canonical-tone chip for `mapping_configs.mapping_type`. Tone + label resolve
-// strictly through the `mapping_type` lookup category (mirrors
-// `public.mapping_configs.mapping_type` CHECK enum). Missing canonical row
-// renders a danger-toned `(missing)` chip rather than a silent neutral default.
 function MappingTypeChip({ value }: { value: string }) {
-  const { t } = useI18n();
-  const row = lookupRow('mapping_type', value);
-  return row ? (
-    <Chip label={row.label} kind={row.tone as ChipKind} size="xs" />
-  ) : (
-    <Chip label={fill(t('integrationsMapping.mappingTypeChip.mappingTypeMissing'), { value: humanizeToken(value) })} kind="danger" size="xs" />
-  );
+  const words = useMappingWords();
+  const tone = lookupRow('mapping_type', value)?.tone as ChipKind | undefined;
+  return <Chip label={words.type(value)} kind={tone ?? 'neutral'} size="xs" />;
 }
 
 export function MappingModule() {
-  const { t, tCount, fmtNumber, fmtList } = useI18n();
+  const { t, tCount, fmtNumber, fmtList, fmtDateTime, locale: lang } = useI18n();
+  const words = useMappingWords();
+  const [view, setView] = useState('all');
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -615,12 +602,16 @@ export function MappingModule() {
         ...row,
         enabled: mappingEnabled(row),
         target: mappingTarget(row),
+        source_count: Math.max(
+          Number(mappingDirectoryById.get(row.id)?.source_count ?? 0),
+          sourcesByMappingId.get(row.id)?.length ?? 0,
+        ),
       })),
-    [rawRows],
+    [mappingDirectoryById, rawRows, sourcesByMappingId],
   );
   async function runMappingActionOnce<T>(key: string, action: () => Promise<T>): Promise<T> {
     if (inFlightActions.current.has(key)) {
-      throw new Error('This mapping action is already running.');
+      throw new Error(t('integrationsMapping.errors.alreadyRunning'));
     }
     inFlightActions.current.add(key);
     try {
@@ -643,22 +634,22 @@ export function MappingModule() {
       for (const item of expected) {
         const row = readbackRows.find((candidate) => candidate.id === item.id);
         if (!row) {
-          throw new Error(`Mapping ${item.id} is not visible after confirmation.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (!directoryRows.some((candidate) => candidate.id === item.id)) {
-          throw new Error(`Mapping ${item.id} usage directory is not visible after confirmation.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (item.mapping_key && row.mapping_key !== item.mapping_key) {
-          throw new Error(`Mapping ${item.id} confirmation did not reflect mapping key.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (item.mapping_type && row.mapping_type !== item.mapping_type) {
-          throw new Error(`Mapping ${item.id} confirmation did not reflect mapping type.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (typeof item.mapping_version === 'number' && row.mapping_version !== item.mapping_version) {
-          throw new Error(`Mapping ${item.id} confirmation did not reflect promoted version.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (typeof item.enabled === 'boolean' && mappingEnabled(row) !== item.enabled) {
-          throw new Error(`Mapping ${item.id} confirmation did not reflect disabled state.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
       }
     }
@@ -676,10 +667,10 @@ export function MappingModule() {
     if (!seedDiagnosticsEnabled) {
       for (const id of ids) {
         if (readbackRows.some((candidate) => candidate.id === id)) {
-          throw new Error(`Mapping ${id} is still visible after removal.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
         if (directoryRows.some((candidate) => candidate.id === id)) {
-          throw new Error(`Mapping ${id} still appears in External Intake usage after removal.`);
+          throw new Error(t('integrationsMapping.errors.notConfirmed'));
         }
       }
     }
@@ -733,7 +724,7 @@ export function MappingModule() {
       ),
     );
     if (!seedDiagnosticsEnabled && !hasConfirmedMappingUpsert(result, row.id)) {
-      throw new Error('Disable was not confirmed.');
+      throw new Error(t('integrationsMapping.errors.notConfirmed'));
     }
     await refetchVisibleMappingRows([{ id: row.id, enabled: false }]);
     await markRowsEnabledInSeedDiagnostics([row.id], false);
@@ -762,11 +753,11 @@ export function MappingModule() {
           <div className="kvgrid" style={{ marginTop: '10px' }}>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.mapping')}</span>
-              <span className="kvgrid__val mono">{row.mapping_key}</span>
+              <span className="kvgrid__val mono"><bdi>{row.mapping_key}</bdi></span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.target')}</span>
-              <span className="kvgrid__val mono">{mappingDirectoryById.get(row.id)?.target ?? mappingTarget(row)}</span>
+              <span className="kvgrid__val">{words.target(mappingDirectoryById.get(row.id)?.target ?? mappingTarget(row))}</span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.impact')}</span>
@@ -789,7 +780,7 @@ export function MappingModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end' }}>
           <Button label={t('integrationsMapping.mappingModule.cancel')} kind="ghost" onClick={() => modal.close()} />
           {!readbackReady ? (
             <Button
@@ -843,15 +834,15 @@ export function MappingModule() {
           <div className="kvgrid" style={{ marginTop: '10px' }}>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.mapping')}</span>
-              <span className="kvgrid__val mono">{row.mapping_key}</span>
+              <span className="kvgrid__val mono"><bdi>{row.mapping_key}</bdi></span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.type')}</span>
-              <span className="kvgrid__val mono">{row.mapping_type}</span>
+              <span className="kvgrid__val">{words.type(row.mapping_type)}</span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.target')}</span>
-              <span className="kvgrid__val mono">{mappingDirectoryById.get(row.id)?.target ?? mappingTarget(row)}</span>
+              <span className="kvgrid__val">{words.target(mappingDirectoryById.get(row.id)?.target ?? mappingTarget(row))}</span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.version')}</span>
@@ -861,7 +852,7 @@ export function MappingModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end' }}>
           <Button label={t('integrationsMapping.mappingModule.cancel')} kind="ghost" onClick={() => modal.close()} />
           <Button
             label={t('integrationsMapping.mappingModule.deleteMapping2')}
@@ -927,6 +918,13 @@ export function MappingModule() {
     };
   }
 
+  /** Null when neither the usage directory nor the source list could be read. */
+  function knownSourceCount(row: MappingConfig): number | null {
+    const projected = mappingDirectoryById.get(row.id)?.source_count;
+    if (projected == null && !sourceDirectoryQuery.data) return null;
+    return Math.max(Number(projected ?? 0), sourcesByMappingId.get(row.id)?.length ?? 0);
+  }
+
   function openMappingDrawer(row: MappingConfig) {
     // W27 — read projection-derived fields when available.
     const proj = mappingDirectoryById.get(row.id);
@@ -935,92 +933,100 @@ export function MappingModule() {
     const showRemediationContext =
       Boolean(focusedInboxContext?.id) &&
       (!focusedInboxContext?.mapping_config_id || focusedInboxContext.mapping_config_id === row.id);
+    const target = proj?.target ?? mappingTarget(row);
+    const sample = mappingConfigRecord(row) as { sample_input?: unknown; sample_output?: unknown };
+    const hasSample = sample.sample_input != null || sample.sample_output != null;
+    const sourceCount = knownSourceCount(row);
     drawer.open({
-      title: `${row.mapping_key} · ${row.mapping_type}`,
+      title: (
+        // A long key must wrap, or it pushes the close button off a phone screen.
+        <span style={{ overflowWrap: 'anywhere' }}>
+          {fill(t('integrationsMapping.drawer.title'), { name: mappingDisplayLabel(row), type: words.type(row.mapping_type) })}
+        </span>
+      ),
       size: 'lg',
       body: (
         <div>
-          <div className="kvgrid">
-            <div className="kvgrid__row">
-              <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.type')}</span>
-              <span className="kvgrid__val">
-                <MappingTypeChip value={row.mapping_type} />
-              </span>
+          <MappingReach sourceCount={sourceCount} />
+          {showRemediationContext ? (
+            <div className="card" style={{ marginBottom: 12 }} data-testid="mapping-remediation-context">
+              <h4 className="eyebrow">{t('integrationsMapping.mappingModule.failedInboundRequest')}</h4>
+              <KvGrid
+                rows={[
+                  { key: 'inbox', label: t('integrationsMapping.mappingModule.inbox'), value: <bdi className="mono">{focusedInboxContext?.id}</bdi> },
+                  {
+                    key: 'source',
+                    label: t('integrationsMapping.mappingModule.source'),
+                    value: (
+                      <bdi>
+                        {focusedInboxContext?.source_label ?? focusedInboxContext?.source_identifier ?? t('integrationsMapping.mappingModule.intakeSource')}
+                      </bdi>
+                    ),
+                  },
+                  {
+                    key: 'status',
+                    label: t('integrationsMapping.mappingModule.status'),
+                    value: focusedInboxContext?.processing_status
+                      ? t(`integrationsMapping.inboxStatus.${focusedInboxContext.processing_status}`, humanizeToken(focusedInboxContext.processing_status))
+                      : t('integrationsMapping.mappingModule.pendingConfirmation2'),
+                  },
+                  {
+                    key: 'idempotency',
+                    label: t('integrationsMapping.mappingModule.idempotency'),
+                    value: focusedInboxContext?.idempotency_key
+                      ? <bdi className="mono">{focusedInboxContext.idempotency_key}</bdi>
+                      : t('integrationsMapping.mappingModule.notProjected'),
+                  },
+                ]}
+              />
+              {focusedInboxContext?.error_message ? (
+                <p className="state__hint" style={{ color: 'var(--danger-ink)' }}>
+                  {redactSensitiveText(focusedInboxContext.error_message)}
+                </p>
+              ) : null}
+              <p className="state__hint">
+                {t('integrationsMapping.mappingModule.terminalFailedShipmentCreate')}
+              </p>
+              <pre className="wf-code-block" dir="ltr" tabIndex={0} aria-label={t('integrationsMapping.mappingModule.failedInboundRequest')} style={{ margin: 0, maxHeight: '220px', overflow: 'auto' }}>
+{failedPayload ? prettyOperatorJson(failedPayload) : t('integrationsMapping.mappingModule.noRemediationPayloadIs')}
+              </pre>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'flex-end' }}>
+                <Button
+                  label={t('integrationsMapping.mappingModule.openInTestWebhook')}
+                  iconName="webhook"
+                  kind="ghost"
+                  capability={CAP.WEBHOOKS_READ}
+                  disabled={!focusedInboxContext?.id}
+                  onClick={() => {
+                    if (!focusedInboxContext?.id) return;
+                    go(`/integrations/webhook-tester?inbox_id=${encodeURIComponent(focusedInboxContext.id)}`);
+                  }}
+                />
+                <Button
+                  label={t('integrationsMapping.mappingModule.testFailedPayload')}
+                  iconName="play"
+                  kind="primary"
+                  capability={CAP.MAPPINGS_WRITE}
+                  disabled={!failedPayload}
+                  onClick={() => openMappingTester(row, failedPayload ?? undefined, t('integrationsMapping.drawer.failedSample'))}
+                />
+              </div>
             </div>
-            <div className="kvgrid__row">
-              <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.key')}</span>
-              <span className="kvgrid__val mono">{row.mapping_key}</span>
-            </div>
-            <div className="kvgrid__row">
-              <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.target')}</span>
-              <span className="kvgrid__val mono">{proj?.target ?? row.target}</span>
-            </div>
-            <div className="kvgrid__row">
-              <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.status')}</span>
-              <span className="kvgrid__val">
-                <MappingEnabledChip value={mappingEnabled(row)} />
-              </span>
-            </div>
-            {proj ? (
-              <>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.rules')}</span>
-                  <span className="kvgrid__val mono">
-                    {fill(tCount('integrationsMapping.mappingModule.fieldRules', proj.rules_count ?? 0), { value2: proj.has_rules ? '' : t('integrationsMapping.mappingModule.empty') })}
-                  </span>
-                </div>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.usedBy')}</span>
-                  <span className="kvgrid__val mono">
-                    {fill(tCount('integrationsMapping.mappingModule.sourcesRulesApiRoutes2', proj.source_count ?? 0), {
-                      rules: tCount('integrationsMapping.mappingModule.ruleCount', proj.rule_usage_count ?? 0),
-                      apiRoutes: tCount('integrationsMapping.mappingModule.apiRouteCount', proj.api_route_count ?? 0),
-                    })}
-                  </span>
-                </div>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.usage')}</span>
-                  <span className="kvgrid__val">
-                    {(() => {
-                      // W69 Cycle F-R-9 closure (AGENTS.md §2 ZERO HARDCODING
-                      // + §4 SSOT + §6 row-driven by configuration): mapping
-                      // usage label + tone resolves strictly through the
-                      // canonical `mapping_usage_state` lookup category
-                      // (lib/seed-raw/lookups.js). The boolean→state
-                      // projection (`proj.is_in_use ?? false`) stays in code
-                      // (it is projection logic against the canonical W27
-                      // `v_mapping_config_directory.is_in_use` field);
-                      // LABEL + TONE route through the lookup. Missing
-                      // canonical row surfaces a danger-toned `(missing)`
-                      // chip rather than a silent neutral default.
-                      const usageState = proj.is_in_use ? 'in_use' : 'unused';
-                      const row = lookupRow('mapping_usage_state', usageState);
-                      if (!row)
-                        return (
-                          <Chip
-                            label={fill(t('integrationsMapping.mappingModule.mappingUsageStateMissing'), { usageState: humanizeToken(usageState) })}
-                            kind="danger"
-                            size="xs"
-                          />
-                        );
-                      return (
-                        <Chip
-                          label={row.label ?? row.value}
-                          kind={(row.tone as ChipKind) ?? 'neutral'}
-                          size="xs"
-                        />
-                      );
-                    })()}
-                  </span>
-                </div>
-              </>
-            ) : null}
-            <div className="kvgrid__row">
-              <span className="kvgrid__key mono">{t('integrationsMapping.mappingModule.updated')}</span>
-              <span className="kvgrid__val">{new Date(row.updated_at).toLocaleString()}</span>
-            </div>
-          </div>
-          <div className="wf-insp__section-eyebrow">{t('integrationsMapping.mappingModule.boundSources')}</div>
+          ) : null}
+          <PanelTabs
+            label={t('integrationsMapping.drawer.sections')}
+            tabs={[
+              {
+                id: 'fields',
+                label: t('integrationsMapping.drawer.fields'),
+                panel: <MappingFields body={row.mapping_config} />,
+              },
+              {
+                id: 'sources',
+                label: t('integrationsMapping.mappingModule.sources'),
+                panel: (
+                  <>
+          <div className="eyebrow" style={{ marginBottom: 8 }}>{t('integrationsMapping.mappingModule.boundSources')}</div>
           {!canReadSources ? (
             <StateView
               kind="denied"
@@ -1030,15 +1036,19 @@ export function MappingModule() {
           ) : sourceDirectoryQuery.isLoading ? (
             <StateView kind="loading" hint={t('integrationsMapping.mappingModule.readingSourceBindings')} />
           ) : sourceDirectoryQuery.isError ? (
-            <StateView kind="error" hint={t('integrationsMapping.mappingModule.sourceBindingConfirmationFailed')} />
+            <StateView
+              kind="error"
+              hint={t('integrationsMapping.mappingModule.sourceBindingConfirmationFailed')}
+              onRetry={() => void sourceDirectoryQuery.refetch()}
+            />
           ) : boundSources.length > 0 ? (
-            <div style={{ display: 'grid', gap: '8px', padding: '0 14px 14px' }}>
+            <div style={{ display: 'grid', gap: '8px', padding: 0 }}>
               {boundSources.map((source) => (
                 <div
                   key={source.id}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1fr) auto',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
                     gap: '10px',
                     alignItems: 'center',
                     border: '1px solid var(--line)',
@@ -1048,22 +1058,22 @@ export function MappingModule() {
                 >
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                      <strong>{sourceDisplayLabel(source)}</strong>
+                      <strong><bdi>{sourceDisplayLabel(source)}</bdi></strong>
                       <SourceBindingStatus row={source} />
                     </div>
                     <div className="mono" style={{ color: 'var(--ink-3)', fontSize: '11px', marginTop: '4px' }}>
-                      {source.source_identifier ?? source.id}
+                      <bdi>{source.source_identifier ?? source.id}</bdi>
                     </div>
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
                       <Chip
                         size="xs"
                         kind={source.client_label ? 'neutral' : 'warn'}
-                        label={fill(t('integrationsMapping.mappingModule.client'), { value: String(source.client_label ?? 'not bound') })}
+                        label={fill(t('integrationsMapping.mappingModule.client'), { value: String(source.client_label ?? t('integrationsMapping.drawer.notSet')) })}
                       />
                       <Chip
                         size="xs"
                         kind={source.sender_label ? 'neutral' : 'warn'}
-                        label={fill(t('integrationsMapping.mappingModule.sender'), { value: String(source.sender_label ?? 'not bound') })}
+                        label={fill(t('integrationsMapping.mappingModule.sender'), { value: String(source.sender_label ?? t('integrationsMapping.drawer.notSet')) })}
                       />
                       <Chip
                         size="xs"
@@ -1094,131 +1104,70 @@ export function MappingModule() {
               }
             />
           )}
-          {/*
-             Cycle E P1 #3 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
-             the mapping body and sample input/output project STRICTLY from
-             the canonical `mapping_configs.mapping_config` jsonb column
-             (and any `metadata.sample_input` / `metadata.sample_output`
-             rows the operator authored). When the canonical body is null,
-             render an explicit empty state — never synthesize fictional
-             rules / Riyadh / EXAMPLEMARKET payloads.
-          */}
-          <div className="wf-insp__section-eyebrow">{t('integrationsMapping.mappingModule.mappingBody')}</div>
-          {row.mapping_config && Object.keys(row.mapping_config).length > 0 ? (
-            <pre className="wf-code-block">
-{prettyOperatorJson(row.mapping_config)}
-            </pre>
-          ) : (
-            <StateView
-              kind="empty"
-              hint={t('integrationsMapping.mappingModule.mappingConfigNotYet')}
-            />
-          )}
-          {(() => {
-            const cfg = (row.mapping_config ?? {}) as {
-              sample_input?: unknown;
-              sample_output?: unknown;
-            };
-            const hasSample = cfg.sample_input != null || cfg.sample_output != null;
-            if (!hasSample) return null;
-            return (
-              <>
-                <div className="wf-insp__section-eyebrow">{t('integrationsMapping.mappingModule.sampleInputOutput')}</div>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: '12px',
-                    padding: '0 14px 14px',
-                  }}
-                >
-                  <div>
-                    <div
-                      className="mono"
-                      style={{ fontSize: '10px', color: 'var(--ink-3)', marginBottom: '4px' }}
-                    >
-                      {t('integrationsMapping.mappingModule.input')}
-                    </div>
-                    {cfg.sample_input != null ? (
-                      <pre className="wf-code-block">
-{prettyOperatorJson(cfg.sample_input)}
-                      </pre>
-                    ) : (
-                      <StateView kind="empty" hint={t('integrationsMapping.mappingModule.noSampleInputProjected')} />
-                    )}
-                  </div>
-                  <div>
-                    <div
-                      className="mono"
-                      style={{ fontSize: '10px', color: 'var(--ink-3)', marginBottom: '4px' }}
-                    >
-                      {t('integrationsMapping.mappingModule.output')}
-                    </div>
-                    {cfg.sample_output != null ? (
-                      <pre className="wf-code-block">
-{prettyOperatorJson(cfg.sample_output)}
-                      </pre>
-                    ) : (
-                      <StateView kind="empty" hint={t('integrationsMapping.mappingModule.noSampleOutputProjected')} />
-                    )}
-                  </div>
-                </div>
-              </>
-            );
-          })()}
-          {showRemediationContext ? (
-            <div className="card" style={{ marginTop: 12 }} data-testid="mapping-remediation-context">
-              <h4 className="eyebrow">{t('integrationsMapping.mappingModule.failedInboundRequest')}</h4>
-              <div className="kvgrid" style={{ marginBottom: 10 }}>
-                <span className="kvgrid__key">{t('integrationsMapping.mappingModule.inbox')}</span>
-                <span className="kvgrid__val mono">{focusedInboxContext?.id}</span>
-                <span className="kvgrid__key">{t('integrationsMapping.mappingModule.source')}</span>
-                <span className="kvgrid__val">
-                  {focusedInboxContext?.source_label ?? focusedInboxContext?.source_identifier ?? t('integrationsMapping.mappingModule.intakeSource')}
-                </span>
-                <span className="kvgrid__key">{t('integrationsMapping.mappingModule.status')}</span>
-                <span className="kvgrid__val mono">{focusedInboxContext?.processing_status ?? t('integrationsMapping.mappingModule.pendingConfirmation2')}</span>
-                <span className="kvgrid__key">{t('integrationsMapping.mappingModule.idempotency')}</span>
-                <span className="kvgrid__val mono">{focusedInboxContext?.idempotency_key ?? t('integrationsMapping.mappingModule.notProjected')}</span>
-              </div>
-              {focusedInboxContext?.error_message ? (
-                <p className="state__hint" style={{ color: 'var(--danger-ink)' }}>
-                  {redactSensitiveText(focusedInboxContext.error_message)}
-                </p>
-              ) : null}
-              <p className="state__hint">
-                {t('integrationsMapping.mappingModule.terminalFailedShipmentCreate')}
-              </p>
-              <pre className="wf-code-block" style={{ maxHeight: '220px', overflow: 'auto' }}>
-{failedPayload ? prettyOperatorJson(failedPayload) : t('integrationsMapping.mappingModule.noRemediationPayloadIs')}
-              </pre>
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                <Button
-                  label={t('integrationsMapping.mappingModule.openInTestWebhook')}
-                  iconName="webhook"
-                  kind="ghost"
-                  capability={CAP.WEBHOOKS_READ}
-                  disabled={!focusedInboxContext?.id}
-                  onClick={() => {
-                    if (!focusedInboxContext?.id) return;
-                    go(`/integrations/webhook-tester?inbox_id=${encodeURIComponent(focusedInboxContext.id)}`);
-                  }}
-                />
-                <Button
-                  label={t('integrationsMapping.mappingModule.testFailedPayload')}
-                  iconName="play"
-                  kind="primary"
-                  capability={CAP.MAPPINGS_WRITE}
-                  disabled={!failedPayload}
-                  onClick={() => openMappingTester(row, failedPayload ?? undefined, 'failed inbound request')}
-                />
-              </div>
-            </div>
-          ) : null}
+                  </>
+                ),
+              },
+              {
+                id: 'details',
+                label: t('integrationsMapping.drawer.details'),
+                panel: (
+                  <KvGrid
+                    rows={[
+                      { key: 'type', label: t('integrationsMapping.mappingModule.type'), value: <MappingTypeChip value={row.mapping_type} /> },
+                      { key: 'key', label: t('integrationsMapping.mappingModule.key'), value: <bdi className="mono">{row.mapping_key}</bdi> },
+                      {
+                        key: 'target',
+                        label: t('integrationsMapping.mappingModule.target'),
+                        value: (
+                          <span>
+                            {words.target(target)} {target ? <bdi className="mono">{target}</bdi> : null}
+                          </span>
+                        ),
+                      },
+                      { key: 'status', label: t('integrationsMapping.mappingModule.status'), value: <MappingEnabledChip value={mappingEnabled(row)} /> },
+                      ...(proj
+                        ? [
+                            {
+                              key: 'rules',
+                              label: t('integrationsMapping.mappingModule.rules'),
+                              value: fill(tCount('integrationsMapping.mappingModule.fieldRules', proj.rules_count ?? 0), { value2: proj.has_rules ? '' : t('integrationsMapping.mappingModule.empty') }),
+                            },
+                            {
+                              key: 'usedBy',
+                              label: t('integrationsMapping.mappingModule.usedBy'),
+                              value: fill(tCount('integrationsMapping.mappingModule.sourcesRulesApiRoutes2', proj.source_count ?? 0), {
+                                rules: tCount('integrationsMapping.mappingModule.ruleCount', proj.rule_usage_count ?? 0),
+                                apiRoutes: tCount('integrationsMapping.mappingModule.apiRouteCount', proj.api_route_count ?? 0),
+                              }),
+                            },
+                            {
+                              key: 'usage',
+                              label: t('integrationsMapping.mappingModule.usage'),
+                              value: <Chip label={words.used(Boolean(proj.is_in_use))} kind={proj.is_in_use ? 'good' : 'neutral'} size="xs" />,
+                            },
+                          ]
+                        : []),
+                      { key: 'version', label: t('integrationsMapping.mappingModule.version'), value: <bdi className="mono">v{row.mapping_version ?? 1}</bdi> },
+                      { key: 'updated', label: t('integrationsMapping.mappingModule.updated'), value: <bdi>{fmtDateTime(row.updated_at)}</bdi> },
+                    ]}
+                  />
+                ),
+              },
+              ...(hasSample
+                ? [
+                    {
+                      id: 'sample',
+                      label: t('integrationsMapping.drawer.sample'),
+                      panel: <MappingSample input={sample.sample_input} output={sample.sample_output} />,
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <Button
             label={t('integrationsMapping.mappingModule.test')}
             iconName="play"
@@ -1291,12 +1240,12 @@ export function MappingModule() {
           <p className="state__hint">
             {t('integrationsMapping.mappingModule.editTheMappingBody')}
           </p>
-          <label className="wf-insp__section-eyebrow" htmlFor="mapping-body-editor">
+          <label className="wf-insp__section-eyebrow" style={{ display: 'block', padding: '8px 14px 6px' }} htmlFor="mapping-body-editor">
             {t('integrationsMapping.mappingModule.mappingBody')}
           </label>
           <textarea
             id="mapping-body-editor"
-            className="wf-code-block wf-code-block--editable"
+            className="wf-code-block wf-code-block--editable" dir="ltr"
             rows={12}
             defaultValue={mappingBody}
             onChange={(e) => {
@@ -1306,7 +1255,7 @@ export function MappingModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <Button label={t('integrationsMapping.mappingModule.cancel')} kind="ghost" onClick={() => modal.close()} />
           <Button
             label={t('integrationsMapping.mappingModule.saveBody')}
@@ -1339,7 +1288,7 @@ export function MappingModule() {
                   ),
                 );
                 if (!seedDiagnosticsEnabled && !hasConfirmedMappingUpsert(result, row.id)) {
-                  throw new Error('Updated mapping was not confirmed.');
+                  throw new Error(t('integrationsMapping.errors.notConfirmed'));
                 }
                 const refreshedRows = await refetchVisibleMappingRows([{ id: row.id }]);
                 const refreshedRow = refreshedRows.find((candidate) => candidate.id === row.id) ?? {
@@ -1366,7 +1315,7 @@ export function MappingModule() {
   function openMappingTester(
     row: MappingConfig,
     initialPayload?: Record<string, unknown>,
-    contextLabel = 'sample input',
+    contextLabel = t('integrationsMapping.drawer.anySample'),
   ) {
     // Cycle E P1 #3 closure: tester input projects from canonical
     // `mapping_config.sample_input` — no fictional EXAMPLEMARKET-99281/snd_examplemarket
@@ -1382,12 +1331,12 @@ export function MappingModule() {
           <p className="state__hint">
             {fill(t('integrationsMapping.mappingModule.provideConsoleV2Runs'), { contextLabel: String(contextLabel) })}
           </p>
-          <label className="wf-insp__section-eyebrow" htmlFor="mapping-test-payload">
+          <label className="wf-insp__section-eyebrow" style={{ display: 'block', padding: '8px 14px 6px' }} htmlFor="mapping-test-payload">
             {t('integrationsMapping.mappingModule.input2')}
           </label>
           <textarea
             id="mapping-test-payload"
-            className="wf-code-block wf-code-block--editable"
+            className="wf-code-block wf-code-block--editable" dir="ltr"
             rows={6}
             defaultValue={payload}
             onChange={(e) => {
@@ -1397,7 +1346,7 @@ export function MappingModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <Button label={t('integrationsMapping.mappingModule.cancel')} kind="ghost" onClick={() => modal.close()} />
           <Button
             label={t('integrationsMapping.mappingModule.run')}
@@ -1428,7 +1377,7 @@ export function MappingModule() {
                 const result = await ui_test_mapping_config_v1(row.id, parsed);
                 const reportId = mappingTestReportId(result);
                 if (!reportId && !seedDiagnosticsEnabled) {
-                  throw new Error('Mapping test result was not confirmed.');
+                  throw new Error(t('integrationsMapping.errors.notConfirmed'));
                 }
                 const resultPayload = mappingTestReportPayload(result);
                 const output = result.transformed_payload ?? resultPayload.output ?? {};
@@ -1455,11 +1404,11 @@ export function MappingModule() {
                     <div data-testid="mapping-test-result" style={{ display: 'grid', gap: '12px' }}>
                       <div className="kvgrid">
                         <span className="kvgrid__key">{t('integrationsMapping.mappingModule.status')}</span>
-                        <span className="kvgrid__val">{failed ? t('integrationsMapping.mappingModule.failed') : missingOutput.length > 0 ? t('integrationsMapping.mappingModule.needsAttention') : String(result.status ?? 'succeeded')}</span>
+                        <span className="kvgrid__val">{failed ? t('integrationsMapping.mappingModule.failed') : missingOutput.length > 0 ? t('integrationsMapping.mappingModule.needsAttention') : String(result.status ?? 'succeeded') === 'succeeded' ? t('integrationsMapping.drawer.succeeded') : humanizeToken(result.status)}</span>
                         <span className="kvgrid__key">{t('integrationsMapping.mappingModule.confirmation')}</span>
                         <span className="kvgrid__val">{reportId ? t('integrationsMapping.mappingModule.confirmed') : t('integrationsMapping.mappingModule.pendingConfirmation')}</span>
                         <span className="kvgrid__key">{t('integrationsMapping.mappingModule.target')}</span>
-                        <span className="kvgrid__val mono">{target}</span>
+                        <span className="kvgrid__val">{words.target(target)}</span>
                       </div>
                       {failed ? (
                         <StateView
@@ -1472,7 +1421,7 @@ export function MappingModule() {
                         <StateView
                           kind="error"
                           title={t('integrationsMapping.mappingModule.outputMissingRequiredFields')}
-                          hint={fill(t('integrationsMapping.mappingModule.theMappingTestCompleted'), { target: String(target), value: fmtList(missingOutput.map((item) => item.label)) })}
+                          hint={fill(t('integrationsMapping.mappingModule.theMappingTestCompleted'), { target: words.target(target), value: fmtList(missingOutput.map((item) => item.label)) })}
                         />
                       ) : null}
                       <StateView
@@ -1499,7 +1448,7 @@ export function MappingModule() {
                     </div>
                   ),
                   footer: (
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                       <Button label={t('integrationsMapping.mappingModule.close')} kind="primary" onClick={() => modal.close()} />
                     </div>
                   ),
@@ -1525,7 +1474,7 @@ export function MappingModule() {
       ]);
       typeRows = typeReadback.data?.rows ?? typeRows;
       targetRows = targetReadback.data?.rows ?? targetRows;
-    } catch (error) {
+    } catch {
       if (!seedDiagnosticsEnabled) {
         modal.open({
           title: t('integrationsMapping.mappingModule.newMapping'),
@@ -1533,11 +1482,11 @@ export function MappingModule() {
             <StateView
               kind="error"
               title={t('integrationsMapping.mappingModule.couldNotLoadMapping')}
-              hint={String(error)}
+              hint={t('integrationsMapping.errors.lookupsNotRead')}
             />
           ),
           footer: (
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
               <Button label={t('integrationsMapping.mappingModule.close')} kind="ghost" onClick={() => modal.close()} />
             </div>
           ),
@@ -1563,7 +1512,7 @@ export function MappingModule() {
           />
         ),
         footer: (
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             <Button label={t('integrationsMapping.mappingModule.close')} kind="ghost" onClick={() => modal.close()} />
           </div>
         ),
@@ -1582,7 +1531,7 @@ export function MappingModule() {
           />
         ),
         footer: (
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
             <Button label={t('integrationsMapping.mappingModule.close')} kind="ghost" onClick={() => modal.close()} />
           </div>
         ),
@@ -1598,7 +1547,7 @@ export function MappingModule() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '120px 1fr',
+              gridTemplateColumns: 'minmax(70px, 120px) minmax(0, 1fr)',
               gap: '8px',
               alignItems: 'center',
               padding: '0 4px',
@@ -1616,7 +1565,7 @@ export function MappingModule() {
             >
               {typeOptions.map((entry) => (
                 <option key={entry} value={entry}>
-                  {entry}
+                  {words.type(entry)}
                 </option>
               ))}
             </select>
@@ -1642,7 +1591,7 @@ export function MappingModule() {
             >
               {targetOptions.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {lang === 'en' ? option.label : words.target(option.value)}
                 </option>
               ))}
             </select>
@@ -1650,7 +1599,7 @@ export function MappingModule() {
         </form>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <Button label={t('integrationsMapping.mappingModule.cancel')} kind="ghost" onClick={() => modal.close()} />
           <Button
             label={t('integrationsMapping.mappingModule.create')}
@@ -1691,7 +1640,7 @@ export function MappingModule() {
                   setLocalRows((prev) => [...(prev ?? rows), draft]);
                 } else {
                   if (!createdId) {
-                    throw new Error('Mapping create did not return backend mapping_config_id.');
+                    throw new Error(t('integrationsMapping.errors.notConfirmed'));
                   }
                   await refetchVisibleMappingRows([{ id: createdId, mapping_key: draftKey }]);
                 }
@@ -1716,27 +1665,66 @@ export function MappingModule() {
 
   const COLUMNS: Array<DataTableColumn<MappingConfig>> = [
     {
+      key: 'mapping_key',
+      label: t('integrationsMapping.mappingModule.mapping'),
+      sortable: true,
+      filterable: true,
+      editable: true,
+      searchText: mappingDisplayLabel,
+      render: (_raw, row) => {
+        const name = mappingDisplayLabel(row);
+        return (
+          <bdi className={name === row.mapping_key ? 'mono' : undefined} title={row.mapping_key}>
+            {name}
+          </bdi>
+        );
+      },
+    },
+    {
       key: 'mapping_type',
       label: t('integrationsMapping.mappingModule.type'),
       sortable: true,
       filterable: true,
       editable: true,
-      render: (raw) => <MappingTypeChip value={String(raw)} />,
+      lookup: 'mapping_type',
+      searchText: (row) => words.type(row.mapping_type),
+      render: (_raw, row) => <MappingTypeChip value={row.mapping_type} />,
     },
     {
-      key: 'mapping_key',
-      label: t('integrationsMapping.mappingModule.key'),
-      mono: true,
+      key: 'target',
+      label: t('integrationsMapping.drawer.createsOrUpdates'),
       sortable: true,
       filterable: true,
-      editable: true,
-      render: (_raw, row) => (
-        <span title={row.mapping_key}>{mappingDisplayLabel(row)}</span>
-      ),
+      editable: false,
+      searchText: (row) => words.target(mappingTarget(row)),
+      render: (_raw, row) => {
+        const target = mappingTarget(row);
+        return (
+          <span>
+            {words.target(target)}
+            {target ? (
+              <>
+                <br />
+                <bdi className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{target}</bdi>
+              </>
+            ) : null}
+          </span>
+        );
+      },
     },
-    { key: 'target', label: t('integrationsMapping.mappingModule.target'), mono: true, sortable: true, filterable: true, editable: false },
+    {
+      key: 'source_count',
+      phone: 'more',
+      label: t('integrationsMapping.mappingModule.sources'),
+      sortable: true,
+      render: (_raw, row) => {
+        const count = knownSourceCount(row);
+        return count == null ? t('integrationsMapping.drawer.notKnown') : <bdi className="mono">{fmtNumber(count)}</bdi>;
+      },
+    },
     {
       key: 'mapping_version',
+      phone: 'more',
       label: t('integrationsMapping.mappingModule.version'),
       mono: true,
       sortable: true,
@@ -1749,6 +1737,7 @@ export function MappingModule() {
     },
     {
       key: 'enabled',
+      phone: 'status',
       label: t('integrationsMapping.mappingModule.status'),
       sortable: true,
       filterable: true,
@@ -1799,7 +1788,7 @@ export function MappingModule() {
             ]);
           } else {
             if (!createdId) {
-              throw new Error('Duplicate did not return backend mapping_config_id.');
+              throw new Error(t('integrationsMapping.errors.notConfirmed'));
             }
             await refetchVisibleMappingRows([{ id: createdId, mapping_key: copy.mapping_key }]);
           }
@@ -1876,7 +1865,7 @@ export function MappingModule() {
             ),
           );
           if (!seedDiagnosticsEnabled && !hasConfirmedMappingUpsert(result, row.id)) {
-            throw new Error('Enable was not confirmed.');
+            throw new Error(t('integrationsMapping.errors.notConfirmed'));
           }
           await refetchVisibleMappingRows([{ id: row.id, enabled: true }]);
           await markRowsEnabledInSeedDiagnostics([row.id], true);
@@ -1901,6 +1890,25 @@ export function MappingModule() {
       },
     },
   ];
+
+  const typesInUse = [...new Set(rows.map((row) => row.mapping_type))].sort((a, b) =>
+    words.type(a).localeCompare(words.type(b)),
+  );
+  const isOff = (row: MappingConfig) => !mappingEnabled(row);
+  const views = [
+    { id: 'all', label: t('integrationsMapping.drawer.all'), count: rows.length },
+    ...typesInUse.map((type) => ({
+      id: type,
+      label: words.type(type),
+      count: rows.filter((row) => row.mapping_type === type).length,
+    })),
+    { id: 'off', label: t('integrationsMapping.drawer.off'), count: rows.filter(isOff).length },
+  ];
+  const shownView = views.some((item) => item.id === view) ? view : 'all';
+  const shownRows =
+    shownView === 'all'
+      ? rows
+      : rows.filter((row) => (shownView === 'off' ? isOff(row) : row.mapping_type === shownView));
 
   const BULK_ACTIONS: Array<DataTableBulkAction<MappingConfig>> = [
     {
@@ -2015,8 +2023,8 @@ export function MappingModule() {
         <PageHeader
           moduleKey="int-mapping"
           eyebrow={t('integrationsMapping.mappingModule.externalIntake')}
-          titleAccent="Intake"
-          titlePlain="mappings"
+          titleAccent={t('integrationsMapping.drawer.titleAccent')}
+          titlePlain={t('integrationsMapping.drawer.titlePlain')}
           pills={[]}
         />
         <StateView
@@ -2034,8 +2042,8 @@ export function MappingModule() {
         <PageHeader
           moduleKey="int-mapping"
           eyebrow={t('integrationsMapping.mappingModule.externalIntake')}
-          titleAccent="Intake"
-          titlePlain="mappings"
+          titleAccent={t('integrationsMapping.drawer.titleAccent')}
+          titlePlain={t('integrationsMapping.drawer.titlePlain')}
           pills={[]}
         />
         <StateView kind="loading" />
@@ -2049,11 +2057,17 @@ export function MappingModule() {
         <PageHeader
           moduleKey="int-mapping"
           eyebrow={t('integrationsMapping.mappingModule.externalIntake')}
-          titleAccent="Intake"
-          titlePlain="mappings"
+          titleAccent={t('integrationsMapping.drawer.titleAccent')}
+          titlePlain={t('integrationsMapping.drawer.titlePlain')}
           pills={[]}
         />
-        <StateView kind="error" hint={String(mappingsQuery.error ?? focusedMappingQuery.error)} />
+        <StateView
+          kind="error"
+          onRetry={() => {
+            void mappingsQuery.refetch();
+            if (focusedMappingIdFromUrl) void focusedMappingQuery.refetch();
+          }}
+        />
       </div>
     );
   }
@@ -2063,8 +2077,8 @@ export function MappingModule() {
       <PageHeader
         moduleKey="int-mapping"
         eyebrow={t('integrationsMapping.mappingModule.externalIntake')}
-        titleAccent="Intake"
-        titlePlain="mappings"
+        titleAccent={t('integrationsMapping.drawer.titleAccent')}
+        titlePlain={t('integrationsMapping.drawer.titlePlain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
           <span key="src" className="chip chip--xs mono">{t('integrationsMapping.mappingModule.mappingProfiles')}</span>,
@@ -2086,11 +2100,12 @@ export function MappingModule() {
         ]}
       />
       <ExternalIntakeWorkspaceToolbar activePath="/integrations/mapping" />
+      <CountTabs label={t('integrationsMapping.drawer.views')} tabs={views} value={shownView} onChange={setView} />
       <DataTable<MappingConfig>
         columns={tableColumns}
-        rows={rows}
+        rows={shownRows}
         viewKey="mapping_configs"
-        entityKind="mapping_config"
+        entityKind={t('integrationsMapping.drawer.entity')}
         onRowClick={openMappingDrawer}
         rowDeepLink={(r) => `/integrations/mapping?focus=${r.id}`}
         rowActions={ROW_ACTIONS}
@@ -2111,7 +2126,7 @@ export function MappingModule() {
               ),
             );
             if (!seedDiagnosticsEnabled && !hasConfirmedMappingUpsert(result, row.id)) {
-              return { ok: false, error: 'Backend projection not confirmed' };
+              return { ok: false, error: t('integrationsMapping.errors.notConfirmed') };
             }
             if (seedDiagnosticsEnabled) {
               setLocalRows((prev) =>
@@ -2128,7 +2143,7 @@ export function MappingModule() {
                 },
               ]);
             }
-            pushToast(fill(t('integrationsMapping.mappingModule.updated2'), { key: String(key) }), 'good');
+            pushToast(fill(t('integrationsMapping.mappingModule.updated2'), { key: key === 'mapping_type' ? t('integrationsMapping.mappingModule.type') : t('integrationsMapping.mappingModule.key') }), 'good');
             return { ok: true };
           } catch (err) {
             pushToast(fill(t('integrationsMapping.mappingModule.updateFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');

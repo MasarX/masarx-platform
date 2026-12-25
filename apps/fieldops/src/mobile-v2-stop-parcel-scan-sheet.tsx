@@ -183,9 +183,23 @@ export function MobileV2StopParcelScanSheet(
       onClose={props.onClose}
       title={props.title ?? copy.title}
       primary={
-        <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onClose} testID="mobile-v2-stop-scan-done">
-          {copy.done}
-        </FxButton>
+        // The result sits with Done: under the form, a small phone scrolled it out of view.
+        <FxCol gap={MOBILE_V2_SPACING.lg}>
+          {props.busy ? (
+            <StatusText style={textStyle} politeness="polite">{copy.recording}</StatusText>
+          ) : props.status ? (
+            <StatusText
+              style={{ ...textStyle, color: statusColor }}
+              politeness={props.status.tone === "error" ? "assertive" : "polite"}
+              testID="mobile-v2-stop-scan-status"
+            >
+              {props.status.text}
+            </StatusText>
+          ) : null}
+          <FxButton theme={theme} variant="primary" full size="lg" onPress={props.onClose} testID="mobile-v2-stop-scan-done">
+            {copy.done}
+          </FxButton>
+        </FxCol>
       }
     >
       <FxCol gap={MOBILE_V2_SPACING["2xl"]} style={{ paddingVertical: MOBILE_V2_SPACING.lg }}>
@@ -362,18 +376,6 @@ export function MobileV2StopParcelScanSheet(
               {copy.manualSubmit}
             </FxButton>
           </FxCol>
-        ) : null}
-
-        {props.busy ? (
-          <StatusText style={textStyle} politeness="polite">{copy.recording}</StatusText>
-        ) : props.status ? (
-          <StatusText
-            style={{ ...textStyle, color: statusColor }}
-            politeness={props.status.tone === "error" ? "assertive" : "polite"}
-            testID="mobile-v2-stop-scan-status"
-          >
-            {props.status.text}
-          </StatusText>
         ) : null}
       </FxCol>
     </MobileV2BottomSheet>

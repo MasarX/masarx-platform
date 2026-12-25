@@ -164,6 +164,8 @@ type NodeProps = { readonly children?: React.ReactNode };
 function collectProps(node: React.ReactNode): NodeProps[] {
   if (Array.isArray(node)) return node.flatMap(collectProps);
   if (!React.isValidElement<NodeProps>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectProps((node.type as (props: unknown) => React.ReactNode)(node.props));
   return [node.props, ...collectProps(node.props.children)];
 }
 
@@ -238,8 +240,8 @@ beforeEach(() => {
 
 describe("Mobile V2 loader session start", () => {
   test.each([
-    ["en-SA", "Readiness: Could not start the loader session. Check the session status before trying again"],
-    ["ar-SA", "الجاهزية: تعذّر بدء جلسة عامل التحميل. تحقّق من حالة الجلسة قبل المحاولة مجددًا"],
+    ["en-SA", "Could not start the loader session. Check the session status before trying again"],
+    ["ar-SA", "تعذّر بدء جلسة عامل التحميل. تحقّق من حالة الجلسة قبل المحاولة مجددًا"],
   ] as const)("a refused start shows the %s catalog text and logs the error once", async (locale, expected) => {
     const apiRpc = apiRpcWith({ data: null, error: REFUSAL });
     const { view, panel } = await openLoaderMore(locale, apiRpc);
@@ -286,8 +288,8 @@ describe("Mobile V2 loader session start", () => {
   });
 
   test.each([
-    ["en-SA", "Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift", "Could not start the shift"],
-    ["ar-SA", "الجاهزية: أكمل المستندات والمركبة والصور والتنظيف وتصريح ما قبل الوردية قبل بدء الوردية", "تعذّر بدء الوردية"],
+    ["en-SA", "Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift", "Could not start the shift"],
+    ["ar-SA", "أكمل المستندات والمركبة والصور والتنظيف وتصريح ما قبل الوردية قبل بدء الوردية", "تعذّر بدء الوردية"],
   ] as const)("the %s pre-shift blocker stays on the More card after a failed shift start", async (locale, blocker, failure) => {
     const view = await openMore(locale, apiRpcWith({ data: null, error: REFUSAL }), "driver");
     const ready = await waitFor(() => {

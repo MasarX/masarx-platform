@@ -248,6 +248,10 @@ function collectText(node: React.ReactNode): string[] {
   if (typeof node === "number") return [String(node)];
   if (Array.isArray(node)) return node.flatMap(collectText);
   if (!React.isValidElement<{ readonly children?: React.ReactNode }>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) {
+    return collectText((node.type as (props: unknown) => React.ReactNode)(node.props));
+  }
   return collectText(node.props.children);
 }
 
@@ -257,6 +261,9 @@ function collectCheckboxRows(
   if (Array.isArray(node)) return node.flatMap(collectCheckboxRows);
   if (!React.isValidElement<{ readonly accessibilityRole?: string; readonly accessibilityLabel?: string; readonly children?: React.ReactNode }>(node)) {
     return [];
+  }
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) {
+    return collectCheckboxRows((node.type as (props: unknown) => React.ReactNode)(node.props));
   }
   const own =
     node.props.accessibilityRole === "checkbox"
@@ -272,30 +279,30 @@ describe("FieldOps shell titles in English and Arabic (#1964)", () => {
     ["mobile-map", "Live route", "المسار المباشر", "المسار المباشر"],
     ["mobile-stop", "Stop 3 of 12", "المحطة ٣ من ١٢", "المحطة 3 من 12"],
     ["mobile-pod", "POD · STP-003", "إثبات التسليم · STP-003", "إثبات التسليم · STP-003"],
-    ["mobile-scan", "Loader · Scan", "المحمّل · المسح", "المحمّل · المسح"],
-    ["mobile-loader-scan", "Loader · Scan", "المحمّل · المسح", "المحمّل · المسح"],
+    ["mobile-scan", "Scan parcels", "مسح الطرود", "مسح الطرود"],
+    ["mobile-loader-scan", "Scan parcels", "مسح الطرود", "مسح الطرود"],
     ["mobile-pickups", "Pickups", "الاستلامات", "الاستلامات"],
     ["mobile-pickup-detail", "Pickup", "الاستلام", "الاستلام"],
     ["mobile-trips", "Trips", "الرحلات", "الرحلات"],
-    ["mobile-trip-detail", "Trip", "الرحلة", "الرحلة"],
-    ["mobile-trip-nav", "Live nav", "الملاحة المباشرة", "الملاحة المباشرة"],
-    ["mobile-sortation", "Sortation", "الفرز", "الفرز"],
-    ["mobile-lookup", "Track shipment", "تتبع الشحنة", "تتبع الشحنة"],
+    ["mobile-trip-detail", "Riyadh North to Dammam East", "\u200F\u2068Riyadh North\u2069 إلى \u2068Dammam East\u2069", "\u200F\u2068Riyadh North\u2069 إلى \u2068Dammam East\u2069"],
+    ["mobile-trip-nav", "To Dammam East", "إلى \u2068Dammam East\u2069", "إلى \u2068Dammam East\u2069"],
+    ["mobile-sortation", "Sorting", "الفرز", "الفرز"],
+    ["mobile-lookup", "Find a shipment", "البحث عن شحنة", "البحث عن شحنة"],
     ["mobile-today", "Hello, Khalid", "مرحبًا، Khalid", "مرحبًا، Khalid"],
     ["mobile-pre-shift", "Before you start", "قبل أن تبدأ", "قبل أن تبدأ"],
-    ["mobile-cleaning", "Vehicle cleaning", "تنظيف المركبة", "تنظيف المركبة"],
-    ["mobile-kyc-id", "Identity & documents", "الهوية والمستندات", "الهوية والمستندات"],
+    ["mobile-cleaning", "Vehicle cleaning", "نظافة المركبة", "نظافة المركبة"],
+    ["mobile-kyc-id", "Identity and documents", "الهوية والوثائق", "الهوية والوثائق"],
     ["mobile-kyc-vehicle", "Vehicle registration", "تسجيل المركبة", "تسجيل المركبة"],
     ["mobile-kyc-vehicle-photos", "Vehicle photos", "صور المركبة", "صور المركبة"],
     ["mobile-wallet", "Wallet", "المحفظة", "المحفظة"],
-    ["mobile-returns", "Returns to hub", "المرتجعات إلى المركز", "المرتجعات إلى المركز"],
-    ["mobile-hub-pickup", "Hub pickup desk", "مكتب الاستلام في المركز", "مكتب الاستلام في المركز"],
-    ["mobile-hold", "Hold queue", "قائمة الحجز", "قائمة الحجز"],
-    ["mobile-cash-drop", "Cash drop", "إيداع النقد", "إيداع النقد"],
-    ["mobile-cod-ledger", "COD ledger", "سجل الدفع عند الاستلام", "سجل الدفع عند الاستلام"],
+    ["mobile-returns", "Returns to hub", "مرتجعات المركز", "مرتجعات المركز"],
+    ["mobile-hub-pickup", "Hub pickup", "الاستلام من المركز", "الاستلام من المركز"],
+    ["mobile-hold", "On hold", "المعلّقة", "المعلّقة"],
+    ["mobile-cash-drop", "Cash drop", "تسليم النقد", "تسليم النقد"],
+    ["mobile-cod-ledger", "Cash ledger", "سجل النقد", "سجل النقد"],
     ["mobile-settlements", "Settlements", "التسويات", "التسويات"],
     ["mobile-eor", "End of route", "نهاية المسار", "نهاية المسار"],
-    ["mobile-outbox", "Outbox", "صندوق الصادر", "صندوق الصادر"],
+    ["mobile-outbox", "Waiting to send", "بانتظار الإرسال", "بانتظار الإرسال"],
     ["mobile-more", "More", "المزيد", "المزيد"],
     ["mobile-loader-today", "Hello, Omar", "مرحبًا، Omar", "مرحبًا، Omar"],
     ["mobile-rider-today", "Hello, Omar", "مرحبًا، Omar", "مرحبًا، Omar"],
@@ -341,28 +348,28 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
     [
       "en",
       [
-        ["Returned undelivered parcels", "5 parcels in vehicle"],
-        ["Hand over COD cash", "No COD cash collected"],
-        ["Plug in handheld + scanner", "Battery report uploaded"],
-        ["Final sync", "Outbox check"],
+        ["Return parcels", "5 parcels in vehicle"],
+        ["Hand over cash", "No cash collected"],
+        ["Return phone and scanner", "Plug both in to charge"],
+        ["Send saved changes", "Check nothing is waiting"],
       ],
     ],
     [
       "ar-SA",
       [
-        ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: ٥"],
-        ["سلّم نقد الدفع عند الاستلام", "لم يُحصّل نقد الدفع عند الاستلام"],
-        ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
-        ["المزامنة النهائية", "فحص صندوق الصادر"],
+        ["إرجاع الطرود", "الطرود في المركبة: ٥"],
+        ["تسليم النقد", "لم يُحصّل نقد"],
+        ["إعادة الهاتف والماسح", "وصّلهما بالشاحن"],
+        ["إرسال التغييرات", "تأكد أن لا شيء بانتظار الإرسال"],
       ],
     ],
     [
       "ar-AE",
       [
-        ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: 5"],
-        ["سلّم نقد الدفع عند الاستلام", "لم يُحصّل نقد الدفع عند الاستلام"],
-        ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
-        ["المزامنة النهائية", "فحص صندوق الصادر"],
+        ["إرجاع الطرود", "الطرود في المركبة: 5"],
+        ["تسليم النقد", "لم يُحصّل نقد"],
+        ["إعادة الهاتف والماسح", "وصّلهما بالشاحن"],
+        ["إرسال التغييرات", "تأكد أن لا شيء بانتظار الإرسال"],
       ],
     ],
   ] as const)("localizes every RPC checklist row in %s with display-locale digits", (locale, expectedRows) => {
@@ -406,28 +413,28 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
     [
       "en",
       [
-        ["Returned undelivered parcels", "14 parcels in vehicle"],
-        ["Hand over COD cash", "\u2068SAR\u00a01,240.00\u2069 collected"],
-        ["Plug in handheld + scanner", "Battery report uploaded"],
-        ["Final sync", "3 writes pending"],
+        ["Return parcels", "14 parcels in vehicle"],
+        ["Hand over cash", "\u2068SAR\u00a01,240.00\u2069 collected"],
+        ["Return phone and scanner", "Plug both in to charge"],
+        ["Send saved changes", "3 waiting to send"],
       ],
     ],
     [
       "ar-SA",
       [
-        ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: ١٤"],
-        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u2068\u200f١٬٢٤٠٫٠٠\u00a0SAR\u2069"],
-        ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
-        ["المزامنة النهائية", "عمليات بانتظار المزامنة: ٣"],
+        ["إرجاع الطرود", "الطرود في المركبة: ١٤"],
+        ["تسليم النقد", "تم تحصيل \u2068\u200f١٬٢٤٠٫٠٠\u00a0SAR\u2069"],
+        ["إعادة الهاتف والماسح", "وصّلهما بالشاحن"],
+        ["إرسال التغييرات", "٣ تغييرات بانتظار الإرسال"],
       ],
     ],
     [
       "ar-AE",
       [
-        ["إرجاع الطرود غير المسلّمة", "الطرود في المركبة: 14"],
-        ["سلّم نقد الدفع عند الاستلام", "تم تحصيل \u2068\u200f1,240.00\u00a0SAR\u2069"],
-        ["توصيل الجهاز المحمول والماسح بالشاحن", "تم رفع تقرير البطارية"],
-        ["المزامنة النهائية", "عمليات بانتظار المزامنة: 3"],
+        ["إرجاع الطرود", "الطرود في المركبة: 14"],
+        ["تسليم النقد", "تم تحصيل \u2068\u200f1,240.00\u00a0SAR\u2069"],
+        ["إعادة الهاتف والماسح", "وصّلهما بالشاحن"],
+        ["إرسال التغييرات", "3 تغييرات بانتظار الإرسال"],
       ],
     ],
   ] as const)("localizes preview fixture checklist counts and amounts in %s", (locale, expectedRows) => {
@@ -469,9 +476,9 @@ describe("FieldOps EOR checklist row localization (#1964)", () => {
 
     const rows = collectCheckboxRows(tree);
     expect(rows.map((r) => r.texts)).toEqual([
-      ["إرجاع الطرود غير المسلّمة", "طرد واحد في المركبة"],
-      ["سلّم نقد الدفع عند الاستلام", "راجع إيداع النقد"],
-      ["المزامنة النهائية", "عملية واحدة بانتظار المزامنة"],
+      ["إرجاع الطرود", "طرد واحد في المركبة"],
+      ["تسليم النقد", "راجع تسليم النقد"],
+      ["إرسال التغييرات", "تغيير واحد بانتظار الإرسال"],
     ]);
   });
 });

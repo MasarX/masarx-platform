@@ -1,0 +1,33 @@
+{
+  "title": "Shipments",
+  "upload": "Upload a file",
+  "new": "New shipment",
+  "open": "Open shipment",
+  "empty": "No shipments yet.",
+  "views": {
+    "all": "All",
+    "waiting": "Waiting",
+    "moving": "On the way",
+    "trouble": "Needs attention",
+    "delivered": "Delivered",
+    "late": "Late"
+  },
+  "columns": {
+    "tracking": "Tracking number",
+    "recipient": "Recipient",
+    "city": "City",
+    "sender": "Sender",
+    "status": "Status",
+    "due": "Due",
+    "reference": "Your reference",
+    "created": "Created"
+  },
+  "labels": {
+    "download": "Download labels",
+    "working": "{count, plural, one {Getting # label...} other {Getting # labels...}}",
+    "saved": "{count, plural, =0 {No labels downloaded.} one {# label downloaded.} other {# labels downloaded.}}",
+    "failed": "{count, plural, one {# label could not be downloaded. Try again.} other {# labels could not be downloaded. Try again.}}",
+    "missing": "{count, plural, one {# shipment has no label yet.} other {# shipments have no label yet.}}"
+  },
+  "search": "Tracking number, name or reference"
+}

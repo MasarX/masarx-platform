@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(13);
+SELECT plan(22);
 
 CREATE FUNCTION pg_temp.check_driver_delivery_kpis()
 RETURNS SETOF text
@@ -99,6 +99,63 @@ BEGIN
     SELECT 1 FROM jsonb_array_elements(listed->'items')
     WHERE value->>'user_id' = other_driver_id::text
   ), 'the authenticated fleet list excludes drivers from another tenant');
+  RESET ROLE;
+
+  -- Reuse the delivery fixtures. A foreign event deliberately collides on
+  -- shipment and driver, and the unrated delivery must not dilute the mean.
+  INSERT INTO public.feedback_events
+    (organization_id, client_id, sender_id, shipment_id, driver_user_id, rating, comment)
+  VALUES
+    (tenant_id, client_id, sender_id, first_shipment, driver_id, 5, 'Private feedback marker'),
+    (tenant_id, client_id, sender_id, second_shipment, driver_id, 2, NULL),
+    (tenant_id, client_id, sender_id, second_shipment, driver_id, NULL, 'No rating'),
+    (tenant_id, client_id, sender_id, NULL, driver_id, 1, 'No shipment'),
+    (tenant_id, client_id, sender_id, gen_random_uuid(), NULL, 1, 'No recorded driver'),
+    (other_tenant_id, NULL, NULL, first_shipment, driver_id, 1, 'Foreign feedback marker');
+  RETURN NEXT is((SELECT customer_rating FROM public.v_driver_directory WHERE user_id=driver_id),
+    3.5::numeric, 'the organization join isolates a colliding shipment even when both tenants are visible');
+
+  -- Reassign both deliveries after submission. The live completion join now
+  -- identifies the replacement, while the ledger still names the original.
+  UPDATE public.route_runs SET driver_user_id=empty_driver_id WHERE id=route_run_id;
+  UPDATE public.route_run_assignments a SET driver_user_id=empty_driver_id,
+    responded_by_user_id=empty_driver_id, assignment_version=a.assignment_version+1
+  WHERE a.organization_id=tenant_id AND a.driver_user_id=driver_id;
+  RETURN NEXT is((SELECT deliveries_today FROM public.v_driver_directory WHERE user_id=empty_driver_id),
+    2, 'both live delivery assignments now resolve to the replacement');
+
+  -- Browser roles cannot read public.users, so the scoped list below is their only path to this view.
+  RETURN NEXT is((SELECT customer_rating FROM public.v_driver_directory WHERE user_id=driver_id),
+    3.5::numeric, 'the directory keeps recorded attribution after reassignment');
+  RETURN NEXT is((SELECT customer_rating FROM public.driver_profile_summary_v1 WHERE user_id=driver_id),
+    3.5::numeric, 'the existing profile summary keeps the same recorded rating');
+  SET LOCAL ROLE authenticated;
+  listed := api.ui_list_resource_v1('driver_directory', '{}'::jsonb, 20, 0, NULL);
+  SELECT value INTO STRICT projected_driver FROM jsonb_array_elements(listed->'items')
+  WHERE value->>'user_id'=driver_id::text;
+  RETURN NEXT is(projected_driver->'customer_rating','3.5'::jsonb,
+    'the tenant Fleet list keeps both ratings on the original driver after reassignment');
+  RETURN NEXT is((SELECT value->'customer_rating' FROM jsonb_array_elements(listed->'items')
+    WHERE value->>'user_id'=empty_driver_id::text),'null'::jsonb,
+    'a replacement with deliveries but no recorded feedback stays unavailable');
+  RETURN NEXT ok(NOT (projected_driver ?| ARRAY['comment','rating','shipment_id','feedback_events',
+      'driver_user_id','channel','submitted_at','recipient_id','nps_score'])
+    AND listed::text NOT LIKE '%feedback marker%',
+    'the Fleet list exposes the aggregate without comments or raw feedback');
+  RESET ROLE;
+
+  -- A restriction applying only to the executor distinguishes the actual
+  -- invoker read from any reproduction of the tenant checks in a helper.
+  CREATE POLICY fixture_hide_five_star_feedback ON public.feedback_events
+    AS RESTRICTIVE FOR SELECT TO ui_rpc_executor USING (rating IS DISTINCT FROM 5);
+  SET LOCAL ROLE authenticated;
+  listed := api.ui_list_resource_v1('driver_directory', '{}'::jsonb, 20, 0, NULL);
+  RETURN NEXT is((SELECT value->'customer_rating' FROM jsonb_array_elements(listed->'items')
+    WHERE value->>'user_id'=driver_id::text),'2.0'::jsonb,
+    'the executor policy removes the five-star shipment before averaging');
+  RETURN NEXT is((SELECT round(avg(rating),1) FROM public.feedback_events
+    WHERE driver_user_id=driver_id AND shipment_id IN (first_shipment,second_shipment)),
+    3.5::numeric, 'an authenticated operator still averages both submissions under its own policy');
 END;
 $test$;
 

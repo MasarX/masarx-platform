@@ -3,6 +3,8 @@
 /* ---------- Plan Lifecycle Stepper ---------- */
 .lifecycle {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: 0;
   padding: 10px 16px;
@@ -18,6 +20,8 @@
   font-weight: 500;
   color: var(--ink-3);
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .lifecycle__step::after {
   content: '→';
@@ -43,6 +47,7 @@
   color: var(--accent-ink);
 }
 .lifecycle__node {
+  flex: none;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -470,6 +475,9 @@
   border-radius: var(--r-2);
   margin: 8px;
 }
+.kanban__col-body:lang(ar):empty::after {
+  content: 'لا توجد عناصر';
+}
 .kanban__card {
   background: var(--paper-2);
   border: 1px solid var(--line);
@@ -865,6 +873,12 @@ button.activity-row:hover { background: var(--paper-2); }
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+.dashboard-work .counter__label {
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink-2);
 }
 .counter__label {
   font-family: var(--font-mono);

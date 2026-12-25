@@ -34,7 +34,7 @@ function shardFiles(files, value, { hosted = false } = {}) {
 function shardEnvironment(env, contract, project, dbPort, selected) {
   return { ...env, ...contract, ENV_FILE: os.devNull, ENV_FILE_OVERRIDE: '0', ENV_FILE_APPEND: '0',
     WORKSPACE_NAME: project, DB_LOCAL_PROJECT_ID: project, DB_LOCAL_DB_PORT: String(dbPort),
-    PGTAP_ONLY_FILES: selected.join(','), PGTAP_TEST_FILES: '' };
+    PGTAP_ONLY_FILES: selected.join(','), PGTAP_TEST_FILES: '', PGTAP_STATEMENT_TIMEOUT_MS: '60000' };
 }
 
 function shardResults(selected, files) {

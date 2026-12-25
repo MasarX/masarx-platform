@@ -125,6 +125,17 @@ export function splitFieldOpsMonoChildren(
   return out;
 }
 
+// On the web each run takes its direction from its own content, so a Latin name
+// would start on the left of an Arabic row. The theme provider sets this
+// variable to the screen's reading side; native text already follows it.
+export const FIELDOPS_WEB_TEXT_SIDE_VAR = "--fieldops-text-side";
+const WEB_TEXT_SIDE = { textAlign: `var(${FIELDOPS_WEB_TEXT_SIDE_VAR}, start)` } as unknown as { readonly textAlign: "auto" };
+
+function withWebTextSide(style: NativeTextProps["style"]): NativeTextProps["style"] {
+  if (typeof document === "undefined") return style;
+  return Array.isArray(style) ? [WEB_TEXT_SIDE, ...style] : { ...WEB_TEXT_SIDE, ...(style as object) };
+}
+
 /** The FieldOps Text: the caller's React Native Text with the Arabic rules applied. */
 export function createFieldOpsText(
   NativeText: React.ComponentType<NativeTextProps>,
@@ -132,7 +143,7 @@ export function createFieldOpsText(
   const renderMono = (content: React.ReactNode): React.ReactElement =>
     React.createElement(NativeText, { style: MONO_FONT }, content);
   return function Text(props) {
-    const style = resolveFieldOpsTextStyle(props.style, props.children);
+    const style = withWebTextSide(resolveFieldOpsTextStyle(props.style, props.children));
     if (!needsArabicTextFont(props.style, props.children)) return <NativeText {...props} style={style} />;
     return React.createElement(NativeText, { ...props, style }, ...splitFieldOpsMonoChildren(props.children, renderMono));
   };

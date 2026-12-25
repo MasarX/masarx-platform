@@ -6,13 +6,14 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { checkAssignments } = require('./test-selection-guard.cjs');
 const { terminalPartition, takeProofOutput } = require('./shard-completeness.cjs');
-const { discover, nativeCases, partitionCases } = require('./vitest-discovery.cjs');
+const { checkVitestConfig, discover, nativeCases, partitionCases } = require('./vitest-discovery.cjs');
 
 // Vitest's built-in JSON report flattens names and omits the end reason and
 // unhandled errors. Keep the same native identities as discovery instead.
 class TerminalReporter {
   onInit(ctx) {
     assert(!ctx.config.testNamePattern && !ctx.config.allowOnly, 'Filtered Vitest execution');
+    checkVitestConfig(ctx);
     const { index, count } = ctx.config.shard;
     this.shard = index + '/' + count;
   }
