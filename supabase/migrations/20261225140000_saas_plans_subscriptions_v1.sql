@@ -413,4 +413,23 @@ CROSS JOIN (VALUES
 WHERE d.category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
+-- The super_admin template holds every permission. Staff functions also require a platform user, so an
+-- organization's own super admin still cannot reach MasarX's plans.
+INSERT INTO public.rbac_role_template_permissions (role_template_id, permission_id, metadata)
+SELECT t.id, p.id, '{"seed":true}'::jsonb
+FROM public.rbac_role_templates t
+JOIN public.lookup_definitions d ON d.category = 'rbac_permission'
+JOIN public.lookup_values p ON p.lookup_definition_id = d.id
+WHERE t.key = 'super_admin' AND p.value IN ('saas_billing.read', 'saas_billing.write', 'saas_plans.read', 'saas_plans.write')
+ON CONFLICT (role_template_id, permission_id) DO NOTHING;
+
+INSERT INTO public.rbac_role_permissions (organization_id, role_id, permission_id, metadata)
+SELECT r.organization_id, r.id, tp.permission_id, tp.metadata
+FROM public.rbac_roles r
+JOIN public.rbac_role_templates t ON t.key = r.key
+JOIN public.rbac_role_template_permissions tp ON tp.role_template_id = t.id
+JOIN public.lookup_values p ON p.id = tp.permission_id
+WHERE t.key = 'super_admin' AND r.is_active AND p.value IN ('saas_billing.read', 'saas_billing.write', 'saas_plans.read', 'saas_plans.write')
+ON CONFLICT DO NOTHING;
+
 COMMIT;
