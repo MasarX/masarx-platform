@@ -66,15 +66,18 @@ export function useProfile(spec: ResourceSpec) {
       late(row) ? { label: t("routes.late"), tone: "danger" }
         : waiting(row) ? { label: t("routes.noDriver"), tone: "warning" }
           : { label: fields.word(row.status), tone: statusTone(row.status) };
+    // Pickup runs carry no name of their own; a place and a day tell more than a number.
+    const named = (row: Row) =>
+      text(record(row.metadata).name) || [runName("run_branch", "branch_id", row) || t("routes.route"), format.day(row.planned_date)].filter(Boolean).join(" · ") || fields.words({ key: "id" }, row);
     const partner = (row: Row) => text(record(record(row.route_assignment).partner).partner_name);
     profile = {
-      title: (row) => text(record(row.metadata).name) || fields.words({ key: "id" }, row),
+      title: named,
       status,
       sub: (row) => [person(row) || partner(row), fields.name("run_branch", row.id)].filter(Boolean).join(" · "),
       subEnd: (row) => format.day(row.planned_date),
       alert: late,
       columns: withRest([
-        { key: "name", label: t("routes.route"), value: (row) => text(record(row.metadata).name) || fields.words({ key: "id" }, row) },
+        { key: "name", label: t("routes.route"), value: named },
         chip(status),
         { key: "driver_user_id", label: t("columns.driver_user_id"), value: (row) => person(row) || partner(row) || t("none") },
         { key: "vehicle_id", label: t("columns.vehicle_id"), mono: true, value: (row) => runName("run_vehicle", "vehicle_id", row) },
@@ -147,7 +150,7 @@ export function useProfile(spec: ResourceSpec) {
         chip(status),
         {
           key: "sla_due_at", label: t("exceptions.due"), sortable: true, value: (row) => format.dateTime(row.sla_due_at),
-          cell: (row) => <span className={late(row) ? "font-medium text-ui-danger" : undefined}>{format.dateTime(row.sla_due_at)}</span>,
+          cell: (row) => <span className={late(row) ? "whitespace-nowrap font-medium text-ui-danger" : "whitespace-nowrap"}>{format.dateTime(row.sla_due_at)}</span>,
         },
         col("assigned_to", { label: t("exceptions.owner"), value: (row) => (row.assigned_to ? fields.words({ key: "assigned_to" }, row) : t("exceptions.nobody")) }),
         { key: "note", label: t("exceptions.note"), value: (row) => text(record(row.metadata).exception_notes) },

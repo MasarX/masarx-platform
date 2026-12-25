@@ -10,7 +10,7 @@ import { ActionButton, ActionLink, buttonClasses, Chip, Facts, Icon, Notice, Pag
 import { useFormat, usePortal, Workbench, type Row, type WorkbenchView } from "../../_kit/client";
 import { LinkTabs, type LinkTab } from "./link-tabs";
 import { BulkDialog, hasActions, ResourceActions } from "./resource-actions";
-import { record, statusTone, text, type ResourceSpec } from "./spec";
+import { isStatusKey, record, statusTone, text, type ResourceSpec } from "./spec";
 import { useProfile } from "./use-profile";
 
 export type ListHead = {
@@ -110,8 +110,10 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
             <ResourceActions spec={spec} rows={[row]} testIdPrefix="portal-resource-panel-actions" />
             <Facts
               items={shown.slice(1).flatMap((column) => {
-                const value = column.cell ? column.cell(row) : column.value?.(row);
-                return column.value?.(row) && column.key !== "status" ? [{ label: column.label, value, mono: column.mono }] : [];
+                const plain = column.value?.(row);
+                // Cells are cut to one line in the table; here there is room for all of it.
+                const value = column.cell && (isStatusKey(column.key) || /_due_at$/.test(column.key)) ? column.cell(row) : <bdi>{plain}</bdi>;
+                return plain && column.key !== "status" ? [{ label: column.label, value, mono: column.mono }] : [];
               })}
             />
             {spec.key === "routes" ? <RouteStops routeId={id(row)} fields={fields} /> : null}

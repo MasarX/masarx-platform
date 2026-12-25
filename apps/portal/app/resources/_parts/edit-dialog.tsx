@@ -42,7 +42,13 @@ export function EditDialog({ spec, row, fields, onClose, onDone }: { spec: Resou
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const typeOf = (key: string, type: string) => (type === "text" && isUuidValue(String(row[key] ?? "")) ? "uuid" : type);
+  // The registry marks many fields as plain text; what the record holds says what they are.
+  const typeOf = (key: string, type: string) =>
+    type !== "text" ? type
+      : typeof row[key] === "boolean" ? "boolean"
+        : typeof row[key] === "number" || /(^|_)(order|count)$/.test(key) ? "number"
+          : isUuidValue(String(row[key] ?? "")) ? "uuid"
+            : type;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();

@@ -52,7 +52,7 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
     const request = record(row.pickup_request);
     return words.window(row.requested_window_start_at ?? request.requested_window_start_at, row.requested_window_end_at ?? request.requested_window_end_at);
   };
-  const runName = (row: Row) => text(row.name) || [text(row.branch_label), format.day(row.planned_date)].filter(Boolean).join(t("comma")) || t("run");
+  const runName = (row: Row) => text(row.name) || [text(row.branch_label) || t("run"), format.day(row.planned_date)].filter(Boolean).join(t("comma"));
 
   const columns: Record<PickupKind, WorkbenchColumn<Row>[]> = {
     requests: [

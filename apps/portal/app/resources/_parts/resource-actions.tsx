@@ -10,7 +10,7 @@ import { ResourceBulkActions } from "../../../../../packages/ui/src/resource-bul
 import { ActionButton } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
 import { AssignDialog, canAssign } from "./assign-dialog";
-import { possibleCommands, type ResourceSpec } from "./spec";
+import { possibleCommands, record, type ResourceSpec } from "./spec";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -28,7 +28,8 @@ export function wordCommand(command: UiCommandDefinition, t: Translate, locale: 
     description: words("text", null),
     execution: execution && {
       ...execution,
-      confirm: confirm && {
+      // An action that asks something opens the same dialog, so it gets the same words.
+      confirm: (confirm || schema) && {
         ...confirm,
         title: words("title", label),
         description: words("text", t("confirmAction")),
@@ -90,14 +91,15 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
     onSuccess: refresh,
   };
   const unowned = claim.length > 0 && rows.length > 0 && rows.every((row) => !row.assigned_to);
+  const taken = Boolean(rows[0]?.driver_user_id || record(record(rows[0]?.route_assignment).partner).partner_name);
   const assign = canAssign(spec.key, rows, can);
   const offered = commands.length > 0 || Boolean(spec.resource.download);
   if (!offered && !assign && !unowned) return null;
   return (
     <div className={cn("flex flex-wrap items-start gap-2 [&_button]:min-h-[44px] md:[&_button]:min-h-[36px]", MAIN, "[&_button[data-testid]]:border [&_button[data-testid]]:border-ui-border-strong")}>
       {assign ? (
-        <ActionButton kind={spec.key === "routes" && !rows[0]?.driver_user_id ? "main" : "line"} size="sm" icon="user" onClick={() => setAssigning(true)}>
-          {t(spec.key === "route_stops" ? "assign.moveStops" : rows[0]?.driver_user_id ? "assign.change" : "assign.driver")}
+        <ActionButton kind={spec.key === "routes" && !taken ? "main" : "line"} size="sm" icon="user" onClick={() => setAssigning(true)}>
+          {t(spec.key === "route_stops" ? "assign.moveStops" : taken ? "assign.change" : "assign.driver")}
         </ActionButton>
       ) : null}
       {unowned ? <ResourceBulkActions {...shared} resourceKey="unassigned_exceptions" commands={claim} testIdPrefix={`${testIdPrefix}-claim`} /> : null}
