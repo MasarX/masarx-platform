@@ -12,6 +12,11 @@ import { PortalContextProvider } from "../../apps/portal/app/_kit/portal-context
 import { writeTerms } from "../../apps/portal/app/marketplace/_parts/offer-dialog";
 import { RequestForm } from "../../apps/portal/app/marketplace/_parts/request-form";
 import { RequestScreen } from "../../apps/portal/app/marketplace/_parts/request-screen";
+import { NetworkList } from "../../apps/portal/app/marketplace/_parts/network-list";
+import { RequestList } from "../../apps/portal/app/marketplace/_parts/request-list";
+import { WorkPackageList } from "../../apps/portal/app/marketplace/_parts/work-package-list";
+import kitAr from "../../apps/portal/messages/areas/ar/kit.json";
+import marketplaceAr from "../../apps/portal/messages/areas/ar/marketplace.json";
 import kit from "../../apps/portal/messages/areas/en/kit.json";
 import marketplace from "../../apps/portal/messages/areas/en/marketplace.json";
 
@@ -258,4 +263,59 @@ it("keeps untouched terms and turns shown words back into codes", () => {
   expect(
     writeTerms(terms, { proof_requirements: "Code, Photo" }, label),
   ).toEqual(terms);
+});
+
+describe("Arabic lists", () => {
+  it.each([
+    [
+      "requests",
+      RequestList,
+      "marketplace_requests.read",
+      marketplaceAr.requests,
+    ],
+    [
+      "network",
+      NetworkList,
+      "marketplace_participants.read",
+      marketplaceAr.network,
+    ],
+    [
+      "work packages",
+      WorkPackageList,
+      "marketplace_work_packages.read",
+      marketplaceAr.work,
+    ],
+  ])(
+    "shows %s with no English, and says so when there are none",
+    async (_name, List, capability, words) => {
+      api.listResource.mockResolvedValue({ items: [], total: 0 });
+      const { container } = render(
+        <NextIntlClientProvider
+          locale="ar"
+          messages={{ portal: { kit: kitAr, marketplace: marketplaceAr } }}
+          timeZone="UTC"
+        >
+          <QueryClientProvider client={new QueryClient()}>
+            <PortalContextProvider
+              value={{
+                basePath: "/portal",
+                timeZone: "UTC",
+                organization: null,
+                scopeType: null,
+                scopeId: null,
+                capabilities: [capability],
+              }}
+            >
+              <List />
+            </PortalContextProvider>
+          </QueryClientProvider>
+        </NextIntlClientProvider>,
+      );
+      expect(await screen.findByText(words.empty)).toBeVisible();
+      expect(
+        screen.getByRole("heading", { level: 1, name: words.title }),
+      ).toBeVisible();
+      expect(container.textContent).not.toMatch(/[A-Za-z]/);
+    },
+  );
 });

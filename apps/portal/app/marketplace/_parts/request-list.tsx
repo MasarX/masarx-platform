@@ -400,11 +400,12 @@ function RequestPeek({
           },
           {
             label: t("requests.lowest"),
-            value: lowest
-              ? [words.price(lowest), words.per(lowest)]
-                  .filter(Boolean)
-                  .join(" ")
-              : "",
+            value:
+              own && lowest
+                ? [words.price(lowest), words.per(lowest)]
+                    .filter(Boolean)
+                    .join(" ")
+                : "",
           },
         ].filter((item) => item.value)}
       />
