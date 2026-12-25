@@ -70,13 +70,14 @@ const messages = {
       support_access: 'Open as support',
     },
     explain: {
-      suspend: 'Everyone in this tenant loses access until you reactivate it. Nothing is deleted.',
+      suspend:
+        'Everyone in this tenant loses access, and its workflows, schedules and messages wait, until you reactivate it. Nothing is deleted.',
       reactivate: 'Everyone in this tenant can sign in again.',
       schedule_closure: 'The tenant keeps working until the closing date, so they can export their data.',
       cancel_closure: 'The tenant stays open.',
       close: 'Access ends now. Data is kept until you erase it.',
       erase:
-        'Personal data is removed permanently and cannot be restored. Shipments, delivery photos, financial and audit records are kept.',
+        'Personal data and all stored files, including delivery photos, are removed permanently and cannot be restored. Shipments, financial and audit records are kept. Do not erase records that a legal case needs.',
       support_access: 'You will see only this tenant until the time ends. The tenant can see this visit.',
     },
     form: {

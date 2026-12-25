@@ -65,6 +65,8 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.workflow_run_paused_v1(uuid)',
+   'Answers only for runs of the caller''s own organization, or any run for platform staff.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 

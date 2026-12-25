@@ -47,7 +47,11 @@ export function useTenantLifecycleChange() {
     mutationFn: async (args: tenants.TenantLifecycleArgs) => {
       // The server erases a few seconds at a time, so that no single request runs out of time.
       let result = await tenants.tenant_lifecycle_change_v1(args);
-      while (!result.done) result = await tenants.tenant_lifecycle_change_v1(args);
+      while (!result.done) {
+        // Files come first. They can only be deleted through the Storage API, so that happens here.
+        if (result.files?.length) await tenants.deleteTenantFiles(result.files);
+        result = await tenants.tenant_lifecycle_change_v1(args);
+      }
       return result;
     },
     onSuccess: () => refreshTenants(client),

@@ -6,6 +6,7 @@ import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { CAP } from '@/lib/capabilities';
 import * as tenants from '@/lib/data-source/tenants';
+import * as supabase from '@/lib/supabase';
 import { TenantsModule } from '@/modules/platform/tenants';
 
 const go = vi.fn();
@@ -141,9 +142,11 @@ describe('TenantsModule', () => {
       action: 'erase' as const,
       closure_scheduled_for: null,
     };
+    const files = [{ bucket: 'labels', name: 'a.pdf' }];
+    const deleted = vi.spyOn(tenants, 'deleteTenantFiles').mockResolvedValue();
     const change = vi
       .spyOn(tenants, 'tenant_lifecycle_change_v1')
-      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false })
+      .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false, files })
       .mockResolvedValueOnce({ ...step, lifecycle_status: 'closed', done: false })
       .mockResolvedValueOnce({ ...step, lifecycle_status: 'erased', done: true });
     renderWithProviders(<TenantsModule />, { identity: staff });
@@ -155,6 +158,26 @@ describe('TenantsModule', () => {
     await user.click(within(form).getByRole('button', { name: 'Erase personal data' }));
     await waitFor(() => expect(screen.queryByTestId('tenant-form-erase')).toBeNull());
     expect(change).toHaveBeenCalledTimes(3);
+    expect(deleted.mock.calls).toEqual([[files]]);
+  });
+
+  it('deletes the listed files of a tenant, and stops when the server refuses', async () => {
+    const remove = vi.fn(async (names: string[]): Promise<{ data: unknown[]; error: null }> => ({
+      data: names,
+      error: null,
+    }));
+    const from = vi.fn((_bucket: string) => ({ remove }));
+    vi.spyOn(supabase, 'getSupabaseClient').mockReturnValue({ storage: { from } } as never);
+    const files = [
+      { bucket: 'labels', name: 'a.pdf' },
+      { bucket: 'fieldops-evidence', name: 'b.jpg' },
+      { bucket: 'labels', name: 'c.pdf' },
+    ];
+    await tenants.deleteTenantFiles(files);
+    expect(from.mock.calls).toEqual([['labels'], ['fieldops-evidence']]);
+    expect(remove.mock.calls).toEqual([[['a.pdf', 'c.pdf']], [['b.jpg']]]);
+    remove.mockResolvedValue({ data: [], error: null });
+    await expect(tenants.deleteTenantFiles(files)).rejects.toThrow('No file was deleted from labels');
   });
 
   it('ends an active visit from the support tab', async () => {

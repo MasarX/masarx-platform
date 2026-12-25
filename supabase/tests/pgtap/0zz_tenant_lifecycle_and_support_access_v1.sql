@@ -34,6 +34,9 @@ DECLARE
   acme_device uuid := gen_random_uuid();
   acme_case uuid := gen_random_uuid();
   acme_call uuid := gen_random_uuid();
+  acme_application uuid := gen_random_uuid();
+  acme_run uuid := gen_random_uuid();
+  acme_run_step uuid := gen_random_uuid();
   session_id uuid;
   result jsonb;
   mapping uuid := gen_random_uuid();
@@ -69,8 +72,21 @@ BEGIN
   INSERT INTO public.webhook_sources (organization_id, name, source_identifier, provider_type, mapping_config_id, auth_token_hash, enabled, managed_metadata)
   VALUES (acme, 'Archived source', 'lc-archived-' || acme, 'generic', mapping, extensions.crypt('old', extensions.gen_salt('bf', 4)), false,
     '{"lifecycle": "archived"}'::jsonb);
+  INSERT INTO storage.objects (bucket_id, name) VALUES
+    ('fieldops-evidence', acme || '/pod/photo.jpg'), ('labels', 'bundles/' || acme || '/labels.pdf'), ('tabular-imports', 'lc-import-' || acme || '.csv'),
+    ('fieldops-evidence', 'driver-applications/' || acme_application || '/licence.jpg'), ('fieldops-evidence', other || '/pod/photo.jpg');
   -- Records that hold personal data. Only the erasure of these rows is under test, not the flows that write them.
   SET LOCAL session_replication_role = replica;
+  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key) VALUES (acme, 'tabular-imports', 'lc-import-' || acme || '.csv');
+  INSERT INTO public.driver_documents (organization_id, user_id, doc_type, status) VALUES (acme, driver, 'licence', 'verified');
+  INSERT INTO public.marketplace_participant_requests (id, requested_participant_type_key, approved_organization_id, email, full_name, organization_name, phone, verification_documents)
+  VALUES (acme_application, 'driver', acme, acme_application || '@example.test', 'Synthetic Driver', 'Acme', 'synthetic', '{"licence": "synthetic"}');
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  SELECT acme_run, t.id, 1, 'manual', 'in_progress', jsonb_build_object('organization_id', acme, 'recipient_name', 'Synthetic')
+  FROM public.workflow_templates t ORDER BY t.id LIMIT 1;
+  INSERT INTO public.workflow_run_steps (id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, operation_result, max_retries, handler_key, handler_version)
+  SELECT acme_run_step, acme_run, s.id, 1, 'pending', 'lifecycle', '{"recipient_name": "Synthetic"}', 3, s.handler_key, 'v1'
+  FROM public.workflow_template_steps s ORDER BY s.id LIMIT 1;
   INSERT INTO public.shipments (id, organization_id, client_id, service_type, tracking_number, status, special_instructions, metadata)
   VALUES (acme_shipment, acme, acme_client, 'standard', 'LC-' || acme_shipment, 'delivered', 'Synthetic note', '{"recipient_phone": "synthetic", "weight": 2}');
   INSERT INTO public.shipment_actions (shipment_id, organization_id, client_id, action_type, action_category, "timestamp", notes, action_data)
@@ -252,6 +268,25 @@ BEGIN
   RETURN NEXT throws_like('SELECT api.ui_me_v1()', '%organization_closed%', 'its users are told it is closed');
 
   PERFORM pg_temp.act_as(staff);
+  result := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme'));
+  RETURN NEXT is((SELECT string_agg(replace(replace(f ->> 'name', acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY f ->> 'name' COLLATE "C")
+      FROM jsonb_array_elements(result -> 'files') f WHERE f ->> 'name' NOT LIKE '%/designer/%'),
+    (SELECT string_agg(replace(replace(n, acme::text, 'org'), acme_application::text, 'application'), ' ' ORDER BY n COLLATE "C") FROM unnest(ARRAY[
+      acme || '/pod/photo.jpg', 'bundles/' || acme || '/labels.pdf', 'lc-import-' || acme || '.csv', 'driver-applications/' || acme_application || '/licence.jpg']) n),
+    'an erasure starts with the stored files of the tenant');
+  RETURN NEXT is(api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme')) -> 'done',
+    'false'::jsonb, 'it does not finish while files remain');
+  -- The Storage API deletes with the rights of the caller.
+  PERFORM set_config('storage.allow_delete_query', 'true', true);
+  PERFORM pg_temp.act_as(other_admin);
+  DELETE FROM storage.objects WHERE name LIKE '%' || acme || '%';
+  GET DIAGNOSTICS passes = ROW_COUNT;
+  RETURN NEXT is(passes, 0, 'another tenant cannot delete them');
+  PERFORM pg_temp.act_as(staff);
+  DELETE FROM storage.objects WHERE bucket_id IS NOT NULL;
+  GET DIAGNOSTICS passes = ROW_COUNT;
+  RETURN NEXT is(passes, jsonb_array_length(result -> 'files'), 'staff can delete exactly those files');
+  passes := 0;
   LOOP
     result := api.tenant_lifecycle_change_v1(jsonb_build_object('organization_id', acme, 'action', 'erase', 'reason', 'Requested', 'confirm_name', 'Lifecycle Acme'));
     passes := passes + 1;
@@ -274,6 +309,16 @@ BEGIN
   RETURN NEXT is((SELECT metadata FROM public.support_cases WHERE id = acme_case AND subject IS NULL), '{"source": "portal"}'::jsonb, 'support cases are cleaned');
   RETURN NEXT is((SELECT count(*)::int FROM public.support_messages WHERE organization_id = acme AND body IS NOT NULL), 0, 'with their messages');
   RETURN NEXT is((SELECT count(*)::int FROM public.outbound_calls WHERE id = acme_call), 0, 'sent messages are gone');
+  RETURN NEXT is((SELECT count(*)::int FROM storage.objects WHERE name = other || '/pod/photo.jpg'), 1, 'another tenant keeps its files');
+  RETURN NEXT is((SELECT workflow_status || context::text FROM public.workflow_runs WHERE id = acme_run),
+    'cancelled' || jsonb_build_object('organization_id', acme)::text, 'an open run is cancelled and holds no input');
+  RETURN NEXT is((SELECT step_status || COALESCE(operation_result::text, '') FROM public.workflow_run_steps WHERE id = acme_run_step), 'skipped', 'nor output');
+  RETURN NEXT is((SELECT count(*)::int FROM public.audit_table_changes WHERE table_name IN ('workflow_runs', 'workflow_run_steps')
+    AND pk ->> 'id' IN (acme_run::text, acme_run_step::text) AND COALESCE(row_old, row_new) IS NOT NULL), 0, 'their audit trail holds no old values');
+  RETURN NEXT is((SELECT full_name || COALESCE(phone, '') || verification_documents::text FROM public.marketplace_participant_requests WHERE id = acme_application),
+    'Erased{}', 'driver applications are anonymous');
+  RETURN NEXT is((SELECT count(*)::int FROM public.artifacts WHERE organization_id = acme) + (SELECT count(*)::int FROM public.driver_documents WHERE organization_id = acme),
+    0, 'documents are gone');
   RETURN NEXT is((SELECT count(*)::int FROM public.webhook_sources WHERE organization_id = acme AND enabled), 0, 'webhook sources are off');
   RETURN NEXT is((SELECT count(*)::int FROM public.audit_table_changes WHERE organization_id = acme AND (row_old IS NOT NULL OR row_new IS NOT NULL)), 0, 'the audit trail holds no old values');
   RETURN NEXT ok((SELECT count(*) > 0 FROM public.audit_table_changes WHERE organization_id = acme), 'but still shows what changed');

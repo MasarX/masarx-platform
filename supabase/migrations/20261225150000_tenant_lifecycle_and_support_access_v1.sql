@@ -87,8 +87,10 @@ CREATE TABLE public.organization_lifecycle (
   closure_scheduled_for timestamptz,
   changed_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   changed_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
-  -- Where an erasure continues: the step and the last row it finished.
-  erase_step integer NOT NULL DEFAULT 1,
+  -- Where an erasure continues: the step and the last row it finished. Step 0 removes the stored files;
+  -- erase_files holds the ones that staff may delete now.
+  erase_step integer NOT NULL DEFAULT 0,
+  erase_files jsonb,
   erase_after uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
   created_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
@@ -879,6 +881,85 @@ $function$;
 REVOKE ALL ON FUNCTION public.jsonb_without_personal_data_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.jsonb_without_personal_data_v1(jsonb) TO postgres;
 
+-- The organization a run belongs to: the one its context names, else the owner of its template.
+CREATE FUNCTION public.workflow_run_organization_v1(p_context jsonb, p_workflow_template_id uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
+AS $function$
+  SELECT lower(COALESCE(
+    NULLIF(p_context ->> 'organization_id', ''),
+    NULLIF(p_context #>> '{payload,organization_id}', ''),
+    (SELECT CASE t.scope_type
+       WHEN 'tenant' THEN t.scope_id
+       WHEN 'client' THEN (SELECT c.organization_id FROM public.clients c WHERE c.id = t.scope_id)
+       WHEN 'sender' THEN (
+         SELECT c.organization_id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE s.id = t.scope_id)
+     END::text
+     FROM public.workflow_templates t WHERE t.id = p_workflow_template_id)));
+$function$;
+REVOKE ALL ON FUNCTION public.workflow_run_organization_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.workflow_run_organization_v1(jsonb, uuid) TO postgres, service_role;
+
+-- Files of one organization: those in its own folder, those its records point to, and its drivers' applications.
+CREATE FUNCTION public.tenant_stored_files_v1(p_organization_id uuid, p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+BEGIN
+  RETURN (
+    SELECT jsonb_agg(jsonb_build_object('bucket', f.bucket_id, 'name', f.name))
+    FROM (
+      SELECT o.bucket_id, o.name FROM storage.objects o
+      WHERE o.name LIKE p_organization_id || '/%' OR o.name LIKE 'bundles/' || p_organization_id || '/%'
+      UNION
+      SELECT o.bucket_id, o.name FROM public.artifacts a
+      JOIN storage.objects o ON o.bucket_id = a.storage_bucket AND o.name = a.storage_key
+      WHERE a.organization_id = p_organization_id
+      UNION
+      SELECT o.bucket_id, o.name FROM public.marketplace_participant_requests p
+      JOIN storage.objects o ON o.bucket_id = 'fieldops-evidence' AND o.name LIKE 'driver-applications/' || p.id || '/%'
+      WHERE COALESCE(p.approved_organization_id, p.requested_organization_id) = p_organization_id
+      LIMIT p_limit
+    ) f);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_stored_files_v1(uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.tenant_stored_files_v1(uuid, integer) TO postgres;
+
+-- Files can only be deleted through the Storage API, so the browser of the staff member who erases a tenant
+-- deletes them. This returns the files of closed tenants that are being erased, and NULL for everyone else.
+CREATE FUNCTION public.tenant_files_to_erase_v1()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, pg_temp
+AS $function$
+BEGIN
+  IF NOT COALESCE(public.is_platform_user(), FALSE)
+     OR NOT EXISTS (SELECT 1 FROM public.organization_lifecycle WHERE status = 'closed' AND erase_files IS NOT NULL)
+     OR NOT COALESCE(public.user_has_capability_v1('organizations.write'), FALSE) THEN
+    RETURN NULL;
+  END IF;
+  RETURN (
+    SELECT jsonb_agg(f.file) FROM public.organization_lifecycle l CROSS JOIN LATERAL jsonb_array_elements(l.erase_files) AS f(file)
+    WHERE l.status = 'closed');
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.tenant_files_to_erase_v1() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.tenant_files_to_erase_v1() TO authenticated;
+
+CREATE POLICY tenant_erase_select ON storage.objects FOR SELECT TO authenticated
+  USING ((SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
+CREATE POLICY tenant_erase_delete ON storage.objects FOR DELETE TO authenticated
+  USING ((SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
+
+-- The Storage API reads a file before it deletes it. These two rules limit reading to the caller's own
+-- organization, so they get the same exception; the rest of each rule stays as it is.
+ALTER POLICY fieldops_evidence_authenticated_read_restrictive ON storage.objects USING (
+  bucket_id <> 'fieldops-evidence'
+  OR name LIKE (public.current_user_org_id())::text || '/%'
+  OR (SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
+ALTER POLICY objects_authenticated_restrict_labels ON storage.objects USING (
+  bucket_id <> ALL (ARRAY['labels', 'label-render-assets'])
+  OR (bucket_id = 'label-render-assets' AND (
+    name LIKE (public.current_user_org_id())::text || '/designer/%' OR name LIKE 'fonts/%' OR name LIKE 'global/%'))
+  OR (SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
+
 -- Removes personal data of a closed tenant, a few seconds at a time, and returns TRUE when it is finished.
 -- Shipments, finance, scans and the audit trail stay; the trail keeps who changed what, without the old values.
 CREATE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
@@ -890,7 +971,8 @@ DECLARE
   v_step text[];
   v_count integer;
   v_last uuid;
-  -- Table, the rows of organization $1, and the new values, or DELETE.
+  -- Table, the rows of organization $1, and the new values, or DELETE. ALL in front does every
+  -- row at once, for tables without a uuid id.
   v_steps constant text[][] := ARRAY[
     -- Sign-in accounts first, so no one can sign in while the rest runs.
     ['auth.users', 't.id IN (SELECT u.id FROM public.users u WHERE u.organization_id = $1)', 'DELETE'],
@@ -900,6 +982,7 @@ DECLARE
     ['public.recipients', 't.organization_id = $1',
       $$name = 'Erased', email = NULL, external_id = NULL, phone_validation_message = NULL, communication_preferences = NULL,
         phone_number = '+999' || lpad((('x' || substr(md5(t.id::text), 1, 10))::bit(40)::bigint % 100000000000)::text, 11, '0')$$],
+    ['public.recipient_channel_sessions', 't.recipient_id IN (SELECT r.id FROM public.recipients r WHERE r.organization_id = $1)', 'ALL DELETE'],
     ['public.address_versions', 't.organization_id = $1', 'DELETE'],
     ['public.addresses', 't.organization_id = $1',
       $$raw_input = 'Erased', normalized_line1 = NULL, normalized_line2 = NULL, line1 = NULL, line2 = NULL, district = NULL,
@@ -912,7 +995,63 @@ DECLARE
     ['public.scan_events', 't.organization_id = $1',
       'device_id = NULL, coordinates = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.location_pings', 't.organization_id = $1', 'DELETE'],
+    ['public.mobile_attestation_events', 't.organization_id = $1', 'DELETE'],
+    ['public.mobile_attestation_challenges', 't.organization_id = $1', 'DELETE'],
     ['public.user_devices', 't.organization_id = $1', 'DELETE'],
+    -- Proof of delivery, tracking links and labels. Their files are already gone.
+    ['public.contactless_pod_submissions', 't.organization_id = $1', 'DELETE'],
+    ['public.public_tracking_access_events', 't.organization_id = $1', 'DELETE'],
+    ['public.public_tracking_live_cells', 't.client_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)', 'ALL DELETE'],
+    ['public.tracking_sessions', 't.organization_id = $1', 'DELETE'],
+    ['public.labels', 't.organization_id = $1',
+      'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    -- Labels of branches and locations, in label_artifacts, hold no personal data and cannot change.
+    ['public.label_versions', 't.organization_id = $1 AND t.label_artifact_id IS NULL',
+      'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    ['public.label_jobs', 't.organization_id = $1',
+      'target_metadata = public.jsonb_without_personal_data_v1(t.target_metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    -- Drivers: documents, health declarations and field reports.
+    ['public.driver_documents', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_kyc_docs', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_vehicle_photos', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_pre_shift_passes', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_cleaning_checks', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_incidents', 't.organization_id = $1',
+      'statement = NULL, photo_storage_path = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.driver_profiles', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.driver_hours_of_service', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.vehicle_events', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    -- Accepted evidence of a cash handover is a finance record that cannot change.
+    ['public.task_events', $$t.organization_id = $1 AND NOT t.payload ? 'cash_handover_evidence_version'$$,
+      'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_run_assignments', 't.organization_id = $1',
+      $$notes = NULL, refusal_reason = CASE WHEN t.refusal_reason IS NOT NULL THEN 'Erased' END, response_notes = NULL,
+        partner = CASE WHEN t.partner IS NOT NULL THEN jsonb_build_object('erased', TRUE) END,
+        response_metadata = public.jsonb_without_personal_data_v1(t.response_metadata),
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    -- The step above makes the table keep its old notes in here.
+    ['public.route_run_assignments', 't.organization_id = $1', $$metadata = t.metadata - 'previous_assignment'$$],
+    ['public.route_run_assignment_events', 't.organization_id = $1',
+      'notes = NULL, partner = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_stop_reassignment_events', 't.organization_id = $1',
+      'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_stops', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.route_load_manifest_actions', 't.organization_id = $1', $$ALL note = CASE WHEN t.note IS NOT NULL THEN 'Erased' END$$],
+    ['public.shipment_holds', 't.organization_id = $1',
+      'note = NULL, photo_storage_path = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.returns', 't.organization_id = $1', 'status_reason = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.return_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.zone_override_requests', 't.organization_id = $1',
+      $$request_reason = 'Erased', resolution_notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.ops_session_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.alert_triggers', 't.organization_id = $1',
+      $$message = 'Erased', resolution_notes = NULL, context = public.jsonb_without_personal_data_v1(t.context)$$],
+    ['public.ops_alerts', 't.organization_id = $1',
+      'message = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
+    ['public.ops_alert_events', 't.organization_id = $1', 'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.ops_quarantine', 't.organization_id = $1',
+      'reason = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
+    ['public.fieldops_hub_pickups', 't.organization_id = $1', 'phone_binding = NULL'],
     ['public.tasks', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.manual_review_tasks', 't.organization_id = $1',
       'resolution_notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
@@ -920,6 +1059,16 @@ DECLARE
       $$subject = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
     ['public.support_messages', 't.organization_id = $1',
       'body = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.support_case_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.feedback_events', 't.organization_id = $1', 'comment = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.comms_reply_sessions', 't.organization_id = $1', 'DELETE'],
+    ['public.comms_reply_rate_limits', 't.organization_id = $1', 'ALL DELETE'],
+    ['public.tabular_import_run_rows', 't.organization_id = $1', 'DELETE'],
+    ['public.tabular_import_runs', 't.organization_id = $1', 'source_file_name = NULL'],
+    ['public.mapping_operation_reports', 't.organization_id = $1', 'DELETE'],
+    ['public.geocoding_alias_audit', 't.organization_id = $1', 'DELETE'],
+    ['public.ui_event_log', 't.organization_id = $1', 'DELETE'],
+    ['public.artifacts', 't.organization_id = $1', 'DELETE'],
     ['public.api_gateway_requests', 't.organization_id = $1', 'DELETE'],
     ['public.webhook_inbox', 't.organization_id = $1', 'DELETE'],
     ['public.webhook_log', 't.organization_id = $1', 'DELETE'],
@@ -930,27 +1079,64 @@ DECLARE
     ['public.outbound_calls', $$t.id IN (SELECT o.id FROM public.outbound_calls o LEFT JOIN public.shipments s ON s.id = o.shipment_id
       WHERE s.organization_id = $1 OR o.context ->> 'organization_id' = $1::text)$$, 'DELETE'],
     ['public.domain_events', 't.organization_id = $1', 'DELETE'],
+    -- Runs keep their outcome but no input or output, and open ones never continue.
+    ['public.workflow_binding_dispatches', 't.organization_id = $1',
+      $$context = '{}'::jsonb, inline_progress_result = NULL, step_operation_result = NULL$$],
+    ['public.workflow_binding_simulations', 't.organization_id = $1', 'DELETE'],
+    ['public.workflow_run_steps', 't.workflow_run_id IN (SELECT r.id FROM public.workflow_runs r
+        WHERE public.workflow_run_organization_v1(r.context, r.workflow_template_id) = $1::text)',
+      $$operation_result = NULL, last_error = NULL, notes = NULL, metadata = NULL, runtime_state = '{}'::jsonb,
+        step_status = CASE WHEN t.step_status IN ('pending', 'in_progress') THEN 'skipped' ELSE t.step_status END$$],
+    ['public.workflow_runs', 'public.workflow_run_organization_v1(t.context, t.workflow_template_id) = $1::text',
+      $$context = jsonb_build_object('organization_id', $1), failure_reason = NULL, last_error = NULL, metadata = NULL,
+        workflow_status = CASE WHEN t.workflow_status IN ('pending', 'in_progress', 'waiting', 'continue') THEN 'cancelled'
+          ELSE t.workflow_status END$$],
+    ['public.integration_connections', 't.organization_id = $1',
+      $$oauth_metadata = '{}'::jsonb, secret_hint = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
     ['public.tenant_user_invite_requests', 't.organization_id = $1', 'DELETE'],
     ['public.password_reset_intents', 't.organization_id = $1', 'DELETE'],
-    ['public.marketplace_participant_profiles', 't.organization_id = $1', 'contact_email = NULL, contact_phone = NULL'],
+    ['public.marketplace_participant_profiles', 't.organization_id = $1', $$contact_email = NULL, contact_phone = NULL, legal_name = NULL, display_name = 'Erased'$$],
     ['public.tenant_signup_requests', 't.approved_organization_id = $1',
       $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, notes = NULL,
-        marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL$$],
+        marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL, page_url = NULL, referrer = NULL,
+        invite_redirect_to = NULL, last_error_message = NULL$$],
+    ['public.marketplace_participant_requests', 'COALESCE(t.approved_organization_id, t.requested_organization_id) = $1',
+      $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, experience_summary = NULL,
+        verification_documents = '{}'::jsonb, marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL,
+        page_url = NULL, referrer = NULL, invite_redirect_to = NULL, last_error_message = NULL,
+        decision_metadata = public.jsonb_without_personal_data_v1(t.decision_metadata)$$],
     ['public.webhook_sources', 't.organization_id = $1', 'enabled = FALSE, auth_token = NULL'],
     ['public.decision_log', 't.organization_id = $1',
-      'decision_inputs = public.jsonb_without_personal_data_v1(t.decision_inputs)'],
+      'geocoding_match = NULL, decision_inputs = public.jsonb_without_personal_data_v1(t.decision_inputs)'],
     -- Last, because the steps above record old values here. Tables without an organization column are
     -- recorded under the zero organization.
     ['public.audit_table_changes', 't.organization_id = $1', 'row_old = NULL, row_new = NULL'],
     ['public.audit_table_changes', $$t.organization_id = '00000000-0000-0000-0000-000000000000'
-        AND t.table_name IN ('outbound_calls', 'tenant_signup_requests')
-        AND (COALESCE(t.row_old, t.row_new) #>> '{context,organization_id}' = $1::text
-          OR COALESCE(t.row_new, t.row_old) ->> 'approved_organization_id' = $1::text)$$, 'row_old = NULL, row_new = NULL']
+        AND t.table_name IN ('outbound_calls', 'tenant_signup_requests', 'marketplace_participant_requests', 'workflow_runs', 'workflow_run_steps')
+        AND (COALESCE(t.row_new, t.row_old) #>> '{context,organization_id}' = $1::text
+          OR COALESCE(t.row_new, t.row_old) #>> '{context,payload,organization_id}' = $1::text
+          OR COALESCE(t.row_new, t.row_old) ->> 'approved_organization_id' = $1::text
+          OR COALESCE(t.row_new, t.row_old) ->> 'requested_organization_id' = $1::text
+          OR (COALESCE(t.row_new, t.row_old) ->> 'workflow_run_id')::uuid IN (
+            SELECT r.id FROM public.workflow_runs r WHERE r.context ->> 'organization_id' = $1::text))$$, 'row_old = NULL, row_new = NULL']
   ];
 BEGIN
   SELECT * INTO v_state FROM public.organization_lifecycle WHERE organization_id = p_organization_id FOR UPDATE;
   IF v_state.status IS DISTINCT FROM 'closed' THEN
     RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023';
+  END IF;
+  IF v_state.erase_step = 0 THEN
+    v_state.erase_files := public.tenant_stored_files_v1(p_organization_id, 100);
+    UPDATE public.organization_lifecycle
+    SET erase_files = v_state.erase_files, erase_step = CASE WHEN v_state.erase_files IS NULL THEN 1 ELSE 0 END
+    WHERE organization_id = p_organization_id;
+    IF v_state.erase_files IS NOT NULL THEN
+      RETURN FALSE;
+    END IF;
+    v_state.erase_step := 1;
+    -- Its connections keep their row, so the stored credentials are overwritten instead of deleted.
+    PERFORM vault.update_secret(c.credentials_vault_id, 'erased') FROM public.integration_connections c
+    WHERE c.organization_id = p_organization_id AND c.credentials_vault_id IS NOT NULL;
   END IF;
   -- Erasing an address must not write a new version of it.
   PERFORM set_config('app.address_versioning_skip', '1', TRUE);
@@ -959,6 +1145,12 @@ BEGIN
 
   WHILE v_state.erase_step <= array_length(v_steps, 1) AND clock_timestamp() - v_started < interval '3 seconds' LOOP
     v_step := ARRAY[v_steps[v_state.erase_step][1], v_steps[v_state.erase_step][2], v_steps[v_state.erase_step][3]];
+    IF v_step[3] LIKE 'ALL %' THEN
+      EXECUTE format(CASE v_step[3] WHEN 'ALL DELETE' THEN 'DELETE FROM %1$s t WHERE %2$s' ELSE 'UPDATE %1$s t SET %3$s WHERE %2$s' END,
+        v_step[1], v_step[2], substr(v_step[3], 5)) USING p_organization_id;
+      v_state.erase_step := v_state.erase_step + 1;
+      CONTINUE;
+    END IF;
     EXECUTE format(
       'WITH page AS MATERIALIZED (SELECT t.id FROM %1$s t WHERE %2$s AND t.id > $3 ORDER BY t.id LIMIT $2), changed AS ('
         || CASE v_step[3] WHEN 'DELETE' THEN 'DELETE FROM %1$s t' ELSE 'UPDATE %1$s t SET %3$s' END
@@ -1070,7 +1262,9 @@ BEGIN
   END IF;
 
   RETURN jsonb_build_object('ok', TRUE, 'organization_id', v_org, 'action', v_action,
-    'lifecycle_status', v_status, 'closure_scheduled_for', v_scheduled, 'done', v_done);
+    'lifecycle_status', v_status, 'closure_scheduled_for', v_scheduled, 'done', v_done,
+    -- While an erasure is not done: the files to delete before the next call.
+    'files', CASE WHEN v_done THEN NULL ELSE (SELECT l.erase_files FROM public.organization_lifecycle l WHERE l.organization_id = v_org) END);
 END;
 $function$;
 
@@ -1198,8 +1392,9 @@ CREATE FUNCTION api.ui_support_access_sessions_v1(p_organization_id uuid DEFAULT
 LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $$ SELECT public.ui_support_access_sessions_v1(p_organization_id); $$;
 CREATE FUNCTION api.ui_tenant_account_v1() RETURNS jsonb
 LANGUAGE sql STABLE SET search_path TO public, pg_temp AS $$ SELECT public.ui_tenant_account_v1(); $$;
+-- One step of an erasure can read a large table once.
 CREATE FUNCTION api.tenant_lifecycle_change_v1(p_args jsonb) RETURNS jsonb
-LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.tenant_lifecycle_change_v1(p_args); $$;
+LANGUAGE sql SET search_path TO public, pg_temp SET statement_timeout TO '60s' AS $$ SELECT public.tenant_lifecycle_change_v1(p_args); $$;
 CREATE FUNCTION api.support_access_start_v1(p_args jsonb) RETURNS jsonb
 LANGUAGE sql SET search_path TO public, pg_temp AS $$ SELECT public.support_access_start_v1(p_args); $$;
 CREATE FUNCTION api.support_access_end_v1(p_session_id uuid) RETURNS jsonb

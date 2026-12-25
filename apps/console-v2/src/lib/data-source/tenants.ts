@@ -1,6 +1,7 @@
 // tenants.ts: tenant lifecycle, support access and account export. Live mode calls the
 // `api` RPCs; seed mode keeps the same shapes in memory.
 import { liveRpc, seed, sleep } from '../data-source';
+import { getSupabaseClient } from '../supabase';
 
 export type TenantStatus = 'active' | 'suspended' | 'closing' | 'closed' | 'erased';
 export type TenantHealth = 'good' | 'attention' | 'blocked';
@@ -86,6 +87,13 @@ export interface TenantLifecycleResult {
   closure_scheduled_for: string | null;
   /** False while an erasure still has work left; call again to continue. */
   done: boolean;
+  /** Stored files to delete before that next call. */
+  files?: StoredFile[] | null;
+}
+
+export interface StoredFile {
+  bucket: string;
+  name: string;
 }
 
 export interface ExportPage {
@@ -232,7 +240,7 @@ const SEED_ACTIONS: Record<TenantStatus, string[]> = {
   active: ['support_access', 'suspend', 'schedule_closure'],
   suspended: ['support_access', 'reactivate', 'schedule_closure'],
   closing: ['support_access', 'cancel_closure', 'suspend', 'close'],
-  closed: ['reactivate', 'erase'],
+  closed: ['erase'],
   erased: [],
 };
 
@@ -323,6 +331,19 @@ export function tenant_lifecycle_change_v1(args: TenantLifecycleArgs): Promise<T
       done: true,
     };
   });
+}
+
+/** Deletes stored files. The server lets staff delete only the files it listed for a running erasure. */
+export async function deleteTenantFiles(files: StoredFile[]): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error('Deleting files needs a signed-in session');
+  for (const bucket of new Set(files.map((file) => file.bucket))) {
+    const names = files.filter((file) => file.bucket === bucket).map((file) => file.name);
+    const { data, error } = await client.storage.from(bucket).remove(names);
+    if (error) throw error;
+    // A refused file is left out of the answer without an error. Without this check the erasure would never end.
+    if (!data?.length) throw new Error(`No file was deleted from ${bucket}`);
+  }
 }
 
 export function support_access_start_v1(args: {
