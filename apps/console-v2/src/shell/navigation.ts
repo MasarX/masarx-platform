@@ -224,8 +224,20 @@ const CANONICAL_ROUTE_LABELS = new Set<RoutePath>([
   '/insights/api-gateway',
 ]);
 
+// Where a stored menu may still name another capability than the page checks.
 const CANONICAL_ROUTE_CAPABILITIES: Partial<Record<RoutePath, string>> = {
+  '/operate/shipments': 'shipments.read',
+  '/operate/route-plans': 'route_plans.read',
+  '/operate/returned-to-branch': 'shipments.read',
   '/operate/dispatch': 'routes.read',
+  '/operate/pickups': 'pickups.read',
+  '/workflows/templates': 'workflows.read',
+  '/workflows/runs': 'workflows.read',
+  '/workflows/review-queue': 'tasks.read',
+  '/workflows/requests': 'requests.read',
+  '/network/geocoding': 'network.read',
+  '/insights/domain-events': 'observability.read',
+  '/insights/resolutions': 'observability.read',
   '/platform/access': 'access_policy.read',
   '/integrations/catalog': 'integration_plugins.read',
   '/integrations/automation': 'automation_marketplace.read',
@@ -303,24 +315,21 @@ export function navGroupLabel(group: Pick<NavSection, 'id' | 'label'>, locale: L
 export function loadNavigation(): Navigation {
   const raw = api.getNavigation() as RawNavigation;
   const groups = new Map<string, NavSection>();
-  const seenRoutes = new Set<RoutePath>();
+  const placed = new Map<RoutePath, { item: NavItem; normalized: boolean }>();
 
   for (const g of raw.groups) {
     for (const it of g.items) {
       const routePath = normalizeConsoleHref(it.route);
       const pathname = routePathname(routePath);
-      if (!pathname || seenRoutes.has(pathname)) continue;
+      if (!pathname) continue;
+      const routeWasNormalized = wasRouteNormalized(it.route, routePath);
+      const earlier = placed.get(pathname);
+      // One entry per page. An item that names the page itself wins over a legacy address that lands on it.
+      if (earlier && (routeWasNormalized || !earlier.normalized)) continue;
 
       const groupId = groupIdForRoute(pathname);
-      const routeWasNormalized = wasRouteNormalized(it.route, routePath);
       const canonicalCapability = CANONICAL_ROUTE_CAPABILITIES[pathname];
-      const group = groups.get(groupId) ?? {
-        id: groupId,
-        label: NAV_GROUP_LABELS[groupId] ?? g.label,
-        items: [],
-      };
-
-      group.items.push({
+      const item: NavItem = {
         key: it.key || pathname,
         label: labelForItem(it.label, pathname, routeWasNormalized),
         iconName: iconForItem(it.icon, pathname, groupId),
@@ -330,10 +339,22 @@ export function loadNavigation(): Navigation {
         requiredScopeType: normalizeRequiredScopeType(it),
         badge: it.badge ?? null,
         badgeKind: normalizeBadgeKind(it.badgeKind),
-        resourceKey: navItemResourceKey(it),
-      });
+        resourceKey: navItemResourceKey(it) ?? earlier?.item.resourceKey ?? null,
+      };
+      if (earlier) {
+        Object.assign(earlier.item, item);
+        earlier.normalized = false;
+        continue;
+      }
+
+      const group = groups.get(groupId) ?? {
+        id: groupId,
+        label: NAV_GROUP_LABELS[groupId] ?? g.label,
+        items: [],
+      };
+      group.items.push(item);
       groups.set(groupId, group);
-      seenRoutes.add(pathname);
+      placed.set(pathname, { item, normalized: routeWasNormalized });
     }
   }
 

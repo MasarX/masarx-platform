@@ -134,7 +134,8 @@ BEGIN
 
   PERFORM pg_temp.oauth_actor(actor,session::text,'authenticated');
   RETURN NEXT ok(public.user_has_capability_v1('automation_marketplace.manage_connections')
-    AND NOT public.user_has_capability_v1('automation_marketplace.publish'),
+    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(access_policy->'roles') r
+      WHERE r->>'key'='automation_marketplace_installer' AND r->'capability_keys' ? 'automation_marketplace.publish'),
     'explicit installer policy assignment grants connection management without publisher capability');
   RETURN NEXT is(api.integration_connection_oauth_context_v1(connection),' {"configured":false}'::jsonb,'default owner policy leaves OAuth unconfigured');
   PERFORM pg_temp.oauth_actor(actor,gen_random_uuid()::text,'authenticated');

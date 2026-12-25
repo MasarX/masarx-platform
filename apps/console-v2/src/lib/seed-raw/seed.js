@@ -315,7 +315,7 @@ export const dev_roles = [
       // contracts, and refresh reputation snapshots. Mirrors the canonical
       // access_control_policy_core grants on public.marketplace_offers /
       // marketplace_awards / marketplace_contracts / marketplace_requests.
-      'marketplace.read', 'marketplace.write',
+      'marketplace.read',
       'marketplace_requests.read', 'marketplace_requests.write',
       'marketplace_offers.read', 'marketplace_offers.write',
       'marketplace_awards.write', 'marketplace_contracts.write',

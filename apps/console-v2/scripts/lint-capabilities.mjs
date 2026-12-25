@@ -118,15 +118,13 @@ const FE_ONLY_PENDING = Object.freeze(new Set([
   // Follow-up: register `feature_flags.read|write` capabilities.
   'feature_flags.read',
   'feature_flags.write',
-  // CLAIM-NETWORK-MARKETPLACE — `marketplace.read|write` are roll-up surface
-  // gates for the operator console. Backend declares fine-grained
+  // CLAIM-NETWORK-MARKETPLACE — `marketplace.read` is the roll-up surface
+  // gate for the operator console. Backend declares fine-grained
   // marketplace_*.read|write per resource (see
   // 202603071110_marketplace_network_registry_rls_v1.sql) plus action-scoped
   // commands (`marketplace.award`, `marketplace.settle`, etc.).
-  // Follow-up: either register the roll-up `marketplace.read|write` keys or
-  // refactor the FE to gate on the per-resource keys.
+  // Writes gate on the per-resource keys.
   'marketplace.read',
-  'marketplace.write',
   // CLAIM-NETWORK-BRANCHES — branches surface gate. Backend write policy
   // gates on `agreements.write` (202601300340), but the FE intentionally
   // names the surface `branches.read|write` for operator clarity. The read

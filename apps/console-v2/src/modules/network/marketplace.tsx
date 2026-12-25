@@ -35,7 +35,7 @@
 //
 // Cross-link: deep-links into /network/partners (participant profile) and
 // /finance/disputes (filed claims). Page-header "New request" + "Refresh
-// reputation" command both gated by `marketplace.write`.
+// reputation" ask for `marketplace_requests.write` and `marketplace_participants.write`.
 //
 // W56-C SSOT (E2 closure P1 #5) — `<ScopePill scopeType="tenant" .../>`
 // uses the literal `"tenant"` because marketplace lifecycle resources are
@@ -1372,7 +1372,7 @@ export function MarketplaceModule() {
             label={t('marketplace.action.confirmCancellation')}
             iconName="alert"
             kind="danger"
-            capability={CAP.MARKETPLACE_WRITE}
+            capability={CAP.MARKETPLACE_AWARDS_WRITE}
             onClick={() => {
               onCancelAward(award, reason || 'no reason supplied');
               modal.close();
@@ -1759,7 +1759,7 @@ export function MarketplaceModule() {
               label={t('marketplace.action.cancelAward')}
               iconName="close"
               kind="danger"
-              capability={CAP.MARKETPLACE_WRITE}
+              capability={CAP.MARKETPLACE_AWARDS_WRITE}
               onClick={() => {
                 drawer.close();
                 openCancelAwardModal(a);
@@ -1898,7 +1898,7 @@ export function MarketplaceModule() {
                     label={t('marketplace.action.activate')}
                     iconName="check"
                     kind="primary"
-                    capability={CAP.MARKETPLACE_WRITE}
+                    capability={CAP.MARKETPLACE_AWARDS_WRITE}
                     onClick={() => onActivateContract(c)}
                   />
                 ) : null}
@@ -1907,7 +1907,7 @@ export function MarketplaceModule() {
                     label={t('marketplace.action.renegotiate')}
                     iconName="edit"
                     kind="ghost"
-                    capability={CAP.MARKETPLACE_WRITE}
+                    capability={CAP.MARKETPLACE_AWARDS_WRITE}
                     onClick={() => onRenegotiateContract(c)}
                   />
                 ) : null}
@@ -1916,7 +1916,7 @@ export function MarketplaceModule() {
                     label={t('marketplace.action.terminate')}
                     iconName="close"
                     kind="danger"
-                    capability={CAP.MARKETPLACE_WRITE}
+                    capability={CAP.MARKETPLACE_AWARDS_WRITE}
                     onClick={() => onTerminateContract(c)}
                   />
                 ) : null}
@@ -3001,7 +3001,7 @@ export function MarketplaceModule() {
                   label: t('marketplace.action.cancelAward'),
                   icon: 'close',
                   kind: 'danger',
-                  capability: CAP.MARKETPLACE_WRITE,
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
                   // Only the partner can turn an award down; the server has no way for the requester to take it back.
                   hidden: (row) =>
                     (tenantId != null && row.requester_organization_id === tenantId) ||
@@ -3028,7 +3028,7 @@ export function MarketplaceModule() {
                   label: t('marketplace.action.activate'),
                   icon: 'check',
                   kind: 'primary',
-                  capability: CAP.MARKETPLACE_WRITE,
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
                   hidden: (row) =>
                     actionNotAllowed('marketplace_contract_status', row.status, 'activate'),
                   onClick: (row) => onActivateContract(row),
@@ -3036,7 +3036,7 @@ export function MarketplaceModule() {
                 {
                   label: t('marketplace.action.renegotiate'),
                   icon: 'edit',
-                  capability: CAP.MARKETPLACE_WRITE,
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
                   hidden: (row) =>
                     actionNotAllowed('marketplace_contract_status', row.status, 'renegotiate'),
                   onClick: (row) => onRenegotiateContract(row),
@@ -3045,7 +3045,7 @@ export function MarketplaceModule() {
                   label: t('marketplace.action.terminate'),
                   icon: 'close',
                   kind: 'danger',
-                  capability: CAP.MARKETPLACE_WRITE,
+                  capability: CAP.MARKETPLACE_AWARDS_WRITE,
                   hidden: (row) =>
                     actionNotAllowed('marketplace_contract_status', row.status, 'terminate'),
                   onClick: (row) => onTerminateContract(row),
