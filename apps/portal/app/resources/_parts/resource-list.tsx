@@ -89,6 +89,8 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
           resource: spec.key,
           rules: spec.addressRules,
           searchKeys: profile.searchKeys,
+          pageSearch: profile.searchKeys.length ? undefined : t("searchPage"),
+          pageSize: profile.searchKeys.length ? 50 : 100,
           sort: profile.sort ?? spec.sort ?? undefined,
         }}
         rowId={id}
@@ -102,7 +104,7 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
         groups={profile.groups}
         columns={profile.columns}
         href={open}
-        bulk={hasActions(spec) || spec.key === "route_stops" ? [{ label: t("actions"), icon: "check", run: setPicked }] : []}
+        bulk={hasActions(spec) || spec.key === "route_stops" ? [{ label: t("actions"), icon: "check", run: setPicked }] : undefined}
         panel={(row) => (
           <>
             <ResourceActions spec={spec} rows={[row]} testIdPrefix="portal-resource-panel-actions" />

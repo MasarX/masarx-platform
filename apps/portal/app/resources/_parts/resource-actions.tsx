@@ -10,7 +10,7 @@ import { ResourceBulkActions } from "../../../../../packages/ui/src/resource-bul
 import { ActionButton } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
 import { AssignDialog, canAssign } from "./assign-dialog";
-import type { ResourceSpec } from "./spec";
+import { possibleCommands, type ResourceSpec } from "./spec";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -74,7 +74,7 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
   const { basePath, capabilities, can } = usePortal();
   const refresh = useRefresh();
   const [assigning, setAssigning] = React.useState(false);
-  const commands = React.useMemo(() => spec.commands.map((command) => wordCommand(command, t, locale)), [locale, spec.commands, t]);
+  const commands = React.useMemo(() => possibleCommands(spec.commands, rows).map((command) => wordCommand(command, t, locale)), [locale, rows, spec.commands, t]);
   const claim = React.useMemo(() => (spec.claim ? [wordCommand(spec.claim, t, locale)] : []), [locale, spec.claim, t]);
   const ids = rows.map((row) => String(row[spec.idKey] ?? ""));
   const shared = {
@@ -87,7 +87,8 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
   };
   const unowned = claim.length > 0 && rows.length > 0 && rows.every((row) => !row.assigned_to);
   const assign = canAssign(spec.key, rows, can);
-  if (!hasActions(spec) && !assign && !unowned) return null;
+  const offered = commands.length > 0 || Boolean(spec.resource.download);
+  if (!offered && !assign && !unowned) return null;
   return (
     <div className={cn("flex flex-wrap items-start gap-2", "[&_button[data-testid]]:min-h-[44px] [&_button[data-testid]]:border [&_button[data-testid]]:border-ui-border-strong md:[&_button[data-testid]]:min-h-[36px]")}>
       {assign ? (
@@ -96,7 +97,7 @@ export function ResourceActions({ spec, rows, testIdPrefix }: { spec: ResourceSp
         </ActionButton>
       ) : null}
       {unowned ? <ResourceBulkActions {...shared} resourceKey="unassigned_exceptions" commands={claim} testIdPrefix={`${testIdPrefix}-claim`} /> : null}
-      {hasActions(spec) ? (
+      {offered ? (
         <ResourceBulkActions {...shared} resourceKey={spec.key} resource={spec.resource} commands={commands} testIdPrefix={testIdPrefix} />
       ) : null}
       {assigning ? <AssignDialog resourceKey={spec.key} rows={rows} onClose={() => setAssigning(false)} onDone={refresh} /> : null}

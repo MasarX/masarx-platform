@@ -1,6 +1,6 @@
 import * as React from "react";
 import Link from "next/link";
-import { cn } from "@masarx/ui/client";
+import { cn } from "../../../../packages/ui/src/utils";
 import { Icon, type IconName } from "./icons";
 
 const ring =

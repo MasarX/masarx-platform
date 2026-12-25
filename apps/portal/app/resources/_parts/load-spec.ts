@@ -55,6 +55,9 @@ function isUsable(command: UiCommandDefinition, basePath: string) {
   );
 }
 
+const filterKeys = (resource: UiReadResource) =>
+  (resource.filters ?? []).flatMap((filter) => (filter.key ? [{ key: filter.key, op: String(filter.op ?? "eq") }] : []));
+
 async function withLookupLabels(ui: ReturnType<typeof createUiServerClient>, columns: ResourceColumn[]) {
   const category = (column: ResourceColumn) => {
     const value = column.formatOptions?.lookup_category;
@@ -137,7 +140,7 @@ export async function loadSpec(context: AppViewContextWithConfig, key: string, p
     resource,
     idKey: resource.id_column ?? "id",
     columns: all,
-    filterKeys: (resource.filters ?? []).flatMap((filter) => (filter.key ? [{ key: filter.key, op: String(filter.op ?? "eq") }] : [])),
+    filterKeys: filterKeys(resource),
     sort: resource.default_sort?.column
       ? { key: resource.default_sort.column, direction: resource.default_sort.direction === "asc" ? "asc" : "desc" }
       : null,
@@ -173,6 +176,7 @@ export async function loadSpec(context: AppViewContextWithConfig, key: string, p
         label: label ? resolveRowDisplayText(label, entry.label_ar ?? target.label_ar, locale) : labelOf(target),
         keys: filters.map((filter, index) => ({ filter, from: from[index]! })),
         columns: resolveColumns(target, null, locale),
+        filterKeys: filterKeys(target),
         idKey: target.id_column ?? "id",
         reorder: target.reorder ?? null,
         capabilityWrite: target.capability_write ?? target.capability_read ?? null,

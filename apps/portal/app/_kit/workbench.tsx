@@ -74,8 +74,10 @@ type ResourceSource = {
   resource: string;
   filters?: Record<string, string | string[]>;
   rules?: ListRule[];
-  /** Columns the search box looks in; each must be readable on the resource. */
+  /** Columns the search box looks in; each must be a filter of the resource, or the server ignores it. */
   searchKeys?: string[];
+  /** For resources the server cannot search: the box looks through the rows on this page and carries this name. */
+  pageSearch?: string;
   sort?: UiSort;
   pageSize?: number;
 };
@@ -243,7 +245,12 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
           return column ? plain(column, row) : String(row[key] ?? "");
         },
       })
-    : ((query.data?.items ?? []) as R[]);
+    : ((query.data?.items ?? []) as R[]).filter(
+        (row) =>
+          !server?.pageSearch ||
+          !state.q.trim() ||
+          columns.some((column) => String(plain(column, row)).toLocaleLowerCase().includes(state.q.trim().toLocaleLowerCase()))
+      );
 
   const total = memory ? rows.length : (query.data?.total ?? rows.length);
   const loading = memory ? Boolean(memory.loading) : !ready || query.isPending;
@@ -735,7 +742,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     </button>
   );
   const pages = server ? Math.max(1, Math.ceil(total / pageSize)) : 1;
-  const searchable = Boolean(memory || server?.searchKeys?.length);
+  const searchable = Boolean(memory || server?.searchKeys?.length || server?.pageSearch);
+  const searchName = server?.pageSearch ?? t("search");
 
   return (
     <section
@@ -748,13 +756,13 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
       <div className="flex flex-wrap items-center gap-1 border-b border-ui-border px-3 py-2">
         {searchable ? (
           <label className="relative block max-md:w-full md:w-60">
-            <span className="sr-only">{t("search")}</span>
+            <span className="sr-only">{searchName}</span>
             <Icon name="search" size={15} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-ui-subtle" />
             <input
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={t("search")}
+              placeholder={searchName}
               className={cn(fieldClasses, "ps-9 md:min-h-[34px]")}
             />
           </label>

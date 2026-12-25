@@ -21,7 +21,6 @@ export type Profile = {
   views?: WorkbenchView<Row>[];
   filters?: WorkbenchFilter[];
   groups?: string[];
-  searchKeys?: string[];
   sort?: UiSort;
 };
 
@@ -52,7 +51,7 @@ export function useProfile(spec: ResourceSpec) {
   /** Everything else the record holds stays available under Columns. */
   const withRest = (columns: WorkbenchColumn<Row>[], covered: string[] = []) => {
     const used = new Set([...columns.map((column) => column.key), ...covered]);
-    return [...columns, ...orderColumns(spec.columns).filter((column) => !used.has(column.key)).map((column) => fields.column(column, { hidden: true }))];
+    return [...columns, ...orderColumns(spec.columns, spec.key).filter((column) => !used.has(column.key)).map((column) => fields.column(column, { hidden: true }))];
   };
   const word = (key: string) => (row: Row) => fields.word(row[key]);
   const person = (row: Row) => fields.name("run_driver", row.id) || (row.driver_user_id ? fields.words({ key: "driver_user_id" }, row) : "");
@@ -72,8 +71,7 @@ export function useProfile(spec: ResourceSpec) {
       sub: (row) => [person(row) || partner(row), fields.name("run_branch", row.id)].filter(Boolean).join(" · "),
       subEnd: (row) => format.day(row.planned_date),
       alert: late,
-      searchKeys: ["metadata"],
-      columns: withRest([
+            columns: withRest([
         { key: "name", label: t("routes.route"), value: (row) => text(record(row.metadata).name) || fields.words({ key: "id" }, row) },
         chip(status),
         { key: "driver_user_id", label: t("columns.driver_user_id"), value: (row) => person(row) || partner(row) || t("none") },
@@ -140,7 +138,6 @@ export function useProfile(spec: ResourceSpec) {
       sub: tracking,
       subEnd: (row) => (row.assigned_to ? fields.words({ key: "assigned_to" }, row) : t("exceptions.nobody")),
       alert: late,
-      searchKeys: ["metadata", "status_reason"],
       sort: { key: "created_at", direction: "asc" },
       columns: withRest([
         { key: "status_reason", label: t("exceptions.what"), sortable: true, value: what },
@@ -208,7 +205,7 @@ export function useProfile(spec: ResourceSpec) {
   } else {
     const first = titleKey(spec.columns);
     const state = spec.columns.find((column) => isStatusKey(column.key));
-    const listed = orderColumns(spec.columns).map((column, index) => fields.column(column, { hidden: index >= SHOWN || column.key === "updated_at" }));
+    const listed = orderColumns(spec.columns, spec.key).map((column, index) => fields.column(column, { hidden: index >= SHOWN || column.key === "updated_at" }));
     const reference: WorkbenchColumn<Row> = { key: spec.idKey, label: t("record"), mono: true, value: (row) => fields.words({ key: "id" }, { id: row[spec.idKey] }) || String(row[spec.idKey] ?? "") };
     const title = (row: Row) => (first && fields.words(byKey.get(first)!, row)) || String(reference.value!(row));
     const second = listed.find((column) => column.key !== first && column.key !== state?.key);
@@ -228,7 +225,7 @@ export function useProfile(spec: ResourceSpec) {
     fields,
     profile: {
       ...profile,
-      searchKeys: profile.searchKeys ?? searchKeys(spec.columns),
+      searchKeys: searchKeys(spec.filterKeys),
       // Every filter the registry allows, offering the values in the list.
       filters: [
         ...(profile.filters ?? []),

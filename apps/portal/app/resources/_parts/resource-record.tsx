@@ -38,7 +38,7 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
   const filled = [...columns.values()].filter(({ key }) => row[key] !== null && row[key] !== undefined && row[key] !== "");
   const raw = filled.filter(({ key }) => key === "id" || key === spec.idKey || fields.isRaw(key, row[key]));
   const sections = new Map<string, typeof filled>();
-  const facts = orderColumns(filled).filter((column) => !raw.includes(column) && !(status && isStatusKey(column.key)));
+  const facts = orderColumns(filled, spec.key).filter((column) => !raw.includes(column) && !(status && isStatusKey(column.key)));
   // Objects that read as words, such as an address, are part of the record too.
   for (const column of [...facts, ...filled.filter((entry) => isObjectKey(entry.key) && !raw.includes(entry))]) {
     const name = column.detailSection?.trim() ?? "";
@@ -131,7 +131,7 @@ function RelatedRows({ list, row }: { list: RelatedList; row: Row }) {
   const { href } = usePortal();
   const spec: ResourceSpec = {
     key: list.resource, label: list.label, resource: { key: list.resource } as ResourceSpec["resource"], idKey: list.idKey, columns: list.columns,
-    filterKeys: [], sort: null, commands: [], commandsFailed: false, claim: null, views: [], addressRules: [], importHref: null,
+    filterKeys: list.filterKeys, sort: null, commands: [], commandsFailed: false, claim: null, views: [], addressRules: [], importHref: null,
   };
   const { profile } = useProfile(spec);
   const first = titleKey(list.columns);
@@ -144,7 +144,7 @@ function RelatedRows({ list, row }: { list: RelatedList; row: Row }) {
       source={{
         resource: list.resource,
         filters: Object.fromEntries(list.keys.map(({ filter, from }) => [filter, String(row[from])])),
-        searchKeys: searchKeys(list.columns),
+        searchKeys: searchKeys(list.filterKeys),
         pageSize: 25,
       }}
       rowId={(entry) => String(entry[list.idKey] ?? "")}

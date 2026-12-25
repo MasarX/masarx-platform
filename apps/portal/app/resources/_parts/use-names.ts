@@ -8,12 +8,21 @@ import { record, text, type NameKind } from "./spec";
 type Loaded = Record<string, string>;
 type Loader = { needs: string; load: (ids: string[], organizationId: string | null) => Promise<Loaded> };
 
-const byId = (kind: NameKind, resource: string, needs: string, label: (row: Record<string, unknown>) => string): Loader => ({
+const DIRECTORY = 200;
+
+/** Most lists cannot be asked for by id, so small directories are read once and the rest one record at a time. */
+const byId = (kind: NameKind, resource: string, needs: string, label: (row: Record<string, unknown>) => string, how: "ids" | "directory" | "records"): Loader => ({
   needs,
   load: async (ids) => {
-    const rule = { type: "rule", key: "id", op: "eq", value: ids.length === 1 ? ids[0] : ids };
-    const { items } = await createUiClient().listResource(resource, { type: "group", op: "and", rules: [rule] }, ids.length, 0, null);
-    return Object.fromEntries(items.map((row) => [`${kind}:${String(row.id)}`, label(row)]));
+    const ui = createUiClient();
+    const named = (rows: Record<string, unknown>[]) => Object.fromEntries(rows.map((row) => [`${kind}:${String(row.id)}`, label(row)]));
+    const names =
+      how === "ids" ? named((await ui.listResource(resource, { id: ids }, ids.length, 0, null)).items)
+        : how === "directory" ? named((await ui.listResource(resource, {}, DIRECTORY, 0, null)).items)
+          : {};
+    const missing = how === "ids" ? [] : ids.filter((id) => !(`${kind}:${id}` in names));
+    const found = await Promise.all(missing.map((id) => ui.getResource(resource, id).catch(() => null)));
+    return { ...names, ...named(found.filter((row) => row !== null) as Record<string, unknown>[]) };
   },
 });
 
@@ -39,16 +48,16 @@ const run: Loader = {
 };
 
 const LOADERS: Record<NameKind, Loader> = {
-  branch: byId("branch", "branches", "branches.read", (row) => text(row.name) || text(row.code)),
-  user: byId("user", "users", "users.read", (row) => text(row.full_name) || text(row.email)),
-  client: byId("client", "clients", "clients.read", (row) => text(row.name)),
-  sender: byId("sender", "senders", "senders.read", (row) => text(row.brand_name) || text(row.name)),
-  zone: byId("zone", "zones", "zones.read", (row) => text(row.name)),
-  shipment: byId("shipment", "shipment_directory", "shipments.read", (row) => text(row.tracking_number)),
-  route: byId("route", "routes", "routes.read", (row) => text(record(row.metadata).name)),
-  transfer: byId("transfer", "warehouse_transfers", "warehouse_transfers.read", (row) => text(row.transfer_code)),
-  recipient: byId("recipient", "recipients", "recipients.read", (row) => text(row.name)),
-  unit: byId("unit", "handling_units", "handling_units.read", (row) => text(row.code)),
+  branch: byId("branch", "branches", "branches.read", (row) => text(row.name) || text(row.code), "directory"),
+  user: byId("user", "users", "users.read", (row) => text(row.full_name) || text(row.email), "directory"),
+  client: byId("client", "clients", "clients.read", (row) => text(row.name), "directory"),
+  sender: byId("sender", "senders", "senders.read", (row) => text(row.brand_name) || text(row.name), "directory"),
+  zone: byId("zone", "zones", "zones.read", (row) => text(row.name), "directory"),
+  shipment: byId("shipment", "shipment_directory", "shipments.read", (row) => text(row.tracking_number), "ids"),
+  route: byId("route", "routes", "routes.read", (row) => text(record(row.metadata).name), "records"),
+  transfer: byId("transfer", "warehouse_transfers", "warehouse_transfers.read", (row) => text(row.transfer_code), "records"),
+  recipient: byId("recipient", "recipients", "recipients.read", (row) => text(row.name), "records"),
+  unit: byId("unit", "handling_units", "handling_units.read", (row) => text(row.code), "records"),
   vehicle: {
     needs: "fleet.write",
     load: async (_ids, organizationId) => {

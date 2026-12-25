@@ -35,6 +35,11 @@ export function mediaUrls(value: unknown, depth = 0): string[] {
   return [...new Set(Object.values(value).flatMap((entry) => mediaUrls(entry, depth + 1)))];
 }
 
+/** Rows keep one height; the whole text is in the side panel and on the record. */
+export function OneLine({ children }: { children: React.ReactNode }) {
+  return <span className="block max-w-[15rem] truncate">{children}</span>;
+}
+
 /** Words for every registry field: dates, statuses, names behind ids, addresses, yes and no. */
 export function useFields() {
   const t = useTranslations("portal.operations");
@@ -48,7 +53,8 @@ export function useFields() {
       const key = text(value);
       if (!key) return "";
       if (/^[a-z0-9_]+$/i.test(key) && t.has(`words.${key.toLowerCase()}`)) return t(`words.${key.toLowerCase()}`);
-      return isHumanizableMachineValue(key) ? formatMachineValueLabel(key) : key;
+      if (isHumanizableMachineValue(key)) return formatMachineValueLabel(key);
+      return /^[a-z]+$/.test(key) ? key.charAt(0).toUpperCase() + key.slice(1) : key;
     };
     const label = (column: ResourceColumn): string =>
       t.has(`columns.${column.key}`) ? t(`columns.${column.key}`) : resolveColumnLabel(column, locale);
@@ -72,9 +78,7 @@ export function useFields() {
       if (typeof value === "string" && /^[a-z0-9_]+$/i.test(value) && t.has(`words.${value.toLowerCase()}`)) return word(value);
       const shown = formatResourceValue(value, { renderType: column.renderType, formatOptions: column.formatOptions, locale, fieldKey: key, timeZone });
       if (shown === "-") return "";
-      return typeof value === "string" && shown === value && isHumanizableMachineValue(value) && !/(^|_)(code|barcode|number|key|slug|reference|email)$/.test(key)
-        ? formatMachineValueLabel(value)
-        : shown;
+      return typeof value === "string" && shown === value && !/(^|_)(code|barcode|number|slug|reference|email|name|notes)$/.test(key) ? word(value) : shown;
     };
 
     /** `link` is off inside a list, where the row itself is what opens. */
@@ -117,7 +121,7 @@ export function useFields() {
       mono: /(code|barcode|number|slug|email|phone)$/.test(source.key),
       align: ["number", "currency"].includes(source.renderType ?? "") || /_count$/.test(source.key) ? "end" : undefined,
       value: (row) => words(source, row),
-      cell: (row) => show(source, row),
+      cell: (row) => <OneLine>{show(source, row)}</OneLine>,
       ...patch,
     });
 

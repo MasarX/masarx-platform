@@ -11,6 +11,7 @@ export type RelatedList = {
   /** Filter on the related list, and the field of this record it reads. */
   keys: { filter: string; from: string }[];
   columns: ResourceColumn[];
+  filterKeys: { key: string; op: string }[];
   idKey: string;
   reorder: UiReadReorder | null;
   capabilityWrite: string | null;
@@ -41,7 +42,7 @@ const TITLE_KEYS = [
   "name", "full_name", "display_name", "title", "label", "transfer_code", "tracking_number", "barcode", "code",
   "device_label", "event_type", "key", "slug", "reference_value", "email", "shipment_id", "operation_name", "category",
 ];
-const TEXT_KEY = /(^|_)(name|title|label|code|number|barcode|slug|email|phone|reference|value|key|notes|description|city)$/;
+const TEXT_KEY = /(^|_)(name|title|label|code|number|barcode|slug|email|phone|reference|value|notes|description|city)$|^key$/;
 const OBJECT_KEY =
   /(^|_)(metadata|payload|config|configuration|settings|params|inputs?|outputs?|constraints|solution|coordinates|snapshot|schema|definition|rules|context|assignment|evidence|json|pk|row_new|row_old|operating_hours|condition|operations|headers|body)$/;
 
@@ -54,9 +55,29 @@ export function titleKey(columns: { key: string }[]): string {
 export const isStatusKey = (key: string) => /(^|_)(status|state)$/.test(key);
 export const isObjectKey = (key: string) => OBJECT_KEY.test(key);
 
-/** Fields the server search looks in: words and codes, never ids, dates or raw data. */
-export function searchKeys(columns: { key: string }[]): string[] {
-  return columns.map((column) => column.key).filter((key) => TEXT_KEY.test(key) && !isObjectKey(key)).slice(0, 8);
+/** Fields the server search looks in: only those the registry lets a list be narrowed by, and of those only words and codes. */
+export function searchKeys(filters: { key: string }[]): string[] {
+  return filters.map((filter) => filter.key).filter((key) => TEXT_KEY.test(key) && !isObjectKey(key));
+}
+
+/** The states in which an action can work, so a record offers only what is possible now. Actions not listed are always offered. */
+const POSSIBLE: Record<string, (row: Record<string, unknown>) => boolean> = {
+  "warehouse_transfers.dispatch": (row) => row.status === "draft",
+  "warehouse_transfers.scan_departure": (row) => row.status === "draft" || row.status === "in_transit",
+  "warehouse_transfers.scan_arrival": (row) => row.status === "in_transit",
+  "warehouse_transfers.reconcile_destination": (row) => row.status === "received",
+  "route_plans.solve_sequence": (row) => ["created", "submitted", "solved"].includes(String(row.status)),
+  "route_plans.publish": (row) => ["frozen", "published"].includes(String(row.status)),
+  "route_runs.acknowledge_assignment": (row) => record(row.route_assignment).assignment_status === "assigned",
+  "route_runs.accept_assignment": (row) => record(row.route_assignment).assignment_status === "acknowledged",
+  "route_runs.refuse_assignment": (row) => ["assigned", "acknowledged"].includes(String(record(row.route_assignment).assignment_status)),
+  "routes.scan_load": (row) => row.status === "planned" || row.status === "in_progress",
+  "routes.confirm_departure": (row) => row.status === "planned" || row.status === "in_progress",
+  "user_devices.revoke": (row) => !row.revoked_at,
+};
+
+export function possibleCommands<C extends { key: string }>(commands: C[], rows: Record<string, unknown>[]): C[] {
+  return commands.filter((command) => rows.every((row) => POSSIBLE[command.key]?.(row) ?? true));
 }
 
 const TONES: Record<Exclude<Tone, "neutral">, string[]> = {
@@ -97,10 +118,19 @@ export function nameKind(key: string, row: Record<string, unknown> = {}): NameKi
   return NAME_KINDS.find(([pattern]) => pattern.test(key))?.[1] ?? null;
 }
 
+const COLUMN_ORDER: Record<string, string[]> = {
+  scan_events: ["barcode", "scan_type", "actor_user_id", "shipment_id", "branch_id", "route_run_id", "captured_at"],
+  return_to_branch_shipments: ["tracking_number", "shipment_status", "dispatch_exception_reason", "next_action", "branch_id", "review_status", "intake_captured_at"],
+  user_devices: ["device_label", "user_id", "device_platform", "app_version", "last_seen_at", "revoked_at"],
+  warehouse_transfer_items: ["shipment_id", "transfer_id", "client_id", "added_by_user_id", "created_at"],
+  shipment_actions: ["shipment_id", "canonical_status", "action_type", "performed_by_user_id", "timestamp"],
+};
+
 /** Reading order for a list: the name, then status, then the rest. The organization is the page itself. */
-export function orderColumns<C extends { key: string }>(columns: C[]): C[] {
+export function orderColumns<C extends { key: string }>(columns: C[], resource = ""): C[] {
   const first = titleKey(columns);
-  const rank = (key: string) => (key === first ? 0 : isStatusKey(key) ? 1 : /_at$|_date$/.test(key) ? 3 : 2);
+  const wanted = COLUMN_ORDER[resource];
+  const rank = (key: string) => wanted ? (wanted.indexOf(key) + 1 || 99) : (key === first ? 0 : isStatusKey(key) ? 1 : /_at$|_date$/.test(key) ? 3 : 2);
   return columns
     .filter((column) => column.key !== "id" && column.key !== "organization_id" && !isObjectKey(column.key))
     .map((column, index) => ({ column, index }))
