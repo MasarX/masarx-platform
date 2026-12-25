@@ -59,6 +59,7 @@ test('appends the primary allowlists to the existing env file and logs counts on
   expect(result.contents).toBe(existing + [
     `API_GATEWAY_CORS_ALLOW_ORIGINS=${variables.API_GATEWAY_CORS_ALLOW_ORIGINS}`,
     `CONSOLE_WEBHOOK_TESTER_ORIGIN=${variables.CONSOLE_WEBHOOK_TESTER_ORIGIN}`,
+    `CONSOLE_V2_ORIGIN=${variables.CONSOLE_WEBHOOK_TESTER_ORIGIN}`,
     `LABEL_RENDERER_CORS_ALLOW_ORIGINS=${variables.LABEL_RENDERER_CORS_ALLOW_ORIGINS}`,
     `MARKETING_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
     `TENANT_SIGNUP_CORS_ALLOW_ORIGINS=${variables.LANDING_CORS_ALLOW_ORIGINS}`,
@@ -76,7 +77,7 @@ test('leaves the webhook origin unset for environments without Console V2', () =
   expect(result.status).toBe(0);
   expect(result.stderr).toBe('');
   expect(result.contents.startsWith(existing)).toBe(true);
-  expect(result.contents).not.toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN');
+  expect(result.contents).not.toMatch(/CONSOLE_(WEBHOOK_TESTER|V2)_ORIGIN/);
   expect(result.contents.split('\n').filter(line => line.includes('=') && !line.split('=')[1])).toEqual([]);
   expect(result.stdout).toContain('CONSOLE_WEBHOOK_TESTER_ORIGIN: 0 origin(s)');
 });

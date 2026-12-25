@@ -387,6 +387,8 @@ describe('LedgerModule COD/finance closeout actions', () => {
       },
     });
 
+    const formulaRow: Record<string, unknown> = ledgerRows[0]!;
+    formulaRow.settlement_batch_id = '=1+1';
     try {
       const user = userEvent.setup();
       renderLedger(['finance.read']);
@@ -411,7 +413,7 @@ describe('LedgerModule COD/finance closeout actions', () => {
         'id,occurred_at,account_id,direction,amount,event_type,batch_id',
       );
       expect(csv).toContain(
-        'fel_1101,2026-04-25T11:30:00Z,cod_collected_clearing,in,2110,cod_collected,',
+        'fel_1101,2026-04-25T11:30:00Z,cod_collected_clearing,in,2110,cod_collected,\'=1+1',
       );
       expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:ledger-export-test');
 
@@ -423,6 +425,7 @@ describe('LedgerModule COD/finance closeout actions', () => {
 
       expect(reverseSpy).not.toHaveBeenCalled();
     } finally {
+      delete formulaRow.settlement_batch_id;
       Object.defineProperty(URL, 'createObjectURL', {
         configurable: true,
         value: originalCreateObjectUrl,

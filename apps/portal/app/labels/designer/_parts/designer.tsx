@@ -808,7 +808,8 @@ export function Designer({
                   <Images
                     state={state}
                     prefix={prefix}
-                    canWrite={canWrite}
+                    canWrite={canWrite && !scoped}
+                    shared={canWrite && scoped}
                     onRetry={() => void loadAssets()}
                     onUpload={(files) =>
                       void run("upload", async () => {

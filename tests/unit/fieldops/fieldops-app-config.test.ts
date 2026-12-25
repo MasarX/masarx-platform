@@ -351,6 +351,36 @@ describe("fieldops app config", () => {
     );
   });
 
+  test("turns off Android backup and device transfer, even when the base config allows backup", async () => {
+    const buildConfig = await loadBuildConfig();
+    const output = buildConfig({ config: { name: "Fieldops", slug: "fieldops", plugins: [], android: { allowBackup: true } } } as any);
+    expect(output.android?.allowBackup).toBe(false);
+    expect(output.plugins).toEqual(expect.arrayContaining(["./plugins/with-fieldops-android-no-backup"]));
+  });
+
+  test("the backup plugin replaces other backup rules and copies no data domain", () => {
+    const plugin = require("../../../apps/fieldops/plugins/with-fieldops-android-no-backup");
+    const manifest = { manifest: { application: [{ $: {
+      "android:name": ".MainApplication",
+      "android:allowBackup": "true",
+      "android:fullBackupContent": "@xml/secure_store_backup_rules",
+      "android:dataExtractionRules": "@xml/secure_store_data_extraction_rules",
+    } }] } };
+    expect(plugin.applyNoBackupManifest(manifest).manifest.application[0].$).toEqual({
+      "android:name": ".MainApplication",
+      "android:allowBackup": "false",
+      "android:dataExtractionRules": "@xml/fieldops_data_extraction_rules",
+    });
+    for (const section of ["cloud-backup", "device-transfer"]) {
+      const rules = plugin.DATA_EXTRACTION_RULES.split(`<${section}>`)[1].split(`</${section}>`)[0];
+      expect(rules).not.toContain("<include");
+      for (const domain of ["root", "file", "database", "sharedpref", "external",
+        "device_root", "device_file", "device_database", "device_sharedpref"]) {
+        expect(rules).toContain(`<exclude domain="${domain}" path="." />`);
+      }
+    }
+  });
+
   test("preserves the configured Android package for local prebuild", async () => {
     const buildConfig = await loadBuildConfig();
     const output = buildConfig({

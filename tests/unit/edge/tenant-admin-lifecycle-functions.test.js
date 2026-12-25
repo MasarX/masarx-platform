@@ -1,5 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
+const ts = require('typescript');
+const { webcrypto } = require('crypto');
 
 describe('tenant admin lifecycle edge functions', () => {
   const orgProfilePath = path.join(
@@ -32,44 +35,172 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(orgProfile).not.toContain('"image/svg+xml"');
   });
 
-  test('tenant-user-invite is browser-safe and uses service-only apply after user guard', () => {
-    expect(userInvite).toContain('if (req.method === "OPTIONS")');
-    expect(userInvite).toContain('"access-control-allow-methods": "POST, OPTIONS"');
-    expect(userInvite).toContain('"tenant_user_invite_assert_operator_v1"');
-    expect(userInvite).toContain('"tenant_user_invite_apply_v1"');
-    expect(userInvite).toContain('preflight_only: true');
-    expect(userInvite.indexOf('preflight_only: true')).toBeLessThan(userInvite.lastIndexOf('ensureAuthUser(serviceClient'));
-    expect(userInvite).toContain('auth.admin.inviteUserByEmail');
-    expect(userInvite).toContain('resend_existing_invite');
-    expect(userInvite).toContain('sendInviteEmail && resendExistingInvite');
-    expect(userInvite).toContain('"tenant_user_invite_resend_assert_v1"');
-    expect(userInvite).toContain('invite_redirect_required');
-    expect(userInvite).toContain('throw new Error(error?.message || "invite_user_failed")');
-    expect(userInvite).toContain('send_invite_email_requested');
+  // Runs the real entry point and its real shared modules; only the environment and the Supabase client are replaced.
+  const ORG = '11111111-1111-4111-8111-111111111111';
+  const ACTOR = '22222222-2222-4222-8222-222222222222';
+  const INVITEE = '33333333-3333-4333-8333-333333333333';
+  function loadFunction(entry, { rpc = {}, auth = {}, env = {} } = {}) {
+    const functionsRoot = path.join(__dirname, '../../../supabase/functions');
+    const environment = {
+      EDGE_SUPABASE_URL: 'https://db.example.test', EDGE_SUPABASE_ANON_KEY: 'synthetic-anon',
+      EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture', CONSOLE_V2_ORIGIN: 'https://console-v2.example.test', ...env,
+    };
+    const calls = [];
+    const admin = Object.fromEntries(['inviteUserByEmail', 'createUser', 'updateUserById', 'listUsers'].map(name => [name,
+      jest.fn(async (...args) => {
+        calls.push(name);
+        return auth[name] ? auth[name](...args) : { data: { user: { id: INVITEE } }, error: null };
+      })]));
+    const answers = {
+      tenant_user_invite_assert_operator_v1: { data: { organization_id: ORG, organization_name: 'Tenant', actor_user_id: ACTOR } },
+      tenant_user_invite_reserve_v1: { data: { ok: true } },
+      tenant_user_invite_resend_assert_v1: { data: { ok: true } },
+      tenant_user_invite_apply_v1: args => args.p_args.preflight_only
+        ? { data: { ok: true, existing_user_id: null } }
+        : { data: { ok: true, user_id: args.p_args.auth_user_id, invite_redirect_to: args.p_args.invite_redirect_to } },
+      ...rpc,
+    };
+    const rpcs = [];
+    const createClient = (_url, key) => ({
+      auth: { admin },
+      rpc: async (name, args) => {
+        calls.push(name);
+        rpcs.push({ name, args, as: key === environment.EDGE_SUPABASE_SECRET_KEY ? 'service' : 'user' });
+        const answer = answers[name];
+        return { data: null, error: null, ...(typeof answer === 'function' ? answer(args) : answer) };
+      },
+    });
+    let handler;
+    const sandbox = vm.createContext({
+      Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, AbortSignal,
+      crypto: webcrypto, performance, setTimeout, clearTimeout, btoa, atob, fetch: async () => { throw new Error('no network'); },
+      console: { log() {}, warn() {}, error() {} },
+      Deno: { env: { get: name => environment[name] }, serve: fn => { handler = fn; } },
+    });
+    const cache = new Map();
+    const load = filename => {
+      if (cache.has(filename)) return cache.get(filename).exports;
+      const module = { exports: {} };
+      cache.set(filename, module);
+      const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+        fileName: filename.replace(/\.mjs$/, '.ts'),
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      vm.runInContext(`(function(require,module,exports){${code}\n})`, sandbox)(specifier => {
+        if (specifier.startsWith('npm:')) return { createClient };
+        const local = specifier.startsWith('./_shared/')
+          ? path.join(functionsRoot, specifier) : path.resolve(path.dirname(filename), specifier);
+        return load(local);
+      }, module, module.exports);
+      return module.exports;
+    };
+    load(path.join(functionsRoot, entry, 'index.ts'));
+    return {
+      admin, calls, rpcs,
+      send: async payload => {
+        const response = await handler(new Request('https://edge.example.test/', {
+          method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic.user.token' },
+          body: JSON.stringify(payload),
+        }));
+        return { status: response.status, body: await response.json() };
+      },
+    };
+  }
+  const invitation = { email: 'new@example.test', full_name: 'New Person', role_key: 'ops_admin' };
+
+  test('an invitation goes to the configured Console, whatever redirect the caller sends', async () => {
+    const fn = loadFunction('tenant-user-invite');
+    const { status, body } = await fn.send({ ...invitation, invite_redirect_to: 'https://attacker.example.test/collect' });
+    expect(status).toBe(200);
+    expect(fn.admin.inviteUserByEmail.mock.calls[0][1].redirectTo).toBe('https://console-v2.example.test/auth/callback');
+    expect(body.result.invite_redirect_to).toBe('https://console-v2.example.test/auth/callback');
+    expect(fn.calls.indexOf('tenant_user_invite_reserve_v1')).toBeLessThan(fn.calls.indexOf('tenant_user_invite_apply_v1'));
+    expect(fn.rpcs.find(call => call.name === 'tenant_user_invite_assert_operator_v1').as).toBe('user');
   });
 
-  test('tenant-user-invite gives one conflict answer that does not name another organization', () => {
-    expect(userInvite).toContain('"tenant_user_invite:email_unavailable"');
-    expect(userInvite).toContain('code: "tenant_user_invite_conflict"');
-    expect(userInvite).not.toContain('another organization",');
-    for (const source of ['preflightError.message', 'message', 'applyError.message']) {
-      expect(userInvite).toContain(`if (isInviteConflict(${source})) return inviteConflict(cors);`);
+  test('a password chosen before the invitation is replaced before the email, so its link stays valid', async () => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_unproven_login_v1: { data: INVITEE } } });
+    await fn.send(invitation);
+    expect(fn.admin.updateUserById).toHaveBeenCalledWith(INVITEE, { password: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // Auth cancels the emailed link when a password changes afterwards.
+    expect(fn.calls.indexOf('updateUserById')).toBeLessThan(fn.calls.indexOf('inviteUserByEmail'));
+    const failing = loadFunction('tenant-user-invite', {
+      rpc: { tenant_user_invite_unproven_login_v1: { data: INVITEE } },
+      auth: { updateUserById: () => ({ error: { message: 'down' } }) },
+    });
+    expect((await failing.send(invitation)).status).toBe(400);
+    expect(failing.calls).not.toContain('inviteUserByEmail');
+  });
+
+  test('a new or already used login keeps its password', async () => {
+    const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_unproven_login_v1: { data: null } } });
+    expect((await fn.send(invitation)).status).toBe(200);
+    expect(fn.admin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  test('no login is created when the database refuses to skip the email or the hourly limit is reached', async () => {
+    for (const [code, expected] of [['invite_email_required', 403], ['rate_limited', 429]]) {
+      const fn = loadFunction('tenant-user-invite', { rpc: { tenant_user_invite_reserve_v1: { data: { ok: false, code } } } });
+      const { status, body } = await fn.send({ ...invitation, send_invite_email: false });
+      expect([status, body.error.code]).toEqual([expected, code]);
+      expect(fn.rpcs.at(-1)).toMatchObject({ as: 'service', args: { p_args: {
+        actor_user_id: ACTOR, organization_id: ORG, email: 'new@example.test', send_invite_email: false,
+      } } });
+      expect(fn.calls).not.toContain('createUser');
+      expect(fn.calls).not.toContain('inviteUserByEmail');
     }
   });
 
-  test('tenant-signup-console-request creates reviewed signup requests without bypassing approval', () => {
-    expect(consoleRequest).toContain('if (req.method === "OPTIONS")');
-    expect(consoleRequest).toContain('"tenant_signup_assert_reviewer_v1"');
-    expect(consoleRequest).toContain('"tenant_signup_request_create_v1"');
-    expect(consoleRequest).toContain('p_turnstile_verified: true');
-    expect(consoleRequest).not.toContain('"tenant_signup_review_apply_v1"');
+  test('every refusal reads the same, so it does not reveal another organization or an existing login', async () => {
+    const refusals = [
+      { rpc: { tenant_user_invite_apply_v1: { error: { code: '23505', message: 'email new@example.test already belongs to another organization' } } } },
+      { rpc: { tenant_user_invite_apply_v1: { error: { code: '42501', message: 'tenant_user_invite:capability_escalation' } } } },
+      { auth: { inviteUserByEmail: () => ({ error: { message: 'A user with this email address has already been registered' } }) } },
+    ];
+    const bodies = [];
+    for (const refusal of refusals) {
+      const { status, body } = await loadFunction('tenant-user-invite', refusal).send(invitation);
+      expect(status).toBe(400);
+      bodies.push(JSON.stringify(body));
+    }
+    expect(new Set(bodies).size).toBe(1);
+    expect(bodies[0]).toContain('tenant_user_invite_unavailable');
+    expect(bodies[0]).not.toMatch(/another|registered|already/i);
+  });
+
+  test('an invitation email is not sent when the Console address is not configured', async () => {
+    const fn = loadFunction('tenant-user-invite', { env: { CONSOLE_V2_ORIGIN: '' } });
+    const { status, body } = await fn.send({ ...invitation, invite_redirect_to: 'https://console-v2.example.test/auth/callback' });
+    expect([status, body.error.code]).toEqual([503, 'invite_configuration_unavailable']);
+    expect(fn.calls).toEqual([]);
+  });
+
+  test('tenant-signup-console-request creates the request as the reviewer and claims no challenge', async () => {
+    const fn = loadFunction('tenant-signup-console-request', { rpc: {
+      tenant_signup_request_create_reviewer_v1: { data: { ok: true, id: 'request', status: 'pending' } },
+    } });
+    const payload = { email: 'Owner@Example.test', full_name: 'Owner', organization_name: 'New Tenant' };
+    expect((await fn.send(payload)).body).toEqual({ ok: true, result: { ok: true, id: 'request', status: 'pending' } });
+    expect(fn.rpcs).toEqual([{ name: 'tenant_signup_request_create_reviewer_v1', as: 'user',
+      args: { p_input: expect.objectContaining({ email: 'owner@example.test', organization_name: 'New Tenant' }) } }]);
+    expect(consoleRequest).not.toMatch(/turnstile_verified|SERVICE_ROLE|SECRET_KEY|tenant_signup_review_apply_v1/);
+
+    for (const [answer, status] of [
+      [{ error: { code: '42501', message: 'private detail' } }, 403],
+      [{ data: { ok: false, error: { code: 'rate_limited' } } }, 429],
+    ]) {
+      const refused = await loadFunction('tenant-signup-console-request', { rpc: {
+        tenant_signup_request_create_reviewer_v1: answer } }).send(payload);
+      expect(refused.status).toBe(status);
+      expect(JSON.stringify(refused.body)).not.toContain('private detail');
+    }
   });
 
   test('tenant admin functions support secret and service JWT credentials', () => {
     expect(orgProfile).toContain('const SERVICE_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [');
     expect(orgProfile).toContain('"SUPABASE_SERVICE_ROLE_KEY"');
     expect(orgProfile).toContain('createClient(URL_BASE, SERVICE_KEY');
-    for (const source of [userInvite, consoleRequest]) {
+    for (const source of [userInvite]) {
       expect(source).toContain('const EDGE_SUPABASE_SECRET_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [');
       expect(source).toContain('"SUPABASE_SECRET_KEY"');
       expect(source).toContain('const isJwtLike = (value: string): boolean');

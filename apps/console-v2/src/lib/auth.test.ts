@@ -8,6 +8,7 @@ const authMocks = vi.hoisted(() => ({
       exchangeCodeForSession: ReturnType<typeof vi.fn>;
       setSession: ReturnType<typeof vi.fn>;
       getSession: ReturnType<typeof vi.fn>;
+      getUser: ReturnType<typeof vi.fn>;
       signOut: ReturnType<typeof vi.fn>;
     };
   },
@@ -22,6 +23,7 @@ vi.mock('./supabase', () => ({
 import {
   CONSOLE_AUTH_REDIRECT_STORAGE_KEY,
   completeConsoleAuthCallback,
+  readConsoleAuthLink,
   consumeConsoleAuthRedirect,
   hydrateConsoleIdentity,
   navigateToConsoleAuthTarget,
@@ -41,6 +43,10 @@ function makeClient() {
       exchangeCodeForSession: vi.fn(async () => ({ data: { session: { access_token: 'tok' } }, error: null })),
       setSession: vi.fn(async () => ({ data: { session: { access_token: 'hash-tok' } }, error: null })),
       getSession: vi.fn(async () => ({ data: { session: { access_token: 'tok' } }, error: null })),
+      getUser: vi.fn(async () => ({
+        data: { user: { id: 'synthetic-invitee', email: 'invitee@example.test' } },
+        error: null,
+      })),
       signOut: vi.fn(async () => ({ error: null })),
     },
   };
@@ -119,7 +125,7 @@ describe('lib/auth', () => {
 
     expect(authMocks.client?.auth.signInWithOtp).toHaveBeenCalledWith({
       email: 'ops@example.com',
-      options: { emailRedirectTo: 'https://console.example.com/auth/callback' },
+      options: { shouldCreateUser: false, emailRedirectTo: 'https://console.example.com/auth/callback' },
     });
   });
 
@@ -132,21 +138,59 @@ describe('lib/auth', () => {
     expect(authMocks.client?.auth.exchangeCodeForSession).toHaveBeenCalledWith('abc123');
   });
 
-  it('persists Supabase invite tokens returned in the callback hash', async () => {
-    window.history.replaceState(
-      {},
-      '',
-      '/auth/callback#access_token=access123&refresh_token=refresh456&type=invite',
-    );
+  it.each(['otp_disabled', 'signup_disabled', 'user_not_found'])(
+    'reports an unknown address the same way as a known one (%s)',
+    async (code) => {
+      authMocks.client?.auth.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { code, status: 422 } });
+      await expect(sendConsoleMagicLink('stranger@example.test')).resolves.toBeUndefined();
+    },
+  );
 
-    await expect(completeConsoleAuthCallback()).resolves.toMatchObject({
-      access_token: 'hash-tok',
-    });
+  it('still reports a sign-in email that could not be requested', async () => {
+    authMocks.client?.auth.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { status: 429 } });
+    await expect(sendConsoleMagicLink('ops@example.test')).rejects.toMatchObject({ status: 429 });
+  });
+
+  const HASH_LINK = '/auth/callback#access_token=access123&refresh_token=refresh456&type=invite';
+
+  it('starts no session from callback tokens until the person confirms the account', async () => {
+    window.history.replaceState({}, '', HASH_LINK);
+    authMocks.client?.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    await expect(completeConsoleAuthCallback()).rejects.toThrow(/did not return a console session/i);
+    const link = await readConsoleAuthLink();
+    expect(link).toMatchObject({ email: 'invitee@example.test' });
+    expect(authMocks.client?.auth.getUser).toHaveBeenCalledWith('access123');
+    expect(authMocks.client?.auth.setSession).not.toHaveBeenCalled();
+
+    await expect(completeConsoleAuthCallback(link!)).resolves.toMatchObject({ access_token: 'hash-tok' });
     expect(authMocks.client?.auth.setSession).toHaveBeenCalledWith({
       access_token: 'access123',
       refresh_token: 'refresh456',
     });
-    expect(authMocks.client?.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  it('ignores callback tokens in the query string', async () => {
+    window.history.replaceState({}, '', '/auth/callback?access_token=access123&refresh_token=refresh456');
+    authMocks.client?.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    await expect(readConsoleAuthLink()).resolves.toBeNull();
+    await expect(completeConsoleAuthCallback()).rejects.toThrow(/did not return a console session/i);
+    expect(authMocks.client?.auth.setSession).not.toHaveBeenCalled();
+  });
+
+  it('refuses a link for another account while someone is signed in', async () => {
+    window.history.replaceState({}, '', HASH_LINK);
+    const signedIn = (id: string) => ({ data: { session: { access_token: 'tok', user: { id } } }, error: null });
+    authMocks.client?.auth.getSession.mockResolvedValueOnce(signedIn('someone-else'));
+    await expect(readConsoleAuthLink()).rejects.toThrow(/different account/i);
+
+    // Someone signs in from another tab while the confirmation is on screen.
+    authMocks.client?.auth.getSession.mockResolvedValueOnce(signedIn('synthetic-invitee'));
+    const link = await readConsoleAuthLink();
+    authMocks.client?.auth.getSession.mockResolvedValueOnce(signedIn('someone-else'));
+    await expect(completeConsoleAuthCallback(link!)).rejects.toThrow(/different account/i);
+    expect(authMocks.client?.auth.setSession).not.toHaveBeenCalled();
   });
 
   it('accepts the signed-in recipient before completing a hosted invite callback', async () => {
@@ -162,7 +206,9 @@ describe('lib/auth', () => {
       '/auth/callback#access_token=access123&refresh_token=refresh456&type=invite',
     );
 
-    await expect(completeConsoleAuthCallback()).resolves.toMatchObject({
+    authMocks.client?.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    const link = await readConsoleAuthLink();
+    await expect(completeConsoleAuthCallback(link!)).resolves.toMatchObject({
       access_token: 'hash-tok',
     });
     expect(authMocks.client?.auth.setSession).toHaveBeenCalledWith({

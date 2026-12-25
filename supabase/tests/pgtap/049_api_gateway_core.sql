@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(70);
+SELECT plan(96);
 SET LOCAL pgtap.vendor_company_id = '999999';
 
 -- Ensure time partitions exist for decision_log/settings_resolution_log inserts.
@@ -1793,6 +1793,184 @@ SELECT ok(
       AND (oc.body ? 'email' OR oc.body ? 'password')
   ),
   'merged provider-account outbound payload still strips credential fields at rest'
+);
+
+-- A route takes its workflow template by name. Names are unique across tenants, so the name alone proves nothing.
+INSERT INTO organizations (id, name, slug)
+VALUES ('aaaa0000-0000-0000-0000-000000004999', 'API Gateway Foreign Org', 'api-gateway-foreign-org-049');
+INSERT INTO workflow_templates (name, status, scope_type, scope_id) VALUES
+  ('pgtap_api_gateway_foreign_template', 'active', 'tenant', 'aaaa0000-0000-0000-0000-000000004999'),
+  ('pgtap_api_gateway_own_template', 'active', 'tenant', 'aaaa0000-0000-0000-0000-000000000049');
+INSERT INTO api_routes (
+  pack_id, route_name, enabled, method, path_template, scope_type, scope_id, provider_id,
+  upstream_method, upstream_path_template, policy
+)
+SELECT '22220000-0000-0000-0000-000000000049', 'pgtap_' || owner || '_template', TRUE, 'POST',
+       '/pgtap/' || owner || '-template', 'tenant', 'aaaa0000-0000-0000-0000-000000000049',
+       'ffff0000-0000-0000-0000-000000000049', 'POST', '/pgtap/' || owner || '-template',
+       jsonb_build_object(
+         'delivery', jsonb_build_object('mode', 'accepted_async', 'status_code', 202),
+         'workflow', jsonb_build_object('enabled', TRUE, 'template_name', 'pgtap_api_gateway_' || owner || '_template'),
+         'provider_account', jsonb_build_object('required', FALSE))
+  FROM unnest(ARRAY['foreign', 'own']) AS owner;
+
+SELECT throws_like(
+  $$SELECT public.workflow_intake_api_gateway_v1('token-api-gateway-051', 'POST', '/pgtap/foreign-template', '', '{}', '{}')$$,
+  'api_gateway workflow template not found for name=pgtap_api_gateway_foreign_template%',
+  'the gateway does not run the workflow template of another tenant'
+);
+SELECT is(
+  (SELECT count(*)::int FROM workflow_runs wr JOIN workflow_templates wt ON wt.id = wr.workflow_template_id
+    WHERE wt.name = 'pgtap_api_gateway_foreign_template'),
+  0,
+  'no run of the foreign template exists'
+);
+SELECT lives_ok(
+  $$SELECT public.workflow_intake_api_gateway_v1('token-api-gateway-051', 'POST', '/pgtap/own-template', '', '{}', '{}')$$,
+  'the gateway runs a workflow template of its own tenant'
+);
+
+-- ----------------------------------------------------------------------------
+-- Source token digest: indexed lookup, bcrypt only for rows without a digest
+-- ----------------------------------------------------------------------------
+
+CREATE FUNCTION pg_temp.source_049() RETURNS public.webhook_sources LANGUAGE sql AS $$
+  SELECT ws FROM public.webhook_sources ws WHERE ws.id = 'eeee0000-0000-0000-0000-000000000049'
+$$;
+
+SELECT is(
+  (pg_temp.source_049()).auth_token_digest,
+  encode(digest('token-api-gateway-049', 'sha256'), 'hex'),
+  'issuing a token stores its lookup digest'
+);
+
+-- As after the upgrade: the hash is known, the digest is not.
+UPDATE public.webhook_sources SET auth_token_digest = NULL;
+SELECT is(
+  (SELECT count(*) FROM public.get_webhook_source_by_token('bogus-token-049')),
+  0::bigint,
+  'an unknown token resolves nothing while a source has no digest'
+);
+SELECT is(
+  (SELECT id FROM public.get_webhook_source_by_token('token-api-gateway-049')),
+  'eeee0000-0000-0000-0000-000000000049'::uuid,
+  'a source without a digest still resolves through its bcrypt hash'
+);
+SELECT is(
+  (pg_temp.source_049()).auth_token_digest,
+  encode(digest('token-api-gateway-049', 'sha256'), 'hex'),
+  'the first successful use stores the digest'
+);
+
+-- bcrypt raises on a malformed hash, so these lookups prove that it never runs.
+UPDATE public.webhook_sources SET auth_token_digest = 'other-source' WHERE auth_token_digest IS NULL;
+UPDATE public.webhook_sources SET auth_token_hash = 'x' WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+SELECT is(
+  (pg_temp.source_049()).auth_token_digest,
+  NULL,
+  'replacing the hash without its token clears the digest'
+);
+SELECT throws_ok(
+  $$ SELECT * FROM public.get_webhook_source_by_token('bogus-token-049') $$,
+  '22023',
+  NULL,
+  'a row without a digest is checked with bcrypt'
+);
+UPDATE public.webhook_sources
+   SET auth_token_digest = encode(digest('token-api-gateway-049', 'sha256'), 'hex')
+ WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+SELECT is(
+  public.workflow_intake_api_gateway_v1('bogus-token-049', 'GET', '/none') #>> '{body,error}',
+  'invalid_token',
+  'the gateway rejects an unknown token without bcrypt once every source has a digest'
+);
+SELECT is(
+  (SELECT id FROM public.get_webhook_source_by_token('token-api-gateway-049')),
+  'eeee0000-0000-0000-0000-000000000049'::uuid,
+  'the gateway source resolves by digest without bcrypt'
+);
+
+UPDATE public.webhook_sources SET auth_token = 'token-api-gateway-049-rotated'
+ WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+SELECT is(
+  (SELECT count(*) FROM public.get_webhook_source_by_token('token-api-gateway-049')),
+  0::bigint,
+  'the previous token stops resolving after rotation'
+);
+SELECT is(
+  (SELECT retired_reason FROM public.resolve_retired_webhook_source_by_token_v1('token-api-gateway-049')),
+  'rotated',
+  'the retired token keeps its lineage through the digest'
+);
+UPDATE public.webhook_sources SET auth_token = 'token-api-gateway-049'
+ WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+
+SELECT is(
+  (SELECT count(*) FROM information_schema.columns
+    WHERE column_name ~ 'auth_token_digest'
+      AND (table_schema = 'api' OR table_name NOT IN ('webhook_sources', 'webhook_source_token_history'))),
+  0::bigint,
+  'no view or api relation exposes a token digest'
+);
+SELECT is(
+  (SELECT count(*) FROM public.audit_table_changes
+    WHERE table_name = 'webhook_sources'
+      AND (row_new::text || COALESCE(row_old::text, '')) LIKE '%' || (pg_temp.source_049()).auth_token_digest || '%'),
+  0::bigint,
+  'audit rows redact the token digest'
+);
+
+-- ----------------------------------------------------------------------------
+-- Per-source hourly limit: before any other write, one decision per window
+-- ----------------------------------------------------------------------------
+
+UPDATE public.webhook_sources SET rate_limit_per_hour = 2 WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+DELETE FROM public.api_gateway_rate_limits WHERE source_id = 'eeee0000-0000-0000-0000-000000000049';
+
+CREATE FUNCTION pg_temp.gateway_049() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.workflow_intake_api_gateway_v1('token-api-gateway-049', 'PUT', '/api/guests/999999/packages/1/cancel')
+$$;
+SELECT isnt((pg_temp.gateway_049()->>'status'), '429', 'request 1 of 2 passes the limiter');
+SELECT isnt((pg_temp.gateway_049()->>'status'), '429', 'request 2 of 2 passes the limiter');
+
+CREATE TEMP TABLE _limit_before AS
+SELECT (SELECT count(*) FROM public.settings_resolution_log) AS settings_rows,
+       (SELECT count(*) FROM public.decision_log) AS decision_rows,
+       (SELECT count(*) FROM public.audit_table_changes) AS audit_rows;
+CREATE TEMP TABLE _limited AS SELECT pg_temp.gateway_049() AS result;
+SELECT is(
+  (SELECT jsonb_build_array(result->'action', result->'status', result->'body') FROM _limited),
+  '["error", 429, {"error": "rate_limited"}]'::jsonb,
+  'the request over the limit is rejected'
+);
+SELECT ok(
+  (SELECT (result #>> '{headers,retry-after}')::int BETWEEN 1 AND 3600 FROM _limited),
+  'the rejection says when to retry'
+);
+CREATE TEMP TABLE _limit_after_first AS SELECT count(*) AS audit_rows FROM public.audit_table_changes;
+SELECT is((pg_temp.gateway_049()->>'status'), '429', 'later requests stay rejected');
+SELECT is((pg_temp.gateway_049()->>'status'), '429', 'and keep being rejected');
+SELECT is(
+  (SELECT count(*) FROM public.settings_resolution_log),
+  (SELECT settings_rows FROM _limit_before),
+  'rejected requests write no settings resolution'
+);
+SELECT is(
+  (SELECT count(*) FROM public.decision_log),
+  (SELECT decision_rows + 1 FROM _limit_before),
+  'one decision covers every rejection of a source in the window'
+);
+SELECT is(
+  (SELECT count(*) FROM public.audit_table_changes),
+  (SELECT audit_rows FROM _limit_after_first),
+  'repeated rejections write no audit rows'
+);
+UPDATE public.webhook_sources SET rate_limit_per_hour = 1000 WHERE id = 'eeee0000-0000-0000-0000-000000000049';
+SELECT isnt((pg_temp.gateway_049()->>'status'), '429', 'raising the limit reopens the current window');
+SELECT is(
+  public.workflow_intake_api_gateway_v1(NULL, 'GET', '/none') #>> '{body,error}',
+  'missing_token',
+  'a missing token never reaches a source'
 );
 
 SELECT * FROM finish();

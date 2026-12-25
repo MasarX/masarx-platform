@@ -938,20 +938,13 @@ export const ui_execute_user_device_revoke_v1 = (
 
 // ---------- Identity / sessions (Phase E2) ----------
 //
-// Backend SSOT: `public.revoke_session_v1(p_args jsonb)` per
-// supabase/migrations/202604280212_revoke_session_v1.sql:21. The RPC writes a
-// revocation INTENT row to `public.revocation_audit` (status='pending') and
-// emits `domain_events.session.revocation_requested`; the actual
-// `auth.sessions` termination is performed by an out-of-band edge worker via
-// Supabase Admin API `auth.admin.signOut(user_id)`.
-//
-// Capability: `users.manage`. Cross-tenant targets are rejected at the RPC
-// unless the caller is a platform user.
+// Backend SSOT: `public.revoke_session_v1(p_args jsonb)`. It ends the session before it answers. Another person's
+// session needs `users.manage` in that person's organization; own sessions need no capability.
 export interface RevokeSessionArgs extends Record<string, unknown> {
   /** UUID of the user whose session is being revoked. Required. */
   target_user_id: string;
-  /** Optional canonical session id (auth.sessions.id). When omitted the worker
-   *  signs the user out across all sessions. */
+  /** Optional canonical session id (auth.sessions.id). When omitted all
+   *  sessions of the user end. */
   session_id?: string | null;
   /** Required free-text rationale persisted in revocation audit/readback. */
   reason: string;
@@ -960,7 +953,9 @@ export interface RevokeSessionResult extends Record<string, unknown> {
   ok: true;
   revocation_audit_id: string;
   target_user_id: string;
-  status: 'pending';
+  status: 'completed';
+  /** 0 when the session was already over. */
+  sessions_ended?: number;
   correlation_id: string;
   settings_resolution_id?: string;
 }
@@ -1026,7 +1021,6 @@ export const reactivate_user_v1 = (args: ReactivateUserArgs): Promise<Record<str
 
 export interface ForcePasswordResetArgs extends Record<string, unknown> {
   target_user_id: string;
-  email?: string;
   reason: string;
 }
 export const force_password_reset_v1 = (
@@ -2453,6 +2447,8 @@ export interface UpsertWebhookSourceArgs extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
 }
 export interface ArchiveWebhookSourceArgs extends Record<string, unknown> {
   source_id: string;

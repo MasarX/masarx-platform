@@ -1,14 +1,6 @@
 import { Platform } from "react-native";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-import type { StoreScope } from "@masarx/mobile-core";
-
-import { MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY } from "./mobile-attestation-envelope";
-import {
-  MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
-  MOBILE_V2_DEVICE_ID_STORAGE_KEY,
-  MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
-} from "./mobile-v2-driver-shift";
 
 type SecureStoreModule = {
   getItemAsync: (key: string) => Promise<string | null>;
@@ -38,29 +30,14 @@ async function loadSecureStore(): Promise<SecureStoreModule | null> {
   return secureStorePromise;
 }
 
-/** Values the server binds to one user and organization. Display choices and the auth session stay shared. */
-export const IDENTITY_STORAGE_KEYS: readonly string[] = [
-  MOBILE_V2_DEVICE_ID_STORAGE_KEY,
-  MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
-  MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
-  MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY,
-];
-
-/** With an owner, the identity-bound keys are kept separately for each user and organization. */
-export function createFieldOpsStorage(owner: StoreScope | null = null): MobileStorageAdapter {
-  const storage = createDeviceStorage();
-  if (owner === null) return storage;
-  // SecureStore accepts only letters, digits, ".", "-" and "_" in a key.
-  const ownedKey = (key: string) =>
-    IDENTITY_STORAGE_KEYS.includes(key) ? `${key}.${owner.userId}.${owner.organizationId}` : key;
-  return {
-    getItem: (key) => storage.getItem(ownedKey(key)),
-    setItem: (key, value) => storage.setItem(ownedKey(key), value),
-    removeItem: (key) => storage.removeItem(ownedKey(key)),
-  };
+/** Reads one secure item and rejects when it cannot be read, so "unreadable" is never taken for "absent". */
+export async function readSecureItem(key: string): Promise<string | null> {
+  const secureStore = await loadSecureStore();
+  if (!secureStore) throw new Error("Secure storage is unavailable.");
+  return secureStore.getItemAsync(key);
 }
 
-function createDeviceStorage(): MobileStorageAdapter {
+export function createFieldOpsStorage(): MobileStorageAdapter {
   if (Platform.OS === "web") {
     const memory = new Map<string, string>();
     let memoryOnly = typeof window === "undefined";

@@ -268,10 +268,10 @@ CREATE FUNCTION pg_temp.sample(p_user text, p_shipment uuid) RETURNS text LANGUA
   SELECT pg_temp.try_sql(p_user, format(
     'SELECT COALESCE(r #>> ''{error,code}'', (r -> ''payload'' ->> ''shipment_id'')) FROM api.label_designer_get_sample_payload(%L) r', p_shipment));
 $$;
-SELECT is(pg_temp.sample('u_client1', pg_temp.row_id('shipment', 'sender2')), 'shipment_not_found', 'a client cannot sample another client''s shipment');
-SELECT is(pg_temp.sample('u_client1', gen_random_uuid()), 'shipment_not_found', 'an unknown shipment answers the same');
-SELECT is(pg_temp.sample('u_sender1', pg_temp.row_id('shipment', 'sender1b')), 'shipment_not_found', 'a sender cannot sample a sibling sender''s shipment');
-SELECT is(pg_temp.sample('u_ops2', pg_temp.row_id('shipment', 'sender1')), 'shipment_not_found', 'another organization cannot sample the shipment');
+SELECT is(pg_temp.sample('u_client1', pg_temp.row_id('shipment', 'sender2')), 'access_denied', 'a client cannot sample another client''s shipment');
+SELECT is(pg_temp.sample('u_client1', gen_random_uuid()), 'shipment_not_found', 'an unknown shipment is not found');
+SELECT is(pg_temp.sample('u_sender1', pg_temp.row_id('shipment', 'sender1b')), 'access_denied', 'a sender cannot sample a sibling sender''s shipment');
+SELECT is(pg_temp.sample('u_ops2', pg_temp.row_id('shipment', 'sender1')), 'access_denied', 'another organization cannot sample the shipment');
 SELECT is(pg_temp.sample('u_client1', pg_temp.row_id('shipment', 'sender1b')), pg_temp.row_id('shipment', 'sender1b')::text, 'a client samples its own shipment');
 SELECT is(pg_temp.sample('u_sender1', pg_temp.row_id('shipment', 'sender1')), pg_temp.row_id('shipment', 'sender1')::text, 'a sender samples its own shipment');
 SELECT is(pg_temp.sample('u_ops', pg_temp.row_id('shipment', 'sender2')), pg_temp.row_id('shipment', 'sender2')::text, 'an operator samples any shipment of the organization');
@@ -280,12 +280,12 @@ SELECT is(pg_temp.sample('u_ops', pg_temp.row_id('shipment', 'sender2')), pg_tem
 CREATE FUNCTION pg_temp.reprint(p_user text, p_label uuid) RETURNS text LANGUAGE sql AS $$
   SELECT replace(pg_temp.try_sql(p_user, format('SELECT api.request_label_reprint(%L, ''pgtap'')', p_label)), p_label::text, 'X');
 $$;
-SELECT is(pg_temp.reprint('u_sender1', pg_temp.row_id('label', 'sender2')), 'P0001 Access denied for label X', 'a sender cannot reprint another client''s label');
-SELECT is(pg_temp.reprint('u_sender1', gen_random_uuid()), 'P0001 Access denied for label X', 'an unknown label answers the same');
-SELECT is(pg_temp.reprint('u_sender1', pg_temp.row_id('label', 'sender1')), 'P0001 labels.reprint capability is required', 'a sender needs the reprint capability for its own label');
-SELECT alike(pg_temp.reprint('u_driver', pg_temp.row_id('label', 'sender1')), 'P0001 %', 'a driver cannot reprint a label');
-SELECT is(pg_temp.reprint('u_client1', pg_temp.row_id('artifact', 'client2')), 'P0001 Access denied for label X', 'a client cannot reprint another client''s handling unit label');
-SELECT is(pg_temp.reprint('u_client1', pg_temp.row_id('artifact', 'client1')), 'P0001 labels.reprint capability is required', 'a client needs the reprint capability for a handling unit label');
+SELECT is(pg_temp.reprint('u_sender1', pg_temp.row_id('label', 'sender2')), '42501 Access denied for label X', 'a sender cannot reprint another client''s label');
+SELECT is(pg_temp.reprint('u_sender1', gen_random_uuid()), 'P0001 Label X not found', 'an unknown label is refused');
+SELECT is(pg_temp.reprint('u_sender1', pg_temp.row_id('label', 'sender1')), '42501 Access denied for label X', 'a sender needs the reprint capability for its own label');
+SELECT alike(pg_temp.reprint('u_driver', pg_temp.row_id('label', 'sender1')), '42501 %', 'a driver cannot reprint a label');
+SELECT is(pg_temp.reprint('u_client1', pg_temp.row_id('artifact', 'client2')), '42501 Access denied for label X', 'a client cannot reprint another client''s handling unit label');
+SELECT is(pg_temp.reprint('u_client1', pg_temp.row_id('artifact', 'client1')), '42501 Access denied for label X', 'a client needs the reprint capability for a handling unit label');
 SELECT is((SELECT count(*) FROM public.label_jobs WHERE job_purpose = 'reprint' AND organization_id = pg_temp.csr('org')), 0::bigint, 'a refused reprint leaves no print job');
 SELECT matches(pg_temp.reprint('u_ops', pg_temp.row_id('label', 'sender2')), '^[0-9a-f-]{36}$', 'an operator reprints a label of the organization');
 

@@ -336,7 +336,6 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
       deviceId: DEVICE_ID,
       trackingEnabled: true,
       maxAccuracyM: 120,
-      owner: { userId: USER_ID, organizationId: ORG_ID },
     });
 
     // Updating the resolved policy restarts the background task with new options.
@@ -365,7 +364,6 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
       deviceId: DEVICE_ID,
       trackingEnabled: true,
       maxAccuracyM: 80,
-      owner: { userId: USER_ID, organizationId: ORG_ID },
     });
     view.unmount();
   });
@@ -397,7 +395,6 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
       deviceId: DEVICE_ID,
       trackingEnabled: false,
       maxAccuracyM: 100,
-      owner: { userId: USER_ID, organizationId: ORG_ID },
     });
     view.unmount();
   });
@@ -432,7 +429,6 @@ describe("FieldOps V2 policy-driven background location (#988)", () => {
       deviceId: DEVICE_ID,
       trackingEnabled: false,
       maxAccuracyM: 90,
-      owner: { userId: USER_ID, organizationId: ORG_ID },
     });
     view.unmount();
   });

@@ -28,7 +28,8 @@ SELECT columns_are(
     'hmac_enabled', 'hmac_header', 'hmac_algorithm',
     'hmac_signature_encoding', 'hmac_auth_config_id',
     'lifecycle_state', 'archived_at', 'archived_by',
-    'archive_reason', 'managed_metadata'
+    'archive_reason', 'managed_metadata',
+    'hmac_timestamp_header', 'hmac_tolerance_seconds'
   ],
   'v_webhook_source_directory exposes FE-projection columns'
 );
@@ -42,7 +43,7 @@ SELECT ok(
       JOIN pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = 'public'
        AND c.relname = 'v_webhook_source_directory'
-       AND a.attname IN ('auth_token', 'auth_token_hash')
+       AND a.attname IN ('auth_token', 'auth_token_hash', 'auth_token_digest')
        AND NOT a.attisdropped
   ),
   'v_webhook_source_directory does not expose raw webhook source token columns'

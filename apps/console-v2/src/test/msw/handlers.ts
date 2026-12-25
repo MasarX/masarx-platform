@@ -1258,8 +1258,8 @@ export const handlers = [
     okEnvelope({ target_user_id: 'usr_client_admin_examplemart', status: 'active' }),
   ),
   http.post('*/rest/v1/rpc/ui_list_user_security_actions_v1', () => listEnvelope([])),
-  http.post('*/rest/v1/rpc/force_password_reset_v1', () =>
-    okEnvelope({ target_user_id: 'usr_ops_admin_layla', intent_status: 'queued' }),
+  http.post('*/functions/v1/user-password-reset', () =>
+    okEnvelope({ target_user_id: 'usr_ops_admin_layla', password_reset_intent_id: 'pri_msw_test', email_sent: true }),
   ),
   http.post('*/rest/v1/rpc/ui_execute_user_device_revoke_v1', () =>
     okEnvelope({

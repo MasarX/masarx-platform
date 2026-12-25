@@ -42,6 +42,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { toCsvRow } from '@masarx/ui/csv';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
@@ -463,15 +464,6 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
 
-function csvCell(v: unknown): string {
-  if (v == null) return '';
-  const s = String(v);
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -491,8 +483,8 @@ function exportSelectionCsv<T extends Record<string, unknown>>(
 ): void {
   if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
-  const head = visible.map((c) => c.label).join(',');
-  const lines = rows.map((r) => visible.map((c) => csvCell(r[c.key])).join(','));
+  const head = toCsvRow(visible.map((c) => c.label));
+  const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
   const csv = [head, ...lines].join('\n');
   downloadCsv(`selection-${Date.now()}.csv`, csv);
   pushToast(tCount('shell.table.exported', rows.length), 'good');
@@ -1458,9 +1450,9 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
   function exportCsv() {
     const cols = visibleColumns();
-    const head = cols.map((c) => c.label).join(',');
+    const head = toCsvRow(cols.map((c) => c.label));
     const lines = processed.map((r) =>
-      cols.map((c) => csvCell((r as Record<string, unknown>)[c.key])).join(',')
+      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
     );
     const csv = [head, ...lines].join('\n');
     downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);

@@ -9,8 +9,6 @@ const BACKGROUND_LOCATION_LOCAL_MOCKS = [
   "../../../apps/fieldops/src/mobile-storage",
 ] as const;
 
-const OWNER = { userId: "u-1", organizationId: "tenant" };
-
 type LoadOptions = {
   platform?: "android" | "ios" | "web";
   running?: boolean;
@@ -73,15 +71,16 @@ function seedTrackingEnabledState(secureState: Map<string, string>, options: {
   deviceId?: unknown;
   trackingEnabled?: boolean;
   maxAccuracyM?: unknown;
-  owner?: unknown;
+  owner?: { userId: string; organizationId: string } | null;
 } = {}) {
+  const owner = options.owner === undefined ? { userId: "u-1", organizationId: "tenant" } : options.owner;
+  if (owner) secureState.set("fieldops_offline_owner_v1", JSON.stringify(owner));
   secureState.set(
     BACKGROUND_STATE_KEY,
     JSON.stringify({
       deviceId: options.deviceId ?? "device-1",
       trackingEnabled: options.trackingEnabled ?? true,
       maxAccuracyM: options.maxAccuracyM ?? 15,
-      owner: "owner" in options ? options.owner : OWNER,
     })
   );
 }
@@ -182,11 +181,14 @@ function loadBackgroundModule(options: LoadOptions = {}) {
     remove: async (key: string) => { readbackValues.delete(key); },
     clear: async () => { const count = readbackValues.size; readbackValues.clear(); return count; },
   };
+  const outboxStoreMock = {
+    init: jest.fn(async () => undefined),
+    countPending: jest.fn(async () => pendingCount),
+  };
 
   const outboxMock = {
     init: jest.fn(async () => undefined),
     enqueue: jest.fn(async () => undefined),
-    countPending: jest.fn(async () => pendingCount),
     sync: jest.fn(async () => {
       if (syncGatePromise) await syncGatePromise;
       return { processed: pendingCount };
@@ -260,7 +262,8 @@ function loadBackgroundModule(options: LoadOptions = {}) {
     createSupabaseExecutor: createSupabaseExecutorMock,
   }), { virtual: true });
   jest.doMock("@masarx/mobile-core/sqlite", () => ({
-    createSqliteOutboxStore: jest.fn(() => ({})),
+    claimUnownedSqliteRows: jest.fn(async () => undefined),
+    createSqliteOutboxStore: jest.fn(() => outboxStoreMock),
     createSqliteKeyValueStore: jest.fn(() => readbackStore),
   }), { virtual: true });
   jest.doMock("@masarx/mobile-core", () => ({
@@ -287,6 +290,7 @@ function loadBackgroundModule(options: LoadOptions = {}) {
     getPublicConfigFromExpo: getPublicConfigFromExpoMock,
   }));
   jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
+    readSecureItem: jest.fn(async () => null),
     createFieldOpsStorage: jest.fn(() => ({
       getItem: async (key: string) => secureState.get(key) ?? null,
       setItem: async (key: string, value: string) => {
@@ -299,15 +303,14 @@ function loadBackgroundModule(options: LoadOptions = {}) {
   }));
 
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const actual = require("../../../apps/fieldops/src/mobile-background-location");
-  const mod = { ...actual, syncBackgroundLocationTracking: (params: object) =>
-    actual.syncBackgroundLocationTracking({ owner: OWNER, ...params }) };
+  const mod = require("../../../apps/fieldops/src/mobile-background-location");
 
   return {
     mod,
     secureState,
     locationMock,
     outboxMock,
+    outboxStoreMock,
     getTaskHandler: () => taskHandler,
     readbackStore,
     createMobileClientMock,
@@ -372,7 +375,6 @@ describe("mobile background location", () => {
       deviceId: null,
       trackingEnabled: false,
       maxAccuracyM: 100,
-      owner: OWNER,
     });
   });
 
@@ -411,7 +413,6 @@ describe("mobile background location", () => {
       deviceId: "device-1",
       trackingEnabled: true,
       maxAccuracyM: 100,
-      owner: OWNER,
     });
   });
 
@@ -532,7 +533,6 @@ describe("mobile background location", () => {
       deviceId: null,
       trackingEnabled: true,
       maxAccuracyM: null,
-      owner: OWNER,
     });
 
     secureState.set(BACKGROUND_STATE_KEY, JSON.stringify([]));
@@ -577,7 +577,6 @@ describe("mobile background location", () => {
       deviceId: "device-42",
       trackingEnabled: true,
       maxAccuracyM: 25,
-      owner: OWNER,
     });
   });
 
@@ -688,6 +687,28 @@ describe("mobile background location", () => {
       expect.stringContaining("=> ? "),
       "fieldops:background-location"
     );
+  });
+
+  test.each([
+    ["another driver", { userId: "u-previous", organizationId: "tenant" }],
+    ["nobody", null],
+  ])("background task neither queues nor sends when the device's offline data belongs to %s", async (_label, owner) => {
+    const loaded = loadBackgroundModule({ taskDefined: false, sessionSequence: [true], pendingCount: 3 });
+    seedTrackingEnabledState(loaded.secureState, { owner });
+    await loaded.getTaskHandler()?.({ data: { locations: [makeLocation()] }, error: null });
+    expect(loaded.outboxMock.enqueue).not.toHaveBeenCalled();
+    expect(loaded.outboxMock.sync).not.toHaveBeenCalled();
+  });
+
+  test("background task opens the stores of the signed-in driver", async () => {
+    const loaded = loadBackgroundModule({ taskDefined: false, sessionSequence: [true], pendingCount: 1 });
+    seedTrackingEnabledState(loaded.secureState);
+    await loaded.getTaskHandler()?.({ data: { locations: [makeLocation()] }, error: null });
+    const { createSqliteOutboxStore, createSqliteKeyValueStore } = require("@masarx/mobile-core/sqlite");
+    for (const create of [createSqliteOutboxStore, createSqliteKeyValueStore]) {
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(create.mock.calls[0][0].owner).toMatchObject({ userId: "u-1", organizationId: "tenant" });
+    }
   });
 
   test("background task assigns stable idempotency keys per accepted ping and caps sync batches", async () => {
@@ -820,18 +841,6 @@ describe("mobile background location", () => {
     seedTrackingEnabledState(inactiveState.secureState);
     await handlerInactive?.({ data: { locations: "invalid" as any }, error: null });
     expect(inactiveState.outboxMock.enqueue).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ["another driver's session", { userId: "u-2", organizationId: "tenant" }, 0],
-    ["state saved before owners were recorded", undefined, 0],
-    ["a user moved to another organization", { userId: "u-1", organizationId: "other-tenant" }, 1],
-  ])("background task sends nothing for %s", async (_name, owner, enqueued) => {
-    const loaded = loadBackgroundModule({ taskDefined: false, pendingCount: 3 });
-    seedTrackingEnabledState(loaded.secureState, { owner });
-    await loaded.getTaskHandler()?.({ data: { locations: [makeLocation()] }, error: null });
-    expect(loaded.outboxMock.enqueue).toHaveBeenCalledTimes(enqueued);
-    expect(loaded.outboxMock.sync).not.toHaveBeenCalled();
   });
 
   test("normalizes nullable location metrics during enqueue", async () => {

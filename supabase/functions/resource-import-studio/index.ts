@@ -14,7 +14,6 @@ import {
   canonicalStorageKey,
   databaseErrorCodeForLog,
   extractToken,
-  isStorageBucketId,
   logStructured,
   parseRequestBody,
   readEnv,
@@ -294,11 +293,11 @@ const hydrateArtifacts = async (
   const artifacts = await Promise.all(
     rawArtifacts.map(async (artifact) => {
       const record = asRecord(artifact) ?? {};
-      const bucket = asString(record.storage_bucket);
       const key = canonicalStorageKey(record.storage_key, run.organization_id);
-      if (!isStorageBucketId(bucket) || !key) return record;
+      // The service key can sign any bucket; an import run only ever hands out import files.
+      if (record.storage_bucket !== IMPORT_BUCKET || !key) return record;
       try {
-        const { data, error } = await serviceClient.storage.from(bucket).createSignedUrls([key], SIGNED_URL_TTL_SECONDS);
+        const { data, error } = await serviceClient.storage.from(IMPORT_BUCKET).createSignedUrls([key], SIGNED_URL_TTL_SECONDS);
         const signed = data?.[0];
         if (!error && signed?.signedUrl) {
           return {

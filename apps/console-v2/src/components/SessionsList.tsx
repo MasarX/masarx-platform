@@ -2,9 +2,8 @@
 //
 // SURFACES THAT EMBED THIS COMPONENT
 //   1. UserMenuDrawer (Account → "Your sessions" tab) — caller passes the
-//      current user's id and capability gate `users.read`. The user can only
-//      revoke *their own* sessions; the row Revoke button is hidden when the
-//      caller lacks `users.manage`.
+//      current user's id and capability gate `users.read`. Everyone may revoke
+//      their own sessions; someone else's need `users.manage`.
 //   2. /platform/users drawer (Sessions tab; landing as part of D4) — caller
 //      passes `userId` of the operator-selected user with capability
 //      `users.manage`. Cross-user revoke is permitted.
@@ -14,18 +13,14 @@
 //     wraps `public.ui_list_user_sessions_v1`. The RPC reads scoped
 //     `auth.sessions` + `public.revocation_audit` evidence without exposing
 //     a raw auth table to Console V2.
-//   • Revoke seam: `useRevokeSession()` → `revoke_session_v1` per
-//     supabase/migrations/202604280212_revoke_session_v1.sql. The RPC writes a
-//     revocation INTENT row to `public.revocation_audit` (status='pending')
-//     and emits `domain_events.session.revocation_requested`; the actual
-//     `auth.sessions` termination is performed out-of-band by the edge worker
-//     calling Supabase Admin API `auth.admin.signOut(user_id)`. This is why
-//     the row Revoke button shows a "Revoke pending" state from backend
-//     readback instead of requiring a browser reload.
+//   • Revoke seam: `useRevokeSession()` → `revoke_session_v1`. The RPC ends the
+//     `auth.sessions` row and records it in `public.revocation_audit` in one
+//     transaction. The ended session stays in the list, marked revoked, for the
+//     hour its last access token could still have lived.
 //
 // CAPABILITIES
 //   read  → 'users.read'   (gate the Sessions section as a whole)
-//   write → 'users.manage' (gate the per-row Revoke action)
+//   write → 'users.manage' (gate the per-row Revoke action on other people's sessions)
 //
 // ZERO HARDCODING
 //   • Row shape and lookup tones come from registry.js + lookups.session_aal.
@@ -35,7 +30,7 @@
 //     through `useCapability(capability)`.
 import { useState, type ReactNode } from 'react';
 import { useRevokeSession, useUserSessions } from '@/lib/queries';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import { lookupRow } from '@/lib/api';
 import { Button } from './Button';
 import { Chip, type ChipKind } from './Chip';
@@ -133,6 +128,8 @@ export function SessionsList({
   const title = titleProp ?? t('shell.sessions.title');
   const canRead = useCapability(readCapability);
   const canManage = useCapability(writeCapability);
+  const ownUserId = useIdentity().user?.id;
+  const canRevoke = (row: UserSessionRow) => canManage || row.user_id === ownUserId;
 
   // Fetch the full list and filter client-side when `userId` is set. The
   // resource registry already gates the read on `users.read`, so when
@@ -191,7 +188,7 @@ export function SessionsList({
   const rows = list.data?.rows ?? [];
 
   const handleRevoke = async (row: UserSessionRow) => {
-    if (!canManage) return;
+    if (!canRevoke(row)) return;
     const trimmedReason = revokeReason.trim();
     if (!trimmedReason) {
       pushToast(t('shell.sessions.reasonRequiredToast'), 'warn');
@@ -199,12 +196,12 @@ export function SessionsList({
     }
     setPendingId(row.id);
     try {
-      await revoke.mutateAsync({
+      const result = await revoke.mutateAsync({
         target_user_id: row.user_id,
         session_id: row.id,
         reason: trimmedReason,
       });
-      pushToast(t('shell.sessions.revokeQueued'), 'good');
+      pushToast(t(result.sessions_ended === 0 ? 'shell.sessions.alreadyEnded' : 'shell.sessions.revokeDone'), 'good');
       setRevokeFormId(null);
       setRevokeReason('');
     } catch (e) {
@@ -352,7 +349,7 @@ export function SessionsList({
                   ) : null}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  {canManage && !revokeBlocked ? (
+                  {canRevoke(row) && !revokeBlocked ? (
                     <Button
                       label={isPending ? t('shell.revoking') : t('shell.revoke')}
                       kind="danger"
@@ -364,7 +361,7 @@ export function SessionsList({
                       ariaLabel={fill(t('shell.sessions.revokeLabel'), { id: row.id })}
                       disabled={isPending || revoke.isPending}
                     />
-                  ) : canManage ? (
+                  ) : canRevoke(row) ? (
                     <Button
                       label={revocationStatus === 'completed' ? t('shell.revoked') : t('shell.revokePending')}
                       kind="ghost"

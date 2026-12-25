@@ -1,5 +1,3 @@
-import type { MobileStorageAdapter } from "@masarx/auth/mobile";
-
 export const MOBILE_V2_DEVICE_ID_STORAGE_KEY = "fieldops_device_id_v1";
 export const MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY = "fieldops_device_install_id_v1";
 export const MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY = "fieldops_active_ops_session_v1";
@@ -133,33 +131,6 @@ export async function confirmMobileV2DriverShiftStart(
     throw new Error(MOBILE_V2_DRIVER_SHIFT_START_READBACK_FAILED_MESSAGE);
   }
   return readback?.openedAt ?? null;
-}
-
-/**
- * Older versions kept one device id and one open shift for whoever was signed in. They move to this driver only when
- * the server confirms that the shift is open for the signed-in user on that device; otherwise they stay unread.
- */
-export async function adoptLegacyMobileV2DriverShift(params: {
-  readonly client: () => Parameters<typeof confirmMobileV2DriverShiftStart>[0];
-  readonly legacy: MobileStorageAdapter;
-  readonly owned: MobileStorageAdapter;
-  readonly keys: ReadonlyArray<string>;
-}): Promise<{ readonly deviceId: string; readonly shift: MobileV2ActiveDriverShift } | null> {
-  const deviceId = readNonEmptyString(await params.legacy.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
-  const shift = readMobileV2ActiveDriverShift(await params.legacy.getItem(MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY));
-  if (deviceId === null || shift === null) return null;
-  try {
-    await confirmMobileV2DriverShiftStart(params.client(), { opsSessionId: shift.opsSessionId, deviceId });
-  } catch {
-    return null;
-  }
-  for (const key of params.keys) {
-    const value = await params.legacy.getItem(key);
-    if (value === null) continue;
-    await params.owned.setItem(key, value);
-    await params.legacy.removeItem(key);
-  }
-  return { deviceId, shift };
 }
 
 export function mobileV2DriverShiftCloseMatchesReadback(

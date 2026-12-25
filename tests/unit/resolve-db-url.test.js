@@ -30,6 +30,31 @@ describe('resolve-db-url', () => {
     }
   });
 
+  test('the default connectivity probe verifies the server of a remote candidate', async () => {
+    const configs = [];
+    jest.resetModules();
+    jest.doMock('pg', () => ({
+      Pool: class {
+        constructor(config) { configs.push(config); }
+        async connect() { return { query: async () => {}, release() {} }; }
+        async end() {}
+      },
+    }));
+    try {
+      const { resolveDatabaseUrlWithFallback: resolveFresh } = require('../../scripts/utils/resolve-db-url');
+      for (const host of ['db.example.test', '127.0.0.1']) {
+        await resolveFresh({
+          env: { PGSSLMODE: 'disable' },
+          candidates: [{ name: 'DATABASE_URL', dsn: `postgresql://${host}/postgres` }],
+        });
+      }
+    } finally {
+      jest.dontMock('pg');
+      jest.resetModules();
+    }
+    expect(configs.map(({ ssl }) => ssl && ssl.rejectUnauthorized)).toEqual([true, false]);
+  });
+
   test('parsePositiveInt returns fallback for invalid inputs', () => {
     expect(parsePositiveInt('', 10)).toBe(10);
     expect(parsePositiveInt('abc', 10)).toBe(10);

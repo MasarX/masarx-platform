@@ -140,9 +140,8 @@ export * from './insights-kpis.js';
 // Production SSOT is the (recommended) public.user_sessions_v RLS view that
 // joins auth.sessions with public.users; demo mode synthesizes a structurally
 // identical row shape so the swap-seam is environment-only. Revoke action
-// routes through the canonical Phase B6 RPC `revoke_session_v1` which writes
-// a revocation INTENT row to `public.revocation_audit` (an out-of-band edge
-// worker calls Supabase Admin API auth.admin.signOut). The session_aal
+// routes through the canonical RPC `revoke_session_v1`, which ends the session
+// and records it in `public.revocation_audit`. The session_aal
 // lookup is injected via the additive Object.assign pattern (same as
 // fleet-vehicles.js / catalog-offerings.js / insights-apigw.js).
 export * from './identity-sessions.js';

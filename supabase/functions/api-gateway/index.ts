@@ -5,6 +5,7 @@ import {
   logStructured,
   normalizeHeaderKey,
   parseRequestBody,
+  readRequestText,
   readEnv,
   resolveIngressDbAuth,
   resolveCorrelationId,
@@ -69,6 +70,19 @@ const INTERNAL_JWT = INGRESS_DB_AUTH.internalJwt;
 // governed Docker runtime uses xqpjiyiztkhwlxxwurxilvmo.example.invalid rather than a loopback host.
 const LOCAL_EDGE_RUNTIME = readEnv("PUBLIC_EDGE_LOCAL_QA_ENABLED") === "1"
   || /(^|\/\/)(kong|host\.docker\.internal|127\.0\.0\.1|localhost)(:|\/)/i.test(SUPABASE_URL);
+
+const RPC_TIMEOUT_MS_RAW = Number.parseInt(
+  readEnv("API_GATEWAY_RPC_TIMEOUT_MS", ["EDGE_RPC_TIMEOUT_MS"]) || "10000",
+  10,
+);
+const RPC_TIMEOUT_MS = Number.isFinite(RPC_TIMEOUT_MS_RAW) && RPC_TIMEOUT_MS_RAW > 0
+  ? RPC_TIMEOUT_MS_RAW
+  : 10000;
+// api-caller enforces the provider timeout; the margin covers its own database work.
+const API_CALLER_DEFAULT_TIMEOUT_SECONDS = 60;
+const API_CALLER_TIMEOUT_MARGIN_MS = 15_000;
+// Provider API requests are JSON. Files travel as links, not inline.
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 if (!SUPABASE_URL) {
   logStructured("error", "edge.config.missing_env", {
@@ -149,6 +163,12 @@ const parseGatewayUrl = (
   const gatewayIdx = parts.indexOf("api-gateway");
   if (gatewayIdx === -1) {
     return { error: "Not found", status: 404 };
+  }
+
+  try {
+    decodeURIComponent(url.pathname);
+  } catch {
+    return { error: "Malformed URL", status: 400 };
   }
 
   const tokenFromHeaders = readGatewayTokenFromHeaders(req, url);
@@ -264,6 +284,9 @@ const invokeApiCaller = async (
 
   const response = await fetch(`${SUPABASE_URL}/functions/v1/api-caller`, {
     method: "POST",
+    signal: AbortSignal.timeout(
+      (timeoutSeconds ?? API_CALLER_DEFAULT_TIMEOUT_SECONDS) * 1000 + API_CALLER_TIMEOUT_MARGIN_MS,
+    ),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${INTERNAL_JWT}`,
@@ -587,16 +610,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let body: unknown = {};
   if (!["GET", "HEAD", "DELETE"].includes(req.method.toUpperCase())) {
+    const bodyTooLarge = () => jsonResponse(
+      413,
+      { error: "Request body too large", code: "payload_too_large", max_bytes: MAX_BODY_BYTES },
+      "edge.request.payload_too_large",
+      "warn",
+    );
     if (hasJsonBody) {
       try {
-        const parsedBody = await parseRequestBody(req);
+        const parsedBody = await parseRequestBody(req, { maxBytes: MAX_BODY_BYTES });
         body = parsedBody.json;
       } catch (err) {
+        if ((err as { status?: number })?.status === 413) return bodyTooLarge();
         const message = err instanceof Error ? err.message : "Invalid JSON payload";
         return jsonResponse(400, { error: message }, "edge.request.invalid_json", "warn");
       }
     } else {
-      const raw = await req.text();
+      let raw = "";
+      try {
+        raw = await readRequestText(req, MAX_BODY_BYTES);
+      } catch (err) {
+        if ((err as { status?: number })?.status === 413) return bodyTooLarge();
+        throw err;
+      }
       if (raw && raw.trim().length > 0) {
         return jsonResponse(
           415,
@@ -651,6 +687,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       p_headers: requestHeaders,
       p_body: body,
     },
+    timeoutMs: RPC_TIMEOUT_MS,
   }).catch(() => null);
 
   const data = rpcResult?.body;

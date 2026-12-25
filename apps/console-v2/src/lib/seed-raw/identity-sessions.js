@@ -2,12 +2,9 @@
 //
 // Architectural reality (anchored in supabase/migrations/202604280200…+0212):
 //   Supabase manages user sessions in `auth.sessions` (auth schema, server-
-//   internal). The canonical revoke path is the Phase B6 RPC
-//   `public.revoke_session_v1(p_args jsonb)` which writes a revocation INTENT
-//   row into `public.revocation_audit` (status='pending') and emits
-//   `domain_events.session.revocation_requested`; an out-of-band edge worker
-//   then calls Supabase Admin API `auth.admin.signOut(user_id)` and marks the
-//   row processed_at + status ∈ ('completed','failed').
+//   internal). The canonical revoke path is `public.revoke_session_v1(p_args
+//   jsonb)`, which deletes the session and records it in
+//   `public.revocation_audit` (status='completed') in one transaction.
 //
 // Production cutover plan:
 //   The recommended SSOT is to expose a tenant-scoped RLS view

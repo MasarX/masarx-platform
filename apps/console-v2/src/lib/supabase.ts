@@ -41,6 +41,7 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
     return null;
   }
   const functionsUrl = new URL('functions/v1/', `${trimTrailingSlashes(url)}/`).href;
+  const restUrl = new URL('rest/v1/', `${trimTrailingSlashes(url)}/`).href;
   const client: ConsoleSupabaseClient = createClient(url, key, {
     db: { schema: 'api' },
     auth: {
@@ -67,7 +68,19 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
             throw new Error('Console session ended; sign in again');
           });
         }
-        return fetch(input, init);
+        const response = fetch(input, init);
+        if (target.startsWith(restUrl)) {
+          void response.then(async (result) => {
+            if (result.status !== 401) return;
+            const body = (await result.clone().json()) as { code?: unknown } | null;
+            if (body?.code !== 'PT401') return;
+            // The session was ended elsewhere. auth-js would keep it until the access token expires, so sign this
+            // browser out, unless it has moved on to another session since this request was sent.
+            const { data } = await client.auth.getSession();
+            if (bearer === `Bearer ${data.session?.access_token}`) await client.auth.signOut({ scope: 'local' });
+          }).catch(() => undefined);
+        }
+        return response;
       },
     },
   });

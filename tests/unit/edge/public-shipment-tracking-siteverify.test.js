@@ -22,6 +22,7 @@ const verificationRequest = [
   {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    signal: expect.any(AbortSignal),
     body: `secret=fixture-turnstile-secret&response=${formEncodedToken}&remoteip=203.0.113.4`,
   },
 ];
@@ -46,7 +47,7 @@ function setup() {
   };
   const sandbox = vm.createContext({
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
-    Error, crypto: webcrypto, fetch,
+    Error, AbortSignal, crypto: webcrypto, fetch,
     console: { log, info: log, warn: logWarn, error: logError, debug: log, trace: log, dir: log },
     Deno: { env: { get: (key) => env[key] }, serve: (fn) => { handler = fn; } },
   });

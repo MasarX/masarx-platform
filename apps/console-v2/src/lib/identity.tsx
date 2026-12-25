@@ -256,6 +256,8 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
         const { data, error } = await client.auth.getSession();
         if (generation !== authGeneration.current) return;
         if (error) throw error;
+        // The first session can be read before the auth client reports it.
+        sessionUserId.current ??= data.session?.user?.id ?? null;
         if (!data.session) {
           clearPersistedActiveTenantScopes();
           dropIdentity('unauthenticated');

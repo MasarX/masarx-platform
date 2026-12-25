@@ -22,6 +22,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Raises unless the caller holds the hub pickup release or recovery permission at the branch (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:108).'),
   ('fieldops_hub_pickup_retry_v1',
    'Runs only the guarded manual send (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
+  ('assert_account_manager_v1',
+   'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261225155000_session_revocation_takes_effect_v1.sql:135).'),
   ('user_has_permission_v1',
    'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
   ('user_has_capability_v1',
@@ -53,6 +55,8 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Reads the scope type from the active caller''s own user row.'),
   ('public.current_user_scope_id()',
    'Reads the scope or organization ID from the active caller''s own user row.'),
+  ('public.current_user_reads_all_artifacts_v1()',
+   'Tells only whether the caller''s own user row has a role and scope that read every file record of its organization.'),
   ('public.current_user_role_key()',
    'Reads the role key from the caller''s own user row.'),
   ('public.current_user_client_id()',
@@ -98,13 +102,13 @@ WHERE p.prosecdef
       'g'
     ) AS call(parts)
     JOIN pg_temp.definer_permission_helpers AS helper
-      ON parse_ident(call.parts[1]) IN (ARRAY[helper.helper_name], ARRAY['public', helper.helper_name])
+      ON parse_ident(call.parts[1]) IN (ARRAY[helper.helper_name], ARRAY['public', helper.helper_name], ARRAY['request_guard', helper.helper_name])
   );
 
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (772))
+WITH expected(baseline) AS (VALUES (770))
 SELECT ok(
   observed = baseline,
   CASE

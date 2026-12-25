@@ -941,8 +941,35 @@ export const invokeSupabaseRpcWithAuthFallback = async ({
   };
 };
 
-export const parseRequestBody = async (req) => {
-  const raw = await req.text();
+// Counts the stream itself: Content-Length can be missing or wrong.
+export const readRequestText = async (req, maxBytes) => {
+  const reject = () => {
+    const error = new Error(`Request body exceeds ${maxBytes} bytes`);
+    error.status = 413;
+    return error;
+  };
+  if (Number(req.headers?.get("content-length")) > maxBytes) throw reject();
+
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let length = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    length += value.byteLength;
+    if (length > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw reject();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+};
+
+// With maxBytes, a larger body throws an error whose status is 413.
+export const parseRequestBody = async (req, { maxBytes } = {}) => {
+  const raw = maxBytes ? await readRequestText(req, maxBytes) : await req.text();
   if (!raw) {
     return { raw: "", json: {} };
   }
