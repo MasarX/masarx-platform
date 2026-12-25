@@ -82,6 +82,8 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { defaultLabelReprintReason } from '@/lib/label-reprint';
 import type { ListResult } from '@/types/domain';
+import { ShipmentFields } from './shipment-fields';
+import { ShipmentReturnButton } from './shipment-return-button';
 import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
 import type { CreatedShipment } from './shipment-create';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
@@ -1375,6 +1377,10 @@ export function ShipmentDrawerFooter({
         title={cancelDisabledReason ?? t('shipments.footer.previewCancelThroughShipmentPolicy')}
         onClick={onOpenCancelPreview}
       />
+      {/* Offered only where the return policy allows it, so the footer keeps to what applies now. */}
+      {operationOptionsQuery.data?.operations?.return?.allowed === true ? (
+        <ShipmentReturnButton shipment={shipment} />
+      ) : null}
       <Button
         label={t('shipments.common.amend')}
         iconName="edit"
@@ -2957,6 +2963,7 @@ export function ShipmentContextPanel({
           onEdit={onEdit}
           onOpenTasks={() => openSection('tasks')}
           onOpenMissingRecipient={missingRecipient ? () => openSection('recipient') : undefined}
+          fields={<ShipmentFields shipment={shipment} />}
         />
       )}
     />

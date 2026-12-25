@@ -1,0 +1,85 @@
+/* Shipment panel: proof files, fields edited in place, and the return request. */
+.shipment-tools {
+  display: grid;
+  gap: var(--s-2);
+  padding-block: var(--s-2);
+}
+.shipment-tools__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shipment-tools__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding-block: var(--s-2);
+  border-block-end: 1px solid var(--line);
+}
+.shipment-tools__value {
+  display: grid;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.shipment-tools__value small {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.shipment-tools__value bdi {
+  justify-self: start;
+  white-space: pre-wrap;
+}
+.shipment-tools__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.shipment-tools__form {
+  display: grid;
+  flex: 1;
+  gap: var(--s-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.shipment-tools__error,
+.shipment-tools__note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.shipment-tools__error {
+  color: var(--danger-ink);
+}
+.shipment-tools__note {
+  color: var(--ink-2);
+}
+.shipment-tools__target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+}
+.shipment-tools__result {
+  padding: var(--s-3);
+  border-radius: var(--r-3);
+  background: var(--good-soft);
+  color: var(--good-ink);
+}
+.shipment-tools__result p {
+  margin: 0;
+}
+.shipment-pod-files__image {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  margin-inline: auto;
+}
+@media (max-width: 720px) {
+  .shipment-tools .btn {
+    min-height: 44px;
+  }
+}

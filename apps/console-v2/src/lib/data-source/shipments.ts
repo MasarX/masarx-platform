@@ -492,18 +492,28 @@ export async function shipment_amend_cancel_options_v1(
     status,
     allowed_statuses: allowedStatuses,
   });
+  const returnStatuses = ['delivered', 'failed_attempt'];
+  const returnAllowed = Boolean(shipment) && returnStatuses.includes(status);
 
   return {
     shipment_id: shipmentId,
     tracking_number: shipment?.tracking_number ?? null,
     status,
     lock_source: 'shipment_operation_policy',
-    policy: {},
+    policy: {
+      modify_allowed_fields: ['carrier_reference_number', 'client_reference_number', 'service_type', 'special_instructions'],
+    },
     operations: {
       modify: guard('modify'),
       reschedule: guard('reschedule'),
       address: guard('address'),
       cancel: guard('cancel'),
+      return: {
+        ...guard('return'),
+        allowed: returnAllowed,
+        reason: returnAllowed ? null : 'shipment_status_not_allowed',
+        allowed_statuses: returnStatuses,
+      },
     },
   };
 }

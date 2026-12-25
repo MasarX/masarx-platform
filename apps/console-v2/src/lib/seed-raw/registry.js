@@ -68,6 +68,8 @@ export const ui_read_registry = {
       { key: 'cod_currency', label: 'CCY' },
       { key: 'promised_delivery_date', label: 'Promised', format: 'date' },
       { key: 'updated_at', label: 'Updated', format: 'datetime' },
+      { key: 'special_instructions', label: 'Instructions', edit_mode: 'inline', edit_permission: 'shipments.write' },
+      { key: 'declared_value', label: 'Declared value', edit_mode: 'inline', edit_permission: 'shipments.write' },
     ],
   },
   route_plans: {

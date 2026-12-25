@@ -21,6 +21,7 @@ import {
 } from '@/lib/queries';
 import { useCapability } from '@/lib/identity';
 import { fill, useI18n, useT } from '@/lib/i18n';
+import { useShipmentPodAssets } from '@/lib/shipment-tools-queries';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
@@ -32,6 +33,7 @@ import {
 } from './dispatch-model';
 import { RecipientForm, recipientLockedText } from './recipient-form';
 import { compactReference, firstText } from './shipment-display';
+import { ShipmentPodFiles } from './shipment-pod-files';
 import {
   basketDirectZoneLabel,
   basketRelationLabel,
@@ -51,6 +53,16 @@ import {
 } from './shipments';
 
 export function EvidenceTab({ shipment }: { shipment: Shipment }) {
+  return (
+    <>
+      <ShipmentPodFiles shipmentId={shipment.id} />
+      <EvidenceRecord shipment={shipment} />
+    </>
+  );
+}
+
+function EvidenceRecord({ shipment }: { shipment: Shipment }) {
+  const filesQuery = useShipmentPodAssets(shipment.id);
   const { t, tCount, fmtCurrency, fmtDateTime } = useI18n();
   const actionsQuery = useResourceList<Record<string, unknown>>('shipment_actions', {
     filter: { shipment_id: shipment.id },
@@ -97,6 +109,8 @@ export function EvidenceTab({ shipment }: { shipment: Shipment }) {
     });
 
   if (!evidence.length) {
+    // Files alone are proof, so the "none captured" text would be wrong next to them.
+    if (filesQuery.isLoading || filesQuery.data?.length) return null;
     return (
       <div className="state__hint" style={{ padding: '6px 14px' }}>
         {t('shipments.evidence.noProofOfDeliveryHas')}
@@ -168,26 +182,6 @@ export function EvidenceTab({ shipment }: { shipment: Shipment }) {
         </div>
       ) : null}
       <KvGrid rows={rows} />
-      {latest.artifactIds.length ? (
-        <div data-testid="shipment-evidence-artifacts" style={{ padding: '6px 14px 10px', display: 'grid', gap: 6 }}>
-          <h4 className="eyebrow" style={{ margin: 0 }}>{t('shipments.evidence.artifacts')}</h4>
-          {latest.artifactIds.map((artifactId) => (
-            <div key={artifactId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span className="mono">{compactReference(artifactId, t('shipments.evidence.artifact'))}</span>
-              <Button
-                label={t('shipments.evidence.copyId')}
-                iconName="copy"
-                kind="ghost"
-                size="sm"
-                onClick={async () => {
-                  await navigator.clipboard?.writeText(artifactId);
-                  pushToast(t('shipments.evidence.artifactIdCopied'), 'good');
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      ) : null}
       {latest.notes ? (
         <div className="state__hint" style={{ padding: '6px 14px 10px' }}>
           {latest.notes}
