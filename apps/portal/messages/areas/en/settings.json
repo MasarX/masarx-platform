@@ -186,7 +186,8 @@
       "workflows": "Workflows",
       "zones": "Zones",
       "client_team": "Your team",
-      "client_updates": "Status updates to your system"
+      "client_updates": "Status updates to your system",
+      "client_api_keys": "API keys for your system"
     },
     "actions": {
       "read": "view",

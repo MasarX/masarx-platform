@@ -146,6 +146,12 @@ export function AccountMenu({ account, capabilities, scopes, onShortcuts }: { ac
               {t("updates")}
             </Link>
           ) : null}
+          {can("client_api_keys.manage") ? (
+            <Link href="/account/keys" className={row} onClick={() => setOpen(false)}>
+              <Icon name="workflow" />
+              {t("keys")}
+            </Link>
+          ) : null}
           <Link href="/access" className={row} onClick={() => setOpen(false)}>
             <Icon name="key" />
             {t("access")}

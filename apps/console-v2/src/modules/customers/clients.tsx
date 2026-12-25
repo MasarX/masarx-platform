@@ -39,6 +39,7 @@ import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useI18n, useT,
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { contractState, useFmtDate } from './customer-dates';
 import { ViewTabs } from './view-tabs';
+import { ClientApiKeys } from '@/modules/integrations/ClientApiKeys';
 import { ClientStatusUpdates } from './ClientStatusUpdates';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
@@ -448,6 +449,7 @@ export function ClientsModule() {
             <Button label={t('customers.link.disputes')} iconName="alert" kind="ghost" onClick={() => go(`/finance/disputes?client=${r.id}`)} />
             <Button label={t('customers.link.ledger')} iconName="file" kind="ghost" onClick={() => go(`/finance/ledger?client=${r.id}`)} />
             <Button label={t('integrationRules.client.action')} iconName="refresh" kind="ghost" onClick={() => openStatusUpdates(r)} />
+            <Button label={t('clientApiKeys.action')} iconName="key" kind="ghost" capability={CAP.API_GATEWAY_READ} onClick={() => openApiKeys(r)} />
           </div>
         </div>
       ),
@@ -465,6 +467,14 @@ export function ClientsModule() {
           onOpenHistory={() => go('/insights/decisions?category=webhook_routing')}
         />
       ),
+    });
+  }
+
+  function openApiKeys(r: ClientRow) {
+    drawer.close();
+    modal.open({
+      title: fill(t('clientApiKeys.title'), { name: r.name }),
+      body: <ClientApiKeys clientId={r.id} />,
     });
   }
 

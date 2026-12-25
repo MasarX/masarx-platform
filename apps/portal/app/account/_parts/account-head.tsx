@@ -9,15 +9,17 @@ import { usePortal } from "../../_kit/client";
 
 export const TEAM = "client_team.manage";
 export const UPDATES = "client_updates.manage";
+export const API_KEYS = "client_api_keys.manage";
 
 const TABS = [
   { key: "mine", path: "/account", needs: null },
   { key: "team", path: "/account/team", needs: TEAM },
   { key: "updates", path: "/account/updates", needs: UPDATES },
+  { key: "keys", path: "/account/keys", needs: API_KEYS },
 ] as const;
 type Tab = (typeof TABS)[number]["key"];
 
-/** One Account page in three addresses: my details, my team and the updates sent to my system. */
+/** One Account page in four addresses: my details, my team, the updates sent to my system and the keys it signs in with. */
 export function AccountHead({
   current,
   actions,

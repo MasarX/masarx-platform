@@ -51,6 +51,9 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   client_statements: {
     read: "تحصيلات العميل نفسه ودفعاته",
   },
+  client_api_keys: {
+    manage: "مفاتيح الربط الخاصة بالعميل",
+  },
   client_team: {
     manage: "فريق العميل",
   },
