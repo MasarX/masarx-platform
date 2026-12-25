@@ -1,9 +1,8 @@
-import { WorkflowTemplateCreatePage } from "../../../_components/workflow-template-create-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { TemplateCreate } from "../../_parts/template-create";
 
-export default withPortalConfig(({ appBasePath }) => (
-  <WorkflowTemplateCreatePage
-    appBasePath={appBasePath}
-    testIdPrefix="portal-workflow-template-create"
-  />
+type PageProps = { searchParams: Record<string, string | string[] | undefined> };
+
+export default portalPage<PageProps>((_context, { searchParams }) => (
+  <TemplateCreate cloneId={typeof searchParams.clone === "string" ? searchParams.clone : ""} />
 ));

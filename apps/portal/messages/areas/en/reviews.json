@@ -1,1 +1,99 @@
-{}
+{
+  "title": "Reviews",
+  "empty": "Nothing needs a review.",
+  "open": "Open review",
+  "back": "Reviews",
+  "notFound": "We could not find this review, or you do not have access to it.",
+  "comma": ", ",
+  "nobody": "Nobody yet",
+  "automatic": "Automatic",
+  "you": "You",
+  "someone": "Another person",
+  "cannotDecide": "Your role can see reviews but not decide them.",
+  "views": {
+    "waiting": "Waiting",
+    "mine": "Mine",
+    "decided": "Decided",
+    "all": "All"
+  },
+  "columns": {
+    "type": "Review",
+    "decision": "Decision",
+    "why": "Why",
+    "shipment": "Shipment",
+    "status": "Status",
+    "owner": "Assigned to",
+    "since": "Waiting since",
+    "due": "Due",
+    "decidedAt": "Decided"
+  },
+  "fields": {
+    "shipment": "Shipment",
+    "recipient": "Recipient",
+    "why": "Why",
+    "written": "Address as written",
+    "suggested": "Suggested address",
+    "team": "Team",
+    "owner": "Assigned to",
+    "since": "Waiting since",
+    "due": "Due",
+    "decidedBy": "Decided by",
+    "decidedAt": "Decided",
+    "note": "Reason given",
+    "id": "Review ID",
+    "record": "Record ID"
+  },
+  "types": {
+    "geocoding": "Address check",
+    "geocoding_auto_learn": "New address to remember",
+    "dispatch_reattempt_approval": "Another delivery attempt",
+    "zone_override_approval": "Different zone",
+    "settings_approval": "Settings change"
+  },
+  "questions": {
+    "geocoding": "Is this address right?",
+    "geocoding_auto_learn": "Remember this address for next time?",
+    "dispatch_reattempt_approval": "Allow another delivery attempt?",
+    "zone_override_approval": "Use the different zone?",
+    "settings_approval": "Apply this settings change?",
+    "other": "Approve this?"
+  },
+  "reasons": {
+    "building_number_is_missing": "Building number is missing",
+    "low_confidence_match": "The address match is uncertain",
+    "short_address_does_not_match_the_street": "Short address does not match the street",
+    "third_delivery_attempt_needs_approval": "Third delivery attempt needs approval",
+    "two_districts_match_this_street": "Two districts match this street"
+  },
+  "states": {
+    "pending": "Waiting",
+    "assigned": "Assigned",
+    "escalated": "Escalated",
+    "resolved": "Decided",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "canceled": "Cancelled",
+    "cancelled": "Cancelled"
+  },
+  "decide": {
+    "approved": "Approve",
+    "rejected": "Reject",
+    "reason": "Reason",
+    "optional": "optional",
+    "failed": "We could not save the decision. Nothing you typed was lost. Try again.",
+    "someFailed": "{failed} of {total} were not decided: {detail}",
+    "body": {
+      "approved": "The decision is final, and any workflow waiting for it goes on.",
+      "rejected": "The decision is final, and any workflow waiting for it is told it was refused."
+    },
+    "overtaken": "{count, plural, one {Someone had already decided this one. Their decision stands.} other {Someone had already decided # of these. Their decisions stand.}}",
+    "done": {
+      "approved": "{count, plural, one {Approved} other {# reviews approved}}",
+      "rejected": "{count, plural, one {Rejected} other {# reviews rejected}}"
+    },
+    "title": {
+      "approved": "{count, plural, one {Approve this?} other {Approve # reviews?}}",
+      "rejected": "{count, plural, one {Reject this?} other {Reject # reviews?}}"
+    }
+  }
+}

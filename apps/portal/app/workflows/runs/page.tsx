@@ -1,17 +1,10 @@
-import { ResourcePage } from "../../_components/resource-page";
-import { withPortalConfig } from "../../app-context";
+import { redirect } from "next/navigation";
+import { portalPage } from "../../_kit/portal-page";
+import { RunList } from "../_parts/run-list";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
+type PageProps = { searchParams: Record<string, string | string[] | undefined> };
 
-export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { searchParams }) => (
-  <ResourcePage
-    appKey={appKey}
-    resourceKey="workflow_runs"
-    searchParams={searchParams}
-    appBasePath={appBasePath}
-    baseHref={`${appBasePath}/workflows/runs`}
-    testIdPrefix="portal-workflow-runs"
-  />
-));
+export default portalPage<PageProps>(({ appBasePath }, { searchParams }) => {
+  if (typeof searchParams.id === "string") redirect(`${appBasePath}/workflows/runs/${encodeURIComponent(searchParams.id)}`);
+  return <RunList />;
+});
