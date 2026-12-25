@@ -2,12 +2,7 @@ import { expect, test } from "@playwright/test";
 import { loadDemoContext } from "./utils/demo-accounts";
 import { getPortalBasePath } from "./utils/base-paths";
 import { isStrictE2EEnv } from "./utils/env";
-import {
-  extractIsoTimestamp,
-  fetchOnboardingReadiness,
-  formatReadinessLabel,
-  readinessCountLabel,
-} from "./utils/onboarding-readiness";
+import { fetchOnboardingReadiness } from "./utils/onboarding-readiness";
 import { ensureSignedIn } from "./utils/session";
 
 const demoContext = loadDemoContext();
@@ -72,128 +67,71 @@ test.describe("portal onboarding readiness", () => {
     await expect(
       page.locator('[data-testid="portal-onboarding-readiness-scope"]').first(),
     ).toBeVisible();
+    const uuid =
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
     await expect(
       page.locator('[data-testid="portal-onboarding-readiness-scope"]').first(),
-    ).toContainText(expected.resolvedScopeType);
-    if (expected.resolvedScopeId) {
-      await expect(
-        page.locator('[data-testid="portal-onboarding-readiness-scope"]').first(),
-      ).toContainText(expected.resolvedScopeId);
-    }
-    await expect(
-      page.locator('[data-testid="portal-onboarding-readiness-read-at"]').first(),
-    ).toBeVisible();
-    const readAtText = await page
-      .locator('[data-testid="portal-onboarding-readiness-read-at"]')
+    ).not.toContainText(uuid);
+
+    const renderedReadAt = await page
+      .locator('[data-testid="portal-onboarding-readiness-read-at"] time')
       .first()
-      .innerText();
-    const renderedReadAt = extractIsoTimestamp(readAtText);
-    expect(renderedReadAt).toBeTruthy();
+      .getAttribute("datetime");
+    const renderedReadAtMs = new Date(renderedReadAt ?? "").getTime();
+    expect(Number.isNaN(renderedReadAtMs)).toBe(false);
     const expectedReadAtMs = readiness.generated_at
       ? new Date(readiness.generated_at).getTime()
       : Number.NaN;
-    const renderedReadAtMs = renderedReadAt
-      ? new Date(renderedReadAt).getTime()
-      : Number.NaN;
-    expect(Number.isNaN(renderedReadAtMs)).toBe(false);
     if (!Number.isNaN(expectedReadAtMs)) {
       expect(renderedReadAtMs).toBeGreaterThanOrEqual(expectedReadAtMs);
       expect(renderedReadAtMs - expectedReadAtMs).toBeLessThanOrEqual(60_000);
     }
 
-    const overall = page.locator('[data-testid="portal-onboarding-readiness-overall"]').first();
-    await expect(overall).toContainText(formatReadinessLabel(readiness.overall_status));
-    await expect(overall).toContainText(
-      readiness.healthy
-        ? "All required onboarding defaults for this scope are currently ready."
-        : "The scope still has blocking drift or pending operator work.",
-    );
-
-    const cards = page.locator('[data-testid="portal-onboarding-readiness-cards"]').first();
-    await expect(cards).toContainText(
-      readinessCountLabel(
-        Number(settingsDefaults?.present_count ?? 0),
-        Number(settingsDefaults?.required_count ?? 0),
-      ),
-    );
-    await expect(cards).toContainText(
-      readinessCountLabel(
-        Number(workflowBindings?.present_count ?? 0),
-        Number(workflowBindings?.required_count ?? 0),
-      ),
-    );
-    await expect(cards).toContainText(
-      readinessCountLabel(
-        Number(integrationPlugins?.healthy_count ?? 0) +
-          Number(integrationPlugins?.pending_credentials_count ?? 0),
-        Number(integrationPlugins?.required_count ?? 0),
-      ),
-    );
-    if (workflowBindings?.baseline_profile) {
-      await expect(cards).toContainText(`Baseline profile: ${workflowBindings.baseline_profile}`);
-    }
-    if (integrationPlugins?.baseline_profile) {
-      await expect(cards).toContainText(`Baseline profile: ${integrationPlugins.baseline_profile}`);
-    }
-
-    const pluginsSummary = page.locator('[data-testid="portal-onboarding-readiness-plugins-summary"]').first();
-    const pluginsSection = page.locator('[data-testid="portal-onboarding-readiness-plugins-section"]').first();
-    if (pluginItems.length > 0 && !(await pluginsSummary.count())) {
-      await page
-        .locator('[data-testid="portal-onboarding-readiness-plugins-section-summary"]')
-        .first()
-        .click();
-    }
-    await expect(pluginsSection).toBeVisible();
-    if (pluginItems.length === 0) {
-      await expect(
-        page.getByText("No baseline plugins are configured for this scope."),
-      ).toBeVisible();
-      await expect(pluginsSummary).toHaveCount(0);
+    const overall = page
+      .locator('[data-testid="portal-onboarding-readiness-overall"]')
+      .first();
+    if (readiness.healthy) {
+      await expect(overall).toContainText("Everything is ready");
+      await expect(overall).toContainText("100%");
     } else {
-      await expect(pluginsSummary).toBeVisible();
-      await expect(pluginsSummary).toContainText(
-        readinessCountLabel(
-          Number(integrationPlugins?.healthy_count ?? 0) +
-            Number(integrationPlugins?.pending_credentials_count ?? 0),
-          Number(integrationPlugins?.required_count ?? 0),
-        ),
-      );
-      await expect(pluginsSummary).toContainText(
-        `Healthy plugins: ${Number(integrationPlugins?.healthy_count ?? 0)}.`,
-      );
-      await expect(pluginsSummary).toContainText(
-        `Pending credential handoffs: ${Number(integrationPlugins?.pending_credentials_count ?? 0)}.`,
-      );
-      for (const item of pluginItems.slice(0, 2)) {
-        const pluginLabel = item.plugin_name || item.plugin_key || "";
-        if (pluginLabel) {
-          await expect(pluginsSection).not.toContainText(pluginLabel);
-        }
-      }
+      await expect(overall).not.toContainText("Everything is ready");
+      await expect(overall).not.toContainText("100%");
     }
 
+    const cards = page
+      .locator('[data-testid="portal-onboarding-readiness-cards"]')
+      .first();
+    for (const [name, part, done] of [
+      ["Settings", settingsDefaults, settingsDefaults?.present_count],
+      ["Workflows", workflowBindings, workflowBindings?.present_count],
+      ["Connections", integrationPlugins, integrationPlugins?.healthy_count],
+    ] as const) {
+      const row = cards.getByRole("listitem").filter({ hasText: name }).first();
+      await expect(row).toBeVisible();
+      const total = Number(part?.required_count ?? 0);
+      if (total > 0)
+        await expect(row).toContainText(
+          `${Math.min(Number(done ?? 0), total)}/${total}`,
+        );
+    }
+
+    // Which connections and findings are behind the counts is for operators only.
+    for (const item of pluginItems.slice(0, 2)) {
+      const pluginLabel = item.plugin_name || item.plugin_key || "";
+      if (pluginLabel) await expect(cards).not.toContainText(pluginLabel);
+    }
+    const findingsSummary = page.locator(
+      '[data-testid="portal-onboarding-readiness-findings-summary"]',
+    );
     if (blockingFindings.length === 0) {
-      await expect(
-        page.getByText("No blocking findings were reported for the current scope."),
-      ).toBeVisible();
-      await expect(
-        page.locator('[data-testid="portal-onboarding-readiness-findings-summary"]')
-      ).toHaveCount(0);
+      await expect(findingsSummary).toHaveCount(0);
     } else {
-      const findingsSummary = page.locator(
-        '[data-testid="portal-onboarding-readiness-findings-summary"]'
-      ).first();
-      await expect(findingsSummary).toBeVisible();
       await expect(findingsSummary).toContainText(
-        blockingFindings.length === 1
-          ? "1 onboarding readiness blocker remains for this scope."
-          : `${blockingFindings.length} onboarding readiness blockers remain for this scope.`,
+        `${blockingFindings.length} problem`,
       );
       for (const finding of blockingFindings.slice(0, 2)) {
-        if (finding.message) {
-          await expect(pluginsSection).not.toContainText(finding.message);
-        }
+        if (finding.message)
+          await expect(findingsSummary).not.toContainText(finding.message);
       }
     }
 

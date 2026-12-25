@@ -99,10 +99,11 @@ function detectState() {
   const main = document.querySelector('main') || document.body;
   const has = selector => main.querySelector(selector) !== null;
   if (has('.state--denied, [data-testid$="-resource-blocked"]')) return 'denied';
-  if (has('.state--error, [data-testid$="-resource-error"]') ||
+  // A Portal list keeps its frame and names its state on the list itself.
+  if (has('.state--error, [data-testid$="-resource-error"], [data-testid="portal-resource-table"][data-state="error"]') ||
       document.querySelector('[data-testid="app-guard-metadata-error"]')) return 'error';
   if (has('.state--empty, [data-state="empty"]')) return 'empty';
-  if (has('.state--loading, [data-testid="route-loading-page"]')) return 'loading';
+  if (has('.state--loading, [data-testid="route-loading-page"], [data-testid="portal-resource-table"][data-state="loading"]')) return 'loading';
   return 'ready';
 }
 

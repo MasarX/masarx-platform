@@ -1,26 +1,10 @@
-import { PortalShipmentListPage } from "@masarx/ui";
-import { ResourcePage } from "../../_components/resource-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { listOptions } from "../_parts/areas";
+import { ResourceScreen } from "../_parts/resource-screen";
+import type { SearchParams } from "../_parts/resource-spec";
 
-type PageProps = {
-  params: { resource: string };
-  searchParams: Record<string, string | string[] | undefined>;
-};
+type PageProps = { params: { resource: string }; searchParams: SearchParams };
 
-export default withPortalConfig<PageProps>(({ appKey, appBasePath }, { params, searchParams }) =>
-  params.resource === "shipments" ? (
-    <PortalShipmentListPage
-      appBasePath={appBasePath}
-      searchParams={searchParams}
-      testIdPrefix="portal-resource"
-    />
-  ) : (
-    <ResourcePage
-      appKey={appKey}
-      resourceKey={params.resource}
-      searchParams={searchParams}
-      appBasePath={appBasePath}
-      testIdPrefix="portal-resource"
-    />
-  )
-);
+export default portalPage<PageProps>((context, { params, searchParams }) => (
+  <ResourceScreen context={context} resourceKey={params.resource} searchParams={searchParams} options={listOptions(context, params.resource)} />
+));

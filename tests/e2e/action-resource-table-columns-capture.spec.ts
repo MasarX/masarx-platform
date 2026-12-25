@@ -9,6 +9,7 @@ import {
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
 import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
+import { openPortalListMenu, portalListWords } from "./utils/portal-list";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -112,6 +113,24 @@ test.describe("resource table column screenshots", () => {
       ).toBeVisible();
 
       await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-table.png`);
+
+      if (config.app === "portal") {
+        const words = await portalListWords(page);
+        const table = page.getByTestId("portal-resource-table");
+        const menu = await openPortalListMenu(page, "portal-resource-table", words.columns);
+        const shown = menu.getByRole("menuitemcheckbox", { checked: true }).first();
+        const column = (await shown.innerText()).trim();
+        const item = menu.getByRole("menuitemcheckbox", { name: column, exact: true });
+        const header = table.getByRole("columnheader", { name: column, exact: true, includeHidden: true });
+        await expect(header).toHaveCount(1);
+        await item.click();
+        await expect(item).toHaveAttribute("aria-checked", "false");
+        await expect(header).toHaveCount(0);
+        await captureFullPageIfEnabled(page, evidencePath, `portal-${resourceKey}-properties.png`);
+        await item.click();
+        await expect(header).toHaveCount(1);
+        return;
+      }
 
       const propertiesButton = page.getByRole("button", { name: /Properties/i });
       if (await propertiesButton.isVisible()) {

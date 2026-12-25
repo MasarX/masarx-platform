@@ -13,7 +13,7 @@ test.describe("portal workflow bindings", () => {
     demoContext.reason ?? "Demo accounts missing.",
   );
 
-  test("bindings workspace renders resolved scope and inventory", async ({
+  test("bindings workspace renders resolved scope and opens a workflow", async ({
     page,
   }, testInfo) => {
     test.slow();
@@ -46,43 +46,35 @@ test.describe("portal workflow bindings", () => {
     });
 
     await expect(
-      page.locator('[data-testid="portal-workflow-bindings-scope"]').first(),
-    ).toBeVisible();
-    await expect(
       page.locator('[data-testid="portal-workflow-bindings-scope-summary"]').first(),
     ).toBeVisible();
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-scope-summary"]').first(),
     ).not.toContainText(/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i);
     await expect(
-      page.locator('[data-testid="portal-workflow-bindings-scope-reference"]').first(),
-    ).toContainText(/^REF-/);
-    await expect(
       page.locator('[data-testid="portal-workflow-bindings-bindings-table"]').first(),
-    ).toBeVisible();
-    await expect(
-      page.locator('[data-testid="portal-workflow-bindings-inventory"]').first(),
     ).toBeVisible();
 
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-bindings-table"] tbody').first(),
-    ).toContainText("customer_shipment_change");
+    ).toContainText(/Recipient changes a shipment|تغيير المستلم للشحنة/);
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-bindings-table"] tbody').first(),
-    ).toContainText("tenant_signup");
+    ).toContainText(/New organization signs up|تسجيل مؤسسة جديدة/);
     await expect(
       page.locator('[data-testid="portal-workflow-bindings-bindings-table"] tbody').first(),
-    ).toContainText("marketing_lead");
-    await expect(
-      page.locator('[data-testid="portal-workflow-bindings-inventory"]').first(),
-    ).toContainText("workflow_native");
+    ).toContainText(/New sales lead|عميل محتمل جديد/);
 
     await page.screenshot({
       path: testInfo.outputPath("portal-workflow-bindings.png"),
       fullPage: true,
     });
 
-    const studioLink = page.getByRole("link", { name: "Open in studio" }).first();
+    await page
+      .locator('[data-testid="portal-workflow-bindings-bindings-table"] tbody button')
+      .first()
+      .click();
+    const studioLink = page.getByRole("link", { name: /^(Open workflow|فتح مسار العمل)$/ }).first();
     await expect(studioLink).toBeVisible();
     await Promise.all([
       page.waitForURL(/\/workflows\/templates\//, { timeout: 60_000 }),

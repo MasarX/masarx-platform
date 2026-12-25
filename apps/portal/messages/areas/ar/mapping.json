@@ -1,0 +1,184 @@
+{
+  "title": "ربط الحقول",
+  "newTitle": "ربط جديد",
+  "past": "عمليات الربط السابقة",
+  "backToList": "العودة إلى ربط الحقول",
+  "back": "رجوع",
+  "next": "متابعة",
+  "change": "تغيير",
+  "retry": "إعادة المحاولة",
+  "loading": "جارٍ التحميل",
+  "optional": "اختياري",
+  "technical": "تفاصيل تقنية",
+  "report": "التقرير الكامل",
+  "comma": "، ",
+  "steps": {
+    "label": "خطوات الربط الجديد",
+    "source": "المصدر",
+    "match": "مطابقة الحقول",
+    "check": "المراجعة",
+    "save": "التشغيل"
+  },
+  "busy": {
+    "file": "جارٍ قراءة الملف",
+    "read": "جارٍ قراءة المصدر",
+    "check": "جارٍ الفحص",
+    "save": "جارٍ الحفظ"
+  },
+  "artifacts": {
+    "tabular_import": "ملف Excel أو CSV",
+    "webhook_inbound": "استقبال بيانات من نظام آخر",
+    "api_outbound": "إرسال بيانات إلى نظام آخر",
+    "integration_plugin": "تكامل قابل لإعادة الاستخدام"
+  },
+  "types": {
+    "csv": "ملف CSV",
+    "xlsx": "ملف Excel",
+    "json": "عينة بيانات (JSON)",
+    "curl": "أمر cURL",
+    "openapi": "وثيقة OpenAPI"
+  },
+  "source": {
+    "what": "النوع",
+    "type": "ما المتوفر لديك",
+    "file": "الملف",
+    "creates": "ينشئ",
+    "choose": "اختر القائمة",
+    "direction": "الاتجاه",
+    "in": "بيانات واردة",
+    "out": "بيانات صادرة",
+    "runs": "ثم يشغّل",
+    "nothing": "لا شيء",
+    "noWorkflows": "تعذّر تحميل مسارات العمل. يمكنك المتابعة بدونها.",
+    "another": "اختيار ملف آخر",
+    "usual": "الأكثر استخدامًا",
+    "others": "قوائم أخرى"
+  },
+  "paste": {
+    "json": "الصق عينة من البيانات",
+    "curl": "الصق أمر cURL",
+    "openapi": "الصق وثيقة OpenAPI ‏(JSON)"
+  },
+  "advanced": {
+    "title": "إعدادات متقدمة",
+    "request": "إعدادات الطلب (JSON)",
+    "fields": "الحقول المتاحة للتعبئة (JSON)",
+    "workflow": "إعدادات مسار العمل (JSON)"
+  },
+  "match": {
+    "yours": "في مصدرك",
+    "example": "مثال",
+    "goesTo": "ينتقل إلى",
+    "goesToFor": "وجهة {name}",
+    "result": "النتيجة",
+    "look": "{count, plural, zero {راجع الحقول: {fields}.} one {راجع حقلًا واحدًا: {fields}.} two {راجع حقلين: {fields}.} few {راجع # حقول: {fields}.} many {راجع # حقلًا: {fields}.} other {راجع # حقل: {fields}.}}",
+    "notUsed": "غير مستخدم",
+    "typeTarget": "اسم حقل آخر",
+    "chooseSource": "اختر المصدر",
+    "typeSource": "اكتب موضعه في البيانات",
+    "more": "{count, plural, zero {بلا بديل} one {وموضع بديل إذا كان فارغًا} two {وموضعان بديلان إذا كان فارغًا} few {و# مواضع بديلة إذا كان فارغًا} many {و# موضعًا بديلًا إذا كان فارغًا} other {و# موضع بديل إذا كان فارغًا}}",
+    "results": {
+      "matched": "مطابَق",
+      "check": "راجعه",
+      "twice": "مكرر",
+      "unfinished": "غير مكتمل",
+      "unused": "غير مستخدم"
+    },
+    "remove": "إزالة {name}",
+    "nothing": "لا يوجد ما يُطابَق بعد. ارجع وأضف المصدر، أو أضف حقلًا.",
+    "check": "فحص الربط",
+    "add": "إضافة حقل"
+  },
+  "check": {
+    "good": "كل شيء جاهز",
+    "fix": "{count, plural, zero {لا شيء للتصحيح} one {أمر واحد يحتاج إلى تصحيح} two {أمران يحتاجان إلى تصحيح} few {# أمور تحتاج إلى تصحيح} many {# أمرًا يحتاج إلى تصحيح} other {# أمر يحتاج إلى تصحيح}}",
+    "warnings": "{count, plural, zero {لا ملاحظات} one {ملاحظة واحدة} two {ملاحظتان} few {# ملاحظات} many {# ملاحظة} other {# ملاحظة}}",
+    "changes": "{count, plural, zero {لا تحويل} one {ستُحوَّل قيمة واحدة} two {ستُحوَّل قيمتان} few {ستُحوَّل # قيم} many {ستُحوَّل # قيمة} other {ستُحوَّل # قيمة}}",
+    "change": "من {from} إلى {to}",
+    "back": "العودة إلى المطابقة",
+    "saved": "ما سيُحفظ"
+  },
+  "kinds": {
+    "string": "نص",
+    "number": "رقم",
+    "integer": "عدد صحيح",
+    "boolean": "نعم أو لا",
+    "array": "قائمة",
+    "object": "مجموعة قيم",
+    "null": "فارغ"
+  },
+  "problems": {
+    "target_field_required": "سطر بلا حقل يُعبَّأ",
+    "schema_type_mismatch": "نوع القيمة غير مناسب",
+    "required_field_unmapped": "هذا الحقل مطلوب ولا شيء يعبئه",
+    "spreadsheet_columns_missing": "لم نجد أعمدة في الملف",
+    "secret_like_value_detected": "يبدو أن العينة تحتوي على كلمة مرور أو مفتاح. احذفه.",
+    "outbound_operation_required": "حدّد ما سيُرسل: أضف إعدادات الطلب",
+    "credential_validation_unavailable": "تعذّر التحقق من بيانات الدخول. حاول لاحقًا.",
+    "egress_policy_unavailable": "تعذّر تحميل قائمة العناوين المسموح بها. حاول لاحقًا.",
+    "egress_domain_not_allowlisted": "هذا العنوان ليس في قائمتك المسموح بها. اطلب من مدير الحساب إضافته.",
+    "egress_domain_denied": "الإرسال إلى هذا العنوان محظور",
+    "egress_requires_https": "يجب أن يبدأ العنوان بـ https://",
+    "egress_private_network_blocked": "عناوين الشبكات الخاصة غير مسموح بها",
+    "egress_invalid_url": "العنوان غير صحيح",
+    "egress_url_required": "عنوان الإرسال ناقص",
+    "header_not_allowlisted": "ترويسة الطلب هذه غير مسموح بها",
+    "workflow_template_name_required": "مسار العمل الجديد يحتاج إلى اسم",
+    "workflow_template_id_required": "اختر مسار العمل المطلوب تشغيله"
+  },
+  "save": {
+    "how": "ما الذي يحدث الآن",
+    "direct": "تشغيله مباشرة",
+    "draft": "حفظ مسودة للموافقة",
+    "onNow": "تشغيل",
+    "draftNow": "حفظ المسودة",
+    "name": "اسم التكامل",
+    "notes": "ملاحظات",
+    "on": "الربط يعمل الآن",
+    "drafted": "حُفظت المسودة وهي بانتظار الموافقة",
+    "refused": "لم يُحفظ الربط. اطّلع على ما يحتاج إلى تصحيح.",
+    "see": "عرض ما يحتاج إلى تصحيح",
+    "notAllowed": "حسابك يسمح بتجهيز الربط دون حفظه. اطلب الصلاحية من مدير حسابك."
+  },
+  "errors": {
+    "json": "أحد مربعات JSON غير مكتمل. راجع الأقواس وعلامات الاقتباس.",
+    "other": "لم تنجح العملية. لم يُحفظ شيء، وما كتبته ما زال هنا.",
+    "said": "رسالة النظام",
+    "lists": "تعذّر تحميل القوائم، فلا يمكن اختيار ما سيُنشأ."
+  },
+  "list": {
+    "setup": "الإعداد",
+    "all": "الكل",
+    "used": "قيد الاستخدام",
+    "unused": "غير مستخدم",
+    "name": "الاسم",
+    "unnamed": "{kind} (بلا اسم)",
+    "fields": "الحقول",
+    "state": "الحالة",
+    "updated": "آخر تغيير",
+    "usedBy": "يستخدمه",
+    "uses": "{count, plural, zero {لا شيء} one {ربط واحد} two {ربطان} few {# عمليات ربط} many {# عملية ربط} other {# عملية ربط}}",
+    "id": "المعرّف",
+    "key": "المفتاح",
+    "version": "الإصدار",
+    "empty": "لا توجد عمليات ربط بعد.",
+    "noList": "لا يمكن لحسابك عرض عمليات الربط المحفوظة، ويمكنك إضافة ربط جديد.",
+    "notAllowed": "لا يتيح لك دورك عرض عمليات الربط المحفوظة."
+  },
+  "targets": {
+    "shipments_create": "شحنات جديدة"
+  },
+  "often": {
+    "shipments": "الشحنات",
+    "addresses": "العناوين",
+    "clients": "العملاء",
+    "senders": "المرسلون",
+    "recipients": "المستلمون",
+    "drivers": "السائقون",
+    "vehicles": "المركبات",
+    "branches": "الفروع",
+    "zones": "المناطق",
+    "service_offerings": "الخدمات",
+    "pickup_requests": "طلبات الاستلام"
+  }
+}

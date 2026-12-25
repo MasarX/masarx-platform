@@ -5,7 +5,8 @@ const { appOrigins, loopback, origin, ports, startFixture } = require('../../scr
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
-const copy = require('../../packages/config/messages/' + locale + '.json').ui.appShell.userMenu;
+const consoleCopy = require('../../packages/config/messages/' + locale + '.json').ui.appShell.userMenu;
+const portalCopy = require('../../apps/portal/messages/areas/' + locale + '/frame.json').account;
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
 const viewports = {
   desktop: { width: 1440, height: 900 },
@@ -41,6 +42,10 @@ async function openShell(browser, app, theme, size, account) {
 
 for (const app of ['console', 'portal']) {
   const role = app === 'portal' ? 'sender_user' : 'dispatcher';
+  const portal = app === 'portal';
+  const copy = portal ? portalCopy : consoleCopy;
+  // The Portal keeps the account button in its top bar, as an initial.
+  const accountButton = page => page.getByRole(portal ? 'banner' : 'main').getByTestId(app + '-app-shell-account-open');
 
   test(['user menu without email', app, locale].join(' '), async ({ browser }) => {
     const account = fixture.session(role, 'empty', null);
@@ -50,9 +55,9 @@ for (const app of ['console', 'portal']) {
       let page;
       ({ context, page } = await openShell(browser, app, 'light', 'phone', account));
       // No email: the trigger shows the menu title and never the user id.
-      const trigger = page.getByRole('main').getByTestId(app + '-app-shell-account-open');
+      const trigger = accountButton(page);
       await expect(trigger).toHaveAccessibleName(copy.title);
-      await expect(trigger).toHaveText(copy.title);
+      await expect(trigger).toHaveText(portal ? '' : copy.title);
       await expect(trigger.locator('[data-evidence-mask]')).toHaveCount(0);
       expect(await trigger.getAttribute('aria-label')).not.toContain(account.session.user.id);
     } finally {
@@ -73,12 +78,12 @@ for (const app of ['console', 'portal']) {
 
           // The page, not the access details, is the first block after the toolbar.
           const main = page.getByRole('main');
-          const trigger = main.getByTestId(app + '-app-shell-account-open');
+          const trigger = accountButton(page);
           await expect(trigger).toBeVisible();
           const { email } = account.session.user;
           await expect(trigger).toHaveAccessibleName(copy.open.replace('{user}', email));
           const identity = trigger.locator('[data-evidence-mask="context-identity"]');
-          await expect(identity).toHaveText(email);
+          await expect(identity).toHaveText(portal ? email[0] : email);
           await assertMasksUncovered(identity);
           await expect(page.locator('[data-testid^="ui-context-strip-"]')).toHaveCount(0);
           const firstBlock = main.locator(':scope > div').last().locator(':scope > *').first();

@@ -24,6 +24,9 @@ import type {
   UiResourceMetrics,
   UiResourceReorderResult,
   UiSettingsPreview,
+  UiShipmentChangeRequestInput,
+  UiShipmentChangeRequestResult,
+  UiShipmentChangeRequestStatus,
   UiShipmentPodAsset,
   UiShipmentTimeline,
   UiSort,
@@ -926,6 +929,14 @@ export function createUiClientFromSupabase(
     getShipmentPodAssets: (shipmentId: string) =>
       rpc<UiShipmentPodAsset[]>("ui_list_shipment_pod_assets_v1", {
         p_shipment_id: shipmentId,
+      }),
+    shipmentChangeRequestStatus: (shipmentId: string) =>
+      rpc<UiShipmentChangeRequestStatus>("shipment_change_request_status_v1", {
+        p_shipment_id: shipmentId,
+      }),
+    submitShipmentChangeRequest: (input: UiShipmentChangeRequestInput) =>
+      rpc<UiShipmentChangeRequestResult>("shipment_change_request_submit_v1", {
+        p_input: input,
       }),
     resolveManualReviewTask: (
       taskId: string,

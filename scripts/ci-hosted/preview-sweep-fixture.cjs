@@ -10,6 +10,8 @@ const ports = { console: 3001, portal: 3002, 'console-v2': 5175, fixture: 54321,
 const origin = port => 'http://' + loopback + ':' + port;
 const appOrigins = ['console', 'console-v2', 'portal'].map(app => origin(ports[app]));
 const readCapability = 'shipments.read';
+// The Portal reads its shipment list from the directory, which has the names a person reads.
+const shipmentLists = ['shipments', 'shipment_directory'];
 const senderAccounts = ['sender_user', 'sender_user_other', 'sender_user_empty'];
 // This account exists only in the local screenshot fixture. It grants no access on DEV.
 const operatorRole = {
@@ -232,7 +234,8 @@ function createFixture(credentials = {}) {
         if (operatorJourney && resource === 'service_offering_directory') {
           return reply(200, { ...emptyList, items: [serviceOffering], total: 1 });
         }
-        if (resource !== 'shipments') return reply(200, emptyList);
+        if (!shipmentLists.includes(resource)) return reply(200, emptyList);
+        if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
         if (operatorJourney) {
           const focus = filters?.tracking_number;
           return reply(200, !focus || focus === shipment.tracking_number
@@ -276,7 +279,7 @@ function createFixture(credentials = {}) {
     };
     const identity = {
       user: { id: user.id, ...(email && { email }), user_type: role, status: 'active' },
-      org: { id: tenantId },
+      org: { id: tenantId, name: 'Preview Organization' },
       access_scope: {
         scope_type: scope,
         scope_id: scope === 'sender' ? accountScopeId : null,

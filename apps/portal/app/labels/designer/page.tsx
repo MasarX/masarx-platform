@@ -1,13 +1,12 @@
-import { LabelDesignerPage } from "../../_components/label-designer-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { LabelDesignerPage } from "./_parts/label-designer-page";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
+export default portalPage<PageProps>((_context, { searchParams }) => (
   <LabelDesignerPage
-    appBasePath={appBasePath}
     searchParams={searchParams}
     testIdPrefix="portal-label-designer"
   />

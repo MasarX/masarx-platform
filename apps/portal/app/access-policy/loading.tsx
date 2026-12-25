@@ -1,5 +1,1 @@
-import { RouteLoadingPage } from "@masarx/ui/client";
-
-export default function Loading() {
-  return <RouteLoadingPage />;
-}
+export { PageLoading as default } from "../_frame/page-loading";

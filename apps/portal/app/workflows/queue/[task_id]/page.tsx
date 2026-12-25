@@ -1,21 +1,6 @@
-import { ManualReviewQueuePage } from "../../../_components/manual-review-queue-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { ReviewView } from "../../_parts/review-view";
 
-type PageProps = {
-  params: {
-    task_id?: string;
-  };
-};
+type PageProps = { params: { task_id: string } };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { params }) => {
-  const id = params?.task_id ? String(params.task_id) : undefined;
-  return (
-    <ManualReviewQueuePage
-      searchParams={id ? { id } : {}}
-      appKey="portal"
-      appBasePath={appBasePath}
-      baseHref={`${appBasePath}/workflows/queue`}
-      testIdPrefix="portal-manual-review-queue"
-    />
-  );
-});
+export default portalPage<PageProps>(({ me }, { params }) => <ReviewView taskId={params.task_id} userId={me?.user?.id ?? null} />);

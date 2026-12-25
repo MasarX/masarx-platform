@@ -50,11 +50,7 @@ jest.mock("../../apps/portal/app/app-context", () => ({
       renderPage({ appKey: "portal", appBasePath: "/portal" }, { params: await props.params, searchParams: await props.searchParams }),
 }));
 jest.mock("../../apps/console/app/_components/resource-page", () => ({ ResourcePage: (p: ShellProps) => mockShell(p) }));
-jest.mock("../../apps/portal/app/_components/resource-page", () => ({ ResourcePage: (p: ShellProps) => mockShell(p) }));
 jest.mock("../../apps/console/app/_components/customer-shipment-changes-page", () => ({
-  CustomerShipmentChangesPage: (p: ShellProps) => mockShell(p),
-}));
-jest.mock("../../apps/portal/app/_components/customer-shipment-changes-page", () => ({
   CustomerShipmentChangesPage: (p: ShellProps) => mockShell(p),
 }));
 jest.mock("../../apps/console/app/automation/marketplace/_components/marketplace-page", () => ({
@@ -94,14 +90,6 @@ import ConsoleSettlementsPage from "../../apps/console/app/marketplace/settlemen
 import ConsoleTrackingRequestsPage from "../../apps/console/app/operations/public-tracking-requests/page";
 import ConsoleTemplatesPage from "../../apps/console/app/workflows/templates/page";
 import { WebhookTesterPage } from "../../apps/console/app/_components/webhook-tester-page";
-import PortalContractsPage from "../../apps/portal/app/marketplace/contracts/page";
-import PortalNetworkPage from "../../apps/portal/app/marketplace/network/page";
-import PortalRequestsPage from "../../apps/portal/app/marketplace/requests/page";
-import PortalSettlementsPage from "../../apps/portal/app/marketplace/settlements/page";
-import PortalWorkPackagesPage from "../../apps/portal/app/marketplace/work-packages/page";
-import PortalTrackingRequestsPage from "../../apps/portal/app/operations/public-tracking-requests/page";
-import PortalTemplatesPage from "../../apps/portal/app/workflows/templates/page";
-import PortalMappingsPage from "../../apps/portal/app/integrations/mappings/page";
 
 type Messages = Record<string, any>;
 const unwrap = (raw: unknown) => unwrapMessagesImport(raw as Messages | { default: Messages }) as Messages;
@@ -142,40 +130,20 @@ describe("Console and Portal pages in Arabic", () => {
     ["Console participants", ConsoleParticipantsPage, "consoleParticipants"],
     ["Console requests", ConsoleRequestsPage, "requests"],
     ["Console settlements", ConsoleSettlementsPage, "consoleSettlements"],
-    ["Portal contracts", PortalContractsPage, "portalContracts"],
-    ["Portal network", PortalNetworkPage, "portalNetwork"],
-    ["Portal requests", PortalRequestsPage, "requests"],
-    ["Portal settlements", PortalSettlementsPage, "portalSettlements"],
-    ["Portal work packages", PortalWorkPackagesPage, "portalWorkPackages"],
   ])("localizes the %s marketplace introduction", async (_name, page, key) => {
     await renderPage(page);
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.marketplace.indexPages[key]);
   });
 
-  it.each([
-    ["Console", ConsoleTrackingRequestsPage],
-    ["Portal", PortalTrackingRequestsPage],
-  ])("localizes the %s public tracking requests introduction", async (_name, page) => {
-    await renderPage(page);
+  // The Portal list of the same requests is covered in portal-sender-service.test.tsx.
+  it("localizes the Console public tracking requests introduction", async () => {
+    await renderPage(ConsoleTrackingRequestsPage);
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.customerShipmentChanges.pendingReviewDescription);
   });
 
-  it("localizes the workflow template navigation in Console and Portal", async () => {
-    const consoleView = await renderPage(ConsoleTemplatesPage);
+  it("localizes the workflow template navigation in Console", async () => {
+    await renderPage(ConsoleTemplatesPage);
     expectLinks([ar.onboardingReadiness.page.title, ar.workflowBindings.header.title]);
-    consoleView.unmount();
-
-    await renderPage(PortalTemplatesPage);
-    expectLinks([ar.workflowBindings.header.title]);
-  });
-
-  it("localizes the Portal mappings introduction, sections and actions", async () => {
-    const entry = ar.mappingStudio.portalEntry;
-    await renderPage(PortalMappingsPage);
-    for (const text of [ar.mappingStudio.page.title, entry.description, entry.start.title, entry.start.description, entry.start.body, entry.reports.title, entry.reports.description, entry.reports.body]) {
-      expect(screen.getByText(text)).toBeInTheDocument();
-    }
-    expectLinks([ar.onboardingReadiness.page.title, entry.start.action, entry.reports.action]);
   });
 
   it("localizes the Console webhook tester preview result", async () => {

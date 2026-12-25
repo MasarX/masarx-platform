@@ -1,19 +1,4 @@
-import { createUiTranslator } from "@masarx/ui";
-import { ResourcePage } from "../../_components/resource-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { ContractList } from "./_parts/contract-list";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
-  <ResourcePage
-    appKey="portal"
-    resourceKey="marketplace_contracts"
-    searchParams={searchParams}
-    appBasePath={appBasePath}
-    baseHref={`${appBasePath}/marketplace/contracts`}
-    testIdPrefix="portal-marketplace-contracts"
-    description={createUiTranslator("ui.marketplace.indexPages")("portalContracts")}
-  />
-));
+export default portalPage(() => <ContractList />);

@@ -200,7 +200,7 @@ for (const config of appConfigs) {
       }
 
       await expect(selectionBar).toBeVisible();
-      await expect(bulkActionsContainer).toBeVisible();
+      await expect(bulkActionsContainer.or(selectionBar.locator("[data-action-key]")).first()).toBeVisible();
       await expect(actionButton).toBeVisible();
     });
   });

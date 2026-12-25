@@ -3,17 +3,17 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
-jest.mock("@masarx/api/server", () => ({ createUiServerClient: jest.fn() }));
-jest.mock("../../packages/ui/src/shipment-resource-page", () => ({
-  ShipmentResourcePage: () => <div data-testid="shipment-results" />,
-}));
+jest.mock("@masarx/api", () => ({ ...jest.requireActual("@masarx/api"), createUiClient: jest.fn() }));
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createUiServerClient } from "@masarx/api/server";
-import { TrackingPage } from "../../packages/ui/src/tracking-page";
+import { createUiClient } from "@masarx/api";
+import { loadMessages } from "../../apps/portal/i18n";
+import { TimeZoneProvider } from "../../apps/portal/app/_kit/format";
+import { PortalContextProvider } from "../../apps/portal/app/_kit/portal-context";
+import { TrackShipments } from "../../apps/portal/app/tracking/_parts/track-shipments";
 import { PrintProgressWidget, type PrintProgressVisualStatus } from "../../packages/ui/src/print-progress-widget";
 import { renderWithIntl } from "./test-utils";
 import { buildConformanceReport } from "../landing-e2e/conformance-report";
@@ -43,19 +43,22 @@ function unguardedMotion(root: ParentNode) {
   return [...found].sort();
 }
 
-const mockedClient = createUiServerClient as unknown as jest.Mock;
-async function renderPortalTracking(trackingNumber?: string) {
+const mockedClient = createUiClient as unknown as jest.Mock;
+async function renderPortalTracking(trackingNumber = "") {
   mockedClient.mockReturnValue({
-    publicTrackingConfig: jest.fn().mockResolvedValue({
-      resource_key: "shipments", filter_key: "tracking_number", param_key: "tracking_number",
-    }),
-    me: jest.fn().mockResolvedValue(null),
+    listResource: jest.fn().mockResolvedValue({ items: [{ id: "shipment-1", tracking_number: trackingNumber, status: "pending" }], total: 1 }),
+    getShipmentTimeline: jest.fn().mockResolvedValue({ timeline_events: [] }),
   });
-  const node = await TrackingPage({
-    appKey: "portal", appBasePath: "/portal", testIdPrefix: "portal-tracking",
-    searchParams: trackingNumber ? { tracking_number: trackingNumber } : {},
-  });
-  return renderWithIntl(node as React.ReactElement);
+  const view = renderWithIntl(
+    <PortalContextProvider value={{ basePath: "/portal", timeZone: "Asia/Riyadh", organization: null, scopeType: "sender", scopeId: null, capabilities: ["shipments.read"] }}>
+      <TimeZoneProvider value="Asia/Riyadh">
+        <TrackShipments lookup={{ resource: "shipments", filterKey: "identifier" }} initial={trackingNumber} signedIn handoff={null} />
+      </TimeZoneProvider>
+    </PortalContextProvider>,
+    { messages: (await loadMessages("en")) as Record<string, unknown> }
+  );
+  if (trackingNumber) await screen.findByTestId("portal-tracking-one-match");
+  return view;
 }
 
 const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])";
@@ -68,7 +71,7 @@ test("portal-tracking keyboard-focus-order", async () => {
   container.querySelectorAll("[tabindex]").forEach((el) => {
     if (Number(el.getAttribute("tabindex")) > 0) failures.push(`positive tabindex on ${describeEl(el)}`);
   });
-  if (!screen.queryByRole("searchbox", { name: /\S/ })) failures.push("search field has no accessible name");
+  if (!screen.queryByRole("textbox", { name: /\S/ })) failures.push("search field has no accessible name");
   screen.getAllByRole("button").forEach((button) => {
     if (!button.textContent?.trim() && !button.getAttribute("aria-label")) failures.push(`unnamed button ${describeEl(button)}`);
   });
@@ -96,7 +99,7 @@ test("portal-tracking status-messages", async () => {
   const alert = screen.queryByRole("alert");
   const input = screen.getByTestId("portal-tracking-input");
   if (!alert?.textContent?.trim()) failures.push("empty search shows no alert");
-  else if (input.getAttribute("aria-describedby") !== alert.id) failures.push("empty search alert is not linked to the field");
+  else if (!alert.id || !input.getAttribute("aria-describedby")?.split(" ").includes(alert.id)) failures.push("empty search alert is not linked to the field");
   expectRecorded("portal-tracking", "status-messages", failures);
 });
 

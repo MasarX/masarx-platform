@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { waitForPortalList } from "./portal-list";
 
 async function selectFirstOption(select: ReturnType<Page["locator"]>) {
   const values = await select.locator("option").evaluateAll((options) =>
@@ -277,10 +278,22 @@ export async function verifyExportPanel(params: {
 }
 
 export async function selectFirstTableRow(page: Page) {
+  await waitForPortalList(page, "portal-resource-table");
   const rowCheckboxes = page.locator("tbody input[type='checkbox']");
   if ((await rowCheckboxes.count()) === 0) return false;
   await rowCheckboxes.first().check();
   return true;
+}
+
+/** The Portal's customer shipment pages offer their own buttons and never a registry operator action (#1926). */
+export async function expectNoOperatorActions(page: Page, testIdPrefix: string) {
+  await expect(
+    page
+      .getByTestId(`${testIdPrefix}-selection-bar`)
+      .getByRole("button", { name: "Actions", exact: true })
+  ).toHaveCount(0);
+  await expect(page.locator("[data-action-key]")).toHaveCount(0);
+  await expect(page.getByTestId(resolveBulkActionsTestIdPrefix(testIdPrefix))).toHaveCount(0);
 }
 
 export async function ensureBulkActionVisible(params: {
@@ -289,12 +302,22 @@ export async function ensureBulkActionVisible(params: {
   testIdPrefix: string;
 }) {
   const { page, actionKey, testIdPrefix } = params;
+  await waitForPortalList(page, testIdPrefix);
   const bulkActionsTestIdPrefix = resolveBulkActionsTestIdPrefix(testIdPrefix);
   let container = page.locator(`[data-testid="${bulkActionsTestIdPrefix}"]`);
   if ((await container.count()) === 0) {
     const hasSelection = await selectFirstTableRow(page);
     if (hasSelection) {
       container = page.locator(`[data-testid="${bulkActionsTestIdPrefix}"]`);
+      const selectionBar = page.getByTestId(`${testIdPrefix}-selection-bar`);
+      // Portal Labels has its buttons right on the selection bar.
+      const direct = selectionBar.locator(`[data-action-key="${actionKey}"]`);
+      if ((await direct.count()) > 0) return direct;
+      // Other Portal lists keep a record's actions in a dialog opened from the selection bar.
+      const openActions = selectionBar
+        .getByRole("button", { name: "Actions", exact: true });
+      await expect(container.or(openActions).first()).toBeVisible();
+      if ((await container.count()) === 0) await openActions.click();
       await expect(container).toBeVisible();
     }
   }

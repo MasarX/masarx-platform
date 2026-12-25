@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(386);
+SELECT plan(398);
 
 SELECT is((
   WITH RECURSIVE registry_nodes(resource, node) AS (
@@ -357,7 +357,8 @@ BEGIN
     'P0001','ui_filter_tree_sql_v1 invalid filter: expected an object','strict compiler rejects SQL null input');
 
   FOR v_case IN SELECT * FROM (VALUES
-    ('mixed unknown tree rule','{"rules":[{"key":"safe_name","value":"Own row"},{"key":"unknown","value":"x"}]}'::JSONB,1),
+    ('projected tree rule without a declared filter','{"rules":[{"key":"id","op":"ne","value":"00000000-0000-0000-0000-000000000000"}]}'::JSONB,1),
+    ('projected tree rule that matches nothing','{"rules":[{"key":"id","value":"00000000-0000-0000-0000-000000000000"}]}'::JSONB,0),
     ('null tree value','{"rules":[{"key":"safe_name","value":null}]}'::JSONB,1),
     ('empty caller group','{"rules":[]}'::JSONB,1),
     ('null flat value','{"safe_name":null}'::JSONB,1),
@@ -374,6 +375,19 @@ BEGIN
       RETURN NEXT is((v_list->>'total')::INTEGER,v_case.expected_total,
         'caller filter preserves UX: '||v_api_schema||' metrics '||v_case.case_name);
     END LOOP;
+  END LOOP;
+
+  FOR v_case IN SELECT * FROM (VALUES
+    ('unknown','{"rules":[{"key":"unknown","value":"x"}]}'::JSONB),
+    ('unknown','{"rules":[{"key":"safe_name","value":"Own row"},{"key":"unknown","value":"x"}]}'::JSONB),
+    ('unknown','{"op":"or","rules":[{"key":"safe_name","value":"Own row"},{"rules":[{"key":"unknown","value":"x"}]}]}'::JSONB),
+    ('internal_sort','{"rules":[{"key":"internal_sort","value":2}]}'::JSONB)
+  ) cases(unknown_key,filters)
+  LOOP
+    RETURN NEXT throws_ok(format('SELECT api.ui_list_resource_v1(%L,%L::JSONB,10,0,NULL)','qa_ui_projection',v_case.filters),
+      'P0001','ui_read_registry unknown filter key: '||v_case.unknown_key,'list refuses a rule it cannot apply: '||v_case.filters::TEXT);
+    RETURN NEXT throws_ok(format('SELECT api.ui_resource_metrics_v1(%L,%L::JSONB,NULL)','qa_ui_projection',v_case.filters),
+      'P0001','ui_read_registry unknown filter key: '||v_case.unknown_key,'metrics refuse a rule they cannot apply: '||v_case.filters::TEXT);
   END LOOP;
 
   v_bad_defs := v_resource->'filters'||'[{"key":"bad_column"},{"key":"blank_column","column":""},
