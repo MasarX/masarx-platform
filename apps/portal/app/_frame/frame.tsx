@@ -156,7 +156,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           </kbd>
         </button>
         <ThemeMenu className="max-sm:hidden" />
-        <AccountMenu account={account} scopes={registry?.scopes ?? []} onShortcuts={() => setShortcutsOpen(true)} />
+        <AccountMenu account={account} capabilities={capabilities} scopes={registry?.scopes ?? []} onShortcuts={() => setShortcutsOpen(true)} />
       </header>
 
       <Drawer open={menuOpen} onOpenChange={setMenuOpen}>

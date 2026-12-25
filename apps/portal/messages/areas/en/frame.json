@@ -45,7 +45,10 @@
       "scopeId": "Access level ID",
       "settingsId": "Settings version",
       "permissions": "Permissions"
-    }
+    },
+    "mine": "My details",
+    "team": "Team",
+    "updates": "Status updates"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -123,7 +126,10 @@
     "cash": "Cash on delivery",
     "money": "Money",
     "invoice": "Invoice",
-    "payout": "Payout statement"
+    "payout": "Payout statement",
+    "account": "Account",
+    "team": "Team",
+    "statusUpdates": "Status updates"
   },
   "palette": {
     "keys": "Ctrl K",

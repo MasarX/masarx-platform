@@ -20,7 +20,7 @@
 // than the imperative `useDrawer` hook because the body is statically known
 // and we want declarative wiring from AppShell — same pattern decisionTrail's
 // `DecisionTrailDrawer` follows.
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Drawer } from '@/components/Drawer';
 import { Button } from '@/components/Button';
@@ -28,6 +28,7 @@ import { Chip } from '@/components/Chip';
 import { SessionsList } from '@/components/SessionsList';
 import { UserDevicesList } from '@/components/UserDevicesList';
 import { useIdentity } from '@/lib/identity';
+import { MyAccountDrawer } from './MyAccountDrawer';
 import { useRouter } from '@tanstack/react-router';
 import { getSupabaseClient } from '@/lib/supabase';
 import { CONSOLE_LOGIN_PATH, signOutConsole } from '@/lib/auth';
@@ -51,6 +52,7 @@ interface QuickLink {
 }
 
 function buildQuickLinks(opts: {
+  onOpenAccount: () => void;
   onOpenShortcuts?: () => void;
   t: (path: string) => string;
 }): QuickLink[] {
@@ -59,6 +61,12 @@ function buildQuickLinks(opts: {
   // /platform/* routes below are real (see src/routes/platform/*.tsx) so the
   // links never 404.
   const links: QuickLink[] = [
+    {
+      key: 'account',
+      label: t('selfService.account.title'),
+      hint: t('selfService.account.hint'),
+      onPick: opts.onOpenAccount,
+    },
     {
       key: 'settings',
       label: t('shell.userMenu.settings'),
@@ -141,7 +149,8 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
     t,
   });
 
-  const quickLinks = buildQuickLinks({ onOpenShortcuts, t });
+  const [accountOpen, setAccountOpen] = useState(false);
+  const quickLinks = buildQuickLinks({ onOpenAccount: () => setAccountOpen(true), onOpenShortcuts, t });
 
   // The top bar hides these three on phones, so the drawer is where they live there.
   const displayRows = [
@@ -186,6 +195,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
   }, [identity, onClose, queryClient, t]);
 
   return (
+    <>
     <Drawer
       open={open}
       title={t('shell.userMenu.title')}
@@ -362,5 +372,7 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
         </div>
       </div>
     </Drawer>
+    <MyAccountDrawer open={accountOpen} onClose={() => setAccountOpen(false)} />
+    </>
   );
 }

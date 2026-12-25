@@ -21,8 +21,11 @@ import { useI18n } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
 import { useRuleSetting } from '@/lib/integration-rules';
 import { useResourceList } from '@/lib/queries';
+import { ModuleTabPanel, ModuleTabs } from '../platform/module-tabs';
+import { ClientUpdateDeliveries, ClientUpdateKey } from './ClientUpdateDeliveries';
 
 const ROOT = 'integrationRules.client';
+const TABS = ['settings', 'deliveries', 'key'] as const;
 
 interface CredentialRow extends Record<string, unknown> {
   id: string;
@@ -119,6 +122,14 @@ function UpdatesForm({
           </div>
         </fieldset>
       )}
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+        <input
+          type="checkbox"
+          checked={form.internalChanges}
+          onChange={(event) => patch({ internalChanges: event.target.checked })}
+        />
+        {t(`${ROOT}.internal`)}
+      </label>
       <label className="field">
         <span className="field__label">{t(`${ROOT}.signIn`)}</span>
         <select
@@ -200,6 +211,39 @@ function UpdatesForm({
 }
 
 export function ClientStatusUpdates({
+  clientId,
+  onDone,
+  onOpenHistory,
+}: {
+  clientId: string;
+  onDone: () => void;
+  onOpenHistory: () => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<(typeof TABS)[number]>('settings');
+  return (
+    <>
+      <ModuleTabs
+        idPrefix="client-updates"
+        label={t('selfService.updates.tabsLabel')}
+        tabs={TABS.map((key) => ({ key, label: t(`selfService.updates.tabs.${key}`) }))}
+        active={tab}
+        onChange={setTab}
+      />
+      <ModuleTabPanel idPrefix="client-updates" active={tab}>
+        {tab === 'settings' ? (
+          <UpdateSettings clientId={clientId} onDone={onDone} onOpenHistory={onOpenHistory} />
+        ) : tab === 'deliveries' ? (
+          <ClientUpdateDeliveries clientId={clientId} />
+        ) : (
+          <ClientUpdateKey clientId={clientId} />
+        )}
+      </ModuleTabPanel>
+    </>
+  );
+}
+
+function UpdateSettings({
   clientId,
   onDone,
   onOpenHistory,
