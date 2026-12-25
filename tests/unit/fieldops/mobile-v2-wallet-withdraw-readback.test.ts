@@ -53,6 +53,22 @@ describe("mapFieldopsWalletEnvelope", () => {
     });
   });
 
+  test.each([
+    ["rejected", { reason: "Bank details are missing" }, { reason: "Bank details are missing" }],
+    ["paid", { payment_reference: "REF-9" }, { paymentReference: "REF-9" }],
+    ["approved", { reason: "", payment_reference: null }, {}],
+  ])("a %s withdrawal keeps what finance wrote", (state, answer, expected) => {
+    const { latestWithdrawal } = mapFieldopsWalletEnvelope({
+      wallet: { balance_sar: 10, week_to_date_sar: 0, posts_to_bank_label: "" },
+      week: [],
+      breakdown: [],
+      latest_withdrawal: { decision_log_id: "decision", request_id: "request", state, amount_sar: 5, ...answer },
+    });
+    expect(latestWithdrawal).toEqual({
+      decisionLogId: "decision", requestId: "request", state, amountSar: 5, requestedAt: null, ...expected,
+    });
+  });
+
   const MALFORMED_WALLET = {
     wallet: {
       balance_sar: null,

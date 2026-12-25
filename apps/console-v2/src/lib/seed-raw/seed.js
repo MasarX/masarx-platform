@@ -15,6 +15,7 @@ export * from './integrations.js';
 export * from './automation-marketplace.js';
 export * from './intake.js';
 export * from './workflow-gaps.js';
+export * from './driver-requests.js';
 export * from './mobile.js';
 export * from './labels.js';
 export * from './warehouse.js';

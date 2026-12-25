@@ -161,7 +161,7 @@ BEGIN
 
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', v_org_b, 'event_type', 'payout', 'direction', 'in',
-    'amount', 50, 'currency', 'SAR', 'account_type', 'driver', 'account_id', v_user_b,
+    'amount', 50, 'currency', 'SAR', 'account_type', 'driver_wallet', 'account_id', v_user_b,
     'subject_type', 'driver_shift', 'subject_id', v_user_b,
     'idempotency_key', 'pgtap-cross-org-wallet-' || v_user_b
   ));

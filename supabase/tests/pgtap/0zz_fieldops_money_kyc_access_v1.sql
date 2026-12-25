@@ -178,18 +178,18 @@ BEGIN
 
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
-    'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', driver_a,
+    'amount', 100, 'currency', 'SAR', 'account_type', 'driver_wallet', 'account_id', driver_a,
     'subject_type', 'driver_shift', 'subject_id', route_a, 'idempotency_key', wallet_key::text
   ));
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
-    'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', money_a,
+    'amount', 100, 'currency', 'SAR', 'account_type', 'driver_wallet', 'account_id', money_a,
     'subject_type', 'driver_shift', 'subject_id', money_route, 'idempotency_key', money_wallet_key::text
   ));
 
   PERFORM public.record_finance_event_v1(jsonb_build_object(
     'organization_id', org_a, 'event_type', 'payout', 'direction', 'in',
-    'amount', 100, 'currency', 'SAR', 'account_type', 'driver', 'account_id', wallet_reader_a,
+    'amount', 100, 'currency', 'SAR', 'account_type', 'driver_wallet', 'account_id', wallet_reader_a,
     'subject_type', 'driver_shift', 'subject_id', money_route, 'idempotency_key', reader_wallet_funding_key::text
   ));
 

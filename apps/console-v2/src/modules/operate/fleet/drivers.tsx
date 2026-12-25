@@ -51,6 +51,9 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
 import { usePhone } from '@/lib/usePhone';
 import { DriverHoursCell } from './driver-hours';
+import { ViewSwitch } from '@/components/ViewSwitch';
+import { useDriverPapers } from '@/lib/driver-requests-queries';
+import { DriverPapers, DriverPapersPage } from './driver-papers';
 import './fleet.css';
 import {
   useResourceList,
@@ -410,6 +413,7 @@ type DriverFigure = 'total' | 'active' | 'onShift' | 'onBreak' | 'inactive' | 's
 export function DriversModule() {
   const t = useT();
   const tCount = useTCount();
+  const fmtNumber = useFmtNumber();
   const { scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
@@ -961,6 +965,11 @@ export function DriversModule() {
   const openedFocusRef = useRef<string | null>(null);
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('focus', urlSource);
+  const [view, setView] = useState<'drivers' | 'papers'>(() =>
+    readUrlParam('view', urlSource) === 'papers' ? 'papers' : 'drivers',
+  );
+  const papersQ = useDriverPapers(canRead);
+  const papersWaiting = papersQ.data?.items.filter((paper) => paper.state === 'pending').length ?? 0;
   useEffect(() => {
     if (
       driversQ.isLoading ||
@@ -1021,6 +1030,24 @@ export function DriversModule() {
       ),
     });
   }
+
+  const viewSwitch = (
+    <ViewSwitch
+      label={t('fleet.drivers')}
+      active={view}
+      onChange={setView}
+      views={[
+        { key: 'drivers', label: t('fleet.drivers') },
+        {
+          key: 'papers',
+          label: papersWaiting
+            ? fill(t('driverRequests.papers.reviewCount'), { count: fmtNumber(papersWaiting) })
+            : t('driverRequests.papers.title'),
+        },
+      ]}
+    />
+  );
+  if (canRead && view === 'papers') return <DriverPapersPage switcher={viewSwitch} />;
 
   if (!canRead) {
     return (
@@ -1116,6 +1143,7 @@ export function DriversModule() {
         // existing tenant users; marketplace applications remain available
         // for reviewed onboarding intake.
         actions={[
+          <span key="views">{viewSwitch}</span>,
           <a
             key="driver-applications"
             className="btn btn--ghost"
@@ -1643,6 +1671,7 @@ function DocumentsTab({
   // (upload_driver_document_v1 / verify_driver_document_v1 /
   // reject_driver_document_v1 in B2).
   const t = useT();
+  const papersTitleId = useId();
   const uploadDocMutation = useUploadDriverDocument();
   const verifyDocMutation = useVerifyDriverDocument();
   const decoratedDocuments = useMemo(
@@ -1733,6 +1762,13 @@ function DocumentsTab({
 
   return (
     <div>
+      {driver.user_id ? (
+        <section aria-labelledby={papersTitleId} style={{ marginBlockEnd: 18 }}>
+          <h4 id={papersTitleId} className="eyebrow">{t('driverRequests.papers.title')}</h4>
+          <p className="state__hint">{t('driverRequests.papers.intro')}</p>
+          <DriverPapers driverUserId={driver.user_id} />
+        </section>
+      ) : null}
       <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 14px 10px' }}>
         <Button
           label={t('fleet.doc.attach')}

@@ -243,6 +243,8 @@ export interface MobileV2OnboardingDocReadback {
   readonly storagePath: string | null;
   readonly correlationId: string | null;
   readonly submittedAt: string | null;
+  /** What the person who refused the paper wrote. */
+  readonly reviewReason?: string | null;
 }
 
 export interface MobileV2OnboardingVehicleReadback {
@@ -257,6 +259,7 @@ export interface MobileV2OnboardingVehicleReadback {
   readonly istimaraPath: string | null;
   readonly correlationId: string | null;
   readonly submittedAt: string | null;
+  readonly reviewReason?: string | null;
 }
 
 export interface MobileV2OnboardingVehiclePhotosReadback {
@@ -2537,6 +2540,11 @@ export function useFieldopsWalletRpc(
   });
 }
 
+function optionalText<K extends string>(key: K, raw: unknown): Partial<Record<K, string>> {
+  const text = asNonEmpty(raw);
+  return text === null ? {} : ({ [key]: text } as Record<K, string>);
+}
+
 function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -2552,6 +2560,8 @@ function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
       typeof r.requested_at === "string" && r.requested_at.trim().length > 0
         ? r.requested_at
         : null,
+    ...optionalText("reason", r.reason),
+    ...optionalText("paymentReference", r.payment_reference),
   });
 }
 
@@ -4149,6 +4159,7 @@ function parseOnboardingDoc(row: unknown): MobileV2OnboardingDocReadback | null 
     storagePath: asNonEmpty(r.storage_path),
     correlationId: asNonEmpty(r.correlation_id),
     submittedAt: asNonEmpty(r.submitted_at),
+    ...optionalText("reviewReason", r.review_reason),
   });
 }
 
@@ -4185,6 +4196,7 @@ function parseOnboardingVehicle(row: unknown): MobileV2OnboardingVehicleReadback
     istimaraPath: asNonEmpty(r.istimara_path),
     correlationId: asNonEmpty(r.correlation_id),
     submittedAt: asNonEmpty(r.submitted_at),
+    ...optionalText("reviewReason", r.review_reason),
   });
 }
 

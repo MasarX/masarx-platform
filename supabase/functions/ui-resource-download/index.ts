@@ -258,6 +258,30 @@ Deno.serve(async (req: Request) => {
     }, corsHeaders);
   }
 
+  // Identity and vehicle papers drivers send from the app. The function checks the reviewer's access.
+  if (resource === "driver_kyc_file") {
+    const { data: kycFile, error: kycFileError } = await userClient.rpc("ui_get_driver_kyc_file_v1", {
+      p_submission_id: id,
+    });
+    const kycRecord = asRecord(Array.isArray(kycFile) ? kycFile[0] : kycFile);
+    const kycBucket = getString(kycRecord?.storage_bucket);
+    const kycPath = canonicalStorageKey(kycRecord?.storage_key, kycRecord?.organization_id);
+    if (kycFileError || !isStorageBucketId(kycBucket) || !kycPath) {
+      return withCorsJson(404, { error: "Driver paper is unavailable." }, corsHeaders);
+    }
+    const { data: signedData, error: signedError } = await serviceClient.storage
+      .from(kycBucket)
+      .createSignedUrls([kycPath], expiresSeconds);
+    const signedUrl = getString(asRecord(signedData?.[0])?.signedUrl);
+    if (signedError || !signedUrl) {
+      return withCorsJson(502, { error: "Driver paper could not be opened." }, corsHeaders);
+    }
+    return withCorsJson(200, {
+      url: publicStorageUrl(signedUrl),
+      mime_type: getString(kycRecord?.mime_type) || null,
+    }, corsHeaders);
+  }
+
   const { data: registry, error: registryError } = await userClient.rpc("ui_read_registry_v1");
   if (registryError || !registry) {
     return withCorsJson(403, { error: registryError?.message ?? "Unable to load registry." }, corsHeaders);

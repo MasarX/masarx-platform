@@ -50,6 +50,13 @@ test("a national ID photo does not satisfy a policy that asks for the Iqama", ()
     .toBe("rejected");
 });
 
+test("a refused photo shows why, in the app language", () => {
+  const refused = [{ docKey: "idDoc", state: "rejected", reviewReason: "The photo is blurred" }];
+  expect(buildMobileV2KycDocs(refused, ["national_id"], EN_STRINGS)[0]!.hint).toBe("Reason: The photo is blurred");
+  expect(buildMobileV2KycDocs(refused, ["national_id"], AR_STRINGS)[0]!.hint).toBe("السبب: The photo is blurred");
+  expect(buildMobileV2KycDocs([{ ...refused[0]!, state: "approved" }], ["national_id"], EN_STRINGS)[0]!.hint).toBeUndefined();
+});
+
 test("ticks start empty, clear with the shift, and are not needed once the shift is cleared", () => {
   const base = { policyItems: items, shiftId: "shift-1" as string | null, shiftCleared: false, locale: "en-SA" };
   const { result, rerender } = renderHook((input: typeof base) => useMobileV2PreShiftChecks(input), {

@@ -280,6 +280,8 @@ export const EN_STRINGS = {
     withdraw: "Withdraw",
     withdrawA11y: "Withdraw earnings",
     latestWithdrawalHeading: "Last withdrawal",
+    refusalReason: "Reason: {reason}",
+    paymentRef: "Payment reference: {id}",
     withdrawalStates: {
       requested: "Requested",
       pending: "Pending",
@@ -3559,6 +3561,7 @@ export const EN_STRINGS = {
     uploadRequiredCta: "Add the required documents",
     uploadRequiredA11y: "Add the required documents",
     rejectedNotice: "{title}: the photo was not accepted. Take it again on a flat, dark surface.",
+    reviewReason: "Reason: {reason}",
   },
   kycVehicleScreen: {
     captureRequired: "Use the device camera to capture Istimara evidence.",

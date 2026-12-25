@@ -51,7 +51,7 @@ function docStatus(
  * asks for both needs one photo. No policy list asks for identity and licence.
  */
 export function buildMobileV2KycDocs(
-  documents: ReadonlyArray<{ readonly docKey: string; readonly state: string }>,
+  documents: ReadonlyArray<{ readonly docKey: string; readonly state: string; readonly reviewReason?: string | null }>,
   requiredDocuments: ReadonlyArray<string>,
   strings: Pick<FieldOpsStrings, "kycDocsScreen" | "selfKyc">,
 ): ReadonlyArray<MobileV2KycDocSpec> {
@@ -88,7 +88,13 @@ export function buildMobileV2KycDocs(
       required: true,
     });
   }
-  return docs;
+  // A refused photo says why, so the driver can fix it.
+  return docs.map((doc) => {
+    const reason = doc.status === "rejected"
+      ? documents.find((item) => item.docKey === doc.key && item.state === "rejected")?.reviewReason
+      : null;
+    return reason ? { ...doc, hint: copy.reviewReason.replace("{reason}", () => reason) } : doc;
+  });
 }
 
 export interface MobileV2PreShiftChecks {

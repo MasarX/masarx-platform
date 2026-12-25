@@ -281,6 +281,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     withdraw: "سحب",
     withdrawA11y: "سحب الأرباح",
     latestWithdrawalHeading: "آخر سحب",
+    refusalReason: "السبب: {reason}",
+    paymentRef: "مرجع الدفع: {id}",
     withdrawalStates: {
       requested: "تم تقديم الطلب",
       pending: "قيد الانتظار",
@@ -3580,6 +3582,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     uploadRequiredCta: "أضف الوثائق المطلوبة",
     uploadRequiredA11y: "أضف الوثائق المطلوبة",
     rejectedNotice: "{title}: لم تُقبل الصورة. أعد تصويرها على سطح مستوٍ داكن.",
+    reviewReason: "السبب: {reason}",
   },
   kycVehicleScreen: {
     captureRequired: "استخدم كاميرا الجهاز لتصوير استمارة المركبة.",
