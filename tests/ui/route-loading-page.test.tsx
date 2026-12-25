@@ -6,10 +6,15 @@ test("renders loading state with testId", () => {
   expect(screen.getByTestId("route-loading-page")).toBeInTheDocument();
 });
 
-test("sets aria-busy for accessibility", () => {
+test("marks the skeletons busy without deferring the loading message", () => {
   render(<RouteLoadingPage />);
   const el = screen.getByTestId("route-loading-page");
-  expect(el).toHaveAttribute("aria-busy", "true");
+  expect(el).not.toHaveAttribute("aria-busy", "true");
+  const busy = el.querySelector('[aria-busy="true"]');
+  expect(busy).toContainElement(screen.getByTestId("loading-state-header"));
+  for (const skeleton of el.querySelectorAll(".ui-shimmer")) {
+    expect(busy).toContainElement(skeleton);
+  }
 });
 
 test("has role status on the wrapper", () => {
