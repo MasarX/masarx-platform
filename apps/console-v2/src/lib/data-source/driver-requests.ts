@@ -47,6 +47,26 @@ export interface DriverPaper extends Record<string, unknown> {
   is_own: boolean;
 }
 
+/** A stop its driver asked to hand over. It leaves the list once the stop has moved or the request is closed. */
+export interface StopHandoverRequest {
+  id: string;
+  route_stop_id: string;
+  shipment_id: string | null;
+  tracking_number: string | null;
+  requested_by_user_id: string | null;
+  target_driver_user_id: string | null;
+  target_driver_name: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export async function listStopHandoverRequests(routeRunId: string): Promise<StopHandoverRequest[]> {
+  const live = await liveRpc<StopHandoverRequest[]>('ui_route_stop_handover_requests_v1', {
+    p_route_run_id: routeRunId,
+  });
+  return Array.isArray(live?.data) ? live.data : [];
+}
+
 export interface Page<T> {
   total: number;
   items: T[];

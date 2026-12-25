@@ -2109,7 +2109,6 @@ export function DispatchModule() {
   const driverRequests = activeRun ? (
     <RunDriverRequests
       runId={activeRun.id}
-      tasks={routeStopTasksQuery.data?.rows ?? []}
       driverLabelForId={driverDisplayName}
     />
   ) : null;

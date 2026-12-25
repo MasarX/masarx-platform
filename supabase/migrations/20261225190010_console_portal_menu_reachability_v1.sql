@@ -1,5 +1,5 @@
 -- Every Console page is in the menu, every menu item opens a page, and each item names the capability its page
--- checks. The Portal menu gains Support requests and Cash on delivery.
+-- checks. The Portal menu gains Money, Support requests and Cash on delivery.
 --
 -- Console, added: Amend and cancel, Tracking map, Exceptions, Workflows with the same steps, Reporting, Traces,
 --   UI events and All records. (/insights/telemetry only forwards to UI events, so it has no item of its own.)
@@ -7,8 +7,9 @@
 -- Console, capability corrected, only where an item still names the old one:
 --   Mobile policies and Auth email policy: settings.write (held by no role) -> settings.read
 --   Geocoding: addresses.read -> network.read. Domain events and Settings resolutions -> observability.read.
--- Portal, added: Support requests (support.read) and Cash on delivery (cod.read), for client and sender users;
---   staff find them through search.
+-- Portal, added: Money (client_statements.read) and Support requests (support.read) for client and sender users;
+--   staff find them through search. Cash on delivery (cod.read) is found through search only, because clients see
+--   their cash under Money.
 --
 -- This applies to the global menu and to every tenant, client and sender copy. Everything else in a copy
 -- stays: order, names, removed items and addresses. An item is added only when the copy has no item with its
@@ -49,7 +50,9 @@ DECLARE
     {"app": "console", "section": {"id": "platform", "label": "Platform", "label_ar": "المنصة"}, "after": null,
      "item": {"id": "platform-records", "key": "records", "href": "/platform/records", "route": "/platform/records", "icon": "database", "label": "All records", "label_ar": "كل السجلات", "capability": "settings.read"}},
     {"app": "portal", "section": {"id": "shipments", "label": "Shipments", "label_ar": "الشحنات"}, "after": "portal-labels",
-     "item": {"id": "portal-cash-on-delivery", "href": "/portal/resources/cod_entries", "icon": "wallet", "label": "Cash on delivery", "label_ar": "الدفع عند الاستلام", "resource": "cod_entries", "capability": "cod.read", "menu_scopes": ["sender", "client"]}},
+     "item": {"id": "portal-cash-on-delivery", "href": "/portal/resources/cod_entries", "icon": "wallet", "label": "Cash on delivery", "label_ar": "الدفع عند الاستلام", "resource": "cod_entries", "capability": "cod.read", "menu_scopes": []}},
+    {"app": "portal", "section": {"id": "shipments", "label": "Shipments", "label_ar": "الشحنات"}, "after": "portal-labels",
+     "item": {"id": "portal-money", "href": "/portal/money", "icon": "wallet", "label": "Money", "label_ar": "الماليات", "capability": "client_statements.read", "menu_scopes": ["sender", "client"]}},
     {"app": "portal", "section": {"id": "support", "label": "Support", "label_ar": "الدعم"}, "after": null,
      "item": {"id": "portal-support-requests", "href": "/portal/help/requests", "icon": "inbox", "label": "Support requests", "label_ar": "طلبات الدعم", "capability": "support.read", "menu_scopes": ["sender", "client"]}}
   ]$json$::jsonb;
@@ -117,7 +120,7 @@ BEGIN
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_value,
         'migration:20261225190010_console_portal_menu_reachability_v1.sql', v_row.schema_version,
-        'Put every Console page in the menu, drop the item without a page, add two Portal pages');
+        'Put every Console page in the menu, drop the item without a page, add three Portal pages');
     END IF;
   END LOOP;
 END;

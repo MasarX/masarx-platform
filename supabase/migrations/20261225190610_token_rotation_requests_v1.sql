@@ -82,6 +82,9 @@ CREATE POLICY token_rotation_requests_read ON public.token_rotation_requests FOR
   USING (organization_id = (SELECT public.current_user_org_id())
     AND (SELECT public.current_user_scope_type()) = 'tenant'
     AND (SELECT public.user_has_capability_v1('token_rotation.read')));
+-- Server jobs keep the usual row access. They have no grant on the table either.
+CREATE POLICY token_rotation_requests_service ON public.token_rotation_requests FOR ALL TO service_role
+  USING (true) WITH CHECK (true);
 
 -- Checks the caller's own reach and the capability for one organization. The organization always comes from a stored row.
 CREATE FUNCTION public.token_rotation_assert_v1(p_capability text, p_organization_id uuid)

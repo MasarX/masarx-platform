@@ -127,8 +127,8 @@ SELECT is(jsonb_array_length(pg_temp.call_as('ops', 'ui_list_messages_v1', '{"li
 -- Sending a message again.
 SELECT throws_ok(format($$SELECT pg_temp.call_as(%L, 'ui_send_message_again_v1', %L)$$, who,
   jsonb_build_object('message_id', pg_temp.i('msg_failed'))), '42501', NULL, who || ' cannot send it again')
-FROM unnest(ARRAY['ops', 'driver', 'client_admin', 'sender_user', 'far_owner']) who;
-SELECT is(pg_temp.call_as('owner', 'ui_send_message_again_v1', jsonb_build_object('message_id', pg_temp.i('msg_failed')))
+FROM unnest(ARRAY['driver', 'client_admin', 'sender_user', 'far_owner']) who;
+SELECT is(pg_temp.call_as('ops', 'ui_send_message_again_v1', jsonb_build_object('message_id', pg_temp.i('msg_failed')))
   #>> '{error,code}', 'comms_operator_initiated_disabled', 'the communication policy still decides');
 SELECT is((SELECT count(*)::int FROM public.outbound_calls WHERE context ? 'resend_of'), 0, 'a refusal sends nothing');
 SELECT public.upsert_settings_value_v1('communication_policy', 'sender', pg_temp.i('sender'),

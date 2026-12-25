@@ -5,14 +5,15 @@ import { Chip, type ChipKind } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
 import { LadderViz } from '@/components/LadderViz';
 import { ScopePill } from '@/components/ScopePill';
+import { StateView } from '@/components/StateView';
 import type { RouteRunAssignmentResponseParams } from '@/lib/api';
+import { CAP } from '@/lib/capabilities';
 import { assignmentLabel, policyScopeLabel } from '@/lib/decision-labels';
+import { useStopHandoverRequests } from '@/lib/driver-requests-queries';
 import { fill, fillNodes, HOUR_MINUTE, NUMERIC_DATE_TIME, useI18n } from '@/lib/i18n';
+import { useCapability } from '@/lib/identity';
 import type { SettingsResolution } from '@/types/domain';
 import {
-  fieldopsReassignRequestsForRun,
-  nonBlankText,
-  objectRecord,
   routeAssignmentResponseActionLabel,
   routeAssignmentResponseActions,
   shipmentShortLabel,
@@ -22,7 +23,6 @@ import {
   type RouteRunAssignmentEventRow,
   type RouteRunAssignmentRow,
   type RouteStopReassignEventRow,
-  type RouteStopTaskRow,
 } from './dispatch-model';
 
 function LimitRow({
@@ -228,51 +228,50 @@ export function RunAssignment({
   );
 }
 
-/** Stops the driver asked to hand over from the mobile app. */
+/** Stops the driver asked to hand over from the mobile app. Read with the run that is open. */
 export function RunDriverRequests({
   runId,
-  tasks,
   driverLabelForId,
 }: {
   runId: string;
-  tasks: RouteStopTaskRow[];
   driverLabelForId: (id: string | null | undefined) => string;
 }) {
   const { t, fmtNumber } = useI18n();
-  const requests = fieldopsReassignRequestsForRun(runId, tasks);
+  const canMoveStops = useCapability(CAP.ROUTES_WRITE);
+  const query = useStopHandoverRequests(runId, canMoveStops);
+  const requests = query.data ?? [];
+  if (!canMoveStops) return null;
   return (
     <section className="dispatch-side__section" data-testid="fieldops-reassign-requests-card">
       <h3 className="dispatch-side__title">
         {t('dispatch.assignment.mobileRequests')}
         {requests.length > 0 ? <span className="dispatch-count">{fmtNumber(requests.length)}</span> : null}
       </h3>
-      {requests.length === 0 ? (
+      {query.isError ? (
+        <StateView kind="error" onRetry={() => void query.refetch()} />
+      ) : query.isPending ? (
+        <StateView kind="loading" />
+      ) : requests.length === 0 ? (
         <p className="state__hint">{t('dispatch.assignment.noRequests')}</p>
       ) : (
         <ul className="dispatch-log">
-          {requests.map((task) => {
-            const metadata = objectRecord(task.metadata) ?? {};
-            const targetDriverId = nonBlankText(metadata.target_driver_user_id);
-            const reason = nonBlankText(metadata.reason) ?? nonBlankText(metadata.exception_notes);
-            const tracking = nonBlankText(metadata.tracking_number);
-            return (
-              <li key={task.id}>
-                <bdi className="mono">
-                  {tracking ??
-                    shipmentShortLabel(
-                      nonBlankText(metadata.shipment_id) ?? task.shipment_id ?? task.resource_id ?? task.id,
-                      t,
-                    )}
-                </bdi>
-                {targetDriverId ? (
-                  <span>
-                    {fill(t('dispatch.assignment.toDriver'), { driver: driverLabelForId(targetDriverId) })}
-                  </span>
-                ) : null}
-                {reason ? <span>{fill(t('dispatch.assignment.reason'), { reason })}</span> : null}
-              </li>
-            );
-          })}
+          {requests.map((request) => (
+            <li key={request.id}>
+              <bdi className="mono">
+                {request.tracking_number ?? shipmentShortLabel(request.shipment_id ?? request.route_stop_id, t)}
+              </bdi>
+              {request.target_driver_user_id ? (
+                <span>
+                  {fill(t('dispatch.assignment.toDriver'), {
+                    driver: request.target_driver_name ?? driverLabelForId(request.target_driver_user_id),
+                  })}
+                </span>
+              ) : null}
+              {request.reason ? (
+                <span>{fill(t('dispatch.assignment.reason'), { reason: request.reason })}</span>
+              ) : null}
+            </li>
+          ))}
         </ul>
       )}
     </section>

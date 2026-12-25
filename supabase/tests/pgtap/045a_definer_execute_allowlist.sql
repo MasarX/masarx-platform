@@ -1090,6 +1090,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_label_renderer_readiness_v1(text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_label_renderer_readiness_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_list_driver_kyc_v1(uuid,integer)', '{authenticated}', 'needs fleet.read in the caller tenant', 'postgres'),
+  ('public.ui_route_stop_handover_requests_v1(uuid)', '{authenticated}', 'needs routes.write in the tenant of the run', 'postgres'),
   ('public.ui_list_driver_withdrawals_v1(integer)', '{authenticated}', 'needs finance.read in the caller tenant', 'postgres'),
   ('public.ui_list_driver_app_refusals_v1(jsonb)', '{authenticated}', 'reviewed: routes.write; tenant or platform scope only', 'postgres'),
   ('public.ui_list_messages_v1(jsonb)', '{authenticated}', 'reviewed: shipments.read; tenant, client or sender scope; contact masked, no message text', 'postgres'),

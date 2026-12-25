@@ -72,6 +72,10 @@ SELECT is(pg_temp.remove('a1', 'client_webhook_policy', 'client', pg_temp.id('11
   jsonb_build_object('reason', 'x', 'expected_version_id', gen_random_uuid()))->>'error', 'settings_override_changed', 'a value changed since it was read is not removed');
 SELECT is(pg_temp.remove('a1', 'client_webhook_policy', 'global', NULL)->>'error', 'settings_override_not_removable', 'the platform default cannot be removed');
 SELECT is(pg_temp.remove('a1', 'no_such_category', 'tenant', pg_temp.id('01'))->>'error', 'settings_override_not_removable', 'an unknown category is refused');
+SELECT is(pg_temp.remove('a1', c, 'tenant', pg_temp.id('01'))->>'error', 'settings_override_not_removable', c || ' of the organization cannot be removed')
+FROM unnest(ARRAY['access_control_policy', 'mobile_shell_policy']) c;
+SELECT is(pg_temp.remove('a1', c, 'client', pg_temp.id('11'))->>'error', 'settings_override_not_removable', c || ' of a client cannot be removed')
+FROM unnest(ARRAY['access_control_policy', 'mobile_shell_policy']) c;
 SELECT ok(pg_temp.kept('client_webhook_policy', pg_temp.id('11')), 'after the refusals the value is still there');
 SELECT is(pg_temp.remove('a1', 'client_webhook_policy', 'client', pg_temp.id('11'))->>'outcome', 'removed', 'an ops admin removes it');
 SELECT ok(NOT pg_temp.kept('client_webhook_policy', pg_temp.id('11')), 'the client has no value of its own');

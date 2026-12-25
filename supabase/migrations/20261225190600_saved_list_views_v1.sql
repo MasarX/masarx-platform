@@ -74,6 +74,10 @@ CREATE POLICY ui_saved_views_shared ON public.ui_saved_views FOR SELECT TO authe
     AND scope_id IS NOT DISTINCT FROM (SELECT public.current_user_scope_id()));
 CREATE POLICY ui_saved_view_defaults_own ON public.ui_saved_view_defaults FOR ALL TO authenticated
   USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
+-- Server jobs keep the usual row access. They have no grant on the tables either.
+CREATE POLICY ui_saved_views_service ON public.ui_saved_views FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY ui_saved_view_defaults_service ON public.ui_saved_view_defaults FOR ALL TO service_role
+  USING (true) WITH CHECK (true);
 
 INSERT INTO public.table_contracts (
   table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes

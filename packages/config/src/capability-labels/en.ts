@@ -49,6 +49,7 @@ const capabilityLabelsEn = {
   },
   client_statements: {
     read: "client's own payouts and collected cash",
+  },
   client_team: {
     manage: "own team",
   },

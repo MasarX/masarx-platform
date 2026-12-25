@@ -9,7 +9,7 @@
 -- Who may: the capability the category asks for to change it. Without one, settings.write or system.write when it
 -- applies at once, and write access to the organization when it needs approval, which are the rules of
 -- ui_apply_settings_value_v1 and request_settings_change_v1. The scope is checked against the caller's own
--- organization. Platform defaults cannot be removed. No role gains a capability.
+-- organization. Platform defaults, access_control_policy and mobile_shell_policy cannot be removed. No role gains a capability.
 --
 -- Rollback: the previous release does not send removals and ignores the new column.
 --
@@ -297,7 +297,9 @@ BEGIN
     FROM public.resolve_settings_scope_context_v1(v_args->>'scope_type', NULLIF(v_args->>'scope_id', '')::uuid) LIMIT 1;
 
   SELECT * INTO v_registry FROM public.settings_category_registry r WHERE r.category = v_category;
-  IF NOT FOUND THEN
+  -- Access rules and the driver app rollout are kept per organization on purpose. Taking one away would change who
+  -- may do what with no second person to approve it.
+  IF NOT FOUND OR v_category IN ('access_control_policy', 'mobile_shell_policy') THEN
     RAISE EXCEPTION 'settings_override_not_removable' USING ERRCODE = '23514';
   END IF;
 

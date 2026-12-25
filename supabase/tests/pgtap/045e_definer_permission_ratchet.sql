@@ -44,6 +44,14 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires client or sender scope and pickups.request, returns only the caller''s own client and sender, and raises on denial (20261225190330_portal_pickup_requests_v1.sql).'),
   ('token_rotation_assert_v1',
    'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225190610_token_rotation_requests_v1.sql).'),
+  ('client_team_actor_v1',
+   'Requires an active client user with client_team.manage on the caller''s own client, and raises on denial (20261225190400_client_team_v1.sql).'),
+  ('client_updates_client_v1',
+   'Requires client_updates.manage on the caller''s own client, or clients.read or clients.write in the caller''s tenant, and raises on denial (20261225190420_client_updates_self_service_v1.sql).'),
+  ('ui_get_manual_task_options_v1',
+   'Requires tasks.write in the caller''s own tenant, and raises on denial (20261225190100_console_manual_tasks_v1.sql).'),
+  ('ui_lock_request_v1',
+   'Requires requests.write and a request of the caller''s tenant or platform scope, and raises on denial (20261225190210_console_background_work_retries_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 
@@ -71,6 +79,10 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Deletes only a list view the caller made, matched on auth.uid().'),
   ('public.ui_set_default_view_v1(text,uuid)',
    'Writes only the caller''s own default, and only for a view the caller can see.'),
+  ('public.my_account_v1()',
+   'Reads only the row of the active caller, matched on auth.uid().'),
+  ('public.my_account_update_v1(jsonb)',
+   'Writes only the row of the active caller, matched on auth.uid().'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 

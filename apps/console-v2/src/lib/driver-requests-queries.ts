@@ -51,3 +51,12 @@ export function useReviewDriverPaper() {
     },
   });
 }
+
+/** Kept under the task lists, so whatever refreshes those refreshes this too. */
+export function useStopHandoverRequests(routeRunId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['list', 'tasks', 'stop_handover', routeRunId],
+    queryFn: () => source.listStopHandoverRequests(routeRunId),
+    enabled,
+  });
+}

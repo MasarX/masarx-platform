@@ -156,6 +156,7 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/portal/marketplace/requests/new', 'marketplace_requests.write'),
   ('/portal/marketplace/settlements', 'marketplace_contracts.read'),
   ('/portal/marketplace/work-packages', 'marketplace_work_packages.read'),
+  ('/portal/money', 'client_statements.read'),
   ('/portal/operations/customer-shipment-changes', 'shipments.read'),
   ('/portal/operations/exceptions', 'tasks.read'),
   ('/portal/operations/exceptions/dispatch_exception_review', 'tasks.read'),
@@ -208,7 +209,7 @@ SELECT is_empty($$
   'every menu item names a capability some role holds');
 CREATE TEMP TABLE added_pages AS SELECT unnest(ARRAY['/operate/amend-cancel', '/operate/tracking-map', '/operate/exceptions',
   '/workflows/overlaps', '/insights/reporting', '/insights/traces', '/insights/ui-events', '/platform/records',
-  '/portal/resources/cod_entries', '/portal/help/requests']) AS address;
+  '/portal/resources/cod_entries', '/portal/money', '/portal/help/requests']) AS address;
 SELECT is_empty($$SELECT scope_type, scope_id, app, item->>'id' FROM menu_items GROUP BY 1, 2, 3, 4
    HAVING count(*) > 1 AND bool_or(address IN (SELECT address FROM added_pages))$$, 'the added items have an id of their own');
 SELECT is_empty($$SELECT address FROM menu_items JOIN added_pages USING (address)
@@ -223,10 +224,11 @@ SELECT is_empty($$
   'every stored menu, global or of a tenant, client or sender, has the added pages');
 SELECT is_empty($$SELECT scope_id FROM menu_items WHERE address = '/platform/planning-os'$$, 'no menu offers the page that does not exist');
 SELECT results_eq($$SELECT address, capability, item->'menu_scopes' FROM menu_items WHERE scope_id IS NULL AND app = 'portal'
-    AND address IN ('/portal/resources/cod_entries', '/portal/help/requests') ORDER BY 1$$,
+    AND address IN ('/portal/resources/cod_entries', '/portal/money', '/portal/help/requests') ORDER BY 1$$,
   $$VALUES ('/portal/help/requests', 'support.read', '["sender", "client"]'::jsonb),
-           ('/portal/resources/cod_entries', 'cod.read', '["sender", "client"]'::jsonb)$$,
-  'the Portal offers support requests and cash on delivery to clients and senders');
+           ('/portal/money', 'client_statements.read', '["sender", "client"]'::jsonb),
+           ('/portal/resources/cod_entries', 'cod.read', '[]'::jsonb)$$,
+  'the Portal offers support requests and money to clients and senders');
 
 CREATE FUNCTION pg_temp.test_menu() RETURNS SETOF text LANGUAGE plpgsql AS $test$
 DECLARE
