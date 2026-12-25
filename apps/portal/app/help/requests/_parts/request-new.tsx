@@ -20,6 +20,7 @@ import {
   Screen,
 } from "../../../_kit";
 import { usePortal, type Row } from "../../../_kit/client";
+import { FileField, useFileError } from "./files";
 import { canAskSupport, REQUESTS, sendMessage, text } from "./requests";
 
 export const TOPICS = [
@@ -58,6 +59,10 @@ export function NewRequest({ shipmentId }: { shipmentId: string | null }) {
   const [subject, setSubject] = React.useState("");
   const [typed, setTyped] = React.useState<string | null>(null);
   const [details, setDetails] = React.useState("");
+  const [file, setFile] = React.useState<File | null>(null);
+  /** The same details and file keep their key, so sending them again after an unclear answer adds them once. */
+  const [fileKey, setFileKey] = React.useState(() => crypto.randomUUID());
+  const fileError = useFileError();
   const [checked, setChecked] = React.useState(false);
   const [noShipment, setNoShipment] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -71,7 +76,7 @@ export function NewRequest({ shipmentId }: { shipmentId: string | null }) {
   useUnsavedChangesGuard({
     enabled: allowed,
     isSubmitting: saving || sent,
-    hasChanges: Boolean(topic || subject || details || typed),
+    hasChanges: Boolean(topic || subject || details || typed || file),
     warningMessage: t("new.leave"),
   });
 
@@ -168,12 +173,20 @@ export function NewRequest({ shipmentId }: { shipmentId: string | null }) {
         if (!caseId) throw new Error("no support case");
         setOpened(caseId);
       }
-      await sendMessage(ui, {
-        caseId,
-        body: details.trim(),
-        inbound: true,
-        known: 0,
-      });
+      if (file)
+        await ui.sendSupportCaseFile({
+          caseId,
+          file,
+          body: details.trim(),
+          idempotencyKey: fileKey,
+        });
+      else
+        await sendMessage(ui, {
+          caseId,
+          body: details.trim(),
+          inbound: true,
+          known: 0,
+        });
       setSent(true);
       router.push(
         href(
@@ -184,7 +197,7 @@ export function NewRequest({ shipmentId }: { shipmentId: string | null }) {
       );
     } catch (cause) {
       setError(
-        formatUiError(cause, t(caseId ? "new.detailsFailed" : "new.failed")),
+        fileError(cause, t(caseId ? "new.detailsFailed" : "new.failed")),
       );
     } finally {
       setSaving(false);
@@ -298,9 +311,21 @@ export function NewRequest({ shipmentId }: { shipmentId: string | null }) {
               dir="auto"
               className={cn(fieldClasses, "py-2")}
               value={details}
-              onChange={(event) => setDetails(event.target.value)}
+              onChange={(event) => {
+                setDetails(event.target.value);
+                setFileKey(crypto.randomUUID());
+              }}
             />
           </Field>
+          <FileField
+            id="request-file"
+            file={file}
+            disabled={saving}
+            onPick={(next) => {
+              setFile(next);
+              setFileKey(crypto.randomUUID());
+            }}
+          />
           {error ? (
             <Notice tone="danger" role="alert">
               {error}

@@ -32,6 +32,11 @@
       "enabled": true
     },
     {
+      "name": "support-case-files",
+      "auth_mode": "public_no_jwt",
+      "enabled": true
+    },
+    {
       "name": "ui-resource-download",
       "auth_mode": "public_no_jwt",
       "enabled": true
@@ -150,6 +155,7 @@
     "label-renderer": {"method": "POST", "status": 401, "field": "error", "value": "Missing or invalid Authorization token"},
     "label-designer-assets": {"method": "POST", "status": 400, "field": "error.code", "value": "mode_required"},
     "organization-profile": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
+    "support-case-files": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
     "ui-resource-download": {"method": "GET", "status": 401, "field": "error", "value": "Missing authorization token."},
     "metrics-echo-test": {"excluded": "The echo is feature-flagged and requires a privileged internal token. When disabled it returns an empty 404."},
     "outbound-probe-ack": {"method": "GET", "status": 200, "field": "ok", "value": true},

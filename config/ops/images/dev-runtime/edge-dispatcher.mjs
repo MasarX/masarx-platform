@@ -49,6 +49,7 @@ const workerKeys = {
   'public-shipment-tracking': [serviceRole, 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
     'PUBLIC_TRACKING_IP_HASH_SALT', 'PUBLIC_TRACKING_TURNSTILE_SECRET_KEY'],
   'resource-import-studio': [serviceRole],
+  'support-case-files': [serviceRole],
   'tenant-signup-console-request': [],
   'tenant-signup-intake': [serviceRole, 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_IP_HASH_SALT',
     'TENANT_SIGNUP_TURNSTILE_SECRET_KEY'],
