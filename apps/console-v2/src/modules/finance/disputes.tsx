@@ -7,7 +7,7 @@
 //     marketplace.resolve_dispute_v1.
 //   - Bulk `Mark resolved` opens a small modal collecting the same fields —
 //     never silently submit.
-//   - Aging chip on `submitted` and `under_review` rows derived from a tenant SLA.
+//   - Time left on working rows, counted against the tenant's promise.
 //   - Status chip tone derived from lookup `dispute_status` (added to lookups.js).
 //   - Row "Open shipment" deeplink to the related operate/shipments view.
 
@@ -18,7 +18,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import {
-  useResourceList,
+  useCompleteResourceList,
   useResourceRowsByIds,
   useResourceListsByFilters,
   useResolveSettings,
@@ -39,7 +39,9 @@ import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import { getSupabaseClient } from '@/lib/supabase';
 import { DetailRow, SeamLine } from './_shared';
-import { agingBucket } from './_matcher';
+import { financeLabel } from './_labels';
+import { FinanceTabs } from './_tabs';
+import { MAX_SHOWN_DAYS, promiseState, type PromiseState } from './_time';
 import {
   disputeDirectoryScopeFilters,
   type FinanceScopeLabelRow,
@@ -238,11 +240,14 @@ interface ResolveDraft {
   notes: string;
 }
 
+type DisputeTab = 'all' | 'open' | 'late' | 'solved';
+
 export function DisputesModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.DISPUTES_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, tCount, fmtCurrency, fmtDateTime, fmtRelative } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
+  const [tab, setTab] = useState<DisputeTab>('all');
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useNavigate();
@@ -278,7 +283,8 @@ export function DisputesModule() {
 
   const urlScope = readFinanceUrlScope();
   const backendSafeFilters = Boolean(getSupabaseClient());
-  const baseRowsQuery = useResourceList<DisputeRow>('marketplace_disputes', undefined, {
+  // Whole lists, not one page: the tabs count late disputes, so a missing page would hide some.
+  const baseRowsQuery = useCompleteResourceList<DisputeRow>('marketplace_disputes', undefined, {
     enabled: !urlScope,
   });
 
@@ -288,7 +294,7 @@ export function DisputesModule() {
   // / resolved_by_user_label) and derived state (escalation_count /
   // is_escalated / is_terminal / age_*) without duplicating them onto the
   // canonical row interface.
-  const baseDirectoryQuery = useResourceList<DisputeDirectoryRow>('dispute_directory', undefined, {
+  const baseDirectoryQuery = useCompleteResourceList<DisputeDirectoryRow>('dispute_directory', undefined, {
     enabled: !urlScope,
   });
   const scopedDirectoryQuery = useResourceListsByFilters<DisputeDirectoryRow>(
@@ -921,40 +927,57 @@ export function DisputesModule() {
     });
   }
 
+  /** Time against the promise; only a dispute someone still has to answer has one. */
+  function promiseOf(d: DisputeRow): PromiseState | null {
+    return disputeLifecycle(d.status)?.lifecycle === 'working'
+      ? promiseState(d.created_at, disputeSlaHours ?? 0, now, t, fmtNumber)
+      : null;
+  }
+
+  // `resolution` holds a resolution code, or the reason typed when a dispute was rejected.
+  function resolutionText(resolution: unknown): string {
+    return lookupRow('dispute_resolution', resolution)
+      ? financeLabel(t, 'disputeResolution', resolution)
+      : String(resolution);
+  }
+
+  function promiseTitle(d: DisputeRow): string {
+    return fill(t('financeUi.disputes.promise'), {
+      hours: fmtNumber(disputeSlaHours ?? 0),
+      time: fmtDateTime(d.created_at),
+    });
+  }
+
   function openDisputeDrawer(d: DisputeRow) {
     setOpenDisputeId(d.id);
     drawer.open(disputeDrawerOptions(d));
   }
 
   function disputeDrawerOptions(d: DisputeRow): OpenDrawerOptions {
-    // W58-Finance+Support REDO closure: aging only applies to non-terminal
-    // (working) disputes. Resolves through canonical
-    // `dispute_status.metadata.lifecycle === 'working'` (replaces inline
-    // `d.status === 'submitted' || d.status === 'under_review'` literal).
-    const aging =
-      disputeLifecycle(d.status)?.lifecycle === 'working'
-        ? agingBucket(d.created_at, now, disputeSlaHours ?? 0)
-        : null;
+    const promise = promiseOf(d);
     // W25 — surface canonical projection-derived labels (opened_by /
     // counterparty / opened_by_user) when present.
     const proj = directoryById.get(d.id);
     return {
-      title: fill(t('disputes.drawer.title'), { id: d.id }),
+      title: <bdi>{fill(t('disputes.drawer.title'), { id: d.id })}</bdi>,
       size: 'md',
       onClose: () => setOpenDisputeId(null),
       body: (
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-            <Chip label={<bdi>{d.category}</bdi>} kind={lookupTone('dispute_kind', d.category) ?? 'danger'} size="xs" />
-            <Chip label={<bdi>{d.status}</bdi>} kind={lookupTone('dispute_status', d.status) ?? 'danger'} size="xs" />
-            {aging ? (
-              <Chip
-                label={fill(t('disputes.drawer.aging'), { age: aging.label })}
-                kind={aging.tone}
-                size="xs"
-                title={fill(t('disputes.drawer.agingTitle'), { time: fmtRelative(d.created_at, now.getTime()), hours: disputeSlaHours ?? '' })}
-              />
-            ) : null}
+          {promise?.late ? (
+            <p role="status" style={{ margin: '0 0 10px', color: 'var(--danger-ink)', fontWeight: 600 }}>
+              {promise.time
+                ? fill(t('financeUi.disputes.passed'), { hours: fmtNumber(disputeSlaHours ?? 0), time: promise.time })
+                : fill(t('financeUi.disputes.passedLong'), {
+                    hours: fmtNumber(disputeSlaHours ?? 0),
+                    n: fmtNumber(MAX_SHOWN_DAYS),
+                  })}
+            </p>
+          ) : null}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            <Chip label={financeLabel(t, 'disputeKind', d.category)} kind={lookupTone('dispute_kind', d.category) ?? 'danger'} size="xs" />
+            <Chip label={financeLabel(t, 'disputeStatus', d.status)} kind={lookupTone('dispute_status', d.status) ?? 'danger'} size="xs" />
+            {promise ? <Chip label={promise.label} kind={promise.tone} size="xs" title={promiseTitle(d)} /> : null}
             {proj && proj.is_escalated ? (
               <Chip
                 label={fill(t('disputes.drawer.escalatedCount'), { n: proj.escalation_count })}
@@ -962,7 +985,7 @@ export function DisputesModule() {
                 size="xs"
                 title={
                   proj.escalation_at
-                    ? fill(t('disputes.drawer.lastEscalation'), { at: proj.escalation_at })
+                    ? fill(t('disputes.drawer.lastEscalation'), { at: fmtDateTime(proj.escalation_at) })
                     : t('disputes.drawer.escalatedForReview')
                 }
               />
@@ -985,10 +1008,10 @@ export function DisputesModule() {
             {proj?.resolved_by_user_label ? (
               <DetailRow k={t('disputes.drawer.resolvedBy')} v={<bdi>{proj.resolved_by_user_label}</bdi>} />
             ) : null}
-            {d.resolution ? <DetailRow k={t('disputes.drawer.resolution')} v={<bdi>{String(d.resolution)}</bdi>} /> : null}
+            {d.resolution ? <DetailRow k={t('disputes.drawer.resolution')} v={<bdi>{resolutionText(d.resolution)}</bdi>} /> : null}
           </div>
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('disputes.drawer.backing')}</h4>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
             <SeamLine k={t('disputes.drawer.caseRecord')} v={t('disputes.drawer.caseRecordValue')} />
             <SeamLine k={t('disputes.drawer.resolution')} v={t('disputes.drawer.resolutionValue')} />
             <SeamLine k={t('disputes.drawer.audit')} v={t('disputes.drawer.auditValue')} />
@@ -996,7 +1019,7 @@ export function DisputesModule() {
         </div>
       ),
       footer: (
-        <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+        <div style={{ display: 'flex', gap: '8px', width: '100%', flexWrap: 'wrap' }}>
           <Button
             label={t('disputes.actions.openShipment')}
             iconName="right"
@@ -1064,37 +1087,59 @@ export function DisputesModule() {
       filterable: false,
       render: (_raw, row) => {
         const ref = shipmentRefOf(row);
-        return ref ? <span className="mono">{ref}</span> : <span>—</span>;
+        return ref ? <bdi className="mono">{ref}</bdi> : <span>—</span>;
       },
     },
-    { key: 'category', label: t('disputes.columns.kind'), sortable: true, filterable: true, lookup: 'dispute_kind' },
+    { key: 'category', label: t('disputes.columns.kind'), sortable: true, filterable: true, lookup: 'dispute_kind', render: (_raw, row) => financeLabel(t, 'disputeKind', row.category) },
+    {
+      key: 'opened_by_label',
+      label: t('financeUi.disputes.raisedBy'),
+      sortable: false,
+      filterable: false,
+      render: (_raw, row) => <bdi>{directoryById.get(row.id)?.opened_by_label ?? '—'}</bdi>,
+    },
     {
       key: 'metadata.amount_sar',
       label: t('disputes.columns.amount'),
       align: 'right',
       sortable: false,
-      render: (_raw, row) => fmtCurrency(amountSarOf(row)),
+      render: (_raw, row) => <bdi>{fmtCurrency(amountSarOf(row))}</bdi>,
     },
-    { key: 'status', label: t('disputes.columns.status'), sortable: true, filterable: true, lookup: 'dispute_status' },
     {
-      key: 'aging',
-      label: t('disputes.columns.aging'),
+      key: 'status',
+      label: t('disputes.columns.status'),
+      sortable: true,
+      filterable: true,
+      lookup: 'dispute_status',
+      render: (_raw, row) => (
+        <Chip
+          label={financeLabel(t, 'disputeStatus', row.status)}
+          kind={lookupTone('dispute_status', row.status) ?? 'danger'}
+          size="xs"
+        />
+      ),
+    },
+    {
+      key: 'time_left',
+      label: t('financeUi.disputes.timeLeft'),
       sortable: false,
+      filterable: false,
       render: (_raw: unknown, row: DisputeRow): ReactNode => {
-        if (disputeLifecycle(row.status)?.lifecycle !== 'working') return null;
-        const a = agingBucket(row.created_at, now, disputeSlaHours);
-        return (
-          <Chip
-            label={a.label}
-            kind={a.tone}
-            size="xs"
-            title={fill(t('disputes.drawer.agingTitle'), { time: fmtRelative(row.created_at, now.getTime()), hours: disputeSlaHours })}
-          />
-        );
+        const promise = promiseOf(row);
+        return promise ? (
+          <Chip label={promise.label} kind={promise.tone} size="xs" title={promiseTitle(row)} />
+        ) : null;
       },
     },
     { key: 'created_at', label: t('disputes.columns.filed'), format: 'datetime', sortable: true },
   ];
+
+  const tabRows: Record<DisputeTab, DisputeRow[]> = {
+    all: rows,
+    open: rows.filter((row) => disputeLifecycle(row.status)?.lifecycle === 'working'),
+    late: rows.filter((row) => promiseOf(row)?.late === true),
+    solved: rows.filter((row) => disputeIsTerminal(row.status)),
+  };
 
   const pills: ReactNode[] = [
     <ScopePill key="scope" scopeType="tenant" scopeId={activeTenantId ?? ''} />,
@@ -1125,98 +1170,101 @@ export function DisputesModule() {
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<DisputeRow>
-          columns={columns}
-          rows={rows}
-          viewKey="marketplace_disputes"
-          entityKind="marketplace_dispute"
-          getRowClass={(r) => {
-            // W58-Finance+Support REDO closure: row-class risk gating
-            // resolves through canonical `dispute_status.metadata.lifecycle
-            // === 'working'` (replaces inline `r.status === 'submitted' ||
-            // r.status === 'under_review'` literal).
-            if (disputeLifecycle(r.status)?.lifecycle === 'working') {
-              const a = agingBucket(r.created_at, now, disputeSlaHours);
-              if (a.tone === 'danger') return 'is-risk';
-            }
-            return '';
-          }}
-          onRowClick={openDisputeDrawer}
-          rowActions={[
-            {
-              label: t('disputes.actions.openDispute'),
-              icon: 'eye',
-              kind: 'primary',
-              onClick: openDisputeDrawer,
-            },
-            {
-              label: t('disputes.actions.openShipment'),
-              icon: 'right',
-              onClick: (r) => {
-                const ref = shipmentRefOf(r);
-                if (ref) openShipment(ref);
+        <FinanceTabs
+          label={t('financeUi.disputes.tabs.label')}
+          tabs={(['all', 'open', 'late', 'solved'] as const).map((key) => ({
+            key,
+            label: t(`financeUi.disputes.tabs.${key}`),
+            count: tabRows[key].length,
+          }))}
+          active={tab}
+          onChange={setTab}
+        >
+          <DataTable<DisputeRow>
+            columns={columns}
+            rows={tabRows[tab]}
+            viewKey="marketplace_disputes"
+            entityKind="marketplace_dispute"
+            getRowClass={(r) => {
+              return promiseOf(r)?.late ? 'is-risk' : '';
+            }}
+            onRowClick={openDisputeDrawer}
+            rowActions={[
+              {
+                label: t('disputes.actions.openDispute'),
+                icon: 'eye',
+                kind: 'primary',
+                onClick: openDisputeDrawer,
               },
-            },
-            {
-              label: t('disputes.actions.acknowledge'),
-              icon: 'check',
-              capability: CAP.DISPUTES_WRITE,
-              disabled: (r) => Boolean(acknowledgeDisabledReason(r)),
-              disabledReason: acknowledgeDisabledReason,
-              onClick: (r) => acknowledgeDispute(r, 'row'),
-            },
-            {
-              label: t('common.escalate'),
-              icon: 'alert',
-              kind: 'danger',
-              capability: CAP.DISPUTES_WRITE,
-              disabled: (r) => Boolean(escalateDisabledReason(r)),
-              disabledReason: escalateDisabledReason,
-              onClick: (r) => escalateDispute(r, 'row'),
-            },
-            {
-              label: t('disputes.actions.markResolved'),
-              icon: 'check',
-              capability: CAP.DISPUTES_WRITE,
-              disabled: (r) => Boolean(resolveDisabledReason(r)),
-              disabledReason: resolveDisabledReason,
-              onClick: (r) => openResolveModal([r]),
-            },
-          ]}
-          bulkActions={[
-            {
-              label: t('disputes.actions.markResolved'),
-              icon: 'check',
-              kind: 'primary',
-              capability: CAP.DISPUTES_WRITE,
-              disabled: (rs) => rs.length === 0 || rs.some((r) => Boolean(resolveDisabledReason(r))),
-              disabledReason: (rs) => {
-                if (rs.some((r) => disputeTenantActionDisabledReason(r))) {
-                  return t('disputes.disabled.otherTenantBulk');
-                }
-                return rs.some((r) => !canResolveDispute(r))
-                  ? t('disputes.disabled.cannotResolve')
-                  : undefined;
+              {
+                label: t('disputes.actions.openShipment'),
+                icon: 'right',
+                onClick: (r) => {
+                  const ref = shipmentRefOf(r);
+                  if (ref) openShipment(ref);
+                },
               },
-              onClick: (rs) => openResolveModal(rs),
-            },
-            {
-              label: t('common.escalate'),
-              icon: 'alert',
-              capability: CAP.DISPUTES_WRITE,
-              disabled: (rs) => rs.length === 0 || rs.some((r) => Boolean(escalateDisabledReason(r))),
-              disabledReason: (rs) => {
-                if (rs.some((r) => disputeTenantActionDisabledReason(r))) {
-                  return t('disputes.disabled.otherTenantBulk');
-                }
-                return rs.some((r) => !canEscalateDispute(r))
-                  ? t('disputes.disabled.cannotEscalate')
-                  : undefined;
+              {
+                label: t('disputes.actions.acknowledge'),
+                icon: 'check',
+                capability: CAP.DISPUTES_WRITE,
+                disabled: (r) => Boolean(acknowledgeDisabledReason(r)),
+                disabledReason: acknowledgeDisabledReason,
+                onClick: (r) => acknowledgeDispute(r, 'row'),
               },
-              onClick: (rs) => openEscalateModal(rs, { forceBulk: true }),
-            },
-          ]}
-        />
+              {
+                label: t('common.escalate'),
+                icon: 'alert',
+                kind: 'danger',
+                capability: CAP.DISPUTES_WRITE,
+                disabled: (r) => Boolean(escalateDisabledReason(r)),
+                disabledReason: escalateDisabledReason,
+                onClick: (r) => escalateDispute(r, 'row'),
+              },
+              {
+                label: t('disputes.actions.markResolved'),
+                icon: 'check',
+                capability: CAP.DISPUTES_WRITE,
+                disabled: (r) => Boolean(resolveDisabledReason(r)),
+                disabledReason: resolveDisabledReason,
+                onClick: (r) => openResolveModal([r]),
+              },
+            ]}
+            bulkActions={[
+              {
+                label: t('disputes.actions.markResolved'),
+                icon: 'check',
+                kind: 'primary',
+                capability: CAP.DISPUTES_WRITE,
+                disabled: (rs) => rs.length === 0 || rs.some((r) => Boolean(resolveDisabledReason(r))),
+                disabledReason: (rs) => {
+                  if (rs.some((r) => disputeTenantActionDisabledReason(r))) {
+                    return t('disputes.disabled.otherTenantBulk');
+                  }
+                  return rs.some((r) => !canResolveDispute(r))
+                    ? t('disputes.disabled.cannotResolve')
+                    : undefined;
+                },
+                onClick: (rs) => openResolveModal(rs),
+              },
+              {
+                label: t('common.escalate'),
+                icon: 'alert',
+                capability: CAP.DISPUTES_WRITE,
+                disabled: (rs) => rs.length === 0 || rs.some((r) => Boolean(escalateDisabledReason(r))),
+                disabledReason: (rs) => {
+                  if (rs.some((r) => disputeTenantActionDisabledReason(r))) {
+                    return t('disputes.disabled.otherTenantBulk');
+                  }
+                  return rs.some((r) => !canEscalateDispute(r))
+                    ? t('disputes.disabled.cannotEscalate')
+                    : undefined;
+                },
+                onClick: (rs) => openEscalateModal(rs, { forceBulk: true }),
+              },
+            ]}
+          />
+        </FinanceTabs>
       )}
 
       {drawer.node}

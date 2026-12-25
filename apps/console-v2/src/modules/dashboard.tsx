@@ -18,13 +18,12 @@ import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
-import { KPICard } from '@/components/KPICard';
 import { DataTable } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
 import { MAX_WORK_COUNT_TILES, normalizeWorkResourceKey, selectWorkCountTiles } from '@masarx/ui/work-count-tiles';
 import { canAccessNavItem, loadNavigation } from '@/shell/navigation';
 import {
-  useDashboardKpis,
+  useDashboardPeriodFigures,
   useDashboardWorkCounts,
   useTasks,
   useResourceList,
@@ -44,12 +43,14 @@ import { formatDecisionCategory } from '@/shell/Statusbar';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import * as api from '@/lib/api';
 import { objectRecord } from '@/lib/data-source';
+import { SEED_MODE_ENABLED } from '@/lib/seed-loader';
 import { asNonEmptyString } from '@/lib/data-source/shared';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
 import { serviceLabel } from './operate/recovery-labels';
 import { isShipmentRisk } from './operate/shipments';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { widgetSpans, type WidgetSize } from './dashboard-layout';
+import { PeriodFigureCards } from './period-figures';
 import './dashboard.css';
 
 type WidgetKind =
@@ -127,7 +128,20 @@ const DEFAULT_VIEWS: Record<string, View> = {
 };
 
 // Labels live in the catalog under dashboard.range.<id> and dashboard.refresh.<id>.
-const TIME_RANGES = ['15m', '1h', '24h', '7d', '30d'] as const;
+const TIME_RANGES = { '15m': 15, '1h': 60, '24h': 1_440, '7d': 10_080, '30d': 43_200 } as const;
+type TimeRange = keyof typeof TIME_RANGES;
+
+/** Widgets that count or list what happened in the picked period. The others show the current state. */
+const PERIOD_WIDGETS: WidgetKind[] = ['kpi_strip', 'activity_feed', 'counter_board'];
+
+const DAY_HOUR_MINUTE: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', ...HOUR_MINUTE };
+
+/** Rows of the last `minutes`. Sample rows have fixed times, so their period ends at the newest one. */
+function rowsInPeriod<T extends object>(rows: T[], field: keyof T, minutes: number): T[] {
+  const times = rows.map((row) => Date.parse(String(row[field] ?? '')) || 0);
+  const from = (SEED_MODE_ENABLED ? Math.max(...times) : Date.now()) - minutes * 60_000;
+  return rows.filter((_, index) => times[index]! >= from);
+}
 
 const REFRESH_OPTS = [
   { id: 'off', ms: 0 },
@@ -176,7 +190,7 @@ export function DashboardModule() {
 
   const [views, setViews] = useState<Record<string, View>>(() => loadViews());
   const [activeViewId, setActiveViewId] = useState<string>(() => loadActive() || 'my_day');
-  const [timeRange, setTimeRange] = useState<string>('24h');
+  const [timeRange, setTimeRange] = useState<TimeRange>('24h');
   const [refresh, setRefresh] = useState<string>('off');
   const [editMode, setEditMode] = useState<boolean>(false);
   const [freshness, setFreshness] = useState<number>(() => Date.now());
@@ -212,7 +226,7 @@ export function DashboardModule() {
   function openTimeRange() {
     palette.open({
       placeholder: t('dashboard.menu.timeRange'),
-      items: TIME_RANGES.map((r) => ({
+      items: (Object.keys(TIME_RANGES) as TimeRange[]).map((r) => ({
         label: t(`dashboard.range.${r}`),
         key: r,
         section: t('dashboard.toolbar.range'),
@@ -401,7 +415,7 @@ export function DashboardModule() {
                 onPick: (it) => it.onPick?.(),
               });
             }}
-            time={`${timeRange}-${freshness}`}
+            range={timeRange}
           />
         ))}
       </div>
@@ -549,8 +563,7 @@ interface WidgetCardProps {
   onMoveDown: () => void;
   onConfigure: () => void;
   onRemove: () => void;
-  /** Bumped externally to force-refresh time-driven widgets. */
-  time: string;
+  range: TimeRange;
 }
 
 function WidgetCard({
@@ -564,7 +577,7 @@ function WidgetCard({
   onMoveDown,
   onConfigure,
   onRemove,
-  time,
+  range,
 }: WidgetCardProps) {
   const { t } = useI18n();
   const title = widgetTitle(widget, t);
@@ -578,10 +591,12 @@ function WidgetCard({
         node?.style.setProperty('--dash-span', String(span.wide));
         node?.style.setProperty('--dash-span-narrow', String(span.narrow));
       }}
-      data-time={time}
     >
       <div className="dash-widget__head">
         <h2 className="eyebrow dash-widget__title">{title}</h2>
+        {!editMode && PERIOD_WIDGETS.includes(widget.kind) ? (
+          <span className="dash-widget__range">{t(`dashboard.range.${range}`)}</span>
+        ) : null}
         {editMode ? (
           <div className="dash-widget__edit-actions">
             <button className="icon-btn" type="button" onClick={onCycleSize} title={t('dashboard.widget.resize')} aria-label={`${(widget.size || 'm').toUpperCase()}. ${t('dashboard.widget.resize')}: ${title}`}>
@@ -608,7 +623,7 @@ function WidgetCard({
         ) : null}
       </div>
       <div className="dash-widget__body" tabIndex={0} role="region" aria-label={title}>
-        <WidgetBody widget={widget} />
+        <WidgetBody widget={widget} minutes={TIME_RANGES[range]} />
       </div>
     </div>
   );
@@ -657,19 +672,19 @@ function widgetTitle(w: Widget, t: Translate): string {
   }
 }
 
-function WidgetBody({ widget }: { widget: Widget }) {
+function WidgetBody({ widget, minutes }: { widget: Widget; minutes: number }) {
   const { t } = useI18n();
   switch (widget.kind) {
     case 'kpi_strip':
-      return <KpiStripWidget />;
+      return <KpiStripWidget minutes={minutes} />;
     case 'queue':
       return <QueueWidget config={widget.config ?? {}} />;
     case 'activity_feed':
-      return <ActivityFeedWidget config={widget.config ?? {}} />;
+      return <ActivityFeedWidget config={widget.config ?? {}} minutes={minutes} />;
     case 'status_grid':
       return <StatusGridWidget />;
     case 'counter_board':
-      return <CounterBoardWidget config={widget.config ?? {}} />;
+      return <CounterBoardWidget config={widget.config ?? {}} minutes={minutes} />;
     case 'scope_card':
       return <ScopeCardWidget config={widget.config ?? {}} />;
     case 'commands':
@@ -702,24 +717,16 @@ function widgetState(read: WidgetRead, emptyHint?: string): ReactNode {
   return null;
 }
 
-function KpiStripWidget() {
+function KpiStripWidget({ minutes }: { minutes: number }) {
   const { t } = useI18n();
-  const query = useDashboardKpis();
-  const { data } = query;
-  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noKpis'));
+  const { scope } = useIdentity();
+  const query = useDashboardPeriodFigures(minutes, scope.tenant?.id);
+  const figures = query.data?.figures ?? [];
+  const state = widgetState(query, figures.length ? undefined : t('dashboard.widget.noKpis'));
   if (state) return state;
   return (
     <div className="kpi-strip" style={{ borderTop: 'none' }}>
-      {(data ?? []).map((k) => (
-        <KPICard
-          key={k.key}
-          label={k.label}
-          value={k.value as string | number}
-          tone={(k.tone as 'good' | 'warn' | 'danger' | 'info' | 'neutral' | undefined) || 'neutral'}
-          delta={k.delta}
-          spark={k.spark}
-        />
-      ))}
+      <PeriodFigureCards figures={figures} />
     </div>
   );
 }
@@ -884,7 +891,7 @@ function QueueWidget({ config }: { config: Record<string, unknown> }) {
   return <div className="state__hint" style={{ padding: '12px' }}>{t('dashboard.widget.queueNotConfigured')}</div>;
 }
 
-function ActivityFeedWidget({ config }: { config: Record<string, unknown> }) {
+function ActivityFeedWidget({ config, minutes }: { config: Record<string, unknown>; minutes: number }) {
   const cfg = config as { source?: string; limit?: number };
   const limit = cfg.limit || 10;
   const canReadDecisionLog = useCapability(CAP.OBSERVABILITY_READ);
@@ -893,19 +900,19 @@ function ActivityFeedWidget({ config }: { config: Record<string, unknown> }) {
 
   if (cfg.source === 'decision_log') {
     return canReadDecisionLog ? (
-      <DecisionLogFeed limit={limit} />
+      <DecisionLogFeed limit={limit} minutes={minutes} />
     ) : (
       <StateView kind="denied" capability={CAP.OBSERVABILITY_READ} />
     );
   }
   if (cfg.source === 'audit_log') {
     return canReadAuditLog ? (
-      <AuditLogFeed limit={limit} />
+      <AuditLogFeed limit={limit} minutes={minutes} />
     ) : (
       <StateView kind="denied" capability={CAP.AUDIT_LOG_READ} hint={t('dashboard.widget.auditDenied')} />
     );
   }
-  if (cfg.source === 'webhook_inbox') return <WebhookInboxFeed limit={limit} />;
+  if (cfg.source === 'webhook_inbox') return <WebhookInboxFeed limit={limit} minutes={minutes} />;
   return <div className="state__hint" style={{ padding: '12px' }}>{t('dashboard.widget.activityNotConfigured')}</div>;
 }
 
@@ -913,8 +920,8 @@ function ActivityFeedWidget({ config }: { config: Record<string, unknown> }) {
  * A feed row's clock time from the locale formatter, never a split date string: Arabic dates
  * separate with "،", not ",". The `<bdi>` keeps it in place in Arabic rows (#2466).
  */
-export function FeedTime({ at }: { at: unknown }) {
-  const { fmtTime } = useI18n();
+export function FeedTime({ at, withDate = false }: { at: unknown; withDate?: boolean }) {
+  const { fmtTime, fmtDateTime } = useI18n();
   return (
     <span
       className="activity-row__time"
@@ -925,7 +932,7 @@ export function FeedTime({ at }: { at: unknown }) {
         fontVariantNumeric: 'tabular-nums',
       }}
     >
-      <bdi>{fmtTime(String(at ?? ''), HOUR_MINUTE)}</bdi>
+      <bdi>{withDate ? fmtDateTime(String(at ?? ''), DAY_HOUR_MINUTE) : fmtTime(String(at ?? ''), HOUR_MINUTE)}</bdi>
     </span>
   );
 }
@@ -976,18 +983,18 @@ function settingsResolutionLabel(value: unknown, t: Translate): string {
   return fill(t('dashboard.setting.resolution'), { id: token.slice(-6).toUpperCase() });
 }
 
-function DecisionLogFeed({ limit }: { limit: number }) {
+function DecisionLogFeed({ limit, minutes }: { limit: number; minutes: number }) {
   const { t, locale } = useI18n();
   const go = useConsoleNavigator();
   const query = useDecisionLog({ limit });
-  const { data } = query;
-  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noDecisions'));
+  const rows = rowsInPeriod(query.data ?? [], 'timestamp', minutes);
+  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noDecisions'));
   if (state) return state;
   return (
     <div className="activity-feed">
-      {(data ?? []).map((d) => (
+      {rows.map((d) => (
         <button key={String(d.id)} type="button" className="activity-row" onClick={() => go('/insights/decisions')}>
-          <FeedTime at={d.timestamp} />
+          <FeedTime at={d.timestamp} withDate={minutes > 1_440} />
           <Chip
             size="xs"
             kind="info"
@@ -1005,18 +1012,18 @@ function DecisionLogFeed({ limit }: { limit: number }) {
   );
 }
 
-function AuditLogFeed({ limit }: { limit: number }) {
+function AuditLogFeed({ limit, minutes }: { limit: number; minutes: number }) {
   const { user } = useIdentity();
   const { t } = useI18n();
   const query = useAuditLog({ limit });
-  const { data } = query;
-  const state = widgetState(query, data?.length ? undefined : t('dashboard.widget.noAudit'));
+  const rows = rowsInPeriod(query.data ?? [], 'occurred_at', minutes);
+  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noAudit'));
   if (state) return state;
   return (
     <div className="activity-feed">
-      {((data ?? []) as Array<Record<string, unknown>>).map((a, i) => (
+      {rows.map((a, i) => (
         <div key={`${a.id ?? i}`} className="activity-row">
-          <FeedTime at={a.occurred_at} />
+          <FeedTime at={a.occurred_at} withDate={minutes > 1_440} />
           <Chip size="xs" label={catalogLabel(t, 'dashboard.audit.operation', String(a.op).toUpperCase()) ?? t('dashboard.audit.operation.other')} />
           <span style={{ fontSize: '11px', flex: 1 }}>
             {formatAuditSubject(a.table, t)} · <bdi>{formatAuditReference(a.pk, t)}</bdi>
@@ -1043,10 +1050,10 @@ function formatAuditReference(value: unknown, t: Translate): string {
   return fill(t('dashboard.audit.recordRef'), { id: token.slice(-6).toUpperCase() });
 }
 
-function WebhookInboxFeed({ limit }: { limit: number }) {
+function WebhookInboxFeed({ limit, minutes }: { limit: number; minutes: number }) {
   const { t } = useI18n();
-  const query = useResourceList<Record<string, unknown>>('webhook_inbox');
-  const rows = (query.data?.rows ?? []).slice(0, limit);
+  const query = useResourceList<Record<string, unknown>>('webhook_inbox', { sort: { key: 'created_at', dir: 'desc' }, page_size: limit });
+  const rows = rowsInPeriod(query.data?.rows ?? [], 'created_at', minutes);
   const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noWebhooks'));
   if (state) return state;
   return (
@@ -1055,7 +1062,7 @@ function WebhookInboxFeed({ limit }: { limit: number }) {
         const status = wb.processing_status ?? wb.status;
         return (
           <div key={`${wb.id ?? i}`} className="activity-row">
-            <FeedTime at={wb.created_at ?? wb.received_at} />
+            <FeedTime at={wb.created_at} withDate={minutes > 1_440} />
             <Chip
               size="xs"
               kind={status === 'processed' ? 'good' : status === 'dead_letter' ? 'danger' : 'neutral'}
@@ -1103,22 +1110,19 @@ function StatusGridWidget() {
   );
 }
 
-function RouteRunsCounters() {
-  const { t } = useI18n();
-  const query = useResourceList<Record<string, unknown>>('route_runs');
-  const rows = query.data?.rows ?? [];
-  const state = widgetState(query, rows.length ? undefined : t('dashboard.widget.noRouteRuns'));
+function RouteRunsCounters({ minutes }: { minutes: number }) {
+  const { t, fmtNumber } = useI18n();
+  const { scope } = useIdentity();
+  const query = useDashboardPeriodFigures(minutes, scope.tenant?.id);
+  const counts = query.data?.route_runs ?? {};
+  if (query.data && !query.data.route_runs) return <StateView kind="denied" capability={CAP.ROUTES_READ} />;
+  const state = widgetState(query, Object.keys(counts).length ? undefined : t('dashboard.widget.noRouteRuns'));
   if (state) return state;
-  const counts: Record<string, number> = {};
-  rows.forEach((r) => {
-    const status = String(r.status);
-    counts[status] = (counts[status] || 0) + 1;
-  });
   return (
     <div className="counter-board">
       {Object.entries(counts).map(([k, v]) => (
         <div key={k} className="counter">
-          <div className="counter__value">{v}</div>
+          <div className="counter__value">{fmtNumber(v)}</div>
           <div className="counter__label">{catalogLabel(t, 'dashboard.runStatus', k) ?? humanizeKey(k)}</div>
         </div>
       ))}
@@ -1126,13 +1130,13 @@ function RouteRunsCounters() {
   );
 }
 
-function CodCounters() {
+function CodCounters({ minutes }: { minutes: number }) {
   const { fmtCurrency, t } = useI18n();
   const { scope } = useIdentity();
   // No hardcoded tenant fallback. In seed mode scope.tenant.id is populated
   // from seed.current_scope; in live mode IdentityProvider hydrates from
   // the real Supabase session. Empty string signals pre-auth/unset state.
-  const query = useCodSummary({ tenant: scope.tenant?.id ?? '' });
+  const query = useCodSummary({ tenant: scope.tenant?.id ?? '' }, minutes);
   const state = widgetState(query);
   if (state) return state;
   const { data } = query;
@@ -1147,11 +1151,11 @@ function CodCounters() {
   );
 }
 
-function CounterBoardWidget({ config }: { config: Record<string, unknown> }) {
+function CounterBoardWidget({ config, minutes }: { config: Record<string, unknown>; minutes: number }) {
   const cfg = config as { source?: string };
   const { t } = useI18n();
-  if (cfg.source === 'route_runs') return <RouteRunsCounters />;
-  if (cfg.source === 'cod') return <CodCounters />;
+  if (cfg.source === 'route_runs') return <RouteRunsCounters minutes={minutes} />;
+  if (cfg.source === 'cod') return <CodCounters minutes={minutes} />;
   return <div className="state__hint" style={{ padding: '12px' }}>{t('dashboard.widget.counterNotConfigured')}</div>;
 }
 

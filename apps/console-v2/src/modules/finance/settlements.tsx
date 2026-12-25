@@ -26,7 +26,7 @@
 //     `public.v_settlement_batch_summary`, migration
 //     202604301120_v_settlement_batch_summary.sql) joined to each row by id.
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -47,11 +47,15 @@ import { useDrawer, useModal, type OpenDrawerOptions } from '@/hooks/useOverlay'
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { getLookups, lookupRow, type CreateSettlementBatchArgs } from '@/lib/api';
 import { getSupabaseClient } from '@/lib/supabase';
 import { DetailRow, SeamLine } from './_shared';
 import { agingBucket, varianceState } from './_matcher';
+import { financeLabel } from './_labels';
+import { waitingLabel } from './_time';
+import { ApproveBatchesForm } from './settlements-approve';
+import { SettlementBoard, SettlementList, SettlementTotals, type BatchView } from './settlements-overview';
 import {
   type FinanceScopeLabelRow,
   financeUrlScopeLabel,
@@ -72,7 +76,7 @@ import {
  * seed update. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT) +
  * §6 (row-driven by configuration).
  */
-function deriveStepperStages(): StepperStage[] {
+function deriveStepperStages(t: Translate): StepperStage[] {
   type StatusLookupRow = {
     value: string;
     label?: string;
@@ -84,7 +88,7 @@ function deriveStepperStages(): StepperStage[] {
     .filter((r) => r.metadata?.is_stepper_stage === true)
     .slice()
     .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER))
-    .map((r) => ({ id: r.value, label: r.label ?? r.value }));
+    .map((r) => ({ id: r.value, label: financeLabel(t, 'settlementStatus', r.value) }));
 }
 
 /**
@@ -98,7 +102,7 @@ function deriveStepperStages(): StepperStage[] {
  * AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT) + §6 (row-driven by configuration).
  */
 type KanbanColumn = { id: string; label: string };
-function deriveKanbanColumns(): ReadonlyArray<KanbanColumn> {
+function deriveKanbanColumns(t: Translate): ReadonlyArray<KanbanColumn> {
   type StatusLookupRow = {
     value: string;
     label: string;
@@ -110,7 +114,7 @@ function deriveKanbanColumns(): ReadonlyArray<KanbanColumn> {
     .filter((r) => r.metadata?.is_kanban_column === true)
     .slice()
     .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER))
-    .map((r) => ({ id: r.value, label: r.label }));
+    .map((r) => ({ id: r.value, label: financeLabel(t, 'settlementStatus', r.value) }));
 }
 
 // W11-1 / W8-4 — schema-drift closure per `__audit__/SCHEMA-DRIFT/FINANCE.md` §10.
@@ -146,6 +150,7 @@ interface SettlementBatchRow extends Record<string, unknown> {
  */
 interface SettlementBatchSummaryRow extends Record<string, unknown> {
   id: string;
+  currency?: string | null;
   organization_id: string | null;
   kind: string | null;
   scope_type: string | null;
@@ -263,11 +268,6 @@ function settlementAllows(
   return settlementLifecycle(status)?.[capability] === true;
 }
 
-function settlementStatusLabel(status: unknown): string {
-  const value = String(status ?? '');
-  return lookupRow('settlement_status', value)?.label ?? value;
-}
-
 type SettlementTransitionAction = {
   value: string;
   label: string;
@@ -324,7 +324,8 @@ export function SettlementsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.SETTLEMENTS_READ);
   const { scope, currentTenantId } = useIdentity();
-  const { t, tCount, fmtCurrency } = useI18n();
+  const { t, tCount, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
+  const [view, setView] = useState<'board' | 'list'>('board');
   const drawer = useDrawer();
   const modal = useModal();
   const [activeDrawer, setActiveDrawer] = useState<SettlementDrawerState>(null);
@@ -424,13 +425,13 @@ export function SettlementsModule() {
   // W73-Finance Cycle F-R-13 closure (P2-3): kanban columns derived from
   // canonical `settlement_status` lookup rows. Computed once per mount;
   // backing seed-raw rows are static so no extra deps are required.
-  const kanbanColumns = useMemo<ReadonlyArray<KanbanColumn>>(() => deriveKanbanColumns(), []);
+  const kanbanColumns = useMemo<ReadonlyArray<KanbanColumn>>(() => deriveKanbanColumns(t), [t]);
 
   // W75-Finance Cycle F-R-15 closure (P2): detail-drawer Stepper stages
   // derived from canonical `settlement_status.metadata.is_stepper_stage`.
   // Computed once per mount; backing seed-raw rows are static so no extra
   // deps are required. AGENTS.md §2 + §4 + §6.
-  const stepperStages = useMemo<StepperStage[]>(() => deriveStepperStages(), []);
+  const stepperStages = useMemo<StepperStage[]>(() => deriveStepperStages(t), [t]);
 
   // Phase B5/C4 mutation hooks — Approve (apply_settlement_v1) and Reject
   // (reject_settlement_v1). Each invalidates `settlement_batches` on success
@@ -440,6 +441,8 @@ export function SettlementsModule() {
   const applyMutation = useApplySettlement();
   const rejectMutation = useRejectSettlement();
   const varianceThreshold = varianceThresholdSar ?? 0;
+  // Kept current on every render, so an open approval dialog checks fresh data.
+  const approvalBlockRef = useRef<(id: string) => string | undefined>(() => undefined);
 
   useEffect(() => {
     if (
@@ -612,13 +615,13 @@ export function SettlementsModule() {
                     borderBottom: '1px solid var(--line)',
                   }}
                 >
-                  <span className="mono" style={{ width: '120px' }}>{b.id}</span>
-                  <span style={{ flex: 1, fontSize: '11.5px' }}>{`${b.kind} · ${s.scope_type ?? b.scope_type ?? '—'}`}</span>
+                  <bdi className="mono" style={{ minWidth: '80px', overflowWrap: 'anywhere' }}>{b.id}</bdi>
+                  <span style={{ flex: 1, fontSize: '11.5px' }}>{`${financeLabel(t, 'settlementKind', b.kind)} · ${financeLabel(t, 'scopeType', s.scope_type ?? b.scope_type)}`}</span>
                   <span
                     className="mono"
                     style={{ color: v.tone === 'danger' ? 'var(--danger-ink)' : undefined }}
                   >
-                    {fmtCurrency(v.delta)}
+                    <bdi>{fmtCurrency(v.delta)}</bdi>
                   </span>
                 </div>
               );
@@ -921,10 +924,98 @@ export function SettlementsModule() {
     modal.open({ title: t('settlements.create.title'), body: <NewBatchForm /> });
   }
 
-  function openCardDrawer(item: SettlementBatchRow) {
+  function openBatch(id: string) {
+    const item = rows.find((row) => row.id === id);
+    if (!item) return;
     setActiveDrawer({ kind: 'batch', batchId: item.id });
     drawer.open(cardDrawerOptions(item));
   }
+
+  function approveBatch(item: SettlementBatchRow) {
+    const disabledReason = approveDisabledReason(item);
+    if (disabledReason) {
+      pushToast(disabledReason, 'warn');
+      return;
+    }
+    applyMutation.mutate(
+      { settlement_batch_id: item.id },
+      {
+        onSuccess: (res) => {
+          setActiveDrawer({ kind: 'batch', batchId: item.id });
+          pushToast(fill(t('settlements.toast.applied'), { id: res.settlement_batch_id }), 'good');
+        },
+        onError: (err: Error) => pushToast(err.message, 'danger'),
+      },
+    );
+  }
+
+  // List approval, for one row or many. Each batch still passes its own approval check. A batch over the difference limit is
+  // left out, so its difference is always reviewed in the batch panel first.
+  function bulkApproveDisabledReason(selected: BatchView[]): string | undefined {
+    return (
+      selected.map(approveDisabledReason).find(Boolean) ??
+      (selected.some((row) => row.needsReview) ? t('financeUi.settlements.bulk.reviewFirst') : undefined)
+    );
+  }
+
+  function openBulkApproveModal(selected: BatchView[]) {
+    const disabledReason = bulkApproveDisabledReason(selected);
+    if (disabledReason || selected.length === 0) {
+      if (disabledReason) pushToast(disabledReason, 'warn');
+      return;
+    }
+    modal.open({
+      title: t('financeUi.settlements.bulk.title'),
+      body: (
+        <ApproveBatchesForm
+          batches={selected}
+          blockedReason={(id) => approvalBlockRef.current(id)}
+          approve={(id) => applyMutation.mutateAsync({ settlement_batch_id: id })}
+          onClose={() => modal.close()}
+        />
+      ),
+    });
+  }
+
+  function toBatchView(item: SettlementBatchRow): BatchView {
+    const s = summaryFor(item.id);
+    const variance = deriveVariance(item);
+    const canWait =
+      (lookupRow('settlement_status', item.status)?.metadata as { is_aging_eligible?: boolean } | undefined)
+        ?.is_aging_eligible === true;
+    const age = canWait && item.updated_at ? waitingLabel(item.updated_at, now, fmtNumber) : null;
+    return {
+      id: item.id,
+      organization_id: item.organization_id ?? s.organization_id,
+      kind: item.kind,
+      scope_type: s.scope_type ?? item.scope_type ?? '',
+      status: item.status,
+      currency: s.currency ?? undefined,
+      expected_amount: s.expected_amount,
+      collected_amount: s.collected_amount,
+      difference: variance.delta,
+      posted_at: s.posted_at,
+      updated_at: item.updated_at,
+      variance,
+      needsReview: s.variance_flag || variance.exceeds_threshold,
+      waiting: age
+        ? {
+            label: age,
+            tone: agingBucket(item.updated_at!, now, lockApprovalSlaHours!).tone,
+            title: fill(t('settlements.card.lockedFor'), { age, hours: lockApprovalSlaHours! }),
+          }
+        : null,
+    };
+  }
+  const batches = rows.map(toBatchView);
+  approvalBlockRef.current = (id) => {
+    const batch = batches.find((row) => row.id === id);
+    if (!batch) return t('settlements.reasons.approveNotAllowed');
+    const tenantReason = settlementTenantActionDisabledReason(batch);
+    if (tenantReason) return tenantReason;
+    if (!settlementAllows(batch.status, 'allows_approve')) return t('settlements.reasons.approveNotAllowed');
+    return batch.needsReview ? t('financeUi.settlements.bulk.reviewFirst') : undefined;
+  };
 
   function cardDrawerOptions(item: SettlementBatchRow): OpenDrawerOptions {
     const v = deriveVariance(item);
@@ -938,12 +1029,12 @@ export function SettlementsModule() {
         <div>
           <Stepper stages={stepperStages} current={item.status} />
           <div className="card" style={{ marginTop: '14px' }}>
-            <DetailRow k={t('settlements.detail.status')} v={<bdi>{settlementStatusLabel(item.status)}</bdi>} />
+            <DetailRow k={t('settlements.detail.status')} v={financeLabel(t, 'settlementStatus', item.status)} />
             {typeof item.status_reason === 'string' && item.status_reason.trim() ? (
               <DetailRow k={t('settlements.detail.statusReason')} v={<bdi>{item.status_reason.trim()}</bdi>} />
             ) : null}
-            <DetailRow k={t('settlements.detail.kind')} v={<bdi>{item.kind}</bdi>} />
-            <DetailRow k={t('settlements.detail.scope')} v={<bdi>{s.scope_type ?? item.scope_type ?? '—'}</bdi>} />
+            <DetailRow k={t('settlements.detail.kind')} v={financeLabel(t, 'settlementKind', item.kind)} />
+            <DetailRow k={t('settlements.detail.scope')} v={financeLabel(t, 'scopeType', s.scope_type ?? item.scope_type)} />
             <DetailRow k={t('settlements.detail.expected')} v={<bdi>{fmtCurrency(s.expected_amount)}</bdi>} />
             <DetailRow k={t('settlements.detail.collected')} v={<bdi>{fmtCurrency(s.collected_amount)}</bdi>} />
             <DetailRow k={t('settlements.detail.remitted')} v={<bdi>{fmtCurrency(s.remitted_amount)}</bdi>} />
@@ -962,10 +1053,10 @@ export function SettlementsModule() {
                 danger={v.tone === 'danger'}
               />
             ) : null}
-            <DetailRow k={t('settlements.detail.posted')} v={<bdi>{s.posted_at ? String(s.posted_at) : '—'}</bdi>} />
+            <DetailRow k={t('settlements.detail.posted')} v={<bdi>{s.posted_at ? fmtDateTime(String(s.posted_at)) : '—'}</bdi>} />
           </div>
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('settlements.backing.title')}</h4>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
             <SeamLine k={t('settlements.backing.summary')} v={t('settlements.backing.summaryValue')} />
             <SeamLine k={t('settlements.backing.expectedAmount')} v={t('settlements.backing.expectedAmountValue')} />
             <SeamLine k={t('settlements.backing.lifecycle')} v={t('settlements.backing.lifecycleValue')} />
@@ -983,7 +1074,7 @@ export function SettlementsModule() {
             return (
               <Button
                 key={action.value}
-                label={action.label}
+                label={financeLabel(t, 'settlementAction', action.value)}
                 iconName="arrowR"
                 kind="ghost"
                 capability={CAP.SETTLEMENTS_WRITE}
@@ -1009,7 +1100,7 @@ export function SettlementsModule() {
                       onSuccess: (res) => {
                         setActiveDrawer({ kind: 'batch', batchId: item.id });
                         pushToast(
-                          fill(t('settlements.toast.moved'), { status: res.status ?? toStatus, id: res.settlement_batch_id }),
+                          fill(t('settlements.toast.moved'), { status: financeLabel(t, 'settlementStatus', res.status ?? toStatus), id: res.settlement_batch_id }),
                           'good',
                         );
                       },
@@ -1027,23 +1118,7 @@ export function SettlementsModule() {
             capability={CAP.SETTLEMENTS_WRITE}
             disabled={Boolean(approveDisabledReason(item))}
             title={approveDisabledReason(item)}
-            onClick={() => {
-              const disabledReason = approveDisabledReason(item);
-              if (disabledReason) {
-                pushToast(disabledReason, 'warn');
-                return;
-              }
-              applyMutation.mutate(
-                { settlement_batch_id: item.id },
-                {
-                  onSuccess: (res) => {
-                    setActiveDrawer({ kind: 'batch', batchId: item.id });
-                    pushToast(fill(t('settlements.toast.applied'), { id: res.settlement_batch_id }), 'good');
-                  },
-                  onError: (err: Error) => pushToast(err.message, 'danger'),
-                },
-              );
-            }}
+            onClick={() => approveBatch(item)}
           />
           <Button
             label={t('common.reject')}
@@ -1082,6 +1157,19 @@ export function SettlementsModule() {
         moduleKey="settlements"
         pills={pills}
         actions={[
+          <div key="view" role="group" aria-label={t('financeUi.settlements.views')} style={{ display: 'flex', gap: '4px' }}>
+            {(['board', 'list'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`btn ${view === key ? '' : 'btn--ghost'}`}
+                aria-pressed={view === key}
+                onClick={() => setView(key)}
+              >
+                {t(`financeUi.settlements.${key}`)}
+              </button>
+            ))}
+          </div>,
           <Button key="variance" label={t('settlements.variance.title')} iconName="alert" kind="ghost" onClick={openVarianceSummary} />,
           <Button key="new" label={t('settlements.create.action')} iconName="plus" kind="primary" capability={CAP.SETTLEMENTS_WRITE} onClick={openNewBatchModal} />,
         ]}
@@ -1090,81 +1178,53 @@ export function SettlementsModule() {
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
-        <div className="kanban">
-          {kanbanColumns.map((stage) => {
-            const items = rows.filter((r) => r.status === stage.id);
-            // W73-Finance Cycle F-R-13 closure (P1-2): aging chip eligibility
-            // resolves through canonical `settlement_status` metadata
-            // (`is_aging_eligible: true` on `locked`). Previously gated by
-            // an inline `stage.id === 'locked'` literal.
-            const stageRow = lookupRow('settlement_status', stage.id);
-            const stageAgingEligible =
-              (stageRow?.metadata as { is_aging_eligible?: boolean } | undefined)
-                ?.is_aging_eligible === true;
-            return (
-              <div key={stage.id} className="kanban__col">
-                <div className="kanban__col-head">
-                  <span className="kanban__col-title"><bdi>{stage.label}</bdi></span>
-                  <span className="kanban__col-count">{`· ${items.length}`}</span>
-                </div>
-                <div className="kanban__col-body">
-                  {items.map((item) => {
-                    const s = summaryFor(item.id);
-                    const v = deriveVariance(item);
-                    const showVariance = s.variance_flag || v.exceeds_threshold;
-                    const aging =
-                      stageAgingEligible && item.updated_at
-                        ? agingBucket(item.updated_at, now, lockApprovalSlaHours)
-                        : null;
-                    return (
-                      <div
-                        key={item.id}
-                        className="kanban__card"
-                        onClick={() => openCardDrawer(item)}
-                      >
-                        <div className="kanban__card-head">
-                          <bdi className="kanban__card-id mono">{item.id}</bdi>
-                        </div>
-                        <div className="kanban__card-meta mono">
-                          <bdi>{item.kind} · {s.scope_type ?? item.scope_type ?? '—'}</bdi>
-                        </div>
-                        <div style={{ fontWeight: 600, marginTop: '4px' }}>
-                          <bdi>{fmtCurrency(s.expected_amount)}</bdi>
-                        </div>
-                        <div style={{ display: 'flex', gap: '6px', marginTop: '6px', flexWrap: 'wrap' }}>
-                          {showVariance ? (
-                            <Chip
-                              label={fill(t('settlements.card.variance'), { amount: fmtCurrency(v.delta) })}
-                              kind={v.tone}
-                              size="xs"
-                              title={t('settlements.card.varianceTitle')}
-                            />
-                          ) : null}
-                          {aging ? (
-                            <Chip
-                              label={fill(t('settlements.card.awaiting'), { age: aging.label })}
-                              kind={aging.tone}
-                              size="xs"
-                              title={fill(t('settlements.card.lockedFor'), { age: aging.label, hours: lockApprovalSlaHours })}
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {items.length === 0 ? (
-                    <div
-                      className="state__hint"
-                      style={{ fontSize: '11px', padding: '12px', textAlign: 'center' }}
-                    >
-                      {t('settlements.noBatches')}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <>
+          <SettlementTotals rows={batches} now={now} />
+          {view === 'board' ? (
+            <SettlementBoard stages={kanbanColumns} rows={batches} onOpen={openBatch} />
+          ) : (
+            <SettlementList
+              rows={batches}
+              onOpen={openBatch}
+              rowActions={[
+                {
+                  label: t('financeUi.settlements.openBatch'),
+                  icon: 'eye',
+                  kind: 'primary',
+                  onClick: (row) => openBatch(row.id),
+                },
+                {
+                  label: t('common.approve'),
+                  icon: 'check',
+                  capability: CAP.SETTLEMENTS_WRITE,
+                  disabled: (row) => Boolean(bulkApproveDisabledReason([row])),
+                  disabledReason: (row) => bulkApproveDisabledReason([row]),
+                  onClick: (row) => openBulkApproveModal([row]),
+                },
+                {
+                  label: t('common.reject'),
+                  icon: 'close',
+                  kind: 'danger',
+                  capability: CAP.SETTLEMENTS_WRITE,
+                  disabled: (row) => Boolean(rejectDisabledReason(row)),
+                  disabledReason: rejectDisabledReason,
+                  onClick: openRejectBatchModal,
+                },
+              ]}
+              bulkActions={[
+                {
+                  label: t('common.approve'),
+                  icon: 'check',
+                  kind: 'primary',
+                  capability: CAP.SETTLEMENTS_WRITE,
+                  disabled: (selected) => Boolean(bulkApproveDisabledReason(selected)),
+                  disabledReason: bulkApproveDisabledReason,
+                  onClick: openBulkApproveModal,
+                },
+              ]}
+            />
+          )}
+        </>
       )}
 
       {drawer.node}

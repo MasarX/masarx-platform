@@ -1,16 +1,16 @@
-// mobile-policy.tsx — Tabbed editor for the canonical mobile policies + Resolved-View
-// Preview pane (synthetic FieldOps shell) + Devices subview with attestation filter +
-// per-card scope ladder visualizer + per-policy "Request change" CTA wired through
-// the same `request_settings_change_v1` flow as platform/config.
+// mobile-policy.tsx — the ten driver-app policies, one at a time as plain values, beside a
+// phone that shows the result; and the registered devices with their check status. A change
+// goes through the same `request_settings_change_v1` flow as platform/config.
 
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
-import { Chip } from '@/components/Chip';
+import { Chip, type ChipKind } from '@/components/Chip';
+import { Icon } from '@/components/Icon';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { LadderViz } from '@/components/LadderViz';
-import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
+import type { SettingsChangePreviewResult } from '@/components/SettingsChangeForm';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import {
   useResourceList,
@@ -24,7 +24,12 @@ import { useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { getLookups } from '@/lib/api';
 import type { Scope, SettingsResolution, ScopeType } from '@/types/domain';
-import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { catalogLabel } from '@/lib/decision-labels';
+import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { ModuleTabPanel, ModuleTabs } from './module-tabs';
+import { SettingChangeForm, requestableLevels } from './setting-change-form';
+import { settingLevel, settingName, settingValueText } from './setting-labels';
+import { SettingValue } from './setting-value';
 
 // W-Cycle-E2 (P2 #11) — resolves the canonical scope identifier for a given
 // ladder tier from the active identity scope chain. Mirrors the helper at
@@ -39,29 +44,26 @@ function resolveScopeId(scopeType: string, scope: Scope): string {
   return target?.id ?? '';
 }
 
-function formatResolutionReference(value: string | null | undefined, t: Translate): string {
+function formatResolutionReference(value: string | null | undefined, t: Translate): ReactNode {
   const id = value?.trim();
   if (!id) return t('platformMobilePolicy.helpers.resolutionPending');
-  if (id.length <= 12) return id;
-  return fill(t('platformMobilePolicy.helpers.resolutionShort'), { head: id.slice(0, 4), tail: id.slice(-4) });
+  if (id.length <= 12) return <bdi>{id}</bdi>;
+  return fillNodes(t('platformMobilePolicy.helpers.resolutionShort'), {
+    head: <bdi>{id.slice(0, 4)}</bdi>,
+    tail: <bdi>{id.slice(-4)}</bdi>,
+  });
 }
 
-// 10 canonical policy categories. Attestation is included so the
-// CLAUDE.md mobile attestation contract is visible without leaving the page.
-function policyCategories(t: Translate) {
-  return [
-    { key: 'mobile_visibility_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryVisibility'), resolver: 'resolve_mobile_visibility_policy' },
-    { key: 'mobile_diagnostics_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryDiagnostics'), resolver: 'resolve_mobile_diagnostics_policy' },
-    { key: 'device_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryDevice'), resolver: 'resolve_device_policy' },
-    { key: 'navigation_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryNavigation'), resolver: 'resolve_navigation_policy' },
-    { key: 'map_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryMap'), resolver: 'resolve_map_policy' },
-    { key: 'communication_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryCommunication'), resolver: 'resolve_communication_policy' },
-    { key: 'address_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryAddress'), resolver: 'resolve_address_policy' },
-    { key: 'driver_safety_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryDriverSafety'), resolver: 'resolve_driver_safety_policy' },
-    { key: 'ux_safety_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryUxSafety'), resolver: 'resolve_ux_safety_policy' },
-    { key: 'mobile_attestation_policy', label: t('platformMobilePolicy.mobilePolicyModule.categoryAttestation'), resolver: 'resolve_mobile_attestation_policy' },
-  ] as const;
-}
+// The ten driver-app policies, grouped by what they are for.
+const POLICY_GROUPS = [
+  { key: 'screens', policies: ['mobile_visibility_policy', 'navigation_policy', 'map_policy', 'ux_safety_policy'] },
+  { key: 'work', policies: ['communication_policy', 'address_policy'] },
+  {
+    key: 'safety',
+    policies: ['driver_safety_policy', 'device_policy', 'mobile_attestation_policy', 'mobile_diagnostics_policy'],
+  },
+] as const;
+const POLICY_COUNT = POLICY_GROUPS.reduce((total, group) => total + group.policies.length, 0);
 
 // SCHEMA-DRIFT NOTE (Wave 6 / W6-6, updated W13-3 + W14-7 — see
 // __audit__/SCHEMA-DRIFT/PLATFORM.md §5):
@@ -156,6 +158,17 @@ function deviceAccessStateOf(row: DeviceRow): 'revoked' | 'active' {
 // projection view consumed via `useResourceList` is the canonical path
 // rather than a metadata-projection helper.
 
+function attestationLabel(status: string, t: Translate): string {
+  return catalogLabel(t, 'platformMobilePolicy.deviceCheck', status.toLowerCase()) ?? settingValueText(status, t);
+}
+
+function attestationTone(status: string): ChipKind {
+  const row = ((getLookups('mobile_attestation_status') ?? []) as Array<{ value: string; tone?: ChipKind }>).find(
+    (option) => option.value === status.toLowerCase(),
+  );
+  return row?.tone ?? 'neutral';
+}
+
 // W50 — Attestation filter chips derive from canonical
 // `mobile_attestation_status` lookup (`getLookups('mobile_attestation_status')`)
 // with an `'all'` sentinel prepended for the "show all" chip. No hardcoded
@@ -173,13 +186,13 @@ function deviceColumns(t: Translate): DataTableColumn<DeviceRow>[] {
   return [
     { key: 'device_id', label: t('platformMobilePolicy.mobilePolicyModule.colDevice'), mono: true, sortable: true, filterable: true },
     { key: 'user_id', label: t('platformMobilePolicy.mobilePolicyModule.colUser'), mono: true, sortable: true, filterable: true },
-    { key: 'platform', label: t('platformMobilePolicy.mobilePolicyModule.colPlatform'), sortable: true, filterable: true },
+    { key: 'platform', label: t('platformMobilePolicy.mobilePolicyModule.colPlatform'), sortable: true, filterable: true, render: (raw) => <bdi>{settingValueText(String(raw ?? ''), t) || '—'}</bdi> },
     {
       key: 'model',
       label: t('platformMobilePolicy.mobilePolicyModule.colModel'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => modelOf(row) ?? '—',
+      render: (_raw, row) => <bdi>{modelOf(row) ?? '—'}</bdi>,
     },
     { key: 'os_version', label: t('platformMobilePolicy.mobilePolicyModule.colOs'), sortable: true },
     {
@@ -187,7 +200,11 @@ function deviceColumns(t: Translate): DataTableColumn<DeviceRow>[] {
       label: t('platformMobilePolicy.mobilePolicyModule.colAttestation'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => attestationStatusOf(row) ?? '—',
+      render: (_raw, row) => {
+        const status = attestationStatusOf(row);
+        return status ? <Chip label={attestationLabel(status, t)} kind={attestationTone(status)} size="xs" /> : '—';
+      },
+      searchText: (row) => attestationLabel(attestationStatusOf(row) ?? '', t),
     },
     {
       key: 'access_state',
@@ -235,114 +252,52 @@ interface ScopeTypeRegistryRow {
   is_enabled?: boolean;
 }
 
-function ChangeRequestForm({
-  category,
-  onClose,
-}: {
-  category: string;
-  onClose: () => void;
-}) {
-  const fieldId = useId();
+function PolicyChangeForm({ category, onClose }: { category: string; onClose: () => void }) {
   const { t } = useI18n();
   const propose = useProposeSettingsChange();
-  const { scope } = useIdentity();
-  const tenantId = scope.tenant?.id ?? '';
-  const [scopeType, setScopeType] = useState<ScopeType>('tenant');
-  const [value, setValue] = useState('{\n  "example": true\n}');
-  const [justification, setJustification] = useState('');
+  const { scope, user } = useIdentity();
+  const { data, isLoading } = useResolveMobilePolicy(category);
+  const levelsQuery = useResourceList<ScopeTypeRegistryRow>('scope_type_registry');
+  const levels = (levelsQuery.data?.rows ?? [])
+    .filter((row) => row.is_enabled !== false)
+    .slice()
+    .sort((a, b) => a.ladder_rank - b.ladder_rank)
+    .map((row) => row.scope_type as ScopeType);
 
-  // W54-D — Scope dropdown options derive from canonical
-  // `scope_type_registry` (rank-sorted ascending; only enabled rows). The
-  // proposeSettingsChange RPC accepts the canonical scope_type values
-  // (global/tenant/client/sender/source/resource) so any registry-enabled
-  // scope is a valid target. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-  const scopeRegistryQuery = useResourceList<ScopeTypeRegistryRow>('scope_type_registry');
-  const scopeOptions = useMemo<Array<{ value: string; label: string }>>(() => {
-    const rows = scopeRegistryQuery.data?.rows ?? [];
-    return rows
-      .filter((r) => r.is_enabled !== false)
-      .slice()
-      .sort((a, b) => a.ladder_rank - b.ladder_rank)
-      .map((r) => ({
-        value: r.scope_type,
-        label: r.scope_type.charAt(0).toUpperCase() + r.scope_type.slice(1),
-      }));
-  }, [scopeRegistryQuery.data]);
-
-  const submit = async (dryRun: boolean) => {
-    try {
-      const parsed: unknown = JSON.parse(value);
-      const res = await propose.mutateAsync({
-        category,
-        scope: { [scopeType]: { id: tenantId } },
-        value: parsed,
-        dryRun,
-        justification,
-      });
-      const srlv = (res as { settings_resolution_id?: string } | undefined)?.settings_resolution_id ?? 'queued';
-      pushToast(
-        `request_settings_change_v1 · ${dryRun ? 'dry-run' : 'submitted'} · ${srlv}`,
-        'good',
-      );
-      if (!dryRun) onClose();
-    } catch (err) {
-      pushToast(fill(t('platformMobilePolicy.changeRequestForm.proposeFailed'), { value: String((err as Error)?.message || t('platformMobilePolicy.helpers.invalidJson')) }), 'danger');
-    }
-  };
-
+  if (isLoading || levelsQuery.isLoading) return <StateView kind="loading" />;
   return (
-    <div>
-      <p className="state__hint">
-        {t('platformMobilePolicy.changeRequestForm.submitsViaRequestSettings')}
-      </p>
-      <div className="field">
-        <label htmlFor={`${fieldId}-scope`} className="field__label">{t('platformMobilePolicy.changeRequestForm.scope')}</label>
-        <select id={`${fieldId}-scope`} className="field" value={scopeType} onChange={(e) => setScopeType(e.target.value as ScopeType)}>
-          {scopeOptions.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor={`${fieldId}-proposed-value-json-validated`} className="field__label">{t('platformMobilePolicy.changeRequestForm.proposedValueJsonValidated')}</label>
-        <textarea
-          id={`${fieldId}-proposed-value-json-validated`}
-          rows={5}
-          style={{ fontFamily: 'var(--font-mono)', fontSize: '11.5px', width: '100%' }}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor={`${fieldId}-justification`} className="field__label">{t('platformMobilePolicy.changeRequestForm.justification')}</label>
-        <input
-          id={`${fieldId}-justification`}
-          type="text"
-          value={justification}
-          onChange={(e) => setJustification(e.target.value)}
-          placeholder={t('platformMobilePolicy.changeRequestForm.requiredByKsaDriver')}
-        />
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
-        <Button label={t('platformMobilePolicy.changeRequestForm.cancel')} kind="ghost" onClick={onClose} />
-        <Button
-          label={t('platformMobilePolicy.changeRequestForm.previewImpactDryRun')}
-          iconName="search"
-          kind="primary"
-          capability={CAP.SETTINGS_WRITE}
-          onClick={() => submit(true)}
-        />
-        <Button
-          label={t('platformMobilePolicy.changeRequestForm.submit')}
-          iconName="check"
-          kind="primary"
-          capability={CAP.SETTINGS_WRITE}
-          onClick={() => submit(false)}
-        />
-      </div>
-    </div>
+    <SettingChangeForm
+      category={category}
+      levels={requestableLevels(
+        levels,
+        (level) => resolveScopeId(level, scope),
+        user.access_scope_type === 'platform',
+      )}
+      defaultLevel="tenant"
+      initialValue={(data as PolicyResolutionShape | null | undefined)?.value ?? undefined}
+      writeCapabilities={[CAP.SETTINGS_WRITE]}
+      onClose={onClose}
+      onSubmit={async ({ scopeType, value, justification, dryRun }) => {
+        try {
+          const result = (await propose.mutateAsync({
+            category,
+            scope: { [scopeType]: { id: resolveScopeId(scopeType, scope) } },
+            value: JSON.parse(value) as unknown,
+            dryRun,
+            justification,
+          })) as SettingsChangePreviewResult;
+          pushToast(
+            t(dryRun ? 'platformMobilePolicy.changeRequestForm.previewReady' : 'platformMobilePolicy.changeRequestForm.submitted'),
+            'good',
+          );
+          if (!dryRun) onClose();
+          return result;
+        } catch {
+          // The form says that nothing was sent.
+          return undefined;
+        }
+      }}
+    />
   );
 }
 
@@ -366,7 +321,7 @@ function DeviceRevokeForm({
     }
     try {
       await revokeDevice.mutateAsync({ deviceId: row.id, revokedReason: trimmedReason });
-      pushToast(`ui_execute_user_device_revoke_v1 - ${deviceId} - revoked`, 'good');
+      pushToast(fill(t('platformMobilePolicy.deviceRevokeForm.revoked'), { deviceId }), 'good');
       onClose();
     } catch (err) {
       pushToast(fill(t('platformMobilePolicy.deviceRevokeForm.revokeFailed'), { value: String((err as Error)?.message || t('platformMobilePolicy.deviceRevokeForm.unknownError')) }), 'danger');
@@ -376,7 +331,7 @@ function DeviceRevokeForm({
   return (
     <div className="form-grid" data-testid="mobile-device-revoke-form">
       <p className="state__hint">
-        {t('platformMobilePolicy.deviceRevokeForm.revokeBackendAccessFor')} <span className="mono">{deviceId}</span>
+        {t('platformMobilePolicy.deviceRevokeForm.revokeBackendAccessFor')} <bdi className="mono">{deviceId}</bdi>
         {t('platformMobilePolicy.deviceRevokeForm.theDevicesTableRefreshes')}
       </p>
       <label className="field__label" htmlFor={`mobile-device-revoke-reason-${row.id}`}>
@@ -402,72 +357,44 @@ function DeviceRevokeForm({
   );
 }
 
-function PolicyEditorCard({
+function PolicyCard({
   category,
-  resolverName,
-  label,
-  tenantId,
   scope,
   onRequestChange,
 }: {
   category: string;
-  resolverName: string;
-  label: string;
-  tenantId: string;
   scope: Scope;
   onRequestChange: () => void;
 }) {
   const { t } = useI18n();
-  const { data, isLoading } = useResolveMobilePolicy(category);
+  const { data, isLoading, isError, refetch } = useResolveMobilePolicy(category);
   const resolved = data as PolicyResolutionShape | undefined;
-
-  const valueObj =
-    resolved && typeof resolved.value === 'object' && resolved.value && !Array.isArray(resolved.value)
-      ? (resolved.value as Record<string, unknown>)
-      : null;
-  const rows: KvRow[] = valueObj
-    ? Object.entries(valueObj).map(([k, v]) => ({
-        key: k,
-        label: k,
-        value: typeof v === 'object' ? JSON.stringify(v) : (v as unknown),
-        mono: true,
-      }))
-    : [];
-
   const resolvedFrom = resolved?.resolved_from || 'global';
   const overrides = resolved?.overrides ?? resolved?.override_of ?? null;
-  const resolutionRef = formatResolutionReference(resolved?.settings_resolution_id ?? resolved?.srlv, t);
 
-  // W-Cycle-E2 (P2 #11) — resolved scope ID derives from the canonical
-  // identity scope chain via `resolveScopeId(resolvedFrom, scope)`. Replaces
-  // the prior `tenant ? tenantId : (global ? 'global' : tenantId)` ternary
-  // cascade that fell through to tenantId for unknown tiers.
-  const resolvedScopeId = resolveScopeId(resolvedFrom, scope);
-
+  const resolverName = `resolve_${category}()`;
   return (
-    <div className="card" data-testid={`policy-card-${category}`}>
+    <section data-testid={`policy-card-${category}`} style={{ display: 'grid', gap: '14px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <span className="eyebrow">{label}</span>
-        <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
-          {category}
-        </span>
-        <div style={{ flex: 1 }} />
-        <ScopePill
-          scopeType={resolvedFrom}
-          scopeId={resolvedScopeId}
-        />
+        <h2 style={{ fontFamily: 'var(--font-display)', fontWeight: 600, fontSize: '18px', margin: 0 }}>
+          {settingName(category, t)}
+        </h2>
+        <ScopePill scopeType={resolvedFrom} scopeId={resolveScopeId(resolvedFrom, scope)} />
         {overrides ? (
           <Chip
-            label={fill(t('platformMobilePolicy.policyEditorCard.overrides'), { resolvedFrom: String(resolvedFrom), overrides: String(overrides) })}
+            label={fill(t('platformMobilePolicy.policyEditorCard.overrides'), {
+              resolvedFrom: settingLevel(String(resolvedFrom), t),
+              overrides: settingLevel(String(overrides), t),
+            })}
             kind="warn"
             size="xs"
           />
         ) : null}
+        <span style={{ flex: 1 }} />
         <Button
           label={t('platformMobilePolicy.policyEditorCard.requestChange')}
           iconName="edit"
-          kind="ghost"
-          size="sm"
+          kind="primary"
           capability={CAP.SETTINGS_WRITE}
           onClick={onRequestChange}
         />
@@ -475,42 +402,37 @@ function PolicyEditorCard({
 
       {isLoading ? (
         <StateView kind="loading" />
+      ) : isError ? (
+        <StateView kind="error" onRetry={() => void refetch()} />
       ) : !resolved ? (
         <StateView kind="empty" hint={t('platformMobilePolicy.policyEditorCard.noPolicyResolved')} />
-      ) : rows.length ? (
-        <KvGrid rows={rows} />
       ) : (
-        <pre
-          className="mono"
-          style={{
-            background: 'var(--paper-3)',
-            padding: '8px',
-            borderRadius: '4px',
-            fontSize: '11px',
-            marginTop: '8px',
-            overflow: 'auto',
-          }}
-        >
-          {JSON.stringify(resolved.value ?? {}, null, 2)}
-        </pre>
+        <SettingValue value={resolved.value} />
       )}
 
       {resolved?.ladder_path?.length ? (
-        <>
-          <div className="eyebrow" style={{ marginTop: '10px', fontSize: '10.5px' }}>{t('platformMobilePolicy.policyEditorCard.scopeLadder')}</div>
+        <div>
+          <h3 className="eyebrow">{t('platformMobilePolicy.policyEditorCard.scopeLadder')}</h3>
           <LadderViz resolution={resolved as unknown as SettingsResolution} />
-        </>
+        </div>
       ) : null}
 
-      <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '6px' }}>
-        {`${resolverName}() · ${resolutionRef}`}
-      </div>
-    </div>
+      <details style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
+        <summary style={{ cursor: 'pointer', padding: '4px 0' }}>
+          {t('platformMobilePolicy.policyEditorCard.technicalDetails')}
+        </summary>
+        <div className="mono" style={{ overflowWrap: 'anywhere' }}>
+          <bdi>{resolverName}</bdi>
+          {' · '}
+          {formatResolutionReference(resolved?.settings_resolution_id ?? resolved?.srlv, t)}
+        </div>
+      </details>
+    </section>
   );
 }
 
 function MobileShellPreview() {
-  const { t } = useI18n();
+  const { t, fmtNumber } = useI18n();
   const { data: visibility } = useResolveMobilePolicy('mobile_visibility_policy');
   const { data: safety } = useResolveMobilePolicy('driver_safety_policy');
   const visRes = visibility as PolicyResolutionShape | undefined;
@@ -534,11 +456,11 @@ function MobileShellPreview() {
 
   return (
     <div className="mobile-preview" style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'center' }}>
-      <div className="eyebrow">{t('platformMobilePolicy.mobileShellPreview.resolvedViewPreview')}</div>
+      <h2 className="eyebrow" style={{ margin: 0 }}>{t('platformMobilePolicy.mobileShellPreview.resolvedViewPreview')}</h2>
       <div
         style={{
-          width: '280px',
-          height: '560px',
+          width: 'min(280px, 100%)',
+          minHeight: '480px',
           background: 'var(--paper-3)',
           border: '1px solid var(--line-strong)',
           borderRadius: '24px',
@@ -559,9 +481,6 @@ function MobileShellPreview() {
         >
           {t('platformMobilePolicy.mobileShellPreview.fieldOps')}
         </div>
-        <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'center' }}>
-          {t('platformMobilePolicy.mobileShellPreview.driverKhalidAlOtaibi')}
-        </div>
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '12px' }}>
           {surfaces.length === 0 ? (
             <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', textAlign: 'center' }}>
@@ -574,13 +493,13 @@ function MobileShellPreview() {
                 className="card"
                 style={{ padding: '8px 10px', textAlign: 'center', fontWeight: 500 }}
               >
-                {s}
+                <bdi>{settingValueText(s, t)}</bdi>
               </div>
             ))
           )}
         </div>
         <div style={{ fontSize: '9.5px', color: 'var(--ink-3)', textAlign: 'center', marginTop: '8px' }}>
-          {lockKph != null ? fill(t('platformMobilePolicy.mobileShellPreview.lockThresholdKphDriver'), { lockKph: String(lockKph) }) : t('platformMobilePolicy.mobileShellPreview.driverSafetyPolicyPending')}
+          {lockKph != null ? fill(t('platformMobilePolicy.mobileShellPreview.lockThresholdKphDriver'), { lockKph: fmtNumber(lockKph) }) : t('platformMobilePolicy.mobileShellPreview.driverSafetyPolicyPending')}
         </div>
       </div>
       <p className="state__hint" style={{ textAlign: 'center', maxWidth: '300px' }}>
@@ -591,14 +510,23 @@ function MobileShellPreview() {
 }
 
 export function MobilePolicyModule() {
-  const { t, tCount } = useI18n();
-  const categories = useMemo(() => policyCategories(t), [t]);
+  const { t, fmtNumber } = useI18n();
   const deviceTableColumns = useMemo(() => deviceColumns(t), [t]);
   const canRead = useCapability(CAP.SETTINGS_READ);
   const canReadDevices = useCapability(CAP.USER_DEVICES_READ);
   const { scope } = useIdentity();
   const tenantId = scope.tenant?.id ?? '';
-  const [activeTab, setActiveTab] = useState<string>('policies');
+  const [activeTab, setActiveTab] = useState<'policies' | 'devices'>('policies');
+  const [selectedPolicy, setSelectedPolicy] = useState<string>(POLICY_GROUPS[0].policies[0]);
+  // On a phone the policy opens under the list, so take the reader to it.
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const showDetail = () => {
+    const detail = detailRef.current;
+    if (!detail || !listRef.current || detail.offsetTop <= listRef.current.offsetTop) return;
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: 'start' });
+  };
 
   // W39 PLATFORM closure — consume canonical paired projection view
   // `public.v_user_device_summary` (supabase/migrations/
@@ -642,22 +570,17 @@ export function MobilePolicyModule() {
     });
   };
 
-  const openRequestChange = (category: string, label: string) => {
+  const openRequestChange = (category: string) => {
     modal.open({
-      title: fill(t('platformMobilePolicy.mobilePolicyModule.requestChange'), { label: String(label) }),
+      title: fill(t('platformMobilePolicy.mobilePolicyModule.requestChange'), { label: settingName(category, t) }),
       body: (
-        <ChangeRequestForm
+        <PolicyChangeForm
           category={category}
           onClose={() => modal.close()}
         />
       ),
     });
   };
-
-  const tabs: { id: string; label: string }[] = [
-    { id: 'policies', label: fill(t('platformMobilePolicy.mobilePolicyModule.policies'), { length: String(categories.length) }) },
-    { id: 'devices', label: t('platformMobilePolicy.mobilePolicyModule.devices') },
-  ];
 
   if (!canRead) {
     return (
@@ -667,10 +590,7 @@ export function MobilePolicyModule() {
           eyebrow={t('platformMobilePolicy.mobilePolicyModule.platform')}
           titleAccent={t('platformMobilePolicy.mobilePolicyModule.titleAccent')}
           titlePlain={t('platformMobilePolicy.mobilePolicyModule.titlePlain')}
-          pills={[
-            <ScopePill scopeType="tenant" scopeId={tenantId} />,
-            <span className="chip chip--xs mono">{tCount('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven', categories.length)}</span>,
-          ] as ReactNode[]}
+        pills={[<ScopePill key="tenant" scopeType="tenant" scopeId={tenantId} />] as ReactNode[]}
         />
         <StateView
           kind="denied"
@@ -688,80 +608,92 @@ export function MobilePolicyModule() {
         eyebrow={t('platformMobilePolicy.mobilePolicyModule.platform')}
         titleAccent={t('platformMobilePolicy.mobilePolicyModule.titleAccent')}
         titlePlain={t('platformMobilePolicy.mobilePolicyModule.titlePlain')}
-        pills={[
-          <ScopePill scopeType="tenant" scopeId={tenantId} />,
-          <span className="chip chip--xs mono">{tCount('platformMobilePolicy.mobilePolicyModule.canonicalCategoriesResolverDriven', categories.length)}</span>,
-        ] as ReactNode[]}
-        // W38-PLATFORM closure: header-level "Revoke (synthetic)" CTA
-        // removed because it called onRevoke('dev_synth') with a hardcoded
-        // synthetic device_id that cannot bind to a real user_device at
-        // click time. Per AGENTS.md "no defensive backwards-compat shims
-        // for hypothetical future requirements", per-row Revoke flows
-        // already exist in the rowActions wired to the canonical r.id
-        // (see DataTable rowActions below at line 573 — onClick: (r) =>
-        // onRevoke(r.id)).
-        actions={[]}
+        pills={[<ScopePill key="tenant" scopeType="tenant" scopeId={tenantId} />] as ReactNode[]}
+        actions={[
+          <a
+            key="history"
+            className="btn btn--ghost"
+            href={`/insights/resolutions?category=${encodeURIComponent(selectedPolicy)}`}
+          >
+            <Icon name="history" size={12} />
+            <span>{t('platformMobilePolicy.mobilePolicyModule.history')}</span>
+          </a>,
+        ]}
       />
 
-      <div className="dt-toolbar" style={{ borderBottom: '1px solid var(--line)' }}>
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className={`dt-tb-view-tab ${activeTab === tab.id ? 'is-active' : ''}`}
-            onClick={() => setActiveTab(tab.id)}
-            data-testid={`mobile-policy-tab-${tab.id}`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <ModuleTabs
+        idPrefix="mobile-policy"
+        label={t('platformMobilePolicy.mobilePolicyModule.titleAccent')}
+        active={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { key: 'policies', label: t('platformMobilePolicy.mobilePolicyModule.policies'), count: POLICY_COUNT },
+          {
+            key: 'devices',
+            label: t('platformMobilePolicy.mobilePolicyModule.devices'),
+            count: canReadDevices ? devicesQuery.data?.rows?.length : undefined,
+          },
+        ]}
+      />
 
+      <ModuleTabPanel idPrefix="mobile-policy" active={activeTab}>
       {activeTab === 'policies' ? (
-        <div
-          className="policy-editor"
-          style={{
-            flex: 1,
-            display: 'grid',
-            gridTemplateColumns: '1fr 360px',
-            minHeight: 0,
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              padding: '16px',
-              overflow: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-            }}
+        // Three panes when there is room; they stack on a phone.
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch' }}>
+          <nav
+            ref={listRef}
+            aria-label={t('platformMobilePolicy.mobilePolicyModule.policies')}
+            style={{ flex: '1 1 220px', maxWidth: '100%', borderInlineEnd: '1px solid var(--line)', paddingBottom: '12px' }}
           >
-            {categories.map((c) => (
-              <PolicyEditorCard
-                key={c.key}
-                category={c.key}
-                resolverName={c.resolver}
-                label={c.label}
-                tenantId={tenantId}
-                scope={scope}
-                onRequestChange={() => openRequestChange(c.key, c.label)}
-              />
+            {POLICY_GROUPS.map((group) => (
+              <div key={group.key}>
+                <div className="section-eyebrow">{t(`platformMobilePolicy.policyGroup.${group.key}`)}</div>
+                {group.policies.map((category) => {
+                  const isActive = category === selectedPolicy;
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      className="nav-item"
+                      aria-current={isActive ? 'true' : undefined}
+                      style={{
+                        width: 'calc(100% - 16px)',
+                        margin: '0 8px',
+                        textAlign: 'start',
+                        background: isActive ? 'var(--accent-soft)' : 'transparent',
+                        color: isActive ? 'var(--accent-ink)' : 'var(--ink-2)',
+                      }}
+                      onClick={() => {
+                        setSelectedPolicy(category);
+                        showDetail();
+                      }}
+                      data-testid={`policy-nav-${category}`}
+                    >
+                      {settingName(category, t)}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
-          </div>
+          </nav>
           <div
-            style={{
-              borderLeft: '1px solid var(--line)',
-              background: 'var(--paper)',
-              padding: '16px',
-              overflow: 'auto',
-            }}
+            ref={detailRef}
+            tabIndex={-1}
+            style={{ flex: '999 1 min(100%, 380px)', minWidth: 0, padding: '16px', outline: 'none' }}
           >
+            <PolicyCard
+              key={selectedPolicy}
+              category={selectedPolicy}
+              scope={scope}
+              onRequestChange={() => openRequestChange(selectedPolicy)}
+            />
+          </div>
+          <div style={{ flex: '1 1 300px', maxWidth: '100%', background: 'var(--paper)', padding: '16px' }}>
             <MobileShellPreview />
           </div>
         </div>
       ) : (
-        <div style={{ padding: '0 16px 16px', overflow: 'auto', flex: 1 }}>
+        <div style={{ padding: '0 16px 16px' }}>
           {!canReadDevices ? (
             <StateView
               kind="denied"
@@ -780,18 +712,19 @@ export function MobilePolicyModule() {
                 <button
                   key={f}
                   type="button"
+                  aria-pressed={attestationFilter === f}
                   className={`dt-tb-view-tab ${attestationFilter === f ? 'is-active' : ''}`}
+                  style={attestationFilter === f ? { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } : undefined}
                   onClick={() => setAttestationFilter(f)}
                   data-testid={`attestation-filter-${f}`}
                 >
-                  {f}
+                  {f === 'all' ? t('platformMobilePolicy.deviceCheck.all') : attestationLabel(f, t)}
                 </button>
               ))}
               <span className="dt-tb-spacer" />
-              <span className="dt-tb-count mono">{`${filteredDevices.length}/${devicesQuery.data?.rows?.length ?? 0}`}</span>
+              <span className="dt-tb-count mono">{`${fmtNumber(filteredDevices.length)}/${fmtNumber(devicesQuery.data?.rows?.length ?? 0)}`}</span>
             </div>
           )}
-          <div className="section-eyebrow">{t('platformMobilePolicy.mobilePolicyModule.userDevicesAttestationGoverned')}</div>
           {canReadDevices ? devicesQuery.isLoading ? (
             <StateView kind="loading" />
           ) : devicesQuery.isError ? (
@@ -821,6 +754,7 @@ export function MobilePolicyModule() {
           ) : null}
         </div>
       )}
+      </ModuleTabPanel>
 
       {modal.node}
     </div>

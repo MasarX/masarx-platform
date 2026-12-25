@@ -32,8 +32,8 @@ describe('SendersModule in Arabic', () => {
     expect(drawer.textContent ?? '').toContain(ar.senders.settings);
     expect(drawer.textContent ?? '').toContain(ar.senders.shipmentsFromSender);
     expect(drawer.textContent ?? '').toContain(ar.customers.section.relatedShipments);
-    expect(document.querySelectorAll('.page-header__title-block, .page-header__pills .chip').length).toBeGreaterThan(1);
-    expect(untranslated('.page-header__title-block, .page-header__pills .chip, .dt__table thead')).toEqual([]);
+    expect(document.querySelectorAll('.page-header__title-block, .tabs__tab').length).toBeGreaterThan(2);
+    expect(untranslated('.page-header__title-block, .page-header__pills .chip, .tabs, .dt__table thead')).toEqual([]);
     expect(untranslated('.drawer .section-eyebrow')).toEqual([]);
   });
 

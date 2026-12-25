@@ -26,6 +26,18 @@ const messages = {
       '7d': 'Last 7d',
       '30d': 'Last 30d',
     },
+    // Operations counted over the picked period, shared by Home and Dispatch.
+    figure: {
+      shipments_created: 'New shipments',
+      shipments_delivered: 'Delivered',
+      delivery_problems: 'Delivery problems',
+      runs_completed: 'Runs completed',
+      out_for_delivery_now: 'Out for delivery',
+      runs_on_the_road_now: 'Runs on the road',
+      before: '{count} in the period before',
+      was: '{range} · was {count}',
+      now: 'Now',
+    },
     refresh: {
       off: 'off',
       '30s': '30 seconds',
@@ -60,7 +72,7 @@ const messages = {
       previous: 'Previous',
       next: 'Next',
       title: 'Your work',
-      noCounts: 'There are no counts to show for your role yet.',
+      noCounts: 'Your lists have no counts yet.',
       open: 'Open {page}',
     },
     toolbar: {
@@ -110,11 +122,11 @@ const messages = {
       activityNotConfigured: 'This activity list has no source yet.',
       // Empty widget bodies (#2573).
       noKpis: 'No live numbers yet.',
-      noDecisions: 'No decisions recorded yet.',
-      noAudit: 'No audit activity yet.',
-      noWebhooks: 'No webhook deliveries received yet.',
+      noDecisions: 'No decisions in this period.',
+      noAudit: 'No audit activity in this period.',
+      noWebhooks: 'No webhook deliveries in this period.',
       noProviders: 'No connection checks yet.',
-      noRouteRuns: 'No runs yet.',
+      noRouteRuns: 'No open or finished runs in this period.',
       noCommands: 'No quick actions are set up yet.',
     },
     // A list with a filter reads as one name.

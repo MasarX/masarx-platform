@@ -38,7 +38,6 @@ import {
   useWritePause,
 } from '@/components/LiveStatus';
 import { PageHeader } from '@/components/PageHeader';
-import { KPICard } from '@/components/KPICard';
 import { Icon } from '@/components/Icon';
 import { StateView } from '@/components/StateView';
 import { Dot } from '@/components/Dot';
@@ -52,7 +51,7 @@ import {
 } from '@/components/OpsScannerPanel';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import {
-  useDashboardKpis,
+  useDashboardPeriodFigures,
   useCompleteResourceList,
   useResourceListsByFilters,
   useResourceRowsByIds,
@@ -145,6 +144,7 @@ import {
 import { openStopCloseoutModal } from './dispatch-stop-closeout';
 import { DispatchRunMap } from './dispatch-run-map';
 import { DispatchMovePanel } from './dispatch-move-panel';
+import { PeriodFigureCards } from '../period-figures';
 import { RunList } from './dispatch-runs-pane';
 import {
   AssignmentRefusalForm,
@@ -200,7 +200,7 @@ export function DispatchModule() {
   const modal = useModal();
   const readQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
 
-  const { data: kpis } = useDashboardKpis(readQueryOptions);
+  const { data: figures, refetch: refetchFigures } = useDashboardPeriodFigures(1_440, scope.tenant?.id, readQueryOptions);
   const runsQuery = useCompleteResourceList<RouteRunRow>('route_runs', undefined, readQueryOptions);
   const stopsQuery = useCompleteResourceList<RouteStopRow>('route_stops', undefined, readQueryOptions);
   const { data: runsData, isLoading: runsLoading } = runsQuery;
@@ -951,6 +951,7 @@ export function DispatchModule() {
     confirmDepartureMutation.isPending;
 
   const refreshDispatchFromCanonical = useCallback(async (options?: { toast?: boolean; throwOnError?: boolean }) => {
+    void refetchFigures();
     try {
       const [
         runsResult,
@@ -1091,9 +1092,10 @@ export function DispatchModule() {
           target,
         });
         await refreshDispatchFromCanonical({ throwOnError: true });
-        setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
+        const newRunId = routeStopReassignResultTargetRunId(result) ?? targetRunId;
+        setActiveRunId(newRunId);
         setOpenStopId(null);
-        pushToast(fill(t('dispatch.toast.reassignedOne'), { seq: stop.sequence_order, run: routeRunLabel(targetRunId) }), 'good');
+        pushToast(fill(t('dispatch.toast.reassignedOne'), { seq: stop.sequence_order, run: routeRunLabel(newRunId) }), 'good');
       } catch {
         pushToast(t('dispatch.toast.reassignFailed'), 'danger');
       }
@@ -1128,9 +1130,10 @@ export function DispatchModule() {
         target,
       });
       await refreshDispatchFromCanonical({ throwOnError: true });
-      setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
+      const newRunId = routeStopReassignResultTargetRunId(result) ?? targetRunId;
+      setActiveRunId(newRunId);
       setOpenStopId(null);
-      pushToast(tCount('dispatch.toast.reassignedMany', ids.length), 'good');
+      pushToast(fill(tCount('dispatch.toast.reassignedMany', ids.length), { run: routeRunLabel(newRunId) }), 'good');
       setSelectedStops(new Set());
       setMovePanel(null);
     } catch {
@@ -2128,16 +2131,7 @@ export function DispatchModule() {
       aria-label={t('dispatch.phone.summary')}
       tabIndex={isPhone ? 0 : undefined}
     >
-      {(kpis ?? []).slice(0, 6).map((k) => (
-        <KPICard
-          key={k.key}
-          label={k.label}
-          value={k.value as string | number}
-          tone={k.tone as 'good' | 'warn' | 'danger' | 'info' | 'neutral' | undefined}
-          delta={k.delta}
-          spark={k.spark}
-        />
-      ))}
+      <PeriodFigureCards figures={figures?.figures ?? []} range={t('dashboard.range.24h')} />
     </div>
   );
   const enrichmentWarningBanner = dispatchEnrichmentReadError ? (

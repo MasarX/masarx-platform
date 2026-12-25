@@ -29,8 +29,10 @@ export function groupStopPoints(
     const range = Math.max(...values) - Math.min(...values);
     return range + 2 * Math.max(range * 0.18, floor);
   };
-  const lngPerPixel = span(lngs, 0.008) / width;
-  const latPerPixel = span(lats, 0.006) / height;
+  // It then widens the view to the shape of the plot, so both directions share one scale.
+  const latScale = Math.cos((Math.max(...lats) * Math.PI) / 180);
+  const lngPerPixel = Math.max(span(lngs, 0.008) / width, span(lats, 0.006) / latScale / height);
+  const latPerPixel = lngPerPixel * latScale;
   const groups: GeoPoint[][] = [];
   for (const point of points) {
     const group = groups.find(

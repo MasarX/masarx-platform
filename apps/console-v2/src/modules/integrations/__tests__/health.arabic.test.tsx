@@ -12,7 +12,9 @@ const AR = ar.integrationsHealth.healthModule;
 const PROVIDER = 'Examplecourier Returns';
 
 function lookup(catalog: unknown, path: string): unknown {
-  return path.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], catalog);
+  return path
+    .split('.')
+    .reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], catalog);
 }
 
 describe('HealthModule in Arabic', () => {
@@ -39,11 +41,11 @@ describe('HealthModule in Arabic', () => {
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
     expect(englishT('integrationsHealth.healthModule.titlePlain')).toBe('health');
-    expect(englishT('integrationsHealth.healthModule.refreshTelemetry')).toBe('Refresh telemetry');
+    expect(englishT('integrationsHealth.healthModule.refreshTelemetry')).toBe('Refresh');
     expect(lookup(ar, 'integrationsHealth.healthModule.titleAccent')).toMatch(/[؀-ۿ]/);
   });
 
-  it('titles the circuit breaker drawer in Arabic', async () => {
+  it('shows the provider drawer and its safety switch in Arabic', async () => {
     vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource) => {
       if (resource === 'circuit_breaker_dashboard') {
         const rows = [
@@ -68,24 +70,24 @@ describe('HealthModule in Arabic', () => {
     });
     renderWithProviders(<HealthModule />, { locale: 'ar', capabilities: ['integrations.read'] });
 
-    fireEvent.click(await screen.findByText('shipment_status_query'));
-    await screen.findByTestId('circuit-breaker-drawer');
+    fireEvent.click((await screen.findByText(PROVIDER)).closest('tr') as HTMLElement);
+    const drawer = await screen.findByTestId('provider-health-drawer');
+    expect(drawer).toHaveTextContent(ar.integrationsHealth.switchState.half_open);
+    expect(drawer).toHaveTextContent(AR.runRecoveryProbe);
+    // Lookup labels come from the lookup table, so they stay as data here.
+    expect(findUntranslated(drawer, ['Shipment status query', 'Degraded'])).toEqual([]);
 
     const title = document.querySelector('.drawer__title') as HTMLElement;
-    expect(title).toHaveTextContent(fill(AR.circuitBreakerFor, { provider: PROVIDER }));
+    expect(title).toHaveTextContent(fill(AR.providerHealthFor, { provider: PROVIDER }));
     expect(findUntranslated(title, ['Examplecourier', 'Returns'])).toEqual([]);
   });
 
-  it('keeps one whole drawer title per state in both languages', () => {
+  it('keeps one whole drawer title in both languages', () => {
     const box = document.createElement('div');
-    box.textContent = [
-      fill(AR.providerHealthFor, { provider: '' }),
-      fill(AR.circuitBreakerFor, { provider: '' }),
-      AR.providerHealth,
-      AR.circuitBreaker,
-    ].join(' ');
+    box.textContent = [fill(AR.providerHealthFor, { provider: '' }), AR.providerHealth].join(' ');
     expect(findUntranslated(box)).toEqual([]);
-    expect(fill(englishT('integrationsHealth.healthModule.providerHealthFor'), { provider: PROVIDER })).toBe(`Provider health - ${PROVIDER}`);
-    expect(fill(englishT('integrationsHealth.healthModule.circuitBreakerFor'), { provider: PROVIDER })).toBe(`Circuit breaker - ${PROVIDER}`);
+    expect(fill(englishT('integrationsHealth.healthModule.providerHealthFor'), { provider: PROVIDER })).toBe(
+      `Provider health - ${PROVIDER}`,
+    );
   });
 });

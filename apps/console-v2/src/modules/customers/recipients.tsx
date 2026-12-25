@@ -20,7 +20,7 @@
 //   channel, quiet hours) via a capability-gated drawer; the SPLIT chip is preserved to
 //   document that *self-edit* is still future work.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -46,6 +46,8 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { e164PhoneError, isE164PhoneNumber } from '@/lib/phone';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { useFmtClock } from './customer-dates';
+import { ViewTabs } from './view-tabs';
 import { RelatedShipmentsPanel, type CustomerRelatedShipmentRow } from './related-shipments';
 import { englishT, englishTCount, fill, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
@@ -108,6 +110,14 @@ const PREFERENCES_JSON_PLACEHOLDER = '{"whatsapp_opt_in": true}'; // i18n-litera
 function lookupTone(category: string, value: unknown): ChipKind | null {
   if (value == null) return null;
   return ((lookupRow(category, String(value))?.tone as ChipKind | undefined) ?? null);
+}
+
+type RecipientView = 'all' | 'phoneProblem';
+
+/** A phone problem is any check result the lookup marks as a warning or worse. */
+function hasPhoneProblem(row: RecipientRow): boolean {
+  const tone = lookupTone('phone_validation_status', row.phone_validation_status);
+  return tone === 'warn' || tone === 'danger';
 }
 
 function lookupLabel(category: string, value: unknown): string {
@@ -232,6 +242,15 @@ export function RecipientsModule() {
   const { scope } = useIdentity();
   const t = useT();
   const tCount = useTCount();
+  const fmtClock = useFmtClock();
+  const [view, setView] = useState<RecipientView>('all');
+  const quietHours = (row: RecipientRow): string => {
+    const from = row.quiet_hours_start ? fmtClock(row.quiet_hours_start) : null;
+    const to = row.quiet_hours_end ? fmtClock(row.quiet_hours_end) : null;
+    if (from && to) return fill(t('customerViews.recipients.quietRange'), { from, to });
+    if (from) return fill(t('customerViews.recipients.quietFrom'), { from });
+    return to ? fill(t('customerViews.recipients.quietTo'), { to }) : t('customerViews.recipients.quietNone');
+  };
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -292,6 +311,15 @@ export function RecipientsModule() {
   const { data: clientsData, error: clientsError } = clientsQuery;
   const { data: directoryData, error: directoryError } = directoryQuery;
   const rows = useMemo(() => data?.rows ?? [], [data?.rows]);
+  const viewRows = useMemo(() => (view === 'all' ? rows : rows.filter(hasPhoneProblem)), [rows, view]);
+  const viewTabs = [
+    { id: 'all' as const, label: t('customerViews.all'), count: rows.length },
+    {
+      id: 'phoneProblem' as const,
+      label: t('customerViews.recipients.phoneProblem'),
+      count: rows.filter(hasPhoneProblem).length,
+    },
+  ];
   const clients = useMemo(() => clientsData?.rows ?? [], [clientsData]);
   const clientById = useMemo(() => new Map<string, ClientRow>(clients.map((c) => [c.id, c])), [clients]);
   const clientLabel = (clientId: unknown): string => {
@@ -897,8 +925,7 @@ export function RecipientsModule() {
             mono: true,
             editable: false,
           } as KvRow]),
-      { key: 'quiet_hours_start', label: t('customers.field.quietFrom'), value: r.quiet_hours_start ?? '—', mono: true, editable: false },
-      { key: 'quiet_hours_end', label: t('customers.field.quietTo'), value: r.quiet_hours_end ?? '—', mono: true, editable: false },
+      { key: 'quiet_hours', label: t('customerViews.recipients.quietHours'), value: quietHours(r), editable: false },
     ];
 
     drawer.open({
@@ -928,25 +955,6 @@ export function RecipientsModule() {
                 />
               );
             })() : null}
-            {language ? (
-              <Chip label={fill(t('recipients.chip.lang'), { label: lookupLabel(LANGUAGE_LOOKUP_CATEGORY, language) })} kind="neutral" size="xs" />
-            ) : null}
-            {channel ? (() => {
-              const tone = lookupTone('communication_channel', channel);
-              return tone == null ? (
-                <Chip
-                  label={fill(t('recipients.chip.unknownChannel'), { value: channel })}
-                  kind="danger"
-                  size="xs"
-                />
-              ) : (
-                <Chip
-                  label={fill(t('recipients.chip.channel'), { label: lookupLabel('communication_channel', channel) })}
-                  kind={tone}
-                  size="xs"
-                />
-              );
-            })() : null}
             {directory ? (
               <>
                 <Chip
@@ -970,9 +978,6 @@ export function RecipientsModule() {
                     />
                   );
                 })() : null}
-                {directory.has_quiet_hours ? (
-                  <Chip label={t('recipients.chip.quietHours')} kind="neutral" size="xs" />
-                ) : null}
               </>
             ) : null}
           </div>
@@ -1113,11 +1118,27 @@ export function RecipientsModule() {
   const columns: Array<DataTableColumn<RecipientRow>> = [
     { key: 'name', label: t('customers.field.name'), sortable: true, filterable: true },
     {
+      key: 'phone_number',
+      label: t('customers.field.phone'),
+      mono: true,
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi className="mono">{(raw as string) || '—'}</bdi>,
+    },
+    {
+      key: 'phone_validation_status',
+      label: t('customerViews.recipients.phoneCheck'),
+      sortable: true,
+      filterable: true,
+      lookup: 'phone_validation_status',
+    },
+    {
       key: 'client_id',
       label: t('customers.field.client'),
       sortable: true,
       filterable: true,
-      render: (raw) => clientLabel(raw),
+      render: (raw) => clientById.get(String(raw))?.name ?? t('recipients.unassignedClient'),
+      searchText: (row) => clientById.get(String(row.client_id))?.name ?? '',
       reference: {
         items: clients,
         display: (c) => (c as ClientRow).name,
@@ -1126,38 +1147,12 @@ export function RecipientsModule() {
       },
     },
     {
-      key: 'phone_number',
-      label: t('customers.field.phone'),
-      mono: true,
-      sortable: true,
-      filterable: true,
-      render: (raw) => <span className="mono">{(raw as string) || '—'}</span>,
-    },
-    {
-      key: 'email',
-      label: t('customers.field.email'),
-      mono: true,
-      filterable: true,
-      render: (raw) => <span className="mono">{(raw as string) || '—'}</span>,
-    },
-    {
-      key: 'phone_validation_status',
-      label: t('recipients.col.validation'),
-      sortable: true,
-      filterable: true,
-      lookup: 'phone_validation_status',
-    },
-    {
       key: 'preferred_language',
-      label: t('recipients.col.lang'),
+      label: t('customers.field.language'),
       sortable: true,
       filterable: true,
       lookup: LANGUAGE_LOOKUP_CATEGORY,
-      render: (raw) => {
-        const value = raw as string | undefined;
-        if (!value) return <span style={{ color: 'var(--ink-3)' }}>—</span>;
-        return <Chip label={lookupLabel(LANGUAGE_LOOKUP_CATEGORY, value)} kind="neutral" size="xs" />;
-      },
+      render: (raw) => (raw ? lookupLabel(LANGUAGE_LOOKUP_CATEGORY, raw) : '—'),
     },
     {
       key: 'preferred_comm_channel',
@@ -1166,39 +1161,36 @@ export function RecipientsModule() {
       filterable: true,
       lookup: 'communication_channel',
       render: (raw) => {
-        const value = raw as string | undefined;
-        if (!value) return <span style={{ color: 'var(--ink-3)' }}>—</span>;
-        const tone = lookupTone('communication_channel', value);
-        if (tone == null) {
-          return <Chip label={fill(t('recipients.chip.unknownChannel'), { value })} kind="danger" size="xs" />;
+        if (!raw) return '—';
+        if (lookupTone('communication_channel', raw) == null) {
+          return <Chip label={fill(t('recipients.chip.unknownChannel'), { value: String(raw) })} kind="danger" size="xs" />;
         }
-        return <Chip label={lookupLabel('communication_channel', value)} kind={tone} size="xs" />;
+        return lookupLabel('communication_channel', raw);
       },
+    },
+    {
+      key: 'quiet_hours_start',
+      label: t('customerViews.recipients.quietHours'),
+      sortable: true,
+      searchText: quietHours,
+      render: (_raw, row) => <bdi>{quietHours(row)}</bdi>,
+    },
+    {
+      key: 'email',
+      label: t('customers.field.email'),
+      mono: true,
+      filterable: true,
+      hidden: true,
+      render: (raw) => <bdi className="mono">{(raw as string) || '—'}</bdi>,
     },
     {
       key: 'external_id',
       label: t('customers.field.externalId'),
       mono: true,
       filterable: true,
+      hidden: true,
       render: (raw) => externalReferenceLabel(raw),
     },
-    { key: 'quiet_hours_start', label: t('customers.field.quietFrom'), mono: true },
-    { key: 'quiet_hours_end', label: t('customers.field.quietTo'), mono: true },
-  ];
-
-  const pills: ReactNode[] = [
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-        <Chip key="cap" label={t('recipients.capPill')} kind="info" size="xs" />,
-    <Chip
-      key="split"
-      label={t('recipients.splitChip')}
-      kind="warn"
-      size="xs"
-      title={t('recipients.splitTitle')}
-    />,
-    <span key="seam" className="chip chip--xs mono">
-              {t('recipients.pill')}
-    </span>,
   ];
 
   if (!canRead) {
@@ -1222,7 +1214,7 @@ export function RecipientsModule() {
       <PageHeader
         moduleKey="recipients"
           titlePlain={t('recipients.titlePlain')}
-          pills={pills}
+          pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
           actions={[
             <Button
               key="create"
@@ -1257,44 +1249,48 @@ export function RecipientsModule() {
       ) : isLoading ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<RecipientRow>
-          columns={columns}
-          rows={rows}
-          viewKey="recipients"
-          entityKind="recipient"
-          onRowClick={openRecipientDrawer}
-          rowDeepLink={(r) => `/customers/recipients?focus=${r.id}`}
-          rowActions={[
-            { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openRecipientDrawer },
-            {
-              label: t('recipients.action.viewClient'),
-              icon: 'building',
-              capability: CAP.CLIENTS_READ,
-              onClick: (r) => {
-                if (r.client_id) go(`/customers/clients?focus=${encodeURIComponent(r.client_id)}`);
+        <>
+          <ViewTabs label={t('customerViews.recipients.label')} tabs={viewTabs} value={view} onChange={setView} />
+          <DataTable<RecipientRow>
+            columns={columns}
+            rows={viewRows}
+            emptyText={view === 'all' ? undefined : t('customerViews.empty')}
+            viewKey="recipients"
+            entityKind="recipient"
+            onRowClick={openRecipientDrawer}
+            rowDeepLink={(r) => `/customers/recipients?focus=${r.id}`}
+            rowActions={[
+              { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openRecipientDrawer },
+              {
+                label: t('recipients.action.viewClient'),
+                icon: 'building',
+                capability: CAP.CLIENTS_READ,
+                onClick: (r) => {
+                  if (r.client_id) go(`/customers/clients?focus=${encodeURIComponent(r.client_id)}`);
+                },
               },
-            },
-            {
-              label: t('customers.action.viewShipments'),
-              icon: 'package',
-              capability: CAP.SHIPMENTS_READ,
-              onClick: (r) => go(`/operate/shipments?recipient=${encodeURIComponent(r.id)}`),
-            },
-            {
-              label: t('recipients.action.correction'),
-              icon: 'edit',
-              capability: WRITE_CAP,
-              onClick: openOperatorCorrection,
-            },
-            {
-              label: t('recipients.action.delete'),
-              icon: 'trash',
-              kind: 'danger',
-              capability: WRITE_CAP,
-              onClick: openDeleteRecipient,
-            },
-          ]}
-        />
+              {
+                label: t('customers.action.viewShipments'),
+                icon: 'package',
+                capability: CAP.SHIPMENTS_READ,
+                onClick: (r) => go(`/operate/shipments?recipient=${encodeURIComponent(r.id)}`),
+              },
+              {
+                label: t('recipients.action.correction'),
+                icon: 'edit',
+                capability: WRITE_CAP,
+                onClick: openOperatorCorrection,
+              },
+              {
+                label: t('recipients.action.delete'),
+                icon: 'trash',
+                kind: 'danger',
+                capability: WRITE_CAP,
+                onClick: openDeleteRecipient,
+              },
+            ]}
+          />
+        </>
       )}
 
       {drawer.node}

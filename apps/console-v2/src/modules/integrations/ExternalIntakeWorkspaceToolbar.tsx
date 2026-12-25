@@ -2,7 +2,9 @@ import { Button } from '@/components/Button';
 import { CAP } from '@/lib/capabilities';
 import type { ExternalIntakeTokenTarget } from '@/lib/external-intake-token-handoff';
 import { fill, useT } from '@/lib/i18n';
+import { useIdentity } from '@/lib/identity';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { usePhoneWidth } from './_use-phone-width';
 
 export function externalIntakeTargetPath(target: ExternalIntakeTokenTarget): string {
   return target === 'api-gateway' ? '/insights/api-gateway' : '/integrations/webhook-tester';
@@ -80,47 +82,65 @@ const EXTERNAL_INTAKE_WORKSPACE_GROUPS = [
 export function ExternalIntakeWorkspaceToolbar({ activePath }: { activePath?: string }) {
   const go = useConsoleNavigator();
   const t = useT();
-  const navigateToWorkspaceTarget = (href: string) => {
-    go(href);
-  };
-  const isActiveAction = (href: string) => activePath === href;
+  const { hasCapability } = useIdentity();
+  const isPhone = usePhoneWidth();
   const workspaceLabel = t('integrationsIntake.workspaceToolbar.workspace');
 
-  return (
-    <>
-      <div className="section-eyebrow">{workspaceLabel}</div>
+  if (isPhone) {
+    return (
       <div className="dash-toolbar" role="toolbar" aria-label={workspaceLabel}>
-        {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => {
-          const groupLabel = t(group.labelKey);
-          return (
-            <div
-              key={group.id}
-              className="dash-toolbar__group external-intake-toolbar__group"
-              role="group"
-              aria-label={fill(t('integrationsIntake.workspaceToolbar.groupAria'), { group: groupLabel })}
-            >
-              <span className="external-intake-toolbar__group-label">{groupLabel}</span>
-              {group.actions.map((action) => {
-                const actionLabel = t(action.labelKey);
-                return (
-                  <Button
-                    key={action.href}
-                    kind={isActiveAction(action.href) ? 'primary' : 'ghost'}
-                    size="sm"
-                    iconName={action.iconName}
-                    label={actionLabel}
-                    capability={action.capability}
-                    ariaLabel={fill(t('integrationsIntake.workspaceToolbar.openActionAria'), {
-                      action: actionLabel,
-                    })}
-                    onClick={() => navigateToWorkspaceTarget(action.href)}
-                  />
-                );
-              })}
-            </div>
-          );
-        })}
+        <label className="field" style={{ width: '100%', marginBottom: 0 }}>
+          <span className="field__label">{t('intakeScreens.stepPicker')}</span>
+          <select value={activePath ?? ''} onChange={(event) => go(event.target.value)}>
+            {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => (
+              <optgroup key={group.id} label={t(group.labelKey)}>
+                {group.actions.map((action) => (
+                  <option key={action.href} value={action.href} disabled={!hasCapability(action.capability)}>
+                    {t(action.labelKey)}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
       </div>
-    </>
+    );
+  }
+
+  return (
+    <div className="dash-toolbar" role="toolbar" aria-label={workspaceLabel}>
+      {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => {
+        const groupLabel = t(group.labelKey);
+        return (
+          <div
+            key={group.id}
+            className="dash-toolbar__group external-intake-toolbar__group"
+            role="group"
+            aria-label={fill(t('integrationsIntake.workspaceToolbar.groupAria'), { group: groupLabel })}
+          >
+            <span className="external-intake-toolbar__group-label">{groupLabel}</span>
+            {group.actions.map((action) => {
+              const actionLabel = t(action.labelKey);
+              const isActive = activePath === action.href;
+              return (
+                <Button
+                  key={action.href}
+                  kind={isActive ? 'primary' : 'ghost'}
+                  size="sm"
+                  iconName={action.iconName}
+                  label={actionLabel}
+                  capability={action.capability}
+                  ariaLabel={fill(
+                    t(isActive ? 'intakeScreens.currentStep' : 'integrationsIntake.workspaceToolbar.openActionAria'),
+                    { action: actionLabel },
+                  )}
+                  onClick={() => go(action.href)}
+                />
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
   );
 }

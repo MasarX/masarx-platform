@@ -31,6 +31,11 @@ describe('LabelsModule', () => {
     expect(await screen.findByTestId('label-designer-inline-studio')).toBeInTheDocument();
     expect(await screen.findByTestId('label-design-composer')).toBeInTheDocument();
     expect(within(workbench).getByText('designer open')).toBeInTheDocument();
+    // The label comes first; scope and printer sit after it, at the side.
+    const side = within(workbench).getByTestId('label-designer-side');
+    expect(within(side).getByLabelText('Design publish scope')).toBeInTheDocument();
+    const order = screen.getByTestId('label-designer-inline-studio').compareDocumentPosition(side);
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(workbench).queryByRole('button', { name: /Open Label Designer/i })).not.toBeInTheDocument();
   });
 
@@ -618,13 +623,44 @@ describe('LabelsModule', () => {
     expect(designJson.templates.route.blocks[0].value_path).toBe('recipient_name');
   });
 
-  it('W28: renders the template directory page-header pill', async () => {
-    renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
-    expect((await screen.findAllByText(/^Template directory$/)).length).toBeGreaterThan(0);
+  it('opens the print queue first for a reader without design access, and keeps an open label while tabs change', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
+    expect(await screen.findByTestId('labels-tab-queue')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+
+    renderWithProviders(<LabelsModule />, { identity: labelDesignIdentity });
+    const composer = await screen.findByTestId('label-design-composer', undefined, { timeout: 5000 });
+    await user.click(screen.getByTestId('labels-tab-templates'));
+    expect(composer).toBeInTheDocument();
+    expect(composer).not.toBeVisible();
+    await user.click(screen.getByTestId('labels-tab-designer'));
+    expect(composer).toBeVisible();
+  });
+
+  it('asks before closing a label with unsaved work, and not when nothing changed', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LabelsModule />, { identity: labelDesignIdentity });
+    await screen.findByTestId('label-design-composer');
+    await user.type(screen.getByLabelText('Draft name'), ' v2');
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    await user.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByLabelText('Draft name') as HTMLInputElement).value).toMatch(/ v2$/);
+
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByTestId('label-design-composer')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /New active label design/i }));
+    await screen.findByTestId('label-design-composer');
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    expect(screen.queryByTestId('label-designer-unsaved')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('label-design-composer')).not.toBeInTheDocument();
   });
 
   it('W28: SPEC_COLUMNS exposes "Renders" + "Last used" columns from the directory projection', async () => {
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-templates'));
     expect(await screen.findByText(/^Renders$/i)).toBeInTheDocument();
     expect(screen.getByText(/^Last used$/i)).toBeInTheDocument();
   });
@@ -639,6 +675,7 @@ describe('LabelsModule', () => {
     });
 
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-templates'));
 
     expect(await screen.findByText(/^Renders$/i)).toBeInTheDocument();
     await waitFor(() => {
@@ -692,6 +729,7 @@ describe('LabelsModule', () => {
     });
 
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-templates'));
 
     expect(await screen.findByText('waybill_v1')).toBeInTheDocument();
     expect(screen.getByText('lv_waybill_v2')).toBeInTheDocument();
@@ -741,6 +779,7 @@ describe('LabelsModule', () => {
 
     const user = userEvent.setup();
     renderWithProviders(<LabelsModule />, { identity: labelDesignIdentity });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-templates'));
 
     await user.click(await screen.findByText('waybill_blocks'));
     const drawerPreview = await screen.findByTestId('label-template-spec-shared-preview');

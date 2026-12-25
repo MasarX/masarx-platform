@@ -256,7 +256,8 @@ describe('lib/queries', () => {
   });
 
   it('qk.list / qk.resource produce stable, structurally-comparable keys', () => {
-    expect(qk.list('shipments')).toEqual(['list', 'shipments', undefined]);
+    expect(qk.list('shipments')).toEqual(['list', 'shipments']);
+    expect(qk.list('shipments', { page: 1 })).toEqual(['list', 'shipments', { page: 1 }]);
     expect(qk.resource('shipments', 'shp_1')).toEqual(['resource', 'shipments', 'shp_1']);
   });
 

@@ -233,6 +233,7 @@ export function LabelDesignComposer({
   labelTypes,
   canWrite,
   onClose,
+  onUnsavedChange,
 }: {
   baseSpec?: LabelSpec;
   initialDraft?: LabelDesignDraft;
@@ -242,6 +243,8 @@ export function LabelDesignComposer({
   labelTypes: LabelTypeOption[];
   canWrite: boolean;
   onClose: () => void;
+  /** Tells the page if closing now would lose work. */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }) {
   const fieldId = useId();
   const { locale, t: appT, fmtNumber } = useI18n();
@@ -285,6 +288,12 @@ export function LabelDesignComposer({
         ? formatJson(labelDesignValueFromSpec(baseSpec, initialDraftLabelType))
         : '{}'
   ));
+  const [savedDesign, setSavedDesign] = useState({ text: draftText, name: draftName });
+  const unsaved = canWrite && (draftText !== savedDesign.text || draftName !== savedDesign.name);
+  useEffect(() => {
+    onUnsavedChange?.(unsaved);
+    return () => onUnsavedChange?.(false);
+  }, [onUnsavedChange, unsaved]);
   const [error, setError] = useState<string | null>(null);
   const [pastedAssetName, setPastedAssetName] = useState(() => `label-designer-asset-${Date.now()}.png`);
   const [pastedAssetDataUrl, setPastedAssetDataUrl] = useState('');
@@ -528,6 +537,7 @@ export function LabelDesignComposer({
 
     setCurrentDraft(result.draft);
     setLastSavedDraftId(result.draft.id);
+    setSavedDesign({ text: draftText, name: draftName });
     setPublishedReadback(null);
     pushToast(t('draftSaved', { id: result.draft.id }), 'good');
     return result.draft;
@@ -687,6 +697,7 @@ export function LabelDesignComposer({
     setDraftName(draft.draft_name ?? draft.label_type);
     setLabelType(draft.label_type);
     setDraftText(formatJson(draft.draft_value));
+    setSavedDesign({ text: formatJson(draft.draft_value), name: draft.draft_name ?? draft.label_type });
     setError(null);
   };
 
@@ -715,9 +726,6 @@ export function LabelDesignComposer({
 
   return (
     <div data-testid="label-design-composer">
-      <p className="state__hint">
-        {t('publishDetail', { scope: scopeLabel })}
-      </p>
       {lastSavedDraftId ? (
         <div className="dt-toolbar" data-testid="label-design-save-readback" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('draftConfirmation')}</span>
@@ -747,19 +755,6 @@ export function LabelDesignComposer({
           hint={t('publishTypesMissing')}
         />
       ) : null}
-      <div className="field">
-        <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
-        <input
-          id={`${fieldId}-change-reason`}
-          type="text"
-          value={changeReason}
-          disabled={!canWrite || isBusy}
-          onChange={(event) => {
-            if (!canWrite || isBusy) return;
-            setChangeReason(event.target.value);
-          }}
-        />
-      </div>
       <div className="card label-designer-studio" data-testid="label-design-visual-editor" style={{ padding: '10px', marginBottom: '10px' }}>
         <div className="dt-toolbar" style={{ marginBottom: '8px' }}>
           <span className="eyebrow">{t('visualDesigner')}</span>
@@ -970,6 +965,22 @@ export function LabelDesignComposer({
           ) : null}
         </div>
       </div>
+      <div className="field">
+        <label htmlFor={`${fieldId}-change-reason`} className="field__label">{t('changeReason')}</label>
+        <input
+          id={`${fieldId}-change-reason`}
+          type="text"
+          value={changeReason}
+          disabled={!canWrite || isBusy}
+          onChange={(event) => {
+            if (!canWrite || isBusy) return;
+            setChangeReason(event.target.value);
+          }}
+        />
+      </div>
+      <p className="state__hint">
+        {t('publishDetail', { scope: scopeLabel })}
+      </p>
       <div data-testid="label-design-preview-workbench" style={{ marginBottom: '10px' }}>
         {shipmentQuery.isError || boxQuery.isError ? (
           <StateView
@@ -1001,9 +1012,9 @@ export function LabelDesignComposer({
           onLoadSamplePayload={() => { void loadPreviewSamplePayload(); }}
           onPreviewDraft={() => { void renderPreview(); }}
         />
-        <div className="card" data-testid="label-design-effective-config-readback" style={{ padding: '10px', marginTop: '10px' }}>
+        <details className="card" open={effectiveConfigQuery.isError || undefined} data-testid="label-design-effective-config-readback" style={{ padding: '10px', marginTop: '10px' }}>
+          <summary className="eyebrow" style={{ cursor: 'pointer' }}>{t('effectiveConfiguration')}</summary>
           <div className="dt-toolbar">
-            <span className="eyebrow">{t('effectiveConfiguration')}</span>
             <Chip label={currentDraft?.id ? t('draftId', { id: currentDraft.id }) : t('saveBeforePreview')} size="xs" kind={currentDraft?.id ? 'good' : 'warn'} />
             <Chip label={selectedPreviewShipmentId ? t('shipmentId', { id: selectedPreviewShipmentId }) : t('shipmentRequired')} size="xs" kind={selectedPreviewShipmentId ? 'good' : 'warn'} />
           </div>
@@ -1053,7 +1064,7 @@ export function LabelDesignComposer({
               </div>
             </div>
           )}
-        </div>
+        </details>
       </div>
       {error ? (
         <StateView kind="error" title={t('actionFailed')} hint={error} />

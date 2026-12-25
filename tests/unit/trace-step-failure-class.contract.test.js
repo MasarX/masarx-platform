@@ -40,10 +40,10 @@ function parseEmittedFailureClasses(sql) {
 
 describe('trace_step_failure_class database lookup & producer contract (#628)', () => {
   const lookupMigration = readRepoFile(
-    'supabase/migrations/20261225084500_trace_step_failure_class_lookup_v1.sql',
+    'supabase/migrations/20261225092500_trace_step_failure_class_lookup_v1.sql',
   );
   const producerMigration = readRepoFile(
-    'supabase/migrations/20261225084600_test_integration_plugin_failure_class_v1.sql',
+    'supabase/migrations/20261225092600_test_integration_plugin_failure_class_v1.sql',
   );
   const seedLookups = readRepoFile('apps/console-v2/src/lib/seed-raw/lookups.js');
 

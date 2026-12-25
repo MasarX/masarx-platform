@@ -1,6 +1,6 @@
 // webhook-tester.arabic.test.tsx: the webhook tester renders its own copy in Arabic; plugin, source and mapping names stay as data.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
@@ -8,6 +8,9 @@ import { WebhookTesterModule } from '@/modules/integrations/webhook-tester';
 import * as apiMod from '@/lib/api';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-webhook-tester';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
+
+const screens = arScreens.intakeScreens.webhookTest;
 
 function lookup(catalog: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], catalog);
@@ -21,8 +24,15 @@ describe('WebhookTesterModule in Arabic', () => {
   it('renders the page copy in Arabic', async () => {
     renderWithProviders(<WebhookTesterModule />, { locale: 'ar', capabilities: ['all'] });
 
-    const chip = await screen.findByText(ar.integrationsWebhookTester.webhookTesterModule.webhookReceiverMappingProfiles);
-    expect(findUntranslated(chip, ['Webhook'])).toEqual([]);
+    const plugin = await screen.findByLabelText(ar.integrationsWebhookTester.webhookTesterModule.plugin);
+    const names = [...plugin.querySelectorAll('option')].map((option) => option.textContent ?? '');
+    const allowed = ['Webhook', 'cURL', 'JSON', 'UUID', 'HMAC', 'x-signature', 'POST', ...names];
+    const payload = screen.getByLabelText<HTMLTextAreaElement>(ar.integrationsWebhookTester.webhookTesterModule.samplePayload);
+    expect(findUntranslated(document.body, [...allowed, payload.value])).toEqual([]);
+
+    fireEvent.click(screen.getByRole('tab', { name: screens.sendRealTest }));
+    expect(screen.getByRole('tabpanel', { name: screens.sendRealTest })).toBeInTheDocument();
+    expect(findUntranslated(document.body, [...allowed, payload.value])).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

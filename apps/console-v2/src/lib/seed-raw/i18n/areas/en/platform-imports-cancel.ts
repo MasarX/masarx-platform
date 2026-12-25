@@ -3,6 +3,8 @@
 const messages = {
   platformImportsCancel: {
     importCancelReasonForm: {
+      job: 'Job',
+      whatHappens: 'Cancelling stops the active import job and saves the operator reason with the job.',
       enterTheOperatorReason: 'Enter the operator reason before cancelling this import job.',
       importCancellationFailed: 'Import cancellation failed',
       currentStatus: 'Current status',

@@ -11886,7 +11886,6 @@ describe('data-source live backend substrate', () => {
         data: {
           ok: true,
           lookup_definition_id: '00000000-0000-4000-8000-000000000112',
-          category: 'driver_document_type',
           correlation_id: '00000000-0000-4000-8000-000000000113',
         },
         error: null,
@@ -11946,6 +11945,7 @@ describe('data-source live backend substrate', () => {
     expect(client.client_id).toBe('00000000-0000-4000-8000-000000000108');
     expect(offering.service_offering_id).toBe('00000000-0000-4000-8000-000000000110');
     expect(lookup.lookup_definition_id).toBe('00000000-0000-4000-8000-000000000112');
+    expect(lookup.category).toBe('driver_document_type');
   });
 
   it('requires RBAC template provisioning readback through canonical role projections', async () => {
@@ -13824,6 +13824,22 @@ describe('data-source live backend substrate', () => {
       tone: 'good',
       spark: undefined,
     }]);
+  });
+
+  it('reads the figures of a period from the server', async () => {
+    const reply = { figures: [{ key: 'shipments_delivered', value: 3, previous: 1 }], route_runs: { planned: 2 } };
+    mocks.rpc.mockResolvedValueOnce({ data: { ...reply, from: '2026-05-02T08:00:00Z' }, error: null });
+
+    const ds = await import('../data-source');
+    expect(await ds.dashboardPeriodFigures(1_440, '')).toEqual(reply);
+    expect(mocks.schema).toHaveBeenCalledWith('api');
+    expect(mocks.rpc).toHaveBeenCalledWith('ui_dashboard_period_figures_v1', {
+      p_window_minutes: 1_440,
+      p_organization_id: null,
+    });
+
+    mocks.rpc.mockResolvedValueOnce({ data: {}, error: null });
+    await expect(ds.dashboardPeriodFigures(60)).rejects.toThrow('returned no figures');
   });
 
   it('routes dashboard audit feed reads through canonical audit_table_changes', async () => {

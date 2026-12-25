@@ -56,6 +56,10 @@
 .dash-widget__title {
   margin-inline-end: auto;
 }
+.dash-widget__range {
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
 .dash-widget__all {
   color: var(--ink-2);
   font-size: var(--text-sm);

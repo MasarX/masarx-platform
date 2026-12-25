@@ -184,6 +184,7 @@ describe('LabelsModule', () => {
         capabilities: ['labels.read', 'labels.reprint', 'labels.download'],
       },
     });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-targets'));
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     expect(await within(workbench).findByText('RUN-TARGET - Main branch - planned')).toBeInTheDocument();
@@ -242,10 +243,13 @@ describe('LabelsModule', () => {
     await waitFor(() => {
       expect(reprintSpy).toHaveBeenCalledWith('lart_route_target_visible', { reason: 'operator_request' });
     });
-    expect(await screen.findByText('lj_route_target_reprint_visible')).toBeInTheDocument();
-    expect(screen.getAllByText('Print request lj_route_target_reprint_visible').length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText('Print request lj_route_target_reprint_visible')).length,
+    ).toBeGreaterThan(0);
     expect(screen.getAllByText('Saved label pending').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Previous saved label lart_route_target_visible').length).toBeGreaterThan(0);
+    await user.click(screen.getByTestId('labels-tab-queue'));
+    expect(await screen.findByText('lj_route_target_reprint_visible')).toBeInTheDocument();
   });
 
   it('requests a warehouse-transfer label through the same target-label workbench', async () => {
@@ -343,6 +347,7 @@ describe('LabelsModule', () => {
         capabilities: ['labels.read', 'labels.reprint'],
       },
     });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-targets'));
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     await user.selectOptions(within(workbench).getByLabelText(/Label target type/i), 'warehouse_transfer');
@@ -466,6 +471,7 @@ describe('LabelsModule', () => {
         capabilities: ['labels.read', 'labels.reprint'],
       },
     });
+    await userEvent.setup().click(await screen.findByTestId('labels-tab-targets'));
 
     const workbench = await screen.findByTestId('route-run-label-workbench');
     await user.selectOptions(within(workbench).getByLabelText(/Label target type/i), 'handling_unit');

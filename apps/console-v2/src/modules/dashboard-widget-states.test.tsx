@@ -27,7 +27,7 @@ const DECISION = {
   resource_type: 'route_run',
   resolved_from: 'tenant',
 };
-const KPI = { key: 'active_runs', label: 'Active runs', value: 7 };
+const FIGURES = { figures: [{ key: 'runs_completed', value: 7, previous: 5 }], route_runs: null };
 
 function widget(locale: Locale, title: 'kpi' | 'decisions' | 'commands') {
   const copy = COPY[locale].dashboard;
@@ -50,7 +50,7 @@ describe.each(['en', 'ar'] as const)('Console V2 Home widget states (%s)', (loca
   const { base, dashboard, dir } = COPY[locale];
 
   it('says when the KPI, decision and command widgets have nothing to show', async () => {
-    vi.spyOn(api, 'dashboardKpis').mockResolvedValue([]);
+    vi.spyOn(api, 'dashboardPeriodFigures').mockResolvedValue({ figures: [], route_runs: null });
     vi.spyOn(api, 'listDecisionLog').mockResolvedValue([]);
     vi.spyOn(api, 'getCommandRegistry').mockReturnValue([]);
 
@@ -66,9 +66,9 @@ describe.each(['en', 'ar'] as const)('Console V2 Home widget states (%s)', (loca
   it('shows a failed KPI or decision read as an error with Retry, and Retry loads it', async () => {
     const user = userEvent.setup();
     const kpis = vi
-      .spyOn(api, 'dashboardKpis')
+      .spyOn(api, 'dashboardPeriodFigures')
       .mockRejectedValueOnce(new Error('Synthetic KPI read failure'))
-      .mockResolvedValue([KPI]);
+      .mockResolvedValue(FIGURES);
     const decisions = vi
       .spyOn(api, 'listDecisionLog')
       .mockRejectedValueOnce(new Error('Synthetic decision read failure'))
@@ -82,10 +82,10 @@ describe.each(['en', 'ar'] as const)('Console V2 Home widget states (%s)', (loca
       expect(alert).toHaveTextContent(base.states.deferredLoadErrorHint);
       expect(alert).not.toHaveTextContent(/Synthetic/);
     }
-    expect(widget(locale, 'kpi').queryByText(KPI.label)).not.toBeInTheDocument();
+    expect(widget(locale, 'kpi').queryByText(dashboard.figure.runs_completed)).not.toBeInTheDocument();
 
     await user.click(widget(locale, 'kpi').getByRole('button', { name: base.common.retry }));
-    expect(await widget(locale, 'kpi').findByText(KPI.label)).toBeInTheDocument();
+    expect(await widget(locale, 'kpi').findByText(dashboard.figure.runs_completed)).toBeInTheDocument();
     expect(kpis).toHaveBeenCalledTimes(2);
 
     await user.click(widget(locale, 'decisions').getByRole('button', { name: base.common.retry }));

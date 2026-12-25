@@ -81,9 +81,9 @@ test('Story 01B @live-readiness - Tenant readiness proves onboarding defaults be
   await expect(page.locator('[data-testid="onboarding-readiness-status"]')).toBeVisible({
     timeout: 10_000,
   });
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Settings defaults' })).toBeVisible();
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Workflow bindings' })).toBeVisible();
-  await expect(page.locator('.section-eyebrow').filter({ hasText: 'Integration plugins' })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Settings defaults', exact: true })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Workflow bindings', exact: true })).toBeVisible();
+  await expect(page.getByTestId('onboarding-readiness-checklist').getByRole('heading', { name: 'Integration plugins', exact: true })).toBeVisible();
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -524,7 +524,7 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
 //
 // Surface: /platform/feature-flags
 // Capability: feature_flags.write
-// RPC: set_rollout_v1  (toast: "set_rollout_v1 · <flag.key>")
+// RPC: set_rollout_v1  (toast: "Rollout saved · <flag.label>")
 //      The targeting tab fires toggle_feature_flag_v1; the rollout tab fires
 //      set_rollout_v1. Rollout is the simplest happy path — a single slider
 //      change + Apply submit.
@@ -533,7 +533,7 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
   await gotoSurfaceBySidebar(page, /Feature flags/i, '/platform/feature-flags');
 
   // The URL can change before the dashboard gives way to the feature flags table.
-  await page.getByRole('cell', { name: 'unified_dispatch_v2', exact: true }).click();
+  await page.getByRole('cell', { name: /unified_dispatch_v2/ }).click();
 
   const editor = page.getByRole('dialog', { name: 'Unified dispatch v2', exact: true });
   await expect(editor, 'Expected the Unified dispatch v2 flag editor to open').toBeVisible();
@@ -558,7 +558,7 @@ test('Story 06 · Feature flag — apply rollout fires set_rollout_v1', async ({
   const applyBtn = await expectButtonEnabled(page, /^Apply rollout$/);
   await applyBtn.click();
 
-  await expectToastWithRpc(page, 'set_rollout_v1');
+  await expectToastWithRpc(page, 'Rollout saved');
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -577,6 +577,8 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
 }) => {
   await gotoSurfaceBySidebar(page, /Organizations & requests/i, '/platform/organizations');
 
+  await page.getByTestId('organizations-tab-requests').click();
+
   // Filter to pending signups so the row we click has an enabled Approve
   // button (rows already approved/rejected disable both review actions).
   const pendingTab = page.locator('[data-testid="signup-status-pending"]');
@@ -585,22 +587,13 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
   await expect(pendingTab).toHaveClass(/\bis-active\b/);
 
   // Click the first pending signup row to open the review drawer.
-  // The signup table renders below the orgs table — find within the page
-  // shell rather than first-table-only.
-  const signupRow = page.locator('[data-testid="signup-status-pending"]').first();
-  // Re-resolve by clicking the row in the second DataTable (signup queue).
-  // The simplest selector: target a row inside the drawer-opening table that
-  // also contains "pending" text.
-  const tables = page.locator('.dt__table tbody');
-  const signupTable = tables.nth(1); // orgs is .nth(0), signups is .nth(1)
-  const firstSignup = signupTable.locator('tr').first();
+  const firstSignup = page.locator('.dt__table tbody tr').first();
   await expect(firstSignup, 'Expected at least one signup row').toBeVisible();
   await firstSignup.click();
 
   // Capability gate — Approve is gated on tenant_signup_requests.review.
   // The drawer renders the action.
   const approveBtn = await expectButtonEnabled(page, /^Approve(?: request)?$/);
-  void signupRow; // selector kept above for readability
   await approveBtn.click();
 
   await expectToastWithRpc(page, 'tenant-signup-review');
@@ -612,7 +605,7 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
     timeout: 15_000,
   });
   await expect(page.getByRole('heading', { name: /Onboarding readiness/i })).toBeVisible();
-  await expect(page.getByLabel('Scope reference')).toContainText('Tenant scope');
+  await expect(page.getByLabel('Item', { exact: true })).toContainText('Tenant scope');
 });
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -621,7 +614,7 @@ test('Story 07 · Tenant signup — approve fires tenant-signup-review', async (
 //
 // Surface: /platform/alerts → first rule row → drawer → first open ops alert
 // Capability: alerts.write
-// RPC: acknowledge_ops_alert_v1 (toast: "Ops alert acknowledged - <alert_id>")
+// RPC: acknowledge_ops_alert_v1 (toast: "Alert acknowledged")
 
 test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Alerts/i, '/platform/alerts');
@@ -630,27 +623,28 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   // ops_alert with an Ack button. The seed catalog ships open alerts, but
   // they may not all live under the *first* rule — iterate to find the first
   // rule with an active Ack button so the story is deterministic.
-  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
-  await expect(ruleRows.first()).toBeVisible();
   // The list and each rule drawer use the same loaded ops-alert catalog.
   await expect(
-    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Ack', exact: true }).first(),
+    page.getByTestId('alerts-global-ops-alerts').getByRole('button', { name: 'Acknowledge', exact: true }).first(),
   ).toBeVisible();
+  await page.getByTestId('alerts-tab-rules').click();
+  const ruleRows = page.locator('.dt__table tbody tr[tabindex="0"]');
+  await expect(ruleRows.first()).toBeVisible();
   const ruleCount = await ruleRows.count();
   // eslint-disable-next-line no-restricted-syntax -- The retrying visibility check already proved that the same rule row collection is populated.
   expect(ruleCount, 'Expected at least one alert rule row').toBeGreaterThan(0);
 
   let ackBtn = page
-    .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Ack$/ })
+    .locator('[data-testid="alerts-active-ops-alerts"] button', { hasText: /^Acknowledge$/ })
     .first();
   for (let i = 0; i < Math.min(ruleCount, 8); i++) {
-    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) span').first();
+    const ruleName = ruleRows.nth(i).locator('td:not(.dt-checkbox) bdi').first();
     const drawer = page.getByRole('dialog', { name: 'Rule · ' + (await ruleName.innerText()), exact: true });
     await ruleName.click();
     const activeAlerts = drawer.getByTestId('alerts-active-ops-alerts');
     await expect(drawer).toBeVisible();
     await expect(activeAlerts).toBeVisible();
-    ackBtn = activeAlerts.getByRole('button', { name: 'Ack', exact: true }).first();
+    ackBtn = activeAlerts.getByRole('button', { name: 'Acknowledge', exact: true }).first();
     if ((await ackBtn.count()) > 0) break;
     // Close this rule's drawer before opening the next one.
     await page.keyboard.press('Escape');
@@ -664,38 +658,34 @@ test('Story 08 · Ops alert — Ack fires acknowledge_ops_alert_v1', async ({ pa
   await expect(ackBtn).toBeEnabled(); // capability gate
   await ackBtn.click();
 
-  await expectToastWithRpc(page, 'Ops alert acknowledged');
+  await expectToastWithRpc(page, 'Alert acknowledged');
 });
 
 // ───────────────────────────────────────────────────────────────────────────
 // Story 09 — Bank-recon match → ledger entry created
 // ───────────────────────────────────────────────────────────────────────────
 //
-// Surface: /finance/bank-recon → account card → drawer → "Open items" → "Try match"
+// Surface: /finance/bank-recon → account selector → "Open items" → "Try match"
 // Capability: finance.write
 // RPC: bank_recon_match_v1 (toast: "Bank statement matched · <bank_recon_match_id>")
 
 test('Story 09 · Bank recon — Try match fires bank_recon_match_v1', async ({ page }) => {
   await gotoSurfaceBySidebar(page, /Bank reconciliation/i, '/finance/bank-recon');
 
-  // The bank-recon surface renders cards (not a DataTable). Click the first
-  // bank-account card to open its drawer.
-  const accountCard = page.locator('.card', { hasText: /Open items|reconciled/ }).first();
-  await expect(
-    accountCard,
-    'Expected at least one bank-account card on the recon page',
-  ).toBeVisible();
-  await accountCard.click();
+  // Accounts are a selector above the match table; pick one with open lines.
+  const accountButton = page
+    .getByRole('group', { name: 'Bank accounts' })
+    .getByRole('button', { name: /\d+ open/ })
+    .first();
+  await expect(accountButton, 'Expected at least one bank account with open lines').toBeVisible();
+  await accountButton.click();
+  await expect(accountButton).toHaveAttribute('aria-pressed', 'true');
 
-  // Account drawer footer → "Open items" closes the account drawer and
-  // re-opens a fresh drawer with the open-items list. The transition is
-  // drawer.close() -> drawer.open(), so we wait for the new drawer's
-  // distinctive "Try match" footer button to anchor.
-  await page.locator('.drawer__footer button', { hasText: /^Open items$/ }).first().click();
+  await page.getByRole('button', { name: /^Open items$/ }).click();
 
   // Open-items drawer → select the explicit statement line + settlement target
   // required by the production flow, then "Try match" fires the canonical RPC.
-  const statementSelect = page.getByLabel('Statement line');
+  const statementSelect = page.getByLabel('Statement line', { exact: true });
   const settlementTargetSelect = page.getByLabel('Reconciliation target');
   await expect(statementSelect).toBeVisible({ timeout: 12_000 });
   await statementSelect.selectOption({ index: 1 });
@@ -856,7 +846,7 @@ test('Story 11 - Users invite - tenant operator is created through backend-backe
     timeout: 10_000,
   });
   await expect(page).toHaveURL(/\/platform\/users/);
-  const invitedRow = page.getByRole('row', { name: new RegExp(`Open users ${email}`) });
+  const invitedRow = page.getByRole('row', { name: new RegExp(`Open user ${email}`) });
   await expect(invitedRow).toContainText(email, { timeout: 10_000 });
   await expect(invitedRow).toContainText(/Invited/i);
   const drawer = page.getByTestId('users-drawer');

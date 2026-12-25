@@ -21,7 +21,7 @@
 // a runtime UX choice. The `scopeId` value remains identity-derived
 // (`scope.tenant?.id` from `useIdentity`) so INV-SCOPE compliance holds.
 
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -32,12 +32,15 @@ import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { useResourceList, useResolveSettings } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { fill, useI18n, useT } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { useDrawer } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
-import type { ChipKind } from '@/components/Chip';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { useLatestCallback } from '@/hooks/useLatestCallback';
+import { DATE_ONLY, NetworkChip, ViewTabs, countryName, useNetworkLabel, useOpenFocusedRow, type ViewTab } from './_network-labels';
+
+const COMPLIANCE_CATEGORY = 'marketplace_participant_compliance_state';
 
 // Phase G1 (Wave 6) — schema-drift alignment per
 // `__audit__/SCHEMA-DRIFT/NETWORK.md` §18–§20 (PartnerRow, ContractRow,
@@ -257,52 +260,28 @@ function amountSarOf(d: DisputeRow): number {
   return typeof v === 'number' ? v : Number(v) || 0;
 }
 
-// ────────── Canonical-tone chip helper ──────────
-//
-// Listing / compliance tone palettes are sourced strictly from the canonical
-// `lookups` SSOT (`partner_listing_status` + `partner_compliance_status`).
-// AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT). Missing canonical rows render
-// a danger-toned "missing" chip so the gap is visible to operators rather
-// than silently masked by a neutral fallback. `labelOverride` lets a
-// callsite keep an FE-prefixed label (e.g. `compliance: approved`) while
-// still resolving the tone from canonical.
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: ReactNode;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('partners.missing'), { ref: `${category}/${value}` })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
+/** Fail closed: a state without lookup metadata counts as not compliant. */
+function isCompliant(p: PartnerRow): boolean {
+  const state = partnerComplianceOf(p);
+  if (!state) return false;
+  return lookupRow(COMPLIANCE_CATEGORY, state)?.metadata?.is_compliant === true;
 }
+
+// Saved views keyed on the raw columns keep working on the named ones.
+const PARTNER_COLUMN_KEYS = {
+  name: 'partner_name',
+  kind: 'type_label',
+  country: 'country_label',
+  listing_status: 'listing_label',
+  compliance: 'compliance_label',
+};
 
 export function PartnersModule() {
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, tCount, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, tCount, locale, fmtNumber, fmtCurrency, fmtDateTime } = useI18n();
+  const label = useNetworkLabel();
+  const [view, setView] = useState('all');
   const drawer = useDrawer();
   // W54-E closure: capability scope alignment with marketplace.tsx — partners
   // module reads from `marketplace_participants` (canonical
@@ -509,30 +488,7 @@ export function PartnersModule() {
       ).length,
     [partners, activeListingValues]
   );
-  const pendingCompliance = useMemo(
-    () =>
-      // W20 (renamed W35e-2) — resolves canonical compliance_state first via
-      // `partnerComplianceOf()`; FE alias `compliance` remains a back-compat
-      // fallback inside the resolver. Canonical CHECK constraint values are
-      // pending|approved|rejected|expired|suspended.
-      //
-      // E2 closure (P1 #4) — "non-compliant" determination derives from
-      // canonical `marketplace_participant_compliance_state.metadata.is_compliant`.
-      // Replaces the literal `!== 'approved'` enum compare so adding a new
-      // compliance state (e.g. 'in_review') requires only extending the
-      // canonical lookup row metadata. Missing canonical row → row counted
-      // as non-compliant (fail-closed: missing canonical metadata is
-      // surfaced rather than silently treated as compliant).
-      partners.filter((p) => {
-        const state = partnerComplianceOf(p);
-        if (!state) return true; // unknown state → not compliant
-        const meta = lookupRow('marketplace_participant_compliance_state', state)?.metadata as
-          | { is_compliant?: boolean }
-          | undefined;
-        return meta?.is_compliant !== true;
-      }).length,
-    [partners]
-  );
+  const pendingCompliance = useMemo(() => partners.filter((p) => !isCompliant(p)).length, [partners]);
   // W13-1 — derive total balance from the per-participant aggregates instead
   // of reading an FE-fictional column on each partner row.
   const totalBalance = useMemo(
@@ -580,19 +536,17 @@ export function PartnersModule() {
       // aliases `name` / `kind` / `compliance` remain back-compat
       // fallbacks inside the resolvers.
       { key: 'name', label: t('partners.cols.name'), value: partnerNameOf(p) || '—' },
-      { key: 'kind', label: t('partners.cols.kind'), value: partnerKindOf(p) || '—', mono: true },
-      { key: 'country', label: t('partners.cols.country'), value: p.country ?? '—' },
+      { key: 'kind', label: t('partners.cols.kind'), value: label('participant_type', partnerKindOf(p)) },
+      { key: 'country', label: t('partners.cols.country'), value: countryName(p.country, locale) },
       {
         key: 'listing_status',
         label: t('partners.cols.listing'),
-        value: p.listing_status ?? '—',
-        mono: true,
+        value: label('partner_listing_status', p.listing_status),
       },
       {
         key: 'compliance',
         label: t('partners.cols.compliance'),
-        value: partnerComplianceOf(p) || '—',
-        mono: true,
+        value: label(COMPLIANCE_CATEGORY, partnerComplianceOf(p)),
       },
       {
         key: 'contracts_count',
@@ -604,7 +558,6 @@ export function PartnersModule() {
         key: 'settlement_balance_sar',
         label: t('partners.cols.balance'),
         value: fmtCurrency(balance, tenantCurrencyIso),
-        mono: true,
       },
     ];
 
@@ -612,8 +565,9 @@ export function PartnersModule() {
     // The historical `contract_no` display now lives in metadata jsonb;
     // resolved via `contractNoOf()` for a stable monospace identifier
     // column ahead of the row id.
+    const dateCell = (raw: unknown) => <bdi>{raw ? fmtDateTime(String(raw), DATE_ONLY) : '—'}</bdi>;
     const contractColumns: Array<DataTableColumn<ContractRow>> = [
-      { key: 'id', label: t('partners.cols.id'), mono: true, sortable: true },
+      { key: 'id', label: t('partners.cols.id'), mono: true, sortable: true, hidden: true },
       {
         key: 'metadata.contract_no',
         label: t('partners.cols.contractNo'),
@@ -621,8 +575,7 @@ export function PartnersModule() {
         sortable: false,
         filterable: false,
         render: (_raw, row) => {
-          const no = contractNoOf(row);
-          return no ? <span className="mono">{no}</span> : <span>—</span>;
+          return <bdi className="mono">{contractNoOf(row) || row.id}</bdi>;
         },
       },
       {
@@ -632,13 +585,20 @@ export function PartnersModule() {
         filterable: true,
         render: (_raw, row) => <span>{termsOf(row)}</span>,
       },
-      { key: 'started_at', label: t('partners.cols.started'), mono: true, sortable: true, format: 'datetime' },
-      { key: 'ends_at', label: t('partners.cols.ends'), mono: true, sortable: true, format: 'datetime' },
-      { key: 'status', label: t('partners.cols.status'), sortable: true, filterable: true },
+      { key: 'started_at', label: t('partners.cols.started'), sortable: true, render: (raw) => dateCell(raw) },
+      { key: 'ends_at', label: t('partners.cols.ends'), sortable: true, render: (raw) => dateCell(raw) },
+      {
+        key: 'status',
+        label: t('partners.cols.status'),
+        sortable: true,
+        filterable: true,
+        render: (_raw, row) => <NetworkChip category="marketplace_contract_status" value={row.status} />,
+        searchText: (row) => label('marketplace_contract_status', row.status),
+      },
     ];
 
     const disputeColumns: Array<DataTableColumn<DisputeRow>> = [
-      { key: 'id', label: t('partners.cols.id'), mono: true, sortable: true },
+      { key: 'id', label: t('partners.cols.id'), mono: true, sortable: true, hidden: true },
       // W13-1 — `shipment_ref` + `amount_sar` resolve through metadata jsonb.
       // Per-projection keys keep React key uniqueness across columns.
       {
@@ -649,7 +609,7 @@ export function PartnersModule() {
         filterable: false,
         render: (_raw, row) => {
           const ref = shipmentRefOf(row);
-          return ref ? <span className="mono">{ref}</span> : <span>—</span>;
+          return ref ? <bdi className="mono">{ref}</bdi> : <span>—</span>;
         },
       },
       // W20 — Kind / Filed columns resolve canonical 'category' / 'created_at'
@@ -661,7 +621,8 @@ export function PartnersModule() {
         label: t('partners.cols.kind'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => disputeCategoryOf(row) || '—',
+        render: (_raw, row) => label('dispute_kind', disputeCategoryOf(row)),
+        searchText: (row) => label('dispute_kind', disputeCategoryOf(row)),
       },
       {
         key: 'metadata.amount_sar',
@@ -670,7 +631,14 @@ export function PartnersModule() {
         sortable: false,
         render: (_raw, row) => fmtCurrency(amountSarOf(row), tenantCurrencyIso),
       },
-      { key: 'status', label: t('partners.cols.status'), sortable: true, filterable: true },
+      {
+        key: 'status',
+        label: t('partners.cols.status'),
+        sortable: true,
+        filterable: true,
+        render: (_raw, row) => <NetworkChip category="dispute_status" value={row.status} />,
+        searchText: (row) => label('dispute_status', row.status),
+      },
       {
         key: 'filed_at',
         label: t('partners.cols.filed'),
@@ -695,23 +663,12 @@ export function PartnersModule() {
           }}
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
-          {partnerKindOf(p) ? (
-            <Chip label={partnerKindOf(p)} kind="neutral" size="xs" className="mono" />
-          ) : null}
-          {p.country ? <Chip label={p.country} kind="info" size="xs" /> : null}
+          {partnerKindOf(p) ? <Chip label={label('participant_type', partnerKindOf(p))} kind="neutral" size="xs" /> : null}
           {p.listing_status ? (
-            <CanonicalChip
-              category="partner_listing_status"
-              value={p.listing_status}
-              labelOverride={<>{t('partners.drawer.listing')} <bdi>{p.listing_status}</bdi></>}
-            />
+            <NetworkChip category="partner_listing_status" value={p.listing_status} prefix={t('partners.cols.listing')} />
           ) : null}
           {partnerComplianceOf(p) ? (
-            <CanonicalChip
-              category="partner_compliance_status"
-              value={partnerComplianceOf(p)}
-              labelOverride={<>{t('partners.drawer.compliance')} <bdi>{partnerComplianceOf(p)}</bdi></>}
-            />
+            <NetworkChip category={COMPLIANCE_CATEGORY} value={partnerComplianceOf(p)} prefix={t('partners.cols.compliance')} />
           ) : null}
         </div>
         <KvGrid rows={kvRows} />
@@ -737,7 +694,7 @@ export function PartnersModule() {
         {disputesQuery.isLoading ? (
           <StateView kind="loading" hint={t('partners.drawer.loadingDisputes')} />
         ) : disputesQuery.isError ? (
-          <StateView kind="empty" hint={t('partners.drawer.disputesError')} />
+          <StateView kind="error" hint={t('partners.drawer.disputesError')} />
         ) : myDisputes.length === 0 ? (
           <StateView kind="empty" hint={t('partners.drawer.noDisputes')} />
         ) : (
@@ -790,19 +747,6 @@ export function PartnersModule() {
             }}
           />
         </div>
-
-        {myDisputes.length > 0 ? (
-          <p
-            className="state__hint"
-            style={{ margin: '8px 14px 0', fontSize: '11px' }}
-          >
-            {t('partners.drawer.latestDispute')}{' '}
-            <span className="mono">
-              {fmtDateTime(myDisputes[0]!.filed_at as string)}
-            </span>{' '}
-            · {shipmentRefOf(myDisputes[0]!) ?? '—'}
-          </p>
-        ) : null}
       </div>
     );
 
@@ -814,69 +758,85 @@ export function PartnersModule() {
     });
   }
 
-  // W13-1 — decorate partner rows with derived aggregates so the DataTable
-  // renders the per-row counters without an FE-fictional column on
-  // `PartnerRow`. The decorator type is intentionally local; the canonical
-  // row interface stays clean.
-  type PartnerTableRow = PartnerRow & PartnerAggregates;
-  const decoratedPartners = useMemo<PartnerTableRow[]>(
+  // Table rows carry the derived counters and the shown names, so search, sort,
+  // group and export all use what the operator reads.
+  type PartnerTableRow = PartnerRow & PartnerAggregates & {
+    partner_name: string;
+    type_label: string;
+    country_label: string;
+    listing_label: string;
+    compliance_label: string;
+  };
+  const tableRows = useMemo<PartnerTableRow[]>(
     () =>
-      partners.map((p) => {
-        const a = aggregatesByParticipant.get(p.id) ?? {
-          contracts_count: 0,
-          settlement_balance_sar: 0,
-        };
-        return { ...p, ...a };
-      }),
-    [partners, aggregatesByParticipant]
+      partners.map((p) => ({
+        ...p,
+        ...(aggregatesByParticipant.get(p.id) ?? { contracts_count: 0, settlement_balance_sar: 0 }),
+        partner_name: partnerNameOf(p) || '—',
+        type_label: label('participant_type', partnerKindOf(p)),
+        country_label: countryName(p.country, locale),
+        listing_label: label('partner_listing_status', p.listing_status),
+        compliance_label: label(COMPLIANCE_CATEGORY, partnerComplianceOf(p)),
+      })),
+    [partners, aggregatesByParticipant, label, locale]
+  );
+
+  const viewTabs = useMemo<ViewTab[]>(() => {
+    const types = [...new Set(partners.map(partnerKindOf).filter(Boolean))].sort();
+    return [
+      { key: 'all', label: t('partners.views.all'), count: partners.length },
+      ...types.map((type) => ({
+        key: `type:${type}`,
+        label: label('participant_type', type),
+        count: partners.filter((p) => partnerKindOf(p) === type).length,
+      })),
+      { key: 'compliance', label: t('partners.views.needsCompliance'), count: pendingCompliance },
+    ];
+  }, [partners, pendingCompliance, label, t]);
+  const activeView = viewTabs.some((tab) => tab.key === view) ? view : 'all';
+  const visibleRows = useMemo(
+    () =>
+      activeView === 'all'
+        ? tableRows
+        : tableRows.filter((row) =>
+            activeView === 'compliance' ? !isCompliant(row) : `type:${partnerKindOf(row)}` === activeView,
+          ),
+    [tableRows, activeView]
   );
 
   const columns = useMemo<Array<DataTableColumn<PartnerTableRow>>>(
     () => [
-      // W20 — Partner / Kind / Compliance columns resolve canonical column
-      // shadows first via `partnerNameOf` / `partnerKindOf` /
-      // `partnerComplianceOf`; FE aliases `name` / `kind` / `compliance`
-      // remain back-compat fallbacks. Column keys stay stable so view-saved
-      // sorts/filters keep working.
+      { key: 'partner_name', label: t('partners.cols.partner'), sortable: true, filterable: true },
       {
-        key: 'name',
-        label: t('partners.cols.partner'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => partnerNameOf(row) || '—',
-      },
-      {
-        key: 'kind',
+        key: 'type_label',
         label: t('partners.cols.kind'),
         sortable: true,
         filterable: true,
-        mono: true,
-        render: (_raw, row) => partnerKindOf(row) || '—',
+        searchText: (row) => partnerKindOf(row),
       },
-      { key: 'country', label: t('partners.cols.country'), sortable: true, filterable: true },
       {
-        key: 'listing_status',
+        key: 'country_label',
+        label: t('partners.cols.country'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => row.country ?? '',
+      },
+      {
+        key: 'listing_label',
         label: t('partners.cols.listing'),
         sortable: true,
         filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? <CanonicalChip category="partner_listing_status" value={v} labelOverride={v} /> : <span>—</span>;
-        },
+        render: (_raw, row) => <NetworkChip category="partner_listing_status" value={row.listing_status} />,
+        searchText: (row) => row.listing_status ?? '',
       },
       {
-        key: 'compliance',
+        key: 'compliance_label',
+        phone: 'status',
         label: t('partners.cols.compliance'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => {
-          const v = partnerComplianceOf(row);
-          return v ? (
-            <CanonicalChip category="partner_compliance_status" value={v} labelOverride={v} />
-          ) : (
-            <span>—</span>
-          );
-        },
+        render: (_raw, row) => <NetworkChip category={COMPLIANCE_CATEGORY} value={partnerComplianceOf(row)} />,
+        searchText: (row) => partnerComplianceOf(row),
       },
       {
         key: 'contracts_count',
@@ -887,10 +847,7 @@ export function PartnersModule() {
       },
       {
         key: 'settlement_balance_sar',
-        // W71-Network (Cycle F-R-11) closure — Balance label resolves
-        // through canonical `tenant_currency.iso_code` (already resolved
-        // above via useResolveSettings) instead of an inline 'SAR' literal.
-        // AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
+        // The balance label takes its currency from the tenant_currency setting.
         label: tenantCurrencyIso ? fill(t('partners.cols.balanceIso'), { iso: tenantCurrencyIso }) : t('partners.cols.balance'),
         align: 'right',
         sortable: true,
@@ -899,6 +856,13 @@ export function PartnersModule() {
       },
     ],
     [tenantCurrencyIso, t]
+  );
+
+  // "View partner" links elsewhere point here with `?focus=`.
+  useOpenFocusedRow(
+    partners,
+    useLatestCallback(openPartner),
+    canRead && !tenantCurrencyPolicy.isLoading && !contractsQuery.isLoading && !awardsQuery.isLoading && !disputesQuery.isLoading && !settlementBatchesQuery.isLoading,
   );
 
   if (!canRead) {
@@ -920,16 +884,7 @@ export function PartnersModule() {
     <div className="page">
       <PageHeader
         moduleKey="partners"
-        pills={[
-          <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label={<bdi>marketplace_participants</bdi>} // i18n-literal-ok: source table name
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
-        ]}
+        pills={[<ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />]}
         actions={[]}
       />
 
@@ -963,7 +918,7 @@ export function PartnersModule() {
             <KPICard
               label={t('partners.kpi.totalBalance')}
               value={fmtCurrency(totalBalance, tenantCurrencyIso)}
-              delta={<bdi>settlement_balance_sar</bdi>} // i18n-literal-ok: source column name
+              delta={t('partners.kpi.owed')}
               tone="info"
             />
             <KPICard
@@ -990,13 +945,15 @@ export function PartnersModule() {
             />
           </div>
 
+          <ViewTabs tabs={viewTabs} active={activeView} onChange={setView} ariaLabel={t('partners.views.aria')} />
           <DataTable<PartnerTableRow>
             columns={columns}
-            rows={decoratedPartners}
+            rows={visibleRows}
             viewKey="partners"
+            legacyColumnKeyMap={PARTNER_COLUMN_KEYS}
             entityKind="marketplace_participant"
             onRowClick={openPartner}
-          rowDeepLink={(r) => `/network/partners?focus=${encodeURIComponent(r.id)}`}
+            rowDeepLink={(r) => `/network/partners?focus=${encodeURIComponent(r.id)}`}
           />
         </>
       )}

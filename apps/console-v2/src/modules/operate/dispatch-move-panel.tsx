@@ -94,6 +94,7 @@ export function DispatchMovePanel({
           <Icon name="close" size={14} />
         </button>
       </div>
+      <p className="dispatch-move__hint">{t('dispatch.stops.newRunHint')}</p>
       <label className="dispatch-search dispatch-move__search">
         <Icon name="search" size={14} />
         <input

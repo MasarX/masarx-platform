@@ -1,17 +1,14 @@
-// integrations/webhook-tester.tsx — webhook-receiver tester with request/response inspector.
+// integrations/webhook-tester.tsx — webhook-receiver tester.
 // Backed by:
 //   - integration_plugins (read) — supabase/migrations/202602220010_integration_plugin_control_plane_v1.sql
 //   - api.runPluginTest (data-source seam → backend plugin diagnostic RPC)
 //   - api.runWebhookReceiverTest (real webhook-receiver POST for intake proof)
 //   - canonical webhook trace step shape: { name, ms, ok, ...meta }
 //
-// 2025-2026 market parity (Stripe / GitHub / HookListener / Postman):
-//   - Request inspector tab: METHOD / URL / Headers / Body of the synthesised webhook envelope.
-//   - Response inspector tab: derived status (200 / 4xx / 5xx) + headers + body from the trace.
-//   - Replay diagnostic button: rerun the same payload against the plugin diagnostic RPC (counter visible).
-//   - Force-status select (200 / 400 / 422 / 500 / 503): seed mode uses an
-//     explicit local diagnostic response override; live mode requires a linked
-//     webhook_inbox row and persists through webhook_inbox_force_status_v1.
+// Two ways to test, one tab each: check the plugin (diagnostic RPC, rerun, expected
+// outcome) or send a real test through the receiver. The result sits beside the form.
+//   - The outcome select overrides the shown response in seed mode; live mode needs a
+//     linked webhook_inbox row and persists through webhook_inbox_force_status_v1.
 //
 // All data shown is derived from real backend response — no fictional fields.
 // See apps/console-v2/__audit__/I/{backend-evidence,user-flows,market-benchmark}.md.
@@ -43,14 +40,30 @@ import {
   type ForcedStatus,
   type TraceStep,
 } from './_webhook-tester/envelopes';
+import {
+  formatTraceStepLabel,
+  guardReceiverShipmentReadback,
+  hasReceiverShipmentReadback,
+  humanizeReceiverOutcome,
+  isReceiverFailedStatus,
+  linkedReplayOutcomeLabel,
+  receiverEventReference,
+  receiverOutcomeTone,
+  receiverOutcomeValue,
+  receiverPostToast,
+  type ReceiverFailure,
+  type ReceiverResult,
+} from './_webhook-tester/receiver';
+import { buildCurlCommand } from './_webhook-tester/curl';
+import { ReceiverEvidence, ReceiverFailureDetails, ReceiverInboxEventDrawerBody } from './_webhook-tester/ReceiverPanels';
 import { formatWebhookReplayToast, webhookReplayWasPreserved } from './_webhook-replay-outcome';
-import { isShipmentCreateIntent } from '@/lib/webhook-intents';
-import { redactJsonForOperator, redactSensitiveText } from '@/lib/operator-redaction';
+import { redactSensitiveText } from '@/lib/operator-redaction';
 import {
   clearExternalIntakeSourceToken,
   peekExternalIntakeSourceToken,
 } from '@/lib/external-intake-token-handoff';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
+import { IntakeTabs } from './IntakeTabs';
 import { readUrlParam } from '@/lib/url-params';
 import { fill, useI18n } from '@/lib/i18n';
 
@@ -83,14 +96,8 @@ interface LookupValueRow extends Record<string, unknown> {
   } | null;
 }
 
-type InspectorTab = 'request' | 'response';
-type ReceiverResult = api.RunWebhookReceiverTestResult;
+type TestMode = 'plugin' | 'receiver';
 type ReceiverDirectoryReadbackRow = Record<string, unknown>;
-interface ReceiverFailure {
-  message: string;
-  idempotency_key: string;
-  occurred_at: string;
-}
 interface LinkedInboxContextRow extends Record<string, unknown> {
   id: string;
   source_label?: string | null;
@@ -112,240 +119,10 @@ const RECEIVER_READBACK_REFRESH_INTERVAL_MS = 2_000;
 const RECEIVER_AUTH_REJECTION_READBACK_TIMEOUT_MS = 45_000;
 const RECEIVER_AUTH_REJECTION_READBACK_INTERVAL_MS = 1_000;
 const RECEIVER_INBOX_CACHE_RESOURCES = ['webhook_inbox', 'webhook_inbox_directory'] as const;
+const PERMISSION_DENIED_PATTERN =
+  /42501|permission denied|capability denied|requires .*permission|requires .*capability/i;
 const RECEIVER_IDEMPOTENCY_KEY_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function isReceiverFailedStatus(value: unknown): boolean {
-  const status = String(value ?? '').trim().toLowerCase();
-  return (
-    status.includes('fail') ||
-    status === 'error' ||
-    status === 'errored' ||
-    status === 'rejected' ||
-    status === 'dead_lettered'
-  );
-}
-
-function hasReceiverShipmentReadback(
-  result: ReceiverResult | null | undefined,
-): result is ReceiverResult & { shipment_id: string } {
-  return Boolean(
-    result &&
-      result.is_terminal === true &&
-      typeof result.shipment_id === 'string' &&
-      result.shipment_id.trim() &&
-      !isReceiverFailedStatus(result.webhook_processing_status),
-  );
-}
-
-function isReceiverAuthRejectionResult(result: ReceiverResult | null | undefined): boolean {
-  return Boolean(result?.auth_rejection_id);
-}
-// W26 Cycle B closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT): forced
-// status options resolve through the canonical `webhook_forced_status`
-// lookup category (lib/seed-raw/lookups.js) rather than a hardcoded array.
-// `ForcedStatus` is widened to `string` so getLookups-derived values from
-// future seed updates do not require a type literal change. The tester
-// still treats `'auto'` as the special "do not force" sentinel.
-
-// Cycle E P2 #17 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT): the
-// tester sample payload now resolves through the canonical
-// `webhook_sample_payload` lookup category. The default row carries
-// `metadata.payload` with the JSON envelope.
-// Cycle F-R Integrations P1-2 closure (AGENTS.md §2 ZERO HARDCODING +
-// §4 SSOT): default row resolution now reads `is_default: true` from the
-// canonical lookup rows (no hardcoded `shopify_default` lookup key).
-// When the canonical default row is missing, the tester opens with `'{}'`
-// so the operator sees a clean editable buffer rather than seed leakage.
-function isReceiverShipmentCreateResult(result: ReceiverResult | null | undefined): boolean {
-  return Boolean(
-    result &&
-      (isShipmentCreateIntent(result.canonical_intent) || isShipmentCreateIntent(result.mapping_target)),
-  );
-}
-
-function guardReceiverShipmentReadback(result: ReceiverResult, missingShipmentMessage: string): ReceiverResult {
-  if (
-    isReceiverShipmentCreateResult(result) &&
-    result.is_terminal === true &&
-    !hasReceiverShipmentReadback(result) &&
-    !isReceiverFailedStatus(result.webhook_processing_status)
-  ) {
-    return {
-      ...result,
-      webhook_processing_status: 'failed_missing_shipment_readback',
-      tracking_number: null,
-      error_message:
-        result.error_message ??
-        missingShipmentMessage,
-    };
-  }
-  return result;
-}
-
-function isDiagnosticReceiverResult(result: ReceiverResult | null | undefined): boolean {
-  return Boolean(result?.diagnostic_only || result?.response?.diagnostic_only);
-}
-
-function humanizeReceiverOutcome(value: unknown): string | null {
-  const raw = String(value ?? '').trim();
-  if (!raw) return null;
-  const normalized = raw.toLowerCase();
-  if (normalized === 'ack_replayed' || normalized === 'response_replayed') return 'Duplicate replayed';
-  if (normalized === 'ack_sent' || normalized === 'accepted') return 'Accepted';
-  return raw
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function formatTraceStepLabel(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return 'Step completed';
-  return raw
-    .replace(/^(webhook|receiver|api_gateway|workflow)[._:-]+/i, '')
-    .replace(/[._:-]+/g, ' ')
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function receiverOutcomeValue(result: ReceiverResult | null | undefined): string | null {
-  const ackOutcome = String(result?.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result?.response_outcome ?? '').trim().toLowerCase();
-  if (isReceiverAuthRejectionResult(result)) return 'Auth rejected';
-  if (ackOutcome === 'ack_replayed' || responseOutcome === 'response_replayed') return 'Duplicate replayed';
-  if (isReceiverFailedStatus(result?.webhook_processing_status)) return 'Terminal failure';
-  return humanizeReceiverOutcome(result?.ack_outcome) ?? humanizeReceiverOutcome(result?.response_outcome);
-}
-
-function receiverOutcomeTone(result: ReceiverResult | null | undefined): ChipKind {
-  const ackOutcome = String(result?.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result?.response_outcome ?? '').trim().toLowerCase();
-  if (isReceiverAuthRejectionResult(result)) return 'danger';
-  if (ackOutcome === 'ack_replayed' || responseOutcome === 'response_replayed') return 'warn';
-  if (isReceiverFailedStatus(result?.webhook_processing_status)) return 'danger';
-  const normalized = ackOutcome || responseOutcome;
-  if (!normalized) return 'neutral';
-  if (normalized === 'ack_sent' || normalized === 'accepted') return 'good';
-  if (normalized.includes('fail') || normalized.includes('reject') || normalized.includes('invalid')) return 'danger';
-  return 'info';
-}
-
-function isPermissionDeniedError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return /42501|permission denied|capability denied|requires .*permission|requires .*capability/i.test(message);
-}
-
-function receiverStatusLabel(result: ReceiverResult): string {
-  const status = result.ack_status_code ?? result.receiver_status ?? 202;
-  return `${status} ${isReceiverAuthRejectionResult(result) || isReceiverFailedStatus(result.webhook_processing_status) ? 'Needs attention' : 'OK'}`;
-}
-
-function receiverPostToast(result: ReceiverResult): [string, 'good' | 'warn' | 'danger' | 'info'] {
-  const ackOutcome = String(result.ack_outcome ?? '').trim().toLowerCase();
-  const responseOutcome = String(result.response_outcome ?? '').trim().toLowerCase();
-  if (ackOutcome.includes('replayed') || responseOutcome.includes('replayed')) {
-    return ['Receiver duplicate replayed', 'warn'];
-  }
-  if (hasReceiverShipmentReadback(result)) {
-    return [`Receiver materialized shipment - ${result.tracking_number || result.shipment_id}`, 'good'];
-  }
-  if (isReceiverAuthRejectionResult(result)) {
-    return ['Receiver authentication rejected', 'danger'];
-  }
-  if (isReceiverFailedStatus(result.webhook_processing_status)) {
-    return ['Receiver request failed', 'danger'];
-  }
-  if (result.is_terminal === true) {
-    return ['Receiver completed without shipment confirmation', 'warn'];
-  }
-  return ['Receiver queued - shipment confirmation pending', 'info'];
-}
-
-function receiverEventReference(value: unknown): string {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text) return 'pending confirmation';
-  return text.length > 12 ? `${text.slice(0, 6)}...${text.slice(-4)}` : text;
-}
-
-function linkedReplayOutcomeLabel(result: Record<string, unknown> | null | undefined): string {
-  if (!result) return 'pending confirmation';
-  if (webhookReplayWasPreserved(result)) return 'Terminal failure preserved';
-  if (result.replay_queued === true) return 'Replay queued';
-  const status = typeof result.status === 'string' && result.status.trim() ? result.status.trim() : null;
-  return status ? humanizeReceiverOutcome(status) ?? status : 'Replay confirmation received';
-}
-
-function ReceiverInboxEventDrawerBody({ result }: { result: ReceiverResult }) {
-  const { t } = useI18n();
-  return (
-    <div style={{ display: 'grid', gap: '12px' }}>
-      <h4 className="eyebrow">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.inboxEventConfirmation')}</h4>
-      <div className="kvgrid" aria-label={t('integrationsWebhookTester.receiverInboxEventDrawerBody.receiverInboxEventContext')}>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.event')}</span>
-          <span className="kvgrid__val mono">{result.webhook_id ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')}</span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.status')}</span>
-          <span className="kvgrid__val mono">
-            {result.webhook_processing_status ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')}
-            {typeof result.is_terminal === 'boolean' ? (
-              <span style={{ color: 'var(--ink-3)' }}>
-                {' '}
-                {result.is_terminal ? t('integrationsWebhookTester.receiverInboxEventDrawerBody.terminal') : t('integrationsWebhookTester.receiverInboxEventDrawerBody.notTerminal')}
-              </span>
-            ) : null}
-          </span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.receiverOutcome')}</span>
-          <span className="kvgrid__val mono">
-            <Chip kind={receiverOutcomeTone(result)} label={receiverOutcomeValue(result) ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')} />
-            {result.ack_status_code != null ? (
-              <span style={{ color: 'var(--ink-3)' }}> {fill(t('integrationsWebhookTester.receiverInboxEventDrawerBody.http'), { ack_status_code: String(result.ack_status_code) })}</span>
-            ) : null}
-            {result.idempotency_key ? (
-              <span style={{ color: 'var(--ink-3)' }}> {fill(t('integrationsWebhookTester.receiverInboxEventDrawerBody.idempotency'), { idempotency_key: String(result.idempotency_key) })}</span>
-            ) : null}
-          </span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.workflow')}</span>
-          <span className="kvgrid__val mono">{result.workflow_run_id ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')}</span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.source')}</span>
-          <span className="kvgrid__val mono">
-            {result.source_label ?? result.source_identifier ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')}
-          </span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.mapping')}</span>
-          <span className="kvgrid__val mono">
-            {result.mapping_label ?? result.mapping_config_id ?? t('integrationsWebhookTester.receiverInboxEventDrawerBody.pendingConfirmation')}
-          </span>
-        </div>
-        <div className="kvgrid__row">
-          <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.shipment')}</span>
-          <span className="kvgrid__val mono">
-            {hasReceiverShipmentReadback(result)
-              ? result.tracking_number ?? result.shipment_id
-              : isReceiverAuthRejectionResult(result)
-              ? t('integrationsWebhookTester.receiverInboxEventDrawerBody.notCreatedAuthenticationRejected')
-              : isReceiverFailedStatus(result.webhook_processing_status)
-              ? t('integrationsWebhookTester.receiverInboxEventDrawerBody.notCreatedFailed')
-              : t('integrationsWebhookTester.receiverInboxEventDrawerBody.notCreatedYet')}
-          </span>
-        </div>
-        {result.error_message ? (
-          <div className="kvgrid__row">
-            <span className="kvgrid__key mono">{t('integrationsWebhookTester.receiverInboxEventDrawerBody.error')}</span>
-            <span className="kvgrid__val mono">{redactSensitiveText(result.error_message)}</span>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
 export function resolveWebhookSamplePayload(rows: LookupValueRow[] | undefined): string | null {
   if (!rows?.length) return null;
@@ -440,6 +217,10 @@ export function isRenderedWebhookSamplePayload(
     // Non-JSON payloads are compared directly against the rendered template.
   }
   return trimmed === renderWebhookSamplePayloadTemplate(template, context).trim();
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  return PERMISSION_DENIED_PATTERN.test(error instanceof Error ? error.message : String(error ?? ''));
 }
 
 function receiverString(value: unknown): string | null {
@@ -606,7 +387,7 @@ async function refreshReceiverDirectoryReadback(
 // ---------- module ----------
 
 export function WebhookTesterModule() {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const identity = useIdentity();
   const canReadWebhooks = useCapability(CAP.WEBHOOKS_READ);
   const canReadPluginDiagnostics = useCapability(CAP.INTEGRATION_PLUGINS_READ);
@@ -642,6 +423,8 @@ export function WebhookTesterModule() {
   const [requestedPluginId] = useState<string | null>(() => readUrlParam('plugin_id'));
   const [requestedSourceId] = useState<string | null>(() => readUrlParam('source_id'));
   const [linkedInboxId] = useState<string | null>(() => readUrlParam('inbox_id'));
+  // A source handoff without a plugin is about the real receiver, so open there.
+  const [mode, setMode] = useState<TestMode>(requestedSourceId && !requestedPluginId ? 'receiver' : 'plugin');
   const requestedSourceQueryOptions = useMemo(
     () => ({ enabled: canReadWebhooks && Boolean(requestedSourceId) }),
     [canReadWebhooks, requestedSourceId],
@@ -693,7 +476,6 @@ export function WebhookTesterModule() {
   const [trace, setTrace] = useState<TraceStep[]>([]);
   const [running, setRunning] = useState<boolean>(false);
   const [lastDuration, setLastDuration] = useState<number | null>(null);
-  const [tab, setTab] = useState<InspectorTab>('request');
   const [forcedStatus, setForcedStatus] = useState<ForcedStatus>('auto');
   const [replayCount, setReplayCount] = useState<number>(0);
   const [linkedReplayResult, setLinkedReplayResult] = useState<Record<string, unknown> | null>(null);
@@ -701,6 +483,7 @@ export function WebhookTesterModule() {
   const [receiverReplayToken, setReceiverReplayToken] = useState<string | null>(null);
   const [receiverSignature, setReceiverSignature] = useState<string>('');
   const [receiverIdempotencyKey, setReceiverIdempotencyKey] = useState<string>(() => createReceiverIdempotencyKey());
+  const [repeatKeyOpen, setRepeatKeyOpen] = useState<boolean>(false);
   const [receiverRunning, setReceiverRunning] = useState<boolean>(false);
   const [receiverResult, setReceiverResult] = useState<ReceiverResult | null>(null);
   const [receiverReadbackRefreshing, setReceiverReadbackRefreshing] = useState<boolean>(false);
@@ -733,6 +516,7 @@ export function WebhookTesterModule() {
     const handoff = peekExternalIntakeSourceToken('webhook-tester');
     if (!handoff) return;
     setReceiverToken(handoff.token);
+    setMode('receiver');
     setReceiverResult(null);
     setReceiverFailure(null);
     clearExternalIntakeSourceToken('webhook-tester');
@@ -749,12 +533,6 @@ export function WebhookTesterModule() {
   // routes to the canonical webhook_inbox_replay_v1 RPC instead of the
   // synthetic plugin trace, and the linked backend row remains visible before
   // another mutation is attempted.
-  const headerPills = [
-    <span key="src" className="chip chip--xs">{t('integrationsWebhookTester.webhookTesterModule.webhookReceiverMappingProfiles')}</span>,
-    <span key="mode" className="chip chip--xs mono">
-      {seedDiagnosticsEnabled ? t('integrationsWebhookTester.webhookTesterModule.reviewChecks') : t('integrationsWebhookTester.webhookTesterModule.hostedConfirmation')}
-    </span>,
-  ];
 
   useEffect(() => {
     if (!plugins.length) return;
@@ -867,16 +645,11 @@ export function WebhookTesterModule() {
   const linkedInboxSourceLabel =
     receiverString(linkedInboxContext?.source_label) ??
     receiverString(linkedInboxContext?.source_identifier) ??
-    'Webhook source';
+    t('intakeScreens.webhookTest.webhookSource');
   const linkedInboxMappingLabel =
     receiverString(linkedInboxContext?.mapping_label) ??
     receiverString(linkedInboxContext?.mapping_config_id) ??
     null;
-
-  const requestEnvelope = useMemo(
-    () => buildRequestEnvelope(activePlugin, payload),
-    [activePlugin, payload],
-  );
 
   const responseEnvelope = useMemo(
     () => buildResponseEnvelope(trace, lastDuration ?? 0, seedDiagnosticsEnabled ? forcedStatus : 'auto', t),
@@ -905,7 +678,7 @@ export function WebhookTesterModule() {
     }
     const inboxPath = `/integrations/intake?inbox_id=${encodeURIComponent(receiverResult.webhook_id)}`;
     drawer.open({
-      title: fill(t('integrationsWebhookTester.webhookTesterModule.inboxEvent'), { value: String(receiverEventReference(receiverResult.webhook_id)) }),
+      title: fill(t('integrationsWebhookTester.webhookTesterModule.inboxEvent'), { value: String(receiverEventReference(receiverResult.webhook_id, t)) }),
       size: 'md',
       body: <ReceiverInboxEventDrawerBody result={receiverResult} />,
       footer: (
@@ -948,13 +721,13 @@ export function WebhookTesterModule() {
     let parsedPayload: unknown = {};
     const idempotencyForSubmit = receiverIdempotencyKey.trim() || createReceiverIdempotencyKey();
     if (!isReceiverIdempotencyKeyValid(idempotencyForSubmit)) {
-      const message = 'Idempotency value must be a UUID. Use New idempotency before sending.';
+      const message = t('intakeScreens.webhookTest.errors.repeatKeyNotUuid');
+      setRepeatKeyOpen(true);
       setReceiverFailure({
         message,
-        idempotency_key: idempotencyForSubmit || 'not submitted',
+        idempotency_key: idempotencyForSubmit || t('intakeScreens.webhookTest.notSent'),
         occurred_at: new Date().toISOString(),
       });
-      setTab('response');
       pushToast(message, 'warn');
       return;
     }
@@ -968,39 +741,36 @@ export function WebhookTesterModule() {
         setPayload(payloadForSubmit);
       }
     } catch (err) {
-      const message = `Invalid JSON - ${(err as Error).message}`;
+      const message = fill(t('integrationsWebhookTester.webhookTesterModule.invalidJson'), { message: String((err as Error).message) });
       setReceiverFailure({
         message,
-        idempotency_key: idempotencyForSubmit || 'not submitted',
+        idempotency_key: idempotencyForSubmit || t('intakeScreens.webhookTest.notSent'),
         occurred_at: new Date().toISOString(),
       });
-      setTab('response');
-      pushToast(fill(t('integrationsWebhookTester.webhookTesterModule.invalidJson'), { message: String((err as Error).message) }), 'danger');
+      pushToast(message, 'danger');
       return;
     }
     const token = options.replayLastToken ? receiverReplayToken?.trim() ?? '' : receiverToken.trim();
     if (!token) {
       const message = options.replayLastToken
-        ? 'Replay token is no longer available; rotate or paste a source token first'
-        : 'Source token is required for a real receiver POST';
+        ? t('intakeScreens.webhookTest.errors.repeatTokenGone')
+        : t('intakeScreens.webhookTest.errors.tokenRequired');
       setReceiverFailure({
         message,
-        idempotency_key: receiverIdempotencyKey.trim() || 'not submitted',
+        idempotency_key: receiverIdempotencyKey.trim() || t('intakeScreens.webhookTest.notSent'),
         occurred_at: new Date().toISOString(),
       });
-      setTab('response');
       pushToast(message, 'warn');
       return;
     }
     if (liveBackendUnavailable) {
-      const message = 'Receiver request blocked - hosted intake is not configured';
+      const message = t('integrationsWebhookTester.webhookTesterModule.receiverRequestBlockedHosted');
       setReceiverFailure({
         message,
-        idempotency_key: receiverIdempotencyKey.trim() || 'not submitted',
+        idempotency_key: receiverIdempotencyKey.trim() || t('intakeScreens.webhookTest.notSent'),
         occurred_at: new Date().toISOString(),
       });
-      setTab('response');
-      pushToast(t('integrationsWebhookTester.webhookTesterModule.receiverRequestBlockedHosted'), 'danger');
+      pushToast(message, 'danger');
       return;
     }
     setReceiverRunning(true);
@@ -1028,16 +798,15 @@ export function WebhookTesterModule() {
       authRejectionReadbackAbort.abort();
       setReceiverResult(guardedResult);
       await refreshReceiverInboxCaches();
-      const [message, tone] = receiverPostToast(guardedResult);
+      const [message, tone] = receiverPostToast(guardedResult, t);
       pushToast(message, tone);
     } catch (err) {
-      const message = (err as Error)?.message || 'Receiver request failed';
+      const message = (err as Error)?.message || t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailed2');
       setReceiverFailure({
         message,
-        idempotency_key: receiverIdempotencyKey.trim() || 'not submitted',
+        idempotency_key: receiverIdempotencyKey.trim() || t('intakeScreens.webhookTest.notSent'),
         occurred_at: new Date().toISOString(),
       });
-      setTab('response');
       pushToast(fill(t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailed'), { value: String((err as Error)?.message ?? '') }), 'danger');
     } finally {
       authRejectionReadbackAbort?.abort();
@@ -1100,7 +869,6 @@ export function WebhookTesterModule() {
           t,
         );
         pushToast(toast.message, toast.tone);
-        setTab('response');
         return;
       }
       const res = (await api.runPluginTest(activePlugin.id, parsedPayload)) as unknown as TraceResult;
@@ -1198,11 +966,8 @@ export function WebhookTesterModule() {
     return (
       <div className="page">
         <PageHeader
-          moduleKey="int-webhook"
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
-          titleAccent="Webhook"
-          titlePlain="test requests"
-          pills={headerPills}
+          titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
         <StateView
           kind="denied"
@@ -1217,11 +982,8 @@ export function WebhookTesterModule() {
     return (
       <div className="page">
         <PageHeader
-          moduleKey="int-webhook"
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
-          titleAccent="Webhook"
-          titlePlain="test requests"
-          pills={headerPills}
+          titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
         <StateView kind="loading" />
       </div>
@@ -1233,11 +995,8 @@ export function WebhookTesterModule() {
     return (
       <div className="page">
         <PageHeader
-          moduleKey="int-webhook"
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
-          titleAccent="Webhook"
-          titlePlain="test requests"
-          pills={headerPills}
+          titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
         <StateView
           kind={pluginPermissionDenied ? 'denied' : 'error'}
@@ -1257,11 +1016,8 @@ export function WebhookTesterModule() {
     return (
       <div className="page">
         <PageHeader
-          moduleKey="int-webhook"
           eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
-          titleAccent="Webhook"
-          titlePlain="test requests"
-          pills={headerPills}
+          titlePlain={t('routes.titles./integrations/webhook-tester')}
         />
         <StateView
           kind="empty"
@@ -1274,12 +1030,18 @@ export function WebhookTesterModule() {
 
   const hasRun = trace.length > 0 || lastDuration != null;
   const hasLinkedReplayReadback = Boolean(linkedReplayResult);
-  const hasReceiverPostResponse = Boolean(receiverResult || receiverFailure);
-  const hasInspectorResponse = hasRun || hasLinkedReplayReadback || hasReceiverPostResponse;
-  const diagnosticReplayLabel = `Replay plugin check${replayCount ? ` (${replayCount})` : ''}`;
-  const replayButtonLabel = linkedInboxId ? `Replay inbox${replayCount ? ` (${replayCount})` : ''}` : diagnosticReplayLabel;
+  const replayLabel = linkedInboxId ? t('intakeScreens.webhookTest.replayInbox') : t('intakeScreens.webhookTest.replayPluginCheck');
+  const replayButtonLabel = replayCount ? `${replayLabel} (${fmtNumber(replayCount)})` : replayLabel;
+  const repeatKeyInvalid = receiverIdempotencyKey.trim() !== '' && !isReceiverIdempotencyKeyValid(receiverIdempotencyKey);
   const forceStatusDisabled =
     !hasRun || !canWriteWebhooks || liveBackendUnavailable || (!seedDiagnosticsEnabled && !linkedInboxId);
+  const forceStatusHint = !canWriteWebhooks
+    ? t('integrationsWebhookTester.webhookTesterModule.requiresWebhookUpdatePermission')
+    : liveBackendUnavailable
+      ? t('integrationsWebhookTester.webhookTesterModule.configureHostedIntakeBefore')
+      : !seedDiagnosticsEnabled && !linkedInboxId
+        ? t('integrationsWebhookTester.webhookTesterModule.openFromAnInbox')
+        : null;
   const replayCapability = linkedInboxId ? CAP.WEBHOOKS_WRITE : CAP.INTEGRATION_PLUGINS_TEST;
   const replayDenied = linkedInboxId ? !canWriteWebhooks : !canRunPluginDiagnostics;
   // Status tone resolution — canonical-first, HTTP-class second.
@@ -1299,6 +1061,13 @@ export function WebhookTesterModule() {
     if (code >= 400) return 'warn';
     return 'good';
   })();
+  const traceStepOutcomeLabel = (step: TraceStep) => {
+    if (step.ok) return t('integrationsWebhookTester.webhookTesterModule.completed');
+    const status = resolveTraceStepFailureStatus(step);
+    return status === null
+      ? t('integrationsWebhookTester.webhookTesterModule.unclassifiedFailure')
+      : fill(t('integrationsWebhookTester.webhookTesterModule.failedWithHttpStatus'), { status: String(status) });
+  };
   const pluginResponseChipLabel = responseEnvelope.ok
     ? t('integrationsWebhookTester.webhookTesterModule.completed')
     : responseEnvelope.unclassifiedFailure
@@ -1309,14 +1078,62 @@ export function WebhookTesterModule() {
           })
         : t('integrationsWebhookTester.webhookTesterModule.needsAttention');
 
+  const showingLinkedReplay = !hasRun && hasLinkedReplayReadback;
+  const pluginChip = hasRun ? (
+                    <Chip
+                      label={pluginResponseChipLabel}
+                      kind={statusTone}
+                      size="xs"
+                    />
+  ) : showingLinkedReplay ? (
+    <Chip
+      label={linkedReplayOutcomeLabel(linkedReplayResult, t)}
+      kind={webhookReplayWasPreserved(linkedReplayResult) ? 'warn' : 'good'}
+      size="xs"
+    />
+  ) : null;
+  const receiverChip = receiverResult ? (
+    <Chip
+      label={receiverOutcomeValue(receiverResult, t) ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
+      kind={receiverOutcomeTone(receiverResult)}
+      size="xs"
+    />
+  ) : receiverFailure ? (
+    <Chip label={t('integrationsWebhookTester.webhookTesterModule.receiverFailed')} kind="danger" size="xs" />
+  ) : null;
+
+  async function copyAsCurl() {
+    // Only placeholders stand in for the token and signature, so the copied text never holds a secret.
+    try {
+      await navigator.clipboard.writeText(buildCurlCommand(buildRequestEnvelope(activePlugin, payload)));
+      pushToast(t('intakeScreens.webhookTest.curlCopied'), 'good');
+    } catch {
+      pushToast(t('intakeScreens.webhookTest.curlNotCopied'), 'warn');
+    }
+  }
+
   return (
     <div className="page">
       <PageHeader
-        moduleKey="int-webhook"
         eyebrow={t('integrationsWebhookTester.webhookTesterModule.externalIntake')}
-        titleAccent="Test webhook"
-        titlePlain="intake"
-        pills={headerPills}
+        titlePlain={t('routes.titles./integrations/webhook-tester')}
+        actions={[
+          <Button
+            key="curl"
+            label={t('intakeScreens.webhookTest.copyAsCurl')}
+            iconName="copy"
+            kind="ghost"
+            onClick={() => void copyAsCurl()}
+          />,
+          <Button
+            key="inbound"
+            label={t('intakeScreens.webhookTest.openInbound')}
+            iconName="inbox"
+            kind="ghost"
+            capability={CAP.WEBHOOKS_READ}
+            onClick={() => go('/integrations/intake')}
+          />,
+        ]}
       />
       <ExternalIntakeWorkspaceToolbar activePath="/integrations/webhook-tester" />
       {liveBackendUnavailable ? (
@@ -1332,796 +1149,446 @@ export function WebhookTesterModule() {
         style={{
           flex: 1,
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
+          alignContent: 'start',
           minHeight: 0,
-          overflow: 'hidden',
+          overflow: 'auto',
         }}
       >
-        {/* LEFT — payload editor */}
-        <div
-          style={{
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-            borderRight: '1px solid var(--line)',
-            overflow: 'auto',
-          }}
+        {/* The test: what to send */}
+        <section
+          aria-label={t('intakeScreens.webhookTest.setup')}
+          style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}
         >
-          <label className="eyebrow" htmlFor="webhook-tester-plugin">{t('integrationsWebhookTester.webhookTesterModule.plugin')}</label>
-          {(requestedPluginId || requestedSourceId) ? (
-            <div
-              className="card"
-              data-testid="webhook-tester-catalog-handoff"
-              style={{ background: 'var(--paper-2)', display: 'grid', gap: '6px' }}
-            >
-              <div className="dt-toolbar" style={{ margin: 0 }}>
-                <span className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.catalogHandoff')}</span>
-                <Chip
-                  label={
-                    requestedPluginMissing
-                      ? fill(t('integrationsWebhookTester.webhookTesterModule.pluginUnavailable'), { requestedPluginId: String(requestedPluginId) })
-                      : activePlugin
-                        ? fill(t('integrationsWebhookTester.webhookTesterModule.plugin2'), { name: String(activePlugin.name) })
-                        : fill(t('integrationsWebhookTester.webhookTesterModule.plugin3'), { value: String(requestedPluginId ?? 'pending') })
-                  }
-                  size="xs"
-                  kind={requestedPluginMissing ? 'danger' : activePlugin ? 'good' : 'warn'}
-                />
-                {requestedSourceId ? (
-                  <Chip
-                    label={fill(t('integrationsWebhookTester.webhookTesterModule.source'), { value: String(requestedSourceLabel ?? requestedSourceId) })}
-                    size="xs"
-                    kind={requestedSource ? 'good' : 'warn'}
-                  />
-                ) : null}
-              </div>
-              {requestedPluginMissing ? (
-                <p className="state__hint" style={{ margin: 0 }}>
-                  {t('integrationsWebhookTester.webhookTesterModule.theSelectedCatalogPlugin')}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-          {linkedInboxId ? (
-            <div
-              className="card"
-              data-testid="webhook-tester-linked-inbox-context"
-              aria-label={t('integrationsWebhookTester.webhookTesterModule.linkedInboxRemediationContext')}
-              style={{ background: 'var(--paper-2)', display: 'grid', gap: '8px' }}
-            >
-              <div className="dt-toolbar" style={{ margin: 0 }}>
-                <span className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.linkedInboxRemediation')}</span>
-                <Chip
-                  label={
-                    linkedInboxQuery.isLoading
-                      ? t('integrationsWebhookTester.webhookTesterModule.loadingConfirmation')
-                      : linkedInboxContext
-                        ? String(linkedInboxContext.processing_status ?? 'status pending')
-                        : t('integrationsWebhookTester.webhookTesterModule.notVisible')
-                  }
-                  size="xs"
-                  kind={
-                    linkedInboxQuery.isLoading
-                      ? 'neutral'
-                      : linkedInboxContext
-                        ? receiverOutcomeTone({
-                          webhook_processing_status: linkedInboxContext.processing_status,
-                        } as ReceiverResult)
-                        : 'danger'
-                  }
-                />
-                <Chip label={linkedInboxSourceLabel} size="xs" kind={linkedInboxContext ? 'info' : 'warn'} />
-              </div>
-              <div className="kvgrid">
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.event')}</span>
-                  <span className="kvgrid__val mono">{linkedInboxId}</span>
-                </div>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.mapping')}</span>
-                  <span className="kvgrid__val mono">
-                    {linkedInboxMappingLabel ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
-                    {linkedInboxContext?.mapping_target ? (
-                      <span style={{ color: 'var(--ink-3)' }}> - {linkedInboxContext.mapping_target}</span>
-                    ) : null}
-                  </span>
-                </div>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.replay')}</span>
-                  <span className="kvgrid__val mono">
-                    {linkedInboxContext?.replay_count != null ? tCount('integrationsWebhookTester.webhookTesterModule.attempts', Number(linkedInboxContext.replay_count)) : t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
-                  </span>
-                </div>
-                <div className="kvgrid__row">
-                  <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.lastError')}</span>
-                  <span className="kvgrid__val mono">
-                    {redactSensitiveText(receiverString(linkedInboxContext?.error_message) ?? 'none projected')}
-                  </span>
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                {linkedInboxContext?.mapping_config_id ? (
-                  <Button
-                    label={t('integrationsWebhookTester.webhookTesterModule.openMappingRemediation')}
-                    iconName="edit"
-                    kind="ghost"
-                    capability={CAP.MAPPINGS_READ}
-                    onClick={() => {
-                      go(
-                        `/integrations/mapping?focus=${encodeURIComponent(linkedInboxContext.mapping_config_id!)}&inbox_id=${encodeURIComponent(linkedInboxId)}`,
-                      );
-                    }}
-                  />
-                ) : null}
-                <Button
-                  label={t('integrationsWebhookTester.webhookTesterModule.openLinkedInboxEvent')}
-                  iconName="eye"
-                  kind="ghost"
-                  capability={CAP.WEBHOOKS_READ}
-                  onClick={() => go(`/integrations/intake?inbox_id=${encodeURIComponent(linkedInboxId)}`)}
-                />
-              </div>
-            </div>
-          ) : null}
-          <select
-            id="webhook-tester-plugin"
-            className="field"
-            value={selectedPlugin}
-            onChange={(e) => {
-              clearWebhookExecutionEvidence();
-              setSelectedPlugin(e.target.value);
-            }}
-          >
-            {requestedPluginMissing ? (
-              <option value="">{t('integrationsWebhookTester.webhookTesterModule.catalogPluginUnavailable')}</option>
-            ) : null}
-            {plugins.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.version}
-              </option>
-            ))}
-          </select>
-          <label className="eyebrow" htmlFor="webhook-tester-payload">{t('integrationsWebhookTester.webhookTesterModule.samplePayload')}</label>
-          <textarea
-            id="webhook-tester-payload"
-            rows={16}
-            className="wf-code-block wf-code-block--editable"
-            style={{
-              width: '100%',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '11.5px',
-            }}
-            value={payload}
-            onChange={(e) => {
-              clearWebhookExecutionEvidence();
-              setPayload(e.target.value);
-            }}
+          <IntakeTabs<TestMode>
+            idPrefix="webhook-test"
+            label={t('intakeScreens.webhookTest.waysToTest')}
+            tabs={[
+              { id: 'plugin', label: t('intakeScreens.webhookTest.checkPlugin') },
+              { id: 'receiver', label: t('intakeScreens.webhookTest.sendRealTest') },
+            ]}
+            active={mode}
+            onSelect={setMode}
           />
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button
-              label={running ? t('integrationsWebhookTester.webhookTesterModule.running') : t('integrationsWebhookTester.webhookTesterModule.runPluginCheck')}
-              iconName="play"
-              kind="primary"
-              capability={CAP.INTEGRATION_PLUGINS_TEST}
-              onClick={() => void executeRun(false)}
-              disabled={running || !activePlugin || liveBackendUnavailable}
-            />
-            <Button
-              label={replayButtonLabel}
-              iconName="refresh"
-              kind="ghost"
-              capability={replayCapability}
-              onClick={() => void executeRun(true)}
-              disabled={running || !activePlugin || !hasRun || liveBackendUnavailable || replayDenied}
-            />
-            <Button label={t('integrationsWebhookTester.webhookTesterModule.loadSample')} iconName="copy" kind="ghost" onClick={loadSample} />
-            <div style={{ flex: 1 }} />
-            <label
-              className="mono"
-              style={{ fontSize: '10.5px', color: 'var(--ink-3)', display: 'flex', alignItems: 'center', gap: '6px' }}
-              htmlFor="webhook-tester-force-status"
-            >
-              {seedDiagnosticsEnabled ? t('integrationsWebhookTester.webhookTesterModule.setExpectedOutcome') : t('integrationsWebhookTester.webhookTesterModule.setInboxOutcome')}
-              <select
-                id="webhook-tester-force-status"
-                className="field"
-                style={{ fontSize: '11px', padding: '2px 6px' }}
-                value={forcedStatus}
-                onChange={(e) => void persistForceStatus(e.target.value as ForcedStatus)}
-                disabled={forceStatusDisabled}
-                title={
-                  !canWriteWebhooks
-                    ? t('integrationsWebhookTester.webhookTesterModule.requiresWebhookUpdatePermission')
-                    : liveBackendUnavailable
-                      ? t('integrationsWebhookTester.webhookTesterModule.configureHostedIntakeBefore')
-                      : !seedDiagnosticsEnabled && !linkedInboxId
-                      ? t('integrationsWebhookTester.webhookTesterModule.openFromAnInbox')
-                      : undefined
-                }
+          <div
+            id="webhook-test-panel"
+            role="tabpanel"
+            aria-labelledby={`webhook-test-tab-${mode}`}
+            style={{ padding: '16px', display: 'grid', gap: '12px', minWidth: 0 }}
+          >
+            {(requestedPluginId || requestedSourceId) ? (
+              <div
+                className="card"
+                data-testid="webhook-tester-catalog-handoff"
+                style={{ background: 'var(--paper-2)', display: 'grid', gap: '6px' }}
               >
-                {forcedStatusOptions.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label ?? s.value}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="card" style={{ background: 'var(--paper-2)', display: 'grid', gap: '8px' }}>
-            <div>
-              <div className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.receiverRequest')}</div>
-              <p className="state__hint" style={{ margin: '4px 0 0' }}>
+                <div className="dt-toolbar" style={{ margin: 0 }}>
+                  <span className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.catalogHandoff')}</span>
+                  <Chip
+                    label={
+                      requestedPluginMissing
+                        ? fill(t('integrationsWebhookTester.webhookTesterModule.pluginUnavailable'), { requestedPluginId: String(requestedPluginId) })
+                        : activePlugin
+                          ? fill(t('integrationsWebhookTester.webhookTesterModule.plugin2'), { name: String(activePlugin.name) })
+                          : fill(t('integrationsWebhookTester.webhookTesterModule.plugin3'), { value: requestedPluginId ?? t('intakeScreens.webhookTest.pending') })
+                    }
+                    size="xs"
+                    kind={requestedPluginMissing ? 'danger' : activePlugin ? 'good' : 'warn'}
+                  />
+                  {requestedSourceId ? (
+                    <Chip
+                      label={fill(t('integrationsWebhookTester.webhookTesterModule.source'), { value: String(requestedSourceLabel ?? requestedSourceId) })}
+                      size="xs"
+                      kind={requestedSource ? 'good' : 'warn'}
+                    />
+                  ) : null}
+                </div>
+                {requestedPluginMissing ? (
+                  <p className="state__hint" style={{ margin: 0 }}>
+                    {t('integrationsWebhookTester.webhookTesterModule.theSelectedCatalogPlugin')}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {linkedInboxId ? (
+              <div
+                className="card"
+                data-testid="webhook-tester-linked-inbox-context"
+                aria-label={t('integrationsWebhookTester.webhookTesterModule.linkedInboxRemediationContext')}
+                style={{ background: 'var(--paper-2)', display: 'grid', gap: '8px' }}
+              >
+                <div className="dt-toolbar" style={{ margin: 0 }}>
+                  <span className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.linkedInboxRemediation')}</span>
+                  <Chip
+                    label={
+                      linkedInboxQuery.isLoading
+                        ? t('integrationsWebhookTester.webhookTesterModule.loadingConfirmation')
+                        : linkedInboxContext
+                          ? humanizeReceiverOutcome(linkedInboxContext.processing_status, t) ?? t('intakeScreens.webhookTest.pending')
+                          : t('integrationsWebhookTester.webhookTesterModule.notVisible')
+                    }
+                    size="xs"
+                    kind={
+                      linkedInboxQuery.isLoading
+                        ? 'neutral'
+                        : linkedInboxContext
+                          ? receiverOutcomeTone({
+                            webhook_processing_status: linkedInboxContext.processing_status,
+                          } as ReceiverResult)
+                          : 'danger'
+                    }
+                  />
+                  <Chip label={linkedInboxSourceLabel} size="xs" kind={linkedInboxContext ? 'info' : 'warn'} />
+                </div>
+                <div className="kvgrid">
+                  <div className="kvgrid__row">
+                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.event')}</span>
+                    <span className="kvgrid__val" style={{ overflowWrap: 'anywhere' }}><bdi className="mono">{linkedInboxId}</bdi></span>
+                  </div>
+                  <div className="kvgrid__row">
+                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.mapping')}</span>
+                    <span className="kvgrid__val mono">
+                      {linkedInboxMappingLabel ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
+                      {linkedInboxContext?.mapping_target ? (
+                        <span style={{ color: 'var(--ink-3)' }}> - {linkedInboxContext.mapping_target}</span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className="kvgrid__row">
+                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.replay')}</span>
+                    <span className="kvgrid__val mono">
+                      {linkedInboxContext?.replay_count != null ? tCount('integrationsWebhookTester.webhookTesterModule.attempts', Number(linkedInboxContext.replay_count)) : t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
+                    </span>
+                  </div>
+                  <div className="kvgrid__row">
+                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.lastError')}</span>
+                    <span className="kvgrid__val mono">
+                      {linkedInboxContext?.error_message ? <bdi>{redactSensitiveText(linkedInboxContext.error_message)}</bdi> : t('intakeScreens.webhookTest.none')}
+                    </span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  {linkedInboxContext?.mapping_config_id ? (
+                    <Button
+                      label={t('integrationsWebhookTester.webhookTesterModule.openMappingRemediation')}
+                      iconName="edit"
+                      kind="ghost"
+                      capability={CAP.MAPPINGS_READ}
+                      onClick={() => {
+                        go(
+                          `/integrations/mapping?focus=${encodeURIComponent(linkedInboxContext.mapping_config_id!)}&inbox_id=${encodeURIComponent(linkedInboxId)}`,
+                        );
+                      }}
+                    />
+                  ) : null}
+                  <Button
+                    label={t('integrationsWebhookTester.webhookTesterModule.openLinkedInboxEvent')}
+                    iconName="eye"
+                    kind="ghost"
+                    capability={CAP.WEBHOOKS_READ}
+                    onClick={() => go(`/integrations/intake?inbox_id=${encodeURIComponent(linkedInboxId)}`)}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {mode === 'plugin' ? (
+              <label className="field" htmlFor="webhook-tester-plugin">
+                <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.plugin')}</span>
+                <select
+                  id="webhook-tester-plugin"
+                  value={selectedPlugin}
+                  onChange={(e) => {
+                    clearWebhookExecutionEvidence();
+                    setSelectedPlugin(e.target.value);
+                  }}
+                >
+                  {requestedPluginMissing ? (
+                    <option value="">{t('integrationsWebhookTester.webhookTesterModule.catalogPluginUnavailable')}</option>
+                  ) : null}
+                  {plugins.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {`${p.name} · ${p.version}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="state__hint" style={{ margin: 0 }}>
                 {t('integrationsWebhookTester.webhookTesterModule.sendsThisTestData')}
               </p>
-            </div>
-            <label className="field" htmlFor="webhook-receiver-token">
-              <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.sourceToken')}</span>
-              <input
-                id="webhook-receiver-token"
-                type="password"
-                autoComplete="off"
-                value={receiverToken}
-                onChange={(event) => {
-                  clearReceiverPostEvidence();
-                  clearExternalIntakeSourceToken('webhook-tester');
-                  setReceiverToken(event.target.value);
+            )}
+            <div style={{ display: 'grid', gap: '6px', minWidth: 0 }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                <label className="field__label" htmlFor="webhook-tester-payload">{t('integrationsWebhookTester.webhookTesterModule.samplePayload')}</label>
+                <Button label={t('integrationsWebhookTester.webhookTesterModule.loadSample')} iconName="copy" kind="ghost" size="sm" onClick={loadSample} />
+              </div>
+              <textarea
+                id="webhook-tester-payload"
+                rows={12}
+                dir="ltr"
+                spellCheck={false}
+                className="wf-code-block wf-code-block--editable"
+                style={{ width: '100%', margin: 0, fontFamily: 'var(--font-mono)', fontSize: '11.5px' }}
+                value={payload}
+                onChange={(e) => {
+                  clearWebhookExecutionEvidence();
+                  setPayload(e.target.value);
                 }}
-                placeholder={t('integrationsWebhookTester.webhookTesterModule.pasteSourceTokenReturned')}
-              />
-              {!receiverTokenReady ? (
-                <span className="field__hint">{t('integrationsWebhookTester.webhookTesterModule.rotateOrCreateA')}</span>
-              ) : null}
-            </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-              <label className="field" htmlFor="webhook-receiver-idempotency">
-                <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.idempotencyKey')}</span>
-                <input
-                  id="webhook-receiver-idempotency"
-                  value={receiverIdempotencyKey}
-                  aria-invalid={
-                    receiverIdempotencyKey.trim() !== '' && !isReceiverIdempotencyKeyValid(receiverIdempotencyKey)
-                      ? true
-                      : undefined
-                  }
-                  onChange={(event) => {
-                    clearReceiverPostEvidence();
-                    setReceiverIdempotencyKey(event.target.value);
-                  }}
-                />
-                {receiverIdempotencyKey.trim() !== '' && !isReceiverIdempotencyKeyValid(receiverIdempotencyKey) ? (
-                  <span className="field__hint">{t('integrationsWebhookTester.webhookTesterModule.useAUuidIdempotency')}</span>
-                ) : null}
-              </label>
-              <label className="field" htmlFor="webhook-receiver-signature">
-                <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.hmacSignature')}</span>
-                <input
-                  id="webhook-receiver-signature"
-                  value={receiverSignature}
-                  onChange={(event) => {
-                    clearReceiverPostEvidence();
-                    setReceiverSignature(event.target.value);
-                  }}
-                  placeholder={t('integrationsWebhookTester.webhookTesterModule.optionalXSignature')}
-                />
-              </label>
-            </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <Button
-                label={receiverRunning ? t('integrationsWebhookTester.webhookTesterModule.sending') : t('integrationsWebhookTester.webhookTesterModule.sendReceiverRequest')}
-                iconName="send"
-                kind="primary"
-                capability={CAP.WEBHOOKS_WRITE}
-                onClick={() => void executeReceiverPost()}
-                disabled={receiverRunning || liveBackendUnavailable || !receiverTokenReady}
-                title={!receiverTokenReady ? t('integrationsWebhookTester.webhookTesterModule.pasteASourceToken') : undefined}
-              />
-              <Button
-                label={t('integrationsWebhookTester.webhookTesterModule.newIdempotencyKey')}
-                iconName="refresh"
-                kind="ghost"
-                onClick={refreshReceiverIdempotencyKey}
-                disabled={receiverRunning}
-              />
-              <Button
-                label={t('integrationsWebhookTester.webhookTesterModule.replayReceiverPost')}
-                iconName="rotate-cw"
-                kind="ghost"
-                capability={CAP.WEBHOOKS_WRITE}
-                onClick={() => void executeReceiverPost({ replayLastToken: true })}
-                disabled={receiverRunning || liveBackendUnavailable || !receiverReplayToken}
-                title={
-                  receiverReplayToken
-                    ? t('integrationsWebhookTester.webhookTesterModule.replayTheLastReceiver')
-                    : t('integrationsWebhookTester.webhookTesterModule.sendAReceiverPost')
-                }
               />
             </div>
-            {receiverRunning ? (
+            {mode === 'plugin' ? (
+              <>
+                <label className="field" htmlFor="webhook-tester-force-status">
+                  <span className="field__label">
+                    {seedDiagnosticsEnabled ? t('integrationsWebhookTester.webhookTesterModule.setExpectedOutcome') : t('integrationsWebhookTester.webhookTesterModule.setInboxOutcome')}
+                  </span>
+                  <select
+                    id="webhook-tester-force-status"
+                    value={forcedStatus}
+                    onChange={(e) => void persistForceStatus(e.target.value as ForcedStatus)}
+                    disabled={forceStatusDisabled}
+                  >
+                    {forcedStatusOptions.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.value === 'auto' ? t('intakeScreens.webhookTest.anyAnswer') : s.label ?? s.value}
+                      </option>
+                    ))}
+                  </select>
+                  {forceStatusHint ? <span className="field__hint">{forceStatusHint}</span> : null}
+                </label>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Button
+                    label={running ? t('integrationsWebhookTester.webhookTesterModule.running') : t('integrationsWebhookTester.webhookTesterModule.runPluginCheck')}
+                    iconName="play"
+                    kind="primary"
+                    capability={CAP.INTEGRATION_PLUGINS_TEST}
+                    onClick={() => void executeRun(false)}
+                    disabled={running || !activePlugin || liveBackendUnavailable}
+                  />
+                  <Button
+                    label={replayButtonLabel}
+                    iconName="refresh"
+                    kind="ghost"
+                    capability={replayCapability}
+                    onClick={() => void executeRun(true)}
+                    disabled={running || !activePlugin || !hasRun || liveBackendUnavailable || replayDenied}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="field" htmlFor="webhook-receiver-token">
+                  <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.sourceToken')}</span>
+                  <input
+                    id="webhook-receiver-token"
+                    type="password"
+                    autoComplete="off"
+                    value={receiverToken}
+                    onChange={(event) => {
+                      clearReceiverPostEvidence();
+                      clearExternalIntakeSourceToken('webhook-tester');
+                      setReceiverToken(event.target.value);
+                    }}
+                    placeholder={t('integrationsWebhookTester.webhookTesterModule.pasteSourceTokenReturned')}
+                  />
+                  {!receiverTokenReady ? (
+                    <span className="field__hint">{t('integrationsWebhookTester.webhookTesterModule.rotateOrCreateA')}</span>
+                  ) : null}
+                </label>
+                <details open={repeatKeyOpen} onToggle={(event) => setRepeatKeyOpen(event.currentTarget.open)}>
+                  <summary style={{ cursor: 'pointer', padding: '4px 0' }}>{t('intakeScreens.webhookTest.repeatKeyAndSignature')}</summary>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '8px', padding: '8px 0' }}>
+                    <label className="field" htmlFor="webhook-receiver-idempotency">
+                      <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.idempotencyKey')}</span>
+                      <input
+                        id="webhook-receiver-idempotency"
+                        value={receiverIdempotencyKey}
+                        aria-invalid={repeatKeyInvalid || undefined}
+                        onChange={(event) => {
+                          clearReceiverPostEvidence();
+                          setReceiverIdempotencyKey(event.target.value);
+                        }}
+                      />
+                      {repeatKeyInvalid ? (
+                        <span className="field__hint">{t('integrationsWebhookTester.webhookTesterModule.useAUuidIdempotency')}</span>
+                      ) : null}
+                    </label>
+                    <label className="field" htmlFor="webhook-receiver-signature">
+                      <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.hmacSignature')}</span>
+                      <input
+                        id="webhook-receiver-signature"
+                        value={receiverSignature}
+                        onChange={(event) => {
+                          clearReceiverPostEvidence();
+                          setReceiverSignature(event.target.value);
+                        }}
+                        placeholder={t('integrationsWebhookTester.webhookTesterModule.optionalXSignature')}
+                      />
+                    </label>
+                  </div>
+                  <Button
+                    label={t('integrationsWebhookTester.webhookTesterModule.newIdempotencyKey')}
+                    iconName="refresh"
+                    kind="ghost"
+                    size="sm"
+                    onClick={refreshReceiverIdempotencyKey}
+                    disabled={receiverRunning}
+                  />
+                </details>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Button
+                    label={receiverRunning ? t('integrationsWebhookTester.webhookTesterModule.sending') : t('integrationsWebhookTester.webhookTesterModule.sendReceiverRequest')}
+                    iconName="send"
+                    kind="primary"
+                    capability={CAP.WEBHOOKS_WRITE}
+                    onClick={() => void executeReceiverPost()}
+                    disabled={receiverRunning || liveBackendUnavailable || !receiverTokenReady}
+                    title={!receiverTokenReady ? t('integrationsWebhookTester.webhookTesterModule.pasteASourceToken') : undefined}
+                  />
+                  <Button
+                    label={t('integrationsWebhookTester.webhookTesterModule.replayReceiverPost')}
+                    iconName="rotate-cw"
+                    kind="ghost"
+                    capability={CAP.WEBHOOKS_WRITE}
+                    onClick={() => void executeReceiverPost({ replayLastToken: true })}
+                    disabled={receiverRunning || liveBackendUnavailable || !receiverReplayToken}
+                    title={
+                      receiverReplayToken
+                        ? t('integrationsWebhookTester.webhookTesterModule.replayTheLastReceiver')
+                        : t('integrationsWebhookTester.webhookTesterModule.sendAReceiverPost')
+                    }
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* The answer: what came back */}
+        <section
+          aria-label={t('intakeScreens.webhookTest.result')}
+          data-testid="webhook-test-result"
+          style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}
+        >
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <h2 className="eyebrow" style={{ margin: 0 }}>{t('intakeScreens.webhookTest.result')}</h2>
+            {mode === 'plugin' ? pluginChip : receiverChip}
+            {mode === 'plugin' && lastDuration != null ? (
+              <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)', marginInlineStart: 'auto' }}>
+                {t('integrationsWebhookTester.webhookTesterModule.lastRun')}{' '}
+                {fill(t('integrationsWebhookTester.webhookTesterModule.ms'), { lastDuration: String(lastDuration) })}{' '}
+                {tCount('integrationsWebhookTester.webhookTesterModule.stepCount', trace.length)}
+              </span>
+            ) : null}
+          </div>
+          {mode === 'receiver' ? (
+            receiverRunning ? (
               <div
                 className="state state--info"
+                role="status"
                 aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestProgress')}
-                style={{ padding: '10px 12px', borderRadius: '8px' }}
+                style={{ flex: 'none', padding: '10px 12px', borderRadius: '8px' }}
               >
                 <div className="state__title">{t('integrationsWebhookTester.webhookTesterModule.receiverRequestInProgress')}</div>
                 <div className="state__hint">
                   {fill(t('integrationsWebhookTester.webhookTesterModule.waitingForWebhookReceiver'), { value: String(receiverIdempotencyKey.trim() || '-') })}
                 </div>
               </div>
-            ) : null}
-            {receiverResult ? (
-              <div style={{ display: 'grid', gap: '8px' }}>
-                <div className="kvgrid" aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestEvidence')}>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.workflow')}</span>
-                    <span className="kvgrid__val mono">{receiverResult.workflow_run_id ?? '-'}</span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.webhook')}</span>
-                    <span className="kvgrid__val mono">{receiverResult.webhook_id ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}</span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.correlation')}</span>
-                    <span className="kvgrid__val mono">{receiverResult.correlation_id ?? '-'}</span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.status')}</span>
-                    <span className="kvgrid__val mono">
-                      {humanizeReceiverOutcome(receiverResult.webhook_processing_status) ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
-                      {typeof receiverResult.is_terminal === 'boolean' ? (
-                        <span style={{ color: 'var(--ink-3)' }}>
-                          {' '}
-                          {receiverResult.is_terminal ? t('integrationsWebhookTester.webhookTesterModule.terminal') : t('integrationsWebhookTester.webhookTesterModule.notTerminal')}
-                        </span>
-                      ) : null}
-                    </span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.receiverOutcome')}</span>
-                    <span className="kvgrid__val mono">
-                      <Chip kind={receiverOutcomeTone(receiverResult)} label={receiverOutcomeValue(receiverResult) ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')} />
-                      {receiverResult.ack_status_code != null ? (
-                        <span style={{ color: 'var(--ink-3)' }}> {fill(t('integrationsWebhookTester.webhookTesterModule.http'), { ack_status_code: String(receiverResult.ack_status_code) })}</span>
-                      ) : null}
-                      {receiverResult.idempotency_key ? (
-                        <span style={{ color: 'var(--ink-3)' }}> {fill(t('integrationsWebhookTester.webhookTesterModule.idempotency'), { idempotency_key: String(receiverResult.idempotency_key) })}</span>
-                      ) : null}
-                      {receiverResult.ack_reason && !isReceiverAuthRejectionResult(receiverResult) ? (
-                        <span style={{ color: 'var(--ink-3)' }}> · {receiverResult.ack_reason}</span>
-                      ) : null}
-                    </span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.source2')}</span>
-                    <span className="kvgrid__val mono">
-                      {receiverResult.source_label ??
-                        receiverResult.auth_rejection_source_label ??
-                        receiverResult.source_identifier ??
-                        receiverResult.auth_rejection_source_identifier ??
-                        t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
-                      {receiverResult.provider_type_label ? (
-                        <span style={{ color: 'var(--ink-3)' }}> · {receiverResult.provider_type_label}</span>
-                      ) : null}
-                    </span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.mapping')}</span>
-                    <span className="kvgrid__val mono">
-                      {receiverResult.mapping_label ?? receiverResult.mapping_config_id ?? t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation')}
-                      {receiverResult.mapping_target ? (
-                        <span style={{ color: 'var(--ink-3)' }}> · {receiverResult.mapping_target}</span>
-                      ) : null}
-                      {receiverResult.mapping_version != null ? (
-                        <span style={{ color: 'var(--ink-3)' }}> · v{receiverResult.mapping_version}</span>
-                      ) : null}
-                    </span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.shipment')}</span>
-                    <span className="kvgrid__val mono">
-                      {hasReceiverShipmentReadback(receiverResult)
-                        ? receiverResult.tracking_number ?? receiverResult.shipment_id
-                        : isReceiverAuthRejectionResult(receiverResult)
-                        ? t('integrationsWebhookTester.webhookTesterModule.notCreatedAuthenticationRejected')
-                        : isReceiverFailedStatus(receiverResult.webhook_processing_status)
-                        ? t('integrationsWebhookTester.webhookTesterModule.notCreatedFailed')
-                        : receiverResult.tracking_number
-                        ? fill(t('integrationsWebhookTester.webhookTesterModule.pendingShipmentConfirmation'), { tracking_number: String(receiverResult.tracking_number) })
-                        : t('integrationsWebhookTester.webhookTesterModule.notCreatedYet')}
-                    </span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.intent')}</span>
-                    <span className="kvgrid__val mono">{receiverResult.canonical_intent ?? '-'}</span>
-                  </div>
-                  {receiverResult.error_message ? (
+            ) : receiverResult ? (
+              <ReceiverEvidence
+                result={receiverResult}
+                shipmentPending={receiverPendingMaterialization || receiverReadbackRefreshing}
+                onOpenInboxEvent={openReceiverInboxEvent}
+                onOpenShipment={openReceiverShipmentContext}
+              />
+            ) : receiverFailure ? (
+              <ReceiverFailureDetails failure={receiverFailure} />
+            ) : (
+              <StateView
+                kind="empty"
+                title={t('integrationsWebhookTester.webhookTesterModule.noResponseYet')}
+                hint={t('integrationsWebhookTester.webhookTesterModule.runATestTo')}
+              />
+            )
+          ) : (
+            <>
+              {showingLinkedReplay ? (
+                <div>
+                  <h4 className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayConfirmation')}</h4>
+                  <div className="kvgrid" aria-label={t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayConfirmation')}>
                     <div className="kvgrid__row">
-                      <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.error')}</span>
-                      <span className="kvgrid__val mono">{redactSensitiveText(receiverResult.error_message)}</span>
+                      <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.event')}</span>
+                      <span className="kvgrid__val mono">
+                        {String(linkedReplayResult?.webhook_inbox_id ?? linkedInboxId ?? t('intakeScreens.webhookTest.pending'))}
+                      </span>
                     </div>
-                  ) : null}
-                  {isReceiverAuthRejectionResult(receiverResult) ? (
-                    <>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.authenticationCheck')}</span>
-                        <span className="kvgrid__val mono">
-                          {t('integrationsWebhookTester.webhookTesterModule.rejected')}
-                          {receiverResult.auth_rejection_http_status != null ? (
-                            <span style={{ color: 'var(--ink-3)' }}> {fill(t('integrationsWebhookTester.webhookTesterModule.http2'), { auth_rejection_http_status: String(receiverResult.auth_rejection_http_status) })}</span>
-                          ) : null}
-                        </span>
+                    <div className="kvgrid__row">
+                      <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.outcome')}</span>
+                      <span className="kvgrid__val mono">{linkedReplayOutcomeLabel(linkedReplayResult, t)}</span>
+                    </div>
+                    <div className="kvgrid__row">
+                      <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.priorStatus')}</span>
+                      <span className="kvgrid__val mono">
+                        {humanizeReceiverOutcome(linkedReplayResult?.prior_status ?? linkedReplayResult?.preserved_status, t) ?? '-'}
+                      </span>
+                    </div>
+                    <div className="kvgrid__row">
+                      <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.confirmation')}</span>
+                      <span className="kvgrid__val mono">{t('integrationsWebhookTester.webhookTesterModule.inboxAndDirectoryUpdated')}</span>
+                    </div>
+                  </div>
+                  <div className="state__hint" style={{ marginTop: '8px' }}>
+                    {t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayUses')}
+                  </div>
+                </div>
+              ) : null}
+              {trace.length > 0 ? (
+                <div className="timeline" style={{ padding: '8px 0' }}>
+                  {trace.map((s, i) => (
+                    <div
+                      key={i}
+                      className={`timeline__row ${s.ok ? '' : 'is-failed'}`}
+                    >
+                      <span className="timeline__node" />
+                      <span className="timeline__time mono"><bdi>{fill(t('integrationsWebhookTester.webhookTesterModule.ms2'), { ms: String(s.ms) })}</bdi></span>
+                      <div className="timeline__body">
+                        <div className="timeline__action">{formatTraceStepLabel(s.name, t)}</div>
+                        <div className="timeline__detail">
+                          {traceStepOutcomeLabel(s)}
+                        </div>
                       </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.sourceMatch')}</span>
-                        <span className="kvgrid__val mono">
-                          {receiverResult.auth_rejection_source_resolved === true ? t('integrationsWebhookTester.webhookTesterModule.matchedSource') : t('integrationsWebhookTester.webhookTesterModule.sourceCouldNotBe')}
-                        </span>
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-                {isDiagnosticReceiverResult(receiverResult) ? (
-                  <div className="state state--warn" style={{ padding: '10px 12px', borderRadius: '8px' }}>
-                    <div className="state__title">{t('integrationsWebhookTester.webhookTesterModule.checkOnly')}</div>
-                    <div className="state__hint">
-                      {t('integrationsWebhookTester.webhookTesterModule.thisReceiverResultIs')}
                     </div>
-                  </div>
-                ) : null}
-                {receiverPendingMaterialization || receiverReadbackRefreshing ? (
-                  <div className="state state--info" style={{ padding: '10px 12px', borderRadius: '8px' }}>
-                    <div className="state__title">{t('integrationsWebhookTester.webhookTesterModule.shipmentConfirmationPending')}</div>
-                    <div className="state__hint">
-                      {t('integrationsWebhookTester.webhookTesterModule.shipmentConfirmationIsStill')}
-                    </div>
-                  </div>
-                ) : null}
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }} aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestActions')}>
-                  <Button
-                    label={t('integrationsWebhookTester.webhookTesterModule.openReceiverInboxEvent')}
-                    iconName="inbox"
-                    kind="ghost"
-                    onClick={openReceiverInboxEvent}
-                    disabled={!receiverResult.webhook_id}
-                  />
-                  <Button
-                    label={t('integrationsWebhookTester.webhookTesterModule.openShipmentDrawer')}
-                    iconName="package"
-                    kind="primary"
-                    onClick={openReceiverShipmentContext}
-                    disabled={!hasReceiverShipmentReadback(receiverResult)}
-                  />
+                  ))}
                 </div>
-              </div>
-            ) : null}
-            {receiverFailure ? (
-              <div
-                className="state state--error"
-                aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailure')}
-                style={{ padding: '10px 12px', borderRadius: '8px' }}
-              >
-                <div className="state__title">{t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailed2')}</div>
-                <div className="state__hint">{redactSensitiveText(receiverFailure.message)}</div>
-                <div className="kvgrid" style={{ marginTop: '8px' }}>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.idempotency2')}</span>
-                    <span className="kvgrid__val mono">{receiverFailure.idempotency_key}</span>
-                  </div>
-                  <div className="kvgrid__row">
-                    <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.time')}</span>
-                    <span className="kvgrid__val mono">{receiverFailure.occurred_at}</span>
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </div>
-          {lastDuration != null ? (
-            <div className="card" style={{ background: 'var(--paper-2)', minHeight: '40px' }}>
-              <div className="mono" style={{ fontSize: '11px' }}>
-                <span style={{ color: 'var(--ink-3)' }}>{t('integrationsWebhookTester.webhookTesterModule.lastRun')} </span>
-                <span style={{ fontWeight: 600 }}>{fill(t('integrationsWebhookTester.webhookTesterModule.ms'), { lastDuration: String(lastDuration) })}</span>
-                <span style={{ color: 'var(--ink-3)', marginLeft: '6px' }}>
-                  {tCount('integrationsWebhookTester.webhookTesterModule.stepCount', trace.length)}
-                </span>
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        {/* RIGHT — run review + request/response summary */}
-        <div style={{ padding: '16px', overflow: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <section aria-label={t('integrationsWebhookTester.webhookTesterModule.runReview')}>
-            <div className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.runSteps')}</div>
-            <div className="timeline" style={{ padding: '8px 0', minHeight: '120px' }}>
-              {trace.length === 0 ? (
+              ) : !hasRun && !showingLinkedReplay ? (
                 <StateView
                   kind="empty"
                   title={t('integrationsWebhookTester.webhookTesterModule.noRunYet')}
                   hint={t('integrationsWebhookTester.webhookTesterModule.runAPluginCheck')}
                 />
-              ) : (
-                trace.map((s, i) => (
-                  <div
-                    key={i}
-                    className={`timeline__row ${s.ok ? '' : 'is-failed'}`}
-                  >
-                    <span className="timeline__node" />
-                    <span className="timeline__time mono">{fill(t('integrationsWebhookTester.webhookTesterModule.ms2'), { ms: String(s.ms) })}</span>
-                    <div className="timeline__body">
-                      <div className="timeline__action">{formatTraceStepLabel(s.name)}</div>
-                      <div className="timeline__detail mono">
-                        {s.ok
-                          ? t('integrationsWebhookTester.webhookTesterModule.completed')
-                          : (() => {
-                              const stepStatus = resolveTraceStepFailureStatus(s);
-                              return stepStatus !== null
-                                ? fill(t('integrationsWebhookTester.webhookTesterModule.failedWithHttpStatus'), {
-                                    status: String(stepStatus),
-                                  })
-                                : t('integrationsWebhookTester.webhookTesterModule.unclassifiedFailure');
-                            })()}
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
-
-          <section aria-label={t('integrationsWebhookTester.webhookTesterModule.requestAndResponseSummary')} data-testid="inspector">
-            <div
-              role="tablist"
-              aria-label={t('integrationsWebhookTester.webhookTesterModule.summaryTabs')}
-              style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--line)' }}
-            >
-              <InspectorTabButton id="request" active={tab === 'request'} onSelect={setTab}>
-                {t('integrationsWebhookTester.webhookTesterModule.request')}
-              </InspectorTabButton>
-              <InspectorTabButton id="response" active={tab === 'response'} onSelect={setTab}>
-                {t('integrationsWebhookTester.webhookTesterModule.response')}
-                {hasRun ? (
-                  <span style={{ marginInlineStart: '6px' }}>
-                    <Chip
-                      label={pluginResponseChipLabel}
-                      kind={statusTone}
-                      size="xs"
-                    />
-                  </span>
-                ) : hasLinkedReplayReadback ? (
-                  <span style={{ marginInlineStart: '6px' }}>
-                    <Chip
-                      label={linkedReplayOutcomeLabel(linkedReplayResult)}
-                      kind={webhookReplayWasPreserved(linkedReplayResult) ? 'warn' : 'good'}
-                      size="xs"
-                    />
-                  </span>
-                ) : receiverResult ? (
-                  <span style={{ marginInlineStart: '6px' }}>
-                    <Chip
-                      label={receiverOutcomeValue(receiverResult) ?? String(receiverResult.receiver_status ?? 202)}
-                      kind={receiverOutcomeTone(receiverResult)}
-                      size="xs"
-                    />
-                  </span>
-                ) : receiverFailure ? (
-                  <span style={{ marginInlineStart: '6px' }}>
-                    <Chip label={t('integrationsWebhookTester.webhookTesterModule.receiverFailed')} kind="danger" size="xs" />
-                  </span>
-                ) : null}
-              </InspectorTabButton>
-            </div>
-
-            {tab === 'request' ? (
-              <div id="inspector-request" role="tabpanel" aria-label={t('integrationsWebhookTester.webhookTesterModule.requestSummary')} data-testid="inspector-request">
-                <StateView
-                  kind="empty"
-                  title={t('integrationsWebhookTester.webhookTesterModule.requestPrepared')}
-                  hint={t('integrationsWebhookTester.webhookTesterModule.theReceiverRequestIs')}
-                />
-              </div>
-            ) : (
-              <div id="inspector-response" role="tabpanel" aria-label={t('integrationsWebhookTester.webhookTesterModule.responseSummary')} data-testid="inspector-response">
-                {receiverResult ? (
-                  <>
-                    <h4 className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.receiverRequestConfirmation')}</h4>
-                    <div className="kvgrid" aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestConfirmation')}>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.status')}</span>
-                        <span className="kvgrid__val mono">
-                          <Chip
-                            label={receiverStatusLabel(receiverResult)}
-                            kind={receiverOutcomeTone(receiverResult)}
-                            size="xs"
-                          />
-                        </span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.outcome')}</span>
-                        <span className="kvgrid__val mono">
-                          <Chip
-                            kind={receiverOutcomeTone(receiverResult)}
-                            label={receiverOutcomeValue(receiverResult) ?? t('integrationsWebhookTester.webhookTesterModule.accepted')}
-                          />
-                          {receiverResult.ack_reason && !isReceiverAuthRejectionResult(receiverResult) ? (
-                            <span style={{ color: 'var(--ink-3)' }}> - {receiverResult.ack_reason}</span>
-                          ) : null}
-                        </span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.idempotency2')}</span>
-                        <span className="kvgrid__val mono">{receiverResult.idempotency_key ?? '-'}</span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.webhook')}</span>
-                        <span className="kvgrid__val mono">
-                          {receiverResult.webhook_id ??
-                            (isReceiverAuthRejectionResult(receiverResult) ? t('integrationsWebhookTester.webhookTesterModule.notCreatedAuthRejected') : t('integrationsWebhookTester.webhookTesterModule.pendingConfirmation'))}
-                        </span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.correlation')}</span>
-                        <span className="kvgrid__val mono">{receiverResult.correlation_id ?? '-'}</span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.shipment')}</span>
-                        <span className="kvgrid__val mono">
-                          {hasReceiverShipmentReadback(receiverResult)
-                            ? receiverResult.tracking_number ?? receiverResult.shipment_id
-                            : isReceiverAuthRejectionResult(receiverResult)
-                            ? t('integrationsWebhookTester.webhookTesterModule.notCreatedAuthenticationRejected')
-                            : isReceiverFailedStatus(receiverResult.webhook_processing_status)
-                            ? t('integrationsWebhookTester.webhookTesterModule.notCreatedFailed')
-                            : t('integrationsWebhookTester.webhookTesterModule.notCreatedYet')}
-                        </span>
-                      </div>
-                      {isReceiverAuthRejectionResult(receiverResult) ? (
-                        <div className="kvgrid__row">
-                          <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.authenticationCheck')}</span>
-                          <span className="kvgrid__val mono">
-                            {t('integrationsWebhookTester.webhookTesterModule.rejected')}
-                          </span>
-                        </div>
-                      ) : null}
-                    </div>
-                    <div className="eyebrow" style={{ marginTop: '10px' }}>{t('integrationsWebhookTester.webhookTesterModule.body')}</div>
-                    <pre className="wf-code-block" tabIndex={0} aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverResponseBody')}>
-{JSON.stringify(redactJsonForOperator(receiverResult.response ?? {}), null, 2)}
-                    </pre>
-                  </>
-                ) : receiverFailure ? (
-                  <>
-                    <StateView
-                      kind="error"
-                      title={t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailed2')}
-                      hint={redactSensitiveText(receiverFailure.message)}
-                    />
-                    <div className="kvgrid" aria-label={t('integrationsWebhookTester.webhookTesterModule.receiverRequestFailureDetails')} style={{ marginTop: '10px' }}>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.idempotency2')}</span>
-                        <span className="kvgrid__val mono">{receiverFailure.idempotency_key}</span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.occurred')}</span>
-                        <span className="kvgrid__val mono">{receiverFailure.occurred_at}</span>
-                      </div>
-                    </div>
-                  </>
-                ) : hasLinkedReplayReadback ? (
-                  <>
-                    <h4 className="eyebrow">{t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayConfirmation')}</h4>
-                    <div className="kvgrid" aria-label={t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayConfirmation')}>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.event')}</span>
-                        <span className="kvgrid__val mono">
-                          {String(linkedReplayResult?.webhook_inbox_id ?? linkedInboxId ?? 'pending confirmation')}
-                        </span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.outcome')}</span>
-                        <span className="kvgrid__val mono">{linkedReplayOutcomeLabel(linkedReplayResult)}</span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.priorStatus')}</span>
-                        <span className="kvgrid__val mono">
-                          {String(linkedReplayResult?.prior_status ?? linkedReplayResult?.preserved_status ?? '-')}
-                        </span>
-                      </div>
-                      <div className="kvgrid__row">
-                        <span className="kvgrid__key mono">{t('integrationsWebhookTester.webhookTesterModule.confirmation')}</span>
-                        <span className="kvgrid__val mono">{t('integrationsWebhookTester.webhookTesterModule.inboxAndDirectoryUpdated')}</span>
-                      </div>
-                    </div>
-                    <div className="state__hint" style={{ marginTop: '8px' }}>
-                      {t('integrationsWebhookTester.webhookTesterModule.linkedInboxReplayUses')}
-                    </div>
-                  </>
-                ) : hasRun ? (
-                  <>
-                    <div className="state__hint" style={{ marginBottom: '8px' }}>
-                      {t('integrationsWebhookTester.webhookTesterModule.pluginChecksValidateThe')}
-                    </div>
-                    <KvLine
-                      label={t('integrationsWebhookTester.webhookTesterModule.outcome')}
-                      value={
-                        <Chip
-                          label={pluginResponseChipLabel}
-                          kind={statusTone}
-                          size="xs"
-                        />
-                      }
-                    />
-                    {forcedStatus !== 'auto' ? (
-                      <div className="state__hint" style={{ marginTop: '4px' }}>
-                        {seedDiagnosticsEnabled
-                          ? t('integrationsWebhookTester.webhookTesterModule.showingTheSelectedTest')
-                          : t('integrationsWebhookTester.webhookTesterModule.inboxOutcomeChangeRequested')}
-                      </div>
-                    ) : null}
-                    <StateView
-                      kind={responseEnvelope.ok ? 'empty' : 'error'}
-                      title={t('integrationsWebhookTester.webhookTesterModule.pluginCheckCompleted')}
-                      hint={t('integrationsWebhookTester.webhookTesterModule.sensitiveResponseHeadersAnd')}
-                    />
-                  </>
-                ) : (
-                  <StateView
-                    kind="empty"
-                    title={t('integrationsWebhookTester.webhookTesterModule.noResponseYet')}
-                    hint={
-                      seedDiagnosticsEnabled
-                        ? t('integrationsWebhookTester.webhookTesterModule.runATestTo')
-                        : t('integrationsWebhookTester.webhookTesterModule.runATestTo')
-                    }
-                  />
-                )}
-              </div>
-            )}
-          </section>
-        </div>
+              ) : null}
+              {hasRun ? (
+                <div>
+                  <p className="state__hint" style={{ margin: 0 }}>
+                    {t('integrationsWebhookTester.webhookTesterModule.pluginChecksValidateThe')}
+                  </p>
+                  {forcedStatus !== 'auto' ? (
+                    <p className="state__hint" style={{ margin: '4px 0 0' }}>
+                      {seedDiagnosticsEnabled
+                        ? t('integrationsWebhookTester.webhookTesterModule.showingTheSelectedTest')
+                        : t('integrationsWebhookTester.webhookTesterModule.inboxOutcomeChangeRequested')}
+                    </p>
+                  ) : null}
+                  <p className="state__hint" style={{ margin: '4px 0 0' }}>
+                    {t('integrationsWebhookTester.webhookTesterModule.sensitiveResponseHeadersAnd')}
+                  </p>
+                </div>
+              ) : null}
+            </>
+          )}
+        </section>
       </div>
       {drawer.node}
-    </div>
-  );
-}
-
-interface InspectorTabButtonProps {
-  id: InspectorTab;
-  active: boolean;
-  onSelect: (tab: InspectorTab) => void;
-  children: React.ReactNode;
-}
-
-function InspectorTabButton({ id, active, onSelect, children }: InspectorTabButtonProps) {
-  return (
-    <button
-      role="tab"
-      aria-selected={active}
-      aria-controls={`inspector-${id}`}
-      type="button"
-      onClick={() => onSelect(id)}
-      style={{
-        background: 'transparent',
-        border: 0,
-        borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
-        padding: '6px 10px',
-        fontSize: '12px',
-        fontWeight: active ? 600 : 500,
-        color: active ? 'var(--ink)' : 'var(--ink-3)',
-        cursor: 'pointer',
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function KvLine({ label, value, mono = false }: { label: string; value: React.ReactNode; mono?: boolean }) {
-  return (
-    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '4px 0', fontSize: '11.5px' }}>
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '70px' }}>{label}</span>
-      <span className={mono ? 'mono' : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {value}
-      </span>
     </div>
   );
 }

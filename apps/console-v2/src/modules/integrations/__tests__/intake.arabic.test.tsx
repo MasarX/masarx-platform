@@ -10,6 +10,7 @@ import * as toastStore from '@/components/toastStore';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 import { englishT, fill } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-intake';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/integrations-intake-screens';
 import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
 
 const AR = ar.integrationsIntake.intakeModule;
@@ -106,8 +107,9 @@ describe('IntakeModule in Arabic', () => {
 
     const [title] = await screen.findAllByText(ar.integrationsIntake.intakeModule.titleAccent);
     expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.integrationsIntake.intakeModule.webhookInboxDirectory);
-    expect(findUntranslated(copy, ['Webhook'])).toEqual([]);
+    const tabs = await screen.findByRole('tablist', { name: arScreens.intakeScreens.inbound.tabsLabel });
+    expect(tabs).toHaveTextContent(arScreens.intakeScreens.inbound.refused);
+    expect(findUntranslated(tabs)).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {

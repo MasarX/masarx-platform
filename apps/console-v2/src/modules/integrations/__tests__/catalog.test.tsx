@@ -16,6 +16,7 @@ import { CatalogModule } from '@/modules/integrations/catalog';
 import * as apiMod from '@/lib/api';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 import { consumeExternalIntakeSourceToken } from '@/lib/external-intake-token-handoff';
+import { CATALOG_VIEW_KEY } from '@/modules/integrations/_plugin-catalog-view';
 
 const routerMocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -45,6 +46,8 @@ describe('CatalogModule (Phase C5 wiring)', () => {
     deactivateSpy = typedSpy(apiMod, 'plugin_deactivate_v1');
     routerMocks.navigate.mockClear();
     sessionStorage.clear();
+    // These cases open the drawer from a card; the list has its own cases below.
+    localStorage.setItem(CATALOG_VIEW_KEY, 'cards');
   });
   afterEach(() => {
     installSpy.mockRestore();
@@ -53,6 +56,7 @@ describe('CatalogModule (Phase C5 wiring)', () => {
     deactivateSpy.mockRestore();
     vi.unstubAllEnvs();
     sessionStorage.clear();
+    localStorage.clear();
     window.history.pushState(null, '', '/');
   });
 
@@ -162,12 +166,12 @@ describe('CatalogModule (Phase C5 wiring)', () => {
       expect(readback).toHaveTextContent('Integration details confirmed');
       expect(readback).toHaveTextContent('Browser Proof Carrier');
       expect(readback).toHaveTextContent('Vendor: Browser Proof Vendor');
-      expect(readback).toHaveTextContent('Source: manual');
-      expect(readback).toHaveTextContent('Security: bearer_token_header');
+      expect(readback).toHaveTextContent(/Source: manual/i);
+      expect(readback).toHaveTextContent(/Security: Bearer token/i);
       expect(readback).toHaveTextContent('plg_manual_draft_readback');
       expect(readback).toHaveTextContent('Catalog listing confirmed');
       expect(readback).toHaveTextContent('Directory listing confirmed');
-      expect(readback).toHaveTextContent('Directory: draft');
+      expect(readback).toHaveTextContent('Directory: Draft');
       expect(await screen.findByTestId('integration-plugin-card-plg_manual_draft_readback')).toHaveTextContent('Browser Proof Carrier');
       expect(screen.queryByRole('dialog', { name: /Add integration/i })).not.toBeInTheDocument();
     } finally {
@@ -945,6 +949,7 @@ describe('CatalogModule (Phase C5 wiring)', () => {
       expect(document.querySelector('.drawer')?.textContent).not.toContain('raw-lifecycle-bearer');
       expect(document.querySelector('.drawer')?.textContent).not.toContain('raw-lifecycle-query-key');
 
+      await user.click(screen.getByRole('tab', { name: 'Runtime bindings' }));
       await user.click(await screen.findByRole('button', { name: /Disable binding/ }));
       await waitFor(() => {
         expect(setBindingSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -1470,5 +1475,82 @@ describe('CatalogModule (Phase C5 wiring)', () => {
     } finally {
       listSpy.mockRestore();
     }
+  });
+});
+
+describe('CatalogModule list view', () => {
+  const plugin = (id: string, name: string, health: number | null, status = 'active') => ({
+    id,
+    organization_id: 'org_rashed',
+    name,
+    vendor: 'Example Vendor',
+    version: 'v1.0.0',
+    status,
+    health,
+    plugin_kind: 'carrier',
+    binding: 'Order intake',
+    active_version_id: null,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource: string) => {
+      const rows =
+        resource === 'integration_plugins'
+          ? [
+              plugin('plg_new', 'Example Store', null),
+              plugin('plg_good', 'Example Depot', 0.99),
+              plugin('plg_slow', 'Example Courier', 0.84, 'degraded'),
+            ]
+          : [];
+      return { rows, total: rows.length } as never;
+    });
+    vi.spyOn(apiMod, 'ui_get_resource_v1').mockResolvedValue(null as never);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const rowNames = () =>
+    screen.getAllByRole('row', { name: /^Open Example / }).map((row) => row.getAttribute('aria-label'));
+
+  it('starts as a list with the worst health first and opens the drawer from a row', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
+
+    const row = await screen.findByRole('row', { name: 'Open Example Courier' });
+    expect(rowNames()).toEqual([
+      'Open Example Courier',
+      'Open Example Depot',
+      'Open Example Store',
+    ]);
+    expect(row).toHaveTextContent('84%');
+
+    row.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    screen.getByRole('tab', { name: 'Overview' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Version history' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Version history' })).toBeVisible();
+  });
+
+  it('filters to integrations that need attention', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
+    await user.click(await screen.findByRole('button', { name: /^Needs attention 1/ }));
+    await waitFor(() => expect(rowNames()).toEqual(['Open Example Courier']));
+  });
+
+  it('remembers the cards view on this device', async () => {
+    const user = userEvent.setup();
+    const first = renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
+    await user.click(await screen.findByRole('button', { name: 'Cards' }));
+    expect(screen.getByTestId('integration-plugin-card-plg_slow')).toBeInTheDocument();
+    first.unmount();
+
+    renderWithProviders(<CatalogModule />, { capabilities: ['all'] });
+    expect(await screen.findByTestId('integration-plugin-card-plg_slow')).toBeInTheDocument();
   });
 });

@@ -2751,7 +2751,9 @@ export function ShipmentContextPanel({
   // passed row stays as it was when the panel opened and would keep showing a replaced recipient.
   const directory = directoryQuery.data?.rows?.[0] ?? directoryOverride ?? null;
   // Judged only once the directory row is in, so a loading panel never raises a false warning.
-  const missingRecipient = !shipment.recipient_id && directory != null && !directory.recipient_label;
+  // A pickup is collected from the sender, so it has no recipient.
+  const missingRecipient =
+    shipment.service_type !== 'pickup' && !shipment.recipient_id && directory != null && !directory.recipient_label;
   const destinationLabel = directory?.destination_city ?? shipment.destination_city;
   const queuedLabelJobCount = labelJobsBadgeQuery.data?.total ?? labelJobsBadgeQuery.data?.rows?.length ?? 0;
   const labelBadgeCount = Math.max(directory?.label_count ?? 0, queuedLabelJobCount);

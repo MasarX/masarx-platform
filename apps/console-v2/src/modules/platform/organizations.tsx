@@ -38,6 +38,10 @@ import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
+import { catalogLabel } from '@/lib/decision-labels';
+import { ModuleTabPanel, ModuleTabs } from './module-tabs';
+import { OrganizationReadiness } from './organization-readiness';
+import { settingDomain, settingName } from './setting-labels';
 
 // W10-5 schema-drift remediation (PLATFORM §6) — applies the SCHEMA-DRIFT
 // inventory verdict for `public.organizations`:
@@ -166,10 +170,48 @@ export interface TenantSignupRequestSummaryRow extends Record<string, unknown> {
   decision_age_seconds: number | null;       // SSOT: projection — extract(epoch from now()-reviewed_at) when reviewed
 }
 
+const BILLING_TONE: Record<string, ChipKind> = { active: 'good', trial: 'info', suspended: 'danger' };
+
+function billingLabel(value: unknown, t: Translate): string {
+  return catalogLabel(t, 'platformOrganizations.billingStatus', value) ?? String(value ?? '');
+}
+
+function signupStatusLabel(value: unknown, t: Translate): string {
+  return catalogLabel(t, 'platformOrganizations.signupStatus', value) ?? String(value ?? '');
+}
+
+function SignupStatusChip({ value }: { value: unknown }) {
+  const { t } = useI18n();
+  const status = String(value ?? '').toLowerCase();
+  return (
+    <Chip
+      size="xs"
+      kind={(lookupRow('tenant_signup_request_status', status)?.tone as ChipKind | undefined) ?? 'warn'}
+      label={signupStatusLabel(status, t) || '—'}
+    />
+  );
+}
+
+/** A stored time in the reader's own format, or a dash. */
+const ACTIVE_FILTER_STYLE = { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } as const;
+
+function When({ value }: { value: string | null | undefined }) {
+  const { fmtDateTime } = useI18n();
+  return <bdi>{value ? fmtDateTime(value) : '—'}</bdi>;
+}
+
 function orgColumns(t: Translate): DataTableColumn<OrgRow>[] {
   return [
     { key: 'name', label: t('platformOrganizations.organizationsModule.name'), sortable: true, filterable: true },
-    { key: 'billing_status', label: t('platformOrganizations.organizationsModule.billing'), sortable: true, filterable: true },
+    {
+      key: 'billing_status',
+      label: t('platformOrganizations.organizationsModule.billing'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => billingLabel(row.billing_status, t),
+      render: (raw) =>
+        raw ? <Chip size="xs" kind={BILLING_TONE[String(raw)] ?? 'neutral'} label={billingLabel(raw, t)} /> : '—',
+    },
     { key: 'created_at', label: t('platformOrganizations.organizationsModule.created'), format: 'datetime', sortable: true },
   ];
 }
@@ -181,18 +223,24 @@ function signupColumns(t: Translate): DataTableColumn<TenantSignupRequestRow>[] 
       label: t('platformOrganizations.organizationsModule.organization'),
       sortable: true,
       filterable: true,
-      render: (raw, row) => <span className="mono">{String(raw ?? row.org_name ?? '-')}</span>,
+      render: (raw, row) => <bdi>{String(raw ?? row.org_name ?? '—')}</bdi>,
     },
     { key: 'email', label: t('platformOrganizations.organizationsModule.adminEmail'), mono: true, sortable: true, filterable: true },
     { key: 'full_name', label: t('platformOrganizations.organizationsModule.adminName'), sortable: true, filterable: true },
     {
       key: 'created_at',
       label: t('platformOrganizations.organizationsModule.received'),
-      format: 'datetime',
       sortable: true,
-      render: (raw, row) => String(raw ?? row.received_at ?? '-'),
+      render: (raw, row) => <When value={(raw as string | undefined) ?? row.received_at} />,
     },
-    { key: 'status', label: t('platformOrganizations.organizationsModule.status'), sortable: true, filterable: true },
+    {
+      key: 'status',
+      label: t('platformOrganizations.organizationsModule.status'),
+      sortable: true,
+      filterable: true,
+      searchText: (row) => signupStatusLabel(row.status, t),
+      render: (raw) => <SignupStatusChip value={raw} />,
+    },
   ];
 }
 
@@ -278,24 +326,18 @@ interface OrgDefaultKeyOption {
   domain?: string;
 }
 
-function labelFromSettingsCategory(category: string): string {
-  return category
-    .split(/[._-]+/g)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function normalizeSettingsCategoryOption(row: Record<string, unknown>): OrgDefaultKeyOption | null {
+function normalizeSettingsCategoryOption(row: Record<string, unknown>, t: Translate): OrgDefaultKeyOption | null {
   const value = typeof row.category === 'string' ? row.category.trim() : '';
   if (!value || value === 'branding') return null;
   return {
     value,
     label:
-      typeof row.label === 'string' && row.label.trim()
-        ? row.label.trim()
-        : labelFromSettingsCategory(value),
-    domain: typeof row.domain === 'string' && row.domain.trim() ? row.domain.trim() : undefined,
+      catalogLabel(t, 'platformSettings.name', value) ??
+      (typeof row.label === 'string' && row.label.trim() ? row.label.trim() : settingName(value, t)),
+    domain:
+      typeof row.domain === 'string' && row.domain.trim()
+        ? settingDomain(row.domain.trim(), t)
+        : undefined,
   };
 }
 
@@ -318,13 +360,13 @@ function orgDefaultKeyOptions(
     .forEach((key) => {
       merged.set(key, {
         value: key,
-        label: labelFromSettingsCategory(key),
+        label: settingName(key, t),
         domain: t('platformOrganizations.orgProfileForm.currentDefaults'),
       });
     });
 
   settingsCategoryRows
-    .map(normalizeSettingsCategoryOption)
+    .map((row) => normalizeSettingsCategoryOption(row, t))
     .filter((row): row is OrgDefaultKeyOption => Boolean(row))
     .sort((a, b) => {
       const domainCompare = String(a.domain ?? '').localeCompare(String(b.domain ?? ''));
@@ -368,7 +410,7 @@ function orgProfileSaveEvidenceFromResult(
   result: Record<string, unknown>,
 ): OrgProfileSaveEvidence {
   return {
-    savedAt: new Date().toLocaleTimeString(),
+    savedAt: new Date().toISOString(),
     organizationId: row.id,
     organizationLabel: row.name,
     correlationId: stringValue(result.correlation_id) || null,
@@ -393,7 +435,7 @@ function OrgProfileReadbackPanel({ evidence }: { evidence: OrgProfileSaveEvidenc
         <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.defaults')}>
           {evidence.defaultKeys.length > 0 ? fmtList(evidence.defaultKeys) : t('platformOrganizations.orgProfileReadbackPanel.noNonBrandingDefaults')}
         </KvRow>
-        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.saved')}>{evidence.savedAt}</KvRow>
+        <KvRow label={t('platformOrganizations.orgProfileReadbackPanel.saved')}><When value={evidence.savedAt} /></KvRow>
       </div>
     </div>
   );
@@ -615,6 +657,7 @@ function OrgProfileForm({
   return (
     <div data-testid="org-profile-form">
       <div className="section-eyebrow">{t('platformOrganizations.orgProfileForm.organizationProfile')}</div>
+      <OrganizationReadiness organizationId={row.id} />
       <div
         data-testid="org-profile-lifecycle-actions"
         style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '0 4px 14px' }}
@@ -734,10 +777,11 @@ function OrgProfileForm({
           ))}
         </select>
         <label className="mono" htmlFor="org-profile-default-value">{t('platformOrganizations.orgProfileForm.defaultValue')}</label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <input
             id="org-profile-default-value"
             className="dt-inline-input"
+            style={{ flex: '1 1 160px', minWidth: 0 }}
             value={draft.quick_default_value}
             disabled={controlsDisabled}
             onChange={(e) => {
@@ -882,6 +926,9 @@ function intakeContextLabel(key: string, t: Translate): string {
   const overrides: Record<string, string> = {
     utm_source: t('platformOrganizations.signupDrawerBody.campaignSource'),
     utm_campaign: t('platformOrganizations.signupDrawerBody.campaign'),
+    campaign: t('platformOrganizations.signupDrawerBody.campaign'),
+    consent: t('platformOrganizations.signupDrawerBody.consent'),
+    consent_at: t('platformOrganizations.signupDrawerBody.consentAt'),
     utm_medium: t('platformOrganizations.signupDrawerBody.channel'),
     referrer: t('platformOrganizations.signupDrawerBody.referrer'),
     source: t('platformOrganizations.signupDrawerBody.source'),
@@ -967,6 +1014,8 @@ function RejectReasonForm({ count, pending, onCancel, onSubmit }: RejectReasonFo
   );
 }
 
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 function IntakeContextGrid({
   values,
   emptyText,
@@ -985,7 +1034,11 @@ function IntakeContextGrid({
     <div className="kvgrid" data-testid={testId}>
       {entries.map(([key, value]) => (
         <KvRow key={key} label={intakeContextLabel(key, t)}>
-          <span>{intakeContextValue(value, t, tCount)}</span>
+          {typeof value === 'string' && ISO_DATE_TIME.test(value) ? (
+            <When value={value} />
+          ) : (
+            <bdi>{intakeContextValue(value, t, tCount)}</bdi>
+          )}
         </KvRow>
       ))}
     </div>
@@ -1034,7 +1087,7 @@ function SignupDrawerBody({
   onOpenUserAccess,
   pending,
 }: SignupDrawerProps) {
-  const { t } = useI18n();
+  const { t, fmtRelative } = useI18n();
   const approveActivationRef = useRef(false);
   const [approvedExistingOrganizationId, setApprovedExistingOrganizationId] = useState('');
   const marketing = (row.marketing ?? {}) as Record<string, unknown>;
@@ -1121,14 +1174,10 @@ function SignupDrawerBody({
           <span>{row.size ?? (metadata['org_size'] as string) ?? '—'}</span>
         </KvRow>
         <KvRow label={t('platformOrganizations.signupDrawerBody.received')}>
-          <span className="mono">{row.received_at ?? '—'}</span>
+          <When value={row.received_at ?? row.created_at as string | undefined} />
         </KvRow>
         <KvRow label={t('platformOrganizations.signupDrawerBody.status')}>
-          <Chip
-            size="xs"
-            kind={(lookupRow('tenant_signup_request_status', status)?.tone as ChipKind | undefined) ?? 'warn'}
-            label={status}
-          />
+          <SignupStatusChip value={status} />
         </KvRow>
       </div>
 
@@ -1144,7 +1193,7 @@ function SignupDrawerBody({
             <AttestationChip
               key={k}
               ok={Boolean(attestationsRaw[k])}
-              label={k.replace(/_/g, ' ')}
+              label={catalogLabel(t, 'platformOrganizations.attestation', k) ?? k.replace(/_/g, ' ')}
             />
           ))
         )}
@@ -1209,7 +1258,9 @@ function SignupDrawerBody({
             <Chip
               size="xs"
               kind="neutral"
-              label={fill(t('platformOrganizations.signupDrawerBody.decisionAgeS'), { decision_age_seconds: String(summary.decision_age_seconds) })}
+              label={fill(t('platformOrganizations.signupDrawerBody.decisionAgeS'), {
+                age: fmtRelative(Date.now() - summary.decision_age_seconds * 1000),
+              })}
               data-testid="org-signup-summary-decision-age"
             />
           ) : null}
@@ -1233,16 +1284,10 @@ function SignupDrawerBody({
         ) : (
           <div className="kvgrid">
             <KvRow label={t('platformOrganizations.signupDrawerBody.decision')}>
-              <Chip
-                size="xs"
-                kind={(lookupRow('tenant_signup_request_status', row.review_decision ?? status)?.tone as ChipKind | undefined) ?? 'warn'}
-                label={String(row.review_decision ?? status)}
-              />
+              <SignupStatusChip value={row.review_decision ?? status} />
             </KvRow>
             <KvRow label={t('platformOrganizations.signupDrawerBody.reviewedAt')}>
-              <span className="mono">
-                {row.reviewed_at ?? row.approved_at ?? '—'}
-              </span>
+              <When value={row.reviewed_at ?? row.approved_at} />
             </KvRow>
             <KvRow label={t('platformOrganizations.signupDrawerBody.reviewerName')}>
               <span className="mono">{reviewerLabel ?? '—'}</span>
@@ -1288,7 +1333,7 @@ function SignupDrawerBody({
               {lastErrorMessage ? (
                 <Chip size="xs" kind="danger" label={t('platformOrganizations.signupDrawerBody.inviteFailed')} />
               ) : inviteEmailSentAt ? (
-                <span className="mono">{fillNodes(t('platformOrganizations.signupDrawerBody.sent'), { inviteEmailSentAt: <bdi>{String(inviteEmailSentAt)}</bdi> })}</span>
+                <span className="mono">{fillNodes(t('platformOrganizations.signupDrawerBody.sent'), { inviteEmailSentAt: <When value={inviteEmailSentAt} /> })}</span>
               ) : approvedAuthUserId ? (
                 <Chip size="xs" kind="info" label={t('platformOrganizations.signupDrawerBody.authUserReady')} />
               ) : (
@@ -1306,7 +1351,7 @@ function SignupDrawerBody({
                 <span>
                   {lastErrorCode ? `${lastErrorCode} · ` : ''}
                   {lastErrorMessage}
-                  {lastErrorAt ? ` · ${lastErrorAt}` : ''}
+                  {lastErrorAt ? <> · <When value={lastErrorAt} /></> : null}
                 </span>
               </KvRow>
             ) : null}
@@ -1366,7 +1411,7 @@ function SignupDrawerBody({
             {t('platformOrganizations.signupDrawerBody.requestRecorded')}
           </div>
           <div className="mono" style={{ marginTop: 4 }}>
-            {fill(t('platformOrganizations.signupDrawerBody.reviewStatus'), { value: String(reviewFailure.status ?? row.status ?? t('platformOrganizations.signupDrawerBody.unknown')) })}
+            {fill(t('platformOrganizations.signupDrawerBody.reviewStatus'), { value: signupStatusLabel(reviewFailure.status ?? row.status, t) || t('platformOrganizations.signupDrawerBody.unknown') })}
           </div>
         </div>
       ) : null}
@@ -1392,8 +1437,10 @@ function SignupDrawerBody({
   );
 }
 
+type OrganizationsTab = 'organizations' | 'requests';
+
 export function OrganizationsModule() {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const orgTableColumns = useMemo(() => orgColumns(t), [t]);
   const signupTableColumns = useMemo(() => signupColumns(t), [t]);
   const identity = useIdentity();
@@ -1444,6 +1491,15 @@ export function OrganizationsModule() {
   const openedFocusRef = useRef<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  // A link to one request, or a reader who can only see requests, starts on the requests.
+  const [tab, setTab] = useState<OrganizationsTab>(() =>
+    readUrlParam('tab') === 'requests' ||
+    readUrlParam('task') ||
+    readUrlParam('focus') ||
+    (!canReadOrgs && canReadSignupQueue)
+      ? 'requests'
+      : 'organizations',
+  );
   const [reviewedSignupOverrides, setReviewedSignupOverrides] = useState<Record<string, TenantSignupRequestRow>>({});
   // W50 — Resolve filter chips from canonical `tenant_signup_request_status`
   // lookup (no hardcoded status array). `'all'` sentinel prepends the
@@ -1915,6 +1971,7 @@ export function OrganizationsModule() {
     );
     if (!match) return;
     openedFocusRef.current = focus;
+    setTab('requests');
     openSignupDrawer(match);
   }, [focusParam, signupRows, requestsQuery.isLoading]);
 
@@ -1933,6 +1990,7 @@ export function OrganizationsModule() {
               modal.close();
               pushToast(fill(t('platformOrganizations.requestBody.tenantSignupRequestSaved'), { organization_name: String(args.organization_name) }), 'good');
               if (createdRow) {
+                setTab('requests');
                 setStatusFilter(String(createdRow.status ?? 'pending').toLowerCase());
                 openSignupDrawer(createdRow);
               }
@@ -2000,7 +2058,6 @@ export function OrganizationsModule() {
         eyebrow={t('platformOrganizations.organizationsModule.platform')}
         titleAccent={t('platformOrganizations.organizationsModule.titleAccent')}
         titlePlain=""
-        pills={[<span key="resources" className="chip chip--xs mono">{t('platformOrganizations.organizationsModule.tenantRegistrySignupQueue')}</span>]}
         actions={[
           <Button
             key="new-request"
@@ -2015,8 +2072,28 @@ export function OrganizationsModule() {
         ]}
       />
 
-      <div className="section-eyebrow">{hasPlatformSignupScope ? t('platformOrganizations.organizationsModule.tenants') : t('platformOrganizations.organizationsModule.yourOrganization')}</div>
-      {!canReadOrgs ? (
+      <ModuleTabs
+        idPrefix="organizations"
+        label={t('platformOrganizations.organizationsModule.titleAccent')}
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          {
+            key: 'organizations',
+            label: hasPlatformSignupScope
+              ? t('platformOrganizations.organizationsModule.tenants')
+              : t('platformOrganizations.organizationsModule.yourOrganization'),
+            count: hasPlatformSignupScope && orgsQuery.data ? visibleOrganizationRows.length : undefined,
+          },
+          {
+            key: 'requests',
+            label: t('platformOrganizations.organizationsModule.signupRequests'),
+            count: canReadSignupQueue && requestsQuery.data ? signupRows.length : undefined,
+          },
+        ]}
+      />
+      <ModuleTabPanel idPrefix="organizations" active={tab}>
+      {tab === 'organizations' ? (!canReadOrgs ? (
         <StateView
           kind="denied"
           capability={CAP.ORGANIZATIONS_READ}
@@ -2056,10 +2133,7 @@ export function OrganizationsModule() {
           }
           onRowClick={openOrgProfile}
         />
-      )}
-
-      <div className="section-eyebrow">{t('platformOrganizations.organizationsModule.signupRequests')}</div>
-      {!canReadSignups ? (
+      )) : !canReadSignups ? (
         <StateView
           kind="denied"
           capability={CAP.TENANT_SIGNUP_REQUESTS_READ}
@@ -2103,16 +2177,18 @@ export function OrganizationsModule() {
               <button
                 key={f}
                 type="button"
+                aria-pressed={statusFilter === f}
                 className={`dt-tb-view-tab ${statusFilter === f ? 'is-active' : ''}`}
+                style={statusFilter === f ? ACTIVE_FILTER_STYLE : undefined}
                 onClick={() => setStatusFilter(f)}
                 data-testid={`signup-status-${f}`}
               >
-                {f}
+                {f === 'all' ? t('platformOrganizations.signupStatus.all') : signupStatusLabel(f, t)}
               </button>
             ))}
             <span className="dt-tb-spacer" />
             <span className="dt-tb-count mono">
-              {`${filteredSignups.length}/${signupRows.length}`}
+              <bdi>{`${fmtNumber(filteredSignups.length)}/${fmtNumber(signupRows.length)}`}</bdi>
             </span>
           </div>
           <DataTable<TenantSignupRequestRow>
@@ -2123,7 +2199,7 @@ export function OrganizationsModule() {
             emptyText={
               statusFilter === 'all'
                 ? t('platformOrganizations.organizationsModule.noTenantSignupRequests')
-                : fill(t('platformOrganizations.organizationsModule.noTenantSignupRequests2'), { statusFilter: String(statusFilter) })
+                : fill(t('platformOrganizations.organizationsModule.noTenantSignupRequests2'), { statusFilter: signupStatusLabel(statusFilter, t) })
             }
             onRowClick={openSignupDrawer}
             bulkActions={[
@@ -2145,6 +2221,7 @@ export function OrganizationsModule() {
           />
         </>
       )}
+      </ModuleTabPanel>
       {drawer.node}
       {modal.node}
     </div>

@@ -19,10 +19,12 @@ describe('AuthEmailModule in Arabic', () => {
   it('renders the page copy in Arabic', async () => {
     renderWithProviders(<AuthEmailModule />, { locale: 'ar', capabilities: ['settings.read'] });
 
-    const [title] = await screen.findAllByText(ar.platformAuthEmail.authEmailModule.titleAccent);
-    expect(findUntranslated(title)).toEqual([]);
-    const [copy] = await screen.findAllByText(ar.platformAuthEmail.authEmailModule.managedByPlatformRelease);
-    expect(findUntranslated(copy)).toEqual([]);
+    const state = await screen.findByText(ar.platformAuthEmail.status.green);
+    const page = state.closest('.page');
+    expect(screen.getByText(ar.platformAuthEmail.authEmailModule.cannotEdit)).toBeInTheDocument();
+    // Copy buttons name the address they copy, so the addresses are allowed data.
+    const addresses = screen.getAllByText(/^https:/).map((node) => node.textContent ?? '');
+    expect(findUntranslated(page!, addresses)).toEqual([]);
   });
 
   it('shows the denied state in Arabic', async () => {
@@ -31,9 +33,10 @@ describe('AuthEmailModule in Arabic', () => {
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
-    expect(englishT('platformAuthEmail.authEmailModule.titlePlain')).toBe('URL policy');
-    expect(englishT('platformAuthEmail.authEmailModule.hostedCallbackUrlsAre')).toBe('Hosted callback URLs are governed by platform release controls. This page is read-only; changes are reviewed outside the console before promotion.');
-    expect(lookup(ar, 'platformAuthEmail.authEmailModule.titleAccent')).toMatch(/[\u0600-\u06FF]/);
+    expect(englishT('platformAuthEmail.authEmailModule.cannotEdit')).toBe(
+      'You cannot edit this list here. It changes with a release.',
+    );
+    expect(lookup(ar, 'platformAuthEmail.authEmailModule.cannotEdit')).toMatch(/[\u0600-\u06FF]/);
   });
 
   it.each([
