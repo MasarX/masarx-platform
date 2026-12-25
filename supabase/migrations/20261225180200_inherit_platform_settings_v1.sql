@@ -561,7 +561,7 @@ BEGIN
         WHERE v.category = s.category AND v.scope_type = s.scope_type AND v.scope_id = s.scope_id
           AND (v.requested_by IS NOT NULL OR v.approved_by IS NOT NULL
             OR (COALESCE(v.change_reason, '') NOT LIKE 'Onboarding bootstrap (%'
-              AND COALESCE(v.system_actor, '') NOT LIKE 'migration:%'))
+              AND NOT COALESCE(starts_with(v.system_actor, 'migration:'), FALSE)))
      )
      -- Received webhooks and started workflows keep a link to the setting that decided them.
      AND NOT EXISTS (SELECT 1 FROM public.webhook_inbox w WHERE w.policy_settings_id = s.id)
