@@ -325,6 +325,18 @@ export const listDecisionLog = (
   ds.listDecisionLog(filters) as unknown as Promise<DecisionLogEntry[]>;
 export const listResolutionLog = (filters?: { category?: string; limit?: number }) =>
   ds.listResolutionLog(filters);
+export type {
+  AuditCursor,
+  AuditEvent,
+  AuditEventFilters,
+  AuditEventOptions,
+  AuditEventPage,
+  AuditTrailCheck,
+} from './data-source/insights';
+export const listAuditEvents = ds.listAuditEvents;
+export const auditEventOptions = ds.auditEventOptions;
+export const exportAuditEvents = ds.exportAuditEvents;
+export const verifyAuditTrail = ds.verifyAuditTrail;
 export const listAuditLog = (filters?: { limit?: number }) => ds.listAuditLog(filters);
 export const listUiEventLog = (filters?: { limit?: number }) => ds.listUiEventLog(filters);
 export const streamEvidence = (cb: (entry: DecisionLogEntry) => void): (() => void) =>
@@ -3275,6 +3287,7 @@ export const api = {
   resolve_access_control_policy_v1,
   user_capability_eval_v1,
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
+  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
   listProjectItems, listExecutionCards, listWorkerClaims, getAuthEmailUrlPolicy,
   listTasks, transition_task_v1, resolve_manual_review_task_v1,
   ui_get_shipment_timeline_v1, ui_create_shipment_v1, ui_execute_onboarding_bootstrap_v1,
