@@ -6,7 +6,7 @@ test("FieldOps prevents adding a scan without a barcode", async ({ page }) => {
   await menuButton(page).click();
   await drawerLink(page, "Scan").click();
   await expect(
-    page.getByRole("heading").getByText(STRINGS.shell.screenTitles.loaderScan, { exact: true }),
+    page.getByRole("heading").getByText(STRINGS.shell.screenTitles.parcelScan, { exact: true }),
   ).toBeVisible();
 
   const barcode = page.getByTestId("mobile-v2-loader-barcode-input");
