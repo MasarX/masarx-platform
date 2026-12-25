@@ -5,11 +5,6 @@ import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { cn, ConfirmDialog, ErrorBoundary } from "@masarx/ui/client";
 import {
-  placeAddedBlock,
-  fitBlockToPage,
-} from "../../../../../../packages/ui/src/label-designer/canvas/block-geometry";
-import type { TemplateBlock } from "../../../../../../packages/ui/src/label-designer/canvas/canvas-types";
-import {
   useAssets,
   useBootstrap,
   useDraftActions,
@@ -50,28 +45,17 @@ import {
   writeBlocks,
   type Problem,
 } from "./designer-model";
+import { AddList } from "./label-add";
+import { ItemPanel } from "./label-item";
+import {
+  created,
+  pageSize,
+  type Item,
+  type Kind,
+} from "./label-model";
+import { LabelView } from "./label-view";
+import { useLabelWords } from "./label-words";
 import { DesignList, Images, TryIt } from "./designer-panels";
-
-const LabelCanvas = React.lazy(() =>
-  import("../../../../../../packages/ui/src/label-designer/canvas/label-canvas").then(
-    (module) => ({ default: module.LabelCanvas }),
-  ),
-);
-const BlockCatalog = React.lazy(() =>
-  import("../../../../../../packages/ui/src/label-designer/block-catalog-sidebar").then(
-    (module) => ({ default: module.BlockCatalogSidebar }),
-  ),
-);
-const Layers = React.lazy(() =>
-  import("../../../../../../packages/ui/src/label-designer/canvas/canvas-layers-panel").then(
-    (module) => ({ default: module.CanvasLayersPanel }),
-  ),
-);
-const BlockSettings = React.lazy(() =>
-  import("../../../../../../packages/ui/src/label-designer/block-property-panel").then(
-    (module) => ({ default: module.BlockPropertyPanel }),
-  ),
-);
 
 export type DesignerProps = {
   searchParams?: Record<string, string | string[] | undefined>;
@@ -155,7 +139,7 @@ export function Designer({
 
   const [panel, setPanel] = React.useState<Panel>("designs");
   const [code, setCode] = React.useState(false);
-  const [block, setBlock] = React.useState<number | null>(null);
+  const [picked, setPicked] = React.useState<number[]>([]);
   const [ask, setAsk] = React.useState<Ask | null>(null);
   const [nameMissing, setNameMissing] = React.useState(false);
   const [done, setDone] = React.useState<string | null>(null);
@@ -211,18 +195,31 @@ export function Designer({
     state.draftEditor,
     setDesign,
     !locked,
-    `${scope?.key}:${state.selectedDraftId}`,
+    // A design that has just arrived is where undo starts.
+    `${scope?.key}:${state.selectedDraftId}:${state.scopeLoading}`,
   );
-  const setBlocks = (next: TemplateBlock[]) => {
+  const size = React.useMemo(() => pageSize(page), [page]);
+  const words = useLabelWords(fields);
+  const examples = React.useMemo(
+    () => new Map(fields.map((field) => [field.path, field.example])),
+    [fields],
+  );
+  const setItems = (next: Item[]) => {
     if (!locked)
       setDesign(writeBlocks(state.draftEditor, state.labelType, next));
   };
-  const addBlock = (next: TemplateBlock) => {
-    if (!locked) {
-      setBlocks([...blocks, placeAddedBlock(next, blocks, page)]);
-      setBlock(blocks.length);
-      setPanel("block");
-    }
+  const pick = (next: number[]) => {
+    setPicked(next);
+    if (next.length) setPanel("block");
+  };
+  const add = (
+    kind: Kind,
+    extra: Partial<Item>,
+    at?: { x: number; y: number },
+  ) => {
+    if (locked) return;
+    setItems([...blocks, created(kind, extra, size, blocks, at)]);
+    pick([blocks.length]);
   };
 
   useUnsavedChangesGuard({
@@ -293,7 +290,7 @@ export function Designer({
   const choose = (id: string) =>
     leaving(() => {
       const next = state.drafts.find((entry) => entry.id === id) ?? null;
-      setBlock(null);
+      setPicked([]);
       setDone(null);
       setProblems(null);
       dispatch({
@@ -404,7 +401,7 @@ export function Designer({
     ]),
   ].filter(Boolean);
   const scopeName = (option: (typeof scopes)[number]) =>
-    option.scopeType === "tenant" ? t("everyone") : option.label;
+    option.scopeType === "tenant" ? t("everyone") : option.label.replace(/^[^•]*•\s*/, "");
   const status = !draft
     ? { label: t("status.inUse"), tone: "neutral" as const }
     : editing
@@ -533,24 +530,6 @@ export function Designer({
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-ui-border bg-ui-highlight/40 p-3">
           <select
-            aria-label={t("design")}
-            value={state.selectedDraftId}
-            disabled={busy}
-            onChange={(event) => choose(event.target.value)}
-            className={cn(
-              fieldClasses,
-              "w-auto min-w-0 max-w-[240px] md:min-h-[36px]",
-            )}
-            data-testid={`${prefix}-draft-select`}
-          >
-            <option value="">{t("inUseNow")}</option>
-            {state.drafts.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.draft_name || typeName(entry.label_type)}
-              </option>
-            ))}
-          </select>
-          <select
             aria-label={t("type")}
             value={state.labelType}
             disabled={busy || (Boolean(draft) && !editing)}
@@ -573,7 +552,7 @@ export function Designer({
             onChange={(event) => {
               const key = event.target.value;
               leaving(() => {
-                setBlock(null);
+                setPicked([]);
                 setDone(null);
                 setFailed("load");
                 dispatch({ type: "SET_SELECTED_SCOPE_KEY", payload: key });
@@ -618,37 +597,23 @@ export function Designer({
             {t("loading")}
           </p>
         ) : (
-          <div className="grid lg:grid-cols-[190px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)_300px]">
+          <div className="grid lg:grid-cols-[210px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_320px]">
             <aside
               aria-label={t("add")}
-              className="flex flex-col gap-4 overflow-y-auto border-ui-border p-3 max-lg:border-b lg:max-h-[72vh] lg:border-e"
+              className="flex flex-col gap-4 overflow-y-auto border-ui-border p-3 max-lg:border-b lg:max-h-[calc(72vh+46px)] lg:border-e"
             >
-              <React.Suspense fallback={null}>
-                <BlockCatalog
-                  formatNumber={format.number}
-                  fieldCatalog={fields}
-                  assets={state.assets}
-                  testIdPrefix={`${prefix}-catalog`}
-                  readOnly={locked || !goodCode}
-                  onAddBlock={addBlock}
-                />
-                {blocks.length > 0 ? (
-                  <Layers
-                    blocks={blocks}
-                    selectedIndices={block === null ? [] : [block]}
-                    readOnly={locked}
-                    onSelect={(index) => {
-                      setBlock(index);
-                      setPanel("block");
-                    }}
-                    onBlocksChange={setBlocks}
-                  />
-                ) : null}
-              </React.Suspense>
+              <AddList
+                fields={fields}
+                words={words}
+                disabled={locked || !goodCode || code}
+                onAdd={add}
+                testId={`${prefix}-catalog`}
+              />
             </aside>
-            <div className="min-w-0 p-3">
+            <div className="min-w-0">
               {code ? (
                 <Field
+                  className="p-3"
                   label={t("codeLabel")}
                   htmlFor={`${prefix}-draft-json`}
                   error={
@@ -694,43 +659,28 @@ export function Designer({
                     </Blank>
                   }
                 >
-                  <React.Suspense
-                    fallback={
-                      <p
-                        role="status"
-                        className="py-24 text-center text-ui-muted"
-                      >
-                        {t("loading")}
-                      </p>
-                    }
-                  >
-                    {/* A label is measured from its left edge in every language. */}
-                    <div dir="ltr" className="overflow-x-auto">
-                      <LabelCanvas
-                        formatNumber={format.number}
-                        blocks={blocks}
-                        page={page}
-                        readOnly={locked}
-                        testIdPrefix={`${prefix}-canvas`}
-                        onBlocksChange={setBlocks}
-                        onSelectBlock={(index) => {
-                          setBlock(index);
-                          if (index !== null) setPanel("block");
-                        }}
-                        selectedBlockIndex={block}
-                        canUndo={canUndo}
-                        canRedo={canRedo}
-                        onUndo={undo}
-                        onRedo={redo}
-                      />
-                    </div>
-                  </React.Suspense>
+                  <LabelView
+                    items={blocks}
+                    size={size}
+                    examples={examples}
+                    picked={picked}
+                    readOnly={locked}
+                    names={(item) => words.item(item, blocks)}
+                    onPick={pick}
+                    onItems={setItems}
+                    onDropItem={add}
+                    canUndo={canUndo}
+                    canRedo={canRedo}
+                    onUndo={undo}
+                    onRedo={redo}
+                    testId={`${prefix}-canvas`}
+                  />
                 </ErrorBoundary>
               )}
             </div>
             <aside
               aria-label={t(`panels.${panel}`)}
-              className="min-w-0 overflow-y-auto border-ui-border max-xl:border-t lg:max-xl:col-span-2 xl:max-h-[72vh] xl:border-s"
+              className="min-w-0 overflow-y-auto border-ui-border max-xl:border-t lg:max-xl:col-span-2 xl:max-h-[calc(72vh+46px)] xl:border-s"
             >
               <div
                 role="tablist"
@@ -821,32 +771,19 @@ export function Designer({
                     />
                   </>
                 ) : panel === "block" ? (
-                  block !== null && blocks[block] ? (
-                    <React.Suspense fallback={null}>
-                      <BlockSettings
-                        block={blocks[block]}
-                        blockIndex={block}
-                        dpi={page.dpi}
-                        testIdPrefix={`${prefix}-block-props`}
-                        readOnly={locked}
-                        onUpdate={(index, updates) =>
-                          setBlocks(
-                            blocks.map((entry, at) =>
-                              at === index
-                                ? fitBlockToPage(
-                                    { ...entry, ...updates },
-                                    page,
-                                    entry,
-                                  )
-                                : entry,
-                            ),
-                          )
-                        }
-                      />
-                    </React.Suspense>
-                  ) : (
-                    <p className="text-ui-muted">{t("pickBlock")}</p>
-                  )
+                  <ItemPanel
+                    items={blocks}
+                    picked={picked.filter((index) => index < blocks.length)}
+                    size={size}
+                    dpi={page.dpi}
+                    fields={fields}
+                    assets={state.assets}
+                    words={words}
+                    readOnly={locked || !goodCode}
+                    onItems={setItems}
+                    onPick={pick}
+                    testId={`${prefix}-block-props`}
+                  />
                 ) : panel === "try" ? (
                   <TryIt
                     state={state}

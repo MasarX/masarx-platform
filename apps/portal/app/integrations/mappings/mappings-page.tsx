@@ -31,7 +31,7 @@ const KINDS = [
   "api_outbound",
   "integration_plugin",
 ];
-const WRITES = [
+export const WRITES = [
   "mappings.write",
   "integration_plugins.write",
   "webhooks.write",
@@ -59,7 +59,7 @@ export function mappingName(row: Row): string {
   )
     .replace(/[_:\-]+/g, " ")
     .trim();
-  return words;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function PortalMappingsPage({

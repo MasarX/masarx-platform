@@ -48,6 +48,7 @@ import {
   type StudioContext,
   type StudioStep,
 } from "./use-studio";
+import { WRITES } from "../../mappings-page";
 
 const SpreadsheetPreview = dynamic(() =>
   import("../../../../../../../packages/ui/src/mapping-studio/spreadsheet-preview").then(
@@ -167,6 +168,11 @@ function Form({
       <p role="status" className="sr-only">
         {busy ? t(`busy.${busy}`) : ""}
       </p>
+      {step === "source" && !WRITES.some(can) ? (
+        <Notice tone="info" icon="key">
+          {t("save.notAllowed")}
+        </Notice>
+      ) : null}
       {studio.error ? <Failure error={studio.error} /> : null}
       {studio.registry.isError ? (
         <Notice
@@ -549,7 +555,7 @@ function Source({
         <div className="flex max-md:[&>*]:flex-1">
           <ActionButton
             type="submit"
-            kind="main"
+            kind={ready ? "main" : "line"}
             busy={busy === "read"}
             disabled={off || !ready || studio.registry.isPending}
           >

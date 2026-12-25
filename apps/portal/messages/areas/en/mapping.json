@@ -1,8 +1,8 @@
 {
-  "title": "Integrations",
+  "title": "Mapping",
   "newTitle": "New connection",
   "past": "Past connections",
-  "backToList": "Back to integrations",
+  "backToList": "Back to mapping",
   "back": "Back",
   "next": "Continue",
   "change": "Change",
@@ -161,7 +161,7 @@
     "version": "Version",
     "empty": "No connections yet.",
     "noList": "Your account cannot see the saved connections. You can still add a new one.",
-    "notAllowed": "Your account cannot see the integrations. Ask your administrator for access."
+    "notAllowed": "Your role cannot see the saved mappings."
   },
   "targets": {
     "shipments_create": "New shipments"
