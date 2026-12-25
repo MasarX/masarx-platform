@@ -832,7 +832,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.route_runs_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.route_stop_load_scan_readback_v1(uuid,uuid,uuid,uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_stop_load_scan_summary_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.route_stop_read_details_v1(uuid)', '{authenticated}', 'reviewed: route stop view details; returns no row unless route_run_actor_can_read_v1 admits the caller', 'postgres'),
   ('public.route_stop_shipment_payment_snapshot_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_stop_task_contact_metadata_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_stops_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

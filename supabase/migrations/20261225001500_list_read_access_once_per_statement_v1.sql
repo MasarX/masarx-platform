@@ -10,7 +10,8 @@
 --      resolve_access_control_policy_v1 made inline, now shared by both paths.
 --      public.resolve_settings_merged reads scopes through the unique scope_hash index.
 --   4. public.ui_list_resource_v1: a first page that is not full is its own exact total.
---   5. Route stops check the caller once per row instead of five times.
+--   5. Route views admit a tenant-wide editor once per statement, and the stop readback
+--      resolves its four capabilities together.
 --   6. SELECT and ALL policies: every call that depends only on the session becomes
 --      (SELECT call), which PostgreSQL evaluates once per statement and never keeps for
 --      the next one. Only USING changes. WITH CHECK, commands, roles and calls that take
@@ -927,61 +928,6 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.route_stop_read_details_v1(p_route_stop_id uuid)
- RETURNS TABLE(cod_amount numeric, cod_currency text, payment jsonb, load_scan_count integer, last_load_scanned_at timestamptz, destination_address jsonb)
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public', 'extensions', 'pg_temp'
-AS $function$
-  SELECT
-    s.cod_amount,
-    s.cod_currency,
-    public.resolve_route_stop_payment_terms_v1(
-      rs.organization_id, rs.client_id, s.sender_id, rr.branch_id, s.cod_amount, s.cod_currency
-    ),
-    load_scan.load_scan_count,
-    load_scan.last_load_scanned_at,
-    CASE WHEN a.id IS NULL THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object(
-      'id', a.id,
-      'validation_status', a.validation_status,
-      'sa_short_code', a.sa_short_code,
-      'coordinates', CASE WHEN ST_Y(a.coordinates::geometry) IS NULL OR ST_X(a.coordinates::geometry) IS NULL THEN NULL
-        ELSE jsonb_build_object('latitude', ST_Y(a.coordinates::geometry), 'longitude', ST_X(a.coordinates::geometry)) END,
-      'address', a.raw_input,
-      'raw_input', a.raw_input,
-      'line1', a.normalized_line1,
-      'line2', a.normalized_line2,
-      'building_number', a.building_number,
-      'district', a.district,
-      'city', a.city,
-      'province', a.province,
-      'postal_code', a.postal_code,
-      'country', a.country,
-      'additional_directions', a.additional_directions
-    )) END
-  FROM public.route_stops rs
-  JOIN public.route_runs rr ON rr.id = rs.route_run_id
-  LEFT JOIN public.shipments s
-    ON s.id = rs.shipment_id AND s.organization_id = rs.organization_id
-  LEFT JOIN public.addresses a
-    ON a.id = s.destination_address_id AND a.client_id = s.client_id AND a.organization_id = s.organization_id
-   AND s.client_id = rs.client_id AND rr.organization_id = rs.organization_id
-  CROSS JOIN LATERAL (
-    SELECT COUNT(se.route_run_id)::INT AS load_scan_count, MAX(se.captured_at) AS last_load_scanned_at
-      FROM public.scan_events se
-     WHERE se.organization_id = rs.organization_id AND se.route_run_id = rs.route_run_id
-       AND rr.organization_id = rs.organization_id
-       AND lower(COALESCE(se.scan_type, '')) = 'load'
-       AND (
-         se.route_stop_id = rs.id
-         OR (se.route_stop_id IS NULL AND rs.shipment_id IS NOT NULL AND se.shipment_id = rs.shipment_id)
-       )
-  ) load_scan
-  WHERE rs.id = p_route_stop_id
-    AND public.route_run_actor_can_read_v1(rs.organization_id, rs.route_run_id, rr.driver_user_id)
-  LIMIT 1;
-$function$;
-
 CREATE OR REPLACE VIEW public.route_stops_visible_v1 WITH (security_invoker = true) AS
  SELECT rs.id,
     rs.organization_id,
@@ -1006,20 +952,20 @@ CREATE OR REPLACE VIEW public.route_stops_visible_v1 WITH (security_invoker = tr
     rr.planned_start_at AS route_planned_start_at,
     rr.planned_end_at AS route_planned_end_at,
     COALESCE(public.route_run_assignment_projection_v1(rr.id), COALESCE((rr.metadata -> 'route_assignment'::text), '{}'::jsonb)) AS route_assignment,
-    details.cod_amount,
-    details.cod_currency,
-    details.payment,
+    shipment_snapshot.cod_amount,
+    shipment_snapshot.cod_currency,
+    shipment_snapshot.payment,
         CASE
-            WHEN (COALESCE((details.payment ->> 'expected_amount'::text), ''::text) ~ '^-?[0-9]+(\.[0-9]+)?$'::text) THEN ((details.payment ->> 'expected_amount'::text))::numeric
+            WHEN (COALESCE((shipment_snapshot.payment ->> 'expected_amount'::text), ''::text) ~ '^-?[0-9]+(\.[0-9]+)?$'::text) THEN ((shipment_snapshot.payment ->> 'expected_amount'::text))::numeric
             ELSE NULL::numeric
         END AS expected_amount,
-        CASE lower(COALESCE((details.payment ->> 'collection_required'::text), ''::text))
+        CASE lower(COALESCE((shipment_snapshot.payment ->> 'collection_required'::text), ''::text))
             WHEN 'true'::text THEN true
             WHEN 'false'::text THEN false
             ELSE NULL::boolean
         END AS collection_required,
-    COALESCE((details.payment -> 'allowed_methods'::text), '[]'::jsonb) AS allowed_methods,
-    NULLIF(btrim(COALESCE((details.payment ->> 'payment_mode_label'::text), ''::text)), ''::text) AS payment_mode_label,
+    COALESCE((shipment_snapshot.payment -> 'allowed_methods'::text), '[]'::jsonb) AS allowed_methods,
+    NULLIF(btrim(COALESCE((shipment_snapshot.payment ->> 'payment_mode_label'::text), ''::text)), ''::text) AS payment_mode_label,
     latest_action.id AS shipment_action_id,
     COALESCE(NULLIF(btrim(COALESCE((rs.metadata #>> ARRAY['execution'::text, 'outcome'::text]), ''::text)), ''::text), latest_action.route_stop_outcome,
         CASE
@@ -1041,17 +987,18 @@ CREATE OR REPLACE VIEW public.route_stops_visible_v1 WITH (security_invoker = tr
     latest_action.delivery_attempt_count,
     latest_action.delivery_attempt_eligible,
     latest_action.delivery_attempted_at,
-    COALESCE(details.load_scan_count, 0) AS load_scan_count,
-    details.last_load_scanned_at,
+    COALESCE(load_scan.load_scan_count, 0) AS load_scan_count,
+    load_scan.last_load_scanned_at,
         CASE
             WHEN (rs.shipment_id IS NULL) THEN NULL::text
-            WHEN (COALESCE(details.load_scan_count, 0) > 0) THEN 'scanned'::text
+            WHEN (COALESCE(load_scan.load_scan_count, 0) > 0) THEN 'scanned'::text
             ELSE 'missing'::text
         END AS load_scan_status,
-    details.destination_address
-   FROM (((public.route_stops rs
+    (public.route_stop_task_contact_metadata_v1(rs.id) -> 'address'::text) AS destination_address
+   FROM ((((public.route_stops rs
      JOIN public.route_runs rr ON ((rr.id = rs.route_run_id)))
-     LEFT JOIN LATERAL public.route_stop_read_details_v1(rs.id) details ON (true))
+     LEFT JOIN LATERAL public.route_stop_shipment_payment_snapshot_v1(rs.id) shipment_snapshot(sender_id, cod_amount, cod_currency, payment) ON (true))
+     LEFT JOIN LATERAL public.route_stop_load_scan_summary_v1(rs.id) load_scan(load_scan_count, last_load_scanned_at) ON (true))
      LEFT JOIN LATERAL ( SELECT sa.id,
             sa.route_stop_outcome,
             sa.delivery_attempt_outcome,
@@ -1094,8 +1041,6 @@ CREATE OR REPLACE VIEW public.route_runs_visible_v1 WITH (security_invoker = tru
      OR public.route_run_actor_can_read_v1(organization_id, id, driver_user_id);
 
 REVOKE ALL ON FUNCTION public.user_granted_capabilities_v1(text[], text, uuid) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.route_stop_read_details_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.route_stop_read_details_v1(uuid) TO authenticated, ui_rpc_executor;
 
 -- Session-only calls below run once per statement. Row values are compared as before.
 ALTER POLICY address_versions_select ON public.address_versions USING
