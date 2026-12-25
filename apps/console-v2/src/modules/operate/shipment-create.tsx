@@ -12,24 +12,31 @@ import { getLookups } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { dateInputValueInZone } from '@/lib/date-input';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
-import { e164PhoneError, isE164PhoneNumber, normalizePhoneForMatch } from '@/lib/phone';
+import { e164PhoneError, isE164PhoneNumber } from '@/lib/phone';
 import { useCompleteResourceList, useCreateShipment, useResolveSettings } from '@/lib/queries';
 import { reportError } from '@/lib/telemetry';
+import {
+  ExistingRecipientFields,
+  Field,
+  RECIPIENT_FIELD,
+  RecipientContactFields,
+  RecipientLanguageField,
+  RecipientModeSwitch,
+  defaultRecipientLanguage,
+  fieldControl,
+  findMatchingRecipient,
+  lookupDefaultValue,
+  type RecipientMode,
+  type RecipientOption,
+} from './recipient-fields';
 import type { LocationPoint, MapTileProvider } from './shipment-location-map';
 import type { Shipment } from './shipments';
-import './shipment-create.css';
 
 const ShipmentLocationMap = lazy(() => import('./shipment-location-map'));
 
-const RECIPIENT_LANGUAGE_LOOKUP_CATEGORY = 'language_code';
 const ERROR_ID = 'shipment-create-error';
 const LATITUDE_ID = 'shipment-create-address-latitude';
 const LONGITUDE_ID = 'shipment-create-address-longitude';
-
-function lookupDefaultValue(category: string): string | null {
-  const list = (getLookups(category) ?? []) as Array<{ value: string; is_default?: boolean }>;
-  return list.find((r) => r.is_default)?.value ?? null;
-}
 
 function operatorShipmentCreateErrorMessage(error: unknown, t: Translate = englishT): string {
   const message = error instanceof Error ? error.message : String(error ?? '');
@@ -58,30 +65,6 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="shipment-create__group-title">{title}</h3>
       <div className="shipment-create__group-body">{children}</div>
     </section>
-  );
-}
-
-function Field({
-  id,
-  label,
-  required,
-  span,
-  children,
-}: {
-  id: string;
-  label: string;
-  required?: boolean;
-  span?: 'half' | 'full';
-  children: ReactNode;
-}) {
-  return (
-    <div className={`shipment-create__field${span ? ` shipment-create__field--${span}` : ''}`}>
-      <div className="shipment-create__label">
-        <label htmlFor={id}>{label}</label>
-        {required ? <span aria-hidden="true">*</span> : null}
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -119,24 +102,11 @@ export function CreateShipmentDialog({
   const mapPolicy = useResolveSettings('map_policy', tenantId ? { organization_id: tenantId } : undefined);
   const mapPolicyValue = mapPolicy.data?.value as
     { tile_provider?: MapTileProvider; default_viewport?: MapBounds } | undefined;
-  const phoneCountryPolicy = useResolveSettings(
-    'tenant_phone_country_code',
-    tenantId ? { organization_id: tenantId } : undefined,
-  );
-  const phoneCountryValue = phoneCountryPolicy.data?.value as { e164_prefix?: string } | undefined;
-  const recipientPhonePlaceholder = phoneCountryValue?.e164_prefix
-    ? `${phoneCountryValue.e164_prefix}5XXXXXXXX`
-    : '+E.164';
   // Canonical UI shipment creation RPC. Manual intake sends one backend
   // envelope so recipient, shipment, destination address, and label
   // queueing stay one workflow-backed operator action.
   const createShipment = useCreateShipment();
-  const defaultRecipientLanguage = lookupDefaultValue(RECIPIENT_LANGUAGE_LOOKUP_CATEGORY) ?? '';
   const defaultRecipientChannel = lookupDefaultValue('communication_channel') ?? '';
-  const recipientLanguageOptions = useMemo(
-    () => (getLookups(RECIPIENT_LANGUAGE_LOOKUP_CATEGORY) ?? []) as Array<{ value: string; label: string }>,
-    [],
-  );
   const recipientChannelOptions = useMemo(
     () => (getLookups('communication_channel') ?? []) as Array<{ value: string; label: string }>,
     [],
@@ -155,18 +125,18 @@ export function CreateShipmentDialog({
     promised_delivery_date: dateInputValueInZone(new Date(), timeZone),
   });
   const [codAmountText, setCodAmountText] = useState('0');
-  const [recipientMode, setRecipientMode] = useState<'existing' | 'new'>('existing');
+  const [recipientMode, setRecipientMode] = useState<RecipientMode>('existing');
+  const [recipientSearch, setRecipientSearch] = useState('');
   const [recipientDraft, setRecipientDraft] = useState({
     name: '',
     phone_number: '',
     email: '',
     external_id: '',
-    preferred_language: defaultRecipientLanguage,
+    preferred_language: defaultRecipientLanguage(),
     preferred_comm_channel: defaultRecipientChannel,
     quiet_hours_start: '',
     quiet_hours_end: '',
   });
-  const [recipientSearch, setRecipientSearch] = useState('');
   const [addressDraft, setAddressDraft] = useState({
     line1: '',
     line2: '',
@@ -245,25 +215,11 @@ export function CreateShipmentDialog({
     client_id?: string | null;
     status?: string | null;
   }>(senderFilter ? 'sender_summary' : 'senders', senderFilter);
-  const recipientsQuery = useCompleteResourceList<{
-    id: string;
-    name: string;
-    client_id?: string | null;
-    phone_number?: string | null;
-    phone?: string | null;
-    external_id?: string | null;
-  }>('recipients', recipientFilter);
+  const recipientsQuery = useCompleteResourceList<RecipientOption>('recipients', recipientFilter);
   const seedRows = useMemo<{
     clients: Array<{ id: string; name: string }>;
     senders: Array<{ id: string; name: string; client_id?: string | null; status?: string | null }>;
-    recipients: Array<{
-      id: string;
-      name: string;
-      client_id?: string | null;
-      phone_number?: string | null;
-      phone?: string | null;
-      external_id?: string | null;
-    }>;
+    recipients: RecipientOption[];
   } | null>(() => {
     if (clientsQuery.isLoading || sendersQuery.isLoading || recipientsQuery.isLoading) {
       return null;
@@ -316,43 +272,13 @@ export function CreateShipmentDialog({
     if (!rows.some((recipient) => recipient.client_id)) return rows;
     return rows.filter((recipient) => recipient.client_id === selectedClientId);
   }, [seedRows, selectedClientId]);
-  const duplicateRecipient = useMemo(() => {
-    if (recipientMode !== 'new') return null;
-    const phone = normalizePhoneForMatch(recipientDraft.phone_number);
-    const externalId = recipientDraft.external_id.trim().toLowerCase();
-    if (!phone && !externalId) return null;
-    return (
-      availableRecipients.find((recipient) => {
-        const recipientPhone = normalizePhoneForMatch(recipient.phone_number ?? recipient.phone ?? '');
-        const recipientExternalId = String(recipient.external_id ?? '')
-          .trim()
-          .toLowerCase();
-        return Boolean(
-          (phone && recipientPhone && recipientPhone === phone) ||
-          (externalId && recipientExternalId && recipientExternalId === externalId),
-        );
-      }) ?? null
-    );
-  }, [availableRecipients, recipientDraft.external_id, recipientDraft.phone_number, recipientMode]);
-  const visibleRecipientOptions = useMemo(() => {
-    const needle = recipientSearch.trim().toLowerCase();
-    if (!needle) return availableRecipients;
-    return availableRecipients.filter((recipient) =>
-      [recipient.name, recipient.phone_number, recipient.phone, recipient.external_id].some((value) =>
-        String(value ?? '')
-          .toLowerCase()
-          .includes(needle),
-      ),
-    );
-  }, [availableRecipients, recipientSearch]);
-  const recipientOptions = useMemo(() => {
-    if (!formState.recipient_id) return visibleRecipientOptions;
-    if (visibleRecipientOptions.some((recipient) => recipient.id === formState.recipient_id)) {
-      return visibleRecipientOptions;
-    }
-    const selected = availableRecipients.find((recipient) => recipient.id === formState.recipient_id);
-    return selected ? [selected, ...visibleRecipientOptions] : visibleRecipientOptions;
-  }, [availableRecipients, formState.recipient_id, visibleRecipientOptions]);
+  const duplicateRecipient = useMemo(
+    () =>
+      recipientMode === 'new'
+        ? findMatchingRecipient(availableRecipients, recipientDraft.phone_number, recipientDraft.external_id)
+        : null,
+    [availableRecipients, recipientDraft.external_id, recipientDraft.phone_number, recipientMode],
+  );
   const recipientReady = recipientMode === 'new' ? newRecipientReady : !!formState.recipient_id;
 
   function selectExistingRecipient(recipientId: string) {
@@ -472,31 +398,31 @@ export function CreateShipmentDialog({
     }
     if (!formState.recipient_id) {
       if (recipientMode !== 'new') {
-        fail('shipment-create-recipient', t('shipments.create.recipientIsRequired'));
+        fail(RECIPIENT_FIELD.existing, t('shipments.create.recipientIsRequired'));
         return;
       }
     }
     if (recipientMode === 'existing') {
       if (!availableRecipients.some((recipient) => recipient.id === formState.recipient_id)) {
-        fail('shipment-create-recipient', t('shipments.create.recipientMustBelongToThe'));
+        fail(RECIPIENT_FIELD.existing, t('shipments.create.recipientMustBelongToThe'));
         return;
       }
     } else {
       if (!recipientDraft.name.trim()) {
-        fail('shipment-new-recipient-name', t('shipments.create.recipientNameIsRequired'));
+        fail(RECIPIENT_FIELD.name, t('shipments.create.recipientNameIsRequired'));
         return;
       }
       if (!recipientDraft.phone_number.trim()) {
-        fail('shipment-new-recipient-phone', t('shipments.create.recipientPhoneIsRequired'));
+        fail(RECIPIENT_FIELD.phone, t('shipments.create.recipientPhoneIsRequired'));
         return;
       }
       if (!isE164PhoneNumber(recipientDraft.phone_number)) {
-        fail('shipment-new-recipient-phone', e164PhoneError(t('shipments.create.recipientPhone')));
+        fail(RECIPIENT_FIELD.phone, e164PhoneError(t('shipments.create.recipientPhone')));
         return;
       }
       if (duplicateRecipient) {
         fail(
-          'shipment-new-recipient-phone',
+          RECIPIENT_FIELD.phone,
           fill(t('shipments.create.recipientAlreadyExistsForThis'), {
             name: String(duplicateRecipient.name),
           }),
@@ -683,14 +609,8 @@ export function CreateShipmentDialog({
     if (dryRunPreview) previewRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [dryRunPreview]);
 
-  const control = (id: string, required = false) => ({
-    id,
-    className: 'shipment-create__control',
-    'aria-required': required || undefined,
-    'aria-invalid': errorField === id || undefined,
-    'aria-describedby': errorField === id ? ERROR_ID : undefined,
-  });
-  const chooseRecipientMode = (mode: 'existing' | 'new') => {
+  const control = fieldControl(errorField, ERROR_ID);
+  const chooseRecipientMode = (mode: RecipientMode) => {
     setErr('');
     setDryRunPreview(null);
     setRecipientMode(mode);
@@ -815,110 +735,33 @@ export function CreateShipmentDialog({
         </Group>
 
         <Group title={t('shipments.create.groupRecipient')}>
-          <div
-            role="group"
-            aria-label={t('shipments.create.recipientMode')}
-            className="shipment-create__modes"
-          >
-            <Button
-              label={t('shipments.create.existing')}
-              className={recipientMode === 'existing' ? 'is-selected' : undefined}
-              onClick={() => chooseRecipientMode('existing')}
-              disabled={availableRecipients.length === 0}
-            />
-            <Button
-              label={t('shipments.create.newRecipient')}
-              className={recipientMode === 'new' ? 'is-selected' : undefined}
-              capability={CAP.RECIPIENTS_WRITE}
-              onClick={() => chooseRecipientMode('new')}
-            />
-          </div>
+          <RecipientModeSwitch
+            mode={recipientMode}
+            onChange={chooseRecipientMode}
+            existingDisabled={availableRecipients.length === 0}
+          />
           {recipientMode === 'existing' ? (
-            <div className="shipment-create__fields">
-              <Field id="shipment-create-recipient-search" label={t('shipments.create.find')} span="half">
-                <input
-                  {...control('shipment-create-recipient-search')}
-                  aria-label={t('shipments.create.findRecipient')}
-                  placeholder={t('shipments.create.namePhoneOrExternalId')}
-                  value={recipientSearch}
-                  onChange={(e) => {
-                    setErr('');
-                    setDryRunPreview(null);
-                    setRecipientSearch(e.target.value);
-                  }}
-                />
-                {recipientSearch.trim() && visibleRecipientOptions.length === 0 ? (
-                  <div className="shipment-create__hint shipment-create__hint--row">
-                    <span>{t('shipments.create.noMatchingRecipientForThis')}</span>
-                    <Button
-                      label={t('shipments.create.createNew')}
-                      kind="ghost"
-                      size="sm"
-                      capability={CAP.RECIPIENTS_WRITE}
-                      onClick={() => chooseRecipientMode('new')}
-                    />
-                  </div>
-                ) : null}
-              </Field>
-              <Field
-                id="shipment-create-recipient"
-                label={t('shipments.common.recipient')}
-                required
-                span="half"
-              >
-                <select
-                  {...control('shipment-create-recipient', true)}
-                  value={formState.recipient_id}
-                  onChange={(e) => update('recipient_id', e.target.value)}
-                >
-                  {recipientOptions.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {[r.name, r.phone_number ?? r.phone, r.external_id].filter(Boolean).join(' · ')}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
+            <ExistingRecipientFields
+              recipients={availableRecipients}
+              value={formState.recipient_id}
+              onChange={(recipientId) => update('recipient_id', recipientId)}
+              search={recipientSearch}
+              onSearch={(text) => {
+                setRecipientSearch(text);
+                setErr('');
+                setDryRunPreview(null);
+              }}
+              onCreateNew={() => chooseRecipientMode('new')}
+              control={control}
+            />
           ) : (
             <div className="shipment-create__fields">
-              <Field
-                id="shipment-new-recipient-name"
-                label={t('shipments.create.recipientName')}
-                required
-                span="half"
-              >
-                <input
-                  {...control('shipment-new-recipient-name', true)}
-                  value={recipientDraft.name}
-                  onChange={(e) => updateRecipientDraft('name', e.target.value)}
-                />
-              </Field>
-              <Field
-                id="shipment-new-recipient-phone"
-                label={t('shipments.create.recipientPhone')}
-                required
-                span="half"
-              >
-                <input
-                  {...control('shipment-new-recipient-phone', true)}
-                  type="tel"
-                  placeholder={recipientPhonePlaceholder}
-                  value={recipientDraft.phone_number}
-                  onChange={(e) => updateRecipientDraft('phone_number', e.target.value)}
-                />
-              </Field>
-              <Field
-                id="shipment-new-recipient-email"
-                label={t('shipments.create.recipientEmail')}
-                span="half"
-              >
-                <input
-                  {...control('shipment-new-recipient-email')}
-                  type="email"
-                  value={recipientDraft.email}
-                  onChange={(e) => updateRecipientDraft('email', e.target.value)}
-                />
-              </Field>
+              <RecipientContactFields
+                draft={recipientDraft}
+                onChange={updateRecipientDraft}
+                tenantId={tenantId}
+                control={control}
+              />
               <Field
                 id="shipment-new-recipient-external"
                 label={t('shipments.create.recipientExternalId')}
@@ -930,19 +773,11 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateRecipientDraft('external_id', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-new-recipient-lang" label={t('shipments.common.language')} span="half">
-                <select
-                  {...control('shipment-new-recipient-lang')}
-                  value={recipientDraft.preferred_language}
-                  onChange={(e) => updateRecipientDraft('preferred_language', e.target.value)}
-                >
-                  {recipientLanguageOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              <RecipientLanguageField
+                value={recipientDraft.preferred_language}
+                onChange={(value) => updateRecipientDraft('preferred_language', value)}
+                control={control}
+              />
               <Field id="shipment-new-recipient-channel" label={t('shipments.common.channel')} span="half">
                 <select
                   {...control('shipment-new-recipient-channel')}

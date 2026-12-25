@@ -230,6 +230,27 @@ describe('pickup live backend substrate', () => {
     })).rejects.toThrow('create_pickup_request_v1 backend readback missing pickup request');
   });
 
+  it('sends a pickup reschedule once and returns a refusal with its code', async () => {
+    const input = {
+      pickup_request_id: '00000000-0000-4000-8000-000000000206',
+      window_start_at: '2026-06-03T08:00:00.000Z',
+      window_end_at: '2026-06-03T12:00:00.000Z',
+      reason: 'Sender asked',
+      idempotency_key: 'key-1',
+    };
+    mocks.rpc.mockResolvedValueOnce({ data: { ok: false, error: { code: 'pickup_wave_started' } }, error: null });
+    const ds = await import('../data-source');
+    await expect(ds.pickup_request_reschedule_v1(input)).resolves.toEqual({
+      ok: false,
+      error: { code: 'pickup_wave_started' },
+    });
+    expect(mocks.schema).toHaveBeenCalledWith('api');
+    expect(mocks.rpc.mock.calls).toEqual([['pickup_request_reschedule_v1', { p_input: input }]]);
+
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null });
+    await expect(ds.pickup_request_reschedule_v1(input)).rejects.toThrow('returned no result');
+  });
+
   it('routes pickup wave create and assignment through canonical api RPC wrappers', async () => {
     mocks.rpc
       .mockResolvedValueOnce({

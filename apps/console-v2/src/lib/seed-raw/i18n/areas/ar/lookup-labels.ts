@@ -241,6 +241,9 @@ const messages: CatalogShape<typeof en> = {
     missing: 'مفقود',
     registration: 'رخصة السير',
     historical: 'سابق',
+    queued: 'في قائمة الانتظار',
+    rendering: 'قيد الإنشاء',
+    succeeded: 'نجح',
   },
 };
 

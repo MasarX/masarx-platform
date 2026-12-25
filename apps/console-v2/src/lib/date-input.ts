@@ -1,3 +1,5 @@
+const DAY_MS = 86_400_000;
+
 export function toDateInputValue(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -20,15 +22,33 @@ export function calendarDateInstant(value: string): string {
   return isCalendarDate(value) ? `${value}T12:00:00Z` : value;
 }
 
-export function toDateTimeInputValue(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${toDateInputValue(date)}T${hours}:${minutes}`;
+/** The wall-clock time of an instant in `timeZone`, as a datetime-local input value. */
+export function dateTimeInputValueInZone(instant: Date, timeZone: string): string {
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(instant);
+  return `${dateInputValueInZone(instant, timeZone)}T${time}`;
 }
 
-export function localDateTimeInputToUtc(value: string): string | null {
-  const date = new Date(value);
-  // A local time skipped at a clock change can otherwise silently move forward.
-  if (Number.isNaN(date.getTime()) || toDateTimeInputValue(date) !== value) return null;
-  return date.toISOString();
+/**
+ * The instant (ISO, UTC) of a `YYYY-MM-DDTHH:mm` wall-clock time in `timeZone`, or null when that time does not
+ * exist there: a bad value, or an hour skipped when clocks go forward. An hour that repeats when clocks go back
+ * reads as its first occurrence.
+ */
+export function zonedDateTimeInputToUtc(value: string, timeZone: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
+  const wall = Date.parse(`${value}Z`);
+  if (Number.isNaN(wall)) return null;
+  // The zone's offset a day either side covers a clock change near the typed time.
+  const candidates = [-DAY_MS, DAY_MS].map((shift) => {
+    const near = wall + shift;
+    return wall - (Date.parse(`${dateTimeInputValueInZone(new Date(near), timeZone)}Z`) - near);
+  });
+  const match = candidates
+    .sort((a, b) => a - b)
+    .find((instant) => dateTimeInputValueInZone(new Date(instant), timeZone) === value);
+  return match === undefined ? null : new Date(match).toISOString();
 }
