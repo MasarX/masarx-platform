@@ -407,6 +407,8 @@ export function createUiClientFromSupabase(
         p_description: params.description ?? null,
         p_clone_from: params.cloneFrom ?? null,
       }),
+    shipmentCreateOptions: () =>
+      rpc<import("./index").UiShipmentCreateOptions>("shipment_create_options_v1"),
     createShipment: (params: {
       clientId?: string | null;
       senderId?: string | null;
@@ -418,6 +420,8 @@ export function createUiClientFromSupabase(
       metadata?: Record<string, unknown> | null;
       serviceOfferingId?: string | null;
       destinationAddress?: import("./index").UiShipmentDestinationAddress;
+      recipient?: import("./index").UiShipmentRecipient;
+      cod?: import("./index").UiShipmentCod;
     }) => {
       if (params.destinationAddress !== undefined &&
         Object.prototype.hasOwnProperty.call(params.metadata ?? {}, "destination_address")) {
@@ -435,6 +439,8 @@ export function createUiClientFromSupabase(
           ...(params.metadata ?? {}),
           ...(params.destinationAddress === undefined
             ? {} : { destination_address: params.destinationAddress }),
+          ...(params.recipient ? { recipient: params.recipient } : {}),
+          ...(params.cod ? { cod: params.cod } : {}),
           ...(params.serviceOfferingId
             ? { service_offering_id: params.serviceOfferingId }
             : {}),
