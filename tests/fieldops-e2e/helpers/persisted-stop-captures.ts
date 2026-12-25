@@ -25,7 +25,7 @@ export async function capturePersistedStopVariants(
       const strings = locale === 'ar' ? AR_STRINGS : EN_STRINGS;
       await page.getByRole('tab', { name: locale === 'ar' ? 'المسار' : 'Route', exact: true }).click();
       await expect(page.getByRole('tablist')).toHaveCSS(
-        'background-color', colorScheme === 'dark' ? 'rgb(21, 21, 26)' : 'rgb(255, 255, 255)',
+        'background-color', colorScheme === 'dark' ? 'rgb(14, 34, 25)' : 'rgb(255, 255, 255)',
       );
       const stopName = strings.route.stopA11y
         .replace('{seq}', locale === 'ar' ? '\u2068١\u2069' : '1')
