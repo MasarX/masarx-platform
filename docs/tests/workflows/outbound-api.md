@@ -129,6 +129,8 @@ This policy passes the raw carrier event through and adds bearer authentication 
 }
 ```
 
+A client can turn on signing. Each request then carries `x-masarx-signature: t=<unix seconds>,v1=<hex>`, where `v1` is the HMAC-SHA256 of `<t>.<request body>` with the client's signing key. For one day after a key change there are two `v1` values, one for each key; accept the request if either matches, and refuse an old `t`. Changes made inside MasarX and test sends use the body `{"event": "shipment.status_changed" | "test", ...}`. [Signature](../../../supabase/functions/api-caller/client-signature.mjs), [signature test](../../../tests/unit/edge/api-caller-client-signature.test.js), [self-service contract](../../../supabase/migrations/20261225170420_client_updates_self_service_v1.sql).
+
 #### Plugin-defined HTTP operation (`provider_api`)
 
 An approved plugin materializes HTTP operations from its configuration. This synthetic fixture leaves both the request and response mapping empty. The linked workflow step records the upstream status, headers, and body. [Workflow result](../../../supabase/migrations/202601151240_outbound_finalize_workflow_step.sql#L69-L102), [operation materialization](../../../supabase/migrations/20261020050000_integration_plugin_outbound_handler_v1.sql#L14-L37), [operation fixture](../../../supabase/tests/pgtap/0zz_integration_plugin_studio_v1.sql#L90-L119).

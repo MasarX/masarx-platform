@@ -1,6 +1,7 @@
 -- Client administrators manage their own team in the Portal.
--- One capability, client_team.manage, for client_admin only. It never replaces users.manage: every function
--- below takes the client from the caller's own account, and people outside that client stay out of reach.
+-- client_team.manage goes to client_admin only and never replaces users.manage: every function below takes the
+-- client from the caller's own account, and people outside that client stay out of reach.
+-- client_updates.manage is granted in the same policy version; 20261225170420 uses it.
 -- Invitations keep using the tenant-user-invite Edge Function and its three database functions.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -10,10 +11,13 @@ SET LOCAL lock_timeout = '30s';
 -- 1) Capability and the two role records that an invitation assigns.
 -------------------------------------------------------------------------------
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, status, metadata)
-SELECT ld.id, 'client_team.manage', 'Client Team Manage',
-       'Invite and manage the people of the caller''s own client.', 'active',
-       '{"resource":"client_team","action":"manage"}'::jsonb
+SELECT ld.id, v.key, v.label, v.description, 'active',
+       jsonb_build_object('resource', split_part(v.key, '.', 1), 'action', 'manage')
   FROM public.lookup_definitions ld
+  CROSS JOIN (VALUES
+    ('client_team.manage', 'Client Team Manage', 'Invite and manage the people of the caller''s own client.'),
+    ('client_updates.manage', 'Client Updates Manage', 'Set where status updates of the caller''s own client are sent.')
+  ) AS v(key, label, description)
  WHERE ld.category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
@@ -22,7 +26,7 @@ SELECT template.id, permission.id, jsonb_build_object('seed', TRUE, 'source', 'c
   FROM public.rbac_role_templates template
   JOIN public.lookup_definitions definition ON definition.category = 'rbac_permission'
   JOIN public.lookup_values permission ON permission.lookup_definition_id = definition.id
-   AND permission.organization_id IS NULL AND permission.value = 'client_team.manage'
+   AND permission.organization_id IS NULL AND permission.value IN ('client_team.manage', 'client_updates.manage')
  WHERE template.key = 'super_admin'
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
@@ -35,7 +39,7 @@ ON CONFLICT (key) DO NOTHING;
 DO $grant_client_team$
 DECLARE
   v_actor CONSTANT TEXT := 'migration:20261225170400_client_team_v1.sql';
-  v_key CONSTANT TEXT := 'client_team.manage';
+  v_keys CONSTANT JSONB := '["client_team.manage", "client_updates.manage"]';
   v_row RECORD;
   v_value JSONB;
 BEGIN
@@ -49,20 +53,23 @@ BEGIN
      ORDER BY s.scope_type, s.scope_id
   LOOP
     SELECT jsonb_set(v_row.value, '{roles}', jsonb_agg(
-             CASE WHEN r->>'key' = 'client_admin' AND NOT COALESCE(r->'capability_keys', '[]'::jsonb) ? v_key
-               THEN jsonb_set(r, '{capability_keys}', COALESCE(r->'capability_keys', '[]'::jsonb) || to_jsonb(v_key), TRUE)
+             CASE WHEN r->>'key' = 'client_admin'
+               THEN jsonb_set(r, '{capability_keys}', COALESCE(r->'capability_keys', '[]'::jsonb) || (
+                 SELECT COALESCE(jsonb_agg(k), '[]'::jsonb) FROM jsonb_array_elements_text(v_keys) k
+                  WHERE NOT COALESCE(r->'capability_keys', '[]'::jsonb) ? k), TRUE)
                ELSE r END ORDER BY ord))
       INTO v_value
       FROM jsonb_array_elements(v_row.value->'roles') WITH ORDINALITY AS item(r, ord);
-    IF jsonb_typeof(v_value->'capabilities') = 'array' AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(v_value->'capabilities') c WHERE c->>'key' = v_key
-    ) THEN
-      v_value := jsonb_set(v_value, '{capabilities}', (v_value->'capabilities')
-        || jsonb_build_array(jsonb_build_object('key', v_key, 'label', 'Client team manage')));
+    IF jsonb_typeof(v_value->'capabilities') = 'array' THEN
+      v_value := jsonb_set(v_value, '{capabilities}', (v_value->'capabilities') || (
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('key', k,
+                 'label', CASE k WHEN 'client_team.manage' THEN 'Client team manage' ELSE 'Client updates manage' END)), '[]'::jsonb)
+          FROM jsonb_array_elements_text(v_keys) k
+         WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_value->'capabilities') c WHERE c->>'key' = k)));
     END IF;
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1('access_control_policy', v_row.scope_type, v_row.scope_id,
-        v_value, v_actor, v_row.schema_version, 'Let client administrators manage their own team');
+        v_value, v_actor, v_row.schema_version, 'Let client administrators manage their own team and status updates');
     END IF;
   END LOOP;
 END;
@@ -212,7 +219,7 @@ BEGIN
     FOREACH v_cap IN ARRAY v_expanded LOOP
       -- Self-service rights that work only for a client or sender account are not held by the staff who invite
       -- that account. The scope check above has already confined the account to a client the inviter may reach.
-      CONTINUE WHEN (p_scope_type = 'client' AND v_cap IN ('shipments.create', 'client_team.manage'))
+      CONTINUE WHEN (p_scope_type = 'client' AND v_cap IN ('shipments.create', 'client_team.manage', 'client_updates.manage'))
         OR (p_scope_type = 'sender' AND v_cap IN ('shipments.create', 'customer_shipment_changes.request'));
       IF NOT COALESCE((SELECT allowed FROM public.access_eval_capability_v1(
         v_policy, v_cap, v_scope_type, v_scope_id, p_actor.id, p_actor.user_type)), FALSE) THEN

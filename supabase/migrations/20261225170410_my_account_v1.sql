@@ -187,6 +187,8 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.user_notice_on_change_v1() FROM PUBLIC, anon, authenticated, service_role;
+-- Every write trigger is in the executor privilege plan; it cannot be called directly.
+GRANT EXECUTE ON FUNCTION public.user_notice_on_change_v1() TO ui_rpc_executor;
 
 CREATE TRIGGER trg_shipments_user_notice_v1 AFTER UPDATE OF status ON public.shipments FOR EACH ROW
   WHEN (OLD.status IS DISTINCT FROM NEW.status AND NEW.status IN ('delivered', 'delivery_failed', 'pickup_failed', 'return_to_origin'))

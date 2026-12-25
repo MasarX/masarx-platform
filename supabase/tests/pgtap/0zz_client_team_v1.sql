@@ -12,6 +12,10 @@ SELECT is(
        CASE WHEN jsonb_typeof(sv.value->'roles') = 'array' THEN sv.value->'roles' ELSE '[]'::jsonb END) r
     WHERE s.category = 'access_control_policy' AND r->'capability_keys' ? 'client_team.manage'),
   ARRAY['client_admin'], 'only client_admin holds client_team.manage');
+SELECT is((SELECT count(*)::int FROM public.settings s JOIN public.settings_versions sv ON sv.id = s.settings_version_id
+     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(sv.value->'roles') = 'array' THEN sv.value->'roles' ELSE '[]'::jsonb END) r
+    WHERE s.category = 'access_control_policy' AND r->>'key' <> 'client_admin' AND r->'capability_keys' ? 'client_updates.manage'),
+  0, 'no other role holds client_updates.manage');
 SELECT ok(
   NOT has_function_privilege('anon', f, 'EXECUTE') AND NOT has_function_privilege('service_role', f, 'EXECUTE')
   AND has_function_privilege('authenticated', f, 'EXECUTE'), f || ' is for signed-in people only')

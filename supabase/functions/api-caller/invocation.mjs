@@ -167,6 +167,7 @@ export const mergeServerDispatch = (spec, invocation = {}) => {
     method: spec?.method || "POST",
     headers: spec?.headers && Object.keys(spec.headers).length ? { ...spec.headers } : undefined,
     body: spec?.body ?? {},
+    ...(Array.isArray(spec?.signing_secrets) ? { signing_secrets: spec.signing_secrets } : {}),
     timeout_seconds: requestedTimeout === null
       ? resolvedTimeout
       : Math.min(resolvedTimeout, requestedTimeout),
