@@ -7,6 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError } from "@masarx/ui/client";
 import { ActionButton, ActionLink, Card, Chip, Icon, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal } from "../../_kit/client";
+import { canAskSupport, REQUESTS } from "../requests/_parts/requests";
 
 type Answer = { key: string; links: { to: string; label: string }[]; when: boolean };
 
@@ -43,7 +44,14 @@ export function Support({ signedIn }: { signedIn: boolean }) {
     <Screen narrow data-testid="portal-help-ready">
       <PageHead
         title={t("title")}
-        actions={signedIn ? null : <ActionLink href={href("/")} kind="main" icon="user">{t("signIn")}</ActionLink>}
+        actions={
+          signedIn ? (
+            <>
+              {can("support.read") ? <ActionLink href={href(REQUESTS)} data-testid="portal-help-requests">{t("yourRequests")}</ActionLink> : null}
+              {canAskSupport(scopeType, can) ? <ActionLink href={href(`${REQUESTS}/new`)} kind="main" icon="plus" data-testid="portal-help-request-new">{t("newRequest")}</ActionLink> : null}
+            </>
+          ) : <ActionLink href={href("/")} kind="main" icon="user">{t("signIn")}</ActionLink>
+        }
       />
       {signedIn && can("shipments.read") ? <OpenRequests canAsk={asks} canReview={can("manual_review.resolve")} /> : null}
       <Card title={t("answers")} flush data-testid="portal-help-answers">

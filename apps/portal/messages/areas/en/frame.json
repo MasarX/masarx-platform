@@ -117,7 +117,10 @@
     "mapping": "Mapping",
     "newConnection": "New connection",
     "activity": "Activity",
-    "actions": "All actions"
+    "actions": "All actions",
+    "supportRequests": "Support requests",
+    "newSupportRequest": "New support request",
+    "cash": "Cash on delivery"
   },
   "palette": {
     "keys": "Ctrl K",
@@ -135,5 +138,8 @@
     "looking": "Searching",
     "failed": "We could not search shipments. Try again.",
     "none": "Nothing matches."
+  },
+  "language": {
+    "other": "العربية"
   }
 }

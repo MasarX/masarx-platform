@@ -117,7 +117,10 @@
     "mapping": "ربط الحقول",
     "newConnection": "ربط جديد",
     "activity": "النشاط",
-    "actions": "كل الإجراءات"
+    "actions": "كل الإجراءات",
+    "supportRequests": "طلبات الدعم",
+    "newSupportRequest": "طلب دعم جديد",
+    "cash": "الدفع عند الاستلام"
   },
   "palette": {
     "keys": "Ctrl K",
@@ -135,5 +138,8 @@
     "looking": "جارٍ البحث",
     "failed": "تعذّر البحث في الشحنات. حاول مرة أخرى.",
     "none": "لا توجد نتائج."
+  },
+  "language": {
+    "other": "English"
   }
 }

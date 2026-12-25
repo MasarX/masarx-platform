@@ -1,0 +1,28 @@
+{
+  "title": "Cash on delivery",
+  "denied": "Your account cannot see cash on delivery. Ask your administrator for access.",
+  "search": "Search this page",
+  "noNumber": "No tracking number",
+  "empty": "No cash on delivery yet.",
+  "openShipment": "Open shipment",
+  "views": {
+    "all": "All",
+    "check": "Needs a check"
+  },
+  "check": "The amounts do not match yet.",
+  "status": {
+    "pending": "To collect",
+    "shortfall": "Does not match",
+    "collected": "Collected",
+    "remitted": "Paid out"
+  },
+  "columns": {
+    "tracking": "Tracking number",
+    "status": "Status",
+    "expected": "To collect",
+    "collected": "Collected",
+    "difference": "Difference",
+    "remitted": "Paid out",
+    "collectedAt": "Collected on"
+  }
+}

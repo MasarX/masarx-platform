@@ -448,7 +448,7 @@ export function getUiDefaults(): UiDefaults {
     10000
   );
   return {
-    locale: publicEnv.NEXT_PUBLIC_LOCALE || DEFAULT_LOCALE,
+    locale: pageLocale() ?? (publicEnv.NEXT_PUBLIC_LOCALE || DEFAULT_LOCALE),
     rtlLocales: parseStringList(
       uiEnv.NEXT_PUBLIC_UI_RTL_LOCALES,
       UI_LOCALE_DEFAULTS.rtlLocales as unknown as string[]
@@ -570,7 +570,13 @@ export function getUiDefaults(): UiDefaults {
 }
 
 export function getPublicConfig(): PublicConfig {
-  return getPublicConfigFromEnv(readPublicEnv());
+  const config = getPublicConfigFromEnv(readPublicEnv());
+  return { ...config, locale: pageLocale() ?? config.locale };
+}
+
+/** An app that lets a person choose a language writes it on the page's root element; others leave it out. */
+function pageLocale(): string | null {
+  return typeof document === "undefined" ? null : document.documentElement.dataset.uiLocale || null;
 }
 
 export function getPublicConfigFromEnv(env: PublicEnvInput): PublicConfig {

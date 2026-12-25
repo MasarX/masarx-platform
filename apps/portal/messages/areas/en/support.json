@@ -47,5 +47,7 @@
     },
     "all": "All {count} open requests",
     "more": "{count, plural, one {And # more} other {And # more}}"
-  }
+  },
+  "yourRequests": "Your requests",
+  "newRequest": "New request"
 }

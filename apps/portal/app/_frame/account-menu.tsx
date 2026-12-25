@@ -9,6 +9,7 @@ import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "
 import { isTrustedUrl } from "../../../../packages/ui/src/url-guard";
 import { clearFormDrafts } from "../../../../packages/ui/src/use-form-draft";
 import { buttonClasses, fieldClasses, Icon } from "../_kit";
+import { LanguageSwitch } from "./language-switch";
 
 export type Account = {
   id: string | null;
@@ -141,6 +142,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
             <Icon name="message" />
             {t("support")}
           </Link>
+          <LanguageSwitch className="w-full justify-start px-3" />
           <button
             type="button"
             className={cn(row, "max-lg:hidden")}
