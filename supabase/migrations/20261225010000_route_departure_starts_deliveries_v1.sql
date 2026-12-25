@@ -13,6 +13,15 @@ BEGIN;
 SET LOCAL lock_timeout = '30s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
+UPDATE public.schema_registry
+   SET schema = jsonb_set(schema, '{properties,departure}', '{
+     "type": "object",
+     "required": ["allowed_statuses"],
+     "properties": {"allowed_statuses": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true}},
+     "additionalProperties": false
+   }'::jsonb)
+ WHERE category = 'shipment_operation_policy' AND version = 1;
+
 DO $migration$
 DECLARE
   v_setting RECORD;
