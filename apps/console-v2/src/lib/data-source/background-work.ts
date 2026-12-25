@@ -211,10 +211,16 @@ export const cancelRequest = (id: string, reason: string) =>
   );
 
 export const retryRequest = (id: string) =>
-  runAction(
-    'ui_retry_request_v1',
-    { request_id: id },
-    demoChange('requests', id, 'request_not_failed', { status: 'pending', error_reason: null }, 'waiting'),
+  runAction('ui_retry_request_v1', { request_id: id }, () =>
+    demo.requests.find((row) => row.id === id)?.workflow_run_id
+      ? { ok: false, code: 'request_work_ended' }
+      : demoChange(
+          'requests',
+          id,
+          'request_not_failed',
+          { status: 'pending', error_reason: null },
+          'waiting',
+        )(),
   );
 
 /** Settings and access changes are decided on their own screens; the server refuses to cancel them here. */

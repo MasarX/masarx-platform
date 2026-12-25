@@ -160,7 +160,10 @@ describe('cancelling and retrying a request', () => {
     const retry = vi
       .spyOn(workData, 'retryRequest')
       .mockResolvedValue({ ok: false, code: 'retry_limit_reached' });
-    vi.spyOn(requestsData, 'listRequests').mockResolvedValue(list([{ ...waiting, status: 'failed' }]));
+    // Its work never started, so another try is possible until the limit.
+    vi.spyOn(requestsData, 'listRequests').mockResolvedValue(
+      list([{ ...waiting, status: 'failed', workflow_run_id: null }]),
+    );
     renderWithProviders(<RequestsModule />, { capabilities: WRITER });
     await userEvent.click(await screen.findByText('Address change requested'));
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
@@ -174,6 +177,16 @@ describe('cancelling and retrying a request', () => {
     );
     expect(retry).toHaveBeenCalledWith('evt_1');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  it('says that a request whose work stopped needs a new request', async () => {
+    vi.spyOn(requestsData, 'listRequests').mockResolvedValue(
+      list([{ ...waiting, status: 'failed', workflow_run_id: 'run_1' }]),
+    );
+    renderWithProviders(<RequestsModule />, { capabilities: WRITER });
+    await userEvent.click(await screen.findByText('Address change requested'));
+    expect(await screen.findByText(/cannot continue from there, so make a new request/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it.each([

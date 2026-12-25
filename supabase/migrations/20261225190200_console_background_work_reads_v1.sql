@@ -13,7 +13,7 @@
 -- the messages of one shipment go back to its first.
 --
 -- Effective grants: EXECUTE to authenticated on the five functions and their api wrappers. The owner
--- view and the reason function stay with the database owner. Nothing for PUBLIC or anon.
+-- view and the reason, repeat and delivery functions stay with the database owner. Nothing for PUBLIC or anon.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -23,6 +23,8 @@ CREATE INDEX IF NOT EXISTS outbound_calls_unfinished_idx ON public.outbound_call
 CREATE INDEX IF NOT EXISTS webhook_inbox_source_created_idx ON public.webhook_inbox (webhook_source_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS fieldops_outbox_rejections_org_failed_idx
   ON public.fieldops_outbox_rejections (organization_id, failed_at DESC);
+CREATE INDEX IF NOT EXISTS outbound_calls_retry_of_idx ON public.outbound_calls ((context->>'retry_of'))
+  WHERE context ? 'retry_of';
 
 -- Whose outbound call it is. The table has no organization column: the owner is the shipment's organization, else the
 -- one of the provider, recipient or client the call goes to. A call that names two organizations belongs to nobody.
@@ -47,6 +49,54 @@ CROSS JOIN LATERAL (SELECT
   COALESCE(r.client_id, c.id) AS client_id,
   COALESCE(c.name, p.name) AS target_name) t;
 REVOKE ALL ON public.outbound_call_owner_v1 FROM PUBLIC, anon, authenticated, service_role;
+
+-- Whether a message can be sent again from what is stored. The pickup code of a hub is filled in only when the message
+-- leaves, for one call, so its stored text holds a marker. The same goes for any other __MARKER__ in the text.
+CREATE FUNCTION public.outbound_message_repeatable_v1(p_context jsonb, p_body jsonb)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT COALESCE(p_context->>'source', '') <> 'fieldops_hub_pickup'
+    AND COALESCE(p_body::text, '') !~ '__[A-Z][A-Z0-9_]*__'
+    AND (NULLIF(p_context->>'template_id', '') IS NOT NULL
+      OR NULLIF(btrim(COALESCE(p_body->>'message_text', p_body->>'message')), '') IS NOT NULL);
+$function$;
+REVOKE ALL ON FUNCTION public.outbound_message_repeatable_v1(jsonb, jsonb) FROM PUBLIC, anon, authenticated, service_role;
+
+-- The deliveries of one event: the first call and every new call made for it (context.retry_of).
+CREATE FUNCTION public.outbound_call_deliveries_v1(p_call_id uuid)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH RECURSIVE earlier AS (
+    SELECT oc.id, oc.context->>'retry_of' AS retry_of FROM public.outbound_calls oc WHERE oc.id = p_call_id
+    UNION
+    SELECT oc.id, oc.context->>'retry_of' FROM earlier e JOIN public.outbound_calls oc
+      ON oc.id = CASE WHEN e.retry_of ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN e.retry_of::uuid END
+  ), deliveries AS (
+    SELECT e.id FROM earlier e
+    UNION
+    SELECT oc.id FROM deliveries d JOIN public.outbound_calls oc
+      ON oc.context ? 'retry_of' AND oc.context->>'retry_of' = d.id::text
+  )
+  SELECT d.id FROM deliveries d;
+$function$;
+REVOKE ALL ON FUNCTION public.outbound_call_deliveries_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
+
+-- True when another delivery of the same event arrived or is still on its way.
+CREATE FUNCTION public.outbound_call_delivered_elsewhere_v1(p_call_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.outbound_call_deliveries_v1(p_call_id) d(id) JOIN public.outbound_calls oc ON oc.id = d.id
+    WHERE oc.id <> p_call_id AND oc.status <> 'permanently_failed'
+      AND NOT (oc.status = 'failed' AND oc.retry_count >= oc.max_retries));
+$function$;
+REVOKE ALL ON FUNCTION public.outbound_call_delivered_elsewhere_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Why a call failed, as a fixed word the screen translates. The raw text can hold addresses and provider details.
 CREATE FUNCTION public.outbound_failure_reason_v1(p_status_code integer, p_error text)
@@ -120,8 +170,7 @@ BEGIN
       oc.response_status_code, oc.error_message, oc.call_type,
       COALESCE(mt.template_name, CASE WHEN mt.id IS NULL THEN oc.body->>'stage' END) AS template,
       COALESCE((oc.context->>'resend_count')::integer, 0) AS resend_count,
-      (oc.context->>'template_id' IS NOT NULL OR oc.body->>'message_text' IS NOT NULL
-        OR oc.body->>'message' IS NOT NULL) AS repeatable,
+      public.outbound_message_repeatable_v1(oc.context, oc.body) AS repeatable,
       COALESCE(CASE WHEN oc.call_type = 'comms_email' THEN oc.body #>> '{recipient,email}'
         ELSE oc.body #>> '{recipient,phone_number}' END,
         CASE WHEN oc.call_type = 'comms_email' THEN rc.email ELSE rc.phone_number END) AS contact,
@@ -284,6 +333,7 @@ BEGIN
       'created_at', created_at, 'finished_at', completed_at,
       'can_retry', state = 'failed' AND manual_retries < 3
         AND (execution_url_vault_id IS NOT NULL OR url !~* 'redacted')
+        AND NOT public.outbound_call_delivered_elsewhere_v1(id)
     ) ORDER BY created_at DESC, id), '[]'::jsonb))
     INTO v_result FROM page;
   RETURN v_result;

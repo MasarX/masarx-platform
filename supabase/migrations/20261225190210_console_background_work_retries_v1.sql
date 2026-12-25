@@ -2,9 +2,12 @@
 --
 --   ui_send_message_again_v1     comms.write      a new message for one that failed, through enqueue_comms_attempt_v1,
 --                                                 so consent, channel and communication policy decide again
---   ui_retry_webhook_delivery_v1 webhooks.write   one more try of a failed event to a client, on the same call
+--   ui_retry_webhook_delivery_v1 webhooks.write   one more try of a failed event to a client, on the same call, with the
+--                                                 address and sign-in the client has now, and only while the client
+--                                                 still gets this update and no other delivery of it is open or done
 --   ui_cancel_request_v1         requests.write   a waiting request ends as skipped
---   ui_retry_request_v1          requests.write   a failed request waits for the worker again
+--   ui_retry_request_v1          requests.write   a request that failed before its work started waits for the
+--                                                 worker again; one whose work failed part way is refused
 --   ui_requeue_label_job_v1      labels.reprint   a failed or stopped label job waits for the renderer again
 --
 -- Each takes organization, client and sender from the signed-in user, locks its row, allows three tries by hand, and
@@ -80,7 +83,7 @@ BEGIN
   -- The same template with today's details, or the same text when no template was used.
   v_template := NULLIF(v_call.context->>'template_id', '');
   v_text := CASE WHEN v_template IS NULL THEN COALESCE(v_call.body->>'message_text', v_call.body->>'message') END;
-  IF v_template IS NULL AND NULLIF(btrim(v_text), '') IS NULL THEN
+  IF NOT public.outbound_message_repeatable_v1(v_call.context, v_call.body) THEN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'message_cannot_be_repeated'));
   END IF;
 
@@ -105,6 +108,34 @@ BEGIN
 END;
 $function$;
 
+-- The client's current rule for one status update, found with the client, sender and source it was sent with. NULL when
+-- the client no longer gets this update: updates are off, or the status or changes made in MasarX are left out.
+CREATE FUNCTION public.client_update_current_policy_v1(p_call public.outbound_calls, p_organization_id uuid)
+RETURNS jsonb
+LANGUAGE sql STABLE
+SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+  SELECT policy.value
+  FROM public.resolve_settings_row_from_context('client_webhook_policy', jsonb_strip_nulls(jsonb_build_object(
+    'organization_id', p_organization_id,
+    'client_id', p_call.target_id,
+    'sender_id', COALESCE(NULLIF(p_call.context->>'sender_id', '')::uuid,
+      (SELECT s.sender_id FROM public.shipments s WHERE s.id = p_call.shipment_id)),
+    'webhook_source_id', NULLIF(p_call.context->>'webhook_source_id', '')::uuid))) policy
+  CROSS JOIN LATERAL (SELECT EXISTS (
+    SELECT 1 FROM jsonb_array_elements_text(COALESCE(policy.value#>'{filter,statuses}', '[]')) s(value)
+    WHERE lower(s.value) = lower(p_call.context->>'canonical_status')) AS listed) chosen
+  WHERE policy.value->>'enabled' = 'true'
+    AND COALESCE(NULLIF(policy.value#>>'{filter,mode}', ''), 'all') <> 'none'
+    AND (p_call.context->>'is_test' = 'true' OR (
+      CASE COALESCE(NULLIF(policy.value#>>'{filter,mode}', ''), 'all')
+        WHEN 'all' THEN true WHEN 'allowlist' THEN chosen.listed WHEN 'blocklist' THEN NOT chosen.listed ELSE false END
+      AND (p_call.context->>'source' IS DISTINCT FROM 'client_updates' OR policy.value->'internal_changes' = 'true'::jsonb)))
+  LIMIT 1;
+$function$;
+REVOKE ALL ON FUNCTION public.client_update_current_policy_v1(public.outbound_calls, uuid)
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.ui_retry_webhook_delivery_v1(p_args jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -117,11 +148,16 @@ DECLARE
   v_call public.outbound_calls%ROWTYPE;
   v_owner public.outbound_call_owner_v1%ROWTYPE;
   v_count integer;
+  v_is_update boolean;
+  v_policy jsonb;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.user_has_capability_v1('webhooks.write') THEN
     RAISE EXCEPTION 'Capability denied: webhooks.write' USING ERRCODE = '42501';
   END IF;
 
+  -- Every delivery of this event is locked, in one order, so two presses on different rows cannot both send it.
+  PERFORM 1 FROM public.outbound_calls oc
+  WHERE oc.id IN (SELECT d.id FROM public.outbound_call_deliveries_v1(v_id) d(id)) ORDER BY oc.id FOR UPDATE;
   SELECT oc.* INTO v_call FROM public.outbound_calls oc
   WHERE oc.id = v_id AND oc.call_type = 'client_webhook' FOR UPDATE;
   SELECT * INTO v_owner FROM public.outbound_call_owner_v1 WHERE id = v_call.id;
@@ -148,11 +184,39 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'delivery_details_erased'));
   END IF;
 
+  -- The client may have asked for it from the Portal, which makes a new call.
+  IF public.outbound_call_delivered_elsewhere_v1(v_id) THEN
+    RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'delivery_sent_again'));
+  END IF;
+
+  -- A status update follows the client's settings of today. A call that a workflow built from an operation template has
+  -- no client setting behind it and keeps what it was queued with.
+  v_is_update := v_call.target_type = 'client' AND NULLIF(v_call.context->>'operation_template_id', '') IS NULL;
+  IF v_is_update THEN
+    v_policy := public.client_update_current_policy_v1(v_call, v_owner.organization_id);
+    IF v_policy IS NULL THEN
+      RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'client_updates_off'));
+    END IF;
+    IF NOT COALESCE(public.outbound_url_allowed_v1(v_policy->>'url',
+        CASE WHEN v_policy->>'url' ~* '^http://' THEN public.outbound_job_http_allowed_hosts_v1(v_id) END), false) THEN
+      RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'client_address_invalid'));
+    END IF;
+  END IF;
+
   UPDATE public.outbound_calls
   SET status = 'pending', scheduled_at = now(), lease_expires_at = NULL, edge_lease_token = NULL,
+      url = CASE WHEN v_is_update THEN v_policy->>'url' ELSE url END,
+      execution_url_vault_id = CASE WHEN v_is_update THEN NULL ELSE execution_url_vault_id END,
+      method = CASE WHEN v_is_update THEN upper(COALESCE(NULLIF(v_policy->>'method', ''), 'POST')) ELSE method END,
+      headers = CASE WHEN v_is_update THEN '{"content-type":"application/json"}'::jsonb
+        || CASE WHEN jsonb_typeof(v_policy->'headers') = 'object' THEN v_policy->'headers' ELSE '{}'::jsonb END
+        ELSE headers END,
       completed_at = NULL, error_message = NULL, response_status_code = NULL,
       max_retries = GREATEST(max_retries, retry_count + 1),
-      context = (COALESCE(context, '{}'::jsonb) - 'edge_dispatch' - 'async_request_id')
+      context = (COALESCE(context, '{}'::jsonb) - 'edge_dispatch' - 'async_request_id'
+          - CASE WHEN v_is_update THEN 'auth' ELSE '' END)
+        || CASE WHEN jsonb_typeof(v_policy->'auth') = 'object' THEN jsonb_build_object('auth', v_policy->'auth')
+          ELSE '{}'::jsonb END
         || jsonb_build_object('manual_retry_count', v_count + 1)
   WHERE id = v_id;
   UPDATE public.ops_quarantine SET status = 'replayed', resolved_at = now(), resolved_by = auth.uid()
@@ -220,6 +284,31 @@ BEGIN
 END;
 $function$;
 
+-- The run that already did this request's work and has ended. The worker finds a run again by its key and never starts
+-- an ended one, so sending the request back would leave it waiting for good. Nothing in the engine restarts a failed
+-- run from the step that failed. The key is built the way run_domain_events_worker builds it.
+CREATE FUNCTION public.domain_event_ended_run_v1(p_event public.domain_events)
+RETURNS uuid
+LANGUAGE sql STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH rule AS (
+    SELECT policy, NULLIF(policy->>'workflow_template_id', '')::uuid AS template_id
+    FROM public.resolve_domain_event_policy(p_event.organization_id, p_event.event_type) policy
+  ), runs AS (
+    SELECT wr.id, wr.workflow_status FROM public.workflow_runs wr WHERE wr.id = p_event.workflow_run_id
+    UNION ALL
+    SELECT wr.id, wr.workflow_status FROM rule JOIN public.workflow_runs wr
+      ON wr.workflow_template_id = rule.template_id
+      AND wr.idempotency_key = public.compute_workflow_idempotency_key(rule.template_id,
+        jsonb_strip_nulls(jsonb_build_object('domain_event_id', p_event.id, 'resource_type', p_event.resource_type,
+          'resource_id', p_event.resource_id))
+        || jsonb_strip_nulls(COALESCE(rule.policy->'context_patch', '{}'::jsonb)))
+  )
+  SELECT id FROM runs WHERE workflow_status IN ('completed', 'failed', 'cancelled', 'stopped') LIMIT 1;
+$function$;
+REVOKE ALL ON FUNCTION public.domain_event_ended_run_v1(public.domain_events) FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE FUNCTION public.ui_retry_request_v1(p_args jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -241,6 +330,10 @@ BEGIN
   END IF;
   IF v_tries >= 3 THEN
     RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'retry_limit_reached'));
+  END IF;
+
+  IF public.domain_event_ended_run_v1(v_event) IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', jsonb_build_object('code', 'request_work_ended'));
   END IF;
 
   -- The automatic retry count stays as it is, so a request that fails again is set aside again.
