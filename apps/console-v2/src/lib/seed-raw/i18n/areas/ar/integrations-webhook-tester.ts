@@ -168,6 +168,8 @@ const messages: CatalogShape<typeof English> = {
       ms2: '{ms} مللي ثانية',
       completed: 'مكتمل',
       needsAttention: 'يحتاج إلى انتباه',
+      unclassifiedFailure: 'فشل غير مصنّف',
+      failedWithHttpStatus: 'يحتاج إلى انتباه · حالة HTTP {status}',
       requestAndResponseSummary: 'ملخص الطلب والاستجابة',
       summaryTabs: 'علامات تبويب الملخص',
       request: 'الطلب',

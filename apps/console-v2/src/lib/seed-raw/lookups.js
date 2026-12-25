@@ -1586,13 +1586,11 @@ export const lookups = {
   ],
 
   // integrations/webhook-tester — trace step failure-class taxonomy.
-  // Cycle E P1 #8 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
-  // each row maps a canonical failure class to its HTTP status code via
-  // `metadata.http_status`. Trace steps populate `failure_class` on
-  // failed steps; consumer reads via `lookupRow('trace_step_failure_class',
-  // step.failure_class).metadata.http_status`. Until the trace emitter ships
-  // `failure_class`, the substring fallback in webhook-tester.tsx /
-  // _helpers.ts is the documented P3-deferred path with TODO marker.
+  // Backed in Postgres by `lookup_definitions` / `lookup_values`
+  // (`trace_step_failure_class`). Each row maps a canonical failure class to
+  // its HTTP status code via `metadata.http_status`. Trace producers emit
+  // `failure_class` on every failed step and webhook-tester derives HTTP
+  // status solely from this lookup (missing/unknown -> unclassified failure).
   trace_step_failure_class: [
     { value: 'parse_error',      label: 'Parse error',      tone: 'warn',   rank: 10, metadata: { http_status: 400 } },
     { value: 'verify_error',     label: 'Verify error',     tone: 'warn',   rank: 20, metadata: { http_status: 400 } },
@@ -2513,7 +2511,7 @@ export const lookup_definitions = [
   { category: 'chip_tone', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Canonical chip tone taxonomy mirroring src/components/Chip.tsx ChipKind literal (neutral/info/good/warn/danger/ink). Drives the catalog/lookups editor Tone select; default tone resolves via the is_default flag (no inline literal).' },
   // W-Cycle-E canonical lookup_definitions paired with the W-Cycle-E
   // integrations option-list / tone-branch / lifecycle-CTA closure.
-  { category: 'trace_step_failure_class', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Webhook trace step failure-class taxonomy (parse_error/verify_error/mapping_error/validate_error/downstream_error). metadata.http_status maps each class to its HTTP code projection consumed by webhook-tester.tsx#deriveResponseStatus when the trace emitter populates failure_class.' },
+  { category: 'trace_step_failure_class', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Webhook trace step failure-class taxonomy (parse_error/verify_error/mapping_error/validate_error/downstream_error). metadata.http_status maps each class to its HTTP status projection consumed by webhook-tester.' },
   { category: 'webhook_forced_status', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Webhook tester force-status options. metadata.target_status maps HTTP status choices to processing_status.' },
   { category: 'plugin_studio_source_type', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Integrations plugin-studio source-type taxonomy (curl/openapi/webhook_sample/manual). metadata.sample carries the canonical sample payload string for each source type. Replaces inline SOURCE_TYPES + SAMPLE_BY_SOURCE constants in plugin-studio.tsx.' },
   { category: 'plugin_studio_plugin_kind', owner_role: 'engineering', approval_policy: 'tier_1', is_mutable: false, description: 'Integrations plugin-studio plugin-kind taxonomy (api outbound / webhook inbound) consumed by the studio kind selector. Default selection resolves via the is_default flag — no inline literal-union or "api" default in plugin-studio.tsx. Distinct from the integration_plugin_kind carrier/marketplace/crm domain enum.' },
