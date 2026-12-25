@@ -294,7 +294,7 @@ export function MobileV2LoginScreen(
         >
           <FxButton
             theme={theme}
-            variant={valid ? "chrome" : "soft"}
+            variant={valid ? "primary" : "soft"}
             full
             size="lg"
             iconRight="arrow-right"

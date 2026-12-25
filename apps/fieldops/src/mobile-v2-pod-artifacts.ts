@@ -3,12 +3,20 @@ import type { MobileV2PodMethod } from "./mobile-v2-pod-policy";
 
 export type MobileV2PodArtifactKind = "photo" | "signature" | "identity" | "cod_receipt";
 
+export interface MobileV2PodArtifactLocation {
+  readonly lat: number;
+  readonly lng: number;
+  readonly accuracy_m: number | null;
+}
+
 export interface MobileV2PodCapturedArtifact {
   readonly artifactId: string;
   readonly kind: MobileV2PodArtifactKind;
   readonly method: MobileV2PodMethod | null;
   readonly capturedAt: string;
   readonly storageKey?: string | null;
+  /** Device position when the photo was registered; absent when unknown. */
+  readonly location?: MobileV2PodArtifactLocation | null;
 }
 
 export interface MobileV2PodArtifactCaptureInput {

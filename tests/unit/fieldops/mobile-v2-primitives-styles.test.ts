@@ -84,14 +84,6 @@ describe("resolveFxButtonColors", () => {
     });
   });
 
-  test("chrome uses theme chrome + onChrome", () => {
-    expect(resolveFxButtonColors(LIGHT, "chrome")).toEqual({
-      background: LIGHT.chrome,
-      foreground: LIGHT.onChrome,
-      border: LIGHT.chrome,
-    });
-  });
-
   test("ghost uses transparent background and ink foreground", () => {
     expect(resolveFxButtonColors(LIGHT, "ghost")).toEqual({
       background: "transparent",
