@@ -632,7 +632,8 @@ BEGIN
         FROM public.provider_auth_configs
         WHERE provider_id = v_provider_id
           AND auth_type = v_auth_type
-          AND NOT marketplace_explicit_only;
+          AND NOT marketplace_explicit_only
+          AND (owner_organization_id IS NULL OR owner_organization_id = v_org);
 
         v_auth_config_count := COALESCE(v_auth_config_count, 0);
         IF v_auth_config_count = 0 THEN
@@ -779,6 +780,7 @@ BEGIN
     FROM public.workflow_templates
     WHERE name = v_workflow_template_name
       AND status = 'active'
+      AND public.workflow_template_available_v1(id, v_org, v_client, v_sender)
     ORDER BY updated_at DESC
     LIMIT 1;
 

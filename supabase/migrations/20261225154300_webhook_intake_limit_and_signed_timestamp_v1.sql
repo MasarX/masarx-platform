@@ -163,7 +163,9 @@ BEGIN
   END IF;
   v_defaults := COALESCE(v_intake_settings->'defaults', '{}'::jsonb);
   v_entry_template_id := NULLIF(v_intake_settings->>'entry_template_id', '')::UUID;
-  IF v_entry_template_id IS NULL THEN
+  IF v_entry_template_id IS NULL
+     OR NOT public.workflow_template_available_v1(
+       v_entry_template_id, v_organization_id, v_source.client_id, v_source.sender_id) THEN
     -- Source token/enabled and policy admission have already passed.
     RETURN jsonb_build_object(
       'correlation_id', v_correlation_id,
@@ -549,6 +551,10 @@ BEGIN
 
   IF v_policy_scope_type = 'source' THEN
     v_template_id := public.resolve_webhook_followup_template_id_v1(v_policy_body, v_canonical_intent);
+    IF NOT public.workflow_template_available_v1(
+      v_template_id, v_organization_id, v_source.client_id, v_source.sender_id) THEN
+      v_template_id := NULL;
+    END IF;
   END IF;
 
   -- A shipment-create receipt can offer a tracking number only if a follow-up will run.
@@ -660,7 +666,7 @@ BEGIN
    WHERE id = v_webhook_id;
 
   IF v_ack_outcome <> 'ack_failed' AND v_entry_template_id IS NOT NULL THEN
-    v_context_patch := COALESCE(v_policy_body->'workflow'->'context_patch', '{}'::jsonb);
+    v_context_patch := COALESCE(v_policy_body->'workflow'->'context_patch', '{}'::jsonb) - 'organization_id';
     v_context_patch := jsonb_strip_nulls(
       COALESCE(v_context_patch, '{}'::jsonb)
       || jsonb_build_object(
