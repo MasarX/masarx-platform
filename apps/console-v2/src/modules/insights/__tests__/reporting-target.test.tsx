@@ -50,13 +50,26 @@ describe('ReportingModule targets and area filter', () => {
     );
   });
 
-  it('shows a KPI once when both reads return it', async () => {
-    vi.spyOn(api, 'dashboardKpis').mockResolvedValue([
-      { key: 'exception_rate', label: 'Exception rate', value: 2.1 },
-    ]);
+  it('counts operations over the picked period', async () => {
+    const user = userEvent.setup();
+    const read = vi.spyOn(api, 'dashboardPeriodFigures');
     renderWithProviders(<ReportingModule />, { capabilities: ['all'] });
-    await screen.findByTestId('kpi-card-exception_rate');
-    await waitFor(() => expect(screen.getAllByText('Exception rate')).toHaveLength(1));
-    expect(screen.queryByTestId('kpi-strip-canonical')).toBeNull();
+    expect(await screen.findByTestId('kpi-strip-canonical')).toHaveTextContent('New shipments');
+    expect(read).toHaveBeenLastCalledWith(10_080, expect.any(String));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Time range' }), 'Last 30d');
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith(43_200, expect.any(String)));
+  });
+
+  it('keeps the areas when the period figures cannot load', async () => {
+    vi.spyOn(api, 'dashboardPeriodFigures').mockRejectedValue(new Error('down'));
+    renderWithProviders(<ReportingModule />, { capabilities: ['all'] });
+    expect(await screen.findByText('Could not load dashboard projections.')).toBeInTheDocument();
+    expect(screen.getByTestId('kpi-card-exception_rate')).toBeInTheDocument();
+  });
+
+  it('dates a figure that is more than a day old', async () => {
+    renderWithProviders(<ReportingModule />, { capabilities: ['all'] });
+    const card = await screen.findByTestId('kpi-card-exception_rate');
+    await waitFor(() => expect(card).toHaveTextContent(/As of .*20\d\d/));
   });
 });
