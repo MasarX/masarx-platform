@@ -114,7 +114,7 @@ const messages = {
       density: 'Density',
       themeValue: { system: 'Follow device', light: 'Light', dark: 'Dark', hivis: 'High visibility' },
       settings: 'Settings',
-      settingsHint: 'Tenant configuration',
+      settingsHint: 'Your organization',
       access: 'Access control',
       accessHint: 'Scope policy and roles',
       shortcuts: 'Keyboard shortcuts',

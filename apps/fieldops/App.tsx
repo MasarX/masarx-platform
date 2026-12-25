@@ -980,7 +980,7 @@ function resolveCommandInputFields(
         resolvedPlaceholder =
           resolvedPlaceholder ??
           (stopSnapshot?.expectedAmount != null
-            ? strings.composer.expectedAmountPlaceholder.replace("{currency}", () => String(stopSnapshot?.currency ?? "SAR")).replace("{amount}", () => String(stopSnapshot?.expectedAmount))
+            ? strings.composer.expectedAmountPlaceholder.replace("{currency} ", () => stopSnapshot?.currency ? `${stopSnapshot.currency} ` : "").replace("{amount}", () => String(stopSnapshot?.expectedAmount))
             : strings.composer.collectedAmountPlaceholder);
       } else if (key === "payment_receipt_context") {
         resolvedLabel = strings.composer.receiptContext;

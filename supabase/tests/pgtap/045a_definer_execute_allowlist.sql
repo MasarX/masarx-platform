@@ -109,6 +109,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.mint_contactless_pod_token_v1(uuid)', '{authenticated}', 'rechecks assigned delivery under lock after admission and issues a scoped signing token', 'postgres'),
   ('api.my_feature_flags_v1()', '{authenticated}', 'signed-in user; resolves flags for the caller''s own scope only', 'postgres'),
   ('api.open_ops_session_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
+  ('api.organization_settings_read_v1(text[])', '{authenticated}', 'own organization only; settings.read, tenant or platform callers; secrets hidden', 'postgres'),
+  ('api.organization_settings_reset_v1(text,text)', '{authenticated}', 'own organization only; same capability as changing the setting', 'postgres'),
   ('api.pause_alert_rule_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.pending_customer_sign_events_v1(uuid)', '{authenticated}', 'reads acknowledgements for the current assigned driver and opted-in tenant', 'postgres'),
   ('api.pending_mid_route_stops_v1(uuid)', '{authenticated}', 'reads outstanding offers for the assigned driver on an opted-in tenant route', 'postgres'),

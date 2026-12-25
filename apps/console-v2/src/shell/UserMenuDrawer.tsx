@@ -63,7 +63,7 @@ function buildQuickLinks(opts: {
       key: 'settings',
       label: t('shell.userMenu.settings'),
       hint: t('shell.userMenu.settingsHint'),
-      routePath: '/platform/config',
+      routePath: '/platform/organization-settings',
     },
     // English catalog copy for this link: label: 'Access control', hint: 'Scope policy and roles'.
     {

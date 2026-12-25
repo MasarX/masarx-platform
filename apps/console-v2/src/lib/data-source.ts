@@ -6925,6 +6925,10 @@ export async function applySettingsValue(
   return applySettingsValue(category, scope, value, opts);
 }
 
+export type { OrganizationSettingRow } from './data-source/settings';
+export const readOrganizationSettings = lazyAdapter(loadSettingsAdapter, (m) => m.readOrganizationSettings);
+export const resetOrganizationSetting = lazyAdapter(loadSettingsAdapter, (m) => m.resetOrganizationSetting);
+
 // ----------- Decision / Resolution / UI Event / Audit -----------
 export type LogFilter = {
   category?: string;
@@ -8522,18 +8526,27 @@ export interface DataSourceTenantSignupConsoleRequestArgs extends Record<string,
 
 export const tenant_signup_console_request_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.tenant_signup_console_request_v1);
 
-export interface DataSourceOrganizationProfileUpdateArgs extends Record<string, unknown> {
+export interface DataSourceOrganizationProfile {
+  id: string;
+  name: string;
+  timezone: string;
+  locale: string;
+  /** `#RRGGBB`, or empty when none is saved. */
+  primary_color: string;
+  secondary_color: string;
+  logo: { artifact_id: string; file_name: string; mime_type: string } | null;
+}
+
+/** Fields left out keep their saved value. */
+export interface DataSourceOrganizationProfileUpdateArgs {
   organization_id: string;
   name?: string;
   timezone?: string;
   locale?: string;
-  logo_url?: string;
   primary_color?: string;
   secondary_color?: string;
-  file_name?: string;
-  file_base64?: string;
-  content_type?: string;
-  default_settings_patch?: Record<string, unknown>;
+  /** `file_base64` is plain base64, without a `data:` prefix. */
+  logo?: { file_name: string; content_type: string; file_base64: string };
 }
 
 export function assertReadbackValue(
@@ -8550,6 +8563,10 @@ export function assertReadbackValue(
     throw new Error(`${rpcName} backend readback mismatch for ${path}`);
   }
 }
+
+export const ui_read_organization_profile_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_read_organization_profile_v1);
+
+export const ui_get_organization_logo_url_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_get_organization_logo_url_v1);
 
 export const ui_update_organization_profile_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_update_organization_profile_v1);
 
@@ -10684,6 +10701,7 @@ export const api = {
   compute_kpi_rollup_v1,
   // Settings + ladder
   resolveSettings, resolveMobilePolicy, proposeSettingsChange, applySettingsValue,
+  readOrganizationSettings, resetOrganizationSetting,
   // Access policy (canonical evaluator — mirrors public.resolve_access_control_policy_v1)
   resolve_access_control_policy_v1,
   // Per-capability evaluator (mirrors public.user_capability_eval_v1)
@@ -10739,6 +10757,7 @@ export const api = {
   // Identity / sessions (Phase E2)
   revoke_session_v1,
   tenant_signup_console_request_v1,
+  ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,
   // Plugin
   runPluginTest,

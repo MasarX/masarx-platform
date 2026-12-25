@@ -130,6 +130,7 @@ export const ROUTE_ICONS = {
   '/platform/labels': 'file',
   '/platform/warehouse': 'warehouse',
   '/platform/imports': 'inbox',
+  '/platform/organization-settings': 'settings',
   '/platform/auth-email': 'lock',
   '/platform/release-proof': 'shield',
   '/platform/commands': 'cmd',

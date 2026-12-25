@@ -86,7 +86,7 @@ function realResolverEnvelope(
 
 describe("mapFieldopsRiderTodayEnvelope — E5 honest-degrade", () => {
   test("a real all-null resolver envelope does NOT return the fixture ticket", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     // The core E5 assertion: `active` stays null — the rider screen then
     // renders its honest "No active ticket" empty state.
     expect(mapped.active).toBeNull();
@@ -96,7 +96,7 @@ describe("mapFieldopsRiderTodayEnvelope — E5 honest-degrade", () => {
   });
 
   test("guaranteed-null gig fields degrade to neutral values, not fixture business data", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     // online / rating / shiftDuration are NULL from the resolver — they
     // must NOT inherit the fixture's true / 4.9 / "5h 12m".
     expect(mapped.online).toBe(false);
@@ -108,7 +108,7 @@ describe("mapFieldopsRiderTodayEnvelope — E5 honest-degrade", () => {
   });
 
   test("zero earnings / trips pass through as zero (not fixture 184 / 12)", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     expect(mapped.earningsToday).toBe(0);
     expect(mapped.earningsToday).not.toBe(FIXTURE.earningsToday);
     expect(mapped.tripsCompleted).toBe(0);
@@ -116,13 +116,13 @@ describe("mapFieldopsRiderTodayEnvelope — E5 honest-degrade", () => {
   });
 
   test("an absent `upcoming` key degrades to [], never the fixture queue", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     expect(mapped.upcoming).toEqual([]);
     expect(mapped.upcoming).not.toBe(FIXTURE_UPCOMING);
   });
 
   test("identity fields resolve from the resolver, not the fixture", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     // greeting_name is real → pass through.
     expect(mapped.greetingName).toBe("Layla");
     // employee_id is NULL today → neutral empty string, NOT fixture id.
@@ -133,17 +133,16 @@ describe("mapFieldopsRiderTodayEnvelope — E5 honest-degrade", () => {
   test("a missing greeting_name degrades to empty string (not fixture name)", () => {
     const mapped = mapFieldopsRiderTodayEnvelope(
       realResolverEnvelope({ greeting_name: null }),
-      FIXTURE,
     );
     expect(mapped.greetingName).toBe("");
     expect(mapped.greetingName).not.toBe(FIXTURE.greetingName);
   });
 
-  test("currency is a cosmetic locale label — keeps the fallback when null", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
-    // currency drives only the ﷼ symbol; a non-empty fallback is
-    // defensible so the earnings figure still renders a unit.
-    expect(mapped.currency).toBe(FIXTURE.currency);
+  test("currency stays null when the resolver sends none", () => {
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
+    // The shell then shows the organization's configured currency.
+    expect(mapped.currency).toBeNull();
+    expect(mapFieldopsRiderTodayEnvelope(realResolverEnvelope({ currency: "AED" })).currency).toBe("AED");
   });
 });
 
@@ -169,7 +168,6 @@ describe("mapFieldopsRiderTodayEnvelope — real data passes through honestly", 
         earnings_today: 96,
         trips_completed: 5,
       }),
-      FIXTURE,
     );
     // Real resolver fields pass through unchanged — and the ticket is
     // the resolver's, not the fixture's.
@@ -198,7 +196,6 @@ describe("mapFieldopsRiderTodayEnvelope — real data passes through honestly", 
     ];
     const mapped = mapFieldopsRiderTodayEnvelope(
       realResolverEnvelope({ upcoming: liveUpcoming }),
-      FIXTURE,
     );
     expect(mapped.upcoming).toEqual(liveUpcoming);
     expect(mapped.upcoming).not.toEqual(FIXTURE_UPCOMING);
@@ -206,20 +203,19 @@ describe("mapFieldopsRiderTodayEnvelope — real data passes through honestly", 
 
   test("a null / non-object raw input degrades to a neutral envelope", () => {
     for (const raw of [null, undefined, 42, "oops"]) {
-      const mapped = mapFieldopsRiderTodayEnvelope(raw, FIXTURE);
+      const mapped = mapFieldopsRiderTodayEnvelope(raw);
       expect(mapped.active).toBeNull();
       expect(mapped.online).toBe(false);
       expect(mapped.earningsToday).toBe(0);
       expect(mapped.tripsCompleted).toBe(0);
       expect(mapped.greetingName).toBe("");
       expect(mapped.upcoming).toEqual([]);
-      // Only the cosmetic currency label survives from the fallback.
-      expect(mapped.currency).toBe(FIXTURE.currency);
+      expect(mapped.currency).toBeNull();
     }
   });
 
   test("the mapped envelope is frozen (immutable result contract)", () => {
-    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope(), FIXTURE);
+    const mapped = mapFieldopsRiderTodayEnvelope(realResolverEnvelope());
     expect(Object.isFrozen(mapped)).toBe(true);
   });
 });

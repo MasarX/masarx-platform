@@ -226,6 +226,11 @@ export const applySettingsValue = (
   opts?: { justification?: string },
 ): Promise<ApplySettingsValueResult> =>
   ds.applySettingsValue(category, scope, value, opts);
+export type OrganizationSettingRow = ds.OrganizationSettingRow;
+export const readOrganizationSettings = (categories: string[]): Promise<OrganizationSettingRow[]> =>
+  ds.readOrganizationSettings(categories);
+export const resetOrganizationSetting = (category: string, reason?: string): Promise<void> =>
+  ds.resetOrganizationSetting(category, reason);
 export type MobilePolicyResolution = MobilePolicyResolutionResult;
 export const resolveMobilePolicy = (category: string, scope?: unknown): Promise<MobilePolicyResolution | null> =>
   ds.resolveMobilePolicy(category, scope as Record<string, unknown> | undefined);
@@ -1508,22 +1513,18 @@ export interface TenantSignupConsoleRequestArgs extends Record<string, unknown> 
 export const tenant_signup_console_request_v1 = (
   args: TenantSignupConsoleRequestArgs,
 ): Promise<Record<string, unknown>> => ds.tenant_signup_console_request_v1(args);
-export interface OrganizationProfileUpdateArgs extends Record<string, unknown> {
-  organization_id: string;
-  name?: string;
-  timezone?: string;
-  locale?: string;
-  logo_url?: string;
-  primary_color?: string;
-  secondary_color?: string;
-  file_name?: string;
-  file_base64?: string;
-  content_type?: string;
-  default_settings_patch?: Record<string, unknown>;
-}
+export type {
+  DataSourceOrganizationProfile as OrganizationProfile,
+  DataSourceOrganizationProfileUpdateArgs as OrganizationProfileUpdateArgs,
+} from './data-source';
+export const ui_read_organization_profile_v1 = (
+  organizationId: string,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_read_organization_profile_v1(organizationId);
+export const ui_get_organization_logo_url_v1 = (organizationId: string): Promise<string> =>
+  ds.ui_get_organization_logo_url_v1(organizationId);
 export const ui_update_organization_profile_v1 = (
-  args: OrganizationProfileUpdateArgs,
-): Promise<Record<string, unknown>> => ds.ui_update_organization_profile_v1(args);
+  args: ds.DataSourceOrganizationProfileUpdateArgs,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_update_organization_profile_v1(args);
 export const ui_list_tenant_invitable_roles_v1 = (
   args: { organization_id?: string | null } = {},
 ): Promise<ListResult<Record<string, unknown>>> => ds.ui_list_tenant_invitable_roles_v1(args);
@@ -3337,6 +3338,7 @@ export const api = {
   list_releases_v1, save_release_v1, set_release_status_v1, mark_releases_seen_v1,
   request_capability_grant_v1, ui_review_capability_grant_request_v1, tenant_signup_review_apply_v1,
   tenant_signup_console_request_v1,
+  ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,
   // Phase B6 — CUSTOMERS
   recipient_create_v1, recipient_update_v1, recipient_delete_v1,

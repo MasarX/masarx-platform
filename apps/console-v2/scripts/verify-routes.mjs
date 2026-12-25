@@ -103,6 +103,7 @@ const ROUTES = [
   ['platform-warehouse', '/platform/warehouse'],
   ['platform-imports', '/platform/imports'],
   ['platform-onboarding-readiness', '/platform/onboarding-readiness'],
+  ['platform-organization-settings', '/platform/organization-settings'],
   ['platform-auth-email', '/platform/auth-email'],
   ['platform-release-proof', '/platform/release-proof'],
   ['platform-tenants', '/platform/tenants'],

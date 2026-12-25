@@ -376,6 +376,8 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
 
     expect(screen.getByRole("button", { name: flowCopy.backToSignIn })).toBeTruthy();
 
+    // No organization yet, so no country code is assumed.
+    expect((screen.getByLabelText(signupCopy.phoneLabel) as HTMLInputElement).value).toBe("");
     fireEvent.change(screen.getByLabelText(signupCopy.phoneLabel), {
       target: { value: "+12025550123" },
     });

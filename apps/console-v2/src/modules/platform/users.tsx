@@ -2040,7 +2040,11 @@ export function UsersModule() {
               }));
               pushToast(fill(t('platformUsers.inviteBody.inviteSentTo'), { email: String(args.email) }), 'good');
             } catch (err) {
-              pushToast(t('platformUsers.inviteBody.inviteCouldNotBe'), 'danger');
+              const refused = (err as Error)?.message === 'organization_sign_in:email_domain_not_allowed';
+              pushToast(
+                t(`platformUsers.inviteBody.${refused ? 'emailDomainNotAllowed' : 'inviteCouldNotBe'}`),
+                'danger',
+              );
             }
           }}
         />

@@ -1,6 +1,5 @@
 -- pgTAP: Console V2 onboarding readiness tenant settings defaults.
--- Proves newly required settings categories are materialized for tenant scope
--- instead of relying on global fallback while readiness requires scope rows.
+-- Proves newly required settings categories are in force for tenants, own or inherited.
 
 SET search_path TO public, pgtap, extensions, pg_temp;
 
@@ -18,7 +17,7 @@ SELECT has_function(
 CREATE TEMP TABLE pg_temp.tenant_settings_readiness_subject AS
 SELECT gen_random_uuid() AS id;
 
--- The organization insert trigger materializes the tenant settings defaults.
+-- A new organization inherits the platform settings.
 INSERT INTO public.organizations (id, name, slug)
 SELECT id, 'Tenant Settings Readiness Test', 'tenant-settings-readiness-' || id::text
 FROM pg_temp.tenant_settings_readiness_subject;
@@ -55,15 +54,9 @@ SELECT ok(
         ('workflow_binding_defaults')
     ) AS required(category)
     WHERE o.id <> '00000000-0000-0000-0000-000000000000'::uuid
-      AND NOT EXISTS (
-      SELECT 1
-      FROM public.settings s
-      WHERE s.category = required.category
-        AND s.scope_type = 'tenant'
-        AND s.scope_id = o.id
-    )
+      AND public.resolve_settings(required.category, 'tenant', o.id) IS NULL
   ),
-  'all existing organizations have tenant materialized support/workflow defaults'
+  'support and workflow defaults are in force for all existing organizations'
 );
 
 SELECT is(

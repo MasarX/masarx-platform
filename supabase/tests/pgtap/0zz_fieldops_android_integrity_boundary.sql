@@ -37,6 +37,8 @@ BEGIN
     (v_other_driver, v_org, v_other_driver || '@example.com', 'Other Driver', 'driver', 'tenant', 'active');
   INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
   VALUES (v_device_id, v_org, v_driver, 'android', v_hash);
+  PERFORM public.upsert_settings_value_v1(
+    'mobile_attestation_policy', 'tenant', v_org, v_policy, 2, 'Mobile integrity test');
   UPDATE public.settings_versions
   SET value = v_policy, schema_version = 2, change_reason = 'Mobile integrity test',
     approved_by = v_driver, approved_at = now(), effective_from = COALESCE(effective_from, now())

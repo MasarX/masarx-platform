@@ -21,6 +21,7 @@ const ALL = ["*"];
 const client = {
   listResource: jest.fn(),
   listLookupValues: jest.fn(),
+  settingValue: jest.fn(),
   marketplaceContractRoom: jest.fn(),
   marketplaceSettlementFinalize: jest.fn(),
   marketplaceSettlementWorkspace: jest.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   (createUiClient as jest.Mock).mockReturnValue(client);
   client.listResource.mockResolvedValue({ items: [], total: 0 });
   client.listLookupValues.mockResolvedValue([]);
+  client.settingValue.mockResolvedValue({ iso_code: "SAR" });
   client.marketplaceOrganizationNames.mockResolvedValue({ them: "Najd Couriers" });
   client.marketplacePrivatePoolsWorkspace.mockResolvedValue({ ok: true, private_pools: [] });
 });
@@ -149,6 +151,33 @@ test("an offer keeps what was typed when the price is wrong, then sends price, c
   await waitFor(() =>
     expect(client.marketplaceSubmitOffer).toHaveBeenCalledWith(expect.objectContaining({ requestId: "r2", message: "Two vans", pricing: { amount: 1200, currency: "SAR" } }))
   );
+});
+
+test.each([
+  ["the organization's setting", { iso_code: "AED" }, {}, "AED"],
+  ["the request before the organization", { iso_code: "AED" }, { currency: "KWD" }, "KWD"],
+  ["nothing when neither has one", null, {}, ""],
+])("an offer's currency starts from %s", async (_name, setting, details, expected) => {
+  client.settingValue.mockResolvedValue(setting);
+  client.listLookupValues.mockImplementation(async (category: string) => (category === "currency" ? ["AED", "KWD", "SAR"].map((value) => ({ value, label: value })) : []));
+  client.marketplaceProviderWorkboard.mockResolvedValue({ ...board, visible_requests: [{ ...board.visible_requests[1], request_details: details }], awards: [] });
+  show(<ProviderWork />);
+  fireEvent.click(await screen.findByTestId("portal-marketplace-provider-workboard-offer-r2"));
+  expect(await screen.findByLabelText(provider.offer.currency)).toHaveValue(expected);
+  expect(client.settingValue).toHaveBeenCalledWith("tenant_currency");
+  if (expected) return;
+  fireEvent.change(screen.getByLabelText(provider.offer.price), { target: { value: "10" } });
+  fireEvent.submit(screen.getByLabelText(provider.offer.price).closest("form")!);
+  expect(await screen.findByText(provider.offer.badCurrency)).toBeVisible();
+  expect(client.marketplaceSubmitOffer).not.toHaveBeenCalled();
+});
+
+test("an offer can still be written when the currency setting may not be read", async () => {
+  client.settingValue.mockRejectedValue(new Error("denied"));
+  client.marketplaceProviderWorkboard.mockResolvedValue(board);
+  show(<ProviderWork />);
+  fireEvent.click(await screen.findByTestId("portal-marketplace-provider-workboard-offer-r2"));
+  expect(await screen.findByLabelText(provider.offer.currency)).toHaveValue("");
 });
 
 test("a company that is not a partner is told so", async () => {

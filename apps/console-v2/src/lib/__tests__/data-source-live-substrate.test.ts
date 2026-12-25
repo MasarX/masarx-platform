@@ -10707,7 +10707,7 @@ describe('data-source live backend substrate', () => {
     await expect(ds.ui_update_organization_profile_v1({
       organization_id: '00000000-0000-4000-8000-000000000243',
       name: 'Launch Tenant',
-    })).rejects.toThrow('backend execution evidence');
+    })).rejects.toThrow('organization-profile backend readback missing profile');
   });
 
   it('requires tenant signup queue and summary readback after console request', async () => {
@@ -10937,189 +10937,95 @@ describe('data-source live backend substrate', () => {
     });
   });
 
-  it('requires organization readback after organization profile update', async () => {
+  describe('organization profile', () => {
     const organizationId = '00000000-0000-4000-8000-000000000243';
-    mocks.invoke.mockResolvedValueOnce({
+    const logo = {
+      artifact_id: '00000000-0000-4000-8000-000000000245',
+      file_name: 'logo.png',
+      mime_type: 'image/png',
+      size_bytes: 3,
+    };
+    // The reply of supabase/functions/organization-profile: no organization_id at the top level.
+    const reply = (profile: Record<string, unknown> = {}, savedLogo: unknown = null) => ({
       data: {
         ok: true,
-        organization_id: organizationId,
+        profile: {
+          id: organizationId,
+          name: 'Launch Tenant',
+          timezone: 'Asia/Riyadh',
+          locale: 'ar-SA',
+          default_settings: { branding: { primary_color: '#123456' } },
+          ...profile,
+        },
+        logo: savedLogo,
+      },
+      error: null,
+    });
+
+    it('reads the profile and the logo link', async () => {
+      mocks.invoke.mockResolvedValueOnce(reply({}, logo));
+      mocks.invoke.mockResolvedValueOnce({ data: { ok: true, signed_url: 'https://files.example.test/logo' }, error: null });
+      const ds = await import('../data-source');
+
+      await expect(ds.ui_read_organization_profile_v1(organizationId)).resolves.toEqual({
+        id: organizationId,
         name: 'Launch Tenant',
         timezone: 'Asia/Riyadh',
-        locale: 'en-SA',
-        branding: {
-          logo_url: 'https://assets.example.test/logo.png',
+        locale: 'ar-SA',
+        primary_color: '#123456',
+        secondary_color: '',
+        logo: { artifact_id: logo.artifact_id, file_name: 'logo.png', mime_type: 'image/png' },
+      });
+      await expect(ds.ui_get_organization_logo_url_v1(organizationId)).resolves.toBe('https://files.example.test/logo');
+      expect(mocks.invoke.mock.calls.slice(-2)).toEqual([
+        ['organization-profile', { body: { action: 'read', organization_id: organizationId } }],
+        ['organization-profile', { body: { action: 'signed_url', organization_id: organizationId } }],
+      ]);
+    });
+
+    it('saves only the fields the function accepts', async () => {
+      mocks.invoke.mockResolvedValueOnce(reply({ locale: 'en' }, logo));
+      const ds = await import('../data-source');
+      await ds.ui_update_organization_profile_v1({
+        organization_id: organizationId,
+        name: ' Launch Tenant ',
+        locale: 'en',
+        primary_color: '#123456',
+        logo: { file_name: 'logo.png', content_type: 'image/png', file_base64: 'AAAA' },
+      });
+      expect(mocks.invoke).toHaveBeenLastCalledWith('organization-profile', {
+        body: {
+          action: 'save',
+          organization_id: organizationId,
+          name: 'Launch Tenant',
+          locale: 'en',
           primary_color: '#123456',
-          secondary_color: '#abcdef',
+          file_name: 'logo.png',
+          content_type: 'image/png',
+          file_base64: 'AAAA',
         },
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.example.test/logo.png',
-            primary_color: '#123456',
-            secondary_color: '#abcdef',
-          },
-          profile_audit: { marker: 'readback-proof' },
-        },
-        changed_fields: ['name'],
-        updated_at: '2026-05-08T09:00:00.000Z',
-        correlation_id: '00000000-0000-4000-8000-000000000244',
-      },
-      error: null,
-    });
-    mocks.rpc.mockResolvedValueOnce({
-      data: {
-        id: organizationId,
-        name: 'Launch Tenant',
-        timezone: 'Asia/Riyadh',
-        locale: 'en-SA',
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.example.test/logo.png',
-            primary_color: '#123456',
-            secondary_color: '#abcdef',
-          },
-          profile_audit: { marker: 'readback-proof' },
-        },
-      },
-      error: null,
+      });
     });
 
-    const ds = await import('../data-source');
-    await ds.ui_update_organization_profile_v1({
-      organization_id: organizationId,
-      name: 'Launch Tenant',
-      timezone: 'Asia/Riyadh',
-      locale: 'en-SA',
-      logo_url: 'https://assets.example.test/logo.png',
-      primary_color: '#123456',
-      secondary_color: '#abcdef',
-      default_settings_patch: { profile_audit: { marker: 'readback-proof' } },
+    it.each([
+      ['name', { name: 'Different Tenant' }],
+      ['primary_color', { primary_color: '#ffffff' }],
+      ['logo.file_name', { logo: { file_name: 'logo.png', content_type: 'image/png', file_base64: 'AAAA' } }],
+    ])('fails when the reply does not hold the saved %s', async (path, fields) => {
+      mocks.invoke.mockResolvedValueOnce(reply());
+      const ds = await import('../data-source');
+      await expect(ds.ui_update_organization_profile_v1({ organization_id: organizationId, ...fields }))
+        .rejects.toThrow(`organization-profile backend readback mismatch for ${path}`);
     });
 
-    expect(mocks.rpc).toHaveBeenCalledWith('ui_get_resource_v1', {
-      p_resource: 'organizations',
-      p_id: organizationId,
+    it('fails with the code the function returned', async () => {
+      mocks.invoke.mockResolvedValueOnce({
+        data: null,
+        error: { context: { json: async () => ({ ok: false, error: { code: 'organization_profile_forbidden' } }) } },
+      });
+      const ds = await import('../data-source');
+      await expect(ds.ui_read_organization_profile_v1(organizationId)).rejects.toThrow(/^organization_profile_forbidden$/);
     });
-  });
-
-  it('requires organization logo file metadata readback after profile upload', async () => {
-    const organizationId = '00000000-0000-4000-8000-000000000243';
-    mocks.invoke.mockResolvedValueOnce({
-      data: {
-        ok: true,
-        organization_id: organizationId,
-        branding: {
-          logo_url: 'https://assets.example.test/logo-upload.png',
-          logo_file_name: 'logo-upload.png',
-          logo_content_type: 'image/png',
-          logo_artifact_id: '00000000-0000-4000-8000-000000000245',
-          logo_storage_bucket: 'organization-assets',
-          logo_storage_key: '00000000-0000-4000-8000-000000000243/branding/logo-upload.png',
-        },
-        updated_at: '2026-05-08T09:00:00.000Z',
-        correlation_id: '00000000-0000-4000-8000-000000000244',
-      },
-      error: null,
-    });
-    mocks.rpc.mockResolvedValueOnce({
-      data: {
-        id: organizationId,
-        name: 'Launch Tenant',
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.example.test/logo-upload.png',
-            logo_file_name: 'logo-upload.png',
-            logo_content_type: 'image/png',
-            logo_artifact_id: '00000000-0000-4000-8000-000000000245',
-            logo_storage_bucket: 'organization-assets',
-            logo_storage_key: '00000000-0000-4000-8000-000000000243/branding/logo-upload.png',
-          },
-        },
-      },
-      error: null,
-    });
-
-    const ds = await import('../data-source');
-    await ds.ui_update_organization_profile_v1({
-      organization_id: organizationId,
-      logo_url: 'https://assets.example.test/logo-upload.png',
-      file_name: 'logo-upload.png',
-      content_type: 'image/png',
-    });
-  });
-
-  it('fails closed when organization logo upload readback omits artifact storage metadata', async () => {
-    const organizationId = '00000000-0000-4000-8000-000000000243';
-    mocks.invoke.mockResolvedValueOnce({
-      data: {
-        ok: true,
-        organization_id: organizationId,
-        branding: {
-          logo_url: 'https://assets.example.test/logo-upload.png',
-          logo_file_name: 'logo-upload.png',
-          logo_content_type: 'image/png',
-          logo_artifact_id: '00000000-0000-4000-8000-000000000245',
-          logo_storage_bucket: 'organization-assets',
-          logo_storage_key: '00000000-0000-4000-8000-000000000243/branding/logo-upload.png',
-        },
-        updated_at: '2026-05-08T09:00:00.000Z',
-        correlation_id: '00000000-0000-4000-8000-000000000244',
-      },
-      error: null,
-    });
-    mocks.rpc.mockResolvedValueOnce({
-      data: {
-        id: organizationId,
-        name: 'Launch Tenant',
-        default_settings: {
-          branding: {
-            logo_url: 'https://assets.example.test/logo-upload.png',
-            logo_file_name: 'logo-upload.png',
-            logo_content_type: 'image/png',
-            logo_artifact_id: '00000000-0000-4000-8000-000000000245',
-            logo_storage_bucket: 'organization-assets',
-          },
-        },
-      },
-      error: null,
-    });
-
-    const ds = await import('../data-source');
-    await expect(ds.ui_update_organization_profile_v1({
-      organization_id: organizationId,
-      logo_url: 'https://assets.example.test/logo-upload.png',
-      file_name: 'logo-upload.png',
-      content_type: 'image/png',
-    })).rejects.toThrow('organization-profile backend readback mismatch for default_settings.branding.logo_storage_key');
-  });
-
-  it('fails closed when organization profile readback does not match submitted fields', async () => {
-    const organizationId = '00000000-0000-4000-8000-000000000243';
-    mocks.invoke.mockResolvedValueOnce({
-      data: {
-        ok: true,
-        organization_id: organizationId,
-        name: 'Launch Tenant',
-        branding: { logo_url: 'https://assets.example.test/logo.png' },
-        updated_at: '2026-05-08T09:00:00.000Z',
-        correlation_id: '00000000-0000-4000-8000-000000000244',
-      },
-      error: null,
-    });
-    mocks.rpc.mockResolvedValueOnce({
-      data: {
-        id: organizationId,
-        name: 'Different Tenant',
-        default_settings: { branding: { logo_url: 'https://assets.example.test/logo.png' } },
-      },
-      error: null,
-    });
-
-    const ds = await import('../data-source');
-    await expect(ds.ui_update_organization_profile_v1({
-      organization_id: organizationId,
-      name: 'Launch Tenant',
-      logo_url: 'https://assets.example.test/logo.png',
-    })).rejects.toThrow('organization-profile backend readback mismatch for name');
   });
 
   it('fails closed when tenant invite edge-function mutations omit live user evidence', async () => {
