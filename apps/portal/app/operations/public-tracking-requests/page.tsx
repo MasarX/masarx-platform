@@ -1,19 +1,3 @@
-import { createUiTranslator } from "@masarx/ui";
-import { CustomerShipmentChangesPage } from "../../_components/customer-shipment-changes-page";
-import { withPortalConfig } from "../../app-context";
+import { changesPage } from "../customer-shipment-changes/_parts/changes-page";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(({ appBasePath, appKey }, { searchParams }) => (
-  <CustomerShipmentChangesPage
-    appKey={appKey}
-    appBasePath={appBasePath}
-    searchParams={searchParams}
-    baseHref={`${appBasePath}/operations/public-tracking-requests`}
-    defaultOutcome="pending_review"
-    description={createUiTranslator("ui.customerShipmentChanges")("pendingReviewDescription")}
-    testIdPrefix="portal-public-tracking-requests"
-  />
-));
+export default changesPage("/operations/public-tracking-requests", "review", "portal-public-tracking-requests");

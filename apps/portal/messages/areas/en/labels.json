@@ -1,1 +1,37 @@
-{}
+{
+  "title": "Labels",
+  "which": "Label lists",
+  "shows": {
+    "ready": "Ready",
+    "making": "Being made",
+    "failed": "Failed"
+  },
+  "print": "Print",
+  "download": "Download PDF",
+  "label": "Label",
+  "openShipment": "Open shipment",
+  "notAllowed": "Your account cannot see labels.",
+  "noDownload": "Your account cannot download labels.",
+  "preparing": "Preparing the labels…",
+  "opened": "{count, plural, one {# label opened in a new tab. Print it from there.} other {# labels opened in a new tab. Print them from there.}}",
+  "downloaded": "{count, plural, one {# label downloaded.} other {# labels downloaded.}}",
+  "someFailed": "{count} ready, {failed} could not be read. Choose the missing ones and try again.",
+  "noneRead": "We could not get these labels. Try again in a moment.",
+  "failed": "We could not get the labels. Check your connection and try again.",
+  "failedNext": "This label could not be made. Your delivery company can make it again.",
+  "makingNext": "This label moves to Ready when it is done.",
+  "empty": {
+    "ready": "No labels yet. They appear here after a shipment is created.",
+    "making": "No labels are being made.",
+    "failed": "No failed labels."
+  },
+  "columns": {
+    "number": "Label",
+    "shipment": "Tracking number",
+    "recipient": "Recipient",
+    "city": "City",
+    "reference": "Your reference",
+    "made": "Made",
+    "asked": "Asked for"
+  }
+}

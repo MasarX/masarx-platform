@@ -208,3 +208,24 @@ export const fieldClasses = cn(
   "min-h-[44px] w-full rounded-[var(--ui-radius-control)] border border-ui-border-field bg-ui-surface px-3 text-base text-ui-ink placeholder:text-ui-subtle aria-[invalid=true]:border-ui-danger disabled:opacity-60 md:text-sm",
   ring
 );
+
+/** One radio drawn as a card. Give every card of a group the same `name` and put them in a fieldset with a legend. */
+export function Choice({ label, hint, className, ...props }: { label: React.ReactNode; hint?: React.ReactNode } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "type">) {
+  return (
+    <label
+      className={cn(
+        "flex min-h-[44px] cursor-pointer items-start gap-3 rounded-[var(--ui-radius-control)] border border-ui-border-strong bg-ui-surface px-3 py-2.5 hover:bg-ui-highlight",
+        "has-[:checked]:border-ui-accent has-[:checked]:bg-ui-accent-soft has-[:checked]:text-ui-accent-soft-ink",
+        "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ui-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ui-paper",
+        "has-[:disabled]:cursor-not-allowed has-[:disabled]:bg-ui-highlight has-[:disabled]:text-ui-muted",
+        className
+      )}
+    >
+      <input type="radio" className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--ui-accent))] focus:outline-none" {...props} />
+      <span className="min-w-0">
+        <span className="block font-medium">{label}</span>
+        {hint ? <span className="mt-0.5 block text-[13px] opacity-90">{hint}</span> : null}
+      </span>
+    </label>
+  );
+}

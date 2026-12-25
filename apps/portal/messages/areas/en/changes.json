@@ -1,1 +1,257 @@
-{}
+{
+  "title": "Delivery changes",
+  "all": "All",
+  "empty": "No change requests yet.",
+  "noNumber": "No tracking number",
+  "applyFailed": "Could not be applied",
+  "openFull": "Open full request",
+  "loadFailed": "We could not load this request.",
+  "notFound": "We could not find this request.",
+  "toList": "All delivery changes",
+  "types": {
+    "reschedule_date": "New day",
+    "location_change": "New address"
+  },
+  "channels": {
+    "public_tracking": "Recipient, tracking page",
+    "portal_sender": "Sender",
+    "portal": "Portal",
+    "whatsapp": "WhatsApp",
+    "sms": "SMS",
+    "email": "Email"
+  },
+  "outcomes": {
+    "pending_review": "Needs review",
+    "applied": "Applied",
+    "rejected": "Rejected"
+  },
+  "fields": {
+    "promised_delivery_date": "Delivery day",
+    "address_raw_input": "Address",
+    "address_short_national_address": "Short national address",
+    "address_map_pin": "Map pin",
+    "address_landmark": "Landmark",
+    "landmark": "Landmark",
+    "address_drop_point": "Where to leave it",
+    "drop_point": "Where to leave it"
+  },
+  "columns": {
+    "tracking": "Tracking number",
+    "type": "Change",
+    "asked": "Asked for",
+    "from": "From",
+    "outcome": "Result",
+    "at": "Asked on",
+    "shipment": "Shipment status",
+    "applyResult": "Last attempt"
+  },
+  "review": {
+    "now": "Now",
+    "before": "Before",
+    "asked": "Asked for",
+    "today": "On the shipment today",
+    "noDetail": "The request has no details.",
+    "distance": "{km} km from the current address",
+    "customerNote": "Their note",
+    "shipmentStatus": "Shipment",
+    "reference": "Reference",
+    "due": "Answer by",
+    "reviewNote": "Review note",
+    "note": "Review note",
+    "optional": "optional",
+    "noteHint": "The sender sees this note if you reject.",
+    "apply": "Apply change",
+    "reject": "Reject",
+    "applied": "Change applied to {number}.",
+    "declined": "Request for {number} rejected.",
+    "resolved": "This request is already closed.",
+    "notAllowed": "You can view this request but not decide on it.",
+    "openShipment": "Open shipment",
+    "requestId": "Request ID",
+    "shipmentId": "Shipment ID",
+    "confirm": {
+      "applyTitle": "Apply this change?",
+      "applyText": "Shipment {number} is updated right away.",
+      "rejectTitle": "Reject this request?",
+      "rejectText": "Shipment {number} stays as it is and the request is closed.",
+      "cancel": "Go back"
+    },
+    "errors": {
+      "failed": "The decision was not saved. Try again.",
+      "unconfirmed": "We could not confirm the result. Reload to see where the request stands.",
+      "zone_unmapped": "This address is outside the delivery zones, so the change was not applied.",
+      "slot_unavailable": "That day is no longer open. The change was not applied."
+    },
+    "applyErrors": {
+      "zone_unmapped": "The last attempt did not work: the address is outside the delivery zones.",
+      "slot_unavailable": "The last attempt did not work: that day is no longer open.",
+      "other": "The last attempt to apply this change did not work."
+    }
+  },
+  "history": {
+    "title": "History",
+    "received": "Message received",
+    "sent": "Message sent",
+    "empty": "Nothing yet.",
+    "failed": "We could not load the history.",
+    "events": {
+      "requested": "Change requested",
+      "applied": "Change applied",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "apply_failed": "Could not be applied",
+      "status_changed": "Status changed",
+      "created": "Request opened",
+      "resolved": "Request closed"
+    }
+  },
+  "request": {
+    "title": "Change delivery",
+    "toShipment": "Back to the shipment",
+    "toShipments": "Shipments",
+    "pickShipment": "Open a shipment first, then choose Change delivery.",
+    "notAllowed": "Your account cannot ask for delivery changes.",
+    "failed": "We could not load the changes for this shipment.",
+    "notFound": "We could not find this shipment.",
+    "what": "What do you want to change?",
+    "kinds": {
+      "reschedule_date": "New day",
+      "location_change": "New address"
+    },
+    "blocked": {
+      "noDays": "No other day is open for delivery right now.",
+      "pending": "A request for this is already being checked.",
+      "status": "Not possible while the shipment is: {status}.",
+      "statusUnknown": "Not possible at this stage of the delivery.",
+      "disabled": "Your delivery company does not offer this change.",
+      "other": "Not possible for this shipment right now."
+    },
+    "day": "Day",
+    "currentDay": "Planned now",
+    "address": "New address",
+    "addressHint": "Street, building, district and city.",
+    "short": "Short national address",
+    "shortHint": "Four letters and four numbers, like RHNJ7781.",
+    "pin": "Map location",
+    "pinHint": "Paste a map link or numbers like 24.7136, 46.6753.",
+    "notes": "Note",
+    "optional": "optional",
+    "send": "Send request",
+    "reviewed": "Your delivery company checks it before anything changes.",
+    "sent": "Request sent. Follow it below.",
+    "errors": {
+      "day": "Choose a day.",
+      "address": "Write the new address.",
+      "short": "Write four letters and four numbers, like RHNJ7781.",
+      "pin": "Paste a map link or numbers like 24.7136, 46.6753.",
+      "pinLink": "This link does not hold the location. Open it, then copy the full link or the numbers."
+    },
+    "codes": {
+      "invalid_request": "Something here is not accepted. The day may have just closed; check and send again.",
+      "request_not_found": "We could not find this shipment.",
+      "request_type_disabled": "Your delivery company does not offer this change.",
+      "operation_not_allowed": "The shipment has moved on, so this change is no longer possible.",
+      "request_already_pending": "A request for this is already being checked.",
+      "other": "The request was not accepted. Try again.",
+      "network": "We could not send the request. Check your connection and send again; it will not be sent twice."
+    },
+    "earlier": "Earlier requests",
+    "states": {
+      "pending_review": "Being checked",
+      "apply_failed": "Still being checked",
+      "applied": "Done",
+      "rejected": "Declined"
+    },
+    "reason": "Reason: {reason}",
+    "bySender": "You asked on {time}",
+    "byRecipient": "The recipient asked on {time}"
+  },
+  "edit": {
+    "title": "Change shipment",
+    "toShipment": "Open shipment",
+    "toShipments": "Shipments",
+    "pickShipment": "Open a shipment first, then start the change from there.",
+    "loadFailed": "We could not load the changes for this shipment.",
+    "notAllowed": "Your account cannot change shipments.",
+    "what": "What do you want to change?",
+    "notNow": "Not possible now",
+    "optional": "optional",
+    "comma": ", ",
+    "extra": "Extra data",
+    "run": "Run",
+    "operations": {
+      "modify": "Details",
+      "reschedule": "Delivery day",
+      "address": "Address",
+      "cancel": "Cancel",
+      "return": "Return to sender"
+    },
+    "send": {
+      "modify": "Save details",
+      "reschedule": "Set new day",
+      "address": "Save address",
+      "cancel": "Cancel shipment",
+      "return": "Start return"
+    },
+    "blocked": {
+      "unknown": "We could not check the rules for this change. Reload to try again.",
+      "window": "{hours, plural, one {Cancelling is only possible in the first hour after the shipment is created.} other {Cancelling is only possible in the first # hours after the shipment is created.}}",
+      "windowOver": "The time to cancel this shipment has passed.",
+      "status": "Possible only while the shipment is: {statuses}.",
+      "other": "Not possible for this shipment right now."
+    },
+    "fields": {
+      "service_type": "Service",
+      "service_level": "Service level",
+      "client_reference_number": "Client reference",
+      "carrier_reference_number": "Carrier reference",
+      "cod_amount": "Cash to collect",
+      "special_instructions": "Delivery instructions",
+      "metadata": "More data (JSON)",
+      "references": "More references (JSON)",
+      "slot_date": "New delivery day",
+      "line1": "Address",
+      "line2": "Address, second line",
+      "district": "District",
+      "building_number": "Building number",
+      "city": "City",
+      "province": "Province",
+      "postal_code": "Postal code",
+      "country": "Country",
+      "raw_input": "Address as the customer wrote it",
+      "additional_directions": "Directions for the driver",
+      "sa_short_code": "Short national address",
+      "latitude": "Latitude",
+      "longitude": "Longitude",
+      "reason": "Reason"
+    },
+    "confirm": {
+      "cancelTitle": "Cancel this shipment?",
+      "cancelText": "Shipment {number} will not be delivered.",
+      "returnTitle": "Return this shipment?",
+      "returnText": "Shipment {number} goes back to the sender.",
+      "keep": "Go back"
+    },
+    "results": {
+      "shipment": "Open a shipment first.",
+      "operation": "Choose what to change.",
+      "blocked": "This change is no longer possible. Reload to see what is.",
+      "json": "The extra data is not valid JSON. Correct it and save again.",
+      "nothing": "Fill in at least one box.",
+      "fields": "These cannot be changed on this shipment: {fields}.",
+      "day": "Choose a day.",
+      "address": "Fill in the address, city and country.",
+      "notDone": "The change did not go through. Check the shipment before trying again.",
+      "unknown": "We do not know yet if the change went through. Check the shipment before trying again.",
+      "already": "This change was already made.",
+      "running": "The change is being made. Check the shipment in a moment.",
+      "done": {
+        "modify": "Details saved.",
+        "reschedule": "New delivery day set.",
+        "address": "Address saved.",
+        "cancel": "Shipment cancelled.",
+        "return": "Return started."
+      }
+    }
+  }
+}
