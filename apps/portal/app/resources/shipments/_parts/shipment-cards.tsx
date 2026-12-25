@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { UiShipmentPodAsset, UiShipmentTimelineEvent } from "@masarx/api";
 import { cn } from "@masarx/ui/client";
 import {
@@ -85,13 +85,23 @@ export function LatestUpdate({
   const t = useTranslations("portal.shipment");
   const format = useFormat();
   const label = useEventLabel();
+  const arabic = useLocale() === "ar";
   const latest = latestNote(history.data);
   if (!latest) return null;
+  const note = noteOf(latest);
+  // Notes keep the language they were written in, so an Arabic page leads with its own words for the event.
+  const foreign =
+    arabic && Boolean(note) && !/\p{Script=Arabic}/u.test(note);
   return (
     <div>
       <p className="text-lg font-semibold leading-snug">
-        <bdi>{noteOf(latest) || label(latest)}</bdi>
+        <bdi>{foreign || !note ? label(latest) : note}</bdi>
       </p>
+      {foreign ? (
+        <p>
+          <bdi lang="en">{note}</bdi>
+        </p>
+      ) : null}
       <p className="mt-0.5 text-ui-muted">
         {t("updated", { time: format.dateTime(latest.event_time) })}
       </p>
@@ -332,13 +342,20 @@ function ProofFile({
 
 export function ContentsCards({
   boxes,
-  references,
+  references: every,
   labels,
+  shown,
 }: {
   boxes: Side<Rows>;
   references: Side<Rows>;
   labels: Side<Rows>;
+  /** The reference the page already shows; the card lists the others. */
+  shown: string;
 }) {
+  const references = {
+    ...every,
+    data: every.data.filter((entry) => text(entry.reference_value) !== shown),
+  };
   const t = useTranslations("portal.shipment");
   const format = useFormat();
   const status = useShipmentStatus();

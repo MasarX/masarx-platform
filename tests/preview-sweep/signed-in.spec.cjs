@@ -10,9 +10,10 @@ const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
 const messages = require('../../packages/config/messages/' + locale + '.json');
 // Each Next.js app's empty Shipments title: Console keeps the resource wording, Portal names shipments.
+const portalShipments = require('../../apps/portal/messages/areas/' + locale + '/shipments.json');
 const emptyMessages = {
   console: messages.ui.resourcePage.table.empty,
-  portal: messages.ui.portalShipmentList.empty.title,
+  portal: portalShipments.empty,
 };
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
@@ -197,16 +198,21 @@ for (const app of ['console', 'console-v2', 'portal']) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
             const emptyMessage = emptyMessages[app];
-            const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
+            const empty = main.getByTestId(app === 'portal' ? 'portal-shipments' : app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
               hasText: emptyMessage,
             });
             await screenshot(page, 'empty', empty, empty.getByText(emptyMessage, { exact: true }));
           }
         });
-        await withPage(reader, 'error', page => screenshot(page, 'error',
-          page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
-        await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
-          v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
+        // The Portal list keeps its page and shows a refused or failed read in place of the rows.
+        const portalProblem = page => page.getByTestId('portal-shipments').getByRole('alert');
+        await withPage(reader, 'error', page => app === 'portal'
+          ? screenshot(page, 'error', portalProblem(page), portalProblem(page))
+          : screenshot(page, 'error', page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
+        await withPage('finance_viewer', 'denied', page => app === 'portal'
+          ? screenshot(page, 'denied', portalProblem(page), portalProblem(page))
+          : screenshot(page, 'denied',
+            v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
         if (!v2) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
           await withPage(reader, 'dashboard', async (page, release) => {

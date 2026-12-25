@@ -62,6 +62,8 @@ const isId = (key: string) => key === "id" || key.endsWith("_id");
 const isTime = (value: unknown) =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}([T ]|$)/.test(value);
 
+const NUMBER_ID = "resource-detail-primary-identifier";
+
 export function ShipmentDetail({
   id,
   core,
@@ -188,7 +190,6 @@ export function ShipmentDetail({
     {
       label: t("cash"),
       value: format.money(shipment.cod_amount, shipment.cod_currency),
-      mono: true,
     },
     { label: t("instructions"), value: text(shipment.special_instructions) },
   ];
@@ -228,7 +229,10 @@ export function ShipmentDetail({
           label: t("back"),
         }}
         title={
-          <bdi data-evidence-mask="record-id">
+          <bdi
+            data-evidence-mask="record-id"
+            data-testid={names.recipient ? undefined : NUMBER_ID}
+          >
             {names.recipient || tracking || t("title")}
           </bdi>
         }
@@ -236,7 +240,11 @@ export function ShipmentDetail({
           tracking ? (
             <span className="flex flex-wrap items-center gap-x-1">
               {names.recipient ? (
-                <bdi className="font-mono" data-evidence-mask="record-id">
+                <bdi
+                  className="font-mono"
+                  data-evidence-mask="record-id"
+                  data-testid={NUMBER_ID}
+                >
                   {tracking}
                 </bdi>
               ) : null}

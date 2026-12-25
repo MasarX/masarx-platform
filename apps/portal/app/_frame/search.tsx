@@ -211,7 +211,7 @@ export function Search({
                     <Icon name={hit.icon} className="text-ui-subtle" />
                     <span className="min-w-0 flex-1 truncate">
                       <bdi className="font-medium">{hit.label}</bdi>
-                      {hit.note ? <bdi className="ms-2 text-[13px] text-ui-subtle">{hit.note}</bdi> : null}
+                      {hit.note ? <span className="ms-2 text-[13px] text-ui-subtle"><bdi>{hit.note}</bdi></span> : null}
                     </span>
                     {hit.end}
                   </div>

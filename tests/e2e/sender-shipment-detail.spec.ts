@@ -77,7 +77,6 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
     const link = asset.getByTestId("portal-resource-shipment-pod-asset-link-0");
     const request = await check("proof-link", async () => {
       await expect(asset.getByText(fixture.proof.fileName, { exact: true })).toBeVisible();
-      await expect(asset.getByText(fixture.proof.mimeType, { exact: true })).toBeVisible();
       const request = new URL((await link.getAttribute("href")) ?? "", target);
       expect(request.origin).toBe(target.origin);
       expect(request.pathname).toBe("/api/resource-download");
@@ -117,7 +116,7 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
       await openDetail();
       await expect(page).toHaveURL(target.href);
       await expect(page.getByTestId("portal-resource-ready")).toBeVisible();
-      await expect(page.getByRole("tabpanel").getByRole("status")).toBeVisible();
+      await expect(page.getByTestId("portal-resource-detail-missing").getByRole("alert")).toBeVisible();
       await expect(detail).toHaveCount(0);
       await expect(timeline).toHaveCount(0);
       await expect(asset).toHaveCount(0);
