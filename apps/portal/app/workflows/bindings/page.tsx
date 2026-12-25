@@ -17,7 +17,7 @@ export default portalPage<PageProps>(async ({ me }, { searchParams }) => {
   const client = createServerClient({ allowCookieSet: false });
   const [bindings, events] = await Promise.all([
     client.rpc("ui_list_workflow_bindings_v1", { p_scope_type: scopeType, p_scope_id: scopeId }),
-    client.from("workflow_business_action_inventory_v1").select("binding_key, configurability_status, registered_stage_count").order("binding_key"),
+    client.rpc("ui_list_workflow_events_v1"),
   ]);
   const result = (bindings.data ?? {}) as Record<string, unknown>;
   const data: BindingData = {

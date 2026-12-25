@@ -52,7 +52,14 @@ describe("actions on many records", () => {
 
   test("answers keep the order of the records and one failure does not stop the rest", async () => {
     const progress: number[] = [];
-    const run = async (id: number) => (await new Promise((done) => setTimeout(done, id === 1 ? 20 : 1)), id === 2 ? "failed" : `ok ${id}`);
+    // The first record answers last.
+    let answerFirst = () => {};
+    const first = new Promise<void>((done) => (answerFirst = done));
+    const run = async (id: number) => {
+      if (id === 1) await first;
+      if (id === 3) answerFirst();
+      return id === 2 ? "failed" : `ok ${id}`;
+    };
     expect(await runEach([1, 2, 3], run, (done) => progress.push(done), 2)).toEqual(["ok 1", "failed", "ok 3"]);
     expect(progress).toEqual([1, 2, 3]);
   });
