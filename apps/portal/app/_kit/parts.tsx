@@ -191,7 +191,8 @@ export function Field({ label, hint, error, optional, children, htmlFor, classNa
     <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       <label htmlFor={htmlFor} className="font-medium">
         {label}
-        {optional ? <span className="ms-1.5 font-normal text-ui-subtle">{optional}</span> : null}
+        {/* The space keeps the last Arabic letter from joining the next word. */}
+        {optional ? <> <span className="ms-0.5 font-normal text-ui-subtle">{optional}</span></> : null}
       </label>
       {React.cloneElement(children, { id: htmlFor, "aria-describedby": note ? noteId : undefined, "aria-invalid": error ? true : undefined })}
       {note ? (
@@ -204,6 +205,6 @@ export function Field({ label, hint, error, optional, children, htmlFor, classNa
 }
 
 export const fieldClasses = cn(
-  "min-h-[44px] w-full rounded-[var(--ui-radius-control)] border border-ui-border-field bg-ui-surface px-3 text-base text-ui-ink placeholder:text-ui-subtle aria-invalid:border-ui-danger disabled:opacity-60 md:text-sm",
+  "min-h-[44px] w-full rounded-[var(--ui-radius-control)] border border-ui-border-field bg-ui-surface px-3 text-base text-ui-ink placeholder:text-ui-subtle aria-[invalid=true]:border-ui-danger disabled:opacity-60 md:text-sm",
   ring
 );
