@@ -236,7 +236,7 @@ BEGIN
      AND sc.resource_id = v_target.id
      AND sc.request_source = 'public_tracking'
      AND sc.request_type_key = v_request_type
-     AND sc.status = 'open'
+     AND sc.status IN ('open', 'in_progress')
    ORDER BY sc.created_at DESC
    LIMIT 1;
 
@@ -537,7 +537,7 @@ BEGIN
        AND sc.resource_id = v_target.id
        AND sc.request_source = 'public_tracking'
        AND sc.request_type_key = v_kind
-       AND sc.status = 'open'
+       AND sc.status IN ('open', 'in_progress')
      ORDER BY sc.created_at DESC
      LIMIT 1;
 
@@ -608,7 +608,8 @@ BEGIN
               END
           END,
           'decision_reason', CASE
-            WHEN state.readable AND state.state = 'rejected'
+            -- Only the reason of a real rejection. A request closed without a decision has none.
+            WHEN state.readable AND state.state = 'rejected' AND sc.request_outcome = 'rejected'
               THEN NULLIF(btrim(COALESCE(sc.metadata->>'review_reason', '')), '')
           END,
           'created_at', sc.created_at,
@@ -626,7 +627,7 @@ BEGIN
             OR (sc.requester_channel = 'portal_client' AND public.current_user_scope_type() = 'client') AS readable,
           CASE
             WHEN sc.status_reason = 'applied' OR sc.request_outcome = 'applied' THEN 'applied'
-            WHEN sc.status <> 'open' THEN 'rejected'
+            WHEN sc.status NOT IN ('open', 'in_progress') THEN 'rejected'
             WHEN sc.status_reason = 'apply_failed_pending_review' THEN 'apply_failed'
             ELSE 'pending_review'
           END AS state
@@ -698,7 +699,14 @@ BEGIN
     RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_not_found'));
   END IF;
 
-  IF v_case.status = 'resolved' AND v_case.status_reason = 'applied' THEN
+  -- Only an open request may be applied: one that was closed or canceled without a decision stays closed.
+  IF v_case.status NOT IN ('open', 'in_progress')
+     AND 'applied' IS DISTINCT FROM COALESCE(NULLIF(btrim(v_case.metadata->>'request_outcome'), ''), v_case.status_reason) THEN
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', 'request_closed'),
+      'current_snapshot', COALESCE(v_case.metadata->'current_snapshot', '{}'::jsonb));
+  END IF;
+
+  IF v_case.status NOT IN ('open', 'in_progress') THEN
     RETURN jsonb_build_object(
       'ok', TRUE,
       'support_case_id', v_case.id,
