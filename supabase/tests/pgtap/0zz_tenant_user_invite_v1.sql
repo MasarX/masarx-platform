@@ -562,6 +562,8 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_accept_v1(%L,%L,%L)',v_identity_request,v_identity_token,NULL),
     '42501','tenant_user_invite:recipient_session_required','suspended member cannot complete acceptance');
   EXECUTE 'SET LOCAL ROLE postgres'; UPDATE public.users SET status='active' WHERE id=v_target;
+  -- Suspending ended the session, so the person signs in again.
+  INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES(v_old_session,v_target,now(),now());
   PERFORM pg_temp.invite_actor(v_target,'authenticated',v_old_session); EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT is(api.tenant_user_invite_mailbox_accept_v1(v_identity_request,v_identity_token,NULL)->>'accepted','true',
     'active same-account recipient and token complete acceptance without a credential reset');
