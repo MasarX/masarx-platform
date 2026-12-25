@@ -38,6 +38,7 @@ import { MobileV2ManifestDetailScreen } from "./mobile-v2-manifest-detail-screen
 import { formatMobileV2Bay, formatMobileV2Number, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
 import { FxButton } from "./mobile-v2-primitives";
+import { useMobileV2Receiving } from "./mobile-v2-receiving";
 import { isMobileV2ListLoading, useMobileV2Rpc } from "./mobile-v2-rpc-hooks";
 import { MobileV2EODReconSheet } from "./mobile-v2-sheet-eod-recon";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
@@ -114,6 +115,8 @@ export interface UseMobileV2HubInput {
   readonly routeRunId: string | null;
   readonly sortEnabled: boolean;
   readonly hasUnsentScans: boolean;
+  readonly deviceId: string | null;
+  readonly online: boolean;
   readonly clearScans: () => void;
   readonly setScanAction: (action: string) => void;
   readonly notify: (message: string, kind: "success" | "info" | "warning" | "danger") => void;
@@ -125,6 +128,7 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
   const rpc = useMobileV2Rpc();
   const isShowcase = rpc.supabase === null;
   const write = useHubWrite();
+  const receiving = useMobileV2Receiving(input);
 
   const [bayId, setBayId] = React.useState("");
   const [bayReturnTab, setBayReturnTab] = React.useState("mobile-bay-board");
@@ -382,8 +386,14 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
               plannedArrive: t.plannedArrive,
             }))}
             onSelectTruck={(id) => {
-              if (dockRead.data?.trucks.find((t) => t.id === id)?.stage === "in-transit") {
+              const chosen = dockRead.data?.trucks.find((t) => t.id === id);
+              if (chosen?.stage === "in-transit") {
                 notify(copy.notArrived, "info");
+                return;
+              }
+              // With a parcel list, unloading is one scan for each parcel.
+              if (chosen?.stage === "gate-out" && chosen.received !== null) {
+                receiving.open({ type: "trip", id: chosen.id, code: chosen.code }, "mobile-inbound-dock");
                 return;
               }
               setTruckId(id);
@@ -444,7 +454,10 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
         setSheetError(copy.sealMismatch);
         return;
       }
-      if (step === "check-seal") {
+      if (step === "check-seal" && truck.received !== null) {
+        notify(strings.receiving.sealRecorded, "success");
+        receiving.open({ type: "trip", id: truck.id, code: truck.code }, "mobile-inbound-dock");
+      } else if (step === "check-seal") {
         notify(copy.sealAccepted, "success");
       } else {
         const missing = typeof answer.missing === "number" ? answer.missing : 0;
@@ -603,11 +616,12 @@ export function useMobileV2Hub(input: UseMobileV2HubInput) {
           notify(copy.reportSent, "success");
         }, setSheetError)}
       />
+      {receiving.sheet}
     </>
   );
 
   return {
-    screen: buildScreen(),
+    screen: receiving.screen ?? buildScreen(),
     sheets,
     openBay,
     openScan,

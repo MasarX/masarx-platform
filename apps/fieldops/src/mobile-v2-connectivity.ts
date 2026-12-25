@@ -22,6 +22,7 @@
 // All functions here are pure / React-free so the jest unit runner can
 // cover them without rendering a React Native tree.
 
+import { RECEIVE_PIECE_RPC, readReceivingRefusal, type ReceivingRefusal } from "./mobile-receiving-refusal";
 import { isRouteLoadNotPlannedError } from "./mobile-route-load-refusal";
 
 /**
@@ -212,6 +213,7 @@ export type MobileV2SyncQueueEntryKind =
   | "stop.failed"
   | "cash.drop"
   | "comm.send"
+  | "receive.scan"
   | "other";
 
 export type MobileV2SyncQueueEntryStatus = "queued" | "retrying" | "sent" | "failed";
@@ -224,7 +226,7 @@ export interface MobileV2SyncQueueDisplayEntry {
   readonly status: MobileV2SyncQueueEntryStatus;
   readonly retryCount: number;
   /** Set when the server refused the command for a known reason the queue explains (#2186). */
-  readonly refusal?: "route_load_not_planned";
+  readonly refusal?: "route_load_not_planned" | ReceivingRefusal;
 }
 
 export interface MobileV2RawOutboxSyncEntry extends MobileV2RawOutboxEntry {
@@ -275,6 +277,7 @@ function resolveOutboxStopLabel(
     return "cash-drop";
   }
   if (args === undefined) return "pending-write";
+  if (name === RECEIVE_PIECE_RPC) return readStringField(readObject(args.p_scan) ?? {}, "barcode") ?? "pending-write";
   const direct =
     readStringField(args, "p_stop_id") ??
     readStringField(args, "p_route_stop_id") ??
@@ -300,6 +303,7 @@ function resolveOutboxKind(entry: MobileV2RawOutboxSyncEntry): MobileV2SyncQueue
   if (isCashDropRpc(rpc)) {
     return "cash.drop";
   }
+  if (rpc === RECEIVE_PIECE_RPC) return "receive.scan";
   if (rpc === "submit_fieldops_proof_v1") {
     const outcome = typeof args?.p_outcome === "string" ? args.p_outcome.trim().toLowerCase() : "";
     const action = typeof args?.p_action === "string" ? args.p_action.trim().toLowerCase() : "";
@@ -338,6 +342,7 @@ export function projectMobileV2SyncQueueEntries(
   for (const entry of entries) {
     const status = resolveOutboxSyncStatus(entry.status);
     if (status === null) continue;
+    const receivingRefusal = entry.rpc === RECEIVE_PIECE_RPC ? readReceivingRefusal(entry.last_error) : null;
     const createdMs = Date.parse(entry.created_at);
     out.push(
       Object.freeze({
@@ -352,7 +357,7 @@ export function projectMobileV2SyncQueueEntries(
             : 0,
         ...(typeof entry.last_error === "string" && isRouteLoadNotPlannedError(entry.last_error)
           ? { refusal: "route_load_not_planned" as const }
-          : {}),
+          : receivingRefusal !== null ? { refusal: receivingRefusal } : {}),
       }),
     );
   }

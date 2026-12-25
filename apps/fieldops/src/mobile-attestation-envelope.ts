@@ -259,6 +259,9 @@ export type MobileAttestRpcDeps = {
   fallbackResourceId: string | null;
 };
 
+/** RPCs that write through a covered one: the server checks their envelope under that RPC's name. */
+const ATTESTED_AS: Readonly<Record<string, string>> = { receive_fieldops_piece_v1: "record_scan_event_v1" };
+
 /**
  * The V2 shell's attestation step: reads the policy, and only for an RPC in
  * its enforce_rpcs builds a fresh envelope at send time (challenges are
@@ -268,7 +271,8 @@ export function createMobileAttestRpc(
   deps: MobileAttestRpcDeps,
 ): (rpc: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> {
   const build = createMobileAttestationEnvelopeBuilder(deps.storage);
-  return async (rpc, params) => {
+  return async (calledRpc, params) => {
+    const rpc = ATTESTED_AS[calledRpc] ?? calledRpc;
     const row = asObject(await deps.readPolicyRow());
     const policy = normalizeMobileAttestationPolicy(row?.value ?? null);
     if (!shouldEnforceAttestationForRpc(policy, rpc)) return params;
