@@ -2642,5 +2642,7 @@ button.activity-row:hover { background: var(--paper-2); }
 @media print {
   body:has(.saas-invoice) * { visibility: hidden; }
   .saas-invoice, .saas-invoice * { visibility: visible !important; }
-  .saas-invoice { position: fixed; inset: 0; padding: 0; color: #000; background: #fff; }
+  /* The side panel is moved with a transform, which would hold the invoice inside it. */
+  .drawer:has(.saas-invoice) { transform: none !important; animation: none !important; position: absolute; inset: 0; width: 100%; max-width: none; height: auto; overflow: visible; }
+  .saas-invoice { position: absolute; inset-block-start: 0; inset-inline: 0; padding: 0; color: #000; background: #fff; }
 }

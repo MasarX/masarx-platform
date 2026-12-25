@@ -10,7 +10,7 @@ import { PlansModule } from '../plans';
 
 const OWN = ['saas_billing.read', 'saas_billing.write'];
 const STAFF = ['saas_plans.read', 'saas_plans.write'];
-const staff = (capabilities = STAFF) => ({ capabilities, user: { access_scope_type: 'platform' } });
+const staff = (capabilities = STAFF) => ({ capabilities, user: { access_scope_type: 'platform' as const } });
 // Names people typed and codes are data, so they stay as they were entered.
 const DATA = [
   'MasarX',

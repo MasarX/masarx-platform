@@ -111,6 +111,8 @@ const ROUTES = [
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook
   // parity feature-flag management surface.
   ['platform-feature-flags', '/platform/feature-flags'],
+  ['platform-subscription', '/platform/subscription'],
+  ['platform-plans', '/platform/plans'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk/Front/Linear-triage parity
   // 3-pane support cases triage surface.
   ['support-cases', '/support/cases'],
