@@ -64,7 +64,9 @@
     "failed": "Failed",
     "pending": "Pending",
     "billing": "To pay",
-    "payout": "To receive"
+    "payout": "To receive",
+    "terminated": "Ended",
+    "revoked": "Taken back"
   },
   "words": {
     "sar": "SAR",
@@ -138,7 +140,9 @@
     "paid": "Payment",
     "owner": "Shipments belong to",
     "reason": "Why this partner",
-    "notes": "Notes"
+    "notes": "Notes",
+    "endedBy": "Ended by",
+    "endReason": "Why it ended"
   },
   "technical": {
     "contract": "Contract ID",
@@ -283,6 +287,53 @@
     "offer_not_open": "This offer was withdrawn, answered or has run out. Send a new one.",
     "request_already_awarded": "This request was already awarded.",
     "amount_invalid": "This price is not valid. It must be above zero.",
-    "work_package_not_open": "This work has already ended."
+    "work_package_not_open": "This work has already ended.",
+    "reason_required": "Write a reason.",
+    "change_empty": "Change the price or the notes first.",
+    "contract_not_active": "This contract is no longer running, so it cannot be changed or ended.",
+    "change_already_pending": "Another change is waiting for an answer. Finish it first.",
+    "change_not_pending": "This change was already answered or replaced. Close this window and check the contract.",
+    "change_not_yours_to_answer": "The other company answers this."
+  },
+  "optional": "Optional",
+  "withdrawAward": {
+    "open": "Take award back",
+    "title": "Take this award back?",
+    "text": "{partner} can no longer accept it. The request opens for offers again, and the partner sees the reason.",
+    "done": "Award taken back."
+  },
+  "end": {
+    "open": "End contract",
+    "title": "End this contract?",
+    "text": "Work that is not finished is cancelled and nothing is paid. This cannot be undone.",
+    "done": "Contract ended.",
+    "disputed": "A dispute is open. The contract can end once it is closed."
+  },
+  "change": {
+    "open": "Ask for a change",
+    "text": "The contract stays as it is until the other company agrees.",
+    "send": "Send",
+    "now": "Now {amount}",
+    "newPrice": "Price in {currency}",
+    "reason": "Reason, shown to the other company",
+    "done": "Sent. Waiting for the other company.",
+    "waiting": "You asked for a change. Waiting for the other company.",
+    "asked": "{company} asks for a change.",
+    "price": "Price: from {from} to {to}",
+    "priceNew": "New price: {to}",
+    "keeps": "The contract stays as it is.",
+    "approve": "Agree",
+    "reject": "Decline",
+    "withdraw": "Take back",
+    "confirm": {
+      "approve": "Agree to this change?",
+      "reject": "Decline this change?",
+      "withdraw": "Take your change back?"
+    },
+    "answered": {
+      "approve": "Contract changed.",
+      "reject": "Change declined.",
+      "withdraw": "Change taken back."
+    }
   }
 }

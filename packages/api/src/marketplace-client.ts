@@ -278,6 +278,46 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
             }
           : {}),
       }),
+    /** Takes an award back before the partner answers; the request opens for offers again. */
+    marketplaceWithdrawAward: (params: { awardId: string; reason: string }) =>
+      rpc<MarketplaceRpcResult>("marketplace_award_withdraw_v1", {
+        p_award_id: params.awardId,
+        p_reason: params.reason,
+      }),
+    marketplaceTerminateContract: (params: {
+      contractId: string;
+      reason: string;
+      metadata?: Record<string, unknown> | null;
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_terminate_v1", {
+        p_contract_id: params.contractId,
+        p_reason: params.reason,
+        p_metadata: params.metadata ?? {},
+      }),
+    /** Asks the other company for another price or other notes; null keeps what is agreed. */
+    marketplaceProposeContractChange: (params: {
+      contractId: string;
+      amount: number | null;
+      notes: string | null;
+      reason: string;
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_change_propose_v1", {
+        p_contract_id: params.contractId,
+        p_amount: params.amount,
+        p_notes: params.notes,
+        p_reason: params.reason,
+      }),
+    /** The change id is the one on screen: a newer change needs a new look. */
+    marketplaceRespondContractChange: (params: {
+      contractId: string;
+      changeId: string;
+      decision: "approve" | "reject" | "withdraw";
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_change_respond_v1", {
+        p_contract_id: params.contractId,
+        p_change_id: params.changeId,
+        p_decision: params.decision,
+      }),
     marketplaceMaterializeWorkPackage: (params: {
       workPackageId?: string | null;
       awardId?: string | null;

@@ -14,7 +14,7 @@ import {
 import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, NoAccess, ReadFailed, ShortList, usePriceText, useStatus, useWord } from "../../_partner/shared";
 
 const TEST_ID = "portal-marketplace-provider-workboard";
-const CLOSED = ["completed", "settled", "rejected", "cancelled"];
+const CLOSED = ["completed", "settled", "rejected", "cancelled", "terminated"];
 const SCORES = ["5", "4", "3", "2", "1"];
 
 type Dialog =

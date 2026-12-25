@@ -74,6 +74,24 @@ describe("attachMarketplaceClient", () => {
     ]);
   });
 
+  it("maps award withdrawal and contract changes to the argument names of the server", async () => {
+    const calls: Array<{ fn: string; args: Record<string, unknown> | undefined }> = [];
+    const client = attachMarketplaceClient(async <T,>(fn: string, args?: Record<string, unknown>) => {
+      calls.push({ fn, args });
+      return { ok: true } as T;
+    });
+    await client.marketplaceWithdrawAward({ awardId: "a1", reason: "Plans changed" });
+    await client.marketplaceTerminateContract({ contractId: "c1", reason: "No vans" });
+    await client.marketplaceProposeContractChange({ contractId: "c1", amount: 95, notes: null, reason: "More stops" });
+    await client.marketplaceRespondContractChange({ contractId: "c1", changeId: "ch1", decision: "approve" });
+    expect(calls).toEqual([
+      { fn: "marketplace_award_withdraw_v1", args: { p_award_id: "a1", p_reason: "Plans changed" } },
+      { fn: "marketplace_contract_terminate_v1", args: { p_contract_id: "c1", p_reason: "No vans", p_metadata: {} } },
+      { fn: "marketplace_contract_change_propose_v1", args: { p_contract_id: "c1", p_amount: 95, p_notes: null, p_reason: "More stops" } },
+      { fn: "marketplace_contract_change_respond_v1", args: { p_contract_id: "c1", p_change_id: "ch1", p_decision: "approve" } },
+    ]);
+  });
+
   it("maps review, provider opt-in, award, materialization, and dispute calls to canonical RPC args", async () => {
     const calls: Array<{ fn: string; args: Record<string, unknown> | undefined }> = [];
     const rpc = async <T,>(fn: string, args?: Record<string, unknown>) => {
