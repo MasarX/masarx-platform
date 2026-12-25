@@ -54,9 +54,15 @@ export function createMemoryOutboxStore(initialEntries: readonly OutboxEntry[] =
     list: async (params = {}) => {
       const statuses = Array.isArray(params.status) ? new Set(params.status) : null;
       const limit = normalizeOutboxLimit(params.limit, 200);
+      const before = params.before;
       const out = [...entries.values()]
         .filter((entry) => (statuses ? statuses.has(entry.status) : true))
-        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+        .filter((entry) => !before || entry.created_at < before.created_at
+          || (entry.created_at === before.created_at && entry.id < before.id))
+        .sort((a, b) => {
+          if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
+          return a.id < b.id ? 1 : -1;
+        })
         .slice(0, limit)
         .map(cloneOutboxEntry);
       return out;
@@ -124,7 +130,10 @@ export function createMemoryOutboxStore(initialEntries: readonly OutboxEntry[] =
 
       entries.set(id, next);
     },
-    remove: async (id) => {
+    remove: async (id, expected) => {
+      const current = entries.get(id);
+      if (expected && (!current || current.status !== expected.status || current.created_at !== expected.created_at
+        || current.updated_at !== expected.updated_at)) return;
       entries.delete(id);
     },
     clear: async (params = {}) => {

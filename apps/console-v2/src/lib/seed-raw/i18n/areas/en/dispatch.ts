@@ -194,6 +194,7 @@ const messages = {
       scannerUnavailable: 'There is nothing to open for this code',
       scannerNotActionable: 'This code cannot be used on this run',
       loadScanFailed: 'Load scan could not be recorded. Try again.',
+      loadScanRouteNotPlanned: 'Load scan refused: this route is no longer planned. Record a missing parcel or a discrepancy with a reason instead.',
       unexpectedFailed: 'Unexpected scan could not be recorded. Try again.',
       dropProof: 'Drop an image or PDF proof file',
       closeoutSaving: 'The stop is already being saved',

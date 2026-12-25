@@ -34,9 +34,12 @@ beforeAll(async () => {
   ]);
 });
 
-function loadWorker({ payload, status, body, headers }) {
+function loadWorker({ payload, status, body, headers, recipientMessage = false, executeEgress }) {
   const requests = [];
-  const spec = {
+  const spec = recipientMessage ? {
+    url: 'https://example.invalid/send', method: 'POST', headers: {}, body: payload,
+    sensitive_recipient_message: true,
+  } : {
     url: endpoint, method: 'POST', headers: {}, body: payload, renderer_credential_ref: randomUUID(),
   };
   const send = jest.fn(async () => Response.json(body, { status, headers }));
@@ -51,6 +54,9 @@ function loadWorker({ payload, status, body, headers }) {
           if (name === 'get_claimed_edge_job_call_spec_v1') {
             return { data: headers[transportHeader] === '1' ? spec : null };
           }
+          if (name === 'resolve_effective_outbound_egress_policy_v1') {
+            return { data: { enforce: true, policy: { follow_redirects: true } } };
+          }
           return {};
         },
       }),
@@ -60,7 +66,9 @@ function loadWorker({ payload, status, body, headers }) {
     './_shared/inline-outbound-wake.mjs': inlineWake,
     './renderer-auth.mjs': rendererAuth,
     './proxy.mjs': { createGuardedProxyFetch: () => undefined },
-    './egress.mjs': { executeBoundedEgress: (args) => egress.executeBoundedEgress({ ...args, directFetch: send }) },
+    './egress.mjs': {
+      executeBoundedEgress: executeEgress ?? ((args) => egress.executeBoundedEgress({ ...args, directFetch: send })),
+    },
     './_shared/mod.mjs': {
       logStructured,
       readEnv: (key) => ({
@@ -125,4 +133,51 @@ test.each([
     name: 'mark_claimed_edge_job_failure_v1', args: { p_status_code: status, p_error: 'renderer_gateway_rejected' },
   });
   expect(requests.every(({ headers }) => headers[transportHeader] === '1')).toBe(true);
+});
+
+describe('protected recipient messages', () => {
+  test.each([200, 503])('redacts provider response %s from the result and settlement', async (status) => {
+    const message = 'Synthetic recipient message ' + randomUUID();
+    const success = status === 200;
+    const executeEgress = jest.fn(async () => ({
+      status, completed: success, body: { echo: message }, headers: { 'x-echo': message },
+      error: success ? undefined : message, latency_ms: 17,
+    }));
+    const { execute, requests, logStructured } = loadWorker({
+      payload: { message }, recipientMessage: true, executeEgress,
+    });
+    const result = await execute(randomUUID(), randomUUID());
+    expect(result).toMatchObject({
+      success, result: { status, headers: {}, body: null, latency_ms: 17,
+        error: success ? undefined : 'recipient_message_dispatch_failed' },
+    });
+    expect(executeEgress).toHaveBeenCalledTimes(1);
+    expect(executeEgress.mock.calls[0][0]).toMatchObject({
+      policy: { followRedirects: false }, body: JSON.stringify({ message }),
+    });
+    expect(requests.at(-1)).toMatchObject({
+      name: success ? 'mark_claimed_edge_job_success_v1' : 'mark_claimed_edge_job_failure_v1',
+      args: {
+        p_status_code: status, p_headers: {}, p_body: null, p_latency_ms: 17,
+        ...(!success && { p_error: 'recipient_message_dispatch_failed' }),
+      },
+    });
+    expect(JSON.stringify({ requests, result, logs: logStructured.mock.calls })).not.toContain(message);
+  });
+
+  test('replaces thrown transport errors before reporting them', async () => {
+    const message = 'Synthetic transport diagnostic ' + randomUUID();
+    const { execute, requests, logStructured } = loadWorker({
+      payload: { message }, recipientMessage: true, executeEgress: jest.fn().mockRejectedValue(new Error(message)),
+    });
+    const result = await execute(randomUUID(), randomUUID());
+    expect(result).toMatchObject({
+      success: false, result: { status: 0, headers: {}, body: null, error: 'recipient_message_dispatch_failed' },
+    });
+    expect(requests.at(-1)).toMatchObject({
+      name: 'mark_claimed_edge_job_failure_v1',
+      args: { p_status_code: 0, p_headers: {}, p_body: null, p_error: 'recipient_message_dispatch_failed' },
+    });
+    expect(JSON.stringify({ requests, result, logs: logStructured.mock.calls })).not.toContain(message);
+  });
 });

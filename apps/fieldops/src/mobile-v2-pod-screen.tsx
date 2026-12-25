@@ -396,7 +396,8 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       const photo = await camera.takePictureAsync({
         quality: 0.55,
         base64: true,
-        skipProcessing: true,
+        // Apply the camera orientation before public tracking strips EXIF.
+        skipProcessing: cameraCapture.kind !== "photo",
         // expo-camera on web returns PNG unless told otherwise, and tracking hides a photo whose type does not match.
         imageType: "jpg",
       }) as Record<string, unknown>;

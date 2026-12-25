@@ -74,6 +74,7 @@ import { assignmentLabel, stopKindLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
+import { routeLoadScanFailureKey } from './route-load-scan';
 import {
   ui_get_resource_v1,
   ui_list_resource_complete,
@@ -1902,7 +1903,9 @@ export function DispatchModule() {
             pushToast(disabledReason, 'warn');
             return;
           }
-          recordLoadScan(stop).catch(() => pushToast(t('dispatch.toast.loadScanFailed'), 'danger'));
+          recordLoadScan(stop).catch((err) =>
+            pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')), 'danger'),
+          );
         },
       },
       {
@@ -1999,7 +2002,7 @@ export function DispatchModule() {
           try {
             await recordLoadScan(stop, match.code);
           } catch (err) {
-            pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
+            pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.loadScanFailed')), 'danger');
             throw err;
           }
         }}
@@ -2007,7 +2010,7 @@ export function DispatchModule() {
           try {
             await recordUnexpectedLoadScan(scan);
           } catch (err) {
-            pushToast(t('dispatch.toast.unexpectedFailed'), 'danger');
+            pushToast(t(routeLoadScanFailureKey(err, 'dispatch.toast.unexpectedFailed')), 'danger');
             throw err;
           }
         }}

@@ -128,6 +128,12 @@ BEGIN
   INSERT INTO public.shipment_holds (organization_id, parcel_id, reported_by_user_id, severity_id, status, created_at)
   VALUES (other_org, first_box, foreign_driver, 'wet', 'open', now() + INTERVAL '5 seconds');
 
+  INSERT INTO public.artifacts (organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata)
+  VALUES (org, 'fieldops-evidence', 'damage-hold/1767.jpg', driver, 'fieldops_mobile_v2',
+    jsonb_build_object('surface', 'mobile_v2_damage_hold', 'artifact_kind', 'photo', 'parcel_id', second_box, 'route_stop_id', stop));
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  VALUES ('fieldops-evidence', 'damage-hold/1767.jpg', driver);
+
   -- Submit a real damage hold on second_box as the assigned driver (with mixed case + padding).
   PERFORM set_config('request.jwt.claim.sub', driver::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
