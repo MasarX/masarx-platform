@@ -480,7 +480,8 @@ BEGIN
         'renderer_credential_ref', v_job.renderer_credential_ref
       );
     END IF;
-    IF v_job.context->>'source' = 'fieldops_hub_pickup'
+    -- An older worker would keep a provider answer that repeats a one-time code.
+    IF v_job.context->>'source' IN ('fieldops_hub_pickup', 'user_phone_code')
       AND (NULLIF(current_setting('request.headers', true), '')::jsonb->>'x-masarx-hub-pickup-transport') IS DISTINCT FROM '1' THEN
       UPDATE public.outbound_calls SET status = 'pending_edge', scheduled_at = lease_expires_at,
         lease_expires_at = NULL, edge_lease_token = NULL WHERE id = p_job_id;
@@ -516,6 +517,10 @@ BEGIN
       v_dispatch := jsonb_set(v_dispatch, '{body}', public.fieldops_hub_pickup_dispatch_body_v1(
         p_job_id, COALESCE(v_dispatch->'body', v_spec->'body', '{}'::jsonb)));
       IF v_dispatch IS NULL THEN RAISE EXCEPTION 'hub_pickup_message_unavailable'; END IF;
+    ELSIF v_job.context->>'source' = 'user_phone_code' THEN
+      v_dispatch := jsonb_set(v_dispatch, '{body}', public.user_phone_code_dispatch_body_v1(
+        p_job_id, COALESCE(v_dispatch->'body', v_spec->'body', '{}'::jsonb)));
+      IF v_dispatch IS NULL THEN RAISE EXCEPTION 'phone_code_unavailable'; END IF;
     END IF;
   EXCEPTION
     WHEN others THEN
@@ -596,7 +601,7 @@ BEGIN
     jsonb_build_object('http_allowed_host',
       substring(lower((v_spec->>'url') COLLATE "C") FROM '^http://([a-z0-9.-]+)'))
   ELSE '{}'::jsonb END
-  || CASE WHEN v_job.context->>'source' = 'fieldops_hub_pickup' THEN
+  || CASE WHEN v_job.context->>'source' IN ('fieldops_hub_pickup', 'user_phone_code') THEN
     jsonb_build_object('sensitive_recipient_message', true)
   ELSE '{}'::jsonb END
   || CASE WHEN v_signing <> '[]'::jsonb THEN jsonb_build_object('signing_secrets', v_signing)

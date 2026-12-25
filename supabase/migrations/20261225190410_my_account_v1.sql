@@ -24,7 +24,10 @@ SELECT ld.id, v.value, v.label, 'active', v.sort_order, v.metadata::jsonb
     ('task_assigned', 'Task assigned', 40,
       '{"scopes":["tenant"],"text":{"en":"A task was assigned to you.","ar":"تم إسناد مهمة إليك."}}'),
     ('request_assigned', 'Request assigned', 50,
-      '{"scopes":["tenant"],"text":{"en":"A support request was assigned to you.","ar":"تم إسناد طلب دعم إليك."}}')
+      '{"scopes":["tenant"],"text":{"en":"A support request was assigned to you.","ar":"تم إسناد طلب دعم إليك."}}'),
+    -- Not an event to follow: the wording of the message that confirms a phone number.
+    ('phone_code', 'Phone confirmation code', 60,
+      '{"scopes":[],"text":{"en":"Your confirmation code is {{code}}. It works for 10 minutes. Do not share it.","ar":"رمز التأكيد هو {{code}}. يعمل لمدة 10 دقائق. لا تشاركه مع أحد."}}')
   ) AS v(value, label, sort_order, metadata)
  WHERE ld.category = 'user_notice_event'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
@@ -35,6 +38,8 @@ ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 CREATE TABLE public.user_account_preferences (
   user_id UUID PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
   phone_number TEXT CHECK (phone_number ~ '^\+[1-9][0-9]{7,14}$'),
+  -- Set when the person entered a code that was sent to this number. A changed number clears it.
+  phone_verified_at TIMESTAMPTZ,
   language TEXT,
   notices JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(notices) = 'object'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -49,6 +54,31 @@ CREATE TRIGGER trg_user_account_preferences_set_updated_at BEFORE UPDATE ON publ
 INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
 VALUES ('public', 'user_account_preferences', TRUE, TRUE, FALSE,
   'Own phone number, message language and notice choices of each person. Reached only through my_account_v1 functions.');
+
+-- One row for each code a person asked for. The code itself is made when the message leaves and only its hash is kept.
+CREATE TABLE public.user_phone_codes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  phone_number TEXT NOT NULL,
+  outbound_call_id UUID REFERENCES public.outbound_calls(id) ON DELETE SET NULL,
+  code_hash TEXT,
+  expires_at TIMESTAMPTZ,
+  attempts SMALLINT NOT NULL DEFAULT 0,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX idx_user_phone_codes_user ON public.user_phone_codes (user_id, created_at DESC);
+CREATE INDEX idx_user_phone_codes_phone ON public.user_phone_codes (phone_number, created_at DESC);
+CREATE INDEX idx_user_phone_codes_organization ON public.user_phone_codes (organization_id, created_at DESC);
+CREATE INDEX idx_user_phone_codes_call ON public.user_phone_codes (outbound_call_id);
+ALTER TABLE public.user_phone_codes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.user_phone_codes FROM PUBLIC, anon, authenticated, service_role;
+CREATE POLICY user_phone_codes_internal ON public.user_phone_codes
+  AS RESTRICTIVE FOR ALL TO service_role USING (false) WITH CHECK (false);
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public', 'user_phone_codes', TRUE, FALSE, FALSE,
+  'Hashed one-time codes that confirm a person''s own phone number. Reached only through my_account_phone_code functions.');
 
 -------------------------------------------------------------------------------
 -- 3) Owner-only helpers.
@@ -92,6 +122,69 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.enqueue_detached_outbound_call_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
 
+-- Whether the holder of this number told the organization to stop on this channel, under any client. Recipients may
+-- be stored with 00 or in the local form (see normalize_phone_number_e164_v1).
+CREATE FUNCTION public.user_phone_opted_out_v1(p_organization_id UUID, p_phone_number TEXT, p_channel TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.recipients r
+     WHERE r.organization_id = p_organization_id
+       AND public.normalize_phone_number(r.phone_number) = ANY (ARRAY[
+         public.normalize_phone_number(p_phone_number),
+         '00' || public.normalize_phone_number(p_phone_number),
+         CASE WHEN p_phone_number LIKE '+966%' THEN '0' || substr(p_phone_number, 5) END])
+       AND (COALESCE(r.communication_preferences->(p_channel || '_opt_in'), 'true'::jsonb) <> 'true'::jsonb
+         OR COALESCE(r.communication_preferences #> ARRAY[p_channel, 'enabled'], 'true'::jsonb) <> 'true'::jsonb
+         OR EXISTS (SELECT 1 FROM public.recipient_preferences rp
+              WHERE rp.recipient_id = r.id AND rp.channel = p_channel AND rp.opted_out)));
+$function$;
+REVOKE ALL ON FUNCTION public.user_phone_opted_out_v1(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Queue one message to one person in that person's language. Returns NULL when there is no way to send it.
+CREATE FUNCTION public.user_notice_queue_v1(p_event TEXT, p_user_id UUID, p_channel TEXT, p_values JSONB, p_context JSONB)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  v_person RECORD;
+  v_wording JSONB;
+  v_route public.operation_templates;
+  v_text TEXT;
+  v_context JSONB;
+  v_body JSONB;
+BEGIN
+  SELECT u.organization_id, u.email, u.full_name, p.phone_number, COALESCE(p.language, 'en') AS language INTO v_person
+    FROM public.users u JOIN public.user_account_preferences p ON p.user_id = u.id WHERE u.id = p_user_id;
+  v_route := public.user_notice_route_v1(v_person.organization_id, p_channel);
+  IF v_route.id IS NULL OR (p_channel <> 'email' AND v_person.phone_number IS NULL) THEN RETURN NULL; END IF;
+  SELECT lv.metadata->'text' INTO v_wording FROM public.lookup_values lv
+    JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+   WHERE ld.category = 'user_notice_event' AND lv.value = p_event AND lv.organization_id IS NULL;
+  v_context := jsonb_strip_nulls(p_values || jsonb_build_object(
+    'recipient_name', v_person.full_name, 'channel', p_channel,
+    'status_label', p_values->'status_labels'->v_person.language,
+    'recipient_email', CASE WHEN p_channel = 'email' THEN v_person.email END,
+    'recipient_phone', CASE WHEN p_channel <> 'email' THEN v_person.phone_number END)) - 'status_labels';
+  SELECT mt.body_template INTO v_text FROM public.message_templates mt
+   WHERE mt.organization_id = v_person.organization_id AND mt.template_name = 'user_notice.' || p_event
+     AND mt.channel = p_channel AND mt.language = v_person.language AND NOT mt.archived
+     -- A confirmation message is useless without its code.
+     AND (p_event <> 'phone_code' OR mt.body_template ~ '\{\{\s*code\s*\}\}')
+   ORDER BY mt.updated_at DESC LIMIT 1;
+  v_text := public.render_template(to_jsonb(COALESCE(v_text, v_wording->>v_person.language, v_wording->>'en')), v_context) #>> '{}';
+  IF NULLIF(btrim(v_text), '') IS NULL THEN RETURN NULL; END IF;
+  v_context := v_context || jsonb_build_object('message_text', v_text);
+  v_body := CASE WHEN v_route.body_template IS NULL THEN jsonb_build_object('message_text', v_text,
+      'recipient', jsonb_strip_nulls(jsonb_build_object('phone_number', v_context->'recipient_phone', 'email', v_context->'recipient_email')))
+    ELSE public.render_template(v_route.body_template, v_context) END;
+  RETURN public.enqueue_detached_outbound_call_v1(jsonb_build_object(
+    'call_type', v_route.call_type, 'target_type', 'provider', 'target_id', v_route.provider_id,
+    'method', v_route.method, 'url', v_route.url_template,
+    'headers', COALESCE(public.render_template(v_route.headers_template, v_context), '{}'::jsonb), 'body', v_body,
+    'context', jsonb_build_object('source', 'user_notice', 'notice_event', p_event, 'notice_user_id', p_user_id,
+      'organization_id', v_person.organization_id, 'channel', p_channel, 'operation_template_id', v_route.id) || p_context));
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.user_notice_queue_v1(TEXT, UUID, TEXT, JSONB, JSONB) FROM PUBLIC, anon, authenticated, service_role;
+
 -- Tell every person who follows the event and may see its subject. p_user_id names one person; otherwise the
 -- people of the client, and of the sender when the subject has one.
 CREATE FUNCTION public.user_notice_send_v1(p_event TEXT, p_organization_id UUID, p_client_id UUID, p_sender_id UUID,
@@ -100,10 +193,6 @@ RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, ext
 DECLARE
   v_person RECORD;
   v_event JSONB;
-  v_route public.operation_templates;
-  v_language TEXT;
-  v_text TEXT;
-  v_context JSONB;
   v_sent INTEGER := 0;
 BEGIN
   SELECT lv.metadata INTO v_event FROM public.lookup_values lv
@@ -112,7 +201,7 @@ BEGIN
   IF v_event IS NULL THEN RETURN 0; END IF;
 
   FOR v_person IN
-    SELECT u.id, u.email, u.full_name, p.phone_number, COALESCE(p.language, 'en') AS language, c.channel
+    SELECT u.id, p.phone_number, p.phone_verified_at, c.channel
       FROM public.users u
       JOIN public.user_account_preferences p ON p.user_id = u.id
       CROSS JOIN LATERAL jsonb_array_elements_text(p.notices->p_event) AS c(channel)
@@ -123,32 +212,13 @@ BEGIN
        -- Nobody needs a message about the own action.
        AND u.id IS DISTINCT FROM auth.uid()
   LOOP
-    v_route := public.user_notice_route_v1(p_organization_id, v_person.channel);
-    CONTINUE WHEN v_route.id IS NULL OR (v_person.channel <> 'email' AND v_person.phone_number IS NULL);
-    v_language := v_person.language;
-    v_context := jsonb_strip_nulls(p_values || jsonb_build_object(
-      'recipient_name', v_person.full_name, 'channel', v_person.channel,
-      'status_label', p_values->'status_labels'->v_language,
-      'recipient_email', CASE WHEN v_person.channel = 'email' THEN v_person.email END,
-      'recipient_phone', CASE WHEN v_person.channel <> 'email' THEN v_person.phone_number END)) - 'status_labels';
-    SELECT mt.body_template INTO v_text FROM public.message_templates mt
-     WHERE mt.organization_id = p_organization_id AND mt.template_name = 'user_notice.' || p_event
-       AND mt.channel = v_person.channel AND mt.language = v_language AND NOT mt.archived
-     ORDER BY mt.updated_at DESC LIMIT 1;
-    v_text := public.render_template(to_jsonb(COALESCE(v_text, v_event->'text'->>v_language, v_event->'text'->>'en')), v_context) #>> '{}';
-    CONTINUE WHEN NULLIF(btrim(v_text), '') IS NULL;
-    v_context := v_context || jsonb_build_object('message_text', v_text);
-
-    PERFORM public.enqueue_detached_outbound_call_v1(jsonb_build_object(
-      'call_type', v_route.call_type, 'target_type', 'provider', 'target_id', v_route.provider_id,
-      'method', v_route.method, 'url', v_route.url_template,
-      'headers', COALESCE(public.render_template(v_route.headers_template, v_context), '{}'::jsonb),
-      'body', CASE WHEN v_route.body_template IS NULL THEN jsonb_build_object('message_text', v_text,
-          'recipient', jsonb_strip_nulls(jsonb_build_object('phone_number', v_context->'recipient_phone', 'email', v_context->'recipient_email')))
-        ELSE public.render_template(v_route.body_template, v_context) END,
-      'context', jsonb_build_object('source', 'user_notice', 'notice_event', p_event, 'notice_user_id', v_person.id,
-        'organization_id', p_organization_id, 'channel', v_person.channel, 'operation_template_id', v_route.id)));
-    v_sent := v_sent + 1;
+    -- A number gets messages only after its holder confirmed it, and never after an opt-out.
+    CONTINUE WHEN v_person.channel <> 'email' AND (v_person.phone_verified_at IS NULL
+      OR public.user_phone_opted_out_v1(p_organization_id, v_person.phone_number, v_person.channel));
+    IF public.user_notice_queue_v1(p_event, v_person.id, v_person.channel, p_values, CASE WHEN v_person.channel = 'email' THEN '{}'::jsonb
+        ELSE jsonb_build_object('phone_verified', extract(epoch FROM v_person.phone_verified_at)::text) END) IS NOT NULL THEN
+      v_sent := v_sent + 1;
+    END IF;
   END LOOP;
   RETURN v_sent;
 END;
@@ -206,7 +276,42 @@ CREATE TRIGGER trg_support_cases_user_notice_v1 AFTER UPDATE OF assigned_to ON p
   EXECUTE FUNCTION public.user_notice_on_change_v1('request');
 
 -------------------------------------------------------------------------------
--- 5) The sender reads the choice again before each message leaves.
+-- 5) Confirming a phone number.
+-------------------------------------------------------------------------------
+
+-- Only the latest code of an active person, for the number that is still saved, within 10 minutes and 5 tries.
+CREATE FUNCTION public.user_phone_code_usable_v1(p_code public.user_phone_codes)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO public, pg_temp AS $function$
+  SELECT p_code.used_at IS NULL AND p_code.attempts < 5
+    AND COALESCE(p_code.expires_at, p_code.created_at + INTERVAL '10 minutes') > clock_timestamp()
+    AND NOT EXISTS (SELECT 1 FROM public.user_phone_codes later WHERE later.user_id = p_code.user_id AND later.created_at > p_code.created_at)
+    AND EXISTS (SELECT 1 FROM public.users u JOIN public.user_account_preferences p ON p.user_id = u.id
+      WHERE u.id = p_code.user_id AND u.status = 'active' AND u.organization_id = p_code.organization_id
+        AND p.phone_number = p_code.phone_number);
+$function$;
+REVOKE ALL ON FUNCTION public.user_phone_code_usable_v1(public.user_phone_codes) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Make the code as its message leaves, so the queue never holds it. When a message is tried again it carries a new
+-- code, and only the newest one works. NULL when the code can no longer be used.
+CREATE FUNCTION public.user_phone_code_dispatch_body_v1(p_job_id UUID, p_body JSONB)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  v_row public.user_phone_codes;
+  v_code TEXT := lpad((('x' || encode(gen_random_bytes(6), 'hex'))::bit(48)::bigint % 1000000)::text, 6, '0');
+BEGIN
+  SELECT * INTO v_row FROM public.user_phone_codes WHERE outbound_call_id = p_job_id FOR UPDATE;
+  IF v_row.id IS NULL OR public.user_phone_code_usable_v1(v_row) IS NOT TRUE OR strpos(p_body::text, '__USER_PHONE_CODE__') = 0 THEN
+    RETURN NULL;
+  END IF;
+  UPDATE public.user_phone_codes SET code_hash = crypt(v_code, gen_salt('bf', 8)), expires_at = clock_timestamp() + INTERVAL '10 minutes'
+   WHERE id = v_row.id;
+  RETURN replace(p_body::text, '__USER_PHONE_CODE__', v_code)::jsonb;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.user_phone_code_dispatch_body_v1(UUID, JSONB) FROM PUBLIC, anon, authenticated, service_role;
+
+-------------------------------------------------------------------------------
+-- 6) The sender reads the choice again before each message leaves.
 -------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.should_skip_outbound_call_for_opt_out(p_call_type text, p_shipment_id uuid, p_context jsonb)
  RETURNS jsonb
@@ -227,10 +332,26 @@ BEGIN
         JOIN public.user_account_preferences p ON p.user_id = u.id
        WHERE u.id::text = p_context->>'notice_user_id' AND u.status = 'active'
          AND p.notices->(p_context->>'notice_event') ? (p_context->>'channel')
+         -- The number must still be the confirmed one the message was written for, and its holder must not have opted out.
+         AND (p_context->>'channel' = 'email' OR (
+           extract(epoch FROM p.phone_verified_at)::text = p_context->>'phone_verified'
+           AND NOT public.user_phone_opted_out_v1(u.organization_id, p.phone_number, p_context->>'channel')))
     ) THEN
       RETURN jsonb_build_object('skip', FALSE, 'channel', p_context->>'channel');
     END IF;
     RETURN jsonb_build_object('skip', TRUE, 'reason', 'user_turned_off', 'channel', p_context->>'channel');
+  END IF;
+
+  -- A code goes only to the number it was asked for, while it can still be used.
+  IF p_context->>'source' = 'user_phone_code' THEN
+    IF EXISTS (
+      SELECT 1 FROM public.user_phone_codes c
+       WHERE c.id::text = p_context->>'phone_code_id' AND public.user_phone_code_usable_v1(c)
+         AND NOT public.user_phone_opted_out_v1(c.organization_id, c.phone_number, p_context->>'channel')
+    ) THEN
+      RETURN jsonb_build_object('skip', FALSE, 'channel', p_context->>'channel');
+    END IF;
+    RETURN jsonb_build_object('skip', TRUE, 'reason', 'phone_code_ended', 'channel', p_context->>'channel');
   END IF;
 
   IF v_call_type <> 'comms_whatsapp' THEN
@@ -288,7 +409,7 @@ REVOKE ALL ON FUNCTION public.should_skip_outbound_call_for_opt_out(TEXT, UUID, 
 GRANT EXECUTE ON FUNCTION public.should_skip_outbound_call_for_opt_out(TEXT, UUID, JSONB) TO anon, authenticated, service_role;
 
 -------------------------------------------------------------------------------
--- 6) The person's own page.
+-- 7) The person's own page.
 -------------------------------------------------------------------------------
 CREATE FUNCTION public.my_account_v1()
 RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
@@ -303,7 +424,7 @@ BEGIN
   SELECT * INTO v_pref FROM public.user_account_preferences WHERE user_id = v_user.id;
   RETURN jsonb_build_object(
     'user_id', v_user.id, 'email', v_user.email, 'full_name', v_user.full_name,
-    'phone_number', v_pref.phone_number, 'language', v_pref.language,
+    'phone_number', v_pref.phone_number, 'phone_confirmed', v_pref.phone_verified_at IS NOT NULL, 'language', v_pref.language,
     'notices', COALESCE(v_pref.notices, '{}'::jsonb),
     'events', COALESCE((SELECT jsonb_agg(lv.value ORDER BY lv.sort_order, lv.value)
       FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
@@ -361,6 +482,12 @@ BEGIN
   IF v_phone IS NULL AND jsonb_path_exists(v_notices, '$.*[*] ? (@ == "sms" || @ == "whatsapp")') THEN
     RAISE EXCEPTION 'my_account:phone_required' USING ERRCODE = '22023';
   END IF;
+  -- A phone channel can be newly chosen only for a confirmed number. Earlier choices stay, and wait for the confirmation.
+  IF (v_phone IS DISTINCT FROM v_account->>'phone_number' OR NOT (v_account->>'phone_confirmed')::boolean) AND EXISTS (
+    SELECT 1 FROM jsonb_each(v_notices) n, jsonb_array_elements_text(n.value) c
+     WHERE c <> 'email' AND NOT COALESCE(v_account->'notices'->n.key, '[]'::jsonb) ? c) THEN
+    RAISE EXCEPTION 'my_account:phone_not_confirmed' USING ERRCODE = '22023';
+  END IF;
 
   IF p_args ? 'full_name' AND v_name IS DISTINCT FROM v_account->>'full_name' THEN
     PERFORM public.update_user_profile_v1(jsonb_build_object('full_name', v_name));
@@ -372,7 +499,9 @@ BEGIN
   IF v_fields IS NOT NULL THEN
     INSERT INTO public.user_account_preferences (user_id, phone_number, language, notices)
     VALUES (v_user_id, v_phone, v_language, v_notices)
-    ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number, language = EXCLUDED.language, notices = EXCLUDED.notices;
+    ON CONFLICT (user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number,
+      phone_verified_at = CASE WHEN EXCLUDED.phone_number = user_account_preferences.phone_number
+        THEN user_account_preferences.phone_verified_at END, language = EXCLUDED.language, notices = EXCLUDED.notices;
     -- The record names the changed fields, never the phone number.
     INSERT INTO public.decision_log (organization_id, decision_category, resource_type, resource_id, decision_point,
       decision_outcome, decision_inputs, performed_by_system, correlation_id)
@@ -381,6 +510,94 @@ BEGIN
       FROM public.users u WHERE u.id = v_user_id;
   END IF;
   RETURN public.my_account_v1();
+END;
+$function$;
+
+-- Send a code to the saved number through the organization's own messaging. At most 5 an hour for a person, 3 for a
+-- number and 100 for an organization. A number that opted out counts too, so it cannot be probed without limit.
+CREATE FUNCTION public.my_account_phone_code_send_v1(p_args JSONB)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  v_account JSONB := public.my_account_v1();
+  v_user_id UUID := auth.uid();
+  v_channel TEXT := p_args->>'channel';
+  v_org UUID;
+  v_phone TEXT;
+  v_id UUID := gen_random_uuid();
+  v_hour TIMESTAMPTZ := clock_timestamp() - INTERVAL '1 hour';
+  v_call UUID;
+BEGIN
+  IF v_channel IS NULL OR v_channel NOT IN ('sms', 'whatsapp') OR NOT v_account->'channels' ? v_channel THEN
+    RAISE EXCEPTION 'my_account:channel_unavailable' USING ERRCODE = '22023';
+  END IF;
+  -- Always person, number, organization, so two requests cannot wait for each other.
+  PERFORM pg_advisory_xact_lock(hashtextextended('user_phone_code:user:' || v_user_id, 0));
+  SELECT u.organization_id, p.phone_number INTO v_org, v_phone FROM public.users u
+    JOIN public.user_account_preferences p ON p.user_id = u.id WHERE u.id = v_user_id AND p.phone_verified_at IS NULL;
+  IF v_org IS NULL THEN
+    -- Nothing is saved yet, or the number was confirmed in the meantime.
+    v_account := public.my_account_v1();
+    IF (v_account->>'phone_confirmed')::boolean THEN RETURN jsonb_build_object('ok', TRUE); END IF;
+  END IF;
+  IF v_phone IS NULL THEN
+    RAISE EXCEPTION 'my_account:phone_required' USING ERRCODE = '22023';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('user_phone_code:phone:' || v_phone, 0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('user_phone_code:organization:' || v_org, 0));
+  IF (SELECT count(*) FROM public.user_phone_codes WHERE user_id = v_user_id AND created_at > v_hour) >= 5
+    OR (SELECT count(*) FROM public.user_phone_codes WHERE phone_number = v_phone AND created_at > v_hour) >= 3
+    OR (SELECT count(*) FROM public.user_phone_codes WHERE organization_id = v_org AND created_at > v_hour) >= 100 THEN
+    RAISE EXCEPTION 'my_account:too_many_codes' USING ERRCODE = '54000';
+  END IF;
+  DELETE FROM public.user_phone_codes WHERE user_id = v_user_id AND created_at < clock_timestamp() - INTERVAL '1 day';
+
+  IF public.user_phone_opted_out_v1(v_org, v_phone, v_channel) THEN
+    INSERT INTO public.user_phone_codes (id, organization_id, user_id, phone_number, used_at)
+    VALUES (v_id, v_org, v_user_id, v_phone, clock_timestamp());
+  ELSE
+    v_call := public.user_notice_queue_v1('phone_code', v_user_id, v_channel, '{"code":"__USER_PHONE_CODE__"}',
+      jsonb_build_object('source', 'user_phone_code', 'phone_code_id', v_id));
+    IF v_call IS NULL THEN
+      RAISE EXCEPTION 'my_account:channel_unavailable' USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO public.user_phone_codes (id, organization_id, user_id, phone_number, outbound_call_id)
+    VALUES (v_id, v_org, v_user_id, v_phone, v_call);
+  END IF;
+  INSERT INTO public.decision_log (organization_id, decision_category, resource_type, resource_id, decision_point,
+    decision_outcome, decision_inputs, performed_by_system, correlation_id)
+  VALUES (v_org, 'users.profile_update', 'user', v_user_id, 'my_account_phone_code_send_v1',
+    CASE WHEN v_call IS NULL THEN 'refused' ELSE 'code_requested' END,
+    jsonb_build_object('is_self', TRUE, 'channel', v_channel), 'my_account_phone_code_send_v1', gen_random_uuid());
+  RETURN CASE WHEN v_call IS NULL THEN '{"ok":false,"error":{"code":"number_unavailable"}}'::jsonb ELSE '{"ok":true}'::jsonb END;
+END;
+$function$;
+
+-- A wrong code is an answer, not an error, because the try must stay counted.
+CREATE FUNCTION public.my_account_phone_code_confirm_v1(p_args JSONB)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp AS $function$
+DECLARE
+  v_account JSONB := public.my_account_v1();
+  v_user_id UUID := auth.uid();
+  v_code TEXT := translate(regexp_replace(p_args->>'code', '\s', '', 'g'), '٠١٢٣٤٥٦٧٨٩', '0123456789');
+  v_row public.user_phone_codes;
+BEGIN
+  -- The number cannot change while its code is checked.
+  PERFORM 1 FROM public.user_account_preferences WHERE user_id = v_user_id FOR UPDATE;
+  SELECT * INTO v_row FROM public.user_phone_codes WHERE user_id = v_user_id ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
+  IF v_row.id IS NULL OR v_row.code_hash IS NULL OR public.user_phone_code_usable_v1(v_row) IS NOT TRUE THEN
+    RETURN '{"ok":false,"error":{"code":"code_ended"}}'::jsonb;
+  END IF;
+  IF v_code IS NULL OR v_code !~ '^[0-9]{6}$' OR crypt(v_code, v_row.code_hash) <> v_row.code_hash THEN
+    UPDATE public.user_phone_codes SET attempts = attempts + 1 WHERE id = v_row.id;
+    RETURN jsonb_build_object('ok', FALSE, 'error', jsonb_build_object('code', CASE WHEN v_row.attempts >= 4 THEN 'code_ended' ELSE 'code_wrong' END));
+  END IF;
+  UPDATE public.user_phone_codes SET used_at = clock_timestamp(), code_hash = NULL WHERE id = v_row.id;
+  UPDATE public.user_account_preferences SET phone_verified_at = clock_timestamp() WHERE user_id = v_user_id;
+  INSERT INTO public.decision_log (organization_id, decision_category, resource_type, resource_id, decision_point,
+    decision_outcome, decision_inputs, performed_by_system, correlation_id)
+  VALUES (v_row.organization_id, 'users.profile_update', 'user', v_user_id, 'my_account_phone_code_confirm_v1', 'phone_confirmed',
+    '{"is_self":true}', 'my_account_phone_code_confirm_v1', gen_random_uuid());
+  RETURN '{"ok":true}'::jsonb;
 END;
 $function$;
 
@@ -396,5 +613,17 @@ GRANT EXECUTE ON FUNCTION public.my_account_v1() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.my_account_update_v1(JSONB) TO authenticated;
 GRANT EXECUTE ON FUNCTION api.my_account_v1() TO authenticated;
 GRANT EXECUTE ON FUNCTION api.my_account_update_v1(JSONB) TO authenticated;
+CREATE FUNCTION api.my_account_phone_code_send_v1(p_args JSONB) RETURNS JSONB LANGUAGE sql SET search_path TO public, pg_temp
+AS $function$ SELECT public.my_account_phone_code_send_v1(p_args) $function$;
+CREATE FUNCTION api.my_account_phone_code_confirm_v1(p_args JSONB) RETURNS JSONB LANGUAGE sql SET search_path TO public, pg_temp
+AS $function$ SELECT public.my_account_phone_code_confirm_v1(p_args) $function$;
+REVOKE ALL ON FUNCTION public.my_account_phone_code_send_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.my_account_phone_code_send_v1(JSONB) TO authenticated;
+REVOKE ALL ON FUNCTION api.my_account_phone_code_send_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.my_account_phone_code_send_v1(JSONB) TO authenticated;
+REVOKE ALL ON FUNCTION public.my_account_phone_code_confirm_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.my_account_phone_code_confirm_v1(JSONB) TO authenticated;
+REVOKE ALL ON FUNCTION api.my_account_phone_code_confirm_v1(JSONB) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION api.my_account_phone_code_confirm_v1(JSONB) TO authenticated;
 
 COMMIT;

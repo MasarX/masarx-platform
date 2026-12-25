@@ -5,6 +5,8 @@ export interface MyAccount {
   email: string | null;
   full_name: string | null;
   phone_number: string | null;
+  /** The person entered a code that was sent to this number. */
+  phone_confirmed: boolean;
   language: string | null;
   /** Channels chosen for each event. */
   notices: Record<string, string[]>;
@@ -42,6 +44,7 @@ let demoAccount: MyAccount = {
   email: 'demo@example.test',
   full_name: 'Demo User',
   phone_number: null,
+  phone_confirmed: false,
   language: 'en',
   notices: { task_assigned: ['email'] },
   events: ['task_assigned', 'request_assigned'],
@@ -102,7 +105,31 @@ export async function readMyAccount(): Promise<MyAccount> {
 export async function saveMyAccount(change: MyAccountChange): Promise<void> {
   if (await liveRpc('my_account_update_v1', { p_args: change })) return;
   await sleep(40);
-  demoAccount = { ...demoAccount, ...structuredClone(change) };
+  const samePhone = change.phone_number === undefined || change.phone_number === demoAccount.phone_number;
+  demoAccount = {
+    ...demoAccount,
+    ...structuredClone(change),
+    phone_confirmed: samePhone && demoAccount.phone_confirmed,
+  };
+}
+
+/** Throws the reason when the server answers that it did not do it. */
+async function askPhoneCode(rpc: string, args: Record<string, string>): Promise<boolean> {
+  const live = await liveRpc<{ ok: boolean; error?: { code?: string } }>(rpc, { p_args: args });
+  if (live && live.data?.ok !== true) throw new Error(`my_account:${live.data?.error?.code ?? 'unknown'}`);
+  return live !== null;
+}
+
+export async function sendPhoneCode(channel: string): Promise<void> {
+  if (!(await askPhoneCode('my_account_phone_code_send_v1', { channel }))) await sleep(40);
+}
+
+/** Demo mode sends nothing and takes any six digits. */
+export async function confirmPhoneCode(code: string): Promise<void> {
+  if (await askPhoneCode('my_account_phone_code_confirm_v1', { code })) return;
+  await sleep(40);
+  if (!/^\d{6}$/.test(code)) throw new Error('my_account:code_wrong');
+  demoAccount = { ...demoAccount, phone_confirmed: true };
 }
 
 export async function readClientUpdatesState(clientId: string): Promise<ClientUpdatesState> {

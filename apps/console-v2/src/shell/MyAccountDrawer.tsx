@@ -6,7 +6,12 @@ import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { selfServiceRefusal, type MyAccount } from '@/lib/data-source/self-service';
 import { useI18n } from '@/lib/i18n';
-import { useMyAccount, useSaveMyAccount } from '@/lib/self-service-queries';
+import {
+  useConfirmPhoneCode,
+  useMyAccount,
+  useSaveMyAccount,
+  useSendPhoneCode,
+} from '@/lib/self-service-queries';
 
 const ROOT = 'selfService.account';
 /** Each language in its own name. */
@@ -21,7 +26,11 @@ export function MyAccountDrawer({ open, onClose }: { open: boolean; onClose: () 
   return (
     <Drawer open={open} title={t(`${ROOT}.title`)} size="sm" onClose={onClose}>
       {account.data ? (
-        <AccountForm key={JSON.stringify(account.data)} account={account.data} />
+        // A confirmed number must not throw away other edits.
+        <AccountForm
+          key={JSON.stringify({ ...account.data, phone_confirmed: null })}
+          account={account.data}
+        />
       ) : account.isError ? (
         <StateView kind="error" onRetry={() => void account.refetch()} />
       ) : (
@@ -40,6 +49,9 @@ function AccountForm({ account }: { account: MyAccount }) {
   const [language, setLanguage] = useState(account.language ?? '');
   const [notices, setNotices] = useState(account.notices);
 
+  const phoneChannels = account.channels.filter((channel) => channel !== 'email');
+  const phoneSaved = Boolean(account.phone_number) && phone.trim() === account.phone_number;
+  const phoneReady = phoneSaved && account.phone_confirmed;
   const chosen = (value: Record<string, string[]>) =>
     account.events.map((event) => [...(value[event] ?? [])].sort().join()).join('|');
   const changed =
@@ -100,6 +112,11 @@ function AccountForm({ account }: { account: MyAccount }) {
           {t(`${ROOT}.phoneHint`)}
         </span>
       </div>
+      {phoneChannels.length === 0 || !phone.trim() ? null : phoneSaved ? (
+        <PhoneCode confirmed={account.phone_confirmed} channels={phoneChannels} />
+      ) : (
+        <p className="field__hint">{t(`${ROOT}.code.saveFirst`)}</p>
+      )}
       <label className="field">
         <span className="field__label">{t(`${ROOT}.language`)}</span>
         <select value={language} onChange={(event) => setLanguage(event.target.value)}>
@@ -127,6 +144,8 @@ function AccountForm({ account }: { account: MyAccount }) {
                   <input
                     type="checkbox"
                     checked={(notices[event] ?? []).includes(channel)}
+                    // An earlier choice can always be taken back.
+                    disabled={channel !== 'email' && !phoneReady && !(notices[event] ?? []).includes(channel)}
                     onChange={(change) => toggle(event, channel, change.target.checked)}
                   />
                   {t(`${ROOT}.channels.${channel}`)}
@@ -143,5 +162,88 @@ function AccountForm({ account }: { account: MyAccount }) {
       ) : null}
       <Button type="submit" kind="primary" label={t(`${ROOT}.save`)} disabled={!changed || save.isPending} />
     </form>
+  );
+}
+
+/** Proves with a one-time code that the saved number is the person's own. */
+function PhoneCode({ confirmed, channels }: { confirmed: boolean; channels: string[] }) {
+  const { t } = useI18n();
+  const id = useId();
+  const send = useSendPhoneCode();
+  const confirm = useConfirmPhoneCode();
+  const [sent, setSent] = useState(false);
+  const [code, setCode] = useState('');
+  const pending = send.isPending || confirm.isPending;
+  const error = confirm.error ?? send.error;
+
+  if (confirmed)
+    return (
+      <p role="status" className="field__hint">
+        {t(`${ROOT}.code.confirmed`)}
+      </p>
+    );
+  const submit = () => {
+    if (code.trim() && !pending) confirm.mutate(code.trim());
+  };
+  return (
+    <div className="field" data-testid="my-account-phone-code">
+      <p role="status" className="field__hint">
+        {t(`${ROOT}.code.${sent ? 'sent' : 'about'}`)}
+      </p>
+      {sent ? (
+        <>
+          <label className="field__label" htmlFor={`${id}-code`}>
+            {t(`${ROOT}.code.label`)}
+          </label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <input
+              id={`${id}-code`}
+              dir="ltr"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={12}
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              onKeyDown={(event) => {
+                // Enter must not save the whole form.
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                submit();
+              }}
+            />
+            <Button
+              kind="primary"
+              label={t(`${ROOT}.code.confirm`)}
+              disabled={!code.trim() || pending}
+              onClick={submit}
+            />
+          </div>
+        </>
+      ) : null}
+      {error ? (
+        <p role="alert" style={{ color: 'var(--danger)' }}>
+          {t(`selfService.refusals.${selfServiceRefusal(error)}`, t(`${ROOT}.code.failed`))}
+        </p>
+      ) : null}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {channels.map((channel) => (
+          <Button
+            key={channel}
+            size="sm"
+            label={t(`${ROOT}.code.send.${channel}`)}
+            disabled={pending}
+            onClick={() => {
+              confirm.reset();
+              send.mutate(channel, {
+                onSuccess: () => {
+                  setCode('');
+                  setSent(true);
+                },
+              });
+            }}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
