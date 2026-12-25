@@ -414,7 +414,7 @@ export function DriversModule() {
   const t = useT();
   const tCount = useTCount();
   const fmtNumber = useFmtNumber();
-  const { scope, currentTenantId } = useIdentity();
+  const { scope, currentTenantId, isPlatformUser } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
   const drawer = useDrawer();
@@ -968,7 +968,9 @@ export function DriversModule() {
   const [view, setView] = useState<'drivers' | 'papers'>(() =>
     readUrlParam('view', urlSource) === 'papers' ? 'papers' : 'drivers',
   );
-  const papersQ = useDriverPapers(canRead);
+  // An organization reviews the papers of its own drivers, so platform staff have none to read.
+  const canReadPapers = canRead && !isPlatformUser();
+  const papersQ = useDriverPapers(canReadPapers);
   const papersWaiting = papersQ.data?.items.filter((paper) => paper.state === 'pending').length ?? 0;
   useEffect(() => {
     if (
@@ -1031,7 +1033,7 @@ export function DriversModule() {
     });
   }
 
-  const viewSwitch = (
+  const viewSwitch = canReadPapers ? (
     <ViewSwitch
       label={t('fleet.drivers')}
       active={view}
@@ -1046,8 +1048,8 @@ export function DriversModule() {
         },
       ]}
     />
-  );
-  if (canRead && view === 'papers') return <DriverPapersPage switcher={viewSwitch} />;
+  ) : null;
+  if (canReadPapers && view === 'papers') return <DriverPapersPage switcher={viewSwitch} />;
 
   if (!canRead) {
     return (

@@ -215,8 +215,8 @@ export const navigation = {
         { key: 'warehouse', label: 'Warehouse transfers', icon: 'warehouse', route: '/platform/warehouse', capability: 'warehouse.read' },
         { key: 'imports', label: 'Import jobs', icon: 'inbox', route: '/platform/imports', capability: 'imports.read' },
         { key: 'organization-settings', label: 'Organization settings', icon: 'settings', route: '/platform/organization-settings', capability: 'settings.read' },
-        { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.read' },
-        { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read' },
+        { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.read', required_scope_type: 'platform' },
+        { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read', required_scope_type: 'platform' },
         { key: 'commands', label: 'Commands', icon: 'cmd', route: '/platform/commands', capability: 'audit_log.read' },
         { key: 'records', label: 'All records', icon: 'database', route: '/platform/records', capability: 'settings.read' },
         // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — Datadog/PagerDuty/Sentry

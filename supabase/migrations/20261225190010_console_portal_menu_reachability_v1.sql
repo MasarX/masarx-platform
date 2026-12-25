@@ -23,6 +23,8 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 DO $menu$
 DECLARE
   v_dead CONSTANT text[] := ARRAY['/platform/planning-os'];
+  -- Pages about the platform itself. Their lists refuse everybody else.
+  v_platform_only CONSTANT text[] := ARRAY['/platform/auth-email', '/platform/release-proof'];
   -- address, capability named until now, capability the page checks
   v_corrected CONSTANT jsonb := $json${
     "/platform/mobile-policy": ["settings.write", "settings.read"],
@@ -79,7 +81,9 @@ BEGIN
           SELECT jsonb_agg(
             CASE WHEN item->>'capability' = v_corrected#>>ARRAY[COALESCE(item->>'route', item->>'href'), '0']
               THEN jsonb_set(item, '{capability}', v_corrected#>ARRAY[COALESCE(item->>'route', item->>'href'), '1'])
-              ELSE item END ORDER BY item_no)
+              ELSE item END
+            || CASE WHEN COALESCE(item->>'route', item->>'href') = ANY (v_platform_only)
+              THEN '{"required_scope_type": "platform"}'::jsonb ELSE '{}'::jsonb END ORDER BY item_no)
           FROM jsonb_array_elements(section->'items') WITH ORDINALITY AS i(item, item_no)
           WHERE COALESCE(item->>'route', item->>'href', '') <> ALL (v_dead)
         ), '[]'::jsonb)) ELSE section END ORDER BY section_no), '[]'::jsonb)

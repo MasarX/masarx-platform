@@ -176,7 +176,7 @@ const DispatchContextDrawer = lazy(() => import('./dispatch-context-drawer'));
 export function DispatchModule() {
   const fieldId = useId();
   const { t, tCount, fmtNumber, fmtTime } = useI18n();
-  const { scope, user } = useIdentity();
+  const { scope, user, isPlatformUser } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
   const router = useRouter({ warn: false });
@@ -302,7 +302,8 @@ export function DispatchModule() {
   const stopReassignEventsQuery = useCompleteResourceList<RouteStopReassignEventRow>(
     'route_stop_reassignment_events',
     undefined,
-    readQueryOptions,
+    // Only an organization's own staff may read who moved a stop.
+    { ...readQueryOptions, enabled: readQueryOptions.enabled && !isPlatformUser() },
   );
 
   const reassignMutation = useExecuteRouteStopReassign();
@@ -937,7 +938,7 @@ export function DispatchModule() {
         runDirectoryQuery.refetch(),
         runAssignQuery.refetch(),
         runAssignEventsQuery.refetch(),
-        stopReassignEventsQuery.refetch(),
+        isPlatformUser() ? stopReassignEventsQuery : stopReassignEventsQuery.refetch(),
         activeShipmentRowsQuery.refetch(),
         activeRouteStopTasksQuery.refetch(),
       ]);
@@ -975,6 +976,7 @@ export function DispatchModule() {
     activeRouteStopTasksQuery,
     runsQuery,
     stopReassignEventsQuery,
+    isPlatformUser,
     t,
   ]);
 
