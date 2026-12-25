@@ -56,7 +56,7 @@ Restore into isolation with application access and outbound jobs disabled. Apply
 [address registry]: ../../../../supabase/migrations/202512251600_sa_short_code_registry_schema.sql
 [returns]: ../../../../supabase/migrations/202601311710_returns_foundation_v1.sql
 [geocode cleanup]: ../../../../supabase/migrations/202511151120_function_fixups_v3.sql
-[tracking and geocode retention]: ../../../../supabase/migrations/20261225120000_tracking_geocode_retention_v1.sql
+[tracking and geocode retention]: ../../../../supabase/migrations/20261225211000_tracking_geocode_retention_v1.sql
 [shipment cancellation]: ../../../../supabase/migrations/202605221106_webhook_reschedule_delivery_slot_path_v1.sql
 [tracking sessions]: ../../../../supabase/migrations/202601311700_tracking_sessions_foundation_v1.sql
 [public tracking]: ../../../../supabase/migrations/202603061345_public_tracking_policy_and_service_v1.sql
