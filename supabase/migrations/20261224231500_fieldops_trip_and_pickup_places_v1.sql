@@ -5,7 +5,8 @@
 -- resolve_fieldops_trips_v1: an unknown arrival estimate or distance is NULL
 -- (it read 0, shown as "Now" and "0 km"); the vehicle falls back to the
 -- assigned vehicle's plate; origin and dest carry the hub's coordinates when
--- the trip names a branch of the same tenant.
+-- the trip names a branch of the same tenant; a canceled trip reads finished;
+-- the list holds the newest 200 trips, open ones first.
 -- resolve_fieldops_pickups_v1: meta carries the pickup address coordinates.
 -- advance_fieldops_trip_stage_v1: a trip with no recorded stage advances from
 -- the stage the resolver shows, not always from "assigned".
@@ -62,7 +63,7 @@ BEGIN
                              WHEN rr.status = 'in_progress'  THEN 'in-transit'
                              WHEN rr.status = 'completed'    THEN 'reconciled'
                              WHEN rr.status = 'closed'       THEN 'reconciled'
-                             WHEN rr.status = 'cancelled'    THEN 'reconciled'
+                             WHEN rr.status IN ('canceled', 'cancelled') THEN 'reconciled'
                              ELSE 'assigned'
                            END,
         'origin',          jsonb_build_object(
@@ -92,7 +93,15 @@ BEGIN
     '[]'::jsonb
   )
   INTO v_rows
-  FROM public.route_runs rr
+  FROM (
+    SELECT run.*
+      FROM public.route_runs run
+     WHERE run.organization_id = v_org
+       AND (v_role NOT IN ('driver', 'rider') OR run.driver_user_id = v_user_id)
+       AND COALESCE(run.metadata->>'kind', 'route') = ANY (ARRAY['route', 'trip', 'linehaul', 'transfer'])
+     ORDER BY run.status IN ('completed', 'closed', 'canceled', 'cancelled'), run.created_at DESC
+     LIMIT 200
+  ) rr
   LEFT JOIN public.vehicles vehicle
     ON vehicle.id = rr.vehicle_id
    AND vehicle.organization_id = rr.organization_id
@@ -114,10 +123,7 @@ BEGIN
             OR b.code = lower(btrim(rr.metadata->>'dest_hub_id')))
      ORDER BY b.id
      LIMIT 1
-  ) AS dest_hub ON TRUE
-  WHERE rr.organization_id = v_org
-    AND (v_role NOT IN ('driver', 'rider') OR rr.driver_user_id = v_user_id)
-    AND COALESCE(rr.metadata->>'kind', 'route') = ANY (ARRAY['route', 'trip', 'linehaul', 'transfer']);
+  ) AS dest_hub ON TRUE;
 
   RETURN v_rows;
 END;
