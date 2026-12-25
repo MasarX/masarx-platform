@@ -31,7 +31,9 @@ function nativeCases(testModules, collecting) {
 // Each execution leg collects just its native assignment, without a name filter.
 async function discover({ shards, shard }) {
   const { createVitest } = require(require.resolve('vitest/node', { paths: [process.cwd()] }));
-  const ctx = await createVitest('test', { watch: false, run: true });
+  // Collection only reads case names, so files can share loaded modules. Isolating
+  // each file reloads the app for every test file. Execution keeps the configured isolation.
+  const ctx = await createVitest('test', { watch: false, run: true, isolate: false });
   try {
     assert(!ctx.config.testNamePattern && !ctx.config.shard && !ctx.config.allowOnly, 'Filtered Vitest inventory');
     const specs = await ctx.getRelevantTestSpecifications();
