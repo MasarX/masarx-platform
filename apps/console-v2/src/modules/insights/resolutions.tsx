@@ -227,9 +227,10 @@ export function ResolutionsModule() {
 
   const columns = useMemo<Array<DataTableColumn<ResolutionTableRow>>>(
     () => [
-      { key: 'resolved_at', label: t('insightsResolutions.columns.when'), format: 'datetime', sortable: true },
+      { key: 'resolved_at', phone: 'detail', label: t('insightsResolutions.columns.when'), format: 'datetime', sortable: true },
       {
         key: 'category',
+        phone: 'name',
         label: t('insightsResolutions.columns.category'),
         sortable: true,
         filterable: true,

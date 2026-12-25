@@ -231,6 +231,7 @@ function importColumns(t: Translate, fmtNumber: FormatNumber): DataTableColumn<I
     { key: 'started_by', label: t('platformImports.list.startedBy'), sortable: true, filterable: true },
     {
       key: 'status_label',
+      phone: 'status',
       label: t('platformImports.importsModule.status'),
       sortable: true,
       filterable: true,

@@ -176,6 +176,7 @@ export function BankLinesTable({
   const columns: Array<DataTableColumn<BankLineView>> = [
     {
       key: 'occurred_at',
+      phone: 'detail',
       label: label('date'),
       sortable: true,
       render: (_raw, view) => (
@@ -184,9 +185,10 @@ export function BankLinesTable({
         </bdi>
       ),
     },
-    { key: 'text', label: label('line'), sortable: true, render: (_raw, view) => <bdi>{view.text}</bdi> },
+    { key: 'text', phone: 'name', label: label('line'), sortable: true, render: (_raw, view) => <bdi>{view.text}</bdi> },
     {
       key: 'bank_amount',
+      phone: 'detail',
       label: label('bankAmount'),
       align: 'right',
       sortable: true,
@@ -221,6 +223,7 @@ export function BankLinesTable({
     },
     {
       key: 'state',
+      phone: 'status',
       label: label('match'),
       sortable: true,
       render: (_raw, view) => <MatchChip view={view} />,

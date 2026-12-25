@@ -36,7 +36,7 @@ import { pushToast } from '@/components/toastStore';
 import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { FigureFilters, LoadBar, LookupChip, PhoneRow, type Figure } from './queue-ui';
-import { usePhoneRows } from './use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 
 interface BasketRow extends Record<string, unknown> {
   id: string;
@@ -983,7 +983,7 @@ export function BasketsModule() {
   const basketPolicyQuery = useResolveSettings('basket_policy', tenantSettingsScope);
   const proposeBasketPolicyMutation = useProposeSettingsChange();
 
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const [figure, setFigure] = useState<BasketFigure>('total');
   const zones = useMemo(() => zonesQuery.data?.rows ?? [], [zonesQuery.data]);
   const zoneById = useMemo(() => new Map(zones.map((zone) => [zone.id, zone])), [zones]);
@@ -1022,6 +1022,7 @@ export function BasketsModule() {
   const columns = useMemo<DataTableColumn<BasketRow>[]>(() => [
     {
       key: 'basket_label',
+      phone: 'row',
       label: t('baskets.fields.basket'),
       sortable: true,
       filterable: true,

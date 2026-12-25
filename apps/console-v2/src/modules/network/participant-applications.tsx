@@ -1256,7 +1256,7 @@ export function ParticipantApplicationsModule() {
   // ── Columns ──────────────────────────────────────────────────────────
   const columns = useMemo<Array<DataTableColumn<ApplicationTableRow>>>(
     () => [
-      { key: 'id', label: t('participantApplications.field.requestNo'), mono: true, sortable: true },
+      { key: 'id', phone: 'more', label: t('participantApplications.field.requestNo'), mono: true, sortable: true },
       {
         key: 'type_label',
         label: t('participantApplications.field.type'),
@@ -1264,11 +1264,12 @@ export function ParticipantApplicationsModule() {
         filterable: true,
         searchText: (row) => row.requested_participant_type_key,
       },
-      { key: 'organization_name', label: t('participantApplications.field.organization'), sortable: true, filterable: true },
+      { key: 'organization_name', phone: 'name', label: t('participantApplications.field.organization'), sortable: true, filterable: true },
       { key: 'full_name', label: t('participantApplications.field.applicant'), sortable: true, filterable: true },
       { key: 'email', label: t('participantApplications.field.email'), mono: true, sortable: true, filterable: true },
       {
         key: 'status_label',
+        phone: 'status',
         label: t('participantApplications.field.status'),
         sortable: true,
         // The views above the table filter by status.

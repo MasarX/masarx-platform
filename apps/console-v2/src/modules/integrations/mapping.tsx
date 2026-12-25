@@ -1714,6 +1714,7 @@ export function MappingModule() {
     },
     {
       key: 'source_count',
+      phone: 'more',
       label: t('integrationsMapping.mappingModule.sources'),
       sortable: true,
       render: (_raw, row) => {
@@ -1735,6 +1736,7 @@ export function MappingModule() {
     },
     {
       key: 'enabled',
+      phone: 'status',
       label: t('integrationsMapping.mappingModule.status'),
       sortable: true,
       filterable: true,

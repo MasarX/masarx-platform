@@ -836,6 +836,94 @@ a.btn:hover { text-decoration: none; }
   align-items: center;
   gap: 8px;
 }
+.dt--rows .dt__table,
+.dt--rows .dt__table :is(thead, tbody, .dt-group-row),
+.dt--rows .dt__table tr[aria-hidden] {
+  display: block;
+}
+/* Two-line phone rows: name and status, then up to three details. Long text wraps instead of being cut. */
+.dt--rows .dt__table .dt-prow {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 58px;
+  padding-block: var(--s-1);
+  padding-inline: var(--s-3) var(--s-12);
+  border-bottom: 1px solid var(--line);
+}
+.dt--rows .dt__table .dt-prow:has(> .dt-checkbox) {
+  padding-inline-start: var(--s-12);
+}
+.dt--rows .dt__table .dt-prow::before {
+  content: '';
+  order: 3;
+  flex: 0 0 100%;
+}
+.dt--rows .dt__table .dt-prow > :is(th, td) {
+  position: static;
+  width: auto;
+  padding: 0;
+  border: 0;
+  direction: inherit;
+  text-align: start;
+}
+.dt--rows .dt__table .dt-prow > [data-phone] {
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.dt--rows .dt__table .dt-prow > [data-phone="name"] {
+  order: 1;
+  flex: 1 1 50%;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dt--rows .dt__table .dt-prow > [data-phone="status"] {
+  order: 2;
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+.dt--rows .dt__table .dt-prow > [data-phone="detail"] {
+  order: 4;
+  flex: 0 1 auto;
+  color: var(--ink-2);
+}
+.dt--rows .dt__table .dt-prow > [data-phone="more"] {
+  display: none;
+}
+.dt--rows .dt__table .dt-prow > :is(.dt-checkbox, .dt-th-actions, .dt-row-actions) {
+  position: absolute;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  width: var(--s-12);
+  background: transparent;
+}
+.dt--rows .dt__table .dt-prow > .dt-checkbox { inset-inline-start: 0; }
+.dt--rows .dt__table .dt-prow > :is(.dt-th-actions, .dt-row-actions) { inset-inline-end: 0; }
+.dt--rows .dt__table .dt-prow > :is(.dt-th-actions, .dt-row-actions)::before,
+.dt--rows .dt__table .dt-prow > :is(.dt-th-actions, .dt-row-actions)::after {
+  content: none;
+}
+.dt--rows .dt__table .dt-prow > .dt-checkbox input {
+  width: 18px;
+  height: 18px;
+}
+.dt--rows .dt__table .dt-group-row td { display: block; white-space: normal; }
+.dt--rows .dt-group-name { flex-wrap: wrap; min-width: 0; }
+.dt--rows .dt-group-name > *,
+.dt--rows .dt__table .dt-prow > [data-phone="name"] * { white-space: normal; overflow-wrap: anywhere; }
+/* The heading row keeps select all and the two first-line headings. */
+.dt--rows .dt__table thead .dt-prow { min-height: 34px; padding-block: 0; }
+.dt--rows .dt__table thead .dt-prow > [data-phone="detail"] { display: none; }
+.dt--rows .dt__table thead .dt-prow > [data-phone="name"] {
+  font-size: 11px;
+  font-weight: 500;
+}
 .dt-group-toggle {
   border: none;
   background: transparent;

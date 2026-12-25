@@ -147,7 +147,7 @@ export function AuditModule() {
 
   const columns = useMemo<Array<DataTableColumn<AuditDisplayRow>>>(
     () => [
-      { key: 'created_at', label: t('insightsAudit.columns.when'), format: 'datetime', sortable: true },
+      { key: 'created_at', phone: 'detail', label: t('insightsAudit.columns.when'), format: 'datetime', sortable: true },
       {
         key: 'changed_by',
         label: t('insightsAudit.columns.actor'),
@@ -162,6 +162,7 @@ export function AuditModule() {
       },
       {
         key: 'what_changed',
+        phone: 'name',
         label: t('insightsAudit.columns.whatChanged'),
         sortable: true,
         render: (raw) => (

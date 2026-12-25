@@ -2659,6 +2659,7 @@ export function MarketplaceModule() {
 
   const statusColumn = <T extends { status?: string }>(category: string): DataTableColumn<T> => ({
     key: 'status_label',
+    phone: 'status',
     label: t('marketplace.field.status'),
     sortable: true,
     filterable: true,
@@ -2729,6 +2730,7 @@ export function MarketplaceModule() {
     },
     {
       key: 'price',
+      phone: 'detail',
       label: t('marketplace.field.price'),
       align: 'right',
       sortable: true,

@@ -462,10 +462,11 @@ export function DecisionsModule() {
   const columns = useMemo<Array<DataTableColumn<DecisionRow>>>(
     () => [
       // canonical column on public.decision_log
-      { key: 'timestamp', label: t('insightsDecisions.columns.when'), format: 'datetime', sortable: true },
+      { key: 'timestamp', phone: 'detail', label: t('insightsDecisions.columns.when'), format: 'datetime', sortable: true },
       // The category list above the table filters this column.
       {
         key: 'decision_category',
+        phone: 'name',
         label: t('insightsDecisions.columns.category'),
         lookup: 'decision_category',
         sortable: true,

@@ -831,6 +831,7 @@ export function PartnersModule() {
       },
       {
         key: 'compliance_label',
+        phone: 'status',
         label: t('partners.cols.compliance'),
         sortable: true,
         filterable: true,

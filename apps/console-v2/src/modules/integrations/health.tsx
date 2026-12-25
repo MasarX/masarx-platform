@@ -58,6 +58,7 @@ function useHealthColumns(): Array<DataTableColumn<ProviderRow>> {
       },
       {
         key: 'success_rate_24h',
+        phone: 'detail',
         label: t('integrationsHealth.columns.success'),
         align: 'right',
         sortable: true,
@@ -65,6 +66,7 @@ function useHealthColumns(): Array<DataTableColumn<ProviderRow>> {
       },
       {
         key: 'avg_latency_ms',
+        phone: 'detail',
         label: t('integrationsHealth.columns.avgLatency'),
         align: 'right',
         sortable: true,
@@ -90,6 +92,7 @@ function useHealthColumns(): Array<DataTableColumn<ProviderRow>> {
       },
       {
         key: 'switch_state',
+        phone: 'more',
         label: t('integrationsHealth.columns.safetySwitch'),
         sortable: true,
         filterable: true,
@@ -104,6 +107,7 @@ function useHealthColumns(): Array<DataTableColumn<ProviderRow>> {
       },
       {
         key: 'status',
+        phone: 'status',
         label: t('integrationsHealth.columns.status'),
         sortable: true,
         filterable: true,

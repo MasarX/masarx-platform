@@ -216,6 +216,7 @@ export function UiEventsModule() {
     () => [
       {
         key: 'created_at',
+        phone: 'detail',
         label: t('insightsEvents.common.columns.when'),
         format: 'datetime',
         sortable: true,
@@ -234,6 +235,7 @@ export function UiEventsModule() {
       },
       {
         key: 'event_type',
+        phone: 'name',
         label: t('insightsEvents.ui.columns.action'),
         sortable: true,
         filterable: true,
