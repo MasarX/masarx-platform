@@ -397,8 +397,11 @@ function Progress({ status }: { status: unknown }) {
 /** The shipment before and after this one in the list the person came from, across its pages. */
 function Neighbours({ id, search }: { id: string; search: string }) {
   const t = useTranslations("portal.shipment");
-  const { href } = usePortal();
-  const read = listRead(search);
+  const { href, timeZone } = usePortal();
+  const read = listRead(
+    search,
+    new Date().toLocaleDateString("en-CA", { timeZone }),
+  );
   const usePage = (page: number, enabled: boolean) =>
     useQuery({
       queryKey: [
