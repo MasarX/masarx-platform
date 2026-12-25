@@ -1,1 +1,121 @@
-{}
+{
+  "title": "New shipment",
+  "back": "Back to shipments",
+  "optional": "Optional",
+  "submit": "Create shipment",
+  "sections": {
+    "owner": "Who is sending it?",
+    "recipient": "Who is it for?",
+    "address": "Where to?",
+    "service": "How fast?",
+    "payment": "Payment and reference",
+    "more": "More options"
+  },
+  "fields": {
+    "sender": "Sender",
+    "client": "Client, when there is no sender",
+    "name": "Name",
+    "phone": "Mobile",
+    "email": "Email",
+    "city": "City",
+    "district": "District",
+    "line1": "Street and building",
+    "shortCode": "Short national address",
+    "directions": "Directions for the driver",
+    "service": "Service",
+    "cod": "Collect cash on delivery",
+    "amount": "Amount to collect ({currency})",
+    "amountPlain": "Amount to collect",
+    "reference": "Your reference",
+    "serviceType": "Shipment type",
+    "status": "Starting status",
+    "trackingNumber": "Tracking number",
+    "carrierReference": "Carrier number",
+    "latitude": "Latitude",
+    "longitude": "Longitude"
+  },
+  "hints": {
+    "phone": "Starts with 0, or + for another country.",
+    "shortCode": "4 letters and 4 numbers.",
+    "reference": "Your order number. It also stops the same order being created twice.",
+    "trackingNumber": "Leave empty to get one automatically.",
+    "codOff": "Not set up for your organization yet."
+  },
+  "choose": {
+    "service": "Choose a service",
+    "sender": "Choose a sender",
+    "client": "Choose a client",
+    "none": "Nothing matches.",
+    "failed": "The list did not load.",
+    "loading": "Loading…"
+  },
+  "types": {
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "swap": "Swap",
+    "return_to_origin": "Return to sender"
+  },
+  "statuses": {
+    "pending": "Waiting",
+    "created": "Created"
+  },
+  "services": {
+    "loading": "Loading services…",
+    "failed": "The services did not load.",
+    "none": "No service is available right now. Ask your delivery company to turn one on.",
+    "noneStaff": "No service is available right now. Turn one on in Services first."
+  },
+  "retry": "Try again",
+  "errors": {
+    "senderRequired": "Choose a sender.",
+    "nameRequired": "Enter the recipient's name.",
+    "nameTooLong": "Use 120 characters or fewer.",
+    "phoneRequired": "Enter a mobile number.",
+    "phoneInvalid": "Enter a full number that starts with 0, or with + for another country.",
+    "emailInvalid": "Enter an email like name@example.com, or leave it empty.",
+    "cityRequired": "Enter the city.",
+    "streetRequired": "Enter the street and building.",
+    "shortCodeInvalid": "Use 4 letters then 4 numbers, like RHMA3184, or leave it empty.",
+    "tooLong": "This is too long. Shorten the directions.",
+    "serviceRequired": "Choose a service.",
+    "servicesNotLoaded": "Load the services, then choose one.",
+    "serviceGone": "This service is no longer available. Choose another one.",
+    "amountRequired": "Enter the amount to collect.",
+    "amountInvalid": "Enter an amount above zero, like 150 or 150.50.",
+    "amountTooLarge": "The most you can collect is {max}.",
+    "currencyInvalid": "Cash on delivery is not set up for this currency. Turn it off to continue.",
+    "referenceTooLong": "Use 120 characters or fewer.",
+    "referenceUsed": "This reference is already in use. Enter a different one.",
+    "latitudeInvalid": "Enter a number between -90 and 90.",
+    "longitudeInvalid": "Enter a number between -180 and 180."
+  },
+  "failures": {
+    "notAllowed": "You are not allowed to create this shipment. Ask your administrator for access.",
+    "inactive": "This account is not active, so it cannot create shipments. Ask your delivery company.",
+    "outdated": "This page is out of date. Copy what you typed, then reload it.",
+    "failed": "The shipment was not created. Your details are still here, so you can try again."
+  },
+  "denied": "You are not allowed to create shipments. Ask your administrator for access.",
+  "exists": "You already used this reference for shipment <link>{tracking}</link>. No new shipment was created.",
+  "unconfirmed": {
+    "safe": "We could not confirm the shipment. Check again; the same reference is never created twice.",
+    "check": "Check again",
+    "look": "We could not confirm the shipment. It may already exist, so look in Shipments before creating it again.",
+    "open": "Look in Shipments"
+  },
+  "leave": "This shipment is not created yet. Leave and lose what you typed?",
+  "done": {
+    "title": "Shipment created",
+    "existing": "Shipment already created",
+    "separator": ", ",
+    "tracking": "Tracking number",
+    "recipient": "Recipient",
+    "address": "Address",
+    "service": "Service",
+    "cash": "Cash on delivery",
+    "reference": "Your reference",
+    "open": "Open shipment",
+    "print": "Print label",
+    "another": "Create another"
+  }
+}
