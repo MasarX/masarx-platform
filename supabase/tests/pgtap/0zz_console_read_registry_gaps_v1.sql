@@ -1,4 +1,4 @@
--- Who can read the lists added by 20261225100000_console_read_registry_gaps_v1.sql.
+-- Who can read the lists added by 20261225110000_console_read_registry_gaps_v1.sql.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;

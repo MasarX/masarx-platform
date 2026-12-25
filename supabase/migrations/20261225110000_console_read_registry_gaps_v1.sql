@@ -151,7 +151,7 @@ BEGIN
 
     PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
       jsonb_set(v_setting.value, '{resources}', (v_setting.value->'resources') || v_new),
-      'migration:20261225100000_console_read_registry_gaps_v1.sql', v_setting.schema_version,
+      'migration:20261225110000_console_read_registry_gaps_v1.sql', v_setting.schema_version,
       'Add the feature flag, marketplace detail and settings resolution reads Console V2 uses');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
