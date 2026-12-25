@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO pg_catalog, public, extensions, pgtap, pg_temp;
 
-SELECT plan(9);
+SELECT plan(10);
 
 CREATE TEMP TABLE definer_execute_allowlist (
   signature text PRIMARY KEY,
@@ -147,8 +147,8 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('api.resolve_mobile_loader_policy_v1(jsonb)', '{authenticated}', 'requires an active authenticated caller and matching tenant context', 'postgres'),
   ('api.resolve_mobile_pod_policy_v1(jsonb)', '{authenticated}', 'requires an active authenticated caller and matching tenant context', 'postgres'),
   ('api.resolve_motion_token_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
-  ('api.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
-  ('api.resolve_ndr_branch_next_action_v2(jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('api.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)', '{authenticated}', 'reviewed: Typed compatibility RPC for authenticated NDR policy lookups, with organization, client and sender scope checks', 'postgres'),
+  ('api.resolve_ndr_branch_next_action_v2(jsonb)', '{authenticated}', 'reviewed: Console V2 dispatch.ts sends p_args for branch recommendations through the scoped NDR resolver', 'postgres'),
   ('api.resolve_numeral_system_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
   ('api.resolve_ops_alert_v1(jsonb)', '{authenticated}', 'audit-static: API RPC by design; caller checks present', 'postgres'),
   ('api.resolve_prayer_time_policy()', '{authenticated}', 'resolves a FieldOps policy in the authenticated caller tenant', 'postgres'),
@@ -952,7 +952,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_build_delivery_wave_route_plan_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_bulk_billing_invoice_send_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_bulk_dispute_action_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.ui_cancel_tabular_import_run_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.ui_cancel_tabular_import_run_v1(uuid)', '{authenticated}', 'reviewed: The one-argument API invoker preserves the authenticated compatibility error 22023 when no cancellation reason is supplied', 'postgres'),
   ('public.ui_cancel_tabular_import_run_v1(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_command_registry_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_confirm_route_run_departure_v1(jsonb)', '{authenticated}', 'audit-static: tenant/platform scope, tasks.complete + routes.write or assigned driver routes.read ownership enforced', 'postgres'),
@@ -1051,7 +1051,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_record_label_printer_certification_v1(text,uuid,jsonb,text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_record_route_load_action_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_related_resources_v1(text,integer)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.ui_reorder_resource_v1(text,text[])', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.ui_reorder_resource_v1(text,text[])', '{authenticated}', 'reviewed: The generated API invoker calls this as the signed-in workflow step editor with the registry reorder capability', 'postgres'),
   ('public.ui_reorder_webhook_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_repair_workflow_schedule_task_payload_v1(uuid,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_report_route_stop_incident_v1(text,text,text[],text,integer,jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -1323,6 +1323,14 @@ SELECT is_empty(
     WHERE signature = 'public.definer_execute_inherited_fixture_v1()'$$,
   'Accepts the new function after exact-signature revocation from the inherited role'
 );
+
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  'SELECT public.definer_execute_inherited_fixture_v1()',
+  '42501', 'permission denied for function definer_execute_inherited_fixture_v1',
+  'Authenticated cannot call the fixture after the inherited grant is revoked'
+);
+RESET ROLE;
 
 SELECT finish();
 ROLLBACK;
