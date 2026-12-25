@@ -305,6 +305,7 @@ import {
   useMobileV2PreShiftChecks,
 } from "./mobile-v2-start-of-day";
 import {
+  describeWalletEntry,
   MobileV2WalletScreen,
   type MobileV2WalletBalance,
   type MobileV2WalletBreakdownRow,
@@ -6345,7 +6346,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       formatFieldOpsTemplate(strings.walletScreen.statementBalance, { amount: walletAmount(liveWallet.wallet.balanceSar) }, ctx.locale),
                       formatFieldOpsTemplate(strings.walletScreen.statementWeek, { amount: walletAmount(liveWallet.wallet.weekToDateSar) }, ctx.locale),
                       ...liveWallet.breakdown.map(
-                        (row) => formatFieldOpsTemplate(strings.walletScreen.statementRow, { label: row.label, meta: row.meta, amount: walletAmount(row.sar) }, ctx.locale),
+                        (row) => formatFieldOpsTemplate(strings.walletScreen.statementRow, { ...describeWalletEntry(row, ctx.locale), amount: walletAmount(row.sar) }, ctx.locale),
                       ),
                     ].join("\n"),
                     strings.walletScreen.statementTitle,

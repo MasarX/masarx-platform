@@ -67,3 +67,21 @@ export const driver_papers = [
     expires_on: '2028-04-30',
   }),
 ];
+
+// Off, as every organization starts: no rule and no amount.
+export const driver_earnings = {
+  organization_id: 'org_rashed',
+  currency: 'SAR',
+  policy: null,
+  failed: 0,
+  total: 0,
+  items: [],
+};
+
+export const driver_wallet_breakdown = {
+  usr_dr_khalid: [
+    { key: 'adjustment', count: 3, amount: '940' },
+    { key: 'payout', count: 1, amount: '-300' },
+  ],
+  usr_dr_mohammed: [{ key: 'adjustment', count: 2, amount: '420' }],
+};

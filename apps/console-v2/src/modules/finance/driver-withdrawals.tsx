@@ -25,6 +25,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { useCompleteResourceList, useResolveSettings } from '@/lib/queries';
 import { refusalKey } from '@/lib/refusal';
 import { isReadDenied } from '@/lib/requests-jobs-queries';
+import { WalletBreakdown } from './driver-earnings';
 
 const TEXT = 'driverRequests.withdrawals';
 const TONE: Record<WithdrawalState, ChipKind> = {
@@ -283,6 +284,7 @@ function WithdrawalDrawer({ row, onClose }: { row: Row; onClose: () => void }) {
             : []),
         ].map((item) => ({ ...item, editable: false }))}
       />
+      <WalletBreakdown driverUserId={row.driver_user_id} currency={row.currency} />
       {waiting && row.is_own ? <p className="state__hint">{t(`${TEXT}.own`)}</p> : null}
       {short ? <p className="state__hint">{t(`${TEXT}.short`)}</p> : null}
       {asking && answerable ? (

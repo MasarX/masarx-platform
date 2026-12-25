@@ -85,6 +85,7 @@ const messages = {
       cod_policy: 'Cash on delivery',
       billing_policy: 'Billing rules',
       settlement_policy: 'Settlement rules',
+      driver_earnings_policy: 'Driver earnings',
       access_control_policy: 'Access rules',
       tenant_currency: 'Currency',
       tenant_default_timezone: 'Time zone',

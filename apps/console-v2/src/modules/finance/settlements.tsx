@@ -33,6 +33,7 @@ import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { ViewSwitch } from '@/components/ViewSwitch';
 import { readUrlParam } from '@/lib/url-params';
+import { DriverEarnings } from './driver-earnings';
 import { DriverWithdrawals } from './driver-withdrawals';
 import { Stepper, type StepperStage } from '@/components/Stepper';
 import { StateView } from '@/components/StateView';
@@ -330,9 +331,11 @@ export function SettlementsModule() {
   const { t, tCount, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
   const canReadFinance = useCapability(CAP.FINANCE_READ);
   const [view, setView] = useState<'board' | 'list'>('board');
-  const [section, setSection] = useState<'settlements' | 'withdrawals'>(() =>
-    readUrlParam('view') === 'withdrawals' || (!canRead && canReadFinance) ? 'withdrawals' : 'settlements',
-  );
+  const [section, setSection] = useState<'settlements' | 'withdrawals' | 'earnings'>(() => {
+    const asked = readUrlParam('view');
+    if (asked === 'earnings') return asked;
+    return asked === 'withdrawals' || (!canRead && canReadFinance) ? 'withdrawals' : 'settlements';
+  });
   const drawer = useDrawer();
   const modal = useModal();
   const [activeDrawer, setActiveDrawer] = useState<SettlementDrawerState>(null);
@@ -509,10 +512,12 @@ export function SettlementsModule() {
       views={[
         { key: 'settlements', label: t('driverRequests.withdrawals.settlements') },
         { key: 'withdrawals', label: t('driverRequests.withdrawals.title') },
+        { key: 'earnings', label: t('driverEarnings.title') },
       ]}
     />
   );
   if (section === 'withdrawals') return <DriverWithdrawals switcher={sectionSwitch} />;
+  if (section === 'earnings') return <DriverEarnings switcher={sectionSwitch} />;
 
   // ─── Strict guards BEFORE any policy-dependent computation ─────────────
   // (All hooks above; non-hook logic + JSX below are now safe to assume
