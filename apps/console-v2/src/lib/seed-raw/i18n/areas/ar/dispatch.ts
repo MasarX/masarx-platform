@@ -809,7 +809,6 @@ const messages: CatalogShape<typeof English> = {
       clusteringDisabled: 'تم إيقاف التجميع، والتغيير بانتظار المراجعة.',
       clusteringFailed: 'تعذّر تغيير تجميع الدبابيس. حاول مرة أخرى.',
       zoomUnavailable: 'إعدادات التكبير ناقصة. اطلب من المسؤول إكمال إعدادات الخريطة.',
-      openFailed: 'تعذّر فتح الشحنة. حاول مرة أخرى.',
     },
     policy: {
       title: 'إعدادات الخريطة',

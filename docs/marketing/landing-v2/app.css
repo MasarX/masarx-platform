@@ -3,6 +3,8 @@
    The build prepends the shared --ui-* tokens from packages/ui/src/tokens.css, and the names below alias them. */
 @font-face { font-family: "Readex Pro"; src: url("assets/readex-pro-latin-wght-normal.woff2") format("woff2"); font-weight: 160 700; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212; }
 @font-face { font-family: "Readex Pro"; src: url("assets/readex-pro-arabic-wght-normal.woff2") format("woff2"); font-weight: 160 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+/* Arabic titles take the space from the Arabic file too, so a page without Latin titles skips the Latin file. */
+@font-face { font-family: "Readex Pro Arabic"; src: url("assets/readex-pro-arabic-wght-normal.woff2") format("woff2"); font-weight: 160 700; font-display: swap; unicode-range: U+0020, U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
 @font-face { font-family: "Geist"; src: url("assets/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212; }
 @font-face { font-family: "IBM Plex Sans Arabic"; src: url("assets/ibm-plex-sans-arabic-arabic-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
 @font-face { font-family: "IBM Plex Sans Arabic"; src: url("assets/ibm-plex-sans-arabic-arabic-600-normal.woff2") format("woff2"); font-weight: 500 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
@@ -93,6 +95,7 @@ body {
 main { flex: 1; }
 
 /* Letter spacing pulls joined Arabic letters apart (DESIGN.md section 9). */
+:root:lang(ar) { --font-title: "Readex Pro Arabic", "Readex Pro", "Geist", system-ui, sans-serif; }
 :lang(ar) { letter-spacing: normal !important; }
 
 h1, h2, h3, p, ol, ul, dl, dd { margin: 0; padding: 0; }
@@ -209,8 +212,9 @@ html[data-motion="on"] .is-flow { animation: flow 2.4s linear infinite; }
 .hero-route .is-flow { stroke-width: 4; }
 .hero-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 25, 15, 0.72), rgba(4, 25, 15, 0) 55%); }
 .hero-copy { position: relative; padding-block: clamp(40px, 7vh, 84px) 40px; }
-.hero h1 { max-width: 13ch; font-size: clamp(44px, 6.4vw, 84px); line-height: 1; letter-spacing: -0.045em; }
-:lang(ar) .hero h1 { max-width: 15ch; font-size: clamp(38px, 5.4vw, 70px); line-height: 1.25; }
+/* Fixed to the title font's digit width (0.65em): with ch, the title wrapped again each time a font arrived. */
+.hero h1 { max-width: 8.45em; font-size: clamp(44px, 6.4vw, 84px); line-height: 1; letter-spacing: -0.045em; }
+:lang(ar) .hero h1 { max-width: 9.75em; font-size: clamp(38px, 5.4vw, 70px); line-height: 1.25; }
 .hero-copy > p { max-width: 34ch; margin-block-start: 18px; font-size: clamp(17px, 1.6vw, 20px); }
 .hero-ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-block-start: 26px; }
 .hero-foot { position: relative; margin-block-start: auto; padding-block-end: 28px; }
@@ -362,6 +366,10 @@ html[data-theme="dark"] .is-land .card { --focus-ring: var(--route); }
 .form-status { min-height: 1.4em; color: var(--muted); font-size: 15px; }
 /* An empty status line stays a live region but takes no row in the form grid. */
 .form-status:empty, :is(.track-feedback-live, .track-contact-live):not(:has(> :not([hidden], :empty))) { position: absolute; min-height: 0; }
+/* The short loading line sits in the card's own padding, so a lookup never moves the page. */
+.track-step { padding-block-end: 28px; }
+.track-step .track-form { position: relative; }
+.track-step .form-status[data-status-key="track_status_loading"] { position: absolute; inset-block-start: 100%; min-height: 0; padding-block-start: 4px; font-size: 14px; line-height: 1.2; }
 .form-status.is-success { color: var(--success); }
 .form-status.is-error { color: var(--danger); }
 .form-note { color: var(--muted); font-size: 14px; }

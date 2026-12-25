@@ -1295,6 +1295,29 @@
     document.head.appendChild(script);
   }
 
+  // The lookup form is on screen at once, so tracking loads the check right away. The home and driver forms sit
+  // far down the page, so there it loads when a form comes near the screen or takes focus.
+  function startTurnstile() {
+    const forms = [contactForm, driverForm].filter(Boolean);
+    if (trackingPage || !forms.length || !('IntersectionObserver' in window)) {
+      ensureTurnstile();
+      return;
+    }
+    Object.keys(turnstileConfigs).forEach((formKey) => setTurnstileVisibility(formKey));
+    const start = () => {
+      observer.disconnect();
+      forms.forEach((form) => form.removeEventListener('focusin', start));
+      ensureTurnstile();
+    };
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) start();
+    }, { rootMargin: '1000px 0px' });
+    forms.forEach((form) => {
+      observer.observe(form);
+      form.addEventListener('focusin', start);
+    });
+  }
+
   function resetTurnstile(formKey = resolveDefaultTurnstileKey()) {
     clearTurnstileToken(formKey);
     const api = window.turnstile;
@@ -2181,7 +2204,12 @@
 
   function renderLiveDeliveryArea(area) {
     const L = getLeaflet();
-    if (!L || !trackCourierMap) return;
+    if (!trackCourierMap) return;
+    if (!L) {
+      // The frame keeps its size meanwhile. If the files fail, the card shows its no-map notice.
+      if (!isMapLoading()) loadLeaflet().then(renderLiveDeliveryCard);
+      return;
+    }
     const bounds = [[area.south, area.west], [area.north, area.east]];
     const live = state.liveDelivery;
     if (!live.map) {
@@ -2213,7 +2241,7 @@
     if (view === 'none') return;
 
     const status = view === 'data' ? data.status : '';
-    const showArea = status === 'live' && isLiveDeliveryArea(data.area) && Boolean(getLeaflet());
+    const showArea = status === 'live' && isLiveDeliveryArea(data.area) && (Boolean(getLeaflet()) || canLoadLeaflet());
     trackCourierCard.setAttribute('aria-busy', String(view === 'loading'));
     if (trackCourierLock) trackCourierLock.textContent = getText(view === 'expired' ? 'track_masked_pill' : 'track_courier_lock', lang) || '';
 
@@ -3510,9 +3538,60 @@
     },
   };
 
+  // The map library is over 40 KB compressed, so it loads only when a map is about to show.
+  // If it cannot load, the page works without a map, and opening a map tries again.
+  let leafletLoad = null;
+  let leafletFailed = false;
+
+  function isMapLoading() {
+    return Boolean(leafletLoad);
+  }
+
   function getLeaflet() {
+    // Until its stylesheet is in too, a map would draw broken.
+    if (isMapLoading()) return null;
     const maybeLeaflet = window.L;
     return maybeLeaflet && typeof maybeLeaflet.map === 'function' ? maybeLeaflet : null;
+  }
+
+  function canLoadLeaflet() {
+    return Boolean(runtime.leafletScriptUrl) && !leafletFailed;
+  }
+
+  function loadLeaflet() {
+    if (leafletLoad) return leafletLoad;
+    leafletFailed = false;
+    const append = (tag, props) => new Promise((resolve) => {
+      const el = Object.assign(document.createElement(tag), props);
+      el.onload = () => resolve(true);
+      el.onerror = () => {
+        el.remove();
+        resolve(false);
+      };
+      document.head.appendChild(el);
+    });
+    const styles = runtime.leafletStyleUrl
+      ? append('link', { rel: 'stylesheet', href: runtime.leafletStyleUrl })
+      : Promise.resolve(true);
+    leafletLoad = Promise.all([styles, append('script', { src: runtime.leafletScriptUrl })]).then(([styled]) => {
+      leafletLoad = null;
+      leafletFailed = !styled || !getLeaflet();
+      return !leafletFailed;
+    });
+    return leafletLoad;
+  }
+
+  function loadTrackingMap(controller) {
+    const { container } = controller;
+    if (!runtime.leafletScriptUrl || container.closest('details:not([open]), [hidden]')) return;
+    if (container.getAttribute('aria-busy') === 'true') return;
+    container.setAttribute('aria-busy', 'true');
+    loadLeaflet().then((loaded) => {
+      container.removeAttribute('aria-busy');
+      if (!loaded || container.closest('details:not([open]), [hidden]')) return;
+      ensureTrackingMap(controller.key);
+      focusMapOnPin(controller, mapRuntime.locateZoom);
+    });
   }
 
   function setMapStatus(keyOrText = '', tone = 'neutral', options = {}) {
@@ -3619,7 +3698,11 @@
     const controller = mapControllers[key];
     const container = controller?.container;
     const L = getLeaflet();
-    if (!controller || !container || !L) return controller;
+    if (!controller || !container) return controller;
+    if (!L) {
+      if (canLoadLeaflet()) loadTrackingMap(controller);
+      return controller;
+    }
     if (controller.map) {
       syncTrackingMapLocale(controller);
       return controller;
@@ -3756,6 +3839,7 @@
   }
 
   function setMapPinAtCenter(controller = getActiveMapController()) {
+    if (isMapLoading()) return;
     const resolved = ensureTrackingMap(controller.key);
     const center = resolved?.map
       ? resolved.map.getCenter()
@@ -3770,7 +3854,7 @@
     pickerEl.addEventListener('click', (e) => {
       const key = pickerEl === trackMapDialogPicker ? 'expanded' : 'inline';
       const controller = mapControllers[key];
-      if (controller?.map) return;
+      if (controller?.map || isMapLoading()) return;
       if (state.trackingRequestInFlight.location_change) return;
       const rect = pickerEl.getBoundingClientRect();
       const xRatio = rect.width > 0 ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0.5;
@@ -3838,6 +3922,7 @@
     if (!trackMapOverlay) return;
     state.mapOverlayTrigger = triggerEl instanceof HTMLElement ? triggerEl : null;
     trackMapOverlay.hidden = false;
+    leafletFailed = false;
     document.body.classList.add('track-map-overlay-open');
     const controller = ensureTrackingMap('expanded');
     syncMapPinUi();
@@ -3931,7 +4016,8 @@
     if (!trackingPage) return;
     const token = loadTrackingSession();
     if (!token) return;
-    const request = beginTrackingRequest('session');
+    const request = beginTrackingRequest('session', { statusEl: trackLookupStatus });
+    claimTrackingRequestLoadingStatus(request);
 
     try {
       const { response, data } = await postTracking('session', {
@@ -3941,7 +4027,7 @@
       if (!response.ok || !data || data.ok === false) {
         saveTrackingSession('');
         setTrackingStage('lookup');
-        setFormStatus(trackLookupStatus, 'track_status_invalid_session', 'error');
+        setOwnedTrackingRequestStatus(request, 'track_status_invalid_session', 'error');
         focusTrackingReferenceInput();
         return;
       }
@@ -4245,7 +4331,8 @@
       const key = el.dataset.i18n;
       const value = getText(key, next);
       if (el.dataset.i18nHtml === 'true') el.innerHTML = value;
-      else el.textContent = value;
+      // The build already renders the page's language, so a first run has almost nothing to change or lay out again.
+      else if (el.childElementCount || el.textContent !== value) el.textContent = value;
     });
 
     document.querySelectorAll('[data-i18n-meta]').forEach((el) => {
@@ -4425,7 +4512,7 @@
     if (key === 'docsUrl' || key === 'appUrl') el.style.display = 'none';
   });
 
-  ensureTurnstile();
+  startTurnstile();
 
   ['input', 'change'].forEach((type) => document.addEventListener(type, (event) => clearFieldError(event.target)));
 
@@ -4593,6 +4680,7 @@
     // The address panel starts closed, so the map gets its size when the panel opens.
     document.querySelector('[data-track-change="location"]')?.addEventListener('toggle', (e) => {
       if (!e.target.open) return;
+      leafletFailed = false;
       ensureTrackingMap('inline');
       invalidateMap(mapControllers.inline);
     });

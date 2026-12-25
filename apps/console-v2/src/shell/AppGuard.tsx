@@ -1,6 +1,6 @@
 // AppGuard.tsx - operator-console front-door gate.
 import { useEffect, useState, type ReactNode } from 'react';
-import { AuthMfa } from '@masarx/ui/auth-mfa';
+import { DeferredView } from '@/components/DeferredView';
 import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { CONSOLE_LOGIN_PATH, getConsoleAuthClient, rememberConsoleAuthRedirect, signOutConsole } from '@/lib/auth';
@@ -9,6 +9,7 @@ import { useIdentity } from '@/lib/identity';
 import { useI18n } from '@/lib/i18n';
 
 const PORTAL_HREF = '/portal/';
+const loadAuthMfa = () => import('@masarx/ui/auth-mfa');
 
 function isPermissionHydrationError(message: string | null): boolean {
   if (!message) return false;
@@ -120,11 +121,15 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
   if (authClient) {
     return (
       <div className="app-guard app-guard--unauthenticated">
-        <AuthMfa
-          mfa={authClient.auth.mfa}
-          onVerified={refreshSession}
-          onSignOut={signOutConsole}
-        />
+        <DeferredView load={loadAuthMfa}>
+          {({ AuthMfa }) => (
+            <AuthMfa
+              mfa={authClient.auth.mfa}
+              onVerified={refreshSession}
+              onSignOut={signOutConsole}
+            />
+          )}
+        </DeferredView>
       </div>
     );
   }

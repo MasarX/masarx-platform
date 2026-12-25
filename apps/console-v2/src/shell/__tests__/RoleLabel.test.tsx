@@ -88,13 +88,13 @@ describe('signed-in role label (#2261)', () => {
     expect(roleText).not.toHaveAttribute('dir');
   });
 
-  it.each(CASES)('user menu in %s shows %s as %s', (locale, role, label) => {
+  it.each(CASES)('user menu in %s shows %s as %s', async (locale, role, label) => {
     renderWithProviders(<UserMenuDrawer open onClose={() => {}} />, {
       locale,
       identity: identityWithRole(role),
     });
 
-    const roleWrapper = screen.getByTestId('user-menu-role');
+    const roleWrapper = await screen.findByTestId('user-menu-role');
     expect(roleWrapper).toHaveTextContent(label);
     expect(roleWrapper).not.toHaveTextContent(role);
   });

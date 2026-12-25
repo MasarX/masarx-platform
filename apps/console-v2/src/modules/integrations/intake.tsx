@@ -41,6 +41,7 @@ import {
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useDrawer } from '@/hooks/useOverlay';
 import { lookupRow, getLookups, ui_get_resource_v1, ui_list_resource_complete } from '@/lib/api';
 import { redactSensitiveText } from '@/lib/operator-redaction';
@@ -54,7 +55,7 @@ import {
 } from './_inbox-provenance';
 import { webhookReplayWasPreserved } from './_webhook-replay-outcome';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { openWorkflowRunContextDrawer } from '@/modules/workflows/workflow-run-context';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
@@ -556,7 +557,8 @@ export function IntakeModule() {
       staleTime: 0,
       refetchOnMount: 'always' as const,
       refetchInterval: webhookInboxRefreshIntervalMs,
-      refetchIntervalInBackground: Boolean(webhookInboxRefreshIntervalMs),
+      // A hidden tab stops reading the inbox; it reads again as soon as it shows.
+      refetchOnWindowFocus: Boolean(webhookInboxRefreshIntervalMs),
     }),
     [canRead, webhookInboxRefreshIntervalMs],
   );
@@ -613,8 +615,7 @@ export function IntakeModule() {
     };
 
     refetchAuthRejections();
-    const id = window.setInterval(refetchAuthRejections, authRejectionRefreshIntervalMs);
-    return () => window.clearInterval(id);
+    return pollWhileVisible(refetchAuthRejections, authRejectionRefreshIntervalMs);
   }, [authRejectionRefreshIntervalMs, authRejectionsQuery.refetch, canRead]);
 
   useEffect(() => {
@@ -626,8 +627,7 @@ export function IntakeModule() {
     };
 
     refetchMarketingIntake();
-    const id = window.setInterval(refetchMarketingIntake, marketingIntakeRefreshIntervalMs);
-    return () => window.clearInterval(id);
+    return pollWhileVisible(refetchMarketingIntake, marketingIntakeRefreshIntervalMs);
   }, [
     canRead,
     intakeMetricsQuery.refetch,

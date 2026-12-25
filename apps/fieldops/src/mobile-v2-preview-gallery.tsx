@@ -1995,10 +1995,6 @@ export function MobileV2PreviewGallery(): React.ReactElement {
   );
 }
 
-export function isMobileV2GalleryRequested(): boolean {
-  return readQueryParam("gallery") === "1";
-}
-
 // Helper used by FxButton import if a section header re-export is ever
 // needed — currently unused, kept for parity with PreviewBody style.
 export const MOBILE_V2_GALLERY_ENTRY_IDS: ReadonlyArray<string> = Object.freeze(

@@ -1586,6 +1586,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     });
     return () => { cancelled = true; };
   }, [boundOfflineScope, offlineScopeKey, offlineUserId, offlineOrganizationId, queryClient, storage]);
+  const offlineScopeBound = Boolean(offlineScopeKey && boundOfflineScope === offlineScopeKey);
   const offlineStoreScope = React.useMemo(() => offlineScopeKey && offlineUserId && offlineOrganizationId ? {
     userId: offlineUserId,
     organizationId: offlineOrganizationId,
@@ -1634,7 +1635,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       return true;
     },
     staleTime: Infinity,
-    enabled: Boolean(offlineScopeKey && boundOfflineScope === offlineScopeKey),
+    enabled: offlineScopeBound,
   });
 
   const cacheInitQuery = useQuery({
@@ -1644,7 +1645,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       return true;
     },
     staleTime: Infinity,
-    enabled: Boolean(offlineScopeKey && boundOfflineScope === offlineScopeKey),
+    enabled: offlineScopeBound,
   });
 
   const outboxCountQuery = useQuery({
@@ -1720,7 +1721,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const mobileShellPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_shell_policy", stableStringify(mobileShellPolicyContext)],
     queryFn: () => resolvePolicyRow(client, "resolve_mobile_shell_policy", mobileShellPolicyContext),
-    enabled: Boolean(ctxQuery.data?.me?.user?.id),
+    // Binding the offline scope drops every earlier read, so a read started before it would run twice.
+    enabled: offlineScopeBound && Boolean(ctxQuery.data?.me?.user?.id),
     staleTime: 60_000,
   });
   const fieldOpsV2Authorized = isFieldOpsV2Authorized(mobileShellPolicyQuery);
@@ -1759,10 +1761,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       });
   }, [ctxQuery.data, fieldOpsV2Authorized, outbox, outboxInitQuery.isSuccess, queryClient]);
 
-  const authorizedThemeScope = Boolean(
-    auth.session && ctxQuery.data?.me?.user?.id === auth.session.user.id &&
-    fieldOpsV2Authorized && offlineScopeKey && boundOfflineScope === offlineScopeKey,
+  const devicePolicyScopeReady = Boolean(
+    auth.session && ctxQuery.data?.me?.user?.id === auth.session.user.id && offlineScopeBound,
   );
+  const authorizedThemeScope = devicePolicyScopeReady && fieldOpsV2Authorized;
   const devicePolicyQuery = useQuery({
     queryKey: ["policy", "device_policy", stableStringify(mobileShellPolicyContext)],
     queryFn: ({ signal }) => boundedMobileRead(
@@ -1771,7 +1773,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       new Error("Device policy read timed out."),
       signal,
     ),
-    enabled: authorizedThemeScope,
+    // Read beside the shell policy, not after it. Nothing applies it before authorizedThemeScope.
+    enabled: devicePolicyScopeReady,
     staleTime: 5 * 60_000,
     // Let the first attempt reach its deadline even when the device is offline.
     networkMode: "always",
@@ -1856,7 +1859,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (!offlineScopeKey || boundOfflineScope !== offlineScopeKey) {
+      if (!offlineScopeBound) {
         return <View style={styles.container}><Text style={!offlineScopeKey ? styles.error : styles.subtitle}>
           {!offlineScopeKey ? strings.session.organizationUnavailable : strings.session.resolvingOfflineStorage}
         </Text></View>;

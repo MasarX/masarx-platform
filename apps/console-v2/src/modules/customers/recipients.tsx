@@ -45,7 +45,7 @@ import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { e164PhoneError, isE164PhoneNumber } from '@/lib/phone';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { useFmtClock } from './customer-dates';
 import { ViewTabs } from './view-tabs';
 import { RelatedShipmentsPanel, type CustomerRelatedShipmentRow } from './related-shipments';

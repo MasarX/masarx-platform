@@ -6533,15 +6533,15 @@ export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: Li
         if (v == null) return true;
         const rec = r as Record<string, unknown>;
         if (k === 'identifier' && (key === 'shipments' || key === 'shipment_directory')) {
-          const needle = String(v).trim().toLowerCase();
+          const needles = [v].flat().map((value) => String(value).trim().toLowerCase());
           return [
             rec.id,
             rec.tracking_number,
             rec.client_reference_number,
             rec.carrier_reference_number,
-          ].some((candidate) => String(candidate ?? '').trim().toLowerCase() === needle);
+          ].some((candidate) => needles.includes(String(candidate ?? '').trim().toLowerCase()));
         }
-        return rec[k] === v;
+        return Array.isArray(v) ? v.includes(rec[k]) : rec[k] === v;
       }),
     );
   }

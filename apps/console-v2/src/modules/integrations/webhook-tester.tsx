@@ -32,7 +32,7 @@ import { lookupRow } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import {
   buildRequestEnvelope,
   buildResponseEnvelope,

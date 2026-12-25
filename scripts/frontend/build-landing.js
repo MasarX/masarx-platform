@@ -14,7 +14,7 @@ const DEV_ROBOTS = "noindex, nofollow";
 const DEV_ROBOTS_META = `<meta name="robots" content="${DEV_ROBOTS}">`;
 
 function minify(source, loader, sourcefile) {
-  return esbuild.transformSync(source, { loader, minify: true, sourcefile }).code;
+  return esbuild.transformSync(source, { loader, minify: true, charset: "utf8", sourcefile }).code;
 }
 
 function sha8(input) {
@@ -217,6 +217,24 @@ function extractLandingConfig(contentSource) {
   return cfg;
 }
 
+function i18nKeysInHtml(html) {
+  return new Set([...html.matchAll(/\sdata-i18n(?:-[a-z]+)?="([^"]+)"/g)].map((match) => match[1]));
+}
+
+// Each page ships only its own text, in both languages, so the language toggle stays instant.
+// app.js builds some keys from a prefix, so a key is dropped only when its page cannot use it:
+// tracking text on the home and driver pages, and driver or home-only text on the tracking page.
+function pageI18n({ i18n, homeHtml, trackHtml, appSource }) {
+  const homeKeys = i18nKeysInHtml(homeHtml);
+  const trackKeys = i18nKeysInHtml(trackHtml);
+  const pick = (keep) => Object.fromEntries(Object.entries(i18n).filter(([key]) => keep(key)));
+  return {
+    home: pick((key) => homeKeys.has(key) || !key.startsWith("track_")),
+    track: pick((key) => trackKeys.has(key) ||
+      !(/^drivers?_/.test(key) || (homeKeys.has(key) && !appSource.includes(key)))),
+  };
+}
+
 function resolveI18nText(i18n, key, lang) {
   const entry = i18n && i18n[key];
   if (!entry || typeof entry !== "object") return "";
@@ -320,34 +338,17 @@ function patchHtml(html, patch) {
   out = out.replace(/\.\.\/assets\//g, `${joinUrlPath(patch.assetBasePath, "assets")}/`);
 
   const cssHref = joinUrlPath(patch.assetBasePath, patch.cssFile);
-  const extraCssTags = [];
-  if (patch.leafletCssFile) {
-    const leafletCssHref = joinUrlPath(patch.assetBasePath, patch.leafletCssFile);
-    extraCssTags.push(
-      `    <link rel="preload" href="${leafletCssHref}" as="style" />`,
-      `    <link rel="stylesheet" href="${leafletCssHref}" />`
-    );
-  }
   out = out.replace(
     /<link rel="stylesheet" href="\.\/app\.css"\s*\/>/g,
-    [
-      `<link rel="preload" href="${cssHref}" as="style" />`,
-      `    <link rel="stylesheet" href="${cssHref}" />`,
-      ...extraCssTags,
-    ].join("\n")
+    `<link rel="stylesheet" href="${cssHref}" />`
   );
 
   // Replace script asset names and inject runtime config. Add defer for non-blocking load.
   const scriptTags = [
     `<script defer src="${joinUrlPath(patch.assetBasePath, patch.runtimeFile)}"></script>`,
-  ];
-  if (patch.leafletFile) {
-    scriptTags.push(`<script defer src="${joinUrlPath(patch.assetBasePath, patch.leafletFile)}"></script>`);
-  }
-  scriptTags.push(
     `<script defer src="${joinUrlPath(patch.assetBasePath, patch.contentFile)}"></script>`,
-    `<script defer src="${joinUrlPath(patch.assetBasePath, patch.appFile)}"></script>`
-  );
+    `<script defer src="${joinUrlPath(patch.assetBasePath, patch.appFile)}"></script>`,
+  ];
   out = out.replace(
     /<script src="\.\/content\.js"><\/script>\s*<script src="\.\/app\.js"><\/script>/g,
     scriptTags.join("\n")
@@ -376,9 +377,11 @@ function patchHtml(html, patch) {
     `  <meta name="theme-color" content="#062418" media="(prefers-color-scheme: light)" />`,
     `  <link rel="apple-touch-icon" href="${joinUrlPath(patch.assetBasePath, "brand/apple-touch-icon.png")}" />`,
     `  <link rel="manifest" href="${joinUrlPath(patch.assetBasePath, "manifest.json")}" />`,
-    `  <link rel="dns-prefetch" href="https://challenges.cloudflare.com" />`,
-    `  <link rel="preconnect" href="https://challenges.cloudflare.com" crossorigin />`,
   ];
+  // Only tracking loads the anti-abuse check at start. The script is not a CORS request, so no crossorigin here.
+  if (patch.preconnectTurnstile) {
+    headInserts.push(`  <link rel="preconnect" href="https://challenges.cloudflare.com" />`);
+  }
   if (patch.isDev) headInserts.push(`  ${DEV_ROBOTS_META}`);
 
   if (patch.siteUrl) {
@@ -743,7 +746,7 @@ function main() {
     (isDev ? "\n" + readText(path.join(srcDir, "content.dev.js")) : "");
   const cssOut = minify(cssSource, "css", "app.css");
   const appOut = minify(appSource, "js", "app.js");
-  const contentOut = minify(contentSource, "js", "content.js");
+  minify(contentSource, "js", "content.js"); // Reports a syntax error with its line before anything runs.
   const landingCfg = extractLandingConfig(contentSource);
   const landingI18n = landingCfg.i18n || {};
   const leafletCssPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.css");
@@ -755,6 +758,16 @@ function main() {
   const leafletFile = leafletJsSrc ? `leaflet.${sha8(leafletJsSrc)}.js` : "";
   if (leafletCssSrc) writeFile(path.join(outDir, leafletCssFile), leafletCssSrc);
   if (leafletJsSrc) writeFile(path.join(outDir, leafletFile), leafletJsSrc);
+
+  const htmlSource = readText(path.join(srcDir, "index.html"));
+  const trackHtmlSource = readText(path.join(srcDir, "track.html"));
+  const contentOut = Object.fromEntries(
+    Object.entries(pageI18n({ i18n: landingI18n, homeHtml: htmlSource, trackHtml: trackHtmlSource, appSource }))
+      .map(([page, i18n]) => [
+        page,
+        minify(`window.MASARX_LANDING=${JSON.stringify({ ...landingCfg, i18n })};`, "js", `content-${page}.js`),
+      ])
+  );
 
   const runtimeSource =
     `/* generated by scripts/frontend/build-landing.js */\n` +
@@ -772,6 +785,8 @@ function main() {
       trackingEndpoint,
       turnstileSiteKey,
       supabaseAnonKey,
+      leafletScriptUrl: leafletFile && leafletCssFile ? joinUrlPath(assetBasePath, leafletFile) : "",
+      leafletStyleUrl: leafletCssFile ? joinUrlPath(assetBasePath, leafletCssFile) : "",
       mapTileUrl,
       mapTileAttribution,
       mapDefaultLat: Number.isFinite(mapDefaultLat) ? mapDefaultLat : 24.7136,
@@ -783,16 +798,16 @@ function main() {
 
   const cssFile = `app.${sha8(cssOut)}.css`;
   const appFile = `app.${sha8(appOut)}.js`;
-  const contentFile = `content.${sha8(contentOut)}.js`;
+  const contentFiles = Object.fromEntries(
+    Object.entries(contentOut).map(([page, source]) => [page, `content-${page}.${sha8(source)}.js`])
+  );
   const runtimeFile = `runtime.${sha8(runtimeSource)}.js`;
 
   writeFile(path.join(outDir, cssFile), cssOut);
   writeFile(path.join(outDir, appFile), appOut);
-  writeFile(path.join(outDir, contentFile), contentOut);
+  for (const [page, source] of Object.entries(contentOut)) writeFile(path.join(outDir, contentFiles[page]), source);
   writeFile(path.join(outDir, runtimeFile), runtimeSource);
 
-  const htmlSource = readText(path.join(srcDir, "index.html"));
-  const trackHtmlSource = readText(path.join(srcDir, "track.html"));
   const devMarkup = { isDev, formsDisabled };
   const siteHref = (lang, page) => (siteUrl ? `${siteUrl}/${lang === "ar" ? "ar/" : ""}${page}` : "");
   const renderPage = (source, lang, page, assets = {}) => {
@@ -804,7 +819,7 @@ function main() {
       alternateArUrl: siteHref("ar", page),
       alternateDefaultUrl: siteHref("en", page),
       cssFile,
-      contentFile,
+      contentFile: contentFiles.home,
       appFile,
       runtimeFile,
       assetBasePath,
@@ -826,7 +841,10 @@ function main() {
   for (const lang of ["en", "ar"]) {
     const root = lang === "ar" ? path.join(outDir, "ar") : outDir;
     writeFile(path.join(root, "index.html"), renderPage(htmlSource, lang, ""));
-    writeFile(path.join(root, "track", "index.html"), renderPage(trackHtmlSource, lang, "track/", { leafletCssFile, leafletFile }));
+    writeFile(path.join(root, "track", "index.html"), renderPage(trackHtmlSource, lang, "track/", {
+      contentFile: contentFiles.track,
+      preconnectTurnstile: Boolean(turnstileSiteKey),
+    }));
     const driversHtml = renderPage(driversHtmlSource, lang, "drivers/");
     for (const page of ["", "apply", "status"]) writeFile(path.join(root, "drivers", page, "index.html"), driversHtml);
   }
@@ -886,7 +904,8 @@ function main() {
   const sizeReport = [
     { label: "app.css", raw: cssSource.length, out: cssOut.length, file: cssFile },
     { label: "app.js", raw: appSource.length, out: appOut.length, file: appFile },
-    { label: "content.js", raw: contentSource.length, out: contentOut.length, file: contentFile },
+    { label: "content-home.js", raw: contentSource.length, out: contentOut.home.length, file: contentFiles.home },
+    { label: "content-track.js", raw: contentSource.length, out: contentOut.track.length, file: contentFiles.track },
     { label: "runtime.js", raw: runtimeSource.length, out: runtimeSource.length, file: runtimeFile },
   ];
   if (leafletCssSrc) {

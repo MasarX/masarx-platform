@@ -10,6 +10,8 @@ import { normalizeMobileCommunicationPolicy } from "../../../apps/fieldops/src/m
 import type { MobileV2RpcContext } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import { resolveMobileV2ActiveTabOrDefault } from "../../../apps/fieldops/src/mobile-v2-tab-routing";
 
+jest.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) } }));
+
 const SERVER_NOW = "2026-12-20T09:00:00.000Z";
 const breakRow = {
   enabled: true,

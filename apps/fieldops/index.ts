@@ -1,4 +1,4 @@
-import "react-native-url-polyfill/auto";
+import "./src/mobile-url-polyfill";
 
 import { registerRootComponent } from "expo";
 import * as React from "react";
@@ -7,13 +7,14 @@ import { LogBox, Platform } from "react-native";
 import App from "./App";
 import { MobileV2PreviewScreen } from "./src/mobile-v2-preview-screen";
 import {
-  MobileV2PreviewGallery,
-  isMobileV2GalleryRequested,
-} from "./src/mobile-v2-preview-gallery";
-import {
   MobileIosA11yHarness,
   isFieldOpsIosA11yHarnessEnabled,
 } from "./src/mobile-ios-a11y-harness";
+
+// The design gallery is a web-only audit tool, so drivers never download it.
+const MobileV2PreviewGallery = React.lazy(async () => ({
+  default: (await import("./src/mobile-v2-preview-gallery")).MobileV2PreviewGallery,
+}));
 
 if (Platform.OS !== "web") {
   LogBox.ignoreAllLogs(true);
@@ -25,12 +26,11 @@ if (Platform.OS !== "web") {
 // switches to the screen gallery used by the design audit. Native builds
 // always boot the V1 App entry; production web builds also boot V1 since
 // this gate requires an explicit query parameter.
-function isV2PreviewRequested(): boolean {
+function hasWebQueryParam(name: string, value: string): boolean {
   if (Platform.OS !== "web") return false;
   if (typeof window === "undefined" || typeof window.location === "undefined") return false;
   try {
-    const url = new URL(window.location.href);
-    return url.searchParams.get("v2") === "preview";
+    return new URL(window.location.href).searchParams.get(name) === value;
   } catch {
     return false;
   }
@@ -40,9 +40,9 @@ function FieldOpsRoot(): React.ReactElement {
   if (isFieldOpsIosA11yHarnessEnabled()) {
     return React.createElement(MobileIosA11yHarness);
   }
-  if (isV2PreviewRequested()) {
-    if (isMobileV2GalleryRequested()) {
-      return React.createElement(MobileV2PreviewGallery);
+  if (hasWebQueryParam("v2", "preview")) {
+    if (hasWebQueryParam("gallery", "1")) {
+      return React.createElement(React.Suspense, { fallback: null }, React.createElement(MobileV2PreviewGallery));
     }
     return React.createElement(MobileV2PreviewScreen);
   }

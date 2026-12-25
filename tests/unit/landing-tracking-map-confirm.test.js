@@ -11,13 +11,13 @@ const trackHtml = fs.readFileSync(path.join(landingDir, 'track.html'), 'utf8');
 const trackMain = trackHtml.match(/<main[\s\S]*<\/main>/)[0];
 const mapOverlay = trackHtml.match(/<div class="track-map-overlay" data-track-map-overlay[\s\S]*?\r?\n    <\/div>/)[0];
 
-function loadTrackingPage(lang) {
+function loadTrackingPage(lang, runtime = {}) {
   jest.resetModules();
   const fetchMock = jest.fn(() => Promise.resolve({ ok: false, status: 404, text: async () => '{"ok":false}' }));
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   document.body.innerHTML = `<button type="button" data-lang-toggle>AR</button>${trackMain}${mapOverlay}`;
-  window.MASARX_RUNTIME = { trackingEndpoint: '/tracking', turnstileSiteKey: '', navigate: jest.fn(), replace: jest.fn() };
+  window.MASARX_RUNTIME = { trackingEndpoint: '/tracking', turnstileSiteKey: '', navigate: jest.fn(), replace: jest.fn(), ...runtime };
   window.MASARX_LANDING = undefined;
   window.fetch = fetchMock;
   global.fetch = fetchMock;
@@ -30,6 +30,37 @@ function loadTrackingPage(lang) {
   const overlay = document.querySelector('[data-track-map-overlay]');
   return { t: (key) => i18n[key][lang], overlay, dialog: within(overlay) };
 }
+
+test('the map library loads once, only when a map opens, and a failed load can be tried again', async () => {
+  const { overlay, dialog, t } = loadTrackingPage('en', { leafletScriptUrl: '/leaflet.js', leafletStyleUrl: '/leaflet.css' });
+  const files = () => [...document.head.querySelectorAll('script[src="/leaflet.js"], link[href="/leaflet.css"]')];
+  const picker = document.querySelector('[data-track-map-picker-expanded]');
+  const settle = async (event) => {
+    files().forEach((el) => el[event]());
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  };
+  const center = () => dialog.getByRole('button', { name: t('track_location_map_center') }).click();
+  expect(files()).toHaveLength(0);
+
+  document.querySelector('[data-track-map-expand]').click();
+  expect(files()).toHaveLength(2);
+  expect(picker.getAttribute('aria-busy')).toBe('true');
+  // A press before the map draws must not guess a place.
+  center();
+  picker.click();
+  expect(picker.classList.contains('has-pin')).toBe(false);
+
+  await settle('onerror');
+  expect(files()).toHaveLength(0);
+  expect(picker.hasAttribute('aria-busy')).toBe(false);
+  center();
+  expect(picker.classList.contains('has-pin')).toBe(true);
+
+  overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  document.querySelector('[data-track-map-expand]').click();
+  expect(files()).toHaveLength(2);
+  await settle('onerror');
+});
 
 beforeEach(() => {
   jest.useFakeTimers();

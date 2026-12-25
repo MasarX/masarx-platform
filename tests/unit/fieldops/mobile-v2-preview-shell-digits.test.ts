@@ -34,6 +34,7 @@ const mockTrees: AnyElement[] = [];
 let mockLocale = "en";
 
 const mockNative = () => ({
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35 }, Pressable: "Pressable", ScrollView: "ScrollView",
   StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 }, Text: "Text", View: "View",
 });

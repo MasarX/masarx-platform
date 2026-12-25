@@ -47,7 +47,8 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { DeferredView } from '@/components/DeferredView';
-import { useDrawer, useModal, type UseDrawerHandle } from '@/hooks/useOverlay';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
+import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
   useResource,
@@ -66,8 +67,7 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { dateInputValueInZone, isCalendarDate } from '@/lib/date-input';
-import { DISPLAY_TIME_ZONE, englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
@@ -85,6 +85,7 @@ import type { ListResult } from '@/types/domain';
 import { ServiceTypeText, ShipmentOverview, ShipmentSections, type ShipmentSection } from './shipment-panel';
 import type { CreatedShipment } from './shipment-create';
 import { asRecord, compactReference, compactReferenceToken, firstText } from './shipment-display';
+import { isShipmentRisk } from './shipment-risk';
 import { isLowRating, LOW_RATINGS_VIEW, LowRatingsBar, RatingChip, useShipmentRatings } from './shipment-ratings';
 import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
 
@@ -846,42 +847,6 @@ export function resolveShipmentTaskTarget(row: Record<string, unknown>): string 
   const focusValue = firstText(row[focusSource], row.id);
   if (!focusValue) return path;
   return `${path}?${encodeURIComponent(focusParam)}=${encodeURIComponent(focusValue)}`;
-}
-
-/**
- * FE-derived risk indicator. Canonical `public.shipments` has no `risk_flag`
- * column; risk is computed from status (failed_attempt or stalled OFD) until
- * a `resolve_shipment_risk_v1(shipment_id)` policy resolver lands.
- * Parity with seed projection at `seed-raw/domain-shipments.js`.
- *
- * W13-2: exported so other consumers (dashboard ShipmentsQueueBody, etc.)
- * derive risk from canonical fields instead of reading the removed
- * fictional `risk_flag` column.
- */
-export function isShipmentRisk(
-  s: { status?: string; promised_delivery_date?: string } & Record<string, unknown>,
-  timeZone: string = DISPLAY_TIME_ZONE,
-): boolean {
-  // W71-Operate (Cycle F-R-11) closure — risk derivation resolves through
-  // canonical `shipment_status` metadata flags (`is_at_risk_eligible` /
-  // `requires_promised_check`) instead of inline literal compares.
-  // AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven by configuration).
-  const statusValue = s.status ?? '';
-  const statusMeta = (lookupRow('shipment_status', statusValue)?.metadata ?? {}) as {
-    is_at_risk_eligible?: boolean;
-    requires_promised_check?: boolean;
-  };
-  if (statusMeta.is_at_risk_eligible === true) return true;
-  if (statusMeta.requires_promised_check === true && s.promised_delivery_date) {
-    // OFD past promised date is at-risk.
-    if (isCalendarDate(s.promised_delivery_date)) {
-      // A bare date is late once its whole day has passed where the operator works.
-      return s.promised_delivery_date < dateInputValueInZone(new Date(), timeZone);
-    }
-    const promised = new Date(s.promised_delivery_date).getTime();
-    if (!Number.isNaN(promised) && promised < Date.now()) return true;
-  }
-  return false;
 }
 
 export interface ShipmentLabelRow extends Record<string, unknown> {
@@ -2665,34 +2630,6 @@ export function shipmentContextTitle(shipment: Pick<Shipment, 'id'> & Partial<Sh
   return service ? `${tracking} · ${service}` : tracking || t('shipments.drawer.shipmentContext');
 }
 
-export interface OpenShipmentContextDrawerOptions {
-  fallbackShipment?: Partial<Shipment> | null;
-  initialTab?: string;
-  deepLink?: boolean;
-}
-
-export function openShipmentContextDrawer(
-  drawer: Pick<UseDrawerHandle, 'open'>,
-  shipmentId: string,
-  options: OpenShipmentContextDrawerOptions = {},
-  t: Translate = englishT,
-): void {
-  drawer.open({
-    title: t('shipments.drawer.shipmentContext'),
-    size: 'xl',
-    deepLink: options.deepLink === false
-      ? undefined
-      : `/operate/shipments?focus=${encodeURIComponent(shipmentId)}`,
-    body: (
-      <ShipmentContextPanel
-        shipmentId={shipmentId}
-        fallbackShipment={options.fallbackShipment ? ({ ...options.fallbackShipment, id: shipmentId } as Shipment) : null}
-        initialTab={options.initialTab ?? 'timeline'}
-      />
-    ),
-  });
-}
-
 export function ShipmentContextPanel({
   shipmentId,
   fallbackShipment = null,
@@ -3111,13 +3048,11 @@ function LabelsTab({ shipment }: { shipment: Shipment }) {
         }
       }
     };
-    const intervalId = window.setInterval(() => {
-      void reconcile();
-    }, LABEL_JOB_LIVE_REFRESH_MS);
+    const stopPolling = pollWhileVisible(() => void reconcile(), LABEL_JOB_LIVE_REFRESH_MS);
     void reconcile();
     return () => {
       disposed = true;
-      window.clearInterval(intervalId);
+      stopPolling();
     };
   }, [hasActiveLabelJobWork, readShipmentLabelProjection, t]);
   if (labelsQuery.isLoading || labelJobsQuery.isLoading || labelVersionsQuery.isLoading) {

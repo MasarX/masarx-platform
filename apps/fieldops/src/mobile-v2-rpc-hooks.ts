@@ -1054,8 +1054,15 @@ export async function refreshMobileV2QueriesAfterOutboxDrain(params: {
   readonly queryClient: QueryClient;
   readonly result: MobileV2OutboxDrainResult;
   readonly force?: boolean;
+  /** How many of the succeeded entries were event logs, which no screen reads back. */
+  readonly loggedEvents?: number;
 }): Promise<void> {
   if (params.force !== true && params.result.succeeded <= 0) return;
+  if (params.force !== true && params.result.succeeded <= (params.loggedEvents ?? 0)) {
+    await Promise.all(["outbox-count", "outbox-entries"].map((key) =>
+      params.queryClient.invalidateQueries({ queryKey: ["mobile-v2", "native-shell", key], refetchType: "active" })));
+    return;
+  }
   await params.queryClient.invalidateQueries({
     queryKey: ["mobile-v2"],
     refetchType: "active",
@@ -1102,17 +1109,21 @@ export function useMobileV2OutboxDrainer(params: {
       if (cancelled || inFlight) return;
       if (trigger === "auto" && onlineRef.current === false) return;
       inFlight = true;
+      let loggedEvents = 0;
       try {
         const result = await drainMobileV2Outbox({
           supabase: ctx.supabase,
           outbox,
           deviceId,
           attestRpc: ctx.attestRpc,
-          onSucceeded: onSucceededRef.current,
+          onSucceeded: async (entry, value) => {
+            if (entry.rpc === "ui_log_events_v1") loggedEvents += 1;
+            await onSucceededRef.current?.(entry, value);
+          },
           trigger,
           readSyncPolicy,
         });
-        await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result });
+        await refreshMobileV2QueriesAfterOutboxDrain({ queryClient, result, loggedEvents });
       } catch {
         /* drain/policy errors are emitted via trace; fail closed with no re-throw */
       } finally {

@@ -156,7 +156,7 @@ describe('ExceptionsModule (CLAIM C)', () => {
     });
     expect(window.location.pathname).toBe('/operate/exceptions');
     expect(window.location.search).toBe('');
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('renders SLA countdown chip alongside the SLA timestamp', async () => {

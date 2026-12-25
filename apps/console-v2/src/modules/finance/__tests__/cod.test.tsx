@@ -195,7 +195,7 @@ describe('CodModule (CLAIM-FINANCE-COD — W39 closure)', () => {
     });
     expect(window.location.pathname).toBe('/finance/cod');
     expect(window.location.search).toBe('');
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('keeps COD closeout write actions inert when finance.write is missing', async () => {

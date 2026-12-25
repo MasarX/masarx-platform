@@ -33,6 +33,7 @@ import {
   useCodSummary,
   useResolveSettings,
 } from '@/lib/queries';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { usePalette } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
@@ -47,7 +48,7 @@ import { SEED_MODE_ENABLED } from '@/lib/seed-loader';
 import { asNonEmptyString } from '@/lib/data-source/shared';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
 import { serviceLabel } from './operate/recovery-labels';
-import { isShipmentRisk } from './operate/shipments';
+import { isShipmentRisk } from './operate/shipment-risk';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { widgetSpans, type WidgetSize } from './dashboard-layout';
 import { GettingStarted } from './getting-started';
@@ -203,10 +204,9 @@ export function DashboardModule() {
     const opt = REFRESH_OPTS.find((r) => r.id === refresh);
     if (!opt || !opt.ms) return undefined;
     // The time shown is the time the numbers were read again, not just a clock.
-    const id = window.setInterval(() => {
+    return pollWhileVisible(() => {
       void queryClient.refetchQueries({ type: 'active' }).then(() => setFreshness(Date.now()));
     }, opt.ms);
-    return () => window.clearInterval(id);
   }, [refresh, queryClient]);
 
   function persistViews(next: Record<string, View>) {
@@ -787,7 +787,8 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
 function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number }) {
   const { t, timeZone } = useI18n();
   const go = useConsoleNavigator();
-  const query = useResourceList<Record<string, unknown>>('shipments');
+  // The at-risk rows are picked from the page here, so that view needs the whole page.
+  const query = useResourceList<Record<string, unknown>>('shipments', filter === 'at_risk' ? undefined : { page_size: limit });
   const state = widgetState(query);
   if (state) return state;
   const { data } = query;
@@ -823,7 +824,7 @@ function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number 
 function SettlementsQueueBody({ limit }: { limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const query = useResourceList<Record<string, unknown>>('settlement_batches');
+  const query = useResourceList<Record<string, unknown>>('settlement_batches', { page_size: limit });
   const state = widgetState(query);
   if (state) return state;
   const { data } = query;
@@ -848,7 +849,7 @@ function SettlementsQueueBody({ limit }: { limit: number }) {
 function IntegrationsQueueBody({ limit }: { limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
-  const query = useResourceList<Record<string, unknown>>('integration_plugins');
+  const query = useResourceList<Record<string, unknown>>('integration_plugins', { page_size: limit });
   const state = widgetState(query);
   if (state) return state;
   const { data } = query;

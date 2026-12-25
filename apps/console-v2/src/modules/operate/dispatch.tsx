@@ -49,10 +49,12 @@ import {
   type OpsScannerMatch,
   type OpsScannerNoMatch,
 } from '@/components/OpsScannerPanel';
-import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
+import type { Shipment } from '@/modules/operate/shipments';
 import {
   useDashboardPeriodFigures,
   useCompleteResourceList,
+  useResource,
   useResourceListsByFilters,
   useResourceRowsByIds,
   useResolveSettings,
@@ -155,6 +157,7 @@ import {
   RunRulesAndHistory,
 } from './dispatch-run-side';
 import type { DispatchStopAction } from './dispatch-stop-actions';
+import { useRunStops } from './dispatch-run-stops';
 import { RunHeader, RunLoadBar, StopsEmpty, StopsTable } from './dispatch-stops-pane';
 import './dispatch.css';
 
@@ -162,6 +165,10 @@ export * from './dispatch-model';
 
 const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
+const NO_RUN_IDS: string[] = [];
+const REASSIGN_REQUEST_TASKS = {
+  filter: { task_type_key: 'dispatch_exception_review', resource_type: 'route_stop' },
+};
 // Matches AppShell.tsx, shell.css, components.css and DESIGN.md phone breakpoint.
 const PHONE_QUERY = '(max-width: 720px)';
 export type DispatchPhonePane = 'runs' | 'stops' | 'map' | 'limits' | 'history';
@@ -203,21 +210,7 @@ export function DispatchModule() {
 
   const { data: figures, refetch: refetchFigures } = useDashboardPeriodFigures(1_440, scope.tenant?.id, readQueryOptions);
   const runsQuery = useCompleteResourceList<RouteRunRow>('route_runs', undefined, readQueryOptions);
-  const stopsQuery = useCompleteResourceList<RouteStopRow>('route_stops', undefined, readQueryOptions);
   const { data: runsData, isLoading: runsLoading } = runsQuery;
-  const { data: stopsData, isLoading: stopsLoading } = stopsQuery;
-  const live = useLiveConnection({
-    topic: 'routes',
-    enabled: canRead,
-    dataUpdatedAt: Math.min(runsQuery.dataUpdatedAt, stopsQuery.dataUpdatedAt),
-  });
-  const writePause = useWritePause(live);
-  // Stop closeout edit: the stop row as it was when the form opened (#405 conflict toast).
-  const [closeoutBaseline, setCloseoutBaseline] = useState<RouteStopRow | null>(null);
-  const closeoutCurrent = closeoutBaseline
-    ? (stopsData?.rows.find((row) => row.id === closeoutBaseline.id) ?? null)
-    : null;
-  const closeoutConflict = useEditConflict(closeoutBaseline, closeoutCurrent, live.state);
   // W24 — additive directory projection. The canonical SSOT remains the
   // `route_runs` + `route_stops` reads above; this read enriches the
   // surface with branch/driver/vehicle labels, derived counters, and the
@@ -238,11 +231,9 @@ export function DispatchModule() {
   );
   const dispatchReadError = runsQuery.isError
     ? runsQuery.error
-    : stopsQuery.isError
-      ? stopsQuery.error
-      : runDirectoryQuery.isError
-        ? runDirectoryQuery.error
-        : null;
+    : runDirectoryQuery.isError
+      ? runDirectoryQuery.error
+      : null;
   const tenantSettingsScope = useMemo(
     () => (scope.tenant?.id ? { organization_id: scope.tenant.id } : undefined),
     [scope.tenant?.id],
@@ -284,28 +275,7 @@ export function DispatchModule() {
     () => vehiclesQuery.data?.rows ?? [],
     [vehiclesQuery.data?.rows],
   );
-  // W14-1 — shipments lookup so the COD float aggregate over a run's stops
-  // resolves through canonical `shipments.cod_amount` (the FE used to read a
-  // fictional `route_stops.cod_amount` alias).
-  const shipmentsQuery = useCompleteResourceList<ShipmentCodLookupRow>('shipments', undefined, readQueryOptions);
-  const shipments = useMemo<ShipmentCodLookupRow[]>(
-    () => shipmentsQuery.data?.rows ?? [],
-    [shipmentsQuery.data?.rows],
-  );
-  const shipmentAddressById = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const shipment of shipments) {
-      const addressId = shipmentAddressIdForDispatchMap(shipment);
-      if (addressId) m.set(shipment.id, addressId);
-    }
-    return m;
-  }, [shipments]);
   const basketsQuery = useCompleteResourceList<BasketLookupRow>('baskets', undefined, readQueryOptions);
-  const basketItemsQuery = useCompleteResourceList<BasketItemLookupRow>(
-    'basket_items',
-    undefined,
-    readQueryOptions,
-  );
   const baskets = useMemo<BasketLookupRow[]>(
     () => basketsQuery.data?.rows ?? [],
     [basketsQuery.data?.rows],
@@ -315,11 +285,6 @@ export function DispatchModule() {
     for (const row of baskets) m.set(row.id, row);
     return m;
   }, [baskets]);
-  const activeBasketItems = useMemo(
-    () => (basketItemsQuery.data?.rows ?? []).filter((row) => !row.removed_at),
-    [basketItemsQuery.data?.rows],
-  );
-
   // OPERATIONS REAUDIT D4 (W9-4) — three new SSOT exposures consumed in the
   // dispatch insight rail: assignment projection (current state) + assignment
   // event ledger (run-level audit) + stop reassignment ledger (stop-level
@@ -341,7 +306,12 @@ export function DispatchModule() {
     undefined,
     readQueryOptions,
   );
-  const routeStopTasksQuery = useCompleteResourceList<RouteStopTaskRow>('tasks', undefined, readQueryOptions);
+  // Drivers' requests to hand a stop over. Every other task is read with the stops of the selected run.
+  const reassignRequestsQuery = useCompleteResourceList<RouteStopTaskRow>(
+    'tasks',
+    REASSIGN_REQUEST_TASKS,
+    readQueryOptions,
+  );
 
   const reassignMutation = useExecuteRouteStopReassign();
   const confirmDepartureMutation = useConfirmRouteRunDeparture();
@@ -361,7 +331,6 @@ export function DispatchModule() {
   // the restricted-stops state and Refresh describe the same snapshot (#689).
   const runs = runsData?.rows ?? NO_RUNS;
   const heldRuns = useHeldRows(runs, (run) => run.id);
-  const stops = stopsData?.rows ?? NO_STOPS;
   const [pickedRunId, setActiveRunId] = useState<string | null>(null);
   // A picked run that is no longer listed falls back to the first run in the same render.
   const activeRunId =
@@ -372,6 +341,27 @@ export function DispatchModule() {
   const [phonePane, setPhonePane] = useState<DispatchPhonePane>('runs');
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [selectedStops, setSelectedStops] = useState<Set<string>>(new Set());
+  // Runs that ticked stops belong to. Their stops stay loaded while another run is open.
+  const [selectionRunIds, setSelectionRunIds] = useState<string[]>(NO_RUN_IDS);
+  const selectionRuns = selectedStops.size > 0 ? selectionRunIds : NO_RUN_IDS;
+  const loadedRunIds = useMemo(
+    () => (activeRunId ? [activeRunId, ...selectionRuns.filter((id) => id !== activeRunId)] : NO_RUN_IDS),
+    [activeRunId, selectionRuns],
+  );
+  const runStops = useRunStops(loadedRunIds, canRead);
+  const { stops, isLoading: stopsLoading, isLoaded: stopsLoaded } = runStops;
+  const live = useLiveConnection({
+    topic: 'routes',
+    enabled: canRead,
+    dataUpdatedAt: stopsLoading ? runsQuery.dataUpdatedAt : Math.min(runsQuery.dataUpdatedAt, runStops.updatedAt),
+  });
+  const writePause = useWritePause(live);
+  // Stop closeout edit: the stop row as it was when the form opened (#405 conflict toast).
+  const [closeoutBaseline, setCloseoutBaseline] = useState<RouteStopRow | null>(null);
+  const closeoutCurrent = closeoutBaseline
+    ? (stops.find((row) => row.id === closeoutBaseline.id) ?? null)
+    : null;
+  const closeoutConflict = useEditConflict(closeoutBaseline, closeoutCurrent, live.state);
   const [moveTargetRunId, setMoveTargetRunId] = useState('');
   // 'focus' when a button opened it, 'open' when it appeared because a stop was ticked.
   const [movePanel, setMovePanel] = useState<null | 'open' | 'focus'>(null);
@@ -396,12 +386,13 @@ export function DispatchModule() {
 
   // Drop selected stops that are no longer in the canonical list.
   useEffect(() => {
+    if (!stopsLoaded) return;
     const liveStopIds = new Set(stops.map((s) => s.id));
     setSelectedStops((current) => {
       const kept = new Set(Array.from(current).filter((id) => liveStopIds.has(id)));
       return kept.size === current.size ? current : kept;
     });
-  }, [stops]);
+  }, [stops, stopsLoaded]);
 
   function dispatchLifecycleDisabledReasonForRun(run: RouteRunRow | null | undefined): string | undefined {
     return routeRunTenantActionDisabledReason(run, activeTenantId, t);
@@ -452,82 +443,16 @@ export function DispatchModule() {
     for (const v of vehicles) m.set(v.id, v);
     return m;
   }, [vehicles]);
-  const shipmentCodById = useMemo<Map<string, ShipmentCodLookupRow>>(() => {
-    const m = new Map<string, ShipmentCodLookupRow>();
-    for (const s of shipments) m.set(s.id, s);
-    return m;
-  }, [shipments]);
   const assignmentByRunId = useMemo<Map<string, RouteRunAssignmentRow>>(() => {
     const m = new Map<string, RouteRunAssignmentRow>();
     for (const a of runAssignQuery.data?.rows ?? []) m.set(a.route_run_id, a);
     return m;
   }, [runAssignQuery.data]);
-  const routeStopTaskByStopId = useMemo<Map<string, RouteStopTaskRow>>(() => {
-    const m = new Map<string, RouteStopTaskRow>();
-    for (const task of routeStopTasksQuery.data?.rows ?? []) {
-      if (!isRouteStopExecuteTask(task)) continue;
-      const stopId = task.resource_id;
-      if (typeof stopId === 'string' && stopId) m.set(stopId, task);
-    }
-    return m;
-  }, [routeStopTasksQuery.data]);
-  // Per-run stop count + completed count + cod aggregate are derived from
-  // canonical sources, never from FE-aliased columns. Completion is inferred
-  // from `route_stop_reassignment_events`-aware progress when the run carries
-  // a started_at timestamp; until backend exposes a per-stop status we surface
-  // only the total stop count (canonical) and leave completion blank.
-  const stopsCountByRunId = useMemo<Map<string, number>>(() => {
-    const m = new Map<string, number>();
-    for (const s of stops) {
-      m.set(s.route_run_id, (m.get(s.route_run_id) ?? 0) + 1);
-    }
-    return m;
-  }, [stops]);
-  const stopProgressByRunId = useMemo(() => {
-    const m = new Map<string, { total: number; loaded: number; closed: number }>();
-    for (const stop of stops) {
-      const counts = m.get(stop.route_run_id) ?? { total: 0, loaded: 0, closed: 0 };
-      counts.total += 1;
-      if (routeStopIsLoaded(stop)) counts.loaded += 1;
-      if (routeStopResult(stop, routeStopTaskByStopId.get(stop.id))) counts.closed += 1;
-      m.set(stop.route_run_id, counts);
-    }
-    return m;
-  }, [stops, routeStopTaskByStopId]);
-  const codTotalByRunId = useMemo<Map<string, number>>(() => {
-    const m = new Map<string, number>();
-    for (const s of stops) {
-      const ship = shipmentCodById.get(s.shipment_id);
-      const cod = typeof ship?.cod_amount === 'number' ? (ship.cod_amount as number) : 0;
-      m.set(s.route_run_id, (m.get(s.route_run_id) ?? 0) + cod);
-    }
-    return m;
-  }, [stops, shipmentCodById]);
-  const stopFingerprintByRunId = useMemo<Map<string, string>>(() => {
-    const grouped = new Map<string, string[]>();
-    for (const s of stops) {
-      const list = grouped.get(s.route_run_id) ?? [];
-      list.push(routeRunStopFingerprint([s]));
-      grouped.set(s.route_run_id, list);
-    }
-    const fingerprints = new Map<string, string>();
-    for (const [runId, parts] of grouped) {
-      fingerprints.set(runId, parts.sort().join('|'));
-    }
-    return fingerprints;
-  }, [stops]);
-  const dispatchGateFingerprintByRunId = useMemo<Map<string, string>>(() => {
-    const fingerprints = new Map<string, string>();
-    for (const r of runs) {
-      const assignment = assignmentByRunId.get(r.id);
-      fingerprints.set(
-        r.id,
-        routeRunDispatchGateFingerprint(r, assignment, stopFingerprintByRunId.get(r.id) ?? ''),
-      );
-    }
-    return fingerprints;
-  }, [assignmentByRunId, runs, stopFingerprintByRunId]);
-
+  // The run directory already adds up each run's cash on delivery, so no shipment list is read for it.
+  const codTotalByRunId = useMemo<Map<string, number>>(
+    () => new Map(Array.from(runDirectoryById, ([id, run]) => [id, Number(run.cod_total ?? 0)])),
+    [runDirectoryById],
+  );
   // W14-1 — display helpers. Each one routes through the canonical lookup;
   // when the join can't resolve we fall back to the canonical id so the cell
   // never renders an empty value.
@@ -579,19 +504,34 @@ export function DispatchModule() {
 
   const urlSource = useUrlSource();
   const focusParam = readUrlParam('route_stop', urlSource) ?? readUrlParam('focus', urlSource);
+  const loadedFocusStop = stops.find((row) => row.id === focusParam || row.shipment_id === focusParam);
+  const focusLookupId = canRead && focusParam && !loadedFocusStop ? focusParam : undefined;
+  const { data: focusStopById } = useResource<RouteStopRow>('route_stops', focusLookupId);
+  const { data: focusStopsByShipment } = useCompleteResourceList<RouteStopRow>(
+    'route_stops',
+    { filter: { shipment_id: focusLookupId } },
+    { enabled: Boolean(focusLookupId) },
+  );
+  const focusStop = loadedFocusStop ?? focusStopById ?? focusStopsByShipment?.rows[0];
   useEffect(() => {
     const focus = focusParam;
     if (!focus || focusedRouteStopRef.current === focus) return;
-    const stop = stops.find((row) => row.id === focus || row.shipment_id === focus);
-    if (!stop) return;
+    if (!focusStop) return;
     focusedRouteStopRef.current = focus;
-    setActiveRunId(stop.route_run_id);
-    setOpenStopId(stop.id);
+    setActiveRunId(focusStop.route_run_id);
+    setOpenStopId(focusStop.id);
     if (isPhone) setPhonePane('stops');
-    else setSelectedStops(new Set([stop.id]));
-  }, [focusParam, isPhone, stops]);
+    else {
+      setSelectedStops(new Set([focusStop.id]));
+      setSelectionRunIds([focusStop.route_run_id]);
+    }
+  }, [focusParam, focusStop, isPhone]);
 
-  // No active run until both core reads are in, so no action or restriction shows early.
+  // The first load shows the board once, with its run and stops. Later runs load inside the board.
+  const [boardReady, setBoardReady] = useState(false);
+  if (!boardReady && !runsLoading && !stopsLoading) setBoardReady(true);
+
+  // No active run until its stops are in, so no action or restriction shows early.
   const activeRun = runsLoading || stopsLoading ? undefined : runs.find((r) => r.id === activeRunId);
   const activeRouteOrgId = activeRun?.organization_id ?? scope.tenant?.id ?? null;
   const activeRunDirectory = activeRun ? runDirectoryById.get(activeRun.id) : undefined;
@@ -610,17 +550,38 @@ export function DispatchModule() {
     () => stops.filter((stop) => stop.route_run_id === activeRunId),
     [stops, activeRunId],
   );
+  const activeShipmentIds = useMemo(
+    () => Array.from(new Set(activeStops.map((stop) => stop.shipment_id).filter(Boolean))).sort(),
+    [activeStops],
+  );
+  const activeShipmentRowsQuery = useResourceRowsByIds<ShipmentCodLookupRow>('shipments', activeShipmentIds, {
+    enabled: activeShipmentIds.length > 0,
+  });
+  const activeShipments = useMemo<ShipmentCodLookupRow[]>(
+    () => activeShipmentRowsQuery.data?.rows ?? [],
+    [activeShipmentRowsQuery.data?.rows],
+  );
+  const basketItemsQuery = useResourceListsByFilters<BasketItemLookupRow>(
+    'basket_items',
+    activeShipmentIds.map((shipment_id) => ({ shipment_id })),
+    undefined,
+    readQueryOptions,
+  );
+  const activeBasketItems = useMemo(
+    () => (basketItemsQuery.data?.rows ?? []).filter((row) => !row.removed_at),
+    [basketItemsQuery.data?.rows],
+  );
   // The map only displays the selected run, so resolve its stop addresses.
   const dispatchMapAddressIds = useMemo(
     () =>
       Array.from(
         new Set(
-          activeStops
-            .map((stop) => shipmentAddressById.get(stop.shipment_id))
+          activeShipments
+            .map(shipmentAddressIdForDispatchMap)
             .filter((id): id is string => Boolean(id)),
         ),
       ).sort(),
-    [shipmentAddressById, activeStops],
+    [activeShipments],
   );
   const dispatchMapGeocodeFilters = useMemo(
     () => dispatchMapAddressIds.map((address_id) => ({ address_id })),
@@ -638,7 +599,7 @@ export function DispatchModule() {
   );
   const activeRunDirectoryStopCount =
     typeof activeRunDirectory?.stop_count === 'number' ? activeRunDirectory.stop_count : null;
-  const activeRunObservedStopCount = activeRun ? (stopsCountByRunId.get(activeRun.id) ?? activeStops.length) : 0;
+  const activeRunObservedStopCount = activeRun ? activeStops.length : 0;
   const activeRunVisibleStopCount =
     activeRunDirectoryStopCount == null
       ? activeRunObservedStopCount
@@ -648,17 +609,10 @@ export function DispatchModule() {
   const activeStopsRestrictedReason = activeStopsRestricted
     ? t('dispatch.restrictedReason')
     : undefined;
-  const activeShipmentIds = useMemo(
-    () => Array.from(new Set(activeStops.map((stop) => stop.shipment_id).filter(Boolean))).sort(),
-    [activeStops],
-  );
   const activeStopIds = useMemo(
     () => Array.from(new Set(activeStops.map((stop) => stop.id).filter(Boolean))).sort(),
     [activeStops],
   );
-  const activeShipmentRowsQuery = useResourceRowsByIds<ShipmentCodLookupRow>('shipments', activeShipmentIds, {
-    enabled: activeShipmentIds.length > 0,
-  });
   // Recipient and city come from the shipment directory; `shipments` rows only hold their ids.
   const activeShipmentContactsQuery = useResourceRowsByIds<ShipmentContactLookupRow>(
     'shipment_directory',
@@ -672,42 +626,46 @@ export function DispatchModule() {
   const activeRouteStopTasksQuery = useResourceListsByFilters<RouteStopTaskRow>(
     'tasks',
     activeStopIds.map((stopId) => ({
-      task_type: 'route_stop_execute',
       resource_type: 'route_stop',
       resource_id: stopId,
     })),
     { page_size: 5 },
     { enabled: activeStopIds.length > 0 },
   );
-  const dispatchCriticalReadError = dispatchReadError;
+  const dispatchCriticalReadError = dispatchReadError ?? runStops.error;
   const dispatchEnrichmentReadError =
     (driversQuery.isError ? driversQuery.error : null) ??
     (vehiclesQuery.isError ? vehiclesQuery.error : null) ??
-    (shipmentsQuery.isError ? shipmentsQuery.error : null) ??
     (geocodesQuery.isError ? geocodesQuery.error : null) ??
     (basketsQuery.isError ? basketsQuery.error : null) ??
     (basketItemsQuery.isError ? basketItemsQuery.error : null) ??
     (runAssignQuery.isError ? runAssignQuery.error : null) ??
     (runAssignEventsQuery.isError ? runAssignEventsQuery.error : null) ??
     (stopReassignEventsQuery.isError ? stopReassignEventsQuery.error : null) ??
-    (routeStopTasksQuery.isError ? routeStopTasksQuery.error : null) ??
+    (reassignRequestsQuery.isError ? reassignRequestsQuery.error : null) ??
     (activeShipmentRowsQuery.isError ? activeShipmentRowsQuery.error : null) ??
     (activeShipmentContactsQuery.isError ? activeShipmentContactsQuery.error : null) ??
     (activeRouteStopTasksQuery.isError ? activeRouteStopTasksQuery.error : null);
-  const activeShipmentCodById = useMemo(() => {
-    const m = new Map(shipmentCodById);
-    for (const shipment of activeShipmentRowsQuery.data?.rows ?? []) m.set(shipment.id, shipment);
-    return m;
-  }, [activeShipmentRowsQuery.data?.rows, shipmentCodById]);
+  const activeShipmentCodById = useMemo(
+    () => new Map(activeShipments.map((shipment) => [shipment.id, shipment])),
+    [activeShipments],
+  );
   const activeRouteStopTaskByStopId = useMemo(() => {
-    const m = new Map(routeStopTaskByStopId);
+    const m = new Map<string, RouteStopTaskRow>();
     for (const task of activeRouteStopTasksQuery.data?.rows ?? []) {
       if (!isRouteStopExecuteTask(task)) continue;
       const stopId = task.resource_id;
       if (typeof stopId === 'string' && stopId) m.set(stopId, task);
     }
     return m;
-  }, [activeRouteStopTasksQuery.data?.rows, routeStopTaskByStopId]);
+  }, [activeRouteStopTasksQuery.data?.rows]);
+  const activeStopProgress = useMemo(
+    () => ({
+      loaded: activeStops.filter(routeStopIsLoaded).length,
+      closed: activeStops.filter((stop) => routeStopResult(stop, activeRouteStopTaskByStopId.get(stop.id))).length,
+    }),
+    [activeRouteStopTaskByStopId, activeStops],
+  );
   const activeScannerCandidates = useMemo<OpsScannerCandidate[]>(() => {
     const candidates: OpsScannerCandidate[] = activeStops.map((stop) => {
       const ship = activeShipmentCodById.get(stop.shipment_id);
@@ -865,17 +823,25 @@ export function DispatchModule() {
   ]);
   const dispatchRefreshPending =
     runsQuery.isFetching ||
-    stopsQuery.isFetching ||
+    runStops.isFetching ||
     runDirectoryQuery.isFetching ||
     runAssignQuery.isFetching ||
     runAssignEventsQuery.isFetching ||
     stopReassignEventsQuery.isFetching ||
-    routeStopTasksQuery.isFetching ||
+    reassignRequestsQuery.isFetching ||
     activeShipmentRowsQuery.isFetching ||
     activeRouteStopTasksQuery.isFetching;
-  const activeDispatchGateFingerprint = activeRunId
-    ? (dispatchGateFingerprintByRunId.get(activeRunId) ?? '')
-    : '';
+  const activeDispatchGateFingerprint = useMemo(
+    () =>
+      activeRun
+        ? routeRunDispatchGateFingerprint(
+            activeRun,
+            assignmentByRunId.get(activeRun.id),
+            routeRunStopFingerprint(activeStops),
+          )
+        : '',
+    [activeRun, activeStops, assignmentByRunId],
+  );
   const activeDepartureConfirmedAt = routeRunDepartureConfirmedAt(activeRun);
   const activeScanOutGateRaw = activeRunId ? scanOutGateByRunId[activeRunId] : undefined;
   const activeScanOutGate =
@@ -951,38 +917,48 @@ export function DispatchModule() {
     reconcileMutation.isPending ||
     confirmDepartureMutation.isPending;
 
+  const refetchActiveStops = useCallback(async () => {
+    if (!activeRunId) return NO_STOPS;
+    const opts = { filter: { route_run_id: activeRunId } };
+    const result = await queryClient.fetchQuery({
+      queryKey: qk.completeList('route_stops', opts),
+      queryFn: () => ui_list_resource_complete<RouteStopRow>('route_stops', opts),
+      staleTime: 0,
+    });
+    return result.rows;
+  }, [activeRunId, queryClient]);
+
   const refreshDispatchFromCanonical = useCallback(async (options?: { toast?: boolean; throwOnError?: boolean }) => {
     void refetchFigures();
     try {
       const [
         runsResult,
-        stopsResult,
+        refreshedStops,
         runDirectoryResult,
         runAssignResult,
         runAssignEventsResult,
         stopReassignEventsResult,
-        routeStopTasksResult,
+        reassignRequestsResult,
         activeShipmentsResult,
         activeRouteStopTasksResult,
       ] = await Promise.all([
         runsQuery.refetch(),
-        stopsQuery.refetch(),
+        refetchActiveStops(),
         runDirectoryQuery.refetch(),
         runAssignQuery.refetch(),
         runAssignEventsQuery.refetch(),
         stopReassignEventsQuery.refetch(),
-        routeStopTasksQuery.refetch(),
+        reassignRequestsQuery.refetch(),
         activeShipmentRowsQuery.refetch(),
         activeRouteStopTasksQuery.refetch(),
       ]);
       const error = [
         runsResult,
-        stopsResult,
         runDirectoryResult,
         runAssignResult,
         runAssignEventsResult,
         stopReassignEventsResult,
-        routeStopTasksResult,
+        reassignRequestsResult,
         activeShipmentsResult,
         activeRouteStopTasksResult,
       ].find((result) => result.error)?.error;
@@ -990,11 +966,10 @@ export function DispatchModule() {
       if (options?.toast) pushToast(t('dispatch.toast.refreshed'), 'good');
       return {
         runs: runsResult.data?.rows ?? [],
-        stops: stopsResult.data?.rows ?? [],
+        stops: refreshedStops,
         runDirectory: runDirectoryResult.data?.rows ?? [],
         runAssignments: runAssignResult.data?.rows ?? [],
         runAssignmentEvents: runAssignEventsResult.data?.rows ?? [],
-        routeStopTasks: routeStopTasksResult.data?.rows ?? [],
         activeRouteStopTasks: activeRouteStopTasksResult.data?.rows ?? [],
       } satisfies DispatchRefreshSnapshot;
     } catch (err) {
@@ -1006,12 +981,12 @@ export function DispatchModule() {
     runAssignEventsQuery,
     runAssignQuery,
     runDirectoryQuery,
-    routeStopTasksQuery,
+    reassignRequestsQuery,
+    refetchActiveStops,
     activeShipmentRowsQuery,
     activeRouteStopTasksQuery,
     runsQuery,
     stopReassignEventsQuery,
-    stopsQuery,
     t,
   ]);
 
@@ -1142,7 +1117,12 @@ export function DispatchModule() {
     }
   }
 
+  function keepActiveRunLoaded() {
+    if (activeRunId) setSelectionRunIds([activeRunId, ...selectionRuns.filter((id) => id !== activeRunId)]);
+  }
+
   function toggleStopSelection(id: string) {
+    keepActiveRunLoaded();
     setSelectedStops((p) => {
       const next = new Set(p);
       if (next.has(id)) next.delete(id);
@@ -1225,7 +1205,7 @@ export function DispatchModule() {
           runId,
           expectedStopIds,
           lastSnapshot.runAssignments,
-          [...lastSnapshot.routeStopTasks, ...lastSnapshot.activeRouteStopTasks],
+          lastSnapshot.activeRouteStopTasks,
         )
       ) {
         return;
@@ -1607,7 +1587,6 @@ export function DispatchModule() {
             fallback={fallback}
             capability={capability}
             runs={runs}
-            stops={stops}
             activeRun={activeRun}
             activeStops={activeStops}
             activeBasketItems={activeBasketItems}
@@ -1751,7 +1730,7 @@ export function DispatchModule() {
       transitionTask: transitionTaskMutation,
       disabledReasonForStop: dispatchLifecycleDisabledReasonForStop,
       onBaselineChange: (open) =>
-        setCloseoutBaseline(open ? (stopsData?.rows.find((row) => row.id === stop.id) ?? null) : null),
+        setCloseoutBaseline(open ? (stops.find((row) => row.id === stop.id) ?? null) : null),
       onOpenProof: () => openShipmentContext(stop.shipment_id, 'evidence'),
       onSaved: async () => {
         await assertRouteStopCloseoutReadback(stop, task);
@@ -1779,9 +1758,13 @@ export function DispatchModule() {
   function toRunView(run: RouteRunRow): DispatchRunView {
     const directory = runDirectoryById.get(run.id);
     const partnerOwned = directory?.is_partner_run ?? isPartnerRun(run.id);
-    const stopCount = directory?.stop_count ?? stopsCountByRunId.get(run.id) ?? 0;
+    const isActive = run.id === activeRun?.id;
+    const stopCount = directory?.stop_count ?? (isActive ? activeStops.length : 0);
     const departed = Boolean(routeRunDepartureConfirmedAt(run));
-    const counts = stopProgressByRunId.get(run.id);
+    // The run directory counts every open run. The selected run can also be counted from its stops.
+    const countedStops = departed ? directory?.closed_stop_count : directory?.loaded_stop_count;
+    const canCountHere = isActive && activeStops.length === stopCount;
+    const doneStops = countedStops ?? (canCountHere ? activeStopProgress[departed ? 'closed' : 'loaded'] : null);
     const disabledReason = dispatchLifecycleDisabledReasonForRun(run);
     const assignment = assignmentByRunId.get(run.id);
     const request = routeRunAlternateCapacityRequest(run);
@@ -1807,8 +1790,8 @@ export function DispatchModule() {
       departed,
       // Only stops this user can read are counted, so a restricted run shows its stop count instead.
       progress:
-        counts && counts.total > 0 && counts.total === stopCount && !routeRunIsFinished(run)
-          ? { kind: departed ? 'closed' : 'loaded', done: departed ? counts.closed : counts.loaded, total: stopCount }
+        doneStops != null && stopCount > 0 && !routeRunIsFinished(run)
+          ? { kind: departed ? 'closed' : 'loaded', done: doneStops, total: stopCount }
           : null,
       statusLabel: statusLabel('route_run_status', run.status),
       statusTone: statusTone('route_run_status', run.status) as ChipKind,
@@ -1867,6 +1850,7 @@ export function DispatchModule() {
       pushToast(disabledReason, 'warn');
       return;
     }
+    keepActiveRunLoaded();
     setSelectedStops(stopIds);
     setMovePanel('focus');
   }
@@ -2077,7 +2061,7 @@ export function DispatchModule() {
     if (activeRun) setAssignDriverRunId(activeRun.id);
   };
 
-  const mapProps = { shipments, geocodes, tileProvider: mapTileProvider, bounds: mapDefaultViewport };
+  const mapProps = { shipments: activeShipments, geocodes, tileProvider: mapTileProvider, bounds: mapDefaultViewport };
   const orderedStops = stopViews.map((view) => view.stop);
   const stopLimit = objectRecord(routePolicy?.value)?.default_capacity;
   const runLimits = activeRunView ? (
@@ -2109,7 +2093,7 @@ export function DispatchModule() {
   const driverRequests = activeRun ? (
     <RunDriverRequests
       runId={activeRun.id}
-      tasks={routeStopTasksQuery.data?.rows ?? []}
+      tasks={reassignRequestsQuery.data?.rows ?? []}
       driverLabelForId={driverDisplayName}
     />
   ) : null;
@@ -2169,7 +2153,9 @@ export function DispatchModule() {
       }
     />
   );
-  const stopsEmpty = (
+  const stopsEmpty = stopsLoading ? (
+    <StateView kind="loading" />
+  ) : (
     <StopsEmpty
       hasRun={Boolean(activeRun)}
       restrictedCount={activeStopsRestricted ? activeRunVisibleStopCount : null}
@@ -2221,7 +2207,7 @@ export function DispatchModule() {
     <div className="page page--dispatch">
       {isPhone ? null : header}
       <StaleBanner live={live} />
-      {runsLoading || stopsLoading ? (
+      {!boardReady ? (
         <>
           {isPhone ? header : kpiCards}
           <StateView kind="loading" />

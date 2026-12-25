@@ -1,0 +1,115 @@
+// DataTable.speed.test.tsx: a change inside the table re-renders only the rows it touches.
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { renderWithProviders } from '../test/render';
+import { DataTable, type DataTableColumn } from './DataTable';
+
+interface Row extends Record<string, unknown> {
+  id: string;
+  awb: string;
+  status: string;
+}
+
+const makeRows = (count: number): Row[] =>
+  Array.from({ length: count }, (_, i) => ({ id: `r${i}`, awb: `AWB-${i}`, status: i % 2 ? 'open' : 'closed' }));
+
+const drawn = vi.fn();
+const COLS: Array<DataTableColumn<Row>> = [
+  {
+    key: 'awb',
+    label: 'AWB',
+    render: (raw) => {
+      drawn(raw);
+      return String(raw);
+    },
+  },
+  { key: 'status', label: 'Status', type: 'select' },
+];
+
+const drawnRows = () => new Set(drawn.mock.calls.map(([awb]) => awb));
+
+describe('DataTable speed', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('selecting one row re-renders only that row', () => {
+    renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(90)} />);
+    drawn.mockClear();
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[3]!);
+    expect([...drawnRows()]).toEqual(['AWB-3']);
+    expect(screen.getAllByRole('checkbox', { name: 'Select row' })[3]).toBeChecked();
+  });
+
+  it('typing in search re-renders no row that stays', () => {
+    renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(90)} />);
+    drawn.mockClear();
+    fireEvent.change(screen.getByPlaceholderText('Search…'), { target: { value: 'AWB-8' } });
+    expect(screen.getAllByRole('checkbox', { name: 'Select row' })).toHaveLength(11);
+    expect(drawnRows().size).toBe(0);
+  });
+
+  it('scrolling a long table renders only the rows that come into view', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
+    const { container } = renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(2000)} />);
+    const host = container.querySelector('.dt')!;
+    drawn.mockClear();
+    act(() => {
+      host.scrollTop = 30;
+      fireEvent.scroll(host);
+    });
+    expect(drawnRows().size).toBe(0);
+    act(() => {
+      host.scrollTop = 30 * 100;
+      fireEvent.scroll(host);
+    });
+    expect(screen.getByText('AWB-100')).toBeInTheDocument();
+    expect(screen.getByText('AWB-119')).toBeInTheDocument();
+    expect(screen.queryByText('AWB-0')).toBeNull();
+    drawn.mockClear();
+    act(() => {
+      host.scrollTop = 30 * 104;
+      fireEvent.scroll(host);
+    });
+    expect(drawnRows().size).toBeLessThanOrEqual(4);
+  });
+
+  it('shows rows after a filter shortens a list that was scrolled far down', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
+    const { container } = renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(2000)} />);
+    const host = container.querySelector('.dt')!;
+    act(() => {
+      host.scrollTop = 30 * 1900;
+      fireEvent.scroll(host);
+    });
+    fireEvent.change(screen.getByPlaceholderText('Search…'), { target: { value: 'AWB-1' } });
+    expect(screen.getAllByRole('checkbox', { name: 'Select row' }).length).toBeGreaterThan(20);
+  });
+
+  it('still re-renders every row when the caller renders, so values from outside the rows stay current', () => {
+    let now = 'first';
+    const rows = makeRows(3);
+    const columns: Array<DataTableColumn<Row>> = [{ key: 'awb', label: 'AWB', render: () => now }];
+    function Page() {
+      const [, tick] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={() => tick((n) => n + 1)}>tick</button>
+          <DataTable<Row> columns={columns} rows={rows} />
+        </>
+      );
+    }
+    renderWithProviders(<Page />);
+    now = 'second';
+    fireEvent.click(screen.getByRole('button', { name: 'tick' }));
+    expect(screen.getAllByText('second')).toHaveLength(3);
+  });
+});

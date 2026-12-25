@@ -2,7 +2,7 @@
 // missing keys return the path so they're easy to spot in screenshots.
 import { Fragment, createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
-import { formatRelativeTime } from '@masarx/config';
+import { formatRelativeTime } from '@masarx/config/relative-time';
 import { formatList, joinFields } from '@masarx/config/list-format';
 import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { useIdentity } from './identity';

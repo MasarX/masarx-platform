@@ -25,8 +25,8 @@ const apiSource = fs.readFileSync(
   path.join(repoRoot, 'packages', 'api', 'src', 'index.ts'),
   'utf8',
 );
-const sharedAppLayout = fs.readFileSync(
-  path.join(repoRoot, 'apps', 'shared', 'app-layout.tsx'),
+const sharedAppFrame = fs.readFileSync(
+  path.join(repoRoot, 'apps', 'shared', 'app-default-frame.tsx'),
   'utf8',
 );
 const fieldOpsApp = fs.readFileSync(
@@ -81,10 +81,10 @@ describe('Command scope identity guard', () => {
 
   test('keeps nullable identity scope compatible with shared Console/Portal and FieldOps consumers', () => {
     expect(apiSource).toMatch(/export type UiScope = \{[\s\S]*scope_id: string \| null;/);
-    expect(sharedAppLayout).toContain(
-      'scopeId: viewContext.me.access_scope?.scope_id ?? null',
+    expect(sharedAppFrame).toContain(
+      'scopeId: context.me.access_scope?.scope_id ?? null',
     );
-    expect(sharedAppLayout).toContain('scopeId: accessScope?.scope_id ?? null');
+    expect(sharedAppFrame).toContain('scopeId: accessScope?.scope_id ?? null');
     expect(fieldOpsApp).toContain('coerceHref(me.access_scope?.scope_id)');
     expect(fieldOpsApp).toContain('me?.access_scope?.scope_id ?? null');
   });
