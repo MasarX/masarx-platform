@@ -1575,6 +1575,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     });
     return () => { cancelled = true; };
   }, [boundWebScope, webScopeKey, queryClient]);
+  const webScopeBound = Platform.OS !== "web" || Boolean(webScopeKey && boundWebScope === webScopeKey);
   const webStoreScope = React.useMemo(() => webScopeKey && webUserId && webOrganizationId ? {
     userId: webUserId,
     organizationId: webOrganizationId,
@@ -1614,7 +1615,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       return true;
     },
     staleTime: Infinity,
-    enabled: Platform.OS !== "web" || Boolean(webScopeKey && boundWebScope === webScopeKey),
+    enabled: webScopeBound,
   });
 
   const cacheInitQuery = useQuery({
@@ -1624,7 +1625,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       return true;
     },
     staleTime: Infinity,
-    enabled: Platform.OS !== "web" || Boolean(webScopeKey && boundWebScope === webScopeKey),
+    enabled: webScopeBound,
   });
 
   const outboxCountQuery = useQuery({
@@ -1702,7 +1703,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const mobileShellPolicyQuery = useQuery({
     queryKey: ["policy", "mobile_shell_policy", stableStringify(mobileShellPolicyContext)],
     queryFn: () => resolvePolicyRow(client, "resolve_mobile_shell_policy", mobileShellPolicyContext),
-    enabled: Boolean(ctxQuery.data?.me?.user?.id),
+    // Binding the web scope drops every earlier read, so a read started before it would run twice.
+    enabled: webScopeBound && Boolean(ctxQuery.data?.me?.user?.id),
     staleTime: 60_000,
   });
   const fieldOpsV2Authorized = isFieldOpsV2Authorized(mobileShellPolicyQuery);
@@ -1741,10 +1743,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       });
   }, [ctxQuery.data, fieldOpsV2Authorized, outbox, outboxInitQuery.isSuccess, queryClient]);
 
-  const authorizedThemeScope = Boolean(
-    auth.session && ctxQuery.data?.me?.user?.id === auth.session.user.id &&
-    fieldOpsV2Authorized && (Platform.OS !== "web" || (webScopeKey && boundWebScope === webScopeKey)),
+  const devicePolicyScopeReady = Boolean(
+    auth.session && ctxQuery.data?.me?.user?.id === auth.session.user.id && webScopeBound,
   );
+  const authorizedThemeScope = devicePolicyScopeReady && fieldOpsV2Authorized;
   const devicePolicyQuery = useQuery({
     queryKey: ["policy", "device_policy", stableStringify(mobileShellPolicyContext)],
     queryFn: ({ signal }) => boundedMobileRead(
@@ -1753,7 +1755,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       new Error("Device policy read timed out."),
       signal,
     ),
-    enabled: authorizedThemeScope,
+    // Read beside the shell policy, not after it. Nothing applies it before authorizedThemeScope.
+    enabled: devicePolicyScopeReady,
     staleTime: 5 * 60_000,
     // Let the first attempt reach its deadline even when the device is offline.
     networkMode: "always",
