@@ -44,6 +44,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
   ('fieldops_loader_scope_v1',
    'Requires an active loader with tasks.read, tasks.complete and route_execution_manifest.load at a warehouse, and raises on denial (20261225081000_fieldops_hub_loader_v1.sql).'),
+  ('fieldops_receiving_source_v1',
+   'Runs fieldops_loader_scope_v1 and returns only a trip or transfer to one of the loader''s warehouses (20261225191400_fieldops_piece_receiving_v1.sql).'),
   ('pass_fieldops_pre_shift_gate_v1',
    'Requires tenant scope, tasks.complete, routes.read and the caller''s own shift, and raises on denial (20261217102914_fieldops_preshift_departure_write_access_v1.sql).'),
   ('shipment_change_request_target_v1',

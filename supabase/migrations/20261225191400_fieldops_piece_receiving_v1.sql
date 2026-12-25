@@ -52,6 +52,10 @@ CREATE TABLE public.fieldops_piece_receipts (
 COMMENT ON TABLE public.fieldops_piece_receipts IS
   'Parcels a loader checked in from a trip or a warehouse transfer. A row with undone_at no longer counts.';
 
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public', 'fieldops_piece_receipts', FALSE, FALSE, FALSE,
+  'Each parcel a loader checked in, with received_at and undone_at. Reached only through the receiving functions; each answer is in decision_log.');
+
 -- A parcel is in at most once per trip or transfer.
 CREATE UNIQUE INDEX fieldops_piece_receipts_open_piece
   ON public.fieldops_piece_receipts (COALESCE(warehouse_transfer_id, route_run_id), COALESCE(shipment_box_id, shipment_id))
