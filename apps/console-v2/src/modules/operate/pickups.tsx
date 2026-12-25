@@ -51,7 +51,7 @@ import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { calendarDateInstant, dateInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { isInternalId, nameOrWord } from '@/lib/display-text';
 import { formatRunDisplayId } from '@/lib/run-display-id';
 import { compactReferenceToken } from './shipment-display';
@@ -769,6 +769,15 @@ function ReschedulePickupBody({
   const effectiveWindowStart = windowStart ?? (policyValue?.default_window_start ?? '');
   const effectiveWindowEnd = windowEnd ?? (policyValue?.default_window_end ?? '');
 
+  /** The typed window as instants; the times are wall-clock times in the tenant's zone. */
+  function typedWindow(): { start: string; end: string } | null {
+    const start = zonedDateTimeInputToUtc(`${effectivePickedDate}T${effectiveWindowStart}`, timeZone);
+    const end = zonedDateTimeInputToUtc(`${effectivePickedDate}T${effectiveWindowEnd}`, timeZone);
+    if (start && end) return { start, end };
+    pushToast(t('modules.pickups.invalidWindowTime'), 'danger');
+    return null;
+  }
+
   if (pickupPolicy.isLoading) {
     return <StateView kind="loading" />;
   }
@@ -812,11 +821,13 @@ function ReschedulePickupBody({
           label={t('common.preview')}
           kind="ghost"
           onClick={async () => {
+            const window = typedWindow();
+            if (!window) return;
             // W17-3: canonical FK is `shipment_id` (migration line 69).
             await amend.mutateAsync({
               shipmentId: request.shipment_id,
               op: 'reschedule',
-              payload: { window: { start: `${effectivePickedDate}T${effectiveWindowStart}:00Z`, end: `${effectivePickedDate}T${effectiveWindowEnd}:00Z` } },
+              payload: { window },
               dryRun: true,
             });
             pushToast(t('pickups.toast.reschedulePreview'), 'info');
@@ -827,10 +838,12 @@ function ReschedulePickupBody({
           kind="primary"
           capability={CAP.SHIPMENTS_WRITE}
           onClick={async () => {
+            const window = typedWindow();
+            if (!window) return;
             const res = await amend.mutateAsync({
               shipmentId: request.shipment_id,
               op: 'reschedule',
-              payload: { window: { start: `${effectivePickedDate}T${effectiveWindowStart}:00Z`, end: `${effectivePickedDate}T${effectiveWindowEnd}:00Z` } },
+              payload: { window },
             });
             // W27 Cycle D — strict no-fallback. NO inline 'wfr_unknown'.
             // Mirrors operate/amend-cancel.tsx canonical pattern: when the
