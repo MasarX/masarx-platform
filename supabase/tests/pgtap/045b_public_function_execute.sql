@@ -176,7 +176,8 @@ SELECT is_empty(
       r.rolname IN ('anon', 'authenticated')
       AND target.function_oid IN (
         'public.find_extent(regclass,text)'::regprocedure::oid,
-        'public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)'::regprocedure::oid
+        'public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)'::regprocedure::oid,
+        'public.cleanup_expired_geocodes(integer)'::regprocedure::oid
       )
     )
   ORDER BY r.rolname, target.signature

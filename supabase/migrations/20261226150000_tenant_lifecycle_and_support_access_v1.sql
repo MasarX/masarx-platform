@@ -47,7 +47,7 @@ VALUES (
 
 SELECT public.upsert_settings_value_v1('tenant_lifecycle_policy', 'global', NULL,
   '{"version":1,"closure_notice_days":30,"support_session_max_minutes":240,"attention_failed_work_7d":5}'::jsonb,
-  'migration:20261225150000_tenant_lifecycle_and_support_access_v1.sql', 1, 'Default tenant lifecycle policy');
+  'migration:20261226150000_tenant_lifecycle_and_support_access_v1.sql', 1, 'Default tenant lifecycle policy');
 
 INSERT INTO public.lookup_definitions (category, description)
 VALUES ('organization_lifecycle_status', 'Whether an organization can use the platform')
@@ -1446,7 +1446,7 @@ BEGIN
       AND jsonb_array_length(sv.value #> '{apps,console,sections}') > 0
   LOOP
     PERFORM public.upsert_settings_value_v1('ui_navigation', v_row.scope_type, v_row.scope_id, v_row.value,
-      'migration:20261225150000_tenant_lifecycle_and_support_access_v1.sql', v_row.schema_version,
+      'migration:20261226150000_tenant_lifecycle_and_support_access_v1.sql', v_row.schema_version,
       'Add tenant administration and account to the Console menu');
   END LOOP;
 END;

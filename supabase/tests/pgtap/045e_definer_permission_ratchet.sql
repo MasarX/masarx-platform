@@ -25,11 +25,11 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('fieldops_hub_pickup_retry_v1',
    'Runs only the guarded manual send (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
   ('assert_account_manager_v1',
-   'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261225155000_session_revocation_takes_effect_v1.sql:135).'),
+   'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261226155000_session_revocation_takes_effect_v1.sql:135).'),
   ('assert_platform_staff_v1',
-   'Requires platform scope and the capability, and raises on denial (20261225150000_tenant_lifecycle_and_support_access_v1.sql).'),
+   'Requires platform scope and the capability, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
   ('assert_own_tenant_v1',
-   'Requires a tenant user with the capability outside a support session, and raises on denial (20261225150000_tenant_lifecycle_and_support_access_v1.sql).'),
+   'Requires a tenant user with the capability outside a support session, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
   ('user_has_permission_v1',
    'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
   ('user_has_capability_v1',
@@ -126,7 +126,7 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (763))
+WITH expected(baseline) AS (VALUES (762))
 SELECT ok(
   observed = baseline,
   CASE

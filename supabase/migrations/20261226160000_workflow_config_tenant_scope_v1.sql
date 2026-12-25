@@ -1688,7 +1688,7 @@ $function$;
 REVOKE ALL ON FUNCTION public.ui_repair_workflow_schedule_task_payload_v1(uuid,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ui_repair_workflow_schedule_task_payload_v1(uuid,jsonb) TO anon, authenticated, service_role;
 
--- Plugins. 20261225151300 limits which template a plugin may start; its name stays private too.
+-- Plugins. 20261226151300 limits which template a plugin may start; its name stays private too.
 CREATE OR REPLACE FUNCTION public.integration_plugin_validate_v1(p_plugin_version_id uuid, p_preview_payload jsonb DEFAULT '{}'::jsonb, p_allow_external_side_effects boolean DEFAULT false)
  RETURNS jsonb
  LANGUAGE plpgsql

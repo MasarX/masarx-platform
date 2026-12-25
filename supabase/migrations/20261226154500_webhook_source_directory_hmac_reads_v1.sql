@@ -36,7 +36,7 @@ BEGIN
     IF v_resources IS DISTINCT FROM v_setting.value->'resources' AND v_resources IS NOT NULL THEN
       PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
         jsonb_set(v_setting.value, '{resources}', v_resources),
-        'migration:20261225154500_webhook_source_directory_hmac_reads_v1.sql', v_setting.schema_version,
+        'migration:20261226154500_webhook_source_directory_hmac_reads_v1.sql', v_setting.schema_version,
         'Read back the webhook signing profile and signed timestamp settings');
     END IF;
   END LOOP;

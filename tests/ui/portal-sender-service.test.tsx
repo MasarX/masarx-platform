@@ -204,3 +204,35 @@ it("writes support in Arabic and links only to screens the person can use", asyn
   expect(links).toContain("/labels");
   expect(links).not.toContain("/resources/shipments/new");
 });
+
+describe("support contacts", () => {
+  const contacts = (rpc: jest.Mock) => mockedClient.mockReturnValue({ rpc });
+
+  it("links only the contacts that are set and usable", async () => {
+    contacts(jest.fn().mockResolvedValue({ whatsapp: "+966 50 000 0001", phone: "920000001", email: "javascript:alert(1)" }));
+    await show(<Support signedIn />, { locale: "ar", scopeType: "sender", capabilities: [] });
+    const card = await screen.findByTestId("portal-help-contacts");
+    const links = [...card.querySelectorAll("a")];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://wa.me/966500000001", "tel:920000001"]);
+    expect(links[0]).toHaveTextContent("واتساب");
+    expect(links[0]!.querySelector("bdi")).toHaveAttribute("dir", "ltr");
+    expect(screen.queryByText("تعديل وسائل التواصل")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["none is set", jest.fn().mockResolvedValue({})],
+    ["they cannot be read", jest.fn().mockRejectedValue(new Error("offline"))],
+  ])("shows nothing when %s", async (_case, rpc) => {
+    contacts(rpc);
+    await show(<Support signedIn />, { capabilities: ["system.write"] });
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("ui_support_contacts_v1"));
+    expect(screen.queryByTestId("portal-help-contacts")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Edit contacts" })).toHaveAttribute("href", "/settings/request?category=support_policy");
+  });
+
+  it("asks for nothing before sign-in", async () => {
+    mockedClient.mockClear();
+    await show(<Support signedIn={false} />, { capabilities: [] });
+    expect(mockedClient).not.toHaveBeenCalled();
+  });
+});

@@ -305,12 +305,12 @@
       "reason": "Retires pg_net after the legacy queue and receipts drain. Restrictive drops remove the extension and an empty net schema. The managed extension and schema guards still apply to every other migration."
     },
     {
-      "file": "supabase/migrations/20261225150000_tenant_lifecycle_and_support_access_v1.sql",
-      "sha256": "23e86f3e103af7083a9ce3953c9a95f659e84c005b9280ff68884e1e3c06534d",
+      "file": "supabase/migrations/20261226150000_tenant_lifecycle_and_support_access_v1.sql",
+      "sha256": "3c14a37c300d2a066ad026cfb092ecd8dd7810c569217b14ea451615884fc016",
       "reason": "Policies on storage.objects only, for authenticated and ui_rpc_executor, which has no storage rights. Three restrictive policies stop file writes during a view-only support visit. Two policies let platform staff with organizations.write read and delete the files that the database listed for a running erasure, and the two existing restrictive read policies get the same exception with the rest of their rule unchanged. No role grants, ownership or managed schema change."
     },
     {
-      "file": "supabase/migrations/20261225152400_storage_direct_write_scope_v1.sql",
+      "file": "supabase/migrations/20261226152400_storage_direct_write_scope_v1.sql",
       "sha256": "f366ec2841302995c70f315028f77f684ce32cfd60c72b960a30ee5456fec602",
       "reason": "Policies on storage.objects only, for authenticated. Drops the three label designer write policies and limits direct fieldops-evidence uploads to tenant and platform accounts. No role grants, ownership or managed schema change."
     }

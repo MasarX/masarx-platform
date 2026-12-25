@@ -10,7 +10,7 @@
 
 BEGIN;
 
-SELECT pg_advisory_xact_lock(hashtext('20261225180000_organization_settings_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261226180000_organization_settings_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
@@ -128,7 +128,7 @@ CREATE TRIGGER validate_organization_setting_v1
 
 SELECT public.upsert_settings_value_v1(
   'organization_sign_in_policy', 'global', NULL, '{"allowed_email_domains": []}'::jsonb,
-  'migration:20261225180000_organization_settings_v1.sql', 1, 'Allow every email domain by default'
+  'migration:20261226180000_organization_settings_v1.sql', 1, 'Allow every email domain by default'
 )
 WHERE NOT EXISTS (
   SELECT 1 FROM public.settings WHERE category = 'organization_sign_in_policy' AND scope_type = 'global'
@@ -170,7 +170,7 @@ BEGIN
     IF v_value IS DISTINCT FROM v_setting.value THEN
       PERFORM public.upsert_settings_value_v1(
         'saas_onboarding_policy', v_setting.scope_type, v_setting.scope_id, v_value,
-        'migration:20261225180000_organization_settings_v1.sql', v_setting.schema_version,
+        'migration:20261226180000_organization_settings_v1.sql', v_setting.schema_version,
         'Organizations inherit these settings instead of copying them'
       );
     END IF;
@@ -234,7 +234,7 @@ COMMENT ON FUNCTION public.organization_timezone_v1(UUID) IS
 -- system organization cannot own settings and is left as it is.
 SELECT public.upsert_settings_value_v1(
   'tenant_default_timezone', 'tenant', o.id, jsonb_build_object('iana', o.timezone),
-  'migration:20261225180000_organization_settings_v1.sql', 1, 'Keep the time zone of the organization'
+  'migration:20261226180000_organization_settings_v1.sql', 1, 'Keep the time zone of the organization'
 )
 FROM public.organizations o
 WHERE o.id <> '00000000-0000-0000-0000-000000000000'
@@ -559,7 +559,7 @@ BEGIN
     PERFORM public.upsert_settings_value_v1(
       'ui_navigation', v_setting.scope_type, v_setting.scope_id,
       jsonb_insert(v_setting.value, ARRAY['apps', 'console', 'sections', v_index::text, 'items', '0'], v_item),
-      'migration:20261225180000_organization_settings_v1.sql', v_setting.schema_version,
+      'migration:20261226180000_organization_settings_v1.sql', v_setting.schema_version,
       'Add organization settings to the Console menu'
     );
   END LOOP;

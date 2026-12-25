@@ -22,6 +22,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. A failed request opens again and its open rescheduling task is completed. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
 | Home figures | `ui_dashboard_period_figures_v1` counts one tenant's records over a period. It needs a tenant or platform user, and leaves out shipments without `shipments.read`, exceptions without `tasks.read` and runs the caller cannot list. It refuses `anon`, client and sender users and another tenant. | [Home figures pgTAP][home-figures] |
 | Events that start workflows | `ui_list_workflow_events_v1` lists the events and whether each can be changed. It runs with the caller's own access and refuses `anon`. | [Workflow events pgTAP][workflow-events] |
+| Portal support contacts | `ui_support_contacts_v1` returns the support WhatsApp, phone and email of the caller's own sender, client or organization, and nothing else from `support_policy`. It refuses `anon` and returns nothing without `console_metadata.read`. Changing them is a settings change: it needs `system.write` and an approval. | [Support contacts pgTAP][support-contacts] |
 | FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. The hold queue needs `hold.read` or `hold.write`; without them a user sees only the holds they reported. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
 
 ## Operational data and privileged callers
@@ -98,6 +99,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [client-sender-read]: ../../supabase/tests/pgtap/0zz_client_sender_read_scope_v1.sql
 [driver-approval-scope]: ../../supabase/tests/pgtap/0zz_driver_approval_and_public_clients_scope_v1.sql
 [tenant-invite]: ../../supabase/tests/pgtap/0zz_tenant_user_invite_v1.sql
+[support-contacts]: ../../supabase/tests/pgtap/0zz_portal_support_contacts_v1.sql
 [workflow-events]: ../../supabase/tests/pgtap/0zz_workflow_start_events_read_v1.sql
 [run-scope]: ../../supabase/tests/pgtap/0zz_workflow_run_client_scope_v1.sql
 [run-writes]: ../../supabase/tests/pgtap/0zz_workflow_run_cancel_and_trigger_scope_v1.sql
