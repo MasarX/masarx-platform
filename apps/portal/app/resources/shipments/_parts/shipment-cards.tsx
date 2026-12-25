@@ -95,11 +95,11 @@ export function LatestUpdate({
   return (
     <div>
       <p className="text-lg font-semibold leading-snug">
-        <bdi>{foreign || !note ? label(latest) : note}</bdi>
+        <bdi className="inline-block max-w-full align-top">{foreign || !note ? label(latest) : note}</bdi>
       </p>
       {foreign ? (
         <p>
-          <bdi lang="en">{note}</bdi>
+          <bdi lang="en" className="inline-block max-w-full align-top">{note}</bdi>
         </p>
       ) : null}
       <p className="mt-0.5 text-ui-muted">
