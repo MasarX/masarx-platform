@@ -471,6 +471,11 @@ BEGIN
   IF v_rule.side_effecting THEN
     RAISE EXCEPTION 'organization_setting:approval_required' USING ERRCODE = '42501';
   END IF;
+  -- Access and app rollout are stored per organization from onboarding; removing them is not a reset.
+  IF p_category = 'access_control_policy' OR COALESCE(public.resolve_saas_onboarding_policy_v1()
+       #> '{materialize_defaults,tenant,category_value_overrides}' ? p_category, FALSE) THEN
+    RAISE EXCEPTION 'Organization settings change denied' USING ERRCODE = '42501';
+  END IF;
 
   SELECT * INTO v_row FROM public.settings s
    WHERE s.category = p_category AND s.scope_type = 'tenant' AND s.scope_id = v_org
