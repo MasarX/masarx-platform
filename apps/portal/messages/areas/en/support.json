@@ -3,6 +3,7 @@
   "signIn": "Sign in",
   "answers": "Answers",
   "questions": {
+    "signIn": "I cannot sign in. What do I do?",
     "track": "Where is my shipment?",
     "change": "How do I change the delivery day or address?",
     "changeStaff": "How do I change a shipment?",
@@ -14,6 +15,7 @@
     "create": "How do I create shipments?"
   },
   "texts": {
+    "signIn": "Ask the person who manages your organization’s account to add you or reset your access.",
     "track": "Enter one or more tracking numbers or order references.",
     "change": "Open the shipment and choose Change delivery. Your delivery company checks the request, and you see the answer on the same screen.",
     "changeStaff": "Open the shipment to change its details, day or address, or to cancel or return it. If a change is closed, the screen says why.",

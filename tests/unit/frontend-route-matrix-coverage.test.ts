@@ -209,13 +209,17 @@ describe("frontend route inventory and phase-0 matrix parity", () => {
     expect(missingRoutes).toEqual([]);
   });
 
-  test("matrix surface routes exist in app route files", () => {
+  test("matrix surface routes exist in app route files or are redirected by the Portal", async () => {
     const matrixRoutes = collectMatrixRoutes();
     const implementedRoutes = new Set(
       APP_DEFINITIONS.flatMap((appDef) =>
         collectAppRoutes(appDef)
       )
     );
+    const portalConfig = await require("../../apps/portal/next.config.js")("phase-production-server", {});
+    for (const { source } of await portalConfig.redirects()) {
+      implementedRoutes.add(`${MATRIX_PORTAL_PREFIX}${source}`);
+    }
     const missingAppRoutes = Array.from(matrixRoutes).filter((route) => {
       if (implementedRoutes.has(route)) {
         return false;

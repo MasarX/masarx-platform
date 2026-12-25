@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useTranslations } from "next-intl";
 import { cn } from "@masarx/ui/client";
 import { TABULAR_FILE_ACCEPT } from "../../../../../../packages/ui/src/tabular-file";
 import { buttonClasses, Icon } from "../../../_kit";
@@ -21,6 +22,7 @@ export function FileDrop({
   onFile: (file: File) => void;
   testId: string;
 }) {
+  const t = useTranslations("portal.import");
   const [over, setOver] = React.useState(false);
   const off = disabled || Boolean(busy);
   const hintId = React.useId();
@@ -51,11 +53,9 @@ export function FileDrop({
       ) : (
         <Icon name="upload" size={24} className="text-ui-muted" />
       )}
-      <span className="max-md:hidden">{busy ?? label}</span>
-      <span
-        className={cn(buttonClasses("main"), "md:hidden", busy && "hidden")}
-      >
-        {label}
+      <span className="max-md:hidden">{busy ?? t("dropHere")}</span>
+      <span aria-hidden className={cn(buttonClasses("main"), busy && "hidden")}>
+        {t("pick")}
       </span>
       {busy ? <span className="md:hidden">{busy}</span> : null}
       <input

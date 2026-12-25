@@ -43,8 +43,8 @@ async function Proof({ id }: { id: string }) {
   return <ProofCard id={id} proof={await readProof(id)} />;
 }
 
-async function Contents({ id }: { id: string }) {
-  return <ContentsCards {...await readContents(id)} />;
+async function Contents({ id, shown }: { id: string; shown: string }) {
+  return <ContentsCards {...await readContents(id)} shown={shown} />;
 }
 
 export default portalPage<PageProps>(
@@ -134,7 +134,10 @@ export default portalPage<PageProps>(
         }
         contents={
           <Suspense key={`contents-${id}`} fallback={<SkeletonCard />}>
-            <Contents id={id} />
+            <Contents
+              id={id}
+              shown={String(core.shipment.client_reference_number ?? "").trim()}
+            />
           </Suspense>
         }
       />

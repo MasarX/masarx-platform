@@ -3,6 +3,7 @@ import { AuthGate } from "@masarx/ui";
 import { isMfaRequired } from "../../../../packages/ui/src/auth-assurance";
 import { isAccessRefusalUiError } from "../../../../packages/ui/src/utils";
 import { AccountUnavailable } from "./page-error";
+import { SignInHelp } from "./sign-in-help";
 
 function asksToSignIn(error: unknown) {
   const { name, code, message } = (error ?? {}) as { name?: unknown; code?: unknown; message?: unknown };
@@ -18,6 +19,7 @@ export const PortalGate: AppGate = (props) => {
   return (
     <div className="portal-gate" aria-live="polite">
       <AuthGate {...props} />
+      <SignInHelp />
     </div>
   );
 };

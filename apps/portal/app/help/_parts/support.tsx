@@ -20,10 +20,11 @@ export function Support({ signedIn }: { signedIn: boolean }) {
   const creates = !signedIn || can("shipments.create") || can("shipments.write");
 
   const answers: Answer[] = [
+    { key: "signIn", when: !signedIn, links: [] },
     { key: "track", when: reads, links: [{ to: "/tracking", label: "track" }] },
     { key: "change", when: asks, links: [{ to: "/resources/shipments", label: "shipments" }] },
     { key: "changeStaff", when: staff, links: [{ to: "/resources/shipments", label: "shipments" }] },
-    { key: "review", when: signedIn && can("manual_review.resolve"), links: [{ to: "/operations/public-tracking-requests", label: "changes" }] },
+    { key: "review", when: signedIn && can("manual_review.resolve"), links: [{ to: "/operations/customer-shipment-changes?view=review", label: "changes" }] },
     { key: "cancel", when: asks, links: [] },
     { key: "failed", when: reads, links: [{ to: "/resources/shipments?view=trouble", label: "trouble" }] },
     { key: "proof", when: reads, links: [{ to: "/resources/shipments?view=delivered", label: "delivered" }] },
@@ -131,7 +132,7 @@ function OpenRequests({ canAsk, canReview }: { canAsk: boolean; canReview: boole
           </ul>
           {total > rows.length ? (
             <p className="border-t border-ui-border/60 px-4 py-3 text-ui-muted">
-              {canReview ? <Link className="font-semibold text-ui-accent underline" href={href("/operations/public-tracking-requests")}>{t("all", { count: total })}</Link> : t("more", { count: total - rows.length })}
+              {canReview ? <Link className="font-semibold text-ui-accent underline" href={href("/operations/customer-shipment-changes?view=review")}>{t("all", { count: total })}</Link> : t("more", { count: total - rows.length })}
             </p>
           ) : null}
         </>

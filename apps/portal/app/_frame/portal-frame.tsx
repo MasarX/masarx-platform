@@ -48,6 +48,7 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
       organizationId={me?.org?.id ?? null}
       account={{
         id: me?.user?.id ?? context.sessionUserId,
+        name: (me?.user as { name?: string | null } | undefined)?.name?.trim() || null,
         email: me?.user?.email ?? null,
         organization: me?.org?.name ?? null,
         scopeType: scope?.scope_type ?? null,

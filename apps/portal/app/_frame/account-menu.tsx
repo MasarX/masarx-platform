@@ -12,6 +12,7 @@ import { buttonClasses, fieldClasses, Icon } from "../_kit";
 
 export type Account = {
   id: string | null;
+  name: string | null;
   email: string | null;
   organization: string | null;
   scopeType: string | null;
@@ -44,7 +45,8 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
   const scopeName = useScopeName();
   const [open, setOpen] = React.useState(false);
   const [scopeError, setScopeError] = React.useState(false);
-  const { email, signOut, requestAccess } = account;
+  const { name, email, signOut, requestAccess } = account;
+  const initial = (name || email || "").trim().charAt(0);
   const current = scopeKey(account.scopeType, account.scopeId);
   const options = scopes.filter((scope) => scope.scope_type);
 
@@ -63,16 +65,16 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
       <DrawerTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
           aria-label={email ? t("open", { user: email }) : t("title")}
           data-testid="portal-app-shell-account-open"
         >
-          <span aria-hidden="true" data-evidence-mask={email ? "context-identity" : undefined} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ui-accent text-sm font-semibold uppercase text-ui-accent-ink">
-            {email ? email.charAt(0) : <Icon name="user" />}
+          <span aria-hidden="true" data-evidence-mask={initial ? "context-identity" : undefined} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-ui-accent text-sm font-semibold uppercase text-ui-accent-ink">
+            {initial || <Icon name="user" />}
           </span>
         </button>
       </DrawerTrigger>
-      <DrawerContent side="end" className="flex max-w-sm flex-col gap-4 p-4 text-sm" aria-describedby={undefined} data-testid="portal-app-shell-account-menu">
+      <DrawerContent side="end" className="flex max-w-[340px] flex-col gap-4 p-4 text-sm" aria-describedby={undefined} data-testid="portal-app-shell-account-menu">
         <div className="flex items-center gap-3">
           <DrawerTitle className="flex-1 text-lg font-semibold text-ui-ink">{t("title")}</DrawerTitle>
           <DrawerClose asChild>
@@ -84,6 +86,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
 
         <dl className="divide-y divide-ui-border rounded-2xl border border-ui-border bg-ui-surface px-4" data-evidence-mask="context-identity">
           {[
+            { key: "name", value: name },
             { key: "signed-in", value: email ?? t("noEmail") },
             { key: "org", value: account.organization },
             { key: "scope", value: scopeName(account.scopeType, account.scopeName) },
@@ -146,7 +149,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
               onShortcuts();
             }}
           >
-            <Icon name="list" />
+            <Icon name="keyboard" />
             {t("shortcuts")}
           </button>
           {signOut && isTrustedUrl(signOut.href) ? (
@@ -159,7 +162,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
                 report("sign_out.start", signOut.requestId);
               }}
             >
-              <Icon name="send" />
+              <Icon name="signOut" />
               {t("signOut")}
             </a>
           ) : null}
@@ -177,7 +180,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
                       <bdi>{value}</bdi>
                     </dd>
                   </div>
-                  <CopyFieldButton value={value} label={t(`details.${key}`)} />
+                  <CopyFieldButton value={value} label={t(`details.${key}`)} className="max-md:h-11 max-md:w-11" />
                 </div>
               ))}
             </dl>

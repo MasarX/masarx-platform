@@ -1,4 +1,5 @@
 import { activeItemId, hasGroups, splitMenu, type MenuItem } from "../../apps/portal/app/_frame/menu";
+import { bestMatches, runnableActions } from "../../apps/portal/app/_frame/search-match";
 import { titleKey } from "../../apps/portal/app/_frame/titles";
 
 const item = (id: string, href: string, extra: Partial<MenuItem> = {}): MenuItem => ({ id, href: `/portal${href}`, label: id, ...extra });
@@ -47,6 +48,8 @@ test.each([
   ["/operations/pickups/waves", "pickups"],
   ["/operations/routes/route_plans", "routes"],
   ["/resources/label_jobs", null],
+  ["/resources/labels", "labels"],
+  ["/imports/new", "shipments"],
   ["/help", null],
 ])("%s marks %s in the menu", (path, expected) => {
   expect(activeItemId(splitMenu(sections, viewer(["*"], "tenant"), "").menu, path, "")).toBe(expected);
@@ -62,4 +65,31 @@ test.each([
   ["/help", false, "support"],
 ])("browser title of %s, signed in %s, is %s", (path, signedIn, expected) => {
   expect(titleKey(path, signedIn)).toBe(expected);
+});
+
+test("the Labels item opens the Portal's own Labels page, also where the menu setting names the record list", () => {
+  const { menu } = splitMenu(sections, viewer(["*"], "tenant"), "");
+  expect(menu[1]!.items.find((entry) => entry.id === "labels")!.href).toBe("/labels");
+});
+
+test("search needs every word, puts names that start with it first and forgives Arabic spelling", () => {
+  const items = [{ label: "Change settings", note: "Settings" }, { label: "Setup", note: "Settings" }, { label: "Settlements" }, { label: "Routes" }];
+  expect(bestMatches(items, "sett").map((item) => item.label)).toEqual(["Settlements", "Change settings", "Setup"]);
+  expect(bestMatches(items, "change routes")).toEqual([]);
+  expect(bestMatches([{ label: "الإعدادات" }], "الاعدادات")).toHaveLength(1);
+});
+
+test("search offers only actions that can be started from here, in the person's language", () => {
+  const command = (key: string, extra: object) => ({ key, label: key, label_ar: null, capability: "x.write", route_targets: { portal: { path: `/do/${key}` } }, ...extra });
+  const commands = [
+    command("runs", { label_ar: "تشغيل" }),
+    command("needs-rows", { selection: { mode: "single" } }),
+    command("not-allowed", { capability: "y.write" }),
+    command("nowhere", { route_targets: { console: { path: "/x" } } }),
+    command("already-a-page", { route_targets: { portal: { path: "/tracking" } } }),
+  ] as unknown as Parameters<typeof runnableActions>[0];
+  const context = { capabilities: new Set(["x.write"]), registry: null, basePath: "", taken: new Set(["/tracking"]) };
+  expect(runnableActions(commands, { ...context, locale: "en" }).map((action) => action.key)).toEqual(["runs"]);
+  expect(runnableActions(commands, { ...context, locale: "ar" })).toEqual([{ key: "runs", label: "تشغيل", href: "/do/runs" }]);
+  expect(runnableActions([commands[0]!, command("english-only", {}) as never], { ...context, locale: "ar" })).toHaveLength(1);
 });

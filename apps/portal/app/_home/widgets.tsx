@@ -250,7 +250,7 @@ export async function AccountDetails({ me, navigation, locale, t }: Context) {
         value={value}
         label={shared(`details.${label}`)}
         locale={locale}
-        className="opacity-100"
+        className="shrink-0 opacity-100 max-md:h-11 max-md:w-11"
       />
     ) : null;
   const line = (value: string, button: React.ReactNode) => (

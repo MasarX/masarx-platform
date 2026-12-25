@@ -194,7 +194,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 | `/workflows/queue` | `ManualReviewQueuePage` | `ui.me` + ResourcePage RPCs, `ui.resolveManualReviewTask` (server action) | Y | Y | Y | Y | Same component as console. |
 | `/workflows/queue/[task_id]` | `ManualReviewQueuePage` | `ui.me` + ResourcePage RPCs (`manual_review_tasks`), `ui.resolveManualReviewTask` (server action) | Y | Y | Y | Y | Detail view for a selected manual-review task. |
 | `/workflows/runs/[run_id]` | `WorkflowRunPage` | `ui.readRegistry`, `ui.me`, `ui.settingsPreview`, `ui.getResource("workflow_runs")`, `ui.listResource("workflow_run_steps")` | Y | Y | Y | Y | `includeTraceLink` -- trace link now enabled in portal variant. |
-| `/workflows/tasks` | `ManualReviewQueuePage` | Same as queue | Y | Y | Y | Y | `defaultAssignedToCurrentUser` enabled. |
+| `/workflows/tasks` | None: `apps/portal/next.config.js` redirects to `/workflows/queue?view=mine` | None | N/A | N/A | N/A | N/A | No page file. |
 | `/workflows/templates` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`workflow_templates`. Header actions for overlap explorer and new template. |
 | `/workflows/templates/[template_id]` | `WorkflowTemplateStudioPage` | Same as console variant (full template studio RPCs) | Y | Y | Y | Y | Same component as console. |
 | `/workflows/templates/new` | `WorkflowTemplateCreatePage` | `ui.me`, `ui.readRegistry`, `ui.listResource("workflow_templates")` | Y | Y | X | Y | No explicit empty state. |

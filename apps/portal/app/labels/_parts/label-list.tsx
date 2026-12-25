@@ -14,7 +14,6 @@ export type LabelShow = "ready" | "making" | "failed";
 
 const SHOWS: LabelShow[] = ["ready", "making", "failed"];
 const JOB_STATUS: Record<Exclude<LabelShow, "ready">, string[]> = { making: ["pending", "in_progress"], failed: ["failed"] };
-const TONES: Record<LabelShow, Tone> = { ready: "success", making: "info", failed: "danger" };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -29,7 +28,6 @@ export function LabelList({ show }: { show: LabelShow }) {
   const ready = show === "ready";
   const canDownload = can("labels.download");
   const shipmentHref = (row: Row) => href(`/resources/shipments?id=${encodeURIComponent(text(row.shipment_id))}`);
-  const status = { label: t(`shows.${show}`), tone: TONES[show] };
 
   const get = async (rows: Row[], action: "print" | "download") => {
     if (busy || !rows.length) return;
@@ -102,12 +100,11 @@ export function LabelList({ show }: { show: LabelShow }) {
         label={`${t("title")}: ${t(`shows.${show}`)}`}
         source={
           ready
-            ? { resource: "labels", searchKeys: ["barcode"], sort: { key: "generated_at", direction: "desc" } }
+            ? { resource: "labels", searchKeys: ["barcode"], searchLabel: t("search"), sort: { key: "generated_at", direction: "desc" } }
             : { resource: "label_jobs", filters: { status: JOB_STATUS[show] }, sort: { key: "scheduled_at", direction: "desc" } }
         }
         rowId={(row) => text(row.id)}
         title={(row) => text(row.barcode) || text(loaded(text(row.shipment_id))?.tracking_number) || t("label")}
-        status={() => status}
         sub={(row) => <ShipmentCell id={text(row.shipment_id)} field={ready ? "recipient_label" : "tracking_number"} />}
         subEnd={(row) => format.dateTime(ready ? row.generated_at : row.created_at)}
         alert={() => show === "failed"}

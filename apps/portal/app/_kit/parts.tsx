@@ -86,9 +86,9 @@ export function PageHead({
   back?: { href: string; label: string };
 }) {
   return (
-    <div className="flex min-h-[40px] flex-wrap items-center gap-3">
+    <div className="flex min-h-[40px] flex-wrap items-center gap-x-3 gap-y-2">
       {back ? (
-        <Link href={back.href} aria-label={back.label} title={back.label} className={cn("inline-flex h-11 w-11 items-center justify-center rounded-[var(--ui-radius-control)] text-ui-ink hover:bg-ui-highlight md:h-9 md:w-9", ring)}>
+        <Link href={back.href} aria-label={back.label} title={back.label} className={cn("-me-1.5 -ms-3 inline-flex h-11 w-11 items-center justify-center rounded-[var(--ui-radius-control)] text-ui-ink hover:bg-ui-highlight md:-me-1 md:-ms-2 md:h-9 md:w-9", ring)}>
           <Icon name="back" size={18} />
         </Link>
       ) : null}
@@ -117,7 +117,7 @@ export function Card({ title, actions, children, flush, className, ...props }: {
   return (
     <section {...props} className={cn("rounded-2xl border border-ui-border bg-ui-surface", !flush && "p-4", className)}>
       {title || actions ? (
-        <div className={cn("flex flex-wrap items-center gap-2", flush ? "px-4 pb-2 pt-4" : "mb-3")}>
+        <div className={cn("flex min-h-[24px] flex-wrap items-center gap-2", flush ? "px-4 pb-2 pt-4" : "mb-3")}>
           {title ? <h2 className="min-w-0 flex-1 text-[15px] font-semibold">{title}</h2> : null}
           {actions}
         </div>
@@ -169,6 +169,40 @@ export function Notice({ tone = "info", icon = "alert", children, actions, ...pr
       <Icon name={icon} size={18} />
       <div className="min-w-0 flex-1 basis-48">{children}</div>
       {actions}
+    </div>
+  );
+}
+
+/** Short facts on one line. Each keeps its own direction, so the order also reads right in Arabic. */
+export function Joined({ parts }: { parts: unknown[] }) {
+  return parts.filter(Boolean).map((part, index) => (
+    <React.Fragment key={index}>
+      {index ? " · " : null}
+      <bdi>{String(part)}</bdi>
+    </React.Fragment>
+  ));
+}
+
+/** A grey bar where words will be. Hidden from screen readers: say "loading" once on the box around it. */
+export function Pulse({ className, style }: { className?: string; style?: React.CSSProperties }) {
+  return <span aria-hidden style={style} className={cn("block rounded bg-ui-highlight motion-safe:animate-pulse", className)} />;
+}
+
+/** The rows of a list before they arrive, as tall as the real ones so nothing jumps. */
+export function LoadingRows({ rows = 8 }: { rows?: number }) {
+  return (
+    <div aria-hidden>
+      <div className="h-9 border-b border-ui-border bg-ui-highlight/60 max-md:hidden" />
+      {Array.from({ length: rows }, (_, row) => (
+        <div key={row} className="flex h-[73px] items-center gap-6 border-b border-ui-border/70 px-4 md:h-11">
+          <Pulse className="h-3 max-md:hidden md:w-28" />
+          <div className="flex flex-1 flex-col gap-3">
+            <Pulse className="h-3" style={{ width: `${62 - ((row * 13) % 30)}%` }} />
+            <Pulse className="h-3 md:hidden" style={{ width: `${40 - ((row * 7) % 15)}%` }} />
+          </div>
+          <Pulse className="h-5 w-20 rounded-full" />
+        </div>
+      ))}
     </div>
   );
 }

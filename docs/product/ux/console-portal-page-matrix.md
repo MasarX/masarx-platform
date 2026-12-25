@@ -146,7 +146,7 @@ Sources:
 | Customer delivery signing | `/delivery-signing` | loading, ready, submitted, expired, error | Customer opens the task signing link and submits a signature to the private proof intake. The page supports Arabic, right-to-left layout, and keyboard controls. |
 | All actions | `/commands` | loading, empty, error, denied | Every action the product knows, whether this person may start it here, and what it needs. |
 | Shipment create command | `/commands/shipments.create` | redirect | Opens `/resources/shipments/new` and keeps the query string. |
-| Labels | `/labels` | loading, empty, error, denied | Ready, unfinished and failed labels the role can read. Chosen labels download, or open in a new tab to print, as one PDF through `/api/resource-download`. |
+| Labels | `/labels` | loading, empty, error, denied | Ready, unfinished and failed labels the role can read. Chosen labels download, or open in a new tab to print, as one PDF through `/api/resource-download`. `/resources/labels` without an `id` opens this page. |
 | Label designer | `/labels/designer` | loading, error, denied, larger screen needed on phones | List of designs, label editor, and draft, check, publish and image tools. Images and previews show their own error state when their service does not answer. |
 | Support | `/help` | loading, empty, error | Answers to everyday tasks, limited to what the person can do, and their open change requests. Works signed out. Support contacts are not shown: no setting holds them. |
 | Mapping studio entrypoint | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |

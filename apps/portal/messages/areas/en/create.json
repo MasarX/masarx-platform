@@ -1,7 +1,7 @@
 {
   "title": "New shipment",
   "back": "Back to shipments",
-  "optional": "Optional",
+  "optional": "optional",
   "submit": "Create shipment",
   "sections": {
     "owner": "Who is sending it?",

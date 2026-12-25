@@ -302,5 +302,7 @@
     },
     "cancelReason": "Reason",
     "keep": "Keep uploading"
-  }
+  },
+  "pick": "Choose a file",
+  "dropHere": "Drop your file here, or"
 }

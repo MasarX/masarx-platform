@@ -343,11 +343,8 @@ function CreateForm({ back }: { back: string }) {
                   resource="senders"
                   id={domId("senderId")}
                   testId={`${TEST_ID}-sender-id`}
-                  label={
-                    needsOwner
-                      ? t("fields.sender")
-                      : `${t("fields.sender")} (${optional})`
-                  }
+                  label={t("fields.sender")}
+                  optional={needsOwner ? undefined : optional}
                   placeholder={t("choose.sender")}
                   value={{ id: draft.senderId, name: draft.senderName }}
                   onChange={(owner) =>

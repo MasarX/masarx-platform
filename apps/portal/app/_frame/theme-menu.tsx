@@ -7,7 +7,7 @@ import { Icon } from "../_kit";
 const THEMES = ["system", "light", "dark", "hivis"] as const;
 
 export const barButton =
-  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ui-radius-control)] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action lg:h-9 lg:w-9";
+  "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--ui-radius-control)] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent lg:h-9 lg:w-9";
 
 export function ThemeMenu({ className }: { className?: string }) {
   const t = useTranslations("portal.frame.theme");

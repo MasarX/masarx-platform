@@ -38,7 +38,8 @@
     "roomy": "واسع",
     "newest": "الترتيب الافتراضي",
     "empty": "فارغ",
-    "options": "خيارات القائمة"
+    "options": "خيارات القائمة",
+    "total": "{count, plural, zero {لا صفوف} one {صف واحد} two {صفان} few {# صفوف} many {# صفًا} other {# صف}}"
   },
   "page": {
     "back": "رجوع",

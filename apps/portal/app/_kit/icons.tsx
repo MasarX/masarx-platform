@@ -53,14 +53,16 @@ const PATHS = {
   panel: "M3 4h18v16H3zM15 4v16",
   copy: "M8 8h12v12H8zM16 8V4H4v12h4",
   print: "M7 8V3h10v5M7 17H4v-8h16v8h-3M7 14h10v7H7z",
-  key: "M4 6h16v12H4zM8 10h.01M12 10h.01M16 10h.01M8 14h8",
+  key: "M7.5 20a4.5 4.5 0 100-9 4.5 4.5 0 000 9zM10.7 12.3L20 3M16 7l3 3",
+  keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8",
+  signOut: "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9",
 } as const;
 
 export type IconName = keyof typeof PATHS;
 export const isIconName = (name: unknown): name is IconName => typeof name === "string" && Object.hasOwn(PATHS, name);
 
 /** Icons that point somewhere and must mirror in Arabic. */
-const DIRECTIONAL = new Set<IconName>(["back", "chevronEnd", "send", "rotate"]);
+const DIRECTIONAL = new Set<IconName>(["back", "chevronEnd", "send", "rotate", "signOut"]);
 
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
   return (

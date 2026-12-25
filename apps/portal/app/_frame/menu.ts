@@ -16,6 +16,11 @@ export type MenuViewer = {
   registry?: UiReadRegistry;
 };
 
+/** Menu settings may still name the plain record list of a subject that has a page of its own. */
+const OWN_PAGE: Record<string, string> = { "/resources/labels": "/labels" };
+/** Pages that belong to a menu item with another address. */
+const BELONGS_TO: Record<string, string> = { ...OWN_PAGE, "/imports/new": "/resources/shipments" };
+
 const flatten = (items: MenuItem[]): MenuItem[] =>
   items.flatMap((item) => [item, ...flatten((item.items as MenuItem[] | null | undefined) ?? [])]);
 
@@ -38,7 +43,9 @@ export function splitMenu(sections: UiNavigationSection[], viewer: MenuViewer, b
   const menu: MenuSection[] = [];
   const searchOnly: MenuSection[] = [];
   for (const section of normalizeNavigationSections(sections, basePath) as MenuSection[]) {
-    const open = flatten(section.items).filter((item) => canOpen(item, viewer));
+    const open = flatten(section.items)
+      .filter((item) => canOpen(item, viewer))
+      .map((item) => ({ ...item, href: OWN_PAGE[item.href ?? ""] ?? item.href }));
     const shown = open.filter((item) => inMenu(item, viewer.scopeType));
     const rest = open.filter((item) => !shown.includes(item));
     if (shown.length) menu.push({ ...section, items: shown });
@@ -52,7 +59,8 @@ export const hasGroups = (menu: MenuSection[]) => menu.filter((section) => secti
 
 /** The item a page belongs to: the item itself, a page above it, or a sibling page such as Pickup waves under Pickups. */
 export function activeItemId(menu: MenuSection[], pathname: string, basePath: string): string | null {
-  const path = normalizePath(pathname, basePath).split("/").filter(Boolean);
+  const address = normalizePath(pathname, basePath);
+  const path = (BELONGS_TO[address] ?? address).split("/").filter(Boolean);
   let best: { id: string; score: number } | null = null;
   for (const item of menu.flatMap((section) => section.items)) {
     const target = normalizePath(item.href ?? "", basePath).split("/").filter(Boolean);

@@ -43,6 +43,7 @@ import {
   fieldClasses,
   Notice,
   PageHead,
+  Pulse,
   Screen,
   Technical,
 } from "../../../_kit";
@@ -148,7 +149,12 @@ export function DataUpload(props: DataUploadProps) {
       />
       <Card>
         {start.isPending ? (
-          <p role="status">{t("loading")}</p>
+          <div role="status" aria-busy="true" className="flex flex-col gap-4 py-1">
+            <span className="sr-only">{t("loading")}</span>
+            <Pulse className="h-3 w-24" />
+            <Pulse className="h-11 rounded-[var(--ui-radius-control)]" />
+            <Pulse className="h-40 rounded-2xl" />
+          </div>
         ) : start.isError ? (
           <Notice
             tone="danger"
