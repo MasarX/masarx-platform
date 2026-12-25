@@ -41,7 +41,7 @@ import {
 import { TimelineLog, type TimelineEvent, type TimelineTone } from '@/components/TimelineLog';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
-import { usePhoneRows } from '../use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 import { FuelCell } from './vehicle-fuel';
 import { fuelReading, fuelState, type FuelBands } from './fuel-state';
 import './fleet.css';
@@ -341,7 +341,7 @@ type VehicleFigure = 'total' | 'onShift' | 'inMaintenance' | 'lowFuel' | 'oos';
 
 export function VehiclesModule() {
   const { t, fmtNumber } = useI18n();
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const [figure, setFigure] = useState<VehicleFigure>('total');
   const tCount = useTCount();
   const { scope, currentTenantId } = useIdentity();
@@ -565,6 +565,7 @@ export function VehiclesModule() {
     () => [
       {
         key: 'plate',
+        phone: 'row',
         label: t('fleetVehicles.field.plate'),
         mono: true,
         sortable: true,

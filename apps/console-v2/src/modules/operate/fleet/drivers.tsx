@@ -49,7 +49,7 @@ import { TimelineLog, type TimelineEvent, type TimelineTone } from '@/components
 import { Sparkline } from '@/components/Sparkline';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
-import { usePhoneRows } from '../use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 import { DriverHoursCell } from './driver-hours';
 import './fleet.css';
 import {
@@ -415,7 +415,7 @@ export function DriversModule() {
   const canCreateDriver = useCapability(CAP.FLEET_WRITE);
   const drawer = useDrawer();
   const modal = useModal();
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const [figure, setFigure] = useState<DriverFigure>('total');
   const [focusedDriverId, setFocusedDriverId] = useState<string | null>(null);
   const [focusedDriverTab, setFocusedDriverTab] = useState<TabId>('profile');
@@ -709,6 +709,7 @@ export function DriversModule() {
     () => [
       {
         key: 'name',
+        phone: 'row',
         label: t('fleet.driver'),
         sortable: true,
         filterable: true,
