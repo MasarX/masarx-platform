@@ -45,7 +45,10 @@ for (const { name } of entries) {
   mkdirSync(join(bundle, 'functions', name), { recursive: true });
   copyFileSync(`/tmp/edge-frozen/supabase/functions/${name}/index.ts`, join(bundle, 'functions', name, 'index.ts'));
 }
-const files = ['functions.json', 'main/release.json', 'main/index.ts', 'main/edge-dispatcher.mjs',
+// With no package.json, Edge Runtime downloads @types/node when a worker with a node: import starts,
+// which fails on a network without internet access.
+writeFileSync(join(bundle, 'functions/package.json'), '{}\n');
+const files = ['functions.json', 'main/release.json', 'main/index.ts', 'main/edge-dispatcher.mjs', 'functions/package.json',
   ...entries.map(({ name }) => `functions/${name}/index.ts`)];
 const checksums = files.map(file => `${sha256(readFileSync(join(bundle, file))).slice(7)}  ${file}`);
 writeFileSync(join(bundle, 'SHA256SUMS'), checksums.join('\n') + '\n');

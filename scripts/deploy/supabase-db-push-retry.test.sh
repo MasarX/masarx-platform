@@ -106,11 +106,15 @@ printf 'Applying migration %s...\nERROR: synthetic lock error (SQLSTATE 40P01)\n
 
 printf '%s\n' 'BEGIN; DO $$ BEGIN EXECUTE format('"'GRANT sample_role TO %I WITH INHERIT TRUE', current_user"'); END $$; COMMIT;' > "$file"
 check 'role grant to the current user retries once' 0 2 'SQLSTATE 40P01 while applying'
+printf '%s\n' 'BEGIN; DO $$ BEGIN CREATE TEMP TABLE sample ON COMMIT DROP AS SELECT 1; END $$; COMMIT;' > "$file"
+check 'temporary table dropped on commit retries once' 0 2 'SQLSTATE 40P01 while applying'
 
 printf 'BEGIN; SELECT 1; COMMIT; BEGIN; SELECT 2; END;\n' > "$file"
 check 'two committed blocks' 23 1 'COMMIT or END'
 printf 'BEGIN; SELECT 1; END WORK; SELECT 2;\n' > "$file"
 check 'commit followed by another statement' 23 1 'COMMIT or END'
+printf '%s\n' 'DO $$ BEGIN PERFORM 1; COMMIT; END $$;' > "$file"
+check 'commit inside a DO block' 23 1 'COMMIT or END'
 
 for sql in \
   'CREATE UNIQUE INDEX /* split */ CONCURRENTLY ix ON items (id);' \
