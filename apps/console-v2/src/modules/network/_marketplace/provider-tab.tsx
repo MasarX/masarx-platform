@@ -14,7 +14,12 @@ import {
 import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { fill, useI18n } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
-import { useMarketplaceAction, useOrganizationNames, useWorkboard } from '@/lib/marketplace-queries';
+import {
+  MarketplaceError,
+  useMarketplaceAction,
+  useOrganizationNames,
+  useWorkboard,
+} from '@/lib/marketplace-queries';
 import { ViewTabs } from '../_network-labels';
 import { FinishDialog } from './finish-dialog';
 import { OfferDialog } from './offer-dialog';
@@ -24,7 +29,7 @@ import { canStillOffer, FINISHABLE_WORK, LIVE_OFFER, parseNumber, rec, recs, str
 type View = 'awards' | 'requests' | 'work' | 'availability';
 type Dialog =
   | { kind: 'join' }
-  | { kind: 'accept' | 'decline'; award: Rec; title: string; price: string }
+  | { kind: 'accept' | 'decline'; award: Rec; offer?: Rec; title: string; price: string }
   | { kind: 'offer'; offer: Rec; requestId: string; title: string }
   | { kind: 'withdraw'; offerId: string; title: string }
   | { kind: 'finish'; work: Rec; contract: Rec; title: string }
@@ -74,12 +79,14 @@ function JoinDialog({ name: start, onClose }: { name: string; onClose: () => voi
 function AwardAnswerDialog({
   decision,
   award,
+  offer,
   title,
   price,
   onClose,
 }: {
   decision: 'accept' | 'decline';
   award: Rec;
+  offer?: Rec;
   title: string;
   price: string;
   onClose: () => void;
@@ -87,9 +94,11 @@ function AwardAnswerDialog({
   const { t } = useI18n();
   const words = useMarketWords();
   const answer = useMarketplaceAction(() =>
-    answerAward(str(award.id), decision === 'accept' ? 'approve' : 'reject'),
+    answerAward(award, offer, decision === 'accept' ? 'approve' : 'reject'),
   );
   const key = `marketplaceRequests.${decision}`;
+  // Nothing to confirm until the person looks at the new price.
+  const changed = answer.error instanceof MarketplaceError && answer.error.code === 'award_changed';
   return (
     <ActionDialog
       title={fill(t(`${key}.title`), { name: title })}
@@ -98,6 +107,7 @@ function AwardAnswerDialog({
       kind={decision === 'accept' ? 'primary' : 'danger'}
       capability={CAP.MARKETPLACE_AWARDS_WRITE}
       busy={answer.isPending}
+      blocked={changed}
       error={answer.isError ? words.error(answer.error, t('marketplaceRequests.accept.failed')) : null}
       onClose={onClose}
       onConfirm={() =>
@@ -326,13 +336,17 @@ export function ProviderTab({
 
   const awardRows: Row[] = recs(board.awards)
     .filter((award) => award.status === 'pending_acceptance')
-    .map((award) => ({
-      ...award,
-      id: str(award.id),
-      title: titleOf(requestById.get(str(award.request_id))),
-      requester: requester(award),
-      price: words.price(offers.find((offer) => offer.id === award.offer_id)?.pricing),
-    }));
+    .map((award) => {
+      const offer = offers.find((entry) => entry.id === award.offer_id);
+      return {
+        ...award,
+        id: str(award.id),
+        title: titleOf(requestById.get(str(award.request_id))),
+        requester: requester(award),
+        price: words.price(offer?.pricing),
+        offer,
+      };
+    });
   const requestRows: Row[] = requests
     .filter((request) => canStillOffer(request, organizationId, now))
     .map((request) => {
@@ -475,7 +489,14 @@ export function ProviderTab({
               icon: kind === 'accept' ? 'check' : 'close',
               kind: kind === 'accept' ? ('primary' as const) : ('danger' as const),
               capability: CAP.MARKETPLACE_AWARDS_WRITE,
-              onClick: (row: Row) => setDialog({ kind, award: row, title: row.title, price: str(row.price) }),
+              onClick: (row: Row) =>
+                setDialog({
+                  kind,
+                  award: row,
+                  offer: rec(row.offer),
+                  title: row.title,
+                  price: str(row.price),
+                }),
             })),
             openRequest,
           )
@@ -563,6 +584,7 @@ export function ProviderTab({
         <AwardAnswerDialog
           decision={dialog.kind}
           award={dialog.award}
+          offer={dialog.offer}
           title={dialog.title}
           price={dialog.price}
           onClose={close}

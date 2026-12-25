@@ -78,7 +78,7 @@ const messages = {
       date: 'Enter a valid date.',
       order: 'This must be after the start.',
       past: 'Choose a time in the future.',
-      price: 'Enter a price of 0 or more.',
+      price: 'Enter a price above zero.',
       currency: 'Enter a 3-letter currency code.',
     },
     audience: {

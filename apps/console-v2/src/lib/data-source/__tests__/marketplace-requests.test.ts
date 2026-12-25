@@ -61,8 +61,13 @@ describe('marketplace writes', () => {
     ],
     [
       'marketplace_award_respond_v1',
-      () => market.answerAward('a1', 'reject'),
-      { p_award_id: 'a1', p_decision: 'reject' },
+      () => market.answerAward({ id: 'a1', award_version: 2 }, { updated_at: 'v7' }, 'reject'),
+      {
+        p_award_id: 'a1',
+        p_decision: 'reject',
+        p_expected_version: 2,
+        p_expected_offer_updated_at: 'v7',
+      },
     ],
     [
       'marketplace_provider_opt_in_v1',
@@ -131,6 +136,7 @@ describe('awards and counter offers', () => {
       p_offer_id: 'f1',
       p_award_reason: 'Best price',
       p_award_terms: { service_level: 'express' },
+      p_expected_updated_at: 'v1',
     });
   });
 

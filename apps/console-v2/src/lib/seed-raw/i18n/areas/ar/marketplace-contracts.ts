@@ -89,6 +89,8 @@ const messages = {
       manual: 'يُدفع هذا العقد خارج MasarX.',
       reversed: 'عُكست هذه الدفعة ولا يمكن تسويتها مرة أخرى.',
       otherCompany: 'يمكن للعميل أو الشريك فقط تغيير هذه الدفعة.',
+      partnerReverses:
+        'يمكن لـ{partner} وحده إعادة هذه الدفعة. إن كان هناك خطأ، فافتح نزاعًا ليبتّ فيه فريقنا.',
     },
     settlements: {
       tab: 'التسويات',
@@ -149,8 +151,10 @@ const messages = {
       work_package_not_found: 'لم يعد هذا العمل متاحًا. أعد تحميل الصفحة.',
       work_package_not_settled: 'لم تُسوَّ هذه الدفعة، فلا يوجد ما يُعكس.',
       work_package_not_ready_for_settlement: 'يجب إنجاز العمل قبل تسوية الدفعة.',
-      open_dispute_exists: 'يوجد نزاع مفتوح. تنتظر الدفعة حتى إغلاقه.',
+      open_dispute_exists: 'يوجد نزاع مفتوح. يجب إغلاقه أولًا.',
       settlement_already_reversed: 'عُكست هذه الدفعة ولا يمكن تسويتها مرة أخرى.',
+      settlement_entries_missing: 'لم نعثر على ما سُجّل لهذه الدفعة، لذلك لم يُعكس شيء.',
+      reversal_not_yours: 'يمكن للشريك الذي استلم الدفعة وحده إعادتها. إن كان هناك خطأ، فافتح نزاعًا.',
       settlement_amount_missing: 'لا يوجد سعر في العقد، فلا يوجد ما يُسوّى.',
       settlement_mode_not_supported: 'يُدفع هذا العقد خارج MasarX.',
     },

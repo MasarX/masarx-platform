@@ -3,6 +3,7 @@ const messages = {
   marketplaceContracts: {
     terms: {
       endedBy: 'أنهته',
+      endedByStaff: 'فريقنا',
       endReason: 'سبب الإنهاء',
     },
     milestones: {
@@ -21,6 +22,7 @@ const messages = {
       note: 'يُلغى العمل غير المنجز ولا تُدفع أي مبالغ. لا يمكن التراجع عن ذلك. ترى الشركة الأخرى السبب.',
       confirm: 'إنهاء العقد',
       done: 'انتهى العقد.',
+      disputed: 'يوجد نزاع مفتوح. يمكن إنهاء العقد بعد إغلاقه.',
     },
     change: {
       open: 'طلب تعديل',
@@ -46,7 +48,7 @@ const messages = {
     },
     errors: {
       reason_required: 'اكتب السبب.',
-      amount_invalid: 'أدخل سعرًا أكبر من صفر.',
+      amount_invalid: 'هذا السعر غير صالح. يجب أن يكون أكبر من صفر.',
       change_empty: 'غيّر السعر أو الملاحظات أولًا.',
       contract_not_active: 'لم يعد هذا العقد ساريًا، فلا يمكن تعديله أو إنهاؤه.',
       change_already_pending: 'يوجد تعديل آخر بانتظار الرد. أكمله أولًا.',
@@ -70,6 +72,9 @@ const messages = {
     },
     errors: {
       offer_not_open: 'سُحب هذا العرض أو تم الرد عليه أو انتهت مدته. يمكن للشريك إرسال عرض جديد.',
+      amount_invalid: 'هذا السعر غير صالح. يجب أن يكون أكبر من صفر.',
+      award_changed: 'تغيّرت هذه الترسية أثناء اطلاعك عليها. أغلق النافذة وراجع السعر من جديد.',
+      request_not_publishable: 'يمكن نشر المسودات فقط. أعد تحميل الصفحة لمعرفة حالة هذا الطلب.',
       work_package_not_open: 'انتهى هذا العمل أو أُلغي.',
       participant_suspended: 'أُوقفت شركتك عن العمل كشريك. تواصل مع الدعم للمتابعة.',
       participant_rejected: 'رُفض انضمام شركتك كشريك. تواصل مع الدعم للمتابعة.',
@@ -90,6 +95,7 @@ const messages = {
         change_accepted: 'قبول تعديل عقد',
         change_rejected: 'رفض تعديل عقد',
         change_withdrawn: 'سحب طلب تعديل عقد',
+        change_lapsed: 'إغلاق طلب تعديل عقد بعد إنجاز العمل',
       },
     },
   },

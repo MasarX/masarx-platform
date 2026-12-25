@@ -1,4 +1,5 @@
-// Settle and reverse for one work package. Both ask first; a refusal stays in the window in words.
+// Settle and reverse for one work package: either company settles, only the partner or our staff reverse.
+// Both ask first; a refusal stays in the window in words.
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/Button';
 import { pushToast } from '@/components/toastStore';
@@ -92,7 +93,9 @@ export function SettleAction({ room, work }: { room: Json; work: Json }) {
   const names = useContractNames(room);
   const modal = useModal();
   const state = paymentState(work, record(room.contract), records(room.disputes));
-  const mode: Mode | null = state === 'ready' ? 'settle' : state === 'paid' ? 'reverse' : null;
+  const mode: Mode | null =
+    state === 'ready' ? 'settle' : state === 'paid' && names.mayReverse ? 'reverse' : null;
+  const allowed = mode === 'reverse' || names.isParty;
 
   function open(next: Mode) {
     modal.open({
@@ -110,8 +113,8 @@ export function SettleAction({ room, work }: { room: Json; work: Json }) {
           )}
           kind={mode === 'settle' ? 'primary' : 'ghost'}
           capability={CAP.MARKETPLACE_CONTRACTS_WRITE}
-          disabled={!names.isParty}
-          title={names.isParty ? undefined : t('marketplaceContracts.paymentHint.otherCompany')}
+          disabled={!allowed}
+          title={allowed ? undefined : t('marketplaceContracts.paymentHint.otherCompany')}
           onClick={() => open(mode)}
         />
       ) : null}

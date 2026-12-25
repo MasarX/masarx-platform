@@ -55,7 +55,7 @@ export function OfferDialog({
 
   const value = parseNumber(amount);
   const errors = {
-    amount: value === null || value < 0 ? t('marketplaceRequests.fieldErrors.price') : undefined,
+    amount: value === null || value <= 0 ? t('marketplaceRequests.fieldErrors.price') : undefined,
     currency: /^[A-Za-z]{3}$/.test(currency.trim())
       ? undefined
       : t('marketplaceRequests.fieldErrors.currency'),

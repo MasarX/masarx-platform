@@ -14,11 +14,11 @@ import {
 import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, NoAccess, ReadFailed, ShortList, usePriceText, useStatus, useWord } from "../../_partner/shared";
 
 const TEST_ID = "portal-marketplace-provider-workboard";
-const CLOSED = ["completed", "settled", "rejected", "cancelled"];
+const CLOSED = ["completed", "settled", "rejected", "cancelled", "terminated"];
 const SCORES = ["5", "4", "3", "2", "1"];
 
 type Dialog =
-  | { kind: "accept" | "decline"; award: Json }
+  | { kind: "accept" | "decline"; award: Json; offer: Json | undefined }
   | { kind: "offer"; request: Json; offer: Json | null }
   | { kind: "withdraw"; request: Json; offer: Json }
   | { kind: "finish"; work: Json }
@@ -169,8 +169,8 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
             </div>
             {mayAnswer ? (
               <div className="flex gap-2 max-md:w-full max-md:[&>*]:flex-1">
-                <ActionButton kind={index === 0 ? "main" : "line"} onClick={() => open({ kind: "accept", award })} data-testid={`${TEST_ID}-award-accept-${text(award.id)}`}>{t("award.accept")}</ActionButton>
-                <ActionButton onClick={() => open({ kind: "decline", award })} data-testid={`${TEST_ID}-award-reject-${text(award.id)}`}>{t("award.decline")}</ActionButton>
+                <ActionButton kind={index === 0 ? "main" : "line"} onClick={() => open({ kind: "accept", award, offer })} data-testid={`${TEST_ID}-award-accept-${text(award.id)}`}>{t("award.accept")}</ActionButton>
+                <ActionButton onClick={() => open({ kind: "decline", award, offer })} data-testid={`${TEST_ID}-award-reject-${text(award.id)}`}>{t("award.decline")}</ActionButton>
               </div>
             ) : null}
           </section>
@@ -303,7 +303,7 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
           description={
             dialog.kind === "accept"
               ? t("award.acceptText", {
-                  price: priceText(agreedPrice({ offer: offerById.get(dialog.award.offer_id), award: dialog.award, request: requestById.get(dialog.award.request_id) })) || t("award.agreedPrice"),
+                  price: priceText(agreedPrice({ offer: dialog.offer, award: dialog.award, request: requestById.get(dialog.award.request_id) })) || t("award.agreedPrice"),
                 })
               : t("award.declineText")
           }
@@ -318,6 +318,10 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
                   awardId: text(dialog.award.id),
                   decision: dialog.kind === "accept" ? "accepted" : "rejected",
                   metadata: { source: "portal.marketplace.provider.award_response" },
+                  // What this window showed: another price or a new award since then is refused.
+                  expected: typeof dialog.award.award_version === "number"
+                    ? { awardVersion: dialog.award.award_version, offerUpdatedAt: text(dialog.offer?.updated_at) || null }
+                    : null,
                 })),
               t(dialog.kind === "accept" ? "award.accepted" : "award.declined")
             )

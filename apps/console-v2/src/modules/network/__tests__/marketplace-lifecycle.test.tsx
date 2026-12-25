@@ -16,6 +16,8 @@ const PARTNER = 'org_partner';
 const read = ['marketplace.read', 'marketplace_contracts.read'];
 const write = [...read, 'marketplace_contracts.write', 'marketplace_awards.write'];
 
+const tenantUser = { access_scope_type: 'tenant' } as never;
+
 const room = (contract: adapter.Json = {}): adapter.Json => ({
   ok: true,
   organization_names: { [CUSTOMER]: 'Demo operator', [PARTNER]: 'Demo vans' },
@@ -39,7 +41,10 @@ const change = (by: string) => ({
 });
 const show = (contract: adapter.Json, capabilities = write, locale?: 'ar') => {
   vi.spyOn(adapter, 'marketplace_contract_room_v1').mockResolvedValue(room(contract));
-  return renderWithProviders(<ContractRoom contractId="c1" />, { capabilities, locale });
+  return renderWithProviders(<ContractRoom contractId="c1" />, {
+    identity: { capabilities, user: tenantUser },
+    locale,
+  });
 };
 
 describe('marketplace contract lifecycle', () => {
@@ -117,6 +122,25 @@ describe('marketplace contract lifecycle', () => {
     expect(await screen.findByText('No vans left')).toBeInTheDocument();
     expect(screen.getByText('Contract ended early')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End contract' })).not.toBeInTheDocument();
+  });
+
+  it('does not end a contract in dispute, except for our staff who decide it', async () => {
+    const spy = vi.spyOn(adapter, 'marketplace_contract_room_v1');
+    spy.mockResolvedValue({ ...room(), disputes: [{ id: 'd1', status: 'open' }] });
+    const party = renderWithProviders(<ContractRoom contractId="c1" />, {
+      identity: { capabilities: write, user: tenantUser },
+    });
+    expect(await screen.findByRole('button', { name: 'End contract' })).toBeDisabled();
+    party.unmount();
+    spy.mockResolvedValue({
+      ...room({ requester_organization_id: 'org_other' }),
+      disputes: [{ id: 'd1', status: 'open' }],
+    });
+    renderWithProviders(<ContractRoom contractId="c1" />, {
+      identity: { capabilities: write, user: { access_scope_type: 'platform' } as never },
+    });
+    expect(await screen.findByRole('button', { name: 'End contract' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Ask for a change' })).not.toBeInTheDocument();
   });
 
   it('takes an award back with a reason and keeps the window open when refused', async () => {

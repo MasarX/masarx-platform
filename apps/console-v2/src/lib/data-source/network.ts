@@ -35,14 +35,10 @@ import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
 import { asNonEmptyString } from './shared';
 
-export async function zone_create_v1(
-  args: Record<string, unknown>,
-): Promise<ZoneCreateResult> {
+export async function zone_create_v1(args: Record<string, unknown>): Promise<ZoneCreateResult> {
   const live = await liveRpc<Record<string, unknown>>('zone_create_v1', { p_args: args });
   if (live) {
-    return requireLiveMutationResult(live.data, 'zone_create_v1', [
-      'zone_id',
-    ]) as ZoneCreateResult;
+    return requireLiveMutationResult(live.data, 'zone_create_v1', ['zone_id']) as ZoneCreateResult;
   }
 
   await sleep(60);
@@ -54,14 +50,10 @@ export async function zone_create_v1(
   }) as ZoneCreateResult;
 }
 
-export async function zone_update_v1(
-  args: Record<string, unknown>,
-): Promise<ZoneProfileMutationResult> {
+export async function zone_update_v1(args: Record<string, unknown>): Promise<ZoneProfileMutationResult> {
   const live = await liveRpc<Record<string, unknown>>('zone_update_v1', { p_args: args });
   if (live) {
-    return requireLiveMutationResult(live.data, 'zone_update_v1', [
-      'zone_id',
-    ]) as ZoneProfileMutationResult;
+    return requireLiveMutationResult(live.data, 'zone_update_v1', ['zone_id']) as ZoneProfileMutationResult;
   }
 
   await sleep(60);
@@ -117,14 +109,10 @@ export async function zone_update_v1(
   }) as ZoneProfileMutationResult;
 }
 
-export async function zone_delete_v1(
-  args: Record<string, unknown>,
-): Promise<ZoneProfileMutationResult> {
+export async function zone_delete_v1(args: Record<string, unknown>): Promise<ZoneProfileMutationResult> {
   const live = await liveRpc<Record<string, unknown>>('zone_delete_v1', { p_args: args });
   if (live) {
-    return requireLiveMutationResult(live.data, 'zone_delete_v1', [
-      'zone_id',
-    ]) as ZoneProfileMutationResult;
+    return requireLiveMutationResult(live.data, 'zone_delete_v1', ['zone_id']) as ZoneProfileMutationResult;
   }
 
   await sleep(60);
@@ -169,8 +157,7 @@ export async function zone_district_add_v1(
   }
   await sleep(60);
   return buildEnvelope({
-    zone_district_id:
-      (args.zone_district_id as string | undefined) ?? nextResourceId('zone_district'),
+    zone_district_id: (args.zone_district_id as string | undefined) ?? nextResourceId('zone_district'),
     already_processed: false,
   }) as ZoneDistrictMutationResult;
 }
@@ -186,8 +173,7 @@ export async function zone_district_remove_v1(
   }
   await sleep(60);
   return buildEnvelope({
-    zone_district_id:
-      (args.zone_district_id as string | undefined) ?? nextResourceId('zone_district'),
+    zone_district_id: (args.zone_district_id as string | undefined) ?? nextResourceId('zone_district'),
     already_processed: false,
   }) as ZoneDistrictMutationResult;
 }
@@ -225,12 +211,16 @@ function assertParticipantReviewReadbackState(
     return;
   }
   if (expected === 'request_additional_docs') {
-    const decisionMetadata = row.decision_metadata && typeof row.decision_metadata === 'object' && !Array.isArray(row.decision_metadata)
-      ? row.decision_metadata as Record<string, unknown>
-      : {};
-    const metadata = row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
-      ? row.metadata as Record<string, unknown>
-      : {};
+    const decisionMetadata =
+      row.decision_metadata &&
+      typeof row.decision_metadata === 'object' &&
+      !Array.isArray(row.decision_metadata)
+        ? (row.decision_metadata as Record<string, unknown>)
+        : {};
+    const metadata =
+      row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : {};
     if (decisionMetadata.request_additional_docs !== true && metadata.request_additional_docs !== true) {
       throw new Error(
         `marketplace-participant-review backend readback ${resourceKey}:${requestId} missing request_additional_docs evidence`,
@@ -247,11 +237,7 @@ async function requireParticipantReviewStateReadback(
 ): Promise<Record<string, unknown>> {
   const readRow = async () => {
     if (resourceKey === 'marketplace_participant_requests') {
-      const rows = await readLiveResourceListReadback(
-        resourceKey,
-        { id: requestId },
-        rpcName,
-      );
+      const rows = await readLiveResourceListReadback(resourceKey, { id: requestId }, rpcName);
       const row = rows[0];
       if (!row || Object.keys(row).length === 0) {
         throw new Error(`${rpcName} backend readback missing ${resourceKey}:${requestId}`);
@@ -315,14 +301,15 @@ async function participantReviewSuccessFromReadback({
     asNonEmptyString(requestReadback.requested_participant_type_key) ??
     asNonEmptyString(merged.requested_participant_type_key) ??
     asNonEmptyString(metadata.participant_type);
-  const driverApplicationReadback = participantType === 'freelancer_driver'
-    ? await requireParticipantReviewStateReadback(
-        'driver_application_directory',
-        requestId,
-        'marketplace-participant-review',
-        decision,
-      )
-    : null;
+  const driverApplicationReadback =
+    participantType === 'freelancer_driver'
+      ? await requireParticipantReviewStateReadback(
+          'driver_application_directory',
+          requestId,
+          'marketplace-participant-review',
+          decision,
+        )
+      : null;
   return {
     ...result,
     ...envelope,
@@ -353,11 +340,14 @@ export async function marketplace_participant_request_review_apply_v1(
 
   const client = getSupabaseClient();
   if (client) {
-    const metadata = args.metadata && typeof args.metadata === 'object' && !Array.isArray(args.metadata)
-      ? (args.metadata as Record<string, unknown>)
-      : {};
+    const metadata =
+      args.metadata && typeof args.metadata === 'object' && !Array.isArray(args.metadata)
+        ? (args.metadata as Record<string, unknown>)
+        : {};
     const requestedDocuments = Array.isArray(args.requested_documents)
-      ? args.requested_documents.filter((doc): doc is string => typeof doc === 'string' && doc.trim().length > 0)
+      ? args.requested_documents.filter(
+          (doc): doc is string => typeof doc === 'string' && doc.trim().length > 0,
+        )
       : [];
     const note = asNonEmptyString(args.note);
     const decisionMetadata = {
@@ -428,7 +418,8 @@ export async function marketplace_participant_request_review_apply_v1(
     });
   }
 
-  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('marketplace_participant_request_review_apply_v1');
+  if (!SEED_MODE_ENABLED)
+    throw liveBackendUnavailableError('marketplace_participant_request_review_apply_v1');
   await sleep(60);
   return buildEnvelope({
     marketplace_participant_request_id: requestId,
@@ -436,9 +427,7 @@ export async function marketplace_participant_request_review_apply_v1(
   });
 }
 
-export async function branch_create_v1(
-  args: Record<string, unknown>,
-): Promise<BranchMutationResult> {
+export async function branch_create_v1(args: Record<string, unknown>): Promise<BranchMutationResult> {
   const live = await livePArgsMutationResult('branch_create_v1', args, ['branch_id', 'id']);
   if (live) {
     return withRequiredLiveStringField<BranchMutationResult>(
@@ -454,9 +443,7 @@ export async function branch_create_v1(
   }) as BranchMutationResult;
 }
 
-export async function branch_update_v1(
-  args: Record<string, unknown>,
-): Promise<BranchMutationResult> {
+export async function branch_update_v1(args: Record<string, unknown>): Promise<BranchMutationResult> {
   const live = await livePArgsMutationResult('branch_update_v1', args, ['branch_id', 'id']);
   if (live) {
     return withRequiredLiveStringField<BranchMutationResult>(
@@ -472,9 +459,7 @@ export async function branch_update_v1(
   }) as BranchMutationResult;
 }
 
-export async function branch_mark_oos_v1(
-  args: Record<string, unknown>,
-): Promise<BranchMarkOosResult> {
+export async function branch_mark_oos_v1(args: Record<string, unknown>): Promise<BranchMarkOosResult> {
   // Backend RPC name is `mark_branch_oos_v1`; FE facade keeps the
   // `branch_mark_oos_v1` name to avoid breaking existing call sites.
   const live = await livePArgsMutationResult('mark_branch_oos_v1', args, [
@@ -556,8 +541,7 @@ export async function branch_zone_unassign_v1(
   }
   await sleep(60);
   return buildEnvelope({
-    branch_zone_id:
-      (args.branch_zone_id as string | undefined) ?? nextResourceId('branch_zone'),
+    branch_zone_id: (args.branch_zone_id as string | undefined) ?? nextResourceId('branch_zone'),
     already_processed: false,
   }) as BranchZoneMutationResult;
 }
@@ -603,8 +587,7 @@ export async function remove_branch_member_v1(
   }
   await sleep(60);
   return buildEnvelope({
-    branch_membership_id:
-      (args.membership_id as string | undefined) ?? nextResourceId('branch_membership'),
+    branch_membership_id: (args.membership_id as string | undefined) ?? nextResourceId('branch_membership'),
     already_processed: false,
   }) as BranchMembershipMutationResult;
 }
@@ -672,12 +655,10 @@ async function marketplaceNamedRpc(
 ): Promise<Record<string, unknown>> {
   const live = await liveRpc<Record<string, unknown>>(rpcName, rpcArgs);
   if (live) {
-    const evidenceKeys = resourceKeyHint ? [`${resourceKeyHint}_id`, 'id', 'refreshed_count'] : ['refreshed_count'];
-    const rec = requireLiveMutationResult(
-      live.data,
-      rpcName,
-      evidenceKeys,
-    );
+    const evidenceKeys = resourceKeyHint
+      ? [`${resourceKeyHint}_id`, 'id', 'refreshed_count']
+      : ['refreshed_count'];
+    const rec = requireLiveMutationResult(live.data, rpcName, evidenceKeys);
     requireLiveDomainEvidence(rec, rpcName, evidenceKeys, resourceKeyHint ?? 'marketplace mutation');
     return rec;
   }
@@ -686,9 +667,10 @@ async function marketplaceNamedRpc(
 }
 
 function metadataWithReason(args: Record<string, unknown>): Record<string, unknown> {
-  const metadata = args.metadata && typeof args.metadata === 'object' && !Array.isArray(args.metadata)
-    ? { ...(args.metadata as Record<string, unknown>) }
-    : {};
+  const metadata =
+    args.metadata && typeof args.metadata === 'object' && !Array.isArray(args.metadata)
+      ? { ...(args.metadata as Record<string, unknown>) }
+      : {};
   const reason = asNonEmptyString(args.reason);
   if (reason && metadata.reason === undefined) metadata.reason = reason;
   return metadata;
@@ -748,6 +730,8 @@ export const marketplace_award_offer_v1 = (args: Record<string, unknown>) =>
       p_award_terms: args.award_terms ?? {},
       p_expires_at: args.expires_at ?? null,
       p_metadata: args.metadata ?? {},
+      // The offer version on screen: the server refuses the award when the partner changed it since.
+      ...(args.expected_updated_at ? { p_expected_updated_at: args.expected_updated_at } : {}),
     },
     args,
     'marketplace_award',
@@ -766,9 +750,10 @@ export const marketplace_award_respond_v1 = (args: Record<string, unknown>) =>
   );
 
 export const marketplace_request_create_v1 = (args: Record<string, unknown>) => {
-  const details = args.request_details && typeof args.request_details === 'object'
-    ? (args.request_details as Record<string, unknown>)
-    : {};
+  const details =
+    args.request_details && typeof args.request_details === 'object'
+      ? (args.request_details as Record<string, unknown>)
+      : {};
   const title =
     asNonEmptyString(args.title) ??
     asNonEmptyString(details.title) ??

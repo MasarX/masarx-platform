@@ -1,13 +1,14 @@
 // One settlement: the work it pays for, what was recorded, and settle or reverse.
 import { Button } from '@/components/Button';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
-import { useI18n } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import { useContractRoom, useSettlementWorkspace, type Json } from '@/lib/marketplace-contracts-queries';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { DATE_ONLY } from '../_network-labels';
 import {
   entryKind,
   isOpenDispute,
+  isolate,
   ownEntries,
   paymentState,
   record,
@@ -87,9 +88,16 @@ function DetailBody({ room, workspace }: { room: Json; workspace: Json }) {
           <Hint>{t(`marketplaceContracts.paymentHint.${state}`)}</Hint>
         </div>
       ) : null}
-      {(state === 'ready' || state === 'paid') && !names.isParty ? (
+      {state === 'ready' && !names.isParty ? (
         <div style={{ marginTop: 8 }}>
           <Hint>{t('marketplaceContracts.paymentHint.otherCompany')}</Hint>
+        </div>
+      ) : null}
+      {state === 'paid' && !names.mayReverse ? (
+        <div style={{ marginTop: 8 }}>
+          <Hint>
+            {fill(t('marketplaceContracts.paymentHint.partnerReverses'), { partner: isolate(names.partner) })}
+          </Hint>
         </div>
       ) : null}
       <Section title={t('marketplaceContracts.settlements.title')}>

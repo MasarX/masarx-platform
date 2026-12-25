@@ -103,7 +103,7 @@ export function useMarketplaceAction<Input, Result = unknown>(action: (input: In
   });
 }
 
-/** Never agree to terms the partner has changed since: the server does not compare versions of an offer. */
+/** Never answer terms the partner has changed since. An award also names the version, so the server checks it again. */
 async function assertOfferUnchanged(requestId: string, offer: Rec): Promise<void> {
   const fresh = await market.readRequestWorkspace(requestId);
   const current = recs(fresh.offers).find((entry) => entry.id === offer.id);
@@ -124,6 +124,7 @@ export async function awardOffer(input: {
       ...(input.reason ? { award_reason: input.reason } : {}),
       // The award terms become the contract, so the offer's own terms go with it.
       award_terms: input.terms,
+      ...(str(input.offer.updated_at) ? { expected_updated_at: str(input.offer.updated_at) } : {}),
       metadata: { source: 'console_v2.marketplace.award' },
     });
   } catch (error) {

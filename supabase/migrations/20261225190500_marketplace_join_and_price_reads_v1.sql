@@ -5,11 +5,16 @@
 --                                    rejected or undecided profile is refused; an approved one is left alone.
 --                                    A request that still waits is returned instead of asked again.
 -- marketplace_provider_workboard_v1  adds join_request: the caller's own latest request (id, status, dates).
+-- marketplace_request_for_reader_v1  a request as one reader may see it. Only the requester and platform staff
+--                                    get its notes, its decision notes and the winning offer: those carry the
+--                                    price another partner was paid.
 -- marketplace_pricing_suggestion_v1  reads pricing.amount, then the older pricing.total_amount, and averages
---                                    one currency and one unit only. Prices of other organizations count only
---                                    when at least three suppliers are in the average.
+--                                    one currency and one unit only. Prices the caller does not know yet count
+--                                    only when they come from at least three suppliers and five offers by
+--                                    themselves: the prices it knows could be taken out of the average again.
 --
--- Grants: unchanged for all three (anon, authenticated, service_role).
+-- Grants: unchanged for the three rewritten ones (anon, authenticated, service_role). The new
+-- marketplace_request_for_reader_v1 is for service_role; the reads above call it as their owner.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
@@ -230,6 +235,22 @@ $function$;
 REVOKE ALL ON FUNCTION public.marketplace_provider_opt_in_v1(text, jsonb, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.marketplace_provider_opt_in_v1(text, jsonb, jsonb) TO anon, authenticated, service_role;
 
+CREATE FUNCTION public.marketplace_request_for_reader_v1(p_request public.marketplace_requests)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+  SELECT (to_jsonb(p_request) || jsonb_build_object(
+           'private_pool', public.marketplace_visible_private_pool_v1(p_request.requester_organization_id, p_request.private_pool)
+         )) - CASE
+           WHEN public.marketplace_org_match_v1(p_request.requester_organization_id) THEN '{}'::text[]
+           ELSE ARRAY['metadata', 'decision_metadata', 'awarded_offer_id']
+         END;
+$function$;
+REVOKE ALL ON FUNCTION public.marketplace_request_for_reader_v1(public.marketplace_requests) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.marketplace_request_for_reader_v1(public.marketplace_requests) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.marketplace_provider_workboard_v1(p_include_closed boolean DEFAULT false)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -289,9 +310,7 @@ BEGIN
     'participant_profile', to_jsonb(v_profile),
     'join_request', v_join_request,
     'visible_requests', COALESCE((
-      SELECT jsonb_agg(to_jsonb(r) || jsonb_build_object(
-        'private_pool', public.marketplace_visible_private_pool_v1(r.requester_organization_id, r.private_pool)
-      ) ORDER BY r.published_at DESC NULLS LAST, r.created_at DESC)
+      SELECT jsonb_agg(public.marketplace_request_for_reader_v1(r) ORDER BY r.published_at DESC NULLS LAST, r.created_at DESC)
         FROM public.marketplace_requests r
        WHERE public.marketplace_can_read_request_v1(r.id)
          AND (
@@ -357,12 +376,22 @@ BEGIN
       o.supplier_organization_id,
       v_is_platform OR o.supplier_organization_id = v_org_id OR r.requester_organization_id = v_org_id AS own,
       COALESCE(NULLIF(btrim(o.pricing->>'amount'), ''), NULLIF(btrim(o.pricing->>'total_amount'), '')) AS amount,
-      -- An offer without a currency is settled in SAR, so it is read as SAR here too.
-      upper(COALESCE(NULLIF(btrim(o.pricing->>'currency'), ''), 'SAR')) AS currency,
+      -- The currency settlement would use for this offer.
+      upper(btrim(COALESCE(
+        NULLIF(o.pricing->>'currency', ''),
+        NULLIF(a.award_terms->>'currency', ''),
+        NULLIF(c.terms->>'currency', ''),
+        NULLIF(r.request_details->>'currency', ''),
+        public.organization_currency_v1(r.requester_organization_id)
+      ))) AS currency,
       NULLIF(btrim(o.pricing->>'rate_basis'), '') AS rate_basis
       FROM public.marketplace_offers o
       JOIN public.marketplace_requests r
         ON r.id = o.request_id
+      LEFT JOIN public.marketplace_awards a
+        ON a.offer_id = o.id
+      LEFT JOIN public.marketplace_contracts c
+        ON c.award_id = a.id
      WHERE r.request_kind_key = v_kind_key
        AND o.status IN ('accepted', 'submitted', 'countered')
        AND o.created_at >= (now() - interval '90 days')
@@ -371,17 +400,18 @@ BEGIN
       p.*,
       (SELECT count(DISTINCT q.supplier_organization_id) >= 3 AND count(*) >= 5
          FROM priced q
-        WHERE q.currency = p.currency
+        WHERE NOT q.own
+          AND q.currency = p.currency
           AND q.rate_basis IS NOT DISTINCT FROM p.rate_basis
-          AND q.amount ~ '^[0-9]{1,14}([.][0-9]+)?$') AS enough
+          AND q.amount ~ '^[0-9]{1,12}([.][0-9]+)?$') AS enough
       FROM priced p
-     WHERE p.amount ~ '^[0-9]{1,14}([.][0-9]+)?$'
+     WHERE p.amount ~ '^[0-9]{1,12}([.][0-9]+)?$'
        AND (v_currency IS NULL OR p.currency = v_currency)
   )
   SELECT c.currency, c.rate_basis, avg(c.amount::numeric), count(*)
     INTO v_currency, v_rate_basis, v_avg_total, v_offer_count
     FROM comparable c
-   -- An average of fewer than five offers or three suppliers would tell one company another one's price.
+   -- Fewer than five unknown offers or three unknown suppliers would tell one company another one's price.
    WHERE c.own OR c.enough
    GROUP BY c.currency, c.rate_basis
    ORDER BY count(*) DESC, c.currency, c.rate_basis NULLS LAST
