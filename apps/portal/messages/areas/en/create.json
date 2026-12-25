@@ -96,7 +96,7 @@
     "failed": "The shipment was not created. Your details are still here, so you can try again."
   },
   "denied": "You are not allowed to create shipments. Ask your administrator for access.",
-  "exists": "You already used this reference for shipment <link>{tracking}</link>. No new shipment was created.",
+  "exists": "You already used this reference, so no new shipment was created.",
   "unconfirmed": {
     "safe": "We could not confirm the shipment. Check again; the same reference is never created twice.",
     "check": "Check again",

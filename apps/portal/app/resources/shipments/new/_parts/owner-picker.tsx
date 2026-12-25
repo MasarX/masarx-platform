@@ -34,18 +34,22 @@ export function OwnerPicker({
   testId: string;
 }) {
   const t = useTranslations("portal.create");
-  const [rows, setRows] = React.useState<Owner[]>([]);
-  const [state, setState] = React.useState<"loading" | "ready" | "failed">(
-    "loading",
-  );
   const [query, setQuery] = React.useState("");
   const [attempt, setAttempt] = React.useState(0);
-  const latest = React.useRef(onlyOne);
-  latest.current = onlyOne;
+  const [loaded, setLoaded] = React.useState<{
+    key: string;
+    rows: Owner[];
+    failed: boolean;
+  }>({ key: "", rows: [], failed: false });
+  const key = `${attempt}:${query}`;
+  const loading = loaded.key !== key;
+  const { rows, failed } = loaded;
+  const chooseOnlyOne = React.useEffectEvent((owner: Owner) =>
+    onlyOne?.(owner),
+  );
 
   React.useEffect(() => {
     let current = true;
-    setState("loading");
     const timer = window.setTimeout(
       async () => {
         try {
@@ -69,11 +73,10 @@ export function OwnerPicker({
               name: String(row.name ?? ""),
             }))
             .filter((row) => row.id);
-          setRows(owners);
-          setState("ready");
-          if (!query && owners.length === 1) latest.current?.(owners[0]!);
+          setLoaded({ key, rows: owners, failed: false });
+          if (!query && owners.length === 1) chooseOnlyOne(owners[0]!);
         } catch {
-          if (current) setState("failed");
+          if (current) setLoaded({ key, rows: [], failed: true });
         }
       },
       query ? 250 : 0,
@@ -82,13 +85,12 @@ export function OwnerPicker({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [resource, query, attempt]);
+  }, [resource, query, key]);
 
   const options =
     value.id && !rows.some((row) => row.id === value.id)
       ? [value, ...rows]
       : rows;
-  const failed = state === "failed";
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5" id={id} data-testid={testId}>
@@ -97,7 +99,7 @@ export function OwnerPicker({
       </span>
       <Combobox
         mode="single"
-        aria-label={undefined}
+        className="rounded-[var(--ui-radius-control)] border-ui-border-field text-base md:text-sm [&>div]:ml-0 [&>div]:ms-auto [&_button]:h-6 [&_button]:w-6"
         aria-labelledby={`${id}-label`}
         aria-describedby={error || failed ? `${id}-note` : undefined}
         aria-invalid={Boolean(error)}
@@ -113,7 +115,7 @@ export function OwnerPicker({
           )
         }
         onSearch={setQuery}
-        loading={state === "loading" && !rows.length}
+        loading={loading && !rows.length}
         emptyMessage={failed ? t("choose.failed") : t("choose.none")}
         placeholder={placeholder}
         disabled={disabled}

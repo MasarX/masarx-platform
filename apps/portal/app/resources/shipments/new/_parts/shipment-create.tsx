@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { createUiClient, type UiShipmentCreateOptions } from "@masarx/api";
 import { cn, formatUiError } from "@masarx/ui/client";
@@ -96,6 +95,7 @@ function CreateForm({ back }: { back: string }) {
     null,
   );
   const [optionsFailed, setOptionsFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
   const [types, setTypes] = React.useState<{ value: string; label: string }[]>(
     [],
   );
@@ -117,31 +117,32 @@ function CreateForm({ back }: { back: string }) {
     setStart((current) => ({ ...current, ...patch }));
   }, []);
 
-  const loadOptions = React.useCallback(async () => {
+  React.useEffect(() => {
+    let current = true;
+    withTimeout(
+      createUiClient().shipmentCreateOptions(),
+      resolveUiRpcTimeoutMs(),
+    ).then(
+      (next) => {
+        if (!current) return;
+        setOptions(next);
+        const only =
+          next.service_offerings.length === 1
+            ? next.service_offerings[0]!.id
+            : null;
+        if (only) fill({ service: only });
+      },
+      () => current && setOptionsFailed(true),
+    );
+    return () => {
+      current = false;
+    };
+  }, [fill, attempt]);
+  const reloadOptions = () => {
     setOptionsFailed(false);
     setOptions(null);
-    try {
-      const next = await withTimeout(
-        createUiClient().shipmentCreateOptions(),
-        resolveUiRpcTimeoutMs(),
-      );
-      setOptions(next);
-      const only =
-        next.service_offerings.length === 1
-          ? next.service_offerings[0]!.id
-          : null;
-      if (only) fill({ service: only });
-      else
-        setDraft((current) =>
-          next.service_offerings.some(({ id }) => id === current.service)
-            ? current
-            : { ...current, service: "" },
-        );
-    } catch {
-      setOptionsFailed(true);
-    }
-  }, [fill]);
-  React.useEffect(() => void loadOptions(), [loadOptions]);
+    setAttempt((count) => count + 1);
+  };
 
   React.useEffect(() => {
     if (!moreOpen || types.length) return;
@@ -254,7 +255,7 @@ function CreateForm({ back }: { back: string }) {
       show({ [failure.field]: failure.error });
       if (failure.error === "serviceGone") {
         setDraft((current) => ({ ...current, service: "" }));
-        void loadOptions();
+        reloadOptions();
       }
     } finally {
       sending.current = false;
@@ -490,7 +491,7 @@ function CreateForm({ back }: { back: string }) {
                   actions={
                     <ActionButton
                       id={domId("service")}
-                      onClick={() => void loadOptions()}
+                      onClick={reloadOptions}
                       icon="refresh"
                     >
                       {t("retry")}
@@ -666,13 +667,17 @@ function CreateForm({ back }: { back: string }) {
               <details
                 open={moreOpen}
                 onToggle={(event) => setMoreOpen(event.currentTarget.open)}
-                className="!p-0"
+                className="group !p-0"
               >
                 <summary
                   className="flex min-h-[52px] cursor-pointer items-center px-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent md:px-6"
                   data-testid={`${TEST_ID}-more`}
                 >
                   {t("sections.more")}
+                  <Icon
+                    name="chevronDown"
+                    className="ms-auto text-ui-subtle transition-transform group-open:rotate-180"
+                  />
                 </summary>
                 <div className="flex flex-col gap-4 px-4 pb-5 md:px-6">
                   {needsOwner &&
@@ -801,7 +806,18 @@ function CreateForm({ back }: { back: string }) {
             data-testid={`${TEST_ID}-error`}
             actions={
               // A new tab keeps what was typed here.
-              unconfirmed && !canCheckAgain ? (
+              problem.kind === "exists" ? (
+                <a
+                  className={cn(buttonClasses("line"), "no-underline")}
+                  href={href(
+                    `/resources/shipments?id=${encodeURIComponent(problem.id)}`,
+                  )}
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {t("done.open")} <bdi>{problem.trackingNumber}</bdi>
+                </a>
+              ) : unconfirmed && !canCheckAgain ? (
                 <a
                   className={cn(buttonClasses("line"), "no-underline")}
                   href={href("/resources/shipments")}
@@ -816,20 +832,7 @@ function CreateForm({ back }: { back: string }) {
             {problem.kind === "refused"
               ? problem.text
               : problem.kind === "exists"
-                ? t.rich("exists", {
-                    tracking: problem.trackingNumber,
-                    link: (chunks) => (
-                      <Link
-                        className="font-semibold underline"
-                        target="_blank"
-                        href={href(
-                          `/resources/shipments?id=${encodeURIComponent(problem.id)}`,
-                        )}
-                      >
-                        <bdi>{chunks}</bdi>
-                      </Link>
-                    ),
-                  })
+                ? t("exists")
                 : t(canCheckAgain ? "unconfirmed.safe" : "unconfirmed.look")}
           </Notice>
         ) : null}
