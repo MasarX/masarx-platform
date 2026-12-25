@@ -244,7 +244,9 @@ describe('Console V2 CSS custom property guard (#508)', () => {
   });
 
   it('takes every colour from the shared tokens, so one file changes the look (#1692)', () => {
-    const colours = [...extractCssDeclarations(TOKENS_CSS)].filter(([, value]) => /^(?:oklch|rgb|hsl|#)/.test(value));
+    const colours = [...extractCssDeclarations(TOKENS_CSS)].filter(([, value]) =>
+      /^(?:oklch|rgb|hsl|#)/.test(value),
+    );
     expect(colours.length).toBeGreaterThan(30);
     expect(colours.filter(([, value]) => !/^rgb\(var\(--ui-[a-z-]+\)\)$/.test(value))).toEqual([]);
   });

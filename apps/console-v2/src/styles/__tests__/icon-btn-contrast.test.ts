@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const TOKENS_CSS = readFileSync(resolve(TEST_DIR, '../tokens.css'), 'utf8');
-const SHARED_TOKENS_CSS = readFileSync(resolve(TEST_DIR, '../../../../../packages/ui/src/tokens.css'), 'utf8');
+const SHARED_TOKENS_CSS = readFileSync(
+  resolve(TEST_DIR, '../../../../../packages/ui/src/tokens.css'),
+  'utf8',
+);
 const SHELL_CSS = readFileSync(resolve(TEST_DIR, '../shell.css'), 'utf8');
 
 type LinearRgb = readonly [number, number, number];
@@ -57,7 +60,11 @@ function resolveLinearRgb(tokens: Map<string, string>, tokenName: string): Linea
   expect(alias, `expected ${tokenName} to alias a shared token`).toBeTruthy();
   const channels = tokens.get(alias!)?.match(/^(\d+) (\d+) (\d+)$/);
   expect(channels, `expected RGB channels for ${alias}`).toBeTruthy();
-  return [srgbToLinear(+channels![1] / 255), srgbToLinear(+channels![2] / 255), srgbToLinear(+channels![3] / 255)];
+  return [
+    srgbToLinear(+channels![1] / 255),
+    srgbToLinear(+channels![2] / 255),
+    srgbToLinear(+channels![3] / 255),
+  ];
 }
 
 function linearToSrgb(channel: number): number {
