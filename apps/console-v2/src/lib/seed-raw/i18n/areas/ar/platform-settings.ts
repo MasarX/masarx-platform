@@ -87,6 +87,7 @@ const messages: CatalogShape<typeof English> = {
       cod_policy: 'الدفع عند الاستلام',
       billing_policy: 'قواعد الفوترة',
       settlement_policy: 'قواعد التسوية',
+      driver_earnings_policy: 'أرباح السائقين',
       access_control_policy: 'قواعد الوصول',
       tenant_currency: 'العملة',
       tenant_default_timezone: 'المنطقة الزمنية',

@@ -40,6 +40,7 @@ const messages: CatalogShape<typeof English> = {
       cod_handover: 'تسليم نقد الاستلام',
       deposit: 'إيداع',
       payout: 'صرف',
+      driver_earning: 'أجر سائق',
       adjustment: 'تعديل',
       bank_statement: 'كشف بنكي',
     },

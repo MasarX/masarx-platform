@@ -45,6 +45,7 @@ import {
 import { MobileV2ThemeProvider } from "../../../apps/fieldops/src/mobile-v2-theme-context";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 import {
+  describeWalletEntry,
   MobileV2WalletScreen,
   type MobileV2WalletBalance,
   type MobileV2WalletBreakdownRow,
@@ -749,5 +750,26 @@ describe("MobileV2WalletScreen localization (#302)", () => {
     expect(enNodes).toContain("Saved Just now");
     expect(enNodes).toContain("500 SAR");
     expect(enNodes.join(" ")).not.toMatch(/[\u2068\u2069]/);
+  });
+});
+
+describe("describeWalletEntry", () => {
+  const row = (id: string, count?: number) => ({ id, label: "Server Label", meta: "3 events", sar: 9, count });
+
+  test.each([
+    ["finance-earning_completed_stop", "Completed stops", "محطات مكتملة"],
+    ["finance-earning_delivered_shipment", "Delivered shipments", "شحنات مسلّمة"],
+    ["finance-earning_finished_run", "Finished runs", "جولات منتهية"],
+    ["finance-earning_taken_back", "Taken back for undone work", "مسترد عن عمل أُلغي"],
+    ["finance-payout", "Paid out to you", "مصروف لك"],
+  ])("names %s in the driver's language", (id, english, arabic) => {
+    expect(describeWalletEntry(row(id, 3), "en").label).toBe(english);
+    expect(describeWalletEntry(row(id, 3), "ar").label).toBe(arabic);
+    expect(describeWalletEntry(row(id, 3), "en").meta).toMatch(/^Entries: .*3/);
+    expect(describeWalletEntry(row(id, 3), "ar").meta).toContain("عدد القيود");
+  });
+
+  test("keeps the server text for an entry it does not know or an older server", () => {
+    expect(describeWalletEntry(row("finance-something_new"), "ar")).toEqual({ label: "Server Label", meta: "3 events" });
   });
 });
