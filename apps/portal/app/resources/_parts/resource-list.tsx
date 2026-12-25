@@ -169,7 +169,7 @@ export function RouteStops({ routeId, fields, all }: { routeId: string; fields: 
           </li>
         ))}
       </ol>
-      {all ? <ActionLink size="sm" href={all}>{t("openAll")}</ActionLink> : null}
+      {all ? <ActionLink size="sm" href={all} className="mt-3">{t("openAll")}</ActionLink> : null}
     </section>
   );
 }

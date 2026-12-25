@@ -11,7 +11,7 @@ import { useUnsavedChangesGuard } from "../../../../../../../packages/ui/src/use
 import { ActionButton, ActionLink, Blank, Card, Field, fieldClasses, Icon, Notice, PageHead, Screen } from "../../../../_kit";
 import { useFormat, usePortal, type Row } from "../../../../_kit/client";
 import { text } from "../../../_parts/spec";
-import { fromZonedInput, toZonedInput } from "../../../_parts/zoned";
+import { fromZonedInput } from "../../../_parts/zoned";
 
 const TEST_ID = "portal-warehouse-transfer-manifest-create";
 /** Shipments looked up at the same time when a list is pasted. */
@@ -35,13 +35,6 @@ export function transferProblem(form: TransferForm, shipments: number): Transfer
   return shipments ? null : "shipments";
 }
 
-/** A number people can read aloud; the letters keep two people in the same minute apart. */
-export function suggestCode(now: Date, timeZone: string, random: () => number = Math.random) {
-  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const pick = () => letters[Math.floor(random() * letters.length)];
-  return `TRF-${toZonedInput(now.toISOString(), timeZone).replace(/[-:]/g, "").replace("T", "-")}-${pick()}${pick()}`;
-}
-
 /** Only addresses inside this app. */
 export function safeReturn(value: string | null, fallback: string) {
   if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
@@ -49,7 +42,7 @@ export function safeReturn(value: string | null, fallback: string) {
   return url.origin === "https://app.invalid" ? `${url.pathname}${url.search}` : fallback;
 }
 
-export function NewTransfer({ returnTo }: { returnTo: string | null }) {
+export function NewTransfer({ returnTo, code }: { returnTo: string | null; code: string }) {
   const t = useTranslations("portal.transfers");
   const f = useTranslations("portal.transfers.form");
   const { basePath, can, href, organization, timeZone } = usePortal();
@@ -58,8 +51,8 @@ export function NewTransfer({ returnTo }: { returnTo: string | null }) {
   const { toast } = useToast();
   const back = safeReturn(returnTo, href("/resources/warehouse_transfers"));
   const allowed = can("warehouse_transfers.write");
-  const [form, setForm] = React.useState<TransferForm>({ code: "", from: "", to: "", leaves: "", arrives: "" });
-  const [suggested, setSuggested] = React.useState("");
+  const [form, setForm] = React.useState<TransferForm>({ code, from: "", to: "", leaves: "", arrives: "" });
+  const [suggested] = React.useState(code);
   const [shipments, setShipments] = React.useState<{ id: string; label: string }[]>([]);
   const [entry, setEntry] = React.useState("");
   const [pasting, setPasting] = React.useState(false);
@@ -70,13 +63,6 @@ export function NewTransfer({ returnTo }: { returnTo: string | null }) {
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const entryRef = React.useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-
-  // After the first paint, so the server and the browser agree on the page.
-  React.useEffect(() => {
-    const code = suggestCode(new Date(), timeZone);
-    setSuggested(code);
-    setForm((current) => (current.code ? current : { ...current, code }));
-  }, [timeZone]);
 
   const branches = useQuery({
     queryKey: ["portal-transfer-branches"],
@@ -158,13 +144,13 @@ export function NewTransfer({ returnTo }: { returnTo: string | null }) {
     }
     setSaving(true);
     setError(null);
-    const code = form.code.trim();
+    const number = form.code.trim();
     const ui = createUiClient();
     const create = () =>
       withTimeout(
         ui.createWarehouseTransferManifest({
           organizationId,
-          transferCode: code,
+          transferCode: number,
           fromBranchId: form.from,
           toBranchId: form.to,
           shipmentIds: shipments.map((shipment) => shipment.id),
@@ -183,7 +169,7 @@ export function NewTransfer({ returnTo }: { returnTo: string | null }) {
       });
       const id = String(result?.transfer_id ?? result?.warehouse_transfer_id ?? "").trim();
       if (!id) throw new Error("no transfer id");
-      toast({ tone: "success", title: f(String(result?.operation ?? "").trim() === "inserted" ? "createdTitle" : "reusedTitle", { code }) });
+      toast({ tone: "success", title: f(String(result?.operation ?? "").trim() === "inserted" ? "createdTitle" : "reusedTitle", { code: number }) });
       const url = new URL(back, window.location.origin);
       url.searchParams.set("id", id);
       url.searchParams.set("detail_open", "1");

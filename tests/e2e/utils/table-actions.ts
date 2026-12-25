@@ -295,6 +295,12 @@ export async function ensureBulkActionVisible(params: {
     const hasSelection = await selectFirstTableRow(page);
     if (hasSelection) {
       container = page.locator(`[data-testid="${bulkActionsTestIdPrefix}"]`);
+      // The Portal list keeps a record's actions in a dialog opened from the selection bar.
+      const openActions = page
+        .getByTestId(`${testIdPrefix}-selection-bar`)
+        .getByRole("button", { name: "Actions", exact: true });
+      await expect(container.or(openActions).first()).toBeVisible();
+      if ((await container.count()) === 0) await openActions.click();
       await expect(container).toBeVisible();
     }
   }

@@ -4,6 +4,6 @@ import { ResourceScreen } from "../../resources/_parts/resource-screen";
 import type { SearchParams } from "../../resources/_parts/spec";
 
 export default portalPage<{ searchParams: SearchParams }>((context, { searchParams }) => {
-  const key = firstExceptionList(context);
+  const key = firstExceptionList(context, searchParams.lane);
   return <ResourceScreen context={context} resourceKey={key} searchParams={searchParams} options={exceptionOptions(context, key, "/operations/exceptions")} />;
 });

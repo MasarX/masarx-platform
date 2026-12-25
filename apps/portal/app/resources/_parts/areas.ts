@@ -32,9 +32,10 @@ function reader(context: AppViewContextWithConfig) {
   };
 }
 
-/** The first exception list this person may open. */
-export function firstExceptionList(context: AppViewContextWithConfig) {
-  return reader(context).keys(EXCEPTIONS)[0] ?? "dispatch_exception_review";
+/** The list an older link asks for with `lane`, or the first one this person may open. */
+export function firstExceptionList(context: AppViewContextWithConfig, lane?: string | string[]) {
+  const lists = reader(context).keys(EXCEPTIONS);
+  return lists.find((key) => key === [lane].flat()[0]) ?? lists[0] ?? "dispatch_exception_review";
 }
 
 export function exceptionOptions(context: AppViewContextWithConfig, key: string, path: string): ScreenOptions {

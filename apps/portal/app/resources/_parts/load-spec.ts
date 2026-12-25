@@ -28,7 +28,7 @@ import type { ListRule } from "../../_kit/workbench-state";
 import type { RelatedList, ResourceSpec, SearchParams } from "./spec";
 
 /** Address words that are the page's own, never list filters. */
-const RESERVED = new Set(["id", "detail_open", "detail_layout", "limit", "offset", "page", "paging_mode", "sort", "direction", "view", "filters", "q", "open", "list"]);
+const RESERVED = new Set(["id", "detail_open", "detail_layout", "limit", "offset", "page", "paging_mode", "sort", "direction", "view", "filters", "q", "open", "list", "lane"]);
 
 /** Replaced by the assign form, a duplicate of another action, or missing the input it always needs. */
 const NOT_OFFERED = new Set([

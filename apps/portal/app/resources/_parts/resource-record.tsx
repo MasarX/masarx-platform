@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { RelatedResourceTableClient } from "../../../../../packages/ui/src/related-resource-table-client";
-import { ActionButton, ActionLink, Card, Chip, Facts, PageHead, Screen, Technical } from "../../_kit";
+import { ActionButton, Card, Chip, Facts, PageHead, Screen, Technical } from "../../_kit";
 import { usePortal, Workbench, type Row } from "../../_kit/client";
 import { EditDialog, useEditable } from "./edit-dialog";
 import { LinkTabs } from "./link-tabs";
