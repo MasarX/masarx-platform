@@ -584,7 +584,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(16);
+    expect(jobs.ui['timeout-minutes']).toBe(20);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');

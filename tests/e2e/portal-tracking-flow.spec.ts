@@ -13,9 +13,8 @@ const LAST_UPDATE_AR = "آخر تحديث";
 // LAST_EVENT_AT 2026-12-07T09:30:00Z, isolated by the Arabic field join (U+2068 ... U+2069).
 const LAST_EVENT_TIME_AR = "\u206807\u200f/12\u200f/2026، 12:30 م\u2069";
 const DELIVERY_DATE_LABEL_AR = "تاريخ التسليم";
-// PROMISED_DELIVERY_DATE 2026-12-20. The shipments read projects promised_delivery_date but not the promised window;
-// https://github.com/MasarX/masarx-platform/issues/2183 projects it and replaces this with the exact window literal.
-const DELIVERY_DATE_AR = "20\u200f/12\u200f/2026";
+// PROMISED_WINDOW 2026-12-20T11:00:00Z to 15:00:00Z.
+const DELIVERY_WINDOW_AR = "20\u200f/12\u200f/2026، 2:00\u20136:00 م";
 const BLOCKED_REASON_AR =
   `غير متاح بينما حالة الشحنة ${PENDING_AR}. ` +
   "تابع آخر تحديث في عرض التفاصيل، أو تواصل مع الدعم إذا كنت لا تزال تحتاج إلى هذا التغيير.";
@@ -127,7 +126,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       await expect(page.getByText(fixture.otherId)).toHaveCount(0);
       await expect(page.locator(["href", "title", "aria-label", "value"]
         .map((name) => `[${name}*="${fixture.otherId}"]`).join(", "))).toHaveCount(0);
-      await expect(page.getByText(DELIVERY_DATE_AR)).toHaveCount(0);
+      await expect(page.getByText(DELIVERY_WINDOW_AR)).toHaveCount(0);
       await expect(result.locator("[data-column-key]")).toHaveCount(0);
       await expect(page.getByTestId("portal-tracking-one-match-status")).toHaveCount(0);
     });
@@ -149,7 +148,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("own-delivery", async () => {
       await expect(delivery.locator("dt")).toHaveText(DELIVERY_DATE_LABEL_AR);
       await expect(delivery.locator("dd bdi")).toHaveCount(1);
-      await expect(delivery.locator("dd bdi")).toHaveText(DELIVERY_DATE_AR);
+      await expect(delivery.locator("dd bdi")).toHaveText(DELIVERY_WINDOW_AR);
     });
     await check("own-changes", async () => {
       for (const [operation, state] of Object.entries(EXPECTED_CHANGES)) {

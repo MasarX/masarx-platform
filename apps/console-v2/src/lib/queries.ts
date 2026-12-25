@@ -572,15 +572,6 @@ export function useShipmentAmendCancel() {
   });
 }
 
-export function useCommsChannel(shipmentId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: qk.commsChannel(shipmentId),
-    queryFn: () => api.previewCommsChannel(shipmentId),
-    enabled: enabled && Boolean(shipmentId),
-    staleTime: 0,
-  });
-}
-
 // A new recipient changes the shipment, its lists, the contact on open stops and the recipient records.
 export function useShipmentSetRecipient() {
   const qc = useQueryClient();

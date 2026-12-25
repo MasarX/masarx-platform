@@ -1,6 +1,7 @@
 // Shipment drawer tabs that load only when an operator opens them (evidence, boxes, baskets,
 // recipient, COD, route, tasks and comms), so the shipments page chunk stays small.
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { DataTable } from '@/components/DataTable';
@@ -8,11 +9,11 @@ import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import {
+  qk,
   useResourceList,
   useResourceListsByFilters,
   useResourceRowsByIds,
   useShipmentAmendCancel,
-  useCommsChannel,
   useShipmentOperationOptions,
   useResolveSettings,
   useTransitionTask,
@@ -898,7 +899,12 @@ export function CommsTab({ shipment }: { shipment: Shipment }) {
   });
   const enqueue = useEnqueueCommsAttempt();
   const canSend = useCapability(CAP.COMMS_WRITE);
-  const preview = useCommsChannel(shipment.id, canSend);
+  const preview = useQuery({
+    queryKey: qk.commsChannel(shipment.id),
+    queryFn: () => api.previewCommsChannel(shipment.id),
+    enabled: canSend && Boolean(shipment.id),
+    staleTime: 0,
+  });
   const checking = preview.isFetching || preview.isPending;
   const channel = canSend && !checking && !preview.isError ? preview.data?.channel : null;
   const channelLabel = (value: string) =>
