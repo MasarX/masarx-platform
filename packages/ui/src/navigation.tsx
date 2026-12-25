@@ -103,7 +103,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     "group flex min-h-[40px] items-center justify-between gap-3 rounded-md px-3 py-1.5 text-sm transition-all duration-150",
     "border-s-[3px]",
     active
-      ? "border-ui-accent bg-ui-accent-soft/40 text-ui-accent font-medium"
+      ? "border-ui-action bg-ui-action text-ui-action-ink font-semibold"
       : "border-transparent text-ui-muted hover:bg-ui-highlight/80 hover:text-ui-ink hover:border-s-ui-accent/20",
     disabled && "cursor-not-allowed text-ui-muted hover:bg-transparent",
     depth > 0 && "ms-3"
@@ -118,7 +118,12 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     </span>
   );
   const badgeNode = item.badge ? (
-    <span className="rounded-full bg-ui-accent-soft/40 px-2 py-0.5 text-xs text-ui-accent">
+    <span
+      className={cn(
+        "rounded-full px-2 py-0.5 text-xs",
+        active ? "bg-ui-action-ink text-ui-action" : "bg-ui-accent-soft/40 text-ui-accent"
+      )}
+    >
       {item.badge}
     </span>
   ) : null;
@@ -130,7 +135,11 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
   const favoriteButton = canToggleFavorite ? (
     <button
       type="button"
-      className={`min-h-[32px] min-w-[32px] rounded-md px-2 text-ui-muted opacity-100 transition hover:text-ui-ink ${focusRingClasses} lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100`}
+      className={cn(
+        "min-h-[32px] min-w-[32px] rounded-md px-2 opacity-100 transition lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100",
+        active ? "text-ui-action-ink" : "text-ui-muted hover:text-ui-ink",
+        focusRingClasses
+      )}
       aria-pressed={isFavorite}
       aria-label={favoriteActionAria}
       title={favoriteActionLabel}

@@ -139,7 +139,7 @@ export function ToastHost({ children }: { children: React.ReactNode }) {
               {item.action ? (
                 <ToastActionPrimitive
                   altText={item.action.label}
-                  className="rounded-md bg-ui-accent px-2 py-1 text-xs font-medium text-ui-accent-ink hover:bg-ui-accent-hover"
+                  className="rounded-md bg-ui-action px-2 py-1 text-xs font-medium text-ui-action-ink hover:bg-ui-action-hover"
                   onClick={item.action.onClick}
                 >
                   {item.action.label}

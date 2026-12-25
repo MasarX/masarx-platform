@@ -116,7 +116,8 @@ export function buildRouteStopGeoPoints(
     }
   }
 
-  return stops
+  return [...stops]
+    .sort((a, b) => (a.sequence_order ?? Infinity) - (b.sequence_order ?? Infinity) || 0)
     .map<GeoPoint | null>((stop, index) => {
       const shipment = shipmentById.get(stop.shipment_id);
       const addressId = shipmentAddressId(shipment);
@@ -164,6 +165,7 @@ export function RouteStopMap({
     <div data-testid={testId}>
       <GeoPointMap
         points={points}
+        route
         bounds={bounds}
         selectedId={selectedId}
         onSelect={onSelect}

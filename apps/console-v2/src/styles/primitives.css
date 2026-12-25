@@ -476,10 +476,52 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--paper-2);
+  background: #000; /* the land layer below is screened over it */
   pointer-events: none;
   z-index: 0;
 }
+/* Flat map: the street tiles turn into quiet light marks on the land colour, so pins and the route stand out. */
+.maplibre-backdrop__canvas,
+.maplibre-backdrop__fallback image {
+  filter: grayscale(1) invert(1) brightness(0.6);
+}
+.maplibre-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--land);
+  mix-blend-mode: screen;
+}
+/* What is drawn on the map is drawn on dark land in every theme, so these surfaces take the dark bar's inks. */
+.tracking-map__plot,
+.primitive-zonemap__viewport,
+.geo-point-map__plot {
+  --paper: var(--land);
+  --paper-2: var(--land);
+  --paper-3: var(--cmd-bg);
+  --paper-raise: var(--land);
+  --ink: var(--chrome-ink);
+  --ink-2: var(--chrome-ink-soft);
+  --ink-3: var(--chrome-ink-soft);
+  --ink-inv: var(--land);
+  --line: color-mix(in oklab, var(--chrome-ink-soft) 24%, var(--land));
+  --accent: var(--chrome-good);
+  --good: var(--chrome-good);
+  --warn: var(--chrome-warn);
+  --danger: var(--chrome-danger);
+  --info: var(--chrome-ink);
+  background: var(--land);
+}
+.map-route-casing,
+.map-route {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.map-route-casing { stroke: var(--route-casing); stroke-width: 7px; }
+.map-route { stroke: var(--route); stroke-width: 3.5px; }
 .maplibre-backdrop__canvas,
 .maplibre-backdrop__fallback {
   position: absolute;
@@ -988,4 +1030,16 @@
 }
 .primitive-msg__composer-hint--error {
   color: var(--danger);
+}
+
+/* Table tool names on a wide toolbar. Here and not in components.css: tests load that file into a DOM that rejects container queries. */
+@container (min-width: 1200px) {
+  .dt-tb-icon:has(.dt-tb-icon__name) {
+    width: auto;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .dt-tb-icon__name { display: inline; }
 }

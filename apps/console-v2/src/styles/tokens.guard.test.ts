@@ -153,6 +153,23 @@ function findUndefinedVarUsages(
   return violations;
 }
 
+// Console V2 colour tokens with each shared --ui-* alias replaced by its value in the given theme cascade.
+function resolveThemeColors(...sharedSelectors: string[]): Map<string, string> {
+  const sharedCss = readFileSync(SHARED_UI_TOKENS_PATH, 'utf8');
+  const shared = new Map(
+    sharedSelectors.flatMap((selector) => [...extractCssDeclarations(extractRuleBlock(sharedCss, selector))]),
+  );
+  const resolved = new Map<string, string>();
+  for (const [name, value] of extractCssDeclarations(TOKENS_CSS)) {
+    const alias = value.match(/^rgb\(var\((--ui-[a-z-]+)\)\)$/)?.[1];
+    if (!alias) continue;
+    const channels = shared.get(alias);
+    expect(channels, `${name} aliases a missing shared token ${alias}`).toBeTruthy();
+    resolved.set(name, channels!);
+  }
+  return resolved;
+}
+
 function assertDisabledThemeTokens(themeName: string, tokens: Map<string, string>): void {
   for (const required of ['--ink-3', '--paper-2', '--line-2', '--ink', '--accent']) {
     expect(tokens.get(required), `missing ${required} in ${themeName} theme`).toBeTruthy();
@@ -218,11 +235,19 @@ describe('Console V2 CSS custom property guard (#508)', () => {
     expect(disabledPrimary).toMatch(/border-color:\s*var\(--line-2\);/);
     expect(disabledPrimary).not.toContain('var(--muted)');
 
-    const lightTokens = extractCssDeclarations(extractRuleBlock(TOKENS_CSS, ':root[data-theme="light"]'));
-    const darkTokens = extractCssDeclarations(extractRuleBlock(TOKENS_CSS, ':root[data-theme="dark"]'));
+    const lightTokens = resolveThemeColors(':root');
+    const darkTokens = resolveThemeColors(':root', ':root[data-theme="dark"]');
 
     expect([...lightTokens.keys()].sort()).toEqual([...darkTokens.keys()].sort());
     assertDisabledThemeTokens('light', lightTokens);
     assertDisabledThemeTokens('dark', darkTokens);
+  });
+
+  it('takes every colour from the shared tokens, so one file changes the look (#1692)', () => {
+    const colours = [...extractCssDeclarations(TOKENS_CSS)].filter(([, value]) =>
+      /^(?:oklch|rgb|hsl|#)/.test(value),
+    );
+    expect(colours.length).toBeGreaterThan(30);
+    expect(colours.filter(([, value]) => !/^rgb\(var\(--ui-[a-z-]+\)\)$/.test(value))).toEqual([]);
   });
 });
