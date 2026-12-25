@@ -1,5 +1,6 @@
 // Topbar.tsx — 44px dark chrome bar with brand, breadcrumbs, command trigger,
-// scope pill, density/lang/theme/bell/user buttons. Pure presentation; behaviour
+// one scope control, density/lang/theme/bell/user buttons (display settings move
+// to the account drawer on phones). Pure presentation; behaviour
 // is delegated through props/context (theme, i18n, identity).
 import { useEffect, useMemo } from 'react';
 import { Icon } from '@/components/Icon';
@@ -52,7 +53,7 @@ export function Topbar({
   hasUnreadNotifs = false,
   crumbs,
 }: TopbarProps) {
-  const { user, scope } = useIdentity();
+  const { user, scope, isPlatformUser } = useIdentity();
   const { locale, toggleLocale, t } = useI18n();
   const { theme, density, cycleTheme, cycleDensity } = useTheme();
   const location = useLocation();
@@ -78,6 +79,15 @@ export function Topbar({
     document.title = fill(t('routes.documentTitle'), { page });
   }, [page, t]);
 
+  const scopeText = (
+    <>
+      <Icon name="building" size={13} />
+      <span className="scope-pill__name">{tenantLabel}</span>
+      <span className="scope-sep" aria-hidden="true">·</span>
+      <span className="scope-pill__sub">{subLabel}</span>
+    </>
+  );
+
   return (
     <header className="topbar" role="banner">
       {onToggleNav ? (
@@ -94,15 +104,18 @@ export function Topbar({
       ) : null}
       <div className="topbar__brand" aria-label={t('shell.topbar.brandLabel')}>
         <span className="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 20 20" width={18} height={18}>
-            <rect x="0" y="0" width="20" height="20" rx="4" fill="var(--accent)" />
+          <svg viewBox="0 0 20 20" width={24} height={24}>
+            {/* The M is a route between two stops. */}
+            <rect x="0" y="0" width="20" height="20" rx="5.5" fill="var(--action)" />
             <path
-              d="M4 14 L4 6 L7 6 L10 11 L13 6 L16 6 L16 14"
-              stroke="var(--chrome)"
-              strokeWidth="1.6"
+              d="M5 14.5 L5 6.5 L10 11.5 L15 6.5 L15 14.5"
+              stroke="var(--action-ink)"
+              strokeWidth="2.3"
               fill="none"
-              strokeLinecap="square"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
+            <circle cx="15" cy="14.5" r="2.3" fill="var(--action)" stroke="var(--action-ink)" strokeWidth="1.5" />
           </svg>
         </span>
         <span className="brand-name">{t('app.name')}</span>
@@ -153,33 +166,27 @@ export function Topbar({
         <Kbd>⌘K</Kbd>
       </button>
 
-      <div
-        className="topbar__scope"
-        tabIndex={0}
-        role="button"
-        // WCAG 2.5.3: the name comes from the visible scope; the hint is a description.
-        aria-haspopup="dialog"
-        title={t('app.switchScope')}
-        onClick={onOpenScopePalette}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpenScopePalette?.();
-          }
-        }}
-      >
-        <span className="scope-pill__rank" aria-hidden="true">{t('shell.topbar.tenantRank')}</span>
-        <span className="scope-pill__name">{tenantLabel}</span>
-        <span className="scope-sep" aria-hidden="true">·</span>
-        <span className="scope-pill__sub mono">{subLabel}</span>
-      </div>
-
-      {/* Platform-only tenant switcher. Renders nothing for tenant/portal users. */}
-      <TenantPicker />
+      {/* One scope control: platform users switch organization here, everyone else sees where they work. */}
+      {isPlatformUser() ? (
+        <TenantPicker subLabel={subLabel} />
+      ) : onOpenScopePalette ? (
+        <button
+          className="topbar__scope"
+          type="button"
+          // WCAG 2.5.3: the name comes from the visible scope; the hint is a description.
+          aria-haspopup="dialog"
+          title={t('app.switchScope')}
+          onClick={onOpenScopePalette}
+        >
+          {scopeText}
+        </button>
+      ) : (
+        <div className="topbar__scope topbar__scope--static">{scopeText}</div>
+      )}
 
       <div className="topbar__actions">
         <button
-          className="icon-btn"
+          className="icon-btn topbar__display"
           type="button"
           aria-label={t('shell.topbar.cycleDensity')}
           title={fill(t('shell.topbar.densityTitle'), { density: t(`shell.density.${density}`, density) })}
@@ -188,7 +195,7 @@ export function Topbar({
           <Icon name="density" size={14} />
         </button>
         <button
-          className="icon-btn"
+          className="icon-btn topbar__display"
           type="button"
           // WCAG 2.5.3: the name starts with the visible AR/EN label.
           aria-label={t('app.switchLanguage')}
@@ -197,7 +204,7 @@ export function Topbar({
           <span lang={locale === 'en' ? 'ar' : 'en'}>{t('shell.topbar.otherLocale')}</span>
         </button>
         <button
-          className="icon-btn"
+          className="icon-btn topbar__display"
           type="button"
           aria-label={themeLabel}
           title={themeLabel}

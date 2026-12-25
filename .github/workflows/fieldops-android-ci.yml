@@ -13,7 +13,6 @@ defaults:
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
-  JAVA_VERSION: '17.0.21+9'
   ANDROID_BUILD_TOOLS: '36.0.0'
 
 jobs:
@@ -52,10 +51,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+      - name: Use the runner's preinstalled JDK 17
+        run: |
+          java_home="${JAVA_HOME_17_X64:?The runner image has no JDK 17}"
+          "$java_home/bin/java" -version
+          printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
       - uses: ./.github/actions/fieldops-gradle-cache
         id: gradle_cache
       - uses: ./.github/actions/ci-workspace-dependencies
@@ -191,10 +192,12 @@ jobs:
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: ${{ runner.temp }}/build-apks
-      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
+      - name: Use the runner's preinstalled JDK 17
+        run: |
+          java_home="${JAVA_HOME_17_X64:?The runner image has no JDK 17}"
+          "$java_home/bin/java" -version
+          printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
       - name: Install APK signing tools
         run: |
           if [[ -x "${ANDROID_HOME:?The runner did not set ANDROID_HOME}/build-tools/$ANDROID_BUILD_TOOLS/apksigner" ]]; then

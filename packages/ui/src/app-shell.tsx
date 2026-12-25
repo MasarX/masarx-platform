@@ -220,7 +220,7 @@ function AppShellLayout({
             : "max-w-none"
         )}
       >
-        <div className="flex items-center justify-between gap-3 lg:hidden">
+        <div className="ui-chrome-surface flex items-center justify-between gap-3 rounded-lg px-3 py-1 lg:hidden">
           <div className="text-sm font-semibold text-ui-ink">{appName}</div>
           <button
             type="button"
@@ -237,7 +237,7 @@ function AppShellLayout({
         <aside
           aria-labelledby={`${testIdPrefix}-app-shell-name`}
           className={cn(
-            "hidden shrink-0 bg-ui-paper lg:block lg:transition-all",
+            "ui-chrome-surface hidden shrink-0 lg:block lg:transition-all",
             sidebarCollapsed
               ? "lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none"
               : "lg:w-72 lg:border-e lg:border-ui-border/70"
@@ -251,7 +251,7 @@ function AppShellLayout({
               !hydrated && "opacity-0"
             )}
           >
-            <div className="flex items-center justify-between gap-3 border-b border-ui-accent/20 bg-ui-highlight/30 px-4 py-4">
+            <div className="flex items-center justify-between gap-3 border-b border-ui-border px-4 py-4">
               <div
                 id={`${testIdPrefix}-app-shell-name`}
                 className="text-sm font-semibold text-ui-ink"
@@ -271,7 +271,7 @@ function AppShellLayout({
         >
           <div
             className={cn(
-              "mb-4 shrink-0 items-center justify-between gap-3 rounded-lg bg-ui-highlight/30 border-b border-b-ui-accent/20 px-3 pb-3 pt-2 has-[nav]:flex",
+              "ui-chrome-surface mb-4 shrink-0 items-center justify-between gap-3 rounded-lg px-3 py-2 has-[nav]:flex lg:-mx-10 lg:-mt-10 lg:mb-6 lg:min-h-[56px] lg:rounded-none lg:px-10",
               accountMenu ? "flex" : "hidden",
               showMainToggles && "lg:flex"
             )}

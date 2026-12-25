@@ -52,7 +52,7 @@ describe('shell integration — Topbar + TenantPicker', () => {
   });
 
   it('Topbar renders <TenantPicker />', () => {
-    expect(TOPBAR_SRC).toMatch(/<TenantPicker\s*\/>/);
+    expect(TOPBAR_SRC).toMatch(/<TenantPicker\s[^>]*\/>/);
   });
 
   it('Topbar exposes the canonical command trigger id used by Dashboard quick actions', () => {
