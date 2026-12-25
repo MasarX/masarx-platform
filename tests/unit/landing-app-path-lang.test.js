@@ -483,6 +483,35 @@ describe('landing app language routing', () => {
       document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
     }
   });
+
+  test('home loads the Turnstile API once, when a form comes near the screen', () => {
+    document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
+    let notify;
+    const observed = [];
+    window.IntersectionObserver = class {
+      constructor(callback) { notify = callback; }
+      observe(el) { observed.push(el); }
+      disconnect() {}
+    };
+    try {
+      loadLandingApp({
+        url: 'http://localhost/',
+        runtime: { turnstileSiteKey: '1x00000000000000000000AA' },
+        extraHtml: '<form data-contact-form><input name="email" /><div data-turnstile></div></form>',
+      });
+      const form = document.querySelector('[data-contact-form]');
+      expect(observed).toEqual([form]);
+      notify([{ isIntersecting: false }]);
+      expect(document.querySelector('script[data-turnstile-api]')).toBeNull();
+      notify([{ isIntersecting: true }]);
+      form.querySelector('input').dispatchEvent(new Event('focusin', { bubbles: true }));
+      expect(document.querySelectorAll('script[data-turnstile-api]')).toHaveLength(1);
+    } finally {
+      delete window.IntersectionObserver;
+      document.querySelectorAll('script[data-turnstile-api]').forEach((script) => script.remove());
+    }
+  });
+
   test('capture spec targets the current V2 organization field only', () => {
     const captureSource = fs.readFileSync(
       path.resolve(__dirname, '..', 'landing-e2e', 'landing-contact-state-capture.spec.ts'),
