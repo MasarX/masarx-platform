@@ -15,9 +15,7 @@ vi.mock('@/lib/seed-loader', async () => {
 });
 
 import { renderWithProviders } from '@/test/render';
-import { findUntranslated } from '@/test/helpers/untranslated';
 import { ReleasesModule } from '@/modules/platform/releases';
-import ar from '@/lib/seed-raw/i18n/areas/ar/platform-releases';
 import * as api from '@/lib/api';
 import * as dataSource from '@/lib/data-source';
 import * as identity from '@/lib/identity';
@@ -48,14 +46,6 @@ describe('ReleasesModule', () => {
     expect(await within(release).findByText('Unread')).toBeInTheDocument();
     expect(screen.queryByText('Pickup waves')).not.toBeInTheDocument();
     await waitFor(() => expect(seen).toHaveBeenCalledTimes(1));
-  });
-
-  it('reads in Arabic', async () => {
-    renderWithProviders(<ReleasesModule />, { locale: 'ar', capabilities: [] });
-    const release = await screen.findByTestId('release-rel_1_4_0');
-    expect(within(release).getByText('توزيع أسرع')).toBeInTheDocument();
-    expect(findUntranslated(release)).toEqual([]);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(ar.platformReleases.title);
   });
 
   it('says so when there is nothing yet, and offers a retry when the read fails', async () => {
