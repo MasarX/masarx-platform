@@ -397,7 +397,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.client_reactivate_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_suspend_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_update_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.close_route_run_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.close_workflow_run(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.commercial_agreement_terms_validate_ref()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

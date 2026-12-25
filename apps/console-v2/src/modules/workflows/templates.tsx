@@ -1596,6 +1596,12 @@ export function TemplatesModule() {
   // the imperative `canWrite` gate must match so the operations-bind palette
   // does not desync from Activate/Deactivate/Publish gating.
   const canWrite = hasCapability(CAP.WORKFLOWS_WRITE);
+  // A new template belongs to the organization of a tenant or platform user. Without a scope the server uses the
+  // caller's own one, which is the only one a client or sender user may write.
+  const newTemplateScope =
+    !identity.isPortalUser() && isUuidText(activeTenantId)
+      ? { scope_type: 'tenant', scope_id: activeTenantId }
+      : {};
   const createTemplate = useCreateWorkflowTemplate();
   const setTemplateStatus = useSetWorkflowTemplateStatus();
   const createTemplateStep = useCreateWorkflowTemplateStep();
@@ -1727,6 +1733,9 @@ export function TemplatesModule() {
     const steps = (tpl.steps || []).map((s) => ({ ...s, ...(stepEdits[s.id] || {}) }));
     return { ...tpl, steps };
   }, [scopedTemplates, activeTemplateId, stepEdits]);
+  // Every tenant runs a shared template, so the server lets only platform users change it. Others publish a copy.
+  const activeScopeType = activeTemplate && stringValue((activeTemplate as Record<string, unknown>).scope_type);
+  const sharedReadOnly = activeScopeType === 'global' && !identity.isPlatformUser();
 
   useEffect(() => {
     if (!activeTemplate) return;
@@ -1849,8 +1858,8 @@ export function TemplatesModule() {
     patch: Partial<WorkflowTemplateStep>,
   ): Promise<boolean> {
     if (!activeTemplate) return false;
-    if (!canWrite) {
-      pushToast(t('toast.updatePermission'), 'danger');
+    if (!canWrite || sharedReadOnly) {
+      pushToast(t(canWrite ? 'toast.sharedReadOnly' : 'toast.updatePermission'), 'danger');
       return false;
     }
     try {
@@ -2088,7 +2097,7 @@ export function TemplatesModule() {
             label={fill(t('diff.restore'), { version: sourceVersion })}
             kind="ghost"
             capability={CAP.WORKFLOWS_WRITE}
-            disabled={restoreTemplateVersion.isPending}
+            disabled={restoreTemplateVersion.isPending || sharedReadOnly}
             onClick={async () => {
               try {
                 const result = await restoreTemplateVersion.mutateAsync({
@@ -2251,9 +2260,7 @@ export function TemplatesModule() {
                 const result = await createTemplate.mutateAsync({
                   name: name || 'untitled',
                   trigger: trigger || null,
-                  ...(isUuidText(activeTenantId)
-                    ? { scope_type: 'tenant', scope_id: activeTenantId }
-                    : {}),
+                  ...newTemplateScope,
                 });
                 await Promise.all([templatesQuery.refetch(), directoryQuery.refetch()]);
                 focusWorkflowTemplateMutationResult(result);
@@ -2330,8 +2337,8 @@ export function TemplatesModule() {
 
   function openAddStepPalette(opts: { firstStep?: boolean } = {}) {
     if (!activeTemplate) return;
-    if (!canWrite) {
-      pushToast(t('toast.createPermission'), 'danger');
+    if (!canWrite || sharedReadOnly) {
+      pushToast(t(canWrite ? 'toast.sharedReadOnly' : 'toast.createPermission'), 'danger');
       return;
     }
     const operations = opts.firstStep ? opsCatalog.filter(isTriggerOperation) : opsCatalog;
@@ -2367,8 +2374,8 @@ export function TemplatesModule() {
 
   async function duplicateActiveStep() {
     if (!activeTemplate || !activeStep) return;
-    if (!canWrite) {
-      pushToast(t('toast.duplicatePermission'), 'danger');
+    if (!canWrite || sharedReadOnly) {
+      pushToast(t(canWrite ? 'toast.sharedReadOnly' : 'toast.duplicatePermission'), 'danger');
       return;
     }
     try {
@@ -2387,6 +2394,10 @@ export function TemplatesModule() {
 
   function confirmDeleteActiveStep() {
     if (!activeTemplate || !activeStep) return;
+    if (sharedReadOnly) {
+      pushToast(t('toast.sharedReadOnly'), 'danger');
+      return;
+    }
     modal.open({
       title: fill(t('steps.deleteTitle'), { label: activeStep.label }),
       body: (
@@ -2794,7 +2805,8 @@ export function TemplatesModule() {
           kind="ghost"
           onClick={() => openAddStepPalette()}
           capability={CAP.WORKFLOWS_WRITE}
-          disabled={createTemplateStep.isPending}
+          disabled={createTemplateStep.isPending || sharedReadOnly}
+          {...(sharedReadOnly ? { title: t('toast.sharedReadOnly') } : {})}
         />
         {(() => {
           // Cycle E2 (Workflows P1 #5) — Activate/Deactivate label + next
@@ -2832,6 +2844,8 @@ export function TemplatesModule() {
               iconName={toggleIcon}
               kind={toggleKind}
               capability={CAP.WORKFLOWS_WRITE}
+              disabled={sharedReadOnly}
+              {...(sharedReadOnly ? { title: t('toast.sharedReadOnly') } : {})}
               onClick={async () => {
                 try {
                   await setTemplateStatus.mutateAsync({
@@ -2876,9 +2890,7 @@ export function TemplatesModule() {
               const result = await createTemplate.mutateAsync({
                 name: cloneName,
                 clone_from: activeTemplate.id,
-                ...(isUuidText(activeTenantId)
-                  ? { scope_type: 'tenant', scope_id: activeTenantId }
-                  : {}),
+                ...newTemplateScope,
               });
               await Promise.all([templatesQuery.refetch(), directoryQuery.refetch()]);
               focusWorkflowTemplateMutationResult(result);

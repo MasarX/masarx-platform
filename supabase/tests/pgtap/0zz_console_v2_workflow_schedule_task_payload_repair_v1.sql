@@ -48,8 +48,8 @@ BEGIN
     'Template used for schedule task payload repair pgTAP coverage.',
     1,
     'active',
-    'tenant',
-    v_org,
+    'client',
+    v_client,
     'pgTAP fixture workflow template with dynamic task payload repair'
   );
 
