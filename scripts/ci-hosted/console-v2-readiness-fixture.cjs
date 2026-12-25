@@ -37,7 +37,7 @@ async function mappedShipment(db, viewport, organizationId, clientId, senderId, 
      VALUES ($1, $2, $3, 'delivery', $4, $5, $6) RETURNING id, tracking_number, status, destination_address_id`,
     [organizationId, clientId, senderId, tracking, status, address.id],
   );
-  return { shipment, geocodeId: point.id, lat, lng, x, y };
+  return { shipment, geocodeId: point.id, lat, lng };
 }
 
 let phase = 'connection';
@@ -107,7 +107,7 @@ async function seedReadinessFixture(values, manifest) {
        WHERE category = 'map_policy' AND scope_type = 'global' AND scope_id IS NULL`,
     );
     tracking = {
-      otherOperator,
+      otherOperator, bounds: viewport.bounds,
       own: [
         await mappedShipment(db, viewport, organizationId, clientId, senderId, 'created', 0.25, 0.35),
         await mappedShipment(db, viewport, organizationId, clientId, senderId, 'pending', 0.75, 0.65),

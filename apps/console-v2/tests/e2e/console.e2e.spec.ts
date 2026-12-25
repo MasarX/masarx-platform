@@ -303,7 +303,9 @@ test('Configuration @live-readiness · settings request reaches the review queue
 
   await page.goto('/workflows/review-queue', { waitUntil: 'commit' });
   async function readApproval() {
-    const { items } = await (await waitForLiveResourceList(page, 'tasks')).json();
+    // The shell also lists tasks of one type; the review queue reads every type.
+    const { items } = await (await waitForLiveResourceList(page, 'tasks', 30_000,
+      ({ task_type_key: taskType }) => !taskType)).json();
     const approvals = items.filter((item: { resource_id: string }) =>
       item.resource_id === request.settings_version_id);
     expect(approvals).toHaveLength(1);

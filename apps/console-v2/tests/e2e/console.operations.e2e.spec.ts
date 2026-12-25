@@ -9,14 +9,15 @@ type Point = {
   geocodeId: string;
   lat: number;
   lng: number;
-  x: number;
-  y: number;
 };
 
 function fixture(): {
   dispatch: { operator: Account };
   exception: { id: string; subject: string; viewer: Account; notes: string };
-  tracking: { own: Point[]; control: Point; otherOperator: Account };
+  tracking: {
+    own: Point[]; control: Point; otherOperator: Account;
+    bounds: { minLat: number; maxLat: number; minLng: number; maxLng: number };
+  };
 } {
   requireLiveConsoleReadinessMode();
   const path = process.env.E2E_CONSOLE_AUTH_MANIFEST;
@@ -116,17 +117,37 @@ async function openMap(page: Page, operator: Account, points: Point[]) {
   return { rows, locations };
 }
 
+const mercatorY = (lat: number) => (Math.asinh(Math.tan((lat * Math.PI) / 180)) * 180) / Math.PI;
+
 async function expectPositions(page: Page, points: Point[]) {
-  const plot = page.locator('.tracking-map__plot > svg');
+  const { bounds } = fixture().tracking;
+  const plot = page.locator('svg.tracking-map__pins');
   await expect(plot).toBeVisible();
-  // The map draws individual geocodes in SVG units and recomputes the viewBox on resize.
+  // The policy's view is centred in the plot at one scale for both axes, in Mercator units.
+  // Pins are drawn in SVG units and recomputed on resize.
   await expect.poll(() => plot.evaluate((element) => {
     const { width, height } = (element as SVGSVGElement).viewBox.baseVal;
-    return [...element.querySelectorAll('circle[fill="var(--accent)"]')].map((dot) => ({
-      x: Number(dot.getAttribute('cx')) / width,
-      y: Number(dot.getAttribute('cy')) / height,
-    })).sort((a, b) => a.x - b.x);
-  })).toEqual(points.map(({ x, y }) => ({ x: expect.closeTo(x, 5), y: expect.closeTo(y, 5) })));
+    return {
+      width, height,
+      pins: [...element.querySelectorAll('.tracking-map-pin')].map((pin) => {
+        const { e: x, f: y } = (pin as SVGGElement).transform.baseVal.consolidate()!.matrix;
+        return { name: pin.getAttribute('aria-label'), x, y };
+      }).sort((a, b) => a.x - b.x),
+    };
+  }).then(({ width, height, pins }) => {
+    const top = mercatorY(bounds.maxLat);
+    const bottom = mercatorY(bounds.minLat);
+    const scale = Math.max((bounds.maxLng - bounds.minLng) / width, (top - bottom) / height);
+    return pins.map((pin, index) => {
+      const { shipment, lat, lng } = points[index] ?? points[0]!;
+      const x = width / 2 + (lng - (bounds.minLng + bounds.maxLng) / 2) / scale;
+      const y = height / 2 - (mercatorY(lat) - (top + bottom) / 2) / scale;
+      return {
+        named: pin.name?.includes(shipment.tracking_number),
+        onAddress: Math.hypot(pin.x - x, pin.y - y) < 1,
+      };
+    });
+  })).toEqual(points.map(() => ({ named: true, onAddress: true })));
 }
 
 test('@live-readiness · Tracking map shows saved shipment states and destination positions', async ({ page }, testInfo) => {
