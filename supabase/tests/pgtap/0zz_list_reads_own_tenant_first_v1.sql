@@ -156,6 +156,13 @@ SELECT pg_temp.act_as(planner) FROM ids;
 SELECT is((SELECT jsonb_build_array(i->'loaded_stop_count', i->'closed_stop_count')
     FROM jsonb_array_elements(pg_temp.listed('route_run_directory')->'items') i WHERE i->>'id' = run::text), '[2, 8]',
   'a finished task closes its stop, and each stop counts once') FROM open_run;
+SELECT is((SELECT jsonb_agg(jsonb_build_array(i->'load_scan_count', i->'load_scan_status', i->'last_load_scanned_at' <> 'null'::jsonb)
+      ORDER BY (i->>'sequence_order')::int)
+    FROM jsonb_array_elements(pg_temp.listed('route_stops', 'id', 200)->'items') i
+    WHERE i->>'route_run_id' = run::text AND (i->>'sequence_order')::int BETWEEN 101 AND 103),
+  '[[2, "scanned", true], [2, "scanned", true], [0, "missing", false]]', 'the stop list shows the load scans of each stop') FROM open_run;
+SELECT is(api.ui_get_resource_v1('route_stops', p.stop)->'load_scan_status', '"scanned"', 'and so does one stop read by id')
+  FROM progress p WHERE p.n = 1;
 SELECT pg_temp.act_as(driver) FROM ids;
 SELECT is((SELECT to_jsonb(t) FROM public.route_run_stop_totals_v1(run) t),
   '{"stop_count": 0, "cod_total": 0, "loaded_stop_count": null, "closed_stop_count": null}',

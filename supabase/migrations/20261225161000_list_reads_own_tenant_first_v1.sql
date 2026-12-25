@@ -998,9 +998,14 @@ SELECT id,
     closed_stop_count
    FROM public.v_route_run_directory;
 
+-- The stop list left out the load scan columns its view already has, so the dispatch page showed every
+-- stop as not scanned.
 DO $registry$
 DECLARE
   v_setting record;
+  v_added constant jsonb := '{
+    "route_run_directory": ["loaded_stop_count", "closed_stop_count"],
+    "route_stops": ["load_scan_count", "load_scan_status", "last_load_scanned_at"]}';
 BEGIN
   FOR v_setting IN
     SELECT s.scope_type, s.scope_id, sv.value, sv.schema_version
@@ -1010,20 +1015,20 @@ BEGIN
     WHERE s.category = 'ui_read_registry'
       AND ((s.scope_type = public.get_root_scope_type_key_v1() AND s.scope_id IS NULL) OR s.scope_type = 'tenant')
       AND EXISTS (SELECT 1 FROM jsonb_array_elements(sv.value->'resources') r
-        WHERE r->>'key' = 'route_run_directory' AND jsonb_typeof(r->'select') = 'array'
-          AND NOT r->'select' @> '["loaded_stop_count", "closed_stop_count"]')
+        WHERE v_added ? (r->>'key') AND jsonb_typeof(r->'select') = 'array'
+          AND NOT r->'select' @> (v_added->(r->>'key')))
     ORDER BY s.scope_id NULLS FIRST
     FOR UPDATE OF s, sv
   LOOP
     PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
       jsonb_set(v_setting.value, '{resources}', (
-        SELECT jsonb_agg(CASE WHEN r->>'key' = 'route_run_directory' AND jsonb_typeof(r->'select') = 'array'
-          THEN jsonb_set(r, '{select}', ((r->'select') - 'loaded_stop_count' - 'closed_stop_count')
-            || '["loaded_stop_count", "closed_stop_count"]')
+        SELECT jsonb_agg(CASE WHEN v_added ? (r->>'key') AND jsonb_typeof(r->'select') = 'array'
+          THEN jsonb_set(r, '{select}', ((r->'select')
+              - ARRAY(SELECT jsonb_array_elements_text(v_added->(r->>'key')))) || (v_added->(r->>'key')))
           ELSE r END ORDER BY position)
         FROM jsonb_array_elements(v_setting.value->'resources') WITH ORDINALITY AS entries(r, position))),
       'migration:20261225161000_list_reads_own_tenant_first_v1.sql', v_setting.schema_version,
-      'Show loaded and closed stop counts in the route directory');
+      'Show loaded and closed stop counts in the route directory, and load scans in the stop list');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
 END;
