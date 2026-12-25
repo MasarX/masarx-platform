@@ -212,6 +212,7 @@ export function NewTransfer({ returnTo, code }: { returnTo: string | null; code:
     value: entry,
     dir: "ltr" as const,
     autoComplete: "off",
+    enterKeyHint: "done" as const,
     "aria-invalid": problem === "shipments" || undefined,
     "aria-describedby": problem === "shipments" ? "transfer-entry-note" : undefined,
     "data-testid": `${TEST_ID}-shipment-entry`,
@@ -259,7 +260,6 @@ export function NewTransfer({ returnTo, code }: { returnTo: string | null; code:
               <input
                 {...entryProps}
                 className={`${fieldClasses} font-mono`}
-                enterKeyHint="done"
                 onKeyDown={(event) => {
                   // A scanner ends each code with Enter: add it and keep scanning.
                   if (event.key !== "Enter") return;

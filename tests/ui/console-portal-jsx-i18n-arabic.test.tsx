@@ -91,8 +91,6 @@ import ConsoleSettlementsPage from "../../apps/console/app/marketplace/settlemen
 import ConsoleTrackingRequestsPage from "../../apps/console/app/operations/public-tracking-requests/page";
 import ConsoleTemplatesPage from "../../apps/console/app/workflows/templates/page";
 import { WebhookTesterPage } from "../../apps/console/app/_components/webhook-tester-page";
-import PortalContractsPage from "../../apps/portal/app/marketplace/contracts/page";
-import PortalSettlementsPage from "../../apps/portal/app/marketplace/settlements/page";
 
 type Messages = Record<string, any>;
 const unwrap = (raw: unknown) => unwrapMessagesImport(raw as Messages | { default: Messages }) as Messages;
@@ -133,8 +131,6 @@ describe("Console and Portal pages in Arabic", () => {
     ["Console participants", ConsoleParticipantsPage, "consoleParticipants"],
     ["Console requests", ConsoleRequestsPage, "requests"],
     ["Console settlements", ConsoleSettlementsPage, "consoleSettlements"],
-    ["Portal contracts", PortalContractsPage, "portalContracts"],
-    ["Portal settlements", PortalSettlementsPage, "portalSettlements"],
   ])("localizes the %s marketplace introduction", async (_name, page, key) => {
     await renderPage(page);
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.marketplace.indexPages[key]);

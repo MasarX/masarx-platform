@@ -32,7 +32,8 @@
     "trackingNumber": "رقم التتبع",
     "carrierReference": "رقم الناقل",
     "latitude": "خط العرض",
-    "longitude": "خط الطول"
+    "longitude": "خط الطول",
+    "phonePlaceholder": "05X XXX XXXX"
   },
   "hints": {
     "phone": "يبدأ بـ 0، أو بعلامة + لدولة أخرى.",

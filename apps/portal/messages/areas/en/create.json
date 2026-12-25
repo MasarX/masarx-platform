@@ -32,7 +32,8 @@
     "trackingNumber": "Tracking number",
     "carrierReference": "Carrier number",
     "latitude": "Latitude",
-    "longitude": "Longitude"
+    "longitude": "Longitude",
+    "phonePlaceholder": "05X XXX XXXX"
   },
   "hints": {
     "phone": "Starts with 0, or + for another country.",

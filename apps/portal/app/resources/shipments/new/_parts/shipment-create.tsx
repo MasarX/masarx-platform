@@ -386,7 +386,7 @@ function CreateForm({ back }: { back: string }) {
                     type: "tel",
                     inputMode: "tel",
                     required: true,
-                    placeholder: "05X XXX XXXX",
+                    placeholder: t("fields.phonePlaceholder"),
                     className: cn(fieldClasses, "rtl:text-end"),
                     onBlur: latinOnLeave("phone"),
                     "data-testid": `${TEST_ID}-recipient-phone`,
