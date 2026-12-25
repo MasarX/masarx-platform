@@ -15,6 +15,7 @@ const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFa
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, runHostedQa } = require('./integration.cjs');
+const shipmentPrint = require('./shipment-print.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
 const { isReplayRequested, buildReplayBinding, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
@@ -605,6 +606,7 @@ function shouldTestRollbacks(env, command, useDatabaseInit) {
   return !env.PGTAP_SHARD && command !== 'performance' && (useDatabaseInit || env.GITHUB_ACTIONS !== 'true');
 }
 async function qualify(diagnostic) {
+  const print = shipmentPrint.requested(process.argv.slice(2), process.env);
   let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
   diagnostic.imagePolicy = { mode: pinState.qualificationOnly ? 'qualification-only' : 'digest-pinned', decision: 'not_started', allowed: 0, denied: 0, denials: [] };
@@ -614,7 +616,7 @@ async function qualify(diagnostic) {
   }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
-  const performance = process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
+  const performance = print || process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
   if (performance && (shard || nightlyNetwork || process.env.GITHUB_ACTIONS !== 'true' ||
       process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.platform !== 'linux')) {
     throw new Error('Performance requires its own disposable GitHub-hosted job');
@@ -624,7 +626,7 @@ async function qualify(diagnostic) {
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
   const testRollbacks = !pinState.qualificationOnly && shouldTestRollbacks(process.env, process.argv[2], useDatabaseInit);
-  const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
+  const integrationPartition = print ? 'shipment-print' : disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
   const replayRequested = isReplayRequested(process.env);
   const publishReplay = replayRequested && useDatabaseInit && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
   const restoreReplay = replayRequested && disposableShard;
@@ -822,6 +824,12 @@ async function qualify(diagnostic) {
         throw new Error('Local integration stack reported a SUPABASE_SERVICE_ROLE_KEY with the wrong signing key');
       }
     }
+    const printEnv = print && shipmentPrint.benchmarkEnvironment({ ...env,
+      PRINT_JEST_REPORT: integrationJestReport,
+      TEST_FIXTURE_MUTATION_MODE: 'local' });
+    if (print && !isJwtSignedWithSecret(status.ANON_KEY, edge.jwtSecret)) {
+      throw new Error('Disposable anonymous key does not belong to this stack');
+    }
     diagnostic.stage = 'database-connect';
     const { Client } = require('pg');
     const withDatabase = async action => {
@@ -951,6 +959,15 @@ async function qualify(diagnostic) {
       withDatabase(db => db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8'))));
     const snapshotForIntegration = () => timed('integration-database-snapshot', () =>
       snapshotIntegrationDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }));
+    const configureLocalRenderer = async () => {
+      // Only the disposable stack administrator can persist custom database settings.
+      await stackAdmin(`DO $fixture$
+        BEGIN
+          EXECUTE format('ALTER DATABASE %I SET app.local_label_renderer_url = %L', current_database(),
+            concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':${apiPort}/functions/v1/label-renderer'));
+        END
+      $fixture$`);
+    };
     let integrationOid;
     if (shard) {
       // Use the migration login so new leaves have the same owner as the RLS helper.
@@ -967,15 +984,7 @@ async function qualify(diagnostic) {
         if (restoreReplay) await timed('database-replay-service-bootstrap', () =>
           verifyReplayServiceBootstrap(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY));
       }
-      if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
-        // Only the disposable stack administrator can persist custom database settings.
-        await stackAdmin(`DO $fixture$
-          BEGIN
-            EXECUTE format('ALTER DATABASE %I SET app.local_label_renderer_url = %L', current_database(),
-              concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':${apiPort}/functions/v1/label-renderer'));
-          END
-        $fixture$`);
-      }
+      if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) await configureLocalRenderer();
       local.writePsqlWrapper(bin, databasePin.runtimeId, { rootless: Boolean(nightlyNetwork) });
       const testEnv = shardEnvironment(env, local.loadBackendLocalPgtapEnv(), project, dbPort, selected);
       diskFloor(dockerRoot);
@@ -1023,7 +1032,7 @@ async function qualify(diagnostic) {
         await startStack('integration-stack-start', lane.exclude.filter(service => !Object.hasOwn(integrationImages, service)));
         const restarted = await stackStatus();
         if (restarted.DB_URL !== env.DATABASE_URL || restarted.API_URL !== env.SUPABASE_URL ||
-            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
+            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY || (print && restarted.ANON_KEY !== status.ANON_KEY)) {
           throw new Error('Disposable performance stack changed connection binding');
         }
         if (integrationPartition) {
@@ -1031,8 +1040,10 @@ async function qualify(diagnostic) {
           // The replay export stops PostgreSQL. Snapshot the restarted database before k6 writes fixtures.
           integrationOid = await snapshotForIntegration();
         }
-        diagnostic.stage = 'performance';
-        await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
+        if (!print) {
+          diagnostic.stage = 'performance';
+          await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
+        }
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
       }
     }
@@ -1047,6 +1058,7 @@ async function qualify(diagnostic) {
       };
       const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
       await timed('integration-database-activate', () => activateIntegrationDatabase(cloneAdmin, integrationOid));
+      if (print) await configureLocalRenderer();
       if (!shard) await prepareTestPartitions();
       await integrationAdmin("NOTIFY pgrst, 'reload schema'");
       // Run smoke against the replayed inventory before enabling background jobs.
@@ -1058,11 +1070,11 @@ async function qualify(diagnostic) {
         return { ...settings, origin: 'pristine-migrated-snapshot' };
       });
       await timed(`integration:${integrationPartition}`, async () => {
-        const chosen = integrationShardFiles(integrationPartition);
+        const chosen = print ? [shipmentPrint.suite] : integrationShardFiles(integrationPartition);
         const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
-          checked, remaining, integrationJestReport);
+          checked, remaining, integrationJestReport, printEnv);
         summary.integrationFiles = files;
-        const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
+        const entries = print ? [] : JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
         const verdict = integrationCoverage([{ shard: integrationPartition, integration: 'passed', integrationFiles: files }], chosen, entries);
         if (!verdict.ok) throw new Error(verdict.errors.join('\n'));
         summary.integrationKnownFailures = verdict.knownFailures;

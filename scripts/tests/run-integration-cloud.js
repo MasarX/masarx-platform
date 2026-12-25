@@ -215,6 +215,7 @@ function resolveRequiredTestToggles({ argv = [], env = process.env } = {}) {
 
   const out = {};
   for (const flag of required) {
+    if (flag === 'RUN_SHIPMENTS_PRINT_BENCHMARK_TEST') continue;
     if (!isTruthy(env[flag])) {
       out[flag] = 'true';
     }
@@ -261,9 +262,21 @@ async function prepareIntegration() {
   const callerRunFlags = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => /^RUN_[A-Z0-9_]+$/.test(key)),
   );
-  loadEnv();
-  const runtimeEnv = { ...resolveIntegrationEdgeAuthAliases(process.env), ...callerRunFlags };
   const extraArgs = process.argv.slice(2);
+  const print = callerRunFlags.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true';
+  let runtimeEnv;
+  if (print || process.env.PRINT_STAGE) {
+    runtimeEnv = require('../ci-hosted/shipment-print.cjs').checkedEnvironment(process.env, extraArgs, 'runner');
+  } else {
+    const selected = extraArgs.map(integrationSpecPath).filter(Boolean);
+    if (selected.includes('label/shipments-print-cloud-benchmark.test.js')
+        && (selected.length === 1 || callerRunFlags.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST !== 'false')) {
+      throw new Error('Shipment print requires explicit opt-in through the disposable hosted runner');
+    }
+    loadEnv();
+    runtimeEnv = { ...resolveIntegrationEdgeAuthAliases(process.env), ...callerRunFlags,
+      RUN_SHIPMENTS_PRINT_BENCHMARK_TEST: 'false' };
+  }
   // Hosted CI selects files by path while keeping the live-provider flags fixed.
   const requiredToggles = runtimeEnv.INTEGRATION_AUTO_ENABLE_TEST_TOGGLES === '0'
     ? {}
@@ -276,6 +289,10 @@ async function prepareIntegration() {
         .sort()
         .join(', ')}`,
     );
+  }
+  if (print) {
+    executionEnv.PRINT_STAGE = 'fixtures';
+    executionEnv.PRINT_SUITE = extraArgs.at(-1);
   }
   await checkEdgeReadiness(executionEnv, extraArgs);
   if (!isTruthy(executionEnv.INTEGRATION_SKIP_EDGE_SHARED_SYNC)) {
@@ -304,6 +321,7 @@ async function prepareIntegration() {
   const configPath = path.join('config', 'tooling', 'jest.config.js');
   const jestBin = resolveJestBin();
   const args = ['--experimental-vm-modules', jestBin, ...buildJestArgs({ configPath, env: executionEnv, argv: extraArgs })];
+  if (print) executionEnv.PRINT_STAGE = 'jest';
   return { args, executionEnv };
 }
 

@@ -58,7 +58,6 @@
     "db:apply-sql": "node scripts/ops/apply-sql.js",
     "ensure:label-provider": "node scripts/ops/ensure-label-provider.js",
     "ensure:label-assets": "node scripts/ops/ensure-label-assets.js",
-    "bench:labels:print-download": "node scripts/ops/labels-print-download-latency-benchmark.js",
     "report:shipments:print-kpi": "node scripts/ops/shipments-print-kpi-report.js",
     "seed:small": "node scripts/data/seed-test-data.js 100",
     "seed:medium": "node scripts/data/seed-test-data.js 10000",
