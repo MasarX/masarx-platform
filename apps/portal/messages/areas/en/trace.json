@@ -37,7 +37,12 @@
     "route_run": "Route",
     "basket": "Basket",
     "branch": "Branch",
-    "alert_rule": "Alert"
+    "alert_rule": "Alert",
+    "domain_event": "Change",
+    "scan_event": "Scan",
+    "settings_version": "Settings",
+    "tabular_import_run": "Import",
+    "workflow_run_trigger": "Workflow link"
   },
   "status": {
     "queued": "Waiting to send",
@@ -58,12 +63,27 @@
     "reused_existing_shipment": "Already existed",
     "approved": "Approved",
     "rejected": "Rejected",
-    "no_alert": "No alert"
+    "no_alert": "No alert",
+    "archived": "Archived",
+    "cloned": "Copied",
+    "curated_network": "Chosen providers",
+    "private_pool": "Private pool",
+    "enqueued": "Waiting to send",
+    "processing": "Running",
+    "checkpoint_accepted": "Accepted",
+    "reassigned": "Moved",
+    "resorted": "Sorted again",
+    "unassigned": "Not assigned",
+    "updated": "Updated",
+    "unsupported_trigger_source": "Not supported"
   },
   "notes": {
     "shipment_created_notification_enqueued": "Message about the new shipment",
     "request_created": "Request created",
-    "request_published": "Request published"
+    "request_published": "Request published",
+    "request_release_updated": "Visibility changed",
+    "request_reopened": "Request reopened",
+    "assigned": "Assigned"
   },
   "events": {
     "comms_sms": "Text message",
@@ -110,6 +130,32 @@
     "shipment_action_status_change": "Shipment status changed",
     "shipment_action_customer_change_applied": "Recipient’s change applied",
     "shipment_action_delivery_slot_reserved": "Delivery time held",
-    "shipment_action_delivery_attempt": "Delivery tried"
+    "shipment_action_delivery_attempt": "Delivery tried",
+    "dispatch_reassign_stops": "Stops moved to another driver",
+    "domain_event_dispatch": "Change passed to other parts of the system",
+    "imports_cancel_ui_cancel_tabular_import_run": "Import cancelled",
+    "tabular_import_run_canceled": "Import cancelled",
+    "manual_review_resolve_task": "Review decided",
+    "marketplace_request_policy_request_reopen": "Marketplace request reopened",
+    "marketplace_visibility_policy_request_release_state": "Who can see the marketplace request changed",
+    "settings_change_requested": "Settings change requested",
+    "settings_request": "Settings change requested",
+    "settings_resolution_basket_assign": "Basket chosen from the settings",
+    "settings_resolution_shipment_resort": "Shipment sorted again",
+    "shipment_action_basket_assigned": "Shipment put in a basket",
+    "shipment_action_delete": "Shipment deleted",
+    "shipment_action_exception": "Problem reported on the shipment",
+    "shipment_action_modify": "Shipment changed",
+    "task_completed_dispatch_reattempt_delivery": "Another delivery planned",
+    "task_completion_effects": "Shipment updated after the task",
+    "task_unassign": "Task taken off the driver",
+    "warehouse_receive": "Received at the warehouse",
+    "warehouse_reconcile": "Warehouse count checked",
+    "warehouse_record_scan_event": "Scanned at the warehouse",
+    "workflow_binding_workflow_run_trigger_create": "Workflow linked to start another",
+    "workflow_run_trigger_created": "Workflow linked to start another",
+    "workflow_binding_workflow_template_status_transition": "Workflow status changed",
+    "workflow_template_cloned": "Workflow copied",
+    "workflows_template_clone_ui_create_workflow_template": "Workflow copied"
   }
 }

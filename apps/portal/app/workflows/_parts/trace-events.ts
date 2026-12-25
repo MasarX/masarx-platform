@@ -61,7 +61,8 @@ export function mergeTrace(trace: { observability_events?: unknown; domain_event
       kind: "change" as const,
       time: text(event.created_at),
       code: slug(event.event_type),
-      status: text(event.status),
+      // The stored status says whether other parts of the system have read the change; the change itself is done.
+      status: event.error_reason || PROBLEM.test(text(event.status)) ? text(event.status) : "processed",
       resourceType: text(event.resource_type),
       resourceId: text(event.resource_id),
       note: text(event.error_reason),

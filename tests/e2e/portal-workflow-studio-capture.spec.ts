@@ -3,9 +3,6 @@ import { loadDemoContext } from "./utils/demo-accounts";
 import { signInWithPassword } from "./utils/auth";
 import { getPortalBasePath } from "./utils/base-paths";
 import {
-  openWorkflowTemplateStudioWithDisconnect,
-} from "./utils/workflow-studio";
-import {
   captureFullPageIfEnabled,
   focusWithTab,
   resolveEvidencePath,
@@ -93,10 +90,12 @@ test.describe("portal workflow studio screenshots", () => {
     ).toBeVisible();
     if (!(await templatesReady.isVisible())) return;
 
-    await openWorkflowTemplateStudioWithDisconnect({
-      page,
-      basePath,
-      testIdPrefix: "portal",
+    // A row opens in a side panel and puts its id in the address.
+    await page.locator("table tbody tr button[aria-expanded]").first().click();
+    await page.waitForURL((url) => Boolean(url.searchParams.get("open")));
+    const templateId = new URL(page.url()).searchParams.get("open")!;
+    await page.goto(`${basePath}/workflows/templates/${encodeURIComponent(templateId)}`, {
+      waitUntil: "domcontentloaded",
     });
 
     await expect(
