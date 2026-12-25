@@ -54,5 +54,6 @@
   "access": "You see",
   "setup": "Settings",
   "recipients": "Recipients",
-  "cashList": "Cash on delivery"
+  "cashList": "Cash on delivery",
+  "money": "Money and invoices"
 }

@@ -14,6 +14,7 @@ import * as enLabels from "../messages/areas/en/labels.json";
 import * as enSupport from "../messages/areas/en/support.json";
 import * as enRequests from "../messages/areas/en/requests.json";
 import * as enCash from "../messages/areas/en/cash.json";
+import * as enMoney from "../messages/areas/en/money.json";
 import * as enTrack from "../messages/areas/en/track.json";
 import * as enSignin from "../messages/areas/en/signin.json";
 import * as enMarketplace from "../messages/areas/en/marketplace.json";
@@ -41,6 +42,7 @@ import * as arLabels from "../messages/areas/ar/labels.json";
 import * as arSupport from "../messages/areas/ar/support.json";
 import * as arRequests from "../messages/areas/ar/requests.json";
 import * as arCash from "../messages/areas/ar/cash.json";
+import * as arMoney from "../messages/areas/ar/money.json";
 import * as arTrack from "../messages/areas/ar/track.json";
 import * as arSignin from "../messages/areas/ar/signin.json";
 import * as arMarketplace from "../messages/areas/ar/marketplace.json";
@@ -81,6 +83,7 @@ const enAreas = areaMessages({
   support: enSupport,
   requests: enRequests,
   cash: enCash,
+  money: enMoney,
   track: enTrack,
   signin: enSignin,
   marketplace: enMarketplace,
@@ -111,6 +114,7 @@ const arAreas = areaMessages({
   support: arSupport,
   requests: arRequests,
   cash: arCash,
+  money: arMoney,
   track: arTrack,
   signin: arSignin,
   marketplace: arMarketplace,

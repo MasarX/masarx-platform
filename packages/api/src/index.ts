@@ -581,9 +581,9 @@ export type UiShipmentTimeline = {
   timeline_events?: UiShipmentTimelineEvent[] | null;
 };
 
-export type UiShipmentChangeRequestType = "reschedule_date" | "location_change";
+export type UiShipmentChangeRequestType = "reschedule_date" | "location_change" | "cancel" | "return";
 
-/** What a sender may ask to change on one of their shipments, and what was asked before. */
+/** What a client or sender may ask to change on one of their shipments, and what was asked before. */
 export type UiShipmentChangeRequestStatus = {
   ok: boolean;
   error?: { code?: string | null } | null;
@@ -598,7 +598,7 @@ export type UiShipmentChangeRequestStatus = {
   requests?: {
     support_case_id: string;
     request_type: UiShipmentChangeRequestType;
-    requested_by: "sender" | "recipient";
+    requested_by: "client" | "sender" | "recipient";
     state: "pending_review" | "apply_failed" | "applied" | "rejected";
     requested_value?: {
       requested_date?: string | null;
@@ -607,6 +607,8 @@ export type UiShipmentChangeRequestStatus = {
       landmark?: string | null;
       drop_point?: string | null;
       map_pin?: { lat: number; lng: number } | null;
+      /** Why a cancellation or return was asked for. */
+      reason?: string | null;
     } | null;
     decision_reason?: string | null;
     created_at: string;
@@ -624,6 +626,7 @@ export type UiShipmentChangeRequestInput = {
       request_type: "location_change";
       payload: { address_text: string; short_national_address: string; map_pin: { lat: number; lng: number }; notes?: string };
     }
+  | { request_type: "cancel" | "return"; payload: { reason: string } }
 );
 
 export type UiShipmentChangeRequestResult = {

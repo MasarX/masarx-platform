@@ -45,6 +45,12 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة الفروع",
     write: "تحديث الفروع",
   },
+  client_invoices: {
+    read: "فواتير العميل نفسه",
+  },
+  client_statements: {
+    read: "تحصيلات العميل نفسه ودفعاته",
+  },
   clients: {
     read: "الوصول إلى العملاء",
     write: "تحديث العملاء",
@@ -171,6 +177,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   },
   pickups: {
     read: "قراءة الاستلامات",
+    request: "طلب استلام الشحنات",
   },
   provider_auth: {
     read: "قراءة مصادقة المزوّدين",

@@ -1,5 +1,5 @@
-// change-requests.tsx: the queue of shipment changes that customers asked for on the tracking page and senders asked
-// for in the portal. A row opens a side panel with the values when asked, asked for and last known, and the decision.
+// change-requests.tsx: the queue of shipment changes that customers asked for on the tracking page and clients and senders
+// asked for in the portal. A row opens a side panel with the values when asked, asked for and last known, and the decision.
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -10,7 +10,12 @@ import { pushToast } from '@/components/toastStore';
 import { useDrawer } from '@/hooks/useOverlay';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
-import { CHANGE_REFUSALS, refusalKey, type ChangeDecision } from '@/lib/data-source/exception-queues';
+import {
+  CHANGE_REFUSALS,
+  STOP_REFUSALS,
+  refusalKey,
+  type ChangeDecision,
+} from '@/lib/data-source/exception-queues';
 import { humanizeToken } from '@/lib/display-text';
 import { useReviewChangeRequest } from '@/lib/exception-queue-queries';
 import { NUMERIC_DATE_TIME, fill, useI18n } from '@/lib/i18n';
@@ -59,6 +64,19 @@ function known(value: unknown, keys: string[]): string {
   return typeof value === 'string' && keys.includes(value) ? value : 'other';
 }
 
+/** Cancelling and returning change no single detail; they come with the requester's reason instead. */
+function stopOf(row: ChangeRow): 'cancel' | 'return' | null {
+  return row.request_type_key === 'cancel' || row.request_type_key === 'return' ? row.request_type_key : null;
+}
+
+/** The catalog path for why the server said no. */
+function refusalText(cause: unknown): string {
+  const stop = refusalKey(cause, STOP_REFUSALS);
+  return stop === 'other'
+    ? `changeRequests.refusal.${refusalKey(cause, CHANGE_REFUSALS)}`
+    : `changeStops.refusal.${stop}`;
+}
+
 /** `address.map_pin.lat` and `.lng` are one detail to a person. */
 function changedDetails(row: ChangeRow): string[] {
   const fields = Array.isArray(row.changed_fields) ? row.changed_fields : row.metadata?.changed_fields;
@@ -96,10 +114,16 @@ function useChangeText() {
       : raw;
   return {
     value,
-    type: (row: ChangeRow) =>
-      t(`changeRequests.types.${known(row.request_type_key, ['reschedule_date', 'location_change'])}`),
+    type: (row: ChangeRow) => {
+      const stop = stopOf(row);
+      return stop
+        ? t(`changeStops.types.${stop}`)
+        : t(`changeRequests.types.${known(row.request_type_key, ['reschedule_date', 'location_change'])}`);
+    },
     channel: (row: ChangeRow) =>
-      t(`changeRequests.channels.${known(row.requester_channel, ['portal_sender', 'public_tracking'])}`),
+      row.requester_channel === 'portal_client'
+        ? t('changeStops.client')
+        : t(`changeRequests.channels.${known(row.requester_channel, ['portal_sender', 'public_tracking'])}`),
     outcome: (row: ChangeRow) => t(`changeRequests.outcomes.${outcomeOf(row)}`),
     shipmentStatus: (row: ChangeRow) => {
       const status = row.shipment_status_snapshot;
@@ -110,6 +134,7 @@ function useChangeText() {
         : humanizeToken(status);
     },
     askedFor: (row: ChangeRow) => {
+      if (stopOf(row)) return firstText(row.metadata?.notes) ?? '';
       for (const detail of changedDetails(row)) {
         const asked = value(detail, snapshotValue(row.metadata?.requested_snapshot, detail));
         if (asked) return asked;
@@ -303,6 +328,7 @@ function ChangePanel({
   const [error, setError] = useState<string | null>(null);
 
   const pending = outcomeOf(row) === 'pending_review' && row.status !== 'resolved';
+  const stop = stopOf(row);
   const details = changedDetails(row);
   // The saved snapshot is from the last step of the request. The delivery date can be read live.
   const shipment = useResource<Record<string, unknown>>(
@@ -329,12 +355,14 @@ function ChangePanel({
         reason: note.trim(),
       });
       pushToast(
-        t(`changeRequests.done.${alreadyProcessed ? 'already_' : ''}${outcome}`),
+        stop && outcome === 'applied' && !alreadyProcessed
+          ? t(`changeStops.done.${stop}`)
+          : t(`changeRequests.done.${alreadyProcessed ? 'already_' : ''}${outcome}`),
         alreadyProcessed ? 'info' : 'good',
       );
       onDone();
     } catch (cause) {
-      setError(t(`changeRequests.refusal.${refusalKey(cause, CHANGE_REFUSALS)}`));
+      setError(t(refusalText(cause)));
     }
   };
 
@@ -348,7 +376,14 @@ function ChangePanel({
         {text.shipmentStatus(row) ? <Chip size="xs" kind="info" label={text.shipmentStatus(row)} /> : null}
       </div>
 
-      {details.length === 0 ? (
+      {stop ? (
+        <>
+          <p>
+            {t('changeStops.why')}: <bdi>{firstText(row.metadata?.notes) ?? t('changeStops.noReason')}</bdi>
+          </p>
+          {pending ? <p className="sort-panel__hint">{t(`changeStops.effect.${stop}`)}</p> : null}
+        </>
+      ) : details.length === 0 ? (
         <p className="sort-panel__hint">{t('changeRequests.diff.empty')}</p>
       ) : (
         <table className="compare-table">
@@ -392,9 +427,7 @@ function ChangePanel({
       {pending && lastError && !error ? (
         <p>
           {fill(t('changeRequests.lastError'), {
-            reason: t(
-              `changeRequests.refusal.${refusalKey(new Error(String(lastError.code ?? '')), CHANGE_REFUSALS)}`,
-            ),
+            reason: t(refusalText(new Error(String(lastError.code ?? '')))),
           })}
         </p>
       ) : null}

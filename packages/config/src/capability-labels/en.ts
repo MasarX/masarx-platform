@@ -44,6 +44,12 @@ const capabilityLabelsEn = {
     read: "branches read",
     write: "branch update",
   },
+  client_invoices: {
+    read: "client's own invoices",
+  },
+  client_statements: {
+    read: "client's own payouts and collected cash",
+  },
   clients: {
     read: "client access",
     write: "client update",
@@ -170,6 +176,7 @@ const capabilityLabelsEn = {
   },
   pickups: {
     read: "pickups read",
+    request: "requesting pickups",
   },
   provider_auth: {
     read: "provider auth read",

@@ -122,9 +122,9 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink lg:h-dvh lg:overflow-hidden">
+    <div className="flex min-h-dvh flex-col bg-ui-paper text-ui-ink lg:h-dvh lg:overflow-hidden print:h-auto print:overflow-visible">
       {skipLink}
-      <header className="ui-chrome-surface sticky top-0 z-40 flex h-14 shrink-0 items-center gap-1 border-b border-ui-border px-1 lg:static lg:h-[52px] lg:gap-2 lg:px-4" data-testid="portal-app-shell-toolbar">
+      <header className="ui-chrome-surface print:hidden sticky top-0 z-40 flex h-14 shrink-0 items-center gap-1 border-b border-ui-border px-1 lg:static lg:h-[52px] lg:gap-2 lg:px-4" data-testid="portal-app-shell-toolbar">
         <button type="button" className={cn(barButton, "lg:hidden")} aria-label={t("menu.open")} disabled={!hydrated} aria-busy={!hydrated || undefined} onClick={() => setMenuOpen(true)} data-testid="portal-app-shell-mobile-open">
           <Icon name="menu" size={20} />
         </button>
@@ -179,7 +179,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
 
       <div className="flex min-h-0 flex-1">
         <aside
-          className={cn("hidden shrink-0 flex-col border-e border-ui-border bg-ui-paper lg:flex", collapsed ? "w-14" : "w-[216px]")}
+          className={cn("hidden shrink-0 flex-col border-e border-ui-border bg-ui-paper lg:flex print:hidden", collapsed ? "w-14" : "w-[216px]")}
           data-collapsed={collapsed}
           data-testid="portal-app-shell-sidebar"
           data-navigation-registry-state={isError ? "error" : registry ? "ready" : "loading"}
@@ -201,7 +201,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           </button>
         </aside>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col focus:outline-none">
-          <div ref={content} className="min-w-0 flex-1 overflow-x-clip px-4 pb-8 pt-4 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden lg:px-6" data-testid="portal-app-shell-content">
+          <div ref={content} className="min-w-0 flex-1 overflow-x-clip px-4 pb-8 pt-4 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden lg:px-6 print:overflow-visible print:p-0" data-testid="portal-app-shell-content">
             {children}
           </div>
         </main>

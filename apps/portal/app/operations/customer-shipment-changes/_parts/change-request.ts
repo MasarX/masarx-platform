@@ -5,6 +5,18 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
+/** Kinds that stop the delivery: they name a reason, not a new value on the shipment. */
+export const STOPS = ["cancel", "return"];
+
+const APPLY_PROBLEMS: Record<string, string> = {
+  shipment_status_not_allowed: "moved_on",
+  shipment_delete_window_expired: "moved_on",
+  shipment_return_already_open: "return_exists",
+  shipment_return_already_completed: "return_exists",
+};
+/** The words key for why a request could not be applied. */
+export const applyProblem = (code: unknown) => APPLY_PROBLEMS[text(code)] ?? text(code);
+
 export type ChangeLine = { field: string; before: string; asked: string; current: string };
 
 function at(snapshot: Record<string, unknown> | null, field: string): string {

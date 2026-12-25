@@ -43,6 +43,8 @@ const AREAS: Record<string, string[]> = {
     "billing",
     "invoices",
     "settlements",
+    "client_statements",
+    "client_invoices",
     "wallet",
     "agreements",
     "disputes",

@@ -200,7 +200,7 @@ function Result({ row, latest, consoleHref }: { row: FoundRow; latest: boolean; 
   });
   const update = latestUpdate(timeline.data?.timeline_events);
   const updateWords = update ? (update.status ? shipmentStatus(update.status).label : t.has(`events.${update.type}`) ? t(`events.${update.type}`) : "") : "";
-  const canChange = !ended && ((scopeType === "sender" && can("customer_shipment_changes.request")) || can("shipments.write"));
+  const canChange = !ended && (((scopeType === "client" || scopeType === "sender") && can("customer_shipment_changes.request")) || can("shipments.write"));
 
   return (
     <article className="rounded-2xl border border-ui-border bg-ui-surface p-4" data-testid={card} aria-labelledby={`track-${id}`}>

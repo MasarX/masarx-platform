@@ -34,11 +34,13 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
   const [assigning, setAssigning] = React.useState<Row | null>(null);
   const path = (name: PickupKind) => href(`/operations/pickups/${name}`);
   const testId = `portal-pickup-${kind}`;
-  const canRequest = can("shipments.write");
-  const canRun = can("fleet.write") && scopeType !== "client" && scopeType !== "sender";
+  const own = scopeType === "client" || scopeType === "sender";
+  // A client or sender asks through its own server functions; the pickup policy can close either one.
+  const canRequest = can(own ? "pickups.request" : "shipments.write");
+  const canRun = can("fleet.write") && !own;
   const waves = kind === "waves";
-  // The server moves the window for tenant and platform staff only, while the pickup is still open.
-  const canMove = (row: Row) => !waves && canRequest && scopeType !== "client" && scopeType !== "sender" && [WAITING, "pickup_scheduled", "scheduled", "pickup_failed", "failed"].includes(text(row.status));
+  // The server moves the window only while the pickup is still open.
+  const canMove = (row: Row) => !waves && canRequest && [WAITING, "pickup_scheduled", "scheduled", "pickup_failed", "failed"].includes(text(row.status));
 
   const line = (key: string, label: string, value: (row: Row) => string, patch: Partial<WorkbenchColumn<Row>> = {}): WorkbenchColumn<Row> => ({
     key, label, sortable: true, value, cell: (row) => <OneLine>{value(row)}</OneLine>, ...patch,

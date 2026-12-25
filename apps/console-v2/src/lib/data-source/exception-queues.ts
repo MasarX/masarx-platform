@@ -269,6 +269,16 @@ export const CHANGE_REFUSALS = [
   'other',
 ] as const;
 
+/** Further refusals of a cancellation or a return (`changeStops.refusal`). */
+export const STOP_REFUSALS = [
+  'shipment_write_required',
+  'shipment_status_not_allowed',
+  'shipment_delete_window_expired',
+  'shipment_return_already_open',
+  'shipment_return_already_completed',
+  'operation_not_finished',
+] as const;
+
 const REFUSALS: Array<[RegExp, string]> = [
   // The registry check says "not visible" once someone else has cleared the row.
   [/exception .*not (found|visible)/i, 'not_found'],

@@ -9,10 +9,12 @@ export async function renderPortal(
     locale = "en",
     capabilities = [],
     scopeType = null,
+    scopeId = null,
   }: {
     locale?: "en" | "ar";
     capabilities?: string[];
     scopeType?: string | null;
+    scopeId?: string | null;
   } = {},
 ) {
   return renderWithIntl(
@@ -22,7 +24,7 @@ export async function renderPortal(
         timeZone: "Asia/Riyadh",
         organization: { id: "org-1", name: "Test organization" },
         scopeType,
-        scopeId: null,
+        scopeId,
         capabilities,
       }}
     >

@@ -9,7 +9,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(83);
+SELECT plan(91);
 
 -- Allow only the test login to switch roles inside this rolled-back transaction.
 GRANT ui_rpc_executor TO postgres WITH INHERIT FALSE, SET TRUE;
@@ -261,14 +261,18 @@ BEGIN
       || v_role.label);
   END LOOP;
 
-  -- Call the real RPC as authenticated. Only the operators have support.read.
+  -- Call the real RPC as authenticated. Clients and senders read their own cases, without internal messages.
   FOR v_role IN
     SELECT * FROM (VALUES
-      ('sender owning the case', u_sender, false),
-      ('client owning the cases', u_client, false),
-      ('operator of another tenant', u_other_org_operator, true),
-      ('operator of the owning tenant', u_operator, true)
-    ) AS roles(label, user_id, can_list)
+      ('customer without an app profile', u_customer, false, 0, 0),
+      ('sender owning the case', u_sender, true, 1, 1),
+      ('sibling sender of the same client', u_sibling_sender, true, 1, 0),
+      ('client owning the cases', u_client, true, 2, 1),
+      ('client of another client', u_other_client, true, 0, 0),
+      ('client of another tenant', u_other_org_client, true, 0, 0),
+      ('operator of another tenant', u_other_org_operator, true, 0, 0),
+      ('operator of the owning tenant', u_operator, true, 2, 2)
+    ) AS roles(label, user_id, can_list, cases, events)
   LOOP
     FOR v_resource IN
       SELECT * FROM (VALUES
@@ -295,7 +299,7 @@ BEGIN
       SELECT ARRAY(SELECT (item->>'id')::uuid FROM jsonb_array_elements(v_items) item ORDER BY 1) INTO v_generic;
       SET LOCAL ROLE postgres;
       RETURN NEXT ok(v_items IS NOT NULL AND v_generic = v_direct
-        AND cardinality(v_generic) = CASE WHEN v_role.user_id = u_operator THEN 2 ELSE 0 END,
+        AND cardinality(v_generic) = CASE v_resource.resource_key WHEN 'support_case_directory' THEN v_role.cases ELSE v_role.events END,
         v_resource.resource_key || ' generic read returns exactly the visible IDs for the ' || v_role.label);
     END LOOP;
   END LOOP;

@@ -213,6 +213,8 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'access_policy.request',
   'addresses.write',           // surface uses addresses.read; writes flow via shipments.write
   'shipments.create',          // Portal senders and client admins; console staff use shipments.write
+  'client_invoices.read',      // Portal: a client's or sender's own invoices; staff use billing.read
+  'client_statements.read',    // Portal: their own cash and payouts; staff use cod.read and settlements.read
   'agreements.read',           // see ALIAS_MAP for `service_offerings.read`
   'agreements.write',          // canonical for service_offerings + branches surfaces
   'api_routes.read',           // backend ingress observability internal
