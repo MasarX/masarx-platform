@@ -502,6 +502,19 @@ function ciCoverage(files, quarantine) {
     ...process.env, ...consoleReadiness.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
   }));
   covered.add(consoleLive);
+  const deliveryJourney = 'playwright.journey.config.ts';
+  const deliverySteps = signedInBrowser.jobs.fieldops.steps.filter(row => row.run?.split('\n')
+    .some(line => line.trim() === 'node node_modules/@playwright/test/cli.js test -c ' + deliveryJourney));
+  assert.deepEqual(deliverySteps.map(row => row.env?.JOURNEY_LOCALE).sort(), ['ar', 'en'],
+    'The delivery journey must run once in each language');
+  for (const row of deliverySteps) {
+    assert([undefined, false].includes(row['continue-on-error']), 'The delivery journey continues on error');
+    addFiles(browserFiles, playwrightFiles(deliveryJourney, {
+      ...process.env, ...row.env, JOURNEY_FIELDOPS_DIR: os.tmpdir(), JOURNEY_LANDING_DIR: os.tmpdir(),
+      SUPABASE_URL: origin(ports.fixture),
+    }));
+  }
+  covered.add(deliveryJourney);
   // The local entry point provisions its own inputs and selects the same tagged cases.
   addScripts(workspace + '/package.json', ['test:e2e:console:live', 'test:e2e:console:live:local']);
   step('build-console', 'node scripts/ci-hosted/tasks.cjs console-v2-speed');
