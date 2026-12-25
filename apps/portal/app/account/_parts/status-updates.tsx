@@ -216,7 +216,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
             type="url"
             dir="ltr"
             className={fieldClasses}
-            placeholder="https://"
             value={form.url}
             onChange={(event) => patch({ url: event.target.value.trim() })}
           />

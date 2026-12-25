@@ -9,10 +9,11 @@ import { useI18n } from '@/lib/i18n';
 import { useMyAccount, useSaveMyAccount } from '@/lib/self-service-queries';
 
 const ROOT = 'selfService.account';
-const LANGUAGES = [
-  { value: 'en', label: 'English' },
-  { value: 'ar', label: 'العربية' },
-];
+/** Each language in its own name. */
+const LANGUAGES = ['en', 'ar'].map((value) => ({
+  value,
+  label: new Intl.DisplayNames([value], { type: 'language' }).of(value) ?? value,
+}));
 
 export function MyAccountDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useI18n();

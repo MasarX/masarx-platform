@@ -29,10 +29,12 @@ type Account = {
 };
 
 const KEY = ["portal-my-account"];
-const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "ar", label: "العربية" },
-];
+/** Each language in its own name. */
+const LANGUAGES = ["en", "ar"].map((value) => ({
+  value,
+  label:
+    new Intl.DisplayNames([value], { type: "language" }).of(value) ?? value,
+}));
 
 /** The person's own name, phone, message language and which messages reach them. */
 export function MyAccount() {
