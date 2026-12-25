@@ -1,14 +1,19 @@
 import { PortalShipmentListPage } from "@masarx/ui";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { ShipmentList } from "./_parts/shipment-list";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
-  <PortalShipmentListPage
-    appBasePath={appBasePath}
-    searchParams={searchParams}
-    testIdPrefix="portal-resource"
-  />
-));
+export default portalPage<PageProps>(({ appBasePath }, { searchParams }) =>
+  searchParams.id ? (
+    <PortalShipmentListPage
+      appBasePath={appBasePath}
+      searchParams={searchParams}
+      testIdPrefix="portal-resource"
+    />
+  ) : (
+    <ShipmentList />
+  )
+);

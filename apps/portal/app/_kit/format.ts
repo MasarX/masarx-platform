@@ -1,0 +1,60 @@
+"use client";
+
+import * as React from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { shipmentTone } from "./status";
+import type { Tone } from "./parts";
+
+/** Arabic text with Western digits and the Gregorian calendar, as printed on labels and shown by couriers. */
+export function intlLocale(locale: string) {
+  return locale.startsWith("ar") ? "ar-SA-u-ca-gregory-nu-latn" : locale;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+const TimeZoneContext = React.createContext<string>("UTC");
+export const TimeZoneProvider = TimeZoneContext.Provider;
+
+/** Dates, times, amounts and counts in the person's language and the organization's time zone. Empty input gives "". */
+export function useFormat() {
+  const locale = intlLocale(useLocale());
+  const timeZone = React.useContext(TimeZoneContext);
+  return React.useMemo(() => {
+    const format = (value: unknown, options: Intl.DateTimeFormatOptions) => {
+      if (value === null || value === undefined || value === "") return "";
+      const dateOnly = typeof value === "string" && DATE_ONLY.test(value);
+      const date = new Date(value as string);
+      if (Number.isNaN(date.getTime())) return "";
+      return new Intl.DateTimeFormat(locale, { ...options, timeZone: dateOnly ? "UTC" : timeZone }).format(date);
+    };
+    return {
+      date: (value: unknown) => format(value, { day: "numeric", month: "short", year: "numeric" }),
+      day: (value: unknown) => format(value, { weekday: "short", day: "numeric", month: "short" }),
+      time: (value: unknown) => format(value, { hour: "numeric", minute: "2-digit", hour12: true }),
+      dateTime: (value: unknown) => format(value, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }),
+      number: (value: unknown) => {
+        const amount = Number(value);
+        return value === null || value === undefined || value === "" || !Number.isFinite(amount) ? "" : new Intl.NumberFormat(locale).format(amount);
+      },
+      money: (value: unknown, currency: unknown) => {
+        const amount = Number(value);
+        if (value === null || value === undefined || value === "" || !Number.isFinite(amount)) return "";
+        const code = String(currency ?? "").trim();
+        if (!/^[A-Za-z]{3}$/.test(code)) return new Intl.NumberFormat(locale).format(amount);
+        return new Intl.NumberFormat(locale, { style: "currency", currency: code.toUpperCase(), currencyDisplay: "code", minimumFractionDigits: Number.isInteger(amount) ? 0 : undefined }).format(amount);
+      },
+    };
+  }, [locale, timeZone]);
+}
+
+/** Words and tone for a shipment status; an unknown status is shown as readable words, never hidden. */
+export function useShipmentStatus() {
+  const t = useTranslations("portal.kit.status");
+  return React.useCallback(
+    (status: unknown): { label: string; tone: Tone } => {
+      const key = String(status ?? "").toLowerCase();
+      return { label: key && t.has(key) ? t(key) : key.replace(/_/g, " "), tone: shipmentTone(key) };
+    },
+    [t]
+  );
+}

@@ -1,0 +1,24 @@
+{
+  "title": "Shipments",
+  "upload": "Upload a file",
+  "new": "New shipment",
+  "open": "Open shipment",
+  "empty": "No shipments yet.",
+  "views": {
+    "all": "All",
+    "waiting": "Waiting",
+    "moving": "On the way",
+    "trouble": "Needs attention",
+    "delivered": "Delivered"
+  },
+  "columns": {
+    "tracking": "Tracking number",
+    "recipient": "Recipient",
+    "city": "City",
+    "sender": "Sender",
+    "status": "Status",
+    "due": "Due",
+    "reference": "Your reference",
+    "created": "Created"
+  }
+}
