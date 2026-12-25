@@ -109,7 +109,7 @@ LANGUAGE sql STABLE AS $cases$
       'true', '42501', 'Capability denied: integration_plugins.activate', NULL),
   (4, $q$SELECT public.plugin_set_binding_v1(
       jsonb_build_object('plugin_version_id', pg_temp.guard_id('version'), 'enabled', FALSE))->>'ok'$q$,
-      'true', '42501', format('plugin_set_binding_v1 plugin %s outside tenant scope', pg_temp.guard_id('plugin')), NULL),
+      'true', '23503', format('plugin_set_binding_v1 plugin_version_id %s not found', pg_temp.guard_id('version')), NULL),
   (5, $q$SELECT public.ui_upsert_provider_auth_config_v1(
       jsonb_build_object('config_id', pg_temp.guard_id('config'), 'expires_at', NULL))->>'provider_auth_config_id'$q$,
       pg_temp.guard_id('config')::text, '42501',

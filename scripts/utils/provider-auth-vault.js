@@ -107,12 +107,16 @@ async function upsertProviderAuthCredentialsVault(
   } else {
     const { rows } = await client.query(
       `
-        SELECT id, credentials_vault_id
-        FROM public.provider_auth_configs
-        WHERE provider_id = $1::uuid
-          AND auth_type = $2::text
-          AND NOT marketplace_explicit_only
-        ORDER BY created_at DESC
+        SELECT pac.id, pac.credentials_vault_id
+        FROM public.provider_auth_configs pac
+        JOIN public.providers p ON p.id = pac.provider_id
+        WHERE pac.provider_id = $1::uuid
+          AND pac.auth_type = $2::text
+          AND NOT pac.marketplace_explicit_only
+          -- On a shared provider, never overwrite a credential that a tenant stored.
+          AND NOT pac.owner_unresolved
+          AND (pac.owner_organization_id IS NULL OR pac.owner_organization_id = p.organization_id)
+        ORDER BY pac.created_at DESC
         LIMIT 1
       `,
       [providerId, authType],

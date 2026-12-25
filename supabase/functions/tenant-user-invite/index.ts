@@ -42,6 +42,19 @@ const isUserAlreadyRegisteredError = (message: string): boolean => {
   return text.includes("already") && (text.includes("registered") || text.includes("exists"));
 };
 
+// One answer for every address that cannot be invited, so it does not say that another organization uses it.
+const isInviteConflict = (message: string): boolean =>
+  message.includes("tenant_user_invite:email_unavailable") || isUserAlreadyRegisteredError(message);
+
+const inviteConflict = (cors: Record<string, string>) =>
+  json(409, {
+    ok: false,
+    error: {
+      code: "tenant_user_invite_conflict",
+      message: "This email address cannot be invited. Check the address or contact support.",
+    },
+  }, cors);
+
 const findAuthUserIdByEmail = async (
   serviceClient: ReturnType<typeof createClient>,
   email: string,
@@ -313,6 +326,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     { p_args: { ...inviteArgsBase, preflight_only: true } },
   );
   if (preflightError) {
+    if (isInviteConflict(preflightError.message)) return inviteConflict(cors);
     return json(400, {
       ok: false,
       error: { code: "tenant_user_invite_preflight_failed", message: preflightError.message },
@@ -370,6 +384,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "auth_user_invite_failed";
+      if (isInviteConflict(message)) return inviteConflict(cors);
       return json(400, { ok: false, error: { code: "auth_user_invite_failed", message } }, cors);
     }
   }
@@ -387,6 +402,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   );
 
   if (applyError) {
+    if (isInviteConflict(applyError.message)) return inviteConflict(cors);
     return json(400, {
       ok: false,
       error: { code: "tenant_user_invite_apply_failed", message: applyError.message },

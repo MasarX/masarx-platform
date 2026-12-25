@@ -62,9 +62,9 @@ BEGIN
   RETURN NEXT is(public.get_job_call_spec(job)#>>'{headers,x-api-key}','synthetic-legacy-a','rotation does not change an unrelated implicit default');
 
   definition:=pg_get_functiondef('public.workflow_intake_api_gateway_base_v1(text,text,text,text,jsonb,jsonb)'::regprocedure);
-  query:=substring(definition FROM 'SELECT count\(\*\) INTO v_auth_config_count[[:space:]]+FROM public.provider_auth_configs[^;]+;');
+  query:=substring(definition FROM 'SELECT count\(\*\) FILTER [^;]+FROM public.provider_auth_configs[^;]+;');
   IF query IS NULL THEN RAISE EXCEPTION 'Expected effective gateway selector missing'; END IF;
-  query:=replace(replace(replace(query,'INTO v_auth_config_count',''),'v_provider_id',quote_literal(provider_a::text)||'::uuid'),'v_auth_type',quote_literal('api_key'));
+  query:=replace(replace(replace(replace(query,'INTO v_auth_config_count, v_shared_auth_config_count',''),'v_org',quote_literal(org::text)||'::uuid'),'v_provider_id',quote_literal(provider_a::text)||'::uuid'),'v_auth_type',quote_literal('api_key'));
   EXECUTE query INTO implicit_count;
   RETURN NEXT is(implicit_count,1,'actual effective gateway uniqueness selector excludes the owned credential');
 

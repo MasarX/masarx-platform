@@ -1188,6 +1188,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.webhook_sources_enforce_mapping_config_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.worker_action_mark_communication_reply(uuid,jsonb,jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.workflow_binding_dispatch_step_result_v1(jsonb)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.workflow_binding_own_stages_v1()', '{authenticated}', 'reviewed: read-only, no arguments, returns only the caller''s own scope (workflows.read) for the Console binding list view', 'postgres'),
   ('public.workflow_binding_policy_baseline_v1()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.workflow_binding_policy_default_v1()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.workflow_binding_request_entry_point_v1(text,uuid,text)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),

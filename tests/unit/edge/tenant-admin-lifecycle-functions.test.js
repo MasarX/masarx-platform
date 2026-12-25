@@ -48,6 +48,15 @@ describe('tenant admin lifecycle edge functions', () => {
     expect(userInvite).toContain('send_invite_email_requested');
   });
 
+  test('tenant-user-invite gives one conflict answer that does not name another organization', () => {
+    expect(userInvite).toContain('"tenant_user_invite:email_unavailable"');
+    expect(userInvite).toContain('code: "tenant_user_invite_conflict"');
+    expect(userInvite).not.toContain('another organization",');
+    for (const source of ['preflightError.message', 'message', 'applyError.message']) {
+      expect(userInvite).toContain(`if (isInviteConflict(${source})) return inviteConflict(cors);`);
+    }
+  });
+
   test('tenant-signup-console-request creates reviewed signup requests without bypassing approval', () => {
     expect(consoleRequest).toContain('if (req.method === "OPTIONS")');
     expect(consoleRequest).toContain('"tenant_signup_assert_reviewer_v1"');
