@@ -1747,7 +1747,7 @@ export const EN_STRINGS = {
     pickDamagedParcel: "Tap the damaged parcel first, then report it",
     noParcelToHold: "This stop has no parcel to hold",
     rescheduleDelivery: "Reschedule delivery",
-    reportIncident: "Report incident",
+    reportIncident: "Report a problem",
     incidentReports: "Incident reports",
     codCollection: "Cash on delivery",
     collectionConfirmed: "Collection confirmed",

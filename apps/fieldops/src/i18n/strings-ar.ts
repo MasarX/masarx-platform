@@ -1772,7 +1772,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     pickDamagedParcel: "اضغط على الطرد التالف أولًا، ثم أبلغ عنه",
     noParcelToHold: "لا يوجد طرد في هذه المحطة لحجزه",
     rescheduleDelivery: "إعادة جدولة التسليم",
-    reportIncident: "الإبلاغ عن حادث",
+    reportIncident: "الإبلاغ عن مشكلة",
     incidentReports: "بلاغات الحوادث",
     codCollection: "الدفع عند الاستلام",
     collectionConfirmed: "تم تأكيد التحصيل",

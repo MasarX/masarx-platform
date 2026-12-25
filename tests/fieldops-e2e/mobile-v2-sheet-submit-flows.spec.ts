@@ -71,18 +71,18 @@ test("incident sheet · pick low-severity type + photo → Submit closes sheet",
   // Vehicle damage type requires only a photo.
   await page
     .getByRole("button", {
-      name: /Select Vehicle damage \(no incident\) incident type/i,
+      name: /^Report: Vehicle damage/i,
     })
     .first()
     .click();
 
   await page
-    .getByRole("button", { name: /Capture damage \/ scene/i })
+    .getByRole("button", { name: /Take a photo/i })
     .first()
     .click();
 
   const submit = page
-    .getByRole("button", { name: /Submit incident report/i })
+    .getByRole("button", { name: /Send report/i })
     .first();
   await expect(submit).toBeEnabled();
   await shot(page, "incident-ready");

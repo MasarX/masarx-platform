@@ -93,7 +93,7 @@ interface SheetSpec {
 
 const SHEETS: ReadonlyArray<SheetSpec> = Object.freeze([
   { id: "break", chipLabel: "Break", assertion: /Take a break/i },
-  { id: "incident", chipLabel: "Incident", assertion: /Report incident/i },
+  { id: "incident", chipLabel: "Incident", assertion: /Report a problem/i },
   { id: "switch-lang", chipLabel: "Language", assertion: /English|العربية/i },
   { id: "support", chipLabel: "Support", assertion: /Message dispatch/ },
   { id: "reassign", chipLabel: "Reassign", assertion: /Move stop to another driver/ },
