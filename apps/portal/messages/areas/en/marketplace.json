@@ -14,7 +14,7 @@
   "technical": "Technical details",
   "openContract": "Open contract",
   "listHint": "Separate with commas.",
-  "notAllowed": "Your account cannot open this page. Ask your administrator for access.",
+  "notAllowed": "You can’t open this page. Ask your administrator if you need it.",
   "columns": {
     "request": "Request",
     "work": "Work",
@@ -29,12 +29,13 @@
     "type": "Type",
     "cities": "Cities",
     "fleet": "Vehicles",
-    "score": "Score",
+    "score": "Points",
     "verified": "Last checked",
     "joined": "Joined",
     "workPackage": "Work package",
     "started": "Started",
-    "finished": "Finished"
+    "finished": "Finished",
+    "company": "Company"
   },
   "requests": {
     "title": "Requests",
@@ -127,7 +128,7 @@
     "notFound": "This request does not exist, or it is no longer shared with you.",
     "failed": "We could not load this request.",
     "makeOffer": "Make an offer",
-    "myWork": "Open My work",
+    "myWork": "See your work",
     "offersClose": "Offers close",
     "contracts": "Contracts",
     "noContracts": "A contract appears here after you award an offer.",
@@ -212,7 +213,7 @@
     "empty": "No partners in your network yet.",
     "ask": "New request for this partner",
     "noScore": "No finished work yet",
-    "jobs": "Score based on",
+    "jobs": "Finished jobs counted",
     "legalName": "Legal name",
     "email": "Email",
     "phone": "Phone",
@@ -221,19 +222,21 @@
       "active": "Active",
       "review": "To review",
       "suspended": "Suspended"
-    }
+    },
+    "own": "{name} (you)",
+    "points": "{count, plural, one {# point} other {# points}}"
   },
   "work": {
     "title": "Work packages",
     "empty": "No work packages yet. They appear when a partner accepts an award.",
-    "unnamed": "Work {reference}",
+    "unnamed": "Work from {date}",
     "cancelled": "Cancelled",
     "views": {
       "all": "All",
-      "waiting": "Not started",
+      "waiting": "Ready to start",
       "moving": "In progress",
       "done": "Done",
-      "disputed": "Disputed"
+      "disputed": "In dispute"
     }
   },
   "status": {
@@ -242,20 +245,20 @@
       "published": "Open",
       "negotiation": "Has offers",
       "awarded": "Awarded",
-      "award_pending_acceptance": "Waiting for partner",
+      "award_pending_acceptance": "Waiting for an answer",
       "provider_accepted": "Accepted",
       "materialized": "Ready to start",
       "executing": "In progress",
-      "in_execution": "Under way",
+      "in_execution": "In progress",
       "completed": "Done",
       "settled": "Settled",
-      "disputed": "Disputed",
+      "disputed": "In dispute",
       "cancelled": "Closed",
       "expired": "Expired"
     },
     "offer": {
-      "submitted": "Offered",
-      "countered": "Countered",
+      "submitted": "Sent",
+      "countered": "New terms offered",
       "accepted": "Accepted",
       "awarded": "Awarded",
       "rejected": "Not chosen",
@@ -264,23 +267,23 @@
       "expired": "Expired"
     },
     "work": {
-      "pending_acceptance": "Waiting for partner",
-      "ready": "Not started",
-      "materialized": "Set up",
-      "in_execution": "Under way",
+      "pending_acceptance": "Waiting for an answer",
+      "ready": "Ready to start",
+      "materialized": "Ready to start",
+      "in_execution": "In progress",
       "executing": "In progress",
       "completed": "Done",
       "settled": "Settled",
-      "disputed": "Disputed",
+      "disputed": "In dispute",
       "cancelled": "Cancelled"
     },
     "contract": {
-      "pending_acceptance": "Waiting for partner",
+      "pending_acceptance": "Waiting for an answer",
       "active": "Active",
       "executing": "In progress",
       "completed": "Done",
       "settled": "Settled",
-      "disputed": "Disputed",
+      "disputed": "In dispute",
       "cancelled": "Cancelled",
       "rejected": "Declined"
     },
@@ -316,23 +319,23 @@
     "damage": "Damage"
   },
   "rates": {
-    "block": "for the block",
+    "block": "per block",
     "shipment": "per shipment",
     "per_shipment": "per shipment",
-    "day": "a day",
-    "per_day": "a day",
-    "hour": "an hour",
-    "per_hour": "an hour",
-    "shift": "a shift",
-    "per_shift": "a shift",
+    "day": "per day",
+    "per_day": "per day",
+    "hour": "per hour",
+    "per_hour": "per hour",
+    "shift": "per shift",
+    "per_shift": "per shift",
     "fixed": "fixed price",
     "flat": "fixed price",
-    "batch": "for the batch"
+    "batch": "per batch"
   },
   "fields": {
     "city": "City",
     "notes": "Notes",
-    "service_date": "Service date",
+    "service_date": "Service day",
     "shipment_capacity": "Shipments",
     "required_capabilities": "Must handle",
     "starts_at": "Starts",

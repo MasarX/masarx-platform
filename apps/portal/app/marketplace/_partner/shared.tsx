@@ -86,7 +86,7 @@ export function Item({ title, sub, chip, actions, children, ...props }: {
         {children}
       </div>
       {chip ? <Chip tone={chip.tone}>{chip.label}</Chip> : null}
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:[&>button]:flex-1">{actions}</div> : null}
     </li>
   );
 }
@@ -146,10 +146,10 @@ export function ActionDialog({ title, description, submit, kind = "main", onSubm
           <ModalTitle>{title}</ModalTitle>
           {description ? <ModalDescription>{description}</ModalDescription> : null}
           {children}
-          {error ? <p role="alert" data-testid={`${testId}-error`} className="rounded-xl bg-ui-danger-soft px-3 py-2 text-ui-danger-soft-ink">{error}</p> : null}
-          <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
-            <ActionButton type="submit" kind={kind} busy={busy} data-testid={`${testId}-submit`}>{submit}</ActionButton>
+          {error ? <Notice tone="danger" role="alert" data-testid={`${testId}-error`}>{error}</Notice> : null}
+          <div className="flex flex-wrap justify-end gap-2 max-md:[&>*]:flex-1">
             <ActionButton disabled={busy} onClick={onClose}>{t("cancel")}</ActionButton>
+            <ActionButton type="submit" kind={kind} busy={busy} data-testid={`${testId}-submit`}>{submit}</ActionButton>
           </div>
         </form>
       </ModalContent>

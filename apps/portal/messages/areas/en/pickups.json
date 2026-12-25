@@ -15,8 +15,8 @@
   "window": "{day}, {from} – {to}",
   "windowDays": "{from} – {to}",
   "boxes": "{count, plural, one {# box} other {# boxes}}",
-  "openRoute": "Open the route",
-  "openShipment": "Open the shipment",
+  "openRoute": "Open route",
+  "openShipment": "Open shipment",
   "technical": "Technical details",
   "only": "Only pickups with the status: {status}",
   "showAll": "Show all",
@@ -46,8 +46,8 @@
     "completed": "Finished",
     "failed": "Failed",
     "pickup_failed": "Failed",
-    "cancelled": "Canceled",
-    "canceled": "Canceled"
+    "cancelled": "Cancelled",
+    "canceled": "Cancelled"
   },
   "columns": {
     "status": "Status",
@@ -141,6 +141,7 @@
     "failed": "The pickup was not requested. What you entered is still here. Try again.",
     "leave": "Close without requesting this pickup?",
     "keep": "Keep editing",
-    "discard": "Discard"
+    "discard": "Discard",
+    "reused": "Filled in from this sender's last pickup. Change it if it is somewhere else."
   }
 }

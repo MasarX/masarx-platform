@@ -29,6 +29,7 @@ import {
   str,
   WON,
 } from "./records";
+import { joinFacts } from "../_partner/records";
 import { useCatalog, useNames, useWords, useWorkspace } from "./words";
 
 const STATUSES = ["draft", ...OPEN, ...WON, ...ENDED];
@@ -88,6 +89,7 @@ export function RequestList() {
   const others = requesters.some(
     (id) => id !== organization?.id && partners.name(id),
   );
+  const asker = requesters.includes(organization?.id ?? "");
   const canWrite = can("marketplace_requests.write");
   const detail = (row: Row) => href(`/marketplace/requests/${str(row.id)}`);
   const kind = (key: unknown) =>
@@ -156,12 +158,10 @@ export function RequestList() {
         title={(row) => str(row.title)}
         status={status}
         sub={(row) =>
-          [
+          joinFacts(
             kind(row.request_kind_key),
             others ? partners.name(row.requester_organization_id) : seenBy(row),
-          ]
-            .filter(Boolean)
-            .join(" · ")
+          )
         }
         subEnd={closes}
         alert={(row) => row.status === "expired" || row.status === "disputed"}
@@ -228,7 +228,9 @@ export function RequestList() {
             label: t("columns.request"),
             sortable: true,
             cell: (row) => (
-              <span className="block min-w-44">{str(row.title)}</span>
+              <span className="block min-w-44 max-w-80 truncate">
+                {str(row.title)}
+              </span>
             ),
           },
           {
@@ -256,22 +258,31 @@ export function RequestList() {
               <Chip tone={status(row).tone}>{status(row).label}</Chip>
             ),
           },
-          {
-            key: "offers",
-            label: t("columns.offers"),
-            mono: true,
-            align: "end",
-            value: (row) =>
-              own(row) && str(row.id) in offers.counts
-                ? format.number(offers.counts[str(row.id)])
-                : "",
-          },
-          {
-            key: "release_state",
-            label: t("columns.seenBy"),
-            sortable: true,
-            value: seenBy,
-          },
+          // Only the company that asked sees how many offers came in.
+          ...(asker
+            ? [
+                {
+                  key: "offers",
+                  label: t("columns.offers"),
+                  mono: true,
+                  align: "end" as const,
+                  value: (row: Row) =>
+                    own(row) && str(row.id) in offers.counts
+                      ? format.number(offers.counts[str(row.id)])
+                      : "",
+                },
+              ]
+            : []),
+          ...(!requesters.length || asker
+            ? [
+                {
+                  key: "release_state",
+                  label: t("columns.seenBy"),
+                  sortable: true,
+                  value: seenBy,
+                },
+              ]
+            : []),
           {
             key: "expires_at",
             label: t("columns.closes"),
@@ -301,6 +312,7 @@ export function RequestList() {
             kind={kind(row.request_kind_key)}
             seenBy={seenBy(row)}
             closes={closes(row)}
+            from={partners.name(row.requester_organization_id)}
           />
         )}
         bulk={
@@ -349,12 +361,14 @@ function RequestPeek({
   kind,
   seenBy,
   closes,
+  from,
 }: {
   row: Row;
   href: string;
   kind: string;
   seenBy: string;
   closes: string;
+  from: string;
 }) {
   const t = useTranslations("portal.marketplace");
   const words = useWords();
@@ -391,6 +405,7 @@ function RequestPeek({
       <Facts
         items={[
           { label: t("columns.work"), value: kind },
+          { label: t("columns.from"), value: own ? "" : from },
           ...details,
           { label: t("columns.seenBy"), value: seenBy },
           { label: t("columns.closes"), value: closes },

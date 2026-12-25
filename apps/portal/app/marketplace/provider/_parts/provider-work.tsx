@@ -24,7 +24,7 @@ type Dialog =
   | { kind: "finish"; work: Json }
   | { kind: "availability"; window: Json | null };
 
-export function ProviderWork() {
+export function ProviderWork({ title }: { title?: string }) {
   const t = useTranslations("portal.provider");
   const { can, href, organization } = usePortal();
   const allowed = can("marketplace_offers.read");
@@ -56,7 +56,7 @@ export function ProviderWork() {
 
   return (
     <Screen data-testid={`${TEST_ID}-ready`}>
-      <PageHead title={t("title")} />
+      <PageHead title={title ?? t("title")} />
       {body}
     </Screen>
   );
@@ -350,6 +350,13 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
   );
 }
 
+const PROOFS = ["photo", "signature", "otp", "barcode", "id_check"];
+
+/** Typed proof back to what is stored: a word that stands for a known code becomes that code again. */
+export function readProof(typed: unknown, codes: unknown[], word: (code: unknown) => string) {
+  return splitList(typed).map((entry) => text([...codes, ...PROOFS].find((code) => word(code).toLowerCase() === entry.toLowerCase())) || entry);
+}
+
 type Send = (call: () => Promise<unknown>) => Promise<void>;
 
 /** Choices the organization set up, or free text when there are none. */
@@ -402,7 +409,7 @@ function OfferDialog({ request, offer, title, onClose, send }: { request: Json; 
         if (!/^[A-Z]{3}$/.test(currency)) throw new FormProblem(t("offer.badCurrency"));
         const basis = text(form.get("basis"));
         const service = text(form.get("service"));
-        const proof = splitList(form.get("proof"));
+        const proof = readProof(form.get("proof"), [terms.proof_requirements].flat(), word);
         const notes = text(form.get("notes"));
         const next = (current: Json, patch: Json) => Object.fromEntries(Object.entries({ ...current, ...patch }).filter(([, value]) => value !== undefined));
         await send(() =>
@@ -423,7 +430,7 @@ function OfferDialog({ request, offer, title, onClose, send }: { request: Json; 
         {pick("service", t("offer.service"), services, text(terms.service_level), Boolean(services.data?.length), {})}
       </div>
       <Field label={t("offer.message")} optional={t("optional")} htmlFor="offer-message"><textarea name="message" rows={2} maxLength={1000} defaultValue={offer?.status === "countered" ? "" : text(offer?.message)} className={`${fieldClasses} py-2`} /></Field>
-      <Field label={t("offer.proof")} optional={t("optional")} hint={t("offer.proofHint")} htmlFor="offer-proof"><input name="proof" defaultValue={[terms.proof_requirements].flat().filter(Boolean).join(", ")} className={fieldClasses} /></Field>
+      <Field label={t("offer.proof")} optional={t("optional")} hint={t("offer.proofHint")} htmlFor="offer-proof"><input name="proof" defaultValue={[terms.proof_requirements].flat().map(word).filter(Boolean).join(t("comma"))} className={fieldClasses} /></Field>
       <Field label={t("offer.notes")} optional={t("optional")} htmlFor="offer-notes"><textarea name="notes" rows={2} maxLength={1000} defaultValue={text(terms.notes)} className={`${fieldClasses} py-2`} /></Field>
     </ActionDialog>
   );
@@ -431,6 +438,7 @@ function OfferDialog({ request, offer, title, onClose, send }: { request: Json; 
 
 function FinishDialog({ work, title, contract, onClose, send }: { work: Json; title: string; contract: Json | undefined; onClose: () => void; send: Send }) {
   const t = useTranslations("portal.provider");
+  const word = useWord();
   const asked = [record(contract?.terms).proof_requirements].flat().map(text).filter(Boolean);
   const score = (name: string, label: string, best: string) => (
     <Field label={label} htmlFor={`finish-${name}`}>
@@ -447,7 +455,7 @@ function FinishDialog({ work, title, contract, onClose, send }: { work: Json; ti
       testId={`${TEST_ID}-complete-dialog`}
       onClose={onClose}
       onSubmit={(form) => {
-        const proof = splitList(form.get("proof"));
+        const proof = readProof(form.get("proof"), asked, word);
         const notes = text(form.get("notes"));
         return send(() =>
           accepted(createUiClient().marketplaceCompleteWorkPackage({
@@ -467,7 +475,7 @@ function FinishDialog({ work, title, contract, onClose, send }: { work: Json; ti
         {score("quality", t("finish.quality"), t("finish.qualityBest"))}
         {score("feedback", t("finish.feedback"), t("finish.feedbackBest"))}
       </div>
-      <Field label={t("finish.proof")} hint={t("offer.proofHint")} optional={t("optional")} htmlFor="finish-proof"><input name="proof" defaultValue={asked.join(", ")} className={fieldClasses} /></Field>
+      <Field label={t("finish.proof")} hint={t("offer.proofHint")} optional={t("optional")} htmlFor="finish-proof"><input name="proof" defaultValue={asked.map(word).join(t("comma"))} className={fieldClasses} /></Field>
       <Field label={t("finish.note")} optional={t("optional")} htmlFor="finish-note"><textarea name="notes" rows={2} maxLength={1000} className={`${fieldClasses} py-2`} /></Field>
     </ActionDialog>
   );

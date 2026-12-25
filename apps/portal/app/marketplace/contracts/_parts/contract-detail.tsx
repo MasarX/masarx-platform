@@ -215,7 +215,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
             <TabsList className="flex w-full overflow-x-auto">
               {([["work", work.length], ["disputes", disputes.length], ["payments", ownEvents.length]] as const).map(([key, count]) => (
                 <TabsTrigger key={key} value={key} className="min-h-[44px] whitespace-nowrap text-sm md:min-h-[40px]">
-                  {t(`tabs.${key}`)} <span className="ms-1 text-xs text-ui-subtle">{count}</span>
+                  {t(`tabs.${key}`)} {count ? <span className="ms-1 font-mono text-xs text-ui-subtle">{count}</span> : null}
                 </TabsTrigger>
               ))}
             </TabsList>

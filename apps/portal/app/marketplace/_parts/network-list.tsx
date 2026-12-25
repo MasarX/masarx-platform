@@ -13,6 +13,7 @@ import {
 } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row } from "../../_kit/client";
 import { rec, str } from "./records";
+import { isolate, joinFacts } from "../_partner/records";
 import { useWords } from "./words";
 
 const STATUSES = ["approved", "pending", "suspended", "rejected"];
@@ -22,7 +23,12 @@ export function NetworkList() {
   const { can, href, organization } = usePortal();
   const format = useFormat();
   const words = useWords();
-  const name = (row: Row) => str(row.display_name) || str(row.name);
+  const own = (row: Row) =>
+    Boolean(organization?.id) && row.organization_id === organization?.id;
+  const name = (row: Row) => {
+    const shown = str(row.display_name) || str(row.name);
+    return own(row) ? t("network.own", { name: isolate(shown) }) : shown;
+  };
   const status = (row: Row) => words.status("partner", row.status);
   const cities = (row: Row) => words.value(rec(row.profile).operating_cities);
   const fleet = (row: Row) => format.number(rec(row.profile).fleet_size);
@@ -55,11 +61,13 @@ export function NetworkList() {
         title={name}
         status={status}
         sub={(row) =>
-          [words.partnerType(row.participant_type_key), cities(row)]
-            .filter(Boolean)
-            .join(" · ")
+          joinFacts(words.partnerType(row.participant_type_key), cities(row))
         }
-        subEnd={score}
+        subEnd={(row) =>
+          score(row)
+            ? t("network.points", { count: Number(row.rating_overall) })
+            : ""
+        }
         alert={(row) => row.status === "suspended"}
         views={[
           { key: "all", label: t("network.views.all") },
@@ -156,7 +164,7 @@ export function NetworkList() {
             {can("marketplace_requests.write") &&
             row.status === "approved" &&
             str(row.organization_id) &&
-            row.organization_id !== organization?.id ? (
+            !own(row) ? (
               <div>
                 <ActionLink
                   icon="plus"
@@ -190,7 +198,7 @@ export function NetworkList() {
                 {
                   label: t("network.legalName"),
                   value:
-                    str(row.legal_name) !== name(row)
+                    str(row.legal_name) !== str(row.display_name)
                       ? str(row.legal_name)
                       : "",
                 },

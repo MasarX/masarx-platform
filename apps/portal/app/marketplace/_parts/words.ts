@@ -7,6 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError } from "@masarx/ui/client";
 import type { Tone } from "../../_kit";
 import { intlLocale, useFormat, usePortal } from "../../_kit/client";
+import { loadCompanyNames } from "../_partner/queries";
 import { isUuid, MarketplaceError, rec, recs, str, type Rec } from "./records";
 
 const TONES: Record<string, Tone> = {
@@ -205,7 +206,7 @@ export function useCatalog() {
 export function useNames(
   resource: "marketplace_participants" | "marketplace_requests",
 ) {
-  const { organization } = usePortal();
+  const { can, organization } = usePortal();
   const [names, setNames] = React.useState<Record<string, string>>({});
   const asked = React.useRef(new Set<string>());
   const load = React.useCallback(
@@ -215,34 +216,48 @@ export function useNames(
       );
       if (!next.length) return;
       next.forEach((id) => asked.current.add(id));
-      const key =
-        resource === "marketplace_participants" ? "organization_id" : "id";
-      createUiClient()
-        .listResource(
-          resource,
-          {
-            type: "group",
-            op: "and",
-            rules: [{ type: "rule", key, op: "eq", value: next }],
-          },
-          200,
-          0,
-          null,
-        )
-        .then((page) =>
+      const read =
+        resource === "marketplace_participants"
+          ? loadCompanyNames(next, organization, can).then((names) =>
+              Object.fromEntries(names),
+            )
+          : createUiClient()
+              .listResource(
+                resource,
+                {
+                  type: "group",
+                  op: "and",
+                  rules: [{ type: "rule", key: "id", op: "eq", value: next }],
+                },
+                200,
+                0,
+                null,
+              )
+              .then((page) =>
+                Object.fromEntries(
+                  (page.items ?? []).map((row) => [
+                    str(row.id),
+                    str(row.title) || str(row.name),
+                  ]),
+                ),
+              );
+      read
+        .then((found) =>
           setNames((current) => ({
             ...current,
-            ...Object.fromEntries(
-              (page.items ?? []).map((row) => [
-                str(row[key]),
-                str(row.display_name) || str(row.name) || str(row.title),
-              ]),
-            ),
+            ...Object.fromEntries(next.map((id) => [id, ""])),
+            ...found,
           })),
         )
-        .catch(() => next.forEach((id) => asked.current.delete(id)));
+        .catch(() => {
+          next.forEach((id) => asked.current.delete(id));
+          setNames((current) => ({
+            ...Object.fromEntries(next.map((id) => [id, ""])),
+            ...current,
+          }));
+        });
     },
-    [resource],
+    [can, organization, resource],
   );
   const name = React.useCallback(
     (id: unknown) =>
@@ -252,7 +267,12 @@ export function useNames(
         : ""),
     [names, organization],
   );
-  return { load, name };
+  /** Still being read: show nothing yet, rather than a stand-in that changes a moment later. */
+  const loading = React.useCallback(
+    (id: unknown) => Boolean(str(id)) && !(str(id) in names),
+    [names],
+  );
+  return { load, name, loading };
 }
 
 export const workspaceKey = (id: string) => ["marketplace-request", id];

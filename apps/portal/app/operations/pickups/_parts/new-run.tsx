@@ -11,13 +11,21 @@ import { usePortal, type Row } from "../../../_kit/client";
 import { text } from "../../../resources/_parts/spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
 
-/** What the ticked pickups already say about the run: their branch, and the day of the earliest one. */
+/** What the ticked pickups already say about the run: their branch, the day of the earliest one, and the hours that cover that day. */
 export function suggestRun(rows: Row[], timeZone: string, now = new Date()) {
   const branches = new Set(rows.map((row) => text(row.branch_id)));
   const today = toZonedInput(now.toISOString(), timeZone).slice(0, 10);
   const first = rows.map((row) => text(row.requested_window_start_at)).filter(Boolean).sort()[0];
   const day = first ? toZonedInput(first, timeZone).slice(0, 10) : today;
-  return { branch: branches.size === 1 ? [...branches][0]! : "", date: day < today ? today : day };
+  const past = day < today;
+  const local = (key: string) =>
+    past || !first ? [] : rows.map((row) => toZonedInput(text(row[key]), timeZone)).filter((value) => value.startsWith(day)).map((value) => value.slice(11, 16)).sort();
+  return {
+    branch: branches.size === 1 ? [...branches][0]! : "",
+    date: past ? today : day,
+    start: local("requested_window_start_at")[0] ?? "",
+    end: local("requested_window_end_at").at(-1) ?? "",
+  };
 }
 
 export function NewRun({ rows, onClose, onDone, wavesHref }: { rows: Row[]; onClose: () => void; onDone: () => Promise<void>; wavesHref: string }) {
@@ -25,7 +33,7 @@ export function NewRun({ rows, onClose, onDone, wavesHref }: { rows: Row[]; onCl
   const { timeZone } = usePortal();
   const router = useRouter();
   const { toast } = useToast();
-  const [form, setForm] = React.useState(() => ({ ...suggestRun(rows, timeZone), start: "", end: "" }));
+  const [form, setForm] = React.useState(() => suggestRun(rows, timeZone));
   const [key, setKey] = React.useState(() => crypto.randomUUID());
   const [checked, setChecked] = React.useState(false);
   const [saving, setSaving] = React.useState(false);

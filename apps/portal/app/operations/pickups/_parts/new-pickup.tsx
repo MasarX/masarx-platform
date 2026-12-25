@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
@@ -54,6 +54,16 @@ export function pickupInput(form: PickupForm, organizationId: string, timeZone: 
   };
 }
 
+/** Where this sender was collected from last time; most senders ship from one place. */
+export function lastAddress(rows: Row[], sender: string): Partial<PickupForm> | null {
+  const last = rows
+    .filter((row) => sender && row.sender_id === sender && text(row.origin_line1))
+    .sort((a, b) => text(b.requested_window_start_at).localeCompare(text(a.requested_window_start_at)))[0];
+  return last ? Object.fromEntries(ADDRESS.map((key) => [key, text(last[`origin_${key}`]) || EMPTY[key]])) : null;
+}
+
+const COUNTRIES = ["SA", "AE", "BH", "KW", "OM", "QA", "EG", "JO"];
+
 /** Every client, sender or branch the person may choose, a page at a time. */
 async function choices(resource: string, filters: Record<string, string> = {}): Promise<Row[]> {
   const ui = createUiClient();
@@ -73,6 +83,9 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
   const t = useTranslations("portal.pickups.new");
   const { organization, scopeType, scopeId, timeZone } = usePortal();
   const { toast } = useToast();
+  const locale = useLocale();
+  const queries = useQueryClient();
+  const [reused, setReused] = React.useState(false);
   const ownSender = scopeType === "sender" ? scopeId : null;
   const ownClient = scopeType === "client" ? scopeId : null;
   const [form, setForm] = React.useState<PickupForm>({ ...EMPTY, client: ownClient ?? "", sender: ownSender ?? "" });
@@ -101,6 +114,15 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
     setForm((current) => ({ ...current, ...patch }));
     setKey(crypto.randomUUID());
   };
+  const pickSender = (sender: string) => {
+    const known = queries.getQueriesData<{ rows: Row[] }>({ queryKey: ["portal-pickups", "requests"] }).flatMap(([, data]) => data?.rows ?? []);
+    const address = lastAddress(known, sender);
+    // Never replaces an address someone typed.
+    const free = reused || !form.line1.trim();
+    set({ sender, ...(free && address ? address : {}) });
+    if (free) setReused(Boolean(address));
+  };
+  const country = new Intl.DisplayNames([locale], { type: "region" });
   const close = () => (saving ? undefined : dirty ? setLeaving(true) : onClose());
 
   const submit = async (event: React.FormEvent) => {
@@ -138,7 +160,7 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
   };
   const select = (name: "client" | "sender" | "branch", rows: Row[] | undefined, none: string, needed = false, disabled = false) => (
     <Field htmlFor={`pickup-${name}`} label={t(`fields.${name}`)} optional={needed ? undefined : t("optional")} error={(problems as string[]).includes(name) ? t(`errors.${name}`) : undefined}>
-      <select className={fieldClasses} value={form[name]} disabled={disabled} onChange={(event) => set({ [name]: event.target.value, ...(name === "client" ? { sender: "", branch: "" } : {}) })}>
+      <select className={fieldClasses} value={form[name]} disabled={disabled} onChange={(event) => (name === "sender" ? pickSender(event.target.value) : set({ [name]: event.target.value, ...(name === "client" ? { sender: "", branch: "" } : {}) }))}>
         <option value="">{none}</option>
         {(rows ?? []).map((row) => <option key={String(row.id)} value={String(row.id)}>{nameOf(row)}</option>)}
       </select>
@@ -169,6 +191,7 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
           )}
           <section className="flex flex-col gap-4" aria-labelledby="pickup-where">
             <h3 id="pickup-where" className={heading}>{t("where")}</h3>
+            <p role="status" className="-mt-3 text-[13px] text-ui-subtle empty:hidden">{reused ? t("reused") : null}</p>
             <div className="grid gap-4 sm:grid-cols-2">
               {input("line1", { needed: true, autoComplete: "off", className: "sm:col-span-2" })}
               {input("building_number")}
@@ -177,7 +200,11 @@ export function NewPickup({ onClose, onDone }: { onClose: () => void; onDone: ()
               {input("city", { needed: true })}
               {input("province")}
               {input("postal_code", { inputMode: "numeric" })}
-              {input("country")}
+              <Field htmlFor="pickup-country" label={t("fields.country")}>
+                <select className={fieldClasses} value={form.country} onChange={(event) => set({ country: event.target.value })}>
+                  {[...new Set([...COUNTRIES, form.country])].filter(Boolean).map((code) => <option key={code} value={code}>{/^[A-Z]{2}$/.test(code) ? country.of(code) : code}</option>)}
+                </select>
+              </Field>
               {input("additional_directions", { className: "sm:col-span-2" })}
             </div>
           </section>

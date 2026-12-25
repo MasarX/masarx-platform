@@ -7,7 +7,7 @@
   "yes": "Yes",
   "no": "No",
   "none": "None",
-  "open": "Open",
+  "open": "Open full page",
   "close": "Close",
   "cancel": "Cancel",
   "download": "Download",
@@ -25,7 +25,7 @@
   "actionsFor": "Actions for {count, plural, one {# record} other {# records}}",
   "actionsFailed": "Actions could not be loaded. Reload the page to use them.",
   "confirmAction": "This applies to the selected records.",
-  "denied": "You do not have access to this list. Ask an administrator if you need it.",
+  "denied": "You can’t open this page. Ask your administrator if you need it.",
   "signedOut": "Your session ended. Sign in again to continue.",
   "signIn": "Sign in",
   "tryAgain": "Try again",
@@ -74,7 +74,8 @@
     "owner": "Owner",
     "nobody": "Nobody",
     "note": "Note",
-    "none": "Nothing needs attention here."
+    "none": "Nothing needs attention here.",
+    "zones": "In {actual}, belongs in {expected}"
   },
   "assign": {
     "driver": "Assign driver",
@@ -348,7 +349,8 @@
     "task_type_key": "Task",
     "resource_type": "About",
     "canonical_district_id": "District",
-    "resource_id": "Shipment"
+    "resource_id": "Shipment",
+    "os_version": "System version"
   },
   "words": {
     "address_invalid": "Wrong address",
@@ -368,8 +370,8 @@
     "pending": "Waiting",
     "in_progress": "On the way",
     "completed": "Finished",
-    "canceled": "Canceled",
-    "cancelled": "Canceled",
+    "canceled": "Cancelled",
+    "cancelled": "Cancelled",
     "planned": "Planned",
     "failed": "Failed",
     "closed": "Closed",
@@ -435,7 +437,7 @@
     "reschedule": "Reschedule",
     "hold_at_branch": "Hold at the branch",
     "return_to_sender": "Return to sender",
-    "cancel": "Cancel",
+    "cancel": "Cancel the shipment",
     "sealed": "Sealed",
     "bag": "Bag",
     "cage": "Cage",
@@ -460,7 +462,8 @@
     "arrival": "Arrival",
     "receive": "Receive",
     "route_load": "Loaded on the route",
-    "proof": "Proof"
+    "proof": "Proof",
+    "return_to_branch_intake": "Returned to the branch"
   },
   "inputs": {
     "resolution_action": "What happens next?",
@@ -473,7 +476,7 @@
     "task_id": "Task number",
     "notes": "Note",
     "override_reason": "Why keep it in another zone?",
-    "requested_zone_id": "Zone number",
+    "requested_zone_id": "Zone to keep it in",
     "refusal_reason": "Why?",
     "response_notes": "Note",
     "received_shipment_count": "Received",
@@ -492,93 +495,118 @@
   "placeholders": {
     "resolution_action": "Choose",
     "barcode": "Scan or type",
-    "requested_zone_id": "Empty keeps the current zone"
+    "requested_zone_id": "The zone it is in now"
   },
   "commands": {
     "dispatch_exception_review": {
       "complete": {
         "label": "Resolve",
         "text": "The choice is recorded on the shipment and the exception is closed.",
-        "title": "Resolve this exception"
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
       }
     },
     "dispatch_exception_review_mine": {
       "complete": {
         "label": "Resolve",
         "text": "The choice is recorded on the shipment and the exception is closed.",
-        "title": "Resolve this exception"
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
       }
     },
     "sla_deadline_alerts": {
       "complete": {
         "label": "Resolve",
         "text": "The choice is recorded on the shipment and the exception is closed.",
-        "title": "Resolve this exception"
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
       }
     },
     "unassigned_exceptions": {
       "claim": {
-        "label": "Take it"
+        "label": "Take it",
+        "done": "{count, plural, one {It is yours now.} other {# are yours now.}}",
+        "title": "Take this exception?",
+        "titleMany": "Take {count} exceptions?",
+        "text": "You become the owner, so nobody else works on it."
       }
     },
     "mis_sort_exceptions": {
       "resolve_reassign": {
         "label": "Move to the right basket",
         "text": "The shipment leaves this basket and goes to the one it belongs in.",
-        "title": "Move this shipment?"
+        "title": "Move this shipment?",
+        "titleMany": "Move {count} shipments?",
+        "done": "{count, plural, one {Shipment moved.} other {# shipments moved.}}"
       }
     },
     "wrong_zone_exceptions": {
       "resolve_reassign": {
         "label": "Move to the right zone",
         "text": "The shipment leaves this basket and goes to its own zone.",
-        "title": "Move this shipment?"
+        "title": "Move this shipment?",
+        "titleMany": "Move {count} shipments?",
+        "done": "{count, plural, one {Shipment moved.} other {# shipments moved.}}"
       },
       "request_zone_override": {
         "label": "Ask to keep the zone",
         "text": "A manager reviews your request before the zone changes.",
-        "title": "Keep it in another zone?"
+        "title": "Keep it in another zone?",
+        "titleMany": "Keep {count} shipments in another zone?",
+        "done": "Request sent."
       }
     },
     "route_plans": {
       "solve_sequence": {
         "label": "Find the best order",
         "text": "The stops of this plan are put in a new order.",
-        "title": "Reorder the stops?"
+        "title": "Reorder the stops?",
+        "titleMany": "Reorder the stops of {count} plans?",
+        "done": "{count, plural, one {Order requested. The plan updates when it is ready.} other {Order requested for # plans.}}"
       },
       "publish": {
         "label": "Publish",
         "text": "The plan is locked and drivers can see it.",
-        "title": "Publish this plan?"
+        "title": "Publish this plan?",
+        "titleMany": "Publish {count} plans?",
+        "done": "{count, plural, one {Plan published.} other {# plans published.}}"
       }
     },
     "route_runs": {
       "acknowledge_assignment": {
         "label": "Mark as seen",
         "text": "The driver has seen this route.",
-        "title": "Mark this route as seen?"
+        "title": "Mark this route as seen?",
+        "done": "Marked as seen."
       },
       "accept_assignment": {
         "label": "Accept",
         "text": "The driver takes this route.",
-        "title": "Accept this route?"
+        "title": "Accept this route?",
+        "done": "Route accepted."
       },
       "refuse_assignment": {
         "label": "Refuse",
         "text": "The route needs another driver after this.",
-        "title": "Refuse this route?"
+        "title": "Refuse this route?",
+        "done": "Route refused."
       }
     },
     "routes": {
       "scan_load": {
         "label": "Scan a box",
         "text": "Records one box as loaded on this route.",
-        "title": "Scan a box onto this route"
+        "title": "Scan a box onto this route",
+        "done": "Box loaded."
       },
       "confirm_departure": {
         "label": "Confirm departure",
         "text": "The route leaves only when every box is scanned.",
-        "title": "Confirm departure?"
+        "title": "Confirm departure?",
+        "done": "Departure confirmed."
       }
     },
     "route_stops": {
@@ -591,30 +619,37 @@
     "warehouse_transfers": {
       "dispatch": {
         "label": "Send",
-        "text": "The transfer starts: pack, send, receive, count.",
-        "title": "Send this transfer?"
+        "text": "The branch is asked to pack it. It leaves when it is scanned out.",
+        "title": "Send this transfer?",
+        "titleMany": "Send {count} transfers?",
+        "done": "{count, plural, one {Sent for packing.} other {# transfers sent for packing.}}"
       },
       "scan_departure": {
-        "label": "Scan departure",
+        "label": "Scan out",
         "text": "Records what leaves the branch.",
-        "title": "Scan what is leaving"
+        "title": "Scan what is leaving",
+        "done": "Departure recorded."
       },
       "scan_arrival": {
         "label": "Receive",
         "text": "Records what arrived at the branch.",
-        "title": "Scan what arrived"
+        "title": "Scan what arrived",
+        "done": "Arrival recorded. Count what came in next."
       },
       "reconcile_destination": {
         "label": "Count",
         "text": "Missing and damaged shipments are followed up after this.",
-        "title": "How many arrived?"
+        "title": "How many arrived?",
+        "done": "Count saved."
       }
     },
     "user_devices": {
       "revoke": {
         "label": "Remove access",
         "text": "The driver app stops working on this device until it is signed in again.",
-        "title": "Remove this device?"
+        "title": "Remove this device?",
+        "titleMany": "Remove {count} devices?",
+        "done": "{count, plural, one {Access removed.} other {Access removed from # devices.}}"
       }
     },
     "return_to_branch": {
@@ -716,5 +751,43 @@
         "label": "Publish availability"
       }
     }
+  },
+  "openShipment": "Open shipment",
+  "shipmentOf": "Shipment",
+  "unnamed": {
+    "record": "Record {code}",
+    "branch": "Branch {code}",
+    "user": "Colleague {code}",
+    "client": "Client {code}",
+    "sender": "Sender {code}",
+    "zone": "Zone {code}",
+    "shipment": "Shipment {code}",
+    "route": "Route {code}",
+    "transfer": "Transfer {code}",
+    "recipient": "Recipient {code}",
+    "unit": "Cage {code}",
+    "vehicle": "Vehicle {code}"
+  },
+  "run": {
+    "done": "{count, plural, one {Done.} other {Done for # records.}}",
+    "waiting": "{count, plural, one {Sent to a manager for approval.} other {# sent to a manager for approval.}}",
+    "failed": "This did not work. Try again.",
+    "blocked": "Your delivery rules do not allow this here. Choose another step.",
+    "notScanned": "Some boxes on this route are not scanned yet.",
+    "taken": "{count, plural, one {Someone else already took it.} other {Someone else already took # of these.}}",
+    "partly": "{count} of {total} did not go through.",
+    "notDone": "Not done",
+    "progress": "{done} of {total}",
+    "loading": "Loading",
+    "choicesFailed": "We could not load the choices.",
+    "optional": "optional",
+    "needed": "Fill this in.",
+    "chooseNeeded": "Choose what happens next.",
+    "scanNeeded": "Scan or type a barcode.",
+    "numberNeeded": "Enter a whole number.",
+    "listed": "{count, plural, one {# shipment on the list} other {# shipments on the list}}",
+    "scanned": "{count, plural, one {# box scanned. Last one:} other {# boxes scanned. Last one:}}",
+    "nothingForAll": "Nothing here can be done for all of these at once. Choose records that are at the same step.",
+    "packedWait": "Packed. You can scan it out in about a minute."
   }
 }

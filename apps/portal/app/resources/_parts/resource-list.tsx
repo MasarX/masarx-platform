@@ -3,13 +3,13 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient } from "@masarx/api";
+import { createUiClient, type UiCommandDefinition } from "@masarx/api";
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger, formatUiError } from "@masarx/ui/client";
 import Link from "next/link";
 import { ActionButton, ActionLink, buttonClasses, Chip, Facts, Icon, Notice, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row, type WorkbenchView } from "../../_kit/client";
 import { LinkTabs, type LinkTab } from "./link-tabs";
-import { BulkDialog, hasActions, ResourceActions } from "./resource-actions";
+import { BulkDialog, ResourceActions, useBulk } from "./resource-actions";
 import { isStatusKey, record, statusTone, text, type ResourceSpec } from "./spec";
 import { useProfile } from "./use-profile";
 
@@ -25,6 +25,8 @@ export type ListHead = {
   main?: { href: string; label: string; testId?: string };
   extra?: { href: string; label: string }[];
   empty?: string;
+  /** Records here are made by the system, so there is nothing to import. */
+  noImport?: boolean;
 };
 
 export function MoreLists({ items }: { items: { href: string; label: string }[] }) {
@@ -52,9 +54,15 @@ export function MoreLists({ items }: { items: { href: string; label: string }[] 
 /** Any registry list: the same screen whatever the resource, with its own words where the product has them. */
 export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHead }) {
   const t = useTranslations("portal.operations");
-  const { href } = usePortal();
+  const { can, href } = usePortal();
+  const importHref = head.noImport ? null : spec.importHref;
   const { profile, fields } = useProfile(spec);
-  const [picked, setPicked] = React.useState<Row[] | null>(null);
+  const [picked, setPicked] = React.useState<{ rows: Row[]; command: UiCommandDefinition | null } | null>(null);
+  const { direct, others } = useBulk(spec);
+  const bulk = [
+    ...direct.map((command) => ({ label: command.label, icon: "check" as const, run: (rows: Row[]) => setPicked({ rows, command }) })),
+    ...(others ? [{ label: t("actions"), icon: "more" as const, run: (rows: Row[]) => setPicked({ rows, command: null }) }] : []),
+  ];
   const id = (row: Row) => String(row[spec.idKey] ?? "");
   const open = (row: Row) => `${head.path}${head.path.includes("?") ? "&" : "?"}id=${encodeURIComponent(id(row))}`;
   const own: WorkbenchView<Row>[] = profile.views ?? (spec.views.length ? [{ key: "all", label: t("views.all") }] : []);
@@ -66,11 +74,11 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
       <PageHead
         title={head.title}
         actions={
-          head.main || head.extra?.length || head.more?.length || spec.importHref ? (
+          head.main || head.extra?.length || head.more?.length || importHref ? (
             <>
               <MoreLists items={head.more ?? []} />
               {head.extra?.map((link) => <ActionLink key={link.href} href={href(link.href)}>{link.label}</ActionLink>)}
-              {spec.importHref ? <ActionLink href={spec.importHref} icon="upload" data-testid="portal-resource-import">{t("import")}</ActionLink> : null}
+              {importHref ? <ActionLink href={importHref} icon="upload" data-testid="portal-resource-import">{t("import")}</ActionLink> : null}
               {head.main ? <ActionLink href={head.main.href} kind="main" icon="plus" data-testid={head.main.testId}>{head.main.label}</ActionLink> : null}
             </>
           ) : null
@@ -104,10 +112,10 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
         groups={profile.groups}
         columns={profile.columns}
         href={open}
-        bulk={hasActions(spec) || spec.key === "route_stops" ? [{ label: t("actions"), icon: "check", run: setPicked }] : undefined}
+        bulk={bulk.length ? bulk : undefined}
         panel={(row) => (
           <>
-            <ResourceActions spec={spec} rows={[row]} testIdPrefix="portal-resource-panel-actions" />
+            <ResourceActions spec={spec} rows={[row]} nameOf={profile.title} testIdPrefix="portal-resource-panel-actions" lead={!head.main} />
             <Facts
               items={shown.slice(1).flatMap((column) => {
                 const plain = column.value?.(row);
@@ -117,13 +125,16 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
               })}
             />
             {spec.key === "routes" ? <RouteStops routeId={id(row)} fields={fields} /> : null}
-            <ActionLink href={open(row)} data-testid="portal-resource-open">{t("open")}</ActionLink>
+            <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
+              {profile.shipment?.(row) && can("shipments.read") ? <ActionLink href={href(`/resources/shipments?id=${encodeURIComponent(profile.shipment(row))}`)} icon="package">{t("openShipment")}</ActionLink> : null}
+              <ActionLink href={open(row)} kind={profile.shipment ? "quiet" : "line"} data-testid="portal-resource-open">{t("open")}</ActionLink>
+            </div>
           </>
         )}
         empty={head.empty}
         testId="portal-resource-table"
       />
-      {picked ? <BulkDialog spec={spec} rows={picked} onClose={() => setPicked(null)} /> : null}
+      {picked ? <BulkDialog spec={spec} {...picked} nameOf={profile.title} onClose={() => setPicked(null)} /> : null}
     </Screen>
   );
 }

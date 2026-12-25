@@ -21,7 +21,7 @@ const TONES: Record<string, Tone> = {
   materialized: "info",
   executing: "info",
   in_execution: "info",
-  completed: "info",
+  completed: "success",
   settled: "success",
   accepted: "success",
   submitted: "info",

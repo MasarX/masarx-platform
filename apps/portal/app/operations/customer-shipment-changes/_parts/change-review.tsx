@@ -26,7 +26,8 @@ export function useChangeWords() {
 }
 
 /** What the customer asked for next to what the shipment has now, and the decision. Give it the request id as `key`. */
-export function ChangeReview({ change, wide = false, testIdPrefix }: { change: Change; wide?: boolean; testIdPrefix: string }) {
+/** `full` is the address of the request's own page, for the side panel. */
+export function ChangeReview({ change, wide = false, full, testIdPrefix }: { change: Change; wide?: boolean; full?: string; testIdPrefix: string }) {
   const t = useTranslations("portal.changes.review");
   const kit = useTranslations("portal.kit.page");
   const words = useChangeWords();
@@ -142,7 +143,10 @@ export function ChangeReview({ change, wide = false, testIdPrefix }: { change: C
         </form>
       )}
 
-      {change.shipmentId ? <ActionLink href={href(`/resources/shipments?id=${change.shipmentId}`)} kind="quiet" icon="package">{t("openShipment")}</ActionLink> : null}
+      <div className="flex flex-wrap gap-2 empty:hidden max-md:[&>*]:flex-1">
+        {change.shipmentId ? <ActionLink href={href(`/resources/shipments?id=${change.shipmentId}`)} icon="package">{t("openShipment")}</ActionLink> : null}
+        {full ? <ActionLink href={full} kind="quiet">{t("openFull")}</ActionLink> : null}
+      </div>
       {wide ? (
         <Technical label={kit("technical")}>
           <Facts items={[{ label: t("requestId"), value: change.id, mono: true }, { label: t("shipmentId"), value: change.shipmentId, mono: true }].filter((item) => item.value)} />

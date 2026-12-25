@@ -23,6 +23,7 @@ import {
 import { useFormat, usePortal } from "../../_kit/client";
 import { ActionDialog } from "./dialog";
 import { AudienceFields, useAllowedVisibility, type Audience } from "./fields";
+import { joinFacts } from "../_partner/records";
 import { OfferDialog } from "./offer-dialog";
 import {
   accepted,
@@ -266,7 +267,7 @@ function Workspace({
           </Blank>
         </Card>
       ) : null}
-      <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))]">
+      <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))]">
         {ordered.map((offer) => {
           const offerId = str(offer.id);
           const live = LIVE_OFFER.includes(str(offer.status));
@@ -319,7 +320,7 @@ function Workspace({
                 </p>
               ) : null}
               <Facts
-                className="flex-1"
+                className="flex-1 [&_dt]:w-24 md:[&_dt]:w-24"
                 items={[
                   ...termRows.map((key) => ({
                     label: words.field(key),
@@ -443,14 +444,12 @@ function Workspace({
               str(rec(item.summary).title) ||
                 str(rec(item.summary).label) ||
                 str(request.title),
-              [
+              joinFacts(
                 partner(item),
                 format.dateTime(
                   item.completed_at || item.materialized_at || item.created_at,
                 ),
-              ]
-                .filter(Boolean)
-                .join(" · "),
+              ),
             ),
           ),
         )}
@@ -472,13 +471,11 @@ function Workspace({
                   {str(dispute.description)}
                 </bdi>
               ) : null}
-              {[
+              {joinFacts(
                 words.category(dispute.category),
                 name(dispute.opened_by_organization_id),
                 format.dateTime(dispute.created_at),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              )}
             </>,
             str(dispute.contract_id),
           ),
@@ -881,6 +878,7 @@ function AudienceDialog({
     >
       <AudienceFields
         name="release_state"
+        labelHidden={!posting}
         value={value}
         onChange={setValue}
         allowed={allowed}
