@@ -159,7 +159,7 @@ export function MobileV2RescheduleSheet(
       primary={
         <FxButton
           theme={theme}
-          variant={ready ? "chrome" : "soft"}
+          variant={ready ? "primary" : "soft"}
           full
           size="lg"
           icon="clock"

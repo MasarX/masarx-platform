@@ -205,7 +205,7 @@ Sources:
 
 | Surface element | Coverage state | Contract/source |
 | --- | --- | --- |
-| Primary sections (`#product`, `#integration`, `#how`, `#capabilities`, `#who`, `#enterprise`, `#faq`, `#contact`) | implemented | `docs/marketing/landing-v2/index.html` + `app.js` |
+| Primary sections (`#product`, `#integration`, `#how`, `#capabilities`, `#enterprise`, `#faq`, `#contact`) | implemented | `docs/marketing/landing-v2/index.html` + `app.js` |
 | Contact intake form | implemented (runtime endpoint + validation + turnstile) | `docs/marketing/landing-v2/app.js` + `LANDING_CONTACT_ENDPOINT` |
 | Public shipment tracking form (`/track/`, `/ar/track/`) | implemented (runtime endpoint) | `docs/marketing/landing-v2/track.html` + `LANDING_TRACKING_ENDPOINT` |
 | SEO/meta + social tags | implemented | `docs/marketing/landing-v2/index.html` |

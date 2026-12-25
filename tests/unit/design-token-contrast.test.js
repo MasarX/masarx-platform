@@ -107,12 +107,19 @@ const STUDIO_ACCENT = Object.fromEntries(
 );
 const studio = (name) => STUDIO_ACCENT[name] ?? `missing ${name} in ${STUDIO_CONFIG}`;
 
+// High visibility is a contrast layer over dark, so its cascade holds both.
+const WEB_THEMES = {
+  light: [':root'],
+  dark: [':root', ':root[data-theme="dark"]'],
+  'high visibility': [':root', ':root[data-theme="dark"]', ':root[data-theme="dark"][data-contrast="high"]'],
+};
+
 // [foreground, background stack (top first), minimum, where it is used]
 const SURFACES = [
   {
     name: 'shared UI',
     file: ['packages/ui/src/tokens.css', 'packages/ui/src/styles.css'],
-    themes: { light: [':root'], dark: [':root', ':root[data-theme="dark"]'] },
+    themes: WEB_THEMES,
     pairs: [
       ['--ui-ink', ['--ui-surface'], TEXT, 'body text'],
       ['--ui-ink', ['--ui-paper'], TEXT, 'page text'],
@@ -120,7 +127,22 @@ const SURFACES = [
       ['--ui-muted', ['--ui-paper'], TEXT, 'secondary text on page'],
       ['--ui-muted', ['--ui-highlight'], TEXT, 'secondary text on highlight'],
       ['--ui-accent', ['--ui-surface'], TEXT, 'links and ghost buttons'],
-      ['--ui-accent-ink', ['--ui-accent'], TEXT, 'solid button'],
+      ['--ui-action-ink', ['--ui-action'], TEXT, 'solid button'],
+      ['--ui-action-ink', ['--ui-action-hover'], TEXT, 'solid button hover'],
+      ['--ui-accent-ink', ['--ui-accent'], TEXT, 'selected option'],
+      ['--ui-subtle', ['--ui-surface'], TEXT, 'tertiary text'],
+      ['--ui-subtle', ['--ui-paper'], TEXT, 'tertiary text on page'],
+      ['--ui-border-field', ['--ui-surface'], BOUNDARY, 'field border'],
+      ['--ui-route', ['--ui-route-casing'], BOUNDARY, 'route line on its casing'],
+      ...['--ui-chrome-ink', '--ui-chrome-muted'].flatMap((ink) =>
+        ['--ui-chrome', '--ui-chrome-field'].map((bg) => [ink, [bg], TEXT, `${ink} text on ${bg}`])
+      ),
+      ...['success', 'warning', 'danger'].map((tone) => [
+        `--ui-chrome-${tone}`, ['--ui-chrome'], BOUNDARY, `${tone} mark on the dark bar`,
+      ]),
+      ...['accent', 'success', 'warning', 'danger', 'info'].map((tone) => [
+        `--ui-${tone}-soft-ink`, [`--ui-${tone}-soft`], TEXT, `${tone} chip`,
+      ]),
       ['--ui-danger-ink', ['--ui-danger'], TEXT, 'danger button'],
       ['--ui-ink', ['--ui-accent-soft'], TEXT, 'accent badge'],
       ...['success', 'warning', 'danger', 'info'].flatMap((tone) => [
@@ -133,17 +155,24 @@ const SURFACES = [
   },
   {
     name: 'Console V2',
-    file: 'apps/console-v2/src/styles/tokens.css',
-    themes: { light: [':root', ':root[data-theme="light"]'], dark: [':root', ':root[data-theme="dark"]'] },
+    // Console V2 colours alias the shared tokens, so both files make its cascade (#1692).
+    file: ['packages/ui/src/tokens.css', 'apps/console-v2/src/styles/tokens.css'],
+    themes: WEB_THEMES,
     pairs: [
       ...['--ink', '--ink-2', '--ink-3'].flatMap((ink) =>
         ['--paper', '--paper-2', '--paper-raise'].map((bg) => [ink, [bg], TEXT, `${ink} text on ${bg}`])
       ),
-      ['--ink-inv', ['--accent'], TEXT, 'primary button'],
+      ['--action-ink', ['--action'], TEXT, 'primary button'],
+      ['--action-ink', ['--action-hover'], TEXT, 'primary button hover'],
+      ['--ink-inv', ['--accent'], TEXT, 'bulk bar and count badge'],
+      ['--ink-inv', ['--danger'], TEXT, 'danger button'],
       ...['accent', 'warn', 'danger', 'info'].map((t) => [`--${t}-ink`, [`--${t}-soft`], TEXT, `${t} chip`]),
       ['--chrome-ink', ['--chrome'], TEXT, 'top bar text'],
       ['--chrome-ink-soft', ['--chrome'], TEXT, 'top bar secondary text'],
       ['--rail-ink', ['--rail-bg'], TEXT, 'navigation rail'],
+      ['--chrome-good', ['--chrome'], TEXT, 'decision name in the status bar'],
+      ['--chrome-ink-soft', ['--land'], TEXT, 'district names on the map'],
+      ...['--route', '--chrome-good', '--chrome-warn', '--chrome-danger'].map((mark) => [mark, ['--land'], BOUNDARY, 'map mark']),
       ['--accent', ['--paper'], BOUNDARY, 'focus ring'],
     ],
   },
@@ -151,7 +180,7 @@ const SURFACES = [
     // The studio paints Console V2 accents over the shared --ui-* surfaces it imports. Accent text at 4.5:1 also covers its 3:1 focus ring and borders.
     name: 'Console V2 label designer studio',
     file: ['apps/console-v2/src/styles/tokens.css', 'packages/ui/src/tokens.css'],
-    themes: { light: [':root', ':root[data-theme="light"]'], dark: [':root', ':root[data-theme="dark"]'] },
+    themes: WEB_THEMES,
     pairs: [
       ...['--ui-surface', '--ui-paper', '--paper'].map((bg) => [studio('ui-accent'), [bg], TEXT, `accent text and tabs on ${bg}`]),
       [studio('ui-accent-ink'), [studio('ui-accent')], TEXT, 'solid button'],
@@ -221,7 +250,7 @@ describe('design token contrast (WCAG 2.2 AA)', () => {
     );
     expect(imports).toContain('packages/ui/src/tokens.css');
     expect(css.match(/--ui-[\w-]+\s*:/g)).toBeNull();
-    // Inside Console V2 its accent comes from Console V2's accent family, never the shared indigo.
+    // Inside Console V2 its accent comes from Console V2's accent family, never the shared accent directly.
     expect(css.match(/var\(--ui-accent/g)).toBeNull();
     expect(STUDIO_ACCENT).toEqual({
       'ui-accent': '--accent',

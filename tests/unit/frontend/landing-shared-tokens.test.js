@@ -5,19 +5,17 @@ const {
   sharedUiTokenCss,
 } = require("../../../scripts/frontend/landing-shared-tokens");
 
-// #162 slice 3: landing names that equal a shared token alias it, and each
-// alias still resolves to the value the landing shipped before.
+// #162 slice 3: landing colour names alias the shared tokens in both themes,
+// so the landing and tracking pages follow the one palette (#1692).
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const appCss = fs.readFileSync(path.join(repoRoot, "docs/marketing/landing-v2/app.css"), "utf8");
 // The token rules sit at the top of app.css, before the first element rule.
 const tokenCss = readSharedUiTokenCss(repoRoot) + appCss.slice(0, appCss.indexOf("\n* {"));
 
 const ALIASES = {
-  light: { "--bg": "#FAFBFE", "--text": "#0F172A", "--brand": "#4F46E5", "--surface-strong": "#FFFFFF" },
-  dark: { "--bg": "#0B1121", "--text": "#F1F5F9" },
+  light: { "--bg": "#EEF4F0", "--text": "#0A1F16", "--brand": "#FFD91A", "--surface-strong": "#FFFFFF" },
+  dark: { "--bg": "#07160F", "--text": "#EAFAF1", "--brand": "#FFD91A", "--surface-strong": "#0E2219" },
 };
-// Values that really differ stay landing literals in the dark theme.
-const DARK_OVERRIDES = { "--brand": "#4F46E5", "--surface-strong": "#111827" };
 
 function themeProps(theme) {
   const selectors = new Set([":root", "html", 'html[data-variant="ai"]', `html[data-theme="${theme}"]`]);
@@ -44,14 +42,14 @@ function resolveHex(props, name) {
 describe("landing shared tokens", () => {
   test("the build copies only the shared --ui-* tokens for both themes", () => {
     const css = readSharedUiTokenCss(repoRoot);
-    expect(css).toMatch(/^:root \{\n {2}--ui-paper: 250 251 254;/);
-    expect(css).toContain(':root[data-theme="dark"] {\n  --ui-paper: 11 17 33;');
+    expect(css).toMatch(/^:root \{\n {2}--ui-paper: 238 244 240;/);
+    expect(css).toContain(':root[data-theme="dark"] {\n  --ui-paper: 7 22 15;');
     expect(css).not.toMatch(/color-scheme|--font-|--app-font-/);
     expect(() => sharedUiTokenCss(".x { --ui-paper: 1 2 3; }")).toThrow(/no ":root" block/);
   });
 
   for (const theme of ["light", "dark"]) {
-    test(`${theme} aliases resolve to the shared tokens with unchanged values`, () => {
+    test(`${theme} aliases resolve to the shared token values`, () => {
       const props = themeProps(theme);
       for (const [name, shipped] of Object.entries(ALIASES[theme])) {
         expect([name, props[name]]).toEqual([name, expect.stringMatching(/^rgb\(var\(--ui-[a-z-]+\)\)$/)]);
@@ -59,11 +57,4 @@ describe("landing shared tokens", () => {
       }
     });
   }
-
-  test("dark keeps the landing values that differ from the shared tokens", () => {
-    const props = themeProps("dark");
-    for (const [name, shipped] of Object.entries(DARK_OVERRIDES)) {
-      expect([name, resolveHex(props, name)]).toEqual([name, shipped]);
-    }
-  });
 });

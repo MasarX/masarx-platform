@@ -92,7 +92,6 @@ export function resolveFxChipTypography(input: {
 
 export type FxButtonVariant =
   | "primary"
-  | "chrome"
   | "ghost"
   | "soft"
   | "danger"
@@ -121,8 +120,6 @@ export function resolveFxButtonColors(
   switch (variant) {
     case "primary":
       return { background: theme.accent, foreground: theme.accentInk, border: theme.accent };
-    case "chrome":
-      return { background: theme.chrome, foreground: theme.onChrome, border: theme.chrome };
     case "soft":
       // U-m: the design `soft` variant (_kit.jsx:281) is a low-emphasis
       // NEUTRAL button — `{ bg: surfaceAlt, fg: ink, bd: transparent }`.
@@ -137,9 +134,9 @@ export function resolveFxButtonColors(
     case "outline-danger":
       return { background: "transparent", foreground: theme.danger, border: theme.danger };
     case "danger":
-      return { background: theme.danger, foreground: "#FFFFFF", border: theme.danger };
+      return { background: theme.danger, foreground: theme.accentInk, border: theme.danger };
     case "success":
-      return { background: theme.success, foreground: "#FFFFFF", border: theme.success };
+      return { background: theme.success, foreground: theme.accentInk, border: theme.success };
     case "ghost":
     default:
       return {

@@ -28,8 +28,8 @@ describe('Console V2 .btn--sm target size (#465)', () => {
     expect(Number(tokenMatch![1])).toBeGreaterThanOrEqual(24);
 
     const baseBtn = extractRule(COMPONENTS_CSS, '.btn');
-    expect(baseBtn).toMatch(/padding:\s*5px 9px;/);
-    expect(baseBtn).toMatch(/font-size:\s*11\.5px;/);
+    expect(baseBtn).toMatch(/padding:\s*5px 11px;/);
+    expect(baseBtn).toMatch(/font-size:\s*12px;/);
     expect(baseBtn).toMatch(/border:\s*1px solid var\(--line-2\);/);
     expect(baseBtn).not.toMatch(/min-height:\s*var\(--s-6\);/);
     expect(baseBtn).not.toMatch(/min-width:\s*var\(--s-6\);/);
@@ -38,8 +38,8 @@ describe('Console V2 .btn--sm target size (#465)', () => {
     expect(smallBtn).toMatch(/min-height:\s*var\(--s-6\);/);
     expect(smallBtn).toMatch(/min-width:\s*var\(--s-6\);/);
     expect(smallBtn).toMatch(/justify-content:\s*center;/);
-    expect(smallBtn).toMatch(/padding:\s*3px 7px;/);
-    expect(smallBtn).toMatch(/font-size:\s*11px;/);
+    expect(smallBtn).toMatch(/padding:\s*3px 8px;/);
+    expect(smallBtn).toMatch(/font-size:\s*11\.5px;/);
   });
 
   it('preserves the 24px minimum width for .btn--sm in phone page-header actions', () => {

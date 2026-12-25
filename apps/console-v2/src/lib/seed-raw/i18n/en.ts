@@ -30,6 +30,7 @@ export const en = {
       system: 'Theme: system (click to cycle)',
       light: 'Theme: light (click to cycle)',
       dark: 'Theme: dark (click to cycle)',
+      hivis: 'Theme: high visibility (click to cycle)',
     },
   },
   nav: {
