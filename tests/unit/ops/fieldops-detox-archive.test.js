@@ -31,6 +31,12 @@ test('reads the exact repository pin, tarball URL and 128-hex archive digest fro
   expect(run('--json')).toBe(JSON.stringify(expected) + '\n');
 });
 
+test('the Detox test runner loads with the installed dependency versions', () => {
+  // Detox needs the CommonJS files of stream-json 1.x. A root override to a newer major stops every run at startup.
+  const load = "require('detox/internals'); require('./node_modules/detox/src/logger/utils/streams/DetoxJSONLParser.js')";
+  expect(() => execFileSync(process.execPath, ['-e', load], { cwd: root, stdio: 'pipe' })).not.toThrow();
+});
+
 test('reads a supplied repository root and accepts exact prerelease and build identifiers', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-detox-lock-'));
   const prerelease = '20.52.0-rc.1+build.02';
