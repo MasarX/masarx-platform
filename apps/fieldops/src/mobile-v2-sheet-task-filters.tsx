@@ -110,6 +110,8 @@ export function MobileV2TaskFiltersSheet(
       title={props.title ?? copy.defaultTitle}
       subtitle={props.resultLabel === undefined
         ? activeSubtitle
+        : props.activeCount === 0
+        ? props.resultLabel
         : copy.subtitleWithResult.replace("{active}", () => activeSubtitle).replace("{result}", () => props.resultLabel ?? "")}
       style={props.style}
       secondary={

@@ -72,8 +72,8 @@ const LEAD_GLYPH_PX = 22;
 // slot whose glyph centre sat 10px from the slot start.
 const POD_BACK_SLOT_PX = 28;
 const POD_BACK_GLYPH_CENTRE_PX = 10;
-// The Stop detail call and WhatsApp tiles are 38px; the map controls are 40px tiles.
-const STOP_TILE_PX = 38;
+// The Stop detail call and WhatsApp tiles are 48px; the map controls are 40px tiles.
+const STOP_TILE_PX = 48;
 const MAP_TILE_PX = 40;
 
 const theme = MOBILE_V2_THEMES.hivis;
@@ -373,13 +373,14 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     for (const label of [strings.detail.call, strings.stop.whatsapp]) {
       const { g, button } = rendered(label);
       expectTapBox(g, STOP_TILE_PX);
-      // The tiles stack in a column (no vertical overhang, so their boxes never overlap).
-      // The column is the last item in the card's top row: its start faces the row's
-      // column gap and its end the card's padding (the row fills the card's FxCol).
-      const column = button.parentElement;
-      const row = column?.parentElement ?? null;
+      // The tiles sit side by side at the end of the card's top row. They fill their slot,
+      // so neither box may grow past the gap between them or the card's padding.
+      const pair = button.parentElement;
+      const row = pair?.parentElement ?? null;
       const card = row?.parentElement?.parentElement ?? null;
-      expect(row?.lastElementChild).toBe(column);
+      expect(row?.lastElementChild).toBe(pair);
+      expect(nativeStyle(pair).flexDirection).toBe("row");
+      expect(num(nativeStyle(pair), "columnGap")).toBeGreaterThanOrEqual(8);
       expect(nativeStyle(row).flexDirection).toBe("row");
       expect(nativeStyle(row?.parentElement ?? null).flexDirection).toBe("column");
       expectWithin(g, num(nativeStyle(row), "columnGap"), num(nativeStyle(card), "padding"));

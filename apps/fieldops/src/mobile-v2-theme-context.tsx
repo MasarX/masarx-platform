@@ -13,6 +13,8 @@
 
 import * as React from "react";
 import { I18nManager, Platform, View } from "react-native";
+
+import { FIELDOPS_WEB_TEXT_SIDE_VAR } from "./mobile-v2-text";
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
 import type { MobileDisplayPolicy } from "./mobile-shell-display";
@@ -144,6 +146,7 @@ export function MobileV2ThemeProvider(props: MobileV2ThemeProviderProps): React.
     if (!root) return;
     root.dir = direction;
     root.lang = locale;
+    root.style.setProperty(FIELDOPS_WEB_TEXT_SIDE_VAR, direction === "rtl" ? "right" : "left");
   }, [direction, locale]);
 
   const { displayPolicy } = props;

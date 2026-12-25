@@ -1077,6 +1077,8 @@ export interface FxListRowProps {
   readonly chevron?: boolean;
   readonly selected?: boolean;
   readonly disabled?: boolean;
+  /** Why the action cannot run now. The row stays focusable, reads as disabled and shows this text; it needs a `testID`. */
+  readonly unavailableReason?: string;
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
   readonly accessibilityHint?: string;
@@ -1085,6 +1087,8 @@ export interface FxListRowProps {
 
 export function FxListRow(props: FxListRowProps): React.ReactElement {
   const t = props.theme;
+  const unavailable = props.unavailableReason !== undefined && props.unavailableReason.trim() !== "";
+  const reasonId = unavailable ? `${props.testID}-reason` : undefined;
   const rowStyle: ViewStyle = {
     minHeight: 56,
     paddingVertical: MOBILE_V2_SPACING["2xl"],
@@ -1100,7 +1104,7 @@ export function FxListRow(props: FxListRowProps): React.ReactElement {
       <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
         <Text
           style={{
-            color: props.titleTone === "danger" ? t.danger : t.ink,
+            color: unavailable ? t.muted : props.titleTone === "danger" ? t.danger : t.ink,
             fontSize: 15,
             fontFamily: props.titleMono === true ? MOBILE_V2_FONT_MONO : MOBILE_V2_FONT_SANS,
             fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
@@ -1113,14 +1117,40 @@ export function FxListRow(props: FxListRowProps): React.ReactElement {
             {props.sub}
           </Text>
         ) : null}
+        {unavailable ? (
+          <Text
+            nativeID={reasonId}
+            testID={reasonId}
+            style={{ color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}
+          >
+            {props.unavailableReason}
+          </Text>
+        ) : null}
         {props.children}
       </View>
-      {props.right}
+      {props.right !== undefined ? <View>{props.right}</View> : null}
       {props.selected === true ? <FxIcon name="check" size={18} color={t.accent} /> : null}
       {props.chevron === true ? <FxIcon name="chevron-right" size={16} color={t.muted} /> : null}
     </>
   );
   if (props.onPress === undefined) return <View testID={props.testID} style={rowStyle}>{content}</View>;
+  // As in FxButton: react-native-web's Pressable drops the disabled state or the focus stop.
+  if (unavailable) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel ?? props.title}
+        accessibilityHint={props.unavailableReason}
+        accessibilityState={{ disabled: true }}
+        {...({ "aria-disabled": true, tabIndex: 0, "aria-describedby": reasonId } as object)}
+        testID={props.testID}
+        style={rowStyle}
+      >
+        {content}
+      </View>
+    );
+  }
   return (
     <Pressable
       testID={props.testID}

@@ -165,11 +165,18 @@ type NodeProps = {
   readonly onPress?: () => void;
 };
 
+// The rows are drawn by FxListRow, so read what it renders.
+function listRow(node: React.ReactElement): React.ReactNode {
+  return typeof node.type === "function" && node.type.name === "FxListRow"
+    ? (node.type as (props: unknown) => React.ReactNode)(node.props)
+    : null;
+}
+
 function collectNodeProps(node: unknown): NodeProps[] {
   if (Array.isArray(node)) return node.flatMap(collectNodeProps);
   if (!React.isValidElement<NodeProps>(node)) return [];
   const props = node.props;
-  return [props, ...Object.values(props).flatMap(collectNodeProps)];
+  return [props, ...Object.values(props).flatMap(collectNodeProps), ...collectNodeProps(listRow(node))];
 }
 
 const stop: MobileV2StopDetail = Object.freeze({
@@ -190,7 +197,8 @@ const stop: MobileV2StopDetail = Object.freeze({
 });
 
 function parcelRow(nodes: NodeProps[], parcel: MobileV2StopParcel): NodeProps | undefined {
-  return nodes.find((n) => n.accessibilityLabel === `Parcel ${parcel.code} pending`);
+  // The rendered row, not the FxListRow element that carries the same label.
+  return nodes.find((n) => n.accessibilityLabel === `Parcel ${parcel.code} pending` && n.accessibilityState !== undefined);
 }
 
 describe("MobileV2StopScreen parcel picker (#1718)", () => {
