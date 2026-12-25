@@ -112,8 +112,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: ReviewPayload;
   try {
-    payload = (await parseRequestBody(req)).json as ReviewPayload;
+    payload = (await parseRequestBody(req, { maxBytes: 16 * 1024 })).json as ReviewPayload;
   } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } });
+    }
     const message = error instanceof Error ? error.message : "invalid_json";
     return json(400, { ok: false, error: { code: "invalid_json", message } });
   }

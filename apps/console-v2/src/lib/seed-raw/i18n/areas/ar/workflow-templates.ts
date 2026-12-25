@@ -204,6 +204,7 @@ const messages: CatalogShape<typeof English> = {
       updatePermission: 'تلزم صلاحية تحديث سير العمل لتحديث خطوات سير العمل',
       createPermission: 'تلزم صلاحية تحديث سير العمل لإنشاء خطوات سير العمل',
       duplicatePermission: 'تلزم صلاحية تحديث سير العمل لتكرار خطوات سير العمل',
+      sharedReadOnly: 'تستخدم كل المؤسسات هذا القالب المشترك. انشر نسخة منه لتعديله.',
       stepUpdated: 'حُدّثت الخطوة',
       stepUpdateFailed: 'تعذّر حفظ تحديث الخطوة. راجع الخطوة وحاول مرة أخرى.',
     },

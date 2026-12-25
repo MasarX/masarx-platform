@@ -40,7 +40,7 @@ function show(node: React.ReactNode, { locale = "en" as "en" | "ar", capabilitie
     <NextIntlClientProvider locale={locale} messages={messages(locale)} timeZone="UTC">
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ToastHost>
-          <PortalContextProvider value={{ basePath: "/portal", timeZone: "UTC", organization: null, scopeType: "tenant", scopeId: null, capabilities }}>
+          <PortalContextProvider value={{ basePath: "/portal", userId: "user-1", timeZone: "UTC", organization: null, scopeType: "tenant", scopeId: null, capabilities }}>
             {node}
           </PortalContextProvider>
         </ToastHost>

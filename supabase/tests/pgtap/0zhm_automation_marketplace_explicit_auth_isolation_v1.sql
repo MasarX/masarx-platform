@@ -17,8 +17,9 @@ BEGIN
   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',TRUE);
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
   INSERT INTO public.organizations(id,name,slug) VALUES(org,'Auth isolation fixture','auth-isolation-'||org);
-  INSERT INTO public.providers(id,organization_id,name,provider_type,enabled) VALUES
-    (provider_a,org,'Auth isolation A','http',TRUE),(provider_b,org,'Auth isolation B','http',TRUE);
+  INSERT INTO public.providers(id,organization_id,name,provider_type,enabled,metadata) VALUES
+    (provider_a,org,'Auth isolation A','http',TRUE,'{"base_url":"https://provider.example.invalid"}'),
+    (provider_b,org,'Auth isolation B','http',TRUE,'{"base_url":"https://provider.example.invalid"}');
   INSERT INTO public.provider_auth_configs(id,provider_id,auth_type,credentials,created_at) VALUES
     (legacy_a,provider_a,'api_key','{"api_key":"synthetic-legacy-a"}',clock_timestamp()-INTERVAL '1 day'),
     (legacy_b,provider_b,'api_key','{"api_key":"synthetic-legacy-b"}',clock_timestamp()-INTERVAL '1 day');
@@ -30,7 +31,8 @@ BEGIN
   RETURN NEXT ok((SELECT marketplace_explicit_only FROM public.provider_auth_configs WHERE id=owned_a),'actual connection sync durably marks its newer runtime credential');
   INSERT INTO public.outbound_calls(id,call_type,target_type,target_id,method,url,headers,body,context)
     VALUES(job,'provider_api','provider',provider_a,'POST','https://provider.example.invalid/operation','{}','{}',
-      '{"auth":{"mode":"api_key_header","auth_type":"api_key","header":"x-api-key","credential_key":"api_key"}}');
+      '{"auth":{"mode":"api_key_header","auth_type":"api_key","header":"x-api-key","credential_key":"api_key"}}'::jsonb
+        ||jsonb_build_object('organization_id',org));
   RETURN NEXT is(public.get_job_call_spec(job)#>>'{headers,x-api-key}','synthetic-legacy-a','actual ingress-wrapped dispatch ignores newer owned credentials implicitly');
 
   UPDATE public.outbound_calls
@@ -56,6 +58,9 @@ BEGIN
 
   UPDATE public.outbound_calls SET context=jsonb_set(context,'{auth,auth_config_id}',to_jsonb(owned_a::text),TRUE) WHERE id=job;
   RETURN NEXT is(public.get_job_call_spec(job)#>>'{headers,x-api-key}','synthetic-owned-a','explicit installer-owned credential selection still works');
+  UPDATE public.outbound_calls SET context=jsonb_set(context,'{auth,auth_config_id}',to_jsonb(legacy_b::text),TRUE) WHERE id=job;
+  RETURN NEXT throws_ok(format('SELECT public.get_job_call_spec(%L::uuid)',job),'42501','outbound_credential_not_allowed','an explicit credential of another provider is refused');
+  UPDATE public.outbound_calls SET context=jsonb_set(context,'{auth,auth_config_id}',to_jsonb(owned_a::text),TRUE) WHERE id=job;
   PERFORM public.integration_connection_rotate_v1(connection,'{"api_key":"synthetic-rotated"}',FALSE,NULL);
   RETURN NEXT is(public.get_job_call_spec(job)#>>'{headers,x-api-key}','synthetic-rotated','explicit selection follows actual credential rotation');
   UPDATE public.outbound_calls SET context=context #- '{auth,auth_config_id}' WHERE id=job;
@@ -64,7 +69,7 @@ BEGIN
   definition:=pg_get_functiondef('public.workflow_intake_api_gateway_base_v1(text,text,text,text,jsonb,jsonb)'::regprocedure);
   query:=substring(definition FROM 'SELECT count\(\*\) INTO v_auth_config_count[[:space:]]+FROM public.provider_auth_configs[^;]+;');
   IF query IS NULL THEN RAISE EXCEPTION 'Expected effective gateway selector missing'; END IF;
-  query:=replace(replace(replace(query,'INTO v_auth_config_count',''),'v_provider_id',quote_literal(provider_a::text)||'::uuid'),'v_auth_type',quote_literal('api_key'));
+  query:=replace(replace(replace(replace(query,'INTO v_auth_config_count',''),'v_provider_id',quote_literal(provider_a::text)||'::uuid'),'v_auth_type',quote_literal('api_key')),'v_org',quote_literal(org::text)||'::uuid');
   EXECUTE query INTO implicit_count;
   RETURN NEXT is(implicit_count,1,'actual effective gateway uniqueness selector excludes the owned credential');
 

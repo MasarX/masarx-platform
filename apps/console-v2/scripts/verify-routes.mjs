@@ -105,6 +105,8 @@ const ROUTES = [
   ['platform-onboarding-readiness', '/platform/onboarding-readiness'],
   ['platform-auth-email', '/platform/auth-email'],
   ['platform-release-proof', '/platform/release-proof'],
+  ['platform-tenants', '/platform/tenants'],
+  ['platform-account', '/platform/account'],
   ['platform-commands', '/platform/commands'],
   // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — alerts management surface.
   ['platform-alerts', '/platform/alerts'],

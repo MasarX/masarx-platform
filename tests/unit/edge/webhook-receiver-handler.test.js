@@ -282,6 +282,47 @@ describe('gateway full entrypoint auth composition', () => {
     expectInlineWake(app.calls.at(-1));
   });
 
+  test('gateway times out a stalled intake RPC and bounds the api-caller call', async () => {
+    const stalled = gateway((_target, _call, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+    }), { API_GATEWAY_RPC_TIMEOUT_MS: '10' });
+    const response = await stalled.handler(gatewayRequest());
+    expect(response.status).toBe(500);
+    expect(stalled.calls).toHaveLength(1);
+
+    const proxied = gateway(target => target.pathname === intake
+      ? json({ action: 'proxy', outbound_call_id: INBOX_ID, timeout_seconds: 5 })
+      : json({ success: true, result: { status: 200, headers: {}, body: {} } }));
+    expect((await proxied.handler(gatewayRequest())).status).toBe(200);
+    expect(proxied.calls[1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test('gateway passes a rate limit with Retry-After through', async () => {
+    const app = gateway(() => json({
+      action: 'error', status: 429, headers: { 'content-type': 'application/json', 'retry-after': '120' }, body: { error: 'rate_limited' },
+    }));
+    const response = await app.handler(gatewayRequest());
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('120');
+    await expect(response.json()).resolves.toMatchObject({ error: 'rate_limited' });
+  });
+
+  test.each(['application/json', 'text/plain'])('gateway answers 413 to an oversize %s body before intake', async contentType => {
+    const app = gateway(() => json({}));
+    const response = await app.handler(new Request('http://127.0.0.1:54321/functions/v1/api-gateway/t/fixture-client-token/v1/orders', {
+      method: 'POST', headers: { 'content-type': contentType }, body: JSON.stringify('x'.repeat(2 * 1024 * 1024)),
+    }));
+    expect(response.status).toBe(413);
+    expect(app.calls).toEqual([]);
+  });
+
+  test('gateway answers 400 to a malformed path', async () => {
+    const app = gateway(() => json({}));
+    const response = await app.handler(new Request('http://127.0.0.1:54321/functions/v1/api-gateway/t/%zz/v1/orders'));
+    expect(response.status).toBe(400);
+    expect(app.calls).toEqual([]);
+  });
+
   test('gateway local lifetime admission is sourced from process configuration', () => {
     const source = fs.readFileSync(path.join(functionsRoot, 'api-gateway/index.ts'), 'utf8');
     expect(source).toContain('readEnv("PUBLIC_EDGE_LOCAL_QA_ENABLED") === "1"');
@@ -732,6 +773,25 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(app.calls[0].body.p_headers['x-signature']).toBe(signature);
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ error: 'HMAC signature mismatch' });
+  });
+
+  test('passes a rate limit with Retry-After through', async () => {
+    const app = loadHandler({ result: {
+      status: 429, headers: { 'content-type': 'application/json', 'retry-after': '120' }, body: { error: 'rate_limited' },
+    } });
+    const response = await app.handler(request());
+    await app.drain();
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('120');
+    await expect(response.json()).resolves.toMatchObject({ error: 'rate_limited' });
+  });
+
+  test('answers 413 to an oversize body before intake', async () => {
+    const app = loadHandler();
+    const response = await app.handler(request({ body: JSON.stringify({ note: 'x'.repeat(2 * 1024 * 1024) }) }));
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toMatchObject({ code: 'payload_too_large' });
+    expect(app.calls).toEqual([]);
   });
 
   test('missing DB credentials remains fail-closed without a service-role fallback', async () => {

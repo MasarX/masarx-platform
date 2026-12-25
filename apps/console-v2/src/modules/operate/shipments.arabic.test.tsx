@@ -8,11 +8,12 @@ import { ShipmentsModule, compactReferenceToken, resolveShipmentListColumns } fr
 import { englishT } from '@/lib/i18n';
 import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import ar from '@/lib/seed-raw/i18n/areas/ar/shipments';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 describe('ShipmentsModule in Arabic', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    localStorage.removeItem('demo-v2.view.shipments');
+    localStorage.removeItem(ownViewKey('shipments'));
     window.history.pushState(null, '', '/operate/shipments');
   });
 

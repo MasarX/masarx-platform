@@ -1,105 +1,113 @@
--- pgTAP: public.force_password_reset_v1 contract (allowed/denied/RLS/idempotence)
--- Spec-Issue: Wave 8 W8-3 PLATFORM user-lifecycle RPC closure
+-- pgTAP: public.force_password_reset_v1 and public.complete_password_reset_v1.
 SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(5);
+SELECT plan(24);
 
-DO $$
-DECLARE
-  v_org UUID := '00000083-0340-0000-0000-000000000001'::uuid;
-  v_ops UUID := '00000083-0340-0000-0000-000000000a01'::uuid;
-  v_target UUID := '00000083-0340-0000-0000-000000000a02'::uuid;
-  v_sender UUID := '00000083-0340-0000-0000-000000000a03'::uuid;
-BEGIN
-  EXECUTE 'SET LOCAL ROLE postgres';
+INSERT INTO public.organizations (id, name, slug) VALUES
+  ('00000083-0340-4000-8000-000000000001', 'W8-3 Reset Org', 'w83-pwr-a'),
+  ('00000083-0340-4000-8000-000000000002', 'W8-3 Other Org', 'w83-pwr-b');
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, status) VALUES
+  ('00000083-0340-4000-8000-000000000a01', '00000083-0340-4000-8000-000000000001', 'w83-pwr-ops@example.test', 'Ops', 'ops_admin', 'tenant', 'active'),
+  ('00000083-0340-4000-8000-000000000a02', '00000083-0340-4000-8000-000000000001', 'w83-pwr-target@example.test', 'Target', 'account_manager', 'tenant', 'active'),
+  ('00000083-0340-4000-8000-000000000a03', '00000083-0340-4000-8000-000000000001', 'w83-pwr-driver@example.test', 'Driver', 'driver', 'tenant', 'active'),
+  ('00000083-0340-4000-8000-000000000a04', '00000083-0340-4000-8000-000000000001', 'w83-pwr-platform@example.test', 'Platform', 'super_admin', 'platform', 'active'),
+  ('00000083-0340-4000-8000-000000000a05', '00000083-0340-4000-8000-000000000002', 'w83-pwr-other@example.test', 'Other', 'ops_admin', 'tenant', 'active'),
+  ('00000083-0340-4000-8000-000000000a06', '00000083-0340-4000-8000-000000000001', 'w83-pwr-invited@example.test', 'Invited', 'driver', 'tenant', 'invited');
+INSERT INTO auth.users (id, email, encrypted_password, recovery_token)
+SELECT id, 'login-' || email, 'old-hash', 'old-token-' || id FROM public.users WHERE id::text LIKE '00000083-0340-4000-8000-%';
+INSERT INTO auth.sessions (id, user_id, created_at) VALUES
+  ('00000083-0340-4000-9000-000000000001', '00000083-0340-4000-8000-000000000a02', now()),
+  ('00000083-0340-4000-9000-000000000002', '00000083-0340-4000-8000-000000000a02', now()),
+  ('00000083-0340-4000-9000-000000000003', '00000083-0340-4000-8000-000000000a01', now());
 
-  INSERT INTO public.organizations (id, name, slug)
-  VALUES (v_org, 'W8-3 Pwd Reset Org', 'w83-pwr-' || left(v_org::text, 8))
-  ON CONFLICT (id) DO NOTHING;
+CREATE FUNCTION pg_temp.act_as(p_user text) RETURNS text LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claim.sub', '00000083-0340-4000-8000-000000000' || p_user, true);
+$$;
+CREATE FUNCTION pg_temp.reset(p_target text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT api.force_password_reset_v1(jsonb_build_object(
+    'target_user_id', '00000083-0340-4000-8000-000000000' || p_target,
+    'email', 'attacker@example.test', 'reason', 'pgtap-force-reset'));
+$$;
+CREATE FUNCTION pg_temp.latest_intent() RETURNS uuid LANGUAGE sql AS $$
+  SELECT id FROM public.password_reset_intents
+   WHERE target_user_id = '00000083-0340-4000-8000-000000000a02' AND status = 'pending';
+$$;
 
-  INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id)
-  VALUES
-    (v_ops, v_org, 'w83-pwr-ops-' || left(v_ops::text, 8) || '@example.com',
-     'W83 Ops', 'ops_admin', 'tenant', NULL),
-    (v_target, v_org, 'w83-pwr-target-' || left(v_target::text, 8) || '@example.com',
-     'W83 Target', 'client_admin', 'tenant', NULL),
-    (v_sender, v_org, 'w83-pwr-sender-' || left(v_sender::text, 8) || '@example.com',
-     'W83 Sender', 'sender_user', 'tenant', NULL)
-  ON CONFLICT (id) DO NOTHING;
-
-  PERFORM set_config('test.w83_pwr_org', v_org::text, true);
-  PERFORM set_config('test.w83_pwr_ops', v_ops::text, true);
-  PERFORM set_config('test.w83_pwr_target', v_target::text, true);
-  PERFORM set_config('test.w83_pwr_sender', v_sender::text, true);
-
-  EXECUTE 'RESET ROLE';
-END $$;
-
--- 1) Allowed: ops_admin writes a pending intent row.
-SELECT set_config('request.jwt.claim.sub', current_setting('test.w83_pwr_ops'), true);
+SELECT pg_temp.act_as('a03');
 SET LOCAL ROLE authenticated;
-SELECT ok(
-  (
-    SELECT (public.force_password_reset_v1(jsonb_build_object(
-      'target_user_id', current_setting('test.w83_pwr_target'),
-      'reason', 'pgtap-force-reset'
-    ))->>'ok')::bool
-  ),
-  'ops_admin can force_password_reset_v1 (writes pending intent)'
-);
+SELECT throws_ok($$ SELECT pg_temp.reset('a02') $$, '42501', NULL, 'a user without users.manage is refused');
 RESET ROLE;
 
--- 2) Denied (sender_user): blocked by users.manage capability gate
-SELECT set_config('request.jwt.claim.sub', current_setting('test.w83_pwr_sender'), true);
+SELECT pg_temp.act_as('a01');
 SET LOCAL ROLE authenticated;
-SELECT throws_ok(
-  $$ SELECT public.force_password_reset_v1(jsonb_build_object(
-       'target_user_id', current_setting('test.w83_pwr_target')
-     )) $$,
-  '42501',
-  NULL,
-  'sender_user denied force_password_reset_v1 (users.manage capability gate)'
-);
+SELECT throws_ok($$ SELECT pg_temp.reset('a05') $$, '42501', NULL, 'another tenant''s user is refused');
+SELECT throws_ok($$ SELECT pg_temp.reset('a04') $$, '42501', NULL, 'a tenant admin cannot reset a platform user');
+SELECT throws_ok($$ SELECT pg_temp.reset('a06') $$, '22023', NULL, 'an invited user needs the invitation, not a reset');
+SELECT is(pg_temp.reset('a02') - 'correlation_id' - 'password_reset_intent_id' - 'settings_resolution_id',
+  '{"ok":true,"status":"pending","sessions_ended":2,"email":"login-w83-pwr-target@example.test","target_user_id":"00000083-0340-4000-8000-000000000a02"}'::jsonb,
+  'the request ends every session and uses the sign-in address, not the one the caller sent');
+SELECT throws_ok($$ SELECT pg_temp.reset('a02') $$, 'PT429', 'password_reset_rate_limited', 'a second request within a minute is refused');
+SELECT throws_ok($$ SELECT api.complete_password_reset_v1(gen_random_uuid(), true) $$, '42501', NULL, 'an operator cannot report a result');
 RESET ROLE;
+SELECT is((SELECT array_agg(id::text) FROM auth.sessions WHERE user_id::text LIKE '00000083-0340-4000-8000-%'),
+  ARRAY['00000083-0340-4000-9000-000000000003'], 'only the target''s sessions ended');
+SELECT is((SELECT encrypted_password FROM auth.users WHERE id = '00000083-0340-4000-8000-000000000a02'), 'old-hash',
+  'the old password works until the email is accepted');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.password_reset_intents', 'SELECT'), 'requests are service-only');
 
--- 3) Ledger/audit: password_reset_intents row written + service-only RLS
-SET LOCAL ROLE postgres;
-SELECT ok(
-  EXISTS (
-    SELECT 1 FROM public.password_reset_intents
-     WHERE target_user_id = current_setting('test.w83_pwr_target')::uuid
-       AND status = 'pending'
-  )
-  AND NOT has_table_privilege('authenticated', 'public.password_reset_intents', 'select'),
-  'force_password_reset_v1 wrote pending intent + table is service-only (RLS hardening)'
-);
+-- The email failed: say so, keep the password, allow a retry at once.
+CREATE TEMP TABLE first_intent AS SELECT pg_temp.latest_intent() AS id;
+GRANT SELECT ON first_intent TO service_role;
+SET LOCAL ROLE service_role;
+SELECT is(api.complete_password_reset_v1((SELECT id FROM first_intent), false, 'over_email_send_rate_limit')->>'status', 'failed', 'a failed email is recorded');
+SELECT throws_ok($$ SELECT api.complete_password_reset_v1((SELECT id FROM first_intent), true) $$, '23503', NULL, 'a result is recorded once');
 RESET ROLE;
+SELECT results_eq(
+  $$ SELECT i.status, i.processed_at IS NOT NULL, d.decision_outcome, d.decision_inputs->>'error_code'
+       FROM public.password_reset_intents i JOIN public.decision_log d ON d.id = i.decision_log_id
+      WHERE i.id = (SELECT id FROM first_intent) $$,
+  $$ VALUES ('failed'::text, true, 'failed'::text, 'over_email_send_rate_limit'::text) $$, 'request and decision show the failure');
+SELECT is((SELECT encrypted_password FROM auth.users WHERE id = '00000083-0340-4000-8000-000000000a02'), 'old-hash', 'the password stays when no email was sent');
 
--- 4) Idempotence (intent-ledger): every call appends a fresh INTENT row
---    (out-of-band edge worker dedupes by latest pending).
-SELECT set_config('request.jwt.claim.sub', current_setting('test.w83_pwr_ops'), true);
+-- The email was accepted: the old password and a session opened with it are gone, the link is not.
 SET LOCAL ROLE authenticated;
-SELECT ok(
-  (
-    SELECT (public.force_password_reset_v1(jsonb_build_object(
-      'target_user_id', current_setting('test.w83_pwr_target')
-    ))->>'ok')::bool
-  ),
-  'force_password_reset_v1 second intent call succeeds'
-);
+SELECT is(pg_temp.reset('a02')->>'status', 'pending', 'a retry after a failure is allowed');
 RESET ROLE;
+INSERT INTO auth.sessions (id, user_id, created_at)
+VALUES ('00000083-0340-4000-9000-000000000004', '00000083-0340-4000-8000-000000000a02', now());
+CREATE TEMP TABLE second_intent AS SELECT pg_temp.latest_intent() AS id;
+GRANT SELECT ON second_intent TO service_role;
+SET LOCAL ROLE service_role;
+SELECT is(api.complete_password_reset_v1((SELECT id FROM second_intent), true)->>'status', 'completed', 'a sent email is recorded');
+RESET ROLE;
+SELECT results_eq($$ SELECT encrypted_password::text, recovery_token::text FROM auth.users WHERE id = '00000083-0340-4000-8000-000000000a02' $$,
+  $$ VALUES (''::text, 'old-token-00000083-0340-4000-8000-000000000a02'::text) $$, 'the old password is gone and the recovery link stays');
+SELECT is_empty($$ SELECT 1 FROM auth.sessions WHERE user_id = '00000083-0340-4000-8000-000000000a02' $$, 'a session opened in between ended');
+SELECT is((SELECT encrypted_password FROM auth.users WHERE id = '00000083-0340-4000-8000-000000000a01'), 'old-hash', 'nobody else''s password changed');
+SELECT is((SELECT decision_outcome FROM public.decision_log WHERE decision_inputs->>'password_reset_intent_id' = (SELECT id::text FROM second_intent)),
+  'completed', 'the decision shows the result');
 
-SET LOCAL ROLE postgres;
-SELECT ok(
-  (
-    SELECT count(*) FROM public.password_reset_intents
-     WHERE target_user_id = current_setting('test.w83_pwr_target')::uuid
-  ) >= 2,
-  'force_password_reset_v1 appends fresh intent rows; worker dedupes latest pending'
-);
+-- Five requests an hour, failed ones included.
+INSERT INTO public.password_reset_intents (organization_id, target_user_id, email, status, created_at)
+SELECT '00000083-0340-4000-8000-000000000001', '00000083-0340-4000-8000-000000000a03', 'x@example.test', 'failed', now() - interval '10 minutes'
+  FROM generate_series(1, 5);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok($$ SELECT pg_temp.reset('a03') $$, 'PT429', NULL, 'the sixth request in an hour is refused');
 RESET ROLE;
+DELETE FROM public.password_reset_intents WHERE target_user_id = '00000083-0340-4000-8000-000000000a03';
+
+SELECT pg_temp.act_as('a04');
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.reset('a05')->>'ok', 'true', 'a platform admin can reset in any organization');
+SELECT is(pg_temp.reset('a04')->>'ok', 'true', 'an administrator can reset the own account');
+RESET ROLE;
+SELECT ok(
+  has_function_privilege('service_role', 'api.complete_password_reset_v1(uuid,boolean,text)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.complete_password_reset_v1(uuid,boolean,text)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.complete_password_reset_v1(uuid,boolean,text)', 'EXECUTE'),
+  'only the service can report a result');
 
 SELECT * FROM finish();
 ROLLBACK;

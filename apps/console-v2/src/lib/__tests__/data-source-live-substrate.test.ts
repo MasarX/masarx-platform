@@ -10114,62 +10114,26 @@ describe('data-source live backend substrate', () => {
     });
   });
 
-  it('requires user security-action readback after force password reset', async () => {
+  it('sends a forced password reset to the Edge Function and passes on whether the email went out', async () => {
     const targetUserId = '00000000-0000-4000-8000-000000000252';
-    const intentId = '00000000-0000-4000-8000-000000000253';
-    const reason = 'Security review';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          password_reset_intent_id: intentId,
-          correlation_id: '00000000-0000-4000-8000-000000000254',
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, status: 'active' },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, active_role_keys: ['ops_admin'] },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: '00000000-0000-4000-8000-000000000255',
-              resource_type: 'user',
-              resource_id: targetUserId,
-              decision_point: 'force_password_reset_v1',
-              decision_outcome: 'pending',
-              password_reset_intent_id: intentId,
-              action_reason: reason,
-              correlation_id: '00000000-0000-4000-8000-000000000254',
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      });
+    mocks.invoke.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        target_user_id: targetUserId,
+        password_reset_intent_id: '00000000-0000-4000-8000-000000000253',
+        email_sent: false,
+      },
+      error: null,
+    });
 
     const ds = await import('../data-source');
-    const result = await ds.force_password_reset_v1({
-      target_user_id: targetUserId,
-      email: 'operator@example.test',
-      reason,
-    });
+    const result = await ds.force_password_reset_v1({ target_user_id: targetUserId, reason: 'Security review' });
 
-    expect(result.password_reset_intent_id).toBe(intentId);
-    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'force_password_reset_v1', {
-      p_args: { target_user_id: targetUserId, email: 'operator@example.test', reason },
+    expect(result.email_sent).toBe(false);
+    expect(mocks.invoke).toHaveBeenCalledWith('user-password-reset', {
+      body: expect.objectContaining({ target_user_id: targetUserId, reason: 'Security review' }),
     });
-    expect(mocks.rpc).toHaveBeenNthCalledWith(4, 'ui_list_user_security_actions_v1', {
-      p_target_user_id: targetUserId,
-      p_limit: 5,
-    });
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it('fails closed when force password reset is missing an operator reason', async () => {
@@ -10182,165 +10146,41 @@ describe('data-source live backend substrate', () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
-  it('fails closed when force password reset lacks security-action readback', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000256';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          password_reset_intent_id: '00000000-0000-4000-8000-000000000257',
-          correlation_id: '00000000-0000-4000-8000-000000000258',
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, status: 'active' },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, active_role_keys: ['ops_admin'] },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { rows: [], total: 0 },
-        error: null,
-      })
-      .mockResolvedValue({
-        data: { rows: [], total: 0 },
-        error: null,
-      });
+  it('passes on why a forced password reset was refused', async () => {
+    mocks.invoke.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'non-2xx', context: { json: async () => ({ error: 'password_reset_rate_limited' }) } },
+    });
 
     const ds = await import('../data-source');
     await expect(ds.force_password_reset_v1({
-      target_user_id: targetUserId,
+      target_user_id: '00000000-0000-4000-8000-000000000252',
       reason: 'Security review',
-    })).rejects.toThrow(
-      'force_password_reset_v1 backend readback missing user security action',
-    );
+    })).rejects.toThrow('password_reset_rate_limited');
   });
 
-  it('fails closed when force password reset reason is not persisted in readback', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000263';
-    const intentId = '00000000-0000-4000-8000-000000000264';
+  it('accepts a session revoke only when the backend says the session ended', async () => {
+    const args = {
+      target_user_id: '00000000-0000-4000-8000-000000000259',
+      session_id: '00000000-0000-4000-8000-000000000260',
+      reason: 'Revoked by operator',
+    };
+    const answer = {
+      ok: true,
+      target_user_id: args.target_user_id,
+      revocation_audit_id: '00000000-0000-4000-8000-000000000261',
+      sessions_ended: 1,
+    };
     mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          password_reset_intent_id: intentId,
-          correlation_id: '00000000-0000-4000-8000-000000000265',
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, status: 'active' },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: { id: targetUserId, active_role_keys: ['ops_admin'] },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: '00000000-0000-4000-8000-000000000266',
-              resource_type: 'user',
-              resource_id: targetUserId,
-              decision_point: 'force_password_reset_v1',
-              password_reset_intent_id: intentId,
-              action_reason: 'Different reason',
-              correlation_id: '00000000-0000-4000-8000-000000000265',
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      });
+      .mockResolvedValueOnce({ data: { ...answer, status: 'completed' }, error: null })
+      .mockResolvedValueOnce({ data: { ...answer, status: 'pending' }, error: null });
 
     const ds = await import('../data-source');
-    await expect(ds.force_password_reset_v1({
-      target_user_id: targetUserId,
-      reason: 'Security review',
-    })).rejects.toThrow('force_password_reset_v1 backend readback missing persisted action reason');
-  });
-
-  it('requires pending session revocation readback after live session revoke', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000259';
-    const sessionId = '00000000-0000-4000-8000-000000000260';
-    const auditId = '00000000-0000-4000-8000-000000000261';
-    const decisionId = '00000000-0000-4000-8000-000000000263';
-    const correlationId = '00000000-0000-4000-8000-000000000262';
-    const reason = 'Revoked by operator';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          revocation_audit_id: auditId,
-          status: 'pending',
-          correlation_id: correlationId,
-          settings_resolution_id: decisionId,
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: sessionId,
-              user_id: targetUserId,
-              revocation_audit_id: auditId,
-              revocation_status: 'pending',
-              revocation_reason: reason,
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: decisionId,
-              resource_type: 'user',
-              resource_id: targetUserId,
-              decision_point: 'revoke_session_v1',
-              decision_outcome: 'pending',
-              correlation_id: correlationId,
-              decision_inputs: {
-                session_id: sessionId,
-                reason,
-              },
-              action_reason: reason,
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      });
-
-    const ds = await import('../data-source');
-    const result = await ds.revoke_session_v1({
-      target_user_id: targetUserId,
-      session_id: sessionId,
-      reason,
-    });
-
-    expect(result.revocation_audit_id).toBe(auditId);
-    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'revoke_session_v1', {
-      p_args: { target_user_id: targetUserId, session_id: sessionId, reason },
-    });
-    expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'ui_list_user_sessions_v1', {
-      p_target_user_id: targetUserId,
-      p_limit: 50,
-    });
-    expect(mocks.rpc).toHaveBeenNthCalledWith(3, 'ui_list_user_security_actions_v1', {
-      p_target_user_id: targetUserId,
-      p_limit: 5,
-    });
+    await expect(ds.revoke_session_v1(args)).resolves.toMatchObject({ status: 'completed', sessions_ended: 1 });
+    await expect(ds.revoke_session_v1(args)).rejects.toThrow('did not end the session');
+    expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'revoke_session_v1', { p_args: args });
+    // No read follows: it would be refused when users end the session they are using.
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
   });
 
   it('fails closed when live session revoke is missing an operator reason', async () => {
@@ -10352,134 +10192,6 @@ describe('data-source live backend substrate', () => {
       reason: '',
     })).rejects.toThrow('revoke_session_v1 requires reason');
     expect(mocks.rpc).not.toHaveBeenCalled();
-  });
-
-  it('fails closed when live session revoke lacks session readback', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000269';
-    const sessionId = '00000000-0000-4000-8000-000000000270';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          revocation_audit_id: '00000000-0000-4000-8000-000000000271',
-          status: 'pending',
-          correlation_id: '00000000-0000-4000-8000-000000000272',
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: sessionId,
-              user_id: targetUserId,
-              revocation_status: null,
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      });
-
-    const ds = await import('../data-source');
-    await expect(ds.revoke_session_v1({
-      target_user_id: targetUserId,
-      session_id: sessionId,
-      reason: 'Security rotation',
-    })).rejects.toThrow('revoke_session_v1 backend readback missing revoked session evidence');
-  });
-
-  it('fails closed when live session revoke reason is not persisted in readback', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000271';
-    const sessionId = '00000000-0000-4000-8000-000000000272';
-    const auditId = '00000000-0000-4000-8000-000000000273';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          revocation_audit_id: auditId,
-          status: 'pending',
-          correlation_id: '00000000-0000-4000-8000-000000000274',
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: sessionId,
-              user_id: targetUserId,
-              revocation_audit_id: auditId,
-              revocation_status: 'pending',
-              revocation_reason: 'Different reason',
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      });
-
-    const ds = await import('../data-source');
-    await expect(ds.revoke_session_v1({
-      target_user_id: targetUserId,
-      session_id: sessionId,
-      reason: 'Security rotation',
-    })).rejects.toThrow('revoke_session_v1 backend readback missing persisted revocation reason');
-  });
-
-  it('fails closed when live session revoke lacks security action readback', async () => {
-    const targetUserId = '00000000-0000-4000-8000-000000000275';
-    const sessionId = '00000000-0000-4000-8000-000000000276';
-    const auditId = '00000000-0000-4000-8000-000000000277';
-    const decisionId = '00000000-0000-4000-8000-000000000278';
-    const correlationId = '00000000-0000-4000-8000-000000000279';
-    mocks.rpc
-      .mockResolvedValueOnce({
-        data: {
-          ok: true,
-          target_user_id: targetUserId,
-          revocation_audit_id: auditId,
-          status: 'pending',
-          correlation_id: correlationId,
-          settings_resolution_id: decisionId,
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [
-            {
-              id: sessionId,
-              user_id: targetUserId,
-              revocation_audit_id: auditId,
-              revocation_status: 'pending',
-              revocation_reason: 'Security rotation',
-            },
-          ],
-          total: 1,
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          rows: [],
-          total: 0,
-        },
-        error: null,
-      })
-      .mockResolvedValue({
-        data: { rows: [], total: 0 },
-        error: null,
-      });
-
-    const ds = await import('../data-source');
-    await expect(ds.revoke_session_v1({
-      target_user_id: targetUserId,
-      session_id: sessionId,
-      reason: 'Security rotation',
-    })).rejects.toThrow('revoke_session_v1 backend readback missing user security action');
   });
 
   it('requires user device and drawer summary readback after live device revoke', async () => {

@@ -12,9 +12,10 @@ import { renderWithProviders } from '@/test/render';
 import { CodModule } from '../cod';
 import * as api from '@/lib/api';
 import * as ds from '@/lib/data-source';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.cod');
+  localStorage.removeItem(ownViewKey('cod'));
   const realCompleteList = api.ui_list_resource_complete;
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
     if (resource === 'settlement_batches') return { rows: [], total: 0 };

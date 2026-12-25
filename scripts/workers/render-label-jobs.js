@@ -7,6 +7,7 @@ const { create } = require('fontkit');
 const { createPdfFontkit } = require('../../supabase/functions/_shared/pdf-fontkit.mjs');
 const { createClient } = require('@supabase/supabase-js');
 const { Client } = require('pg');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const bwipjs = require('bwip-js');
 const { loadEnv } = require('../utils/load-env');
 const { fitTextToBox, widestLineWidth } = require('../render/text-fit');
@@ -91,7 +92,7 @@ const supabase = createClient(SUPABASE_URL, STORAGE_ADMIN_KEY, {
   auth: { persistSession: false },
   global: { headers: buildTraceHeaders(ctx) },
 });
-const pg = new Client({ connectionString: DATABASE_URL });
+const pg = new Client(pgConnectionOptions(DATABASE_URL));
 
 const normalizeColor = (color) => {
   if (!color) return rgb(0, 0, 0);

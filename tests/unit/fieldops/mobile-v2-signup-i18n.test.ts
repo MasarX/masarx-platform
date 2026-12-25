@@ -450,6 +450,22 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
   test.each([
     ["en-SA", EN_STRINGS, false],
     ["ar-SA", AR_STRINGS, true],
+  ] as const)("confirms an application without a status token in %s", async (locale, strings, assertNoLatin) => {
+    mockSubmitSignup.mockResolvedValueOnce({
+      id: "REQ-7001", status: "pending", deduped: false, dedupeReason: "", applicationStatusToken: "",
+    });
+    mockReadStatus.mockClear();
+
+    await completeSignupFlow(locale, assertNoLatin);
+    const copy = strings.driverSignupFlow;
+    expect(collectVisibleAndAccessibleText().join(" ")).toContain(copy.applicationReceived);
+    expect(screen.queryByRole("button", { name: copy.checkStatusA11y })).toBeNull();
+    expect(mockReadStatus).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["en-SA", EN_STRINGS, false],
+    ["ar-SA", AR_STRINGS, true],
     ["ar-AE", AR_STRINGS, true],
   ] as const)(
     "renders localized deduped follow-up for additional documents and rejected status in %s",

@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(21);
+SELECT plan(19);
 
 -- ---------------------------------------------------------------------------
 -- label_field_catalog (settings category)
@@ -196,39 +196,17 @@ SELECT ok(
 );
 
 -- ---------------------------------------------------------------------------  
--- Storage: authenticated designer assets policy exists
--- ---------------------------------------------------------------------------  
+-- Storage: designer assets are written only by label-designer-assets
+-- ---------------------------------------------------------------------------
 SELECT ok(
-  EXISTS (
+  NOT EXISTS (
     SELECT 1
     FROM pg_policies
     WHERE schemaname = 'storage'
       AND tablename = 'objects'
-      AND policyname = 'label_designer_assets_insert'
+      AND policyname LIKE 'label_designer_assets_%'
   ),
-  'storage.objects has label_designer_assets_insert policy'
-);
-
-SELECT ok(
-  EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'label_designer_assets_update'
-  ),
-  'storage.objects has label_designer_assets_update policy'
-);
-
-SELECT ok(
-  EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname = 'storage'
-      AND tablename = 'objects'
-      AND policyname = 'label_designer_assets_delete'
-  ),
-  'storage.objects has label_designer_assets_delete policy'
+  'storage.objects lets no signed-in user write designer assets directly'
 );
 
 SELECT ok(

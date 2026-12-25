@@ -174,7 +174,10 @@ SELECT is_empty(
   WHERE NOT has_function_privilege(r.oid, target.function_oid, 'EXECUTE')
     AND NOT (
       r.rolname IN ('anon', 'authenticated')
-      AND target.function_oid = 'public.find_extent(regclass,text)'::regprocedure::oid
+      AND target.function_oid IN (
+        'public.find_extent(regclass,text)'::regprocedure::oid,
+        'public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)'::regprocedure::oid
+      )
     )
   ORDER BY r.rolname, target.signature
   $$,

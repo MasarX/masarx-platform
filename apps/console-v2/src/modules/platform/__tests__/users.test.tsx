@@ -574,7 +574,8 @@ describe('UsersModule', () => {
         ok: true,
         target_user_id: 'usr_ops_admin_layla',
         password_reset_intent_id: 'pri_layla_reset',
-        status: 'pending',
+        email: 'layla.ops@rashed-logistics.example',
+        email_sent: true,
       };
     });
     renderWithProviders(<UsersModule />, {
@@ -593,19 +594,42 @@ describe('UsersModule', () => {
     await user.click(within(confirm).getByRole('button', { name: /Confirm reset/i }));
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const args = spy.mock.calls[0]?.[0];
-    expect(args).toMatchObject({
-      target_user_id: 'usr_ops_admin_layla',
-      email: 'layla.ops@rashed-logistics.example',
-      reason: 'Security review',
-    });
+    expect(args).toEqual({ target_user_id: 'usr_ops_admin_layla', reason: 'Security review' });
+    await waitFor(() =>
+      expect(toastStore.getToasts().at(-1)).toMatchObject({
+        message: 'Signed out everywhere. Reset link sent to layla.ops@rashed-logistics.example.',
+        tone: 'good',
+      }),
+    );
     await waitFor(() => {
       expect(actionsSpy).toHaveBeenCalledWith('usr_ops_admin_layla', 5);
     });
     const securityAction = await within(drawer).findByTestId('users-security-action-dlog_reset_layla');
-    expect(within(securityAction).getByText(/Password reset requested/i)).toBeInTheDocument();
+    expect(within(securityAction).getByText('Password reset')).toBeInTheDocument();
     expect(within(securityAction).getByText(/pri_layla_reset/i)).toBeInTheDocument();
     expect(within(securityAction).getByText(/pending/i)).toBeInTheDocument();
     expect(profileTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it.each([
+    ['the email was not sent', async () => ({ ok: true, email_sent: false }), /could not confirm the reset email. The old password still works/],
+    ['the limit was reached', async () => { throw new Error('password_reset_rate_limited'); }, /Wait a minute and try again/],
+    ['it was refused', async () => { throw new Error('password_reset_forbidden'); }, /The password was not reset/],
+  ])('Force password reset says so when %s', async (_label, answer, message) => {
+    vi.spyOn(api, 'force_password_reset_v1').mockImplementation(answer);
+    const user = userEvent.setup();
+    renderWithProviders(<UsersModule />, { capabilities: ['users.read', 'users.manage'] });
+    await user.click((await screen.findByText(/Layla Bin Saeed/i)).closest('tr')!);
+    const actions = within(await screen.findByTestId('users-drawer')).getByTestId('users-drawer-actions');
+    await user.click(within(actions).getByRole('button', { name: /Force password reset/i }));
+    const confirm = await screen.findByTestId('users-force-password-reset-confirm');
+    fireEvent.change(within(confirm).getByLabelText(/Reason/i), { target: { value: 'Security review' } });
+    await user.click(within(confirm).getByRole('button', { name: /Confirm reset/i }));
+    await waitFor(() => {
+      const toast = toastStore.getToasts().at(-1);
+      expect(toast?.tone).toBe('danger');
+      expect(toast?.message).toMatch(message);
+    });
   });
 
   // -- 8. Devices tab uses user_device_summary -----------------------
@@ -695,7 +719,7 @@ describe('UsersModule', () => {
   });
 
   // ── 9. Capabilities tab mounts (drilldown via canonical evaluator) ──
-  it('Sessions tab shows pending revoke backend readback without reloading the drawer', async () => {
+  it('Sessions tab shows the revoked session without reloading the drawer', async () => {
     const user = userEvent.setup();
     const sessionId = 'ssn_layla_ops_console';
     let revoked = false;
@@ -710,7 +734,7 @@ describe('UsersModule', () => {
                   timestamp: '2026-05-11T08:25:00.000Z',
                   decision_category: 'sessions.revoke',
                   decision_point: 'revoke_session_v1',
-                  decision_outcome: 'pending',
+                  decision_outcome: 'completed',
                   resource_type: 'user',
                   resource_id: targetUserId,
                   correlation_id: 'corr_layla_session',
@@ -745,7 +769,7 @@ describe('UsersModule', () => {
                   last_seen_at: '2026-05-11T08:20:00.000Z',
                   is_current: false,
                   revocation_audit_id: revoked ? 'rva_layla_session' : null,
-                  revocation_status: revoked ? 'pending' : null,
+                  revocation_status: revoked ? 'completed' : null,
                   revocation_reason: revoked ? 'Operator security rotation' : null,
                   revocation_requested_at: revoked ? '2026-05-11T08:25:00.000Z' : null,
                   revocation_correlation_id: revoked ? 'corr_layla_session' : null,
@@ -763,7 +787,7 @@ describe('UsersModule', () => {
         ok: true,
         revocation_audit_id: 'rva_layla_session',
         target_user_id: args.target_user_id,
-        status: 'pending',
+        status: 'completed',
         correlation_id: 'corr_layla_session',
       };
     });
@@ -823,11 +847,11 @@ describe('UsersModule', () => {
     const updatedRow = await within(sessionsContainer).findByTestId(`sessions-list-item-${sessionId}`);
     expect(
       await within(updatedRow).findByTestId(`sessions-list-revocation-${sessionId}`),
-    ).toHaveTextContent(/Revoke pending/i);
+    ).toHaveTextContent(/Revoke completed/i);
     expect(
       within(updatedRow).getByTestId(`sessions-list-revocation-${sessionId}`),
     ).toHaveTextContent(/Operator security rotation/i);
-    expect(within(updatedRow).getByRole('button', { name: /Revoke pending/i })).toBeDisabled();
+    expect(within(updatedRow).getByRole('button', { name: /Revoked/i })).toBeDisabled();
     expect(within(drawer).getByTestId('users-drawer-tab-sessions')).toHaveAttribute(
       'aria-selected',
       'true',
@@ -835,7 +859,7 @@ describe('UsersModule', () => {
     await user.click(within(drawer).getByTestId('users-drawer-tab-profile'));
     await waitFor(() => expect(actionsSpy).toHaveBeenCalledWith('usr_ops_admin_layla', 5));
     const securityAction = await within(drawer).findByTestId('users-security-action-dlog_layla_session_revoke');
-    expect(within(securityAction).getByText(/Session revoke requested/i)).toBeInTheDocument();
+    expect(within(securityAction).getByText('Session revoked')).toBeInTheDocument();
     expect(within(securityAction).getByText(/Operator security rotation/i)).toBeInTheDocument();
     expect(within(securityAction).getByText(sessionId)).toBeInTheDocument();
   });
@@ -2015,5 +2039,28 @@ describe('UsersModule', () => {
       'user_directory',
       expect.objectContaining({ filter: { organization_id: 'org_external_spoof' } }),
     );
+  });
+
+  it.each([
+    ['tenant', true],
+    ['platform', false],
+  ] as const)('an invitation from a %s user always sends the email: %s', async (scope, locked) => {
+    vi.stubEnv('VITE_AUTH_REDIRECT_URL', 'https://console.example.test/auth/callback');
+    try {
+      renderWithProviders(<UsersModule />, {
+        identity: {
+          capabilities: ['users.read', 'users.manage'],
+          user: { access_scope_type: scope, access_scope_id: null, organization_id: 'org_rashed' },
+          scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
+        },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: /Invite user/i }));
+      const form = await screen.findByTestId('tenant-user-invite-form');
+      const inviteEmail = within(form).getByLabelText(/^Invite email/i);
+      expect(inviteEmail).toBeChecked();
+      expect((inviteEmail as HTMLInputElement).disabled).toBe(locked);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

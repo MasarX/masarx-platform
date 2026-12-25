@@ -6,6 +6,7 @@ import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import * as apiMod from '@/lib/api';
 import { ReviewQueueModule } from './review-queue';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 vi.mock('@/lib/supabase', () => ({ getSupabaseClient: () => null }));
 
@@ -159,7 +160,7 @@ describe('Review queue layout', () => {
 
   it('removes a saved view with a button', async () => {
     localStorage.setItem(
-      'console-v2.review-queue.views',
+      ownViewKey('review-queue'),
       JSON.stringify([{ id: 'v1', label: 'Mine late', filter: 'breach', search: '', createdAt: 1 }]),
     );
     const user = userEvent.setup();

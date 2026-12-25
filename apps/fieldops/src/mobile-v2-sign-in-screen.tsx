@@ -45,6 +45,9 @@ import { MobileV2ThemeProvider, useMobileV2Theme } from "./mobile-v2-theme-conte
 import { MOBILE_V2_FONT_MONO, MOBILE_V2_FONT_SANS, MOBILE_V2_RADII, MOBILE_V2_TYPE_WEIGHTS } from "./mobile-v2-themes";
 import { useReportMobileWebThemeColor } from "./mobile-web-theme-color";
 
+// Auth refuses an emailed code for an address it does not know with one of these.
+const UNKNOWN_ACCOUNT_CODES = ["otp_disabled", "signup_disabled", "user_not_found"];
+
 const Text = createFieldOpsText(NativeText);
 
 export interface SignInScreenProps {
@@ -115,7 +118,11 @@ function SignInForm({ appName, client, methods, driverSignupUrl, onLocaleChange 
   };
 
   const sendCode = (): Promise<void> =>
-    run(() => client.auth.signInWithOtp({ email: normalizedEmail }), () => {
+    run(async () => {
+      const { error } = await client.auth.signInWithOtp({ email: normalizedEmail, options: { shouldCreateUser: false } });
+      // Same next step for every address: a failure here would tell a stranger who has an account.
+      return { error: UNKNOWN_ACCOUNT_CODES.includes(error?.code ?? "") ? null : error };
+    }, () => {
       setOtpCode("");
       setOtpSent(true);
     });

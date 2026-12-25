@@ -814,7 +814,8 @@ export async function tenant_user_invite_v1(
         inviteEmail: email,
         inviteEmailSent: merged.invite_email_sent === true || merged.invite_email_sent === 'true',
         sendInviteEmailRequested: shouldSendInviteEmail,
-        inviteRedirectTo: redirect,
+        // The server chooses the link address from its own configuration and returns the one it used.
+        inviteRedirectTo: asNonEmptyString(merged.invite_redirect_to) ?? redirect,
       },
     );
     return {
@@ -1780,52 +1781,6 @@ export async function requireLiveUserLifecycleReadback(
   return { user, directory };
 }
 
-async function requireLiveUserSessionRevocationReadback(
-  rpcName: string,
-  targetUserId: string,
-  sessionId: string | null | undefined,
-  result: Record<string, unknown>,
-  revokedReason: string | null | undefined,
-): Promise<Record<string, unknown>> {
-  const normalizedSessionId = asNonEmptyString(sessionId);
-  const live = await liveRpc<Record<string, unknown>>('ui_list_user_sessions_v1', {
-    p_target_user_id: targetUserId,
-    p_limit: 50,
-  });
-  if (!live) throw new Error(`${rpcName} session readback requires a live backend`);
-  const rows = normalizeLiveListResult<Record<string, unknown>>(live.data, 0, 50).rows;
-  const revocationAuditId = asNonEmptyString(result.revocation_audit_id);
-  const candidates = rows.filter((row) => {
-    const userMatches = asNonEmptyString(row.user_id) === targetUserId;
-    const sessionMatches = !normalizedSessionId || asNonEmptyString(row.id) === normalizedSessionId;
-    return userMatches && sessionMatches;
-  });
-  const revoked = candidates.find((row) => {
-    const status = asNonEmptyString(row.revocation_status);
-    const auditMatches = !revocationAuditId || asNonEmptyString(row.revocation_audit_id) === revocationAuditId;
-    return Boolean(status) && auditMatches;
-  });
-  if (!revoked) {
-    throw new Error(`${rpcName} backend readback missing revoked session evidence`);
-  }
-  const status = asNonEmptyString(revoked.revocation_status)?.toLowerCase();
-  if (status === 'failed') {
-    throw new Error(`${rpcName} backend readback session revocation failed`);
-  }
-  const expectedReason = asNonEmptyString(revokedReason);
-  if (expectedReason) {
-    const metadata = objectRecord(revoked.metadata);
-    const readbackReason =
-      asNonEmptyString(revoked.revocation_reason) ??
-      asNonEmptyString(revoked.reason) ??
-      asNonEmptyString(metadata.reason);
-    if (readbackReason !== expectedReason) {
-      throw new Error(`${rpcName} backend readback missing persisted revocation reason`);
-    }
-  }
-  return revoked;
-}
-
 // ----------- Phase C6 PLATFORM mutations (alerts, feature flags, access, organizations) -----------
 
 // PLATFORM/alerts
@@ -1901,25 +1856,11 @@ export async function revoke_session_v1(
   if (!reason) throw new Error('revoke_session_v1 requires reason');
   const rpcArgs = { ...args, reason };
   const result = await phaseC6Rpc('revoke_session_v1', rpcArgs, 'revocation_audit');
-  if (liveRpcTarget()) {
-    await requireLiveUserSessionRevocationReadback(
-      'revoke_session_v1',
-      rpcArgs.target_user_id,
-      rpcArgs.session_id,
-      result,
-      reason,
-    );
-    await requireLiveUserSecurityActionReadback(
-      'revoke_session_v1',
-      rpcArgs.target_user_id,
-      'revoke_session_v1',
-      result,
-      reason,
-    );
+  // The RPC ends the session before it answers, so its answer is the evidence. Reading back would fail with 401
+  // when users end the session they are using.
+  if (liveRpcTarget() && asNonEmptyString(result.status) !== 'completed') {
+    throw new Error('revoke_session_v1 did not end the session');
   }
-  // Live mode owns mutation server-side. In-memory mode marks the local seed
-  // with the same pending revocation evidence returned by the backend-backed
-  // session readback RPC; auth session termination is out-of-band.
   const client = getSupabaseClient();
   if (!client) {
     const targetUserId = rpcArgs.target_user_id;
@@ -1931,17 +1872,18 @@ export async function revoke_session_v1(
       sessions.forEach((row) => {
         if (row.user_id !== targetUserId) return;
         if (sessionId != null && row.id !== sessionId) return;
-        row.revocation_status = 'pending';
+        row.revocation_status = 'completed';
         row.revocation_reason = reason;
         row.revocation_requested_at = now;
+        row.revocation_processed_at = now;
       });
     }
   }
   return {
     ok: true,
     target_user_id: rpcArgs.target_user_id,
-    status: 'pending',
     ...result,
+    status: 'completed',
   };
 }
 
@@ -2084,17 +2026,16 @@ export async function force_password_reset_v1(
 ): Promise<Record<string, unknown>> {
   const reason = asNonEmptyString(args.reason);
   if (!reason) throw new Error('force_password_reset_v1 requires reason');
-  const rpcArgs = { ...args, reason };
-  const result = await phaseC6Rpc('force_password_reset_v1', rpcArgs, 'user');
-  await requireLiveUserLifecycleReadback('force_password_reset_v1', rpcArgs.target_user_id);
-  if (liveRpcTarget()) {
-    await requireLiveUserSecurityActionReadback(
-      'force_password_reset_v1',
-      rpcArgs.target_user_id,
-      'force_password_reset_v1',
-      result,
-      reason,
-    );
+  const client = getSupabaseClient();
+  if (!client) {
+    const result = await phaseC6Rpc('force_password_reset_v1', { ...args, reason }, 'user');
+    return { ...result, ok: true, target_user_id: args.target_user_id, email_sent: true };
   }
-  return { ok: true, target_user_id: rpcArgs.target_user_id, ...result };
+  // The Edge Function runs force_password_reset_v1 with this user's token, then sends the recovery email.
+  const { data, error } = await client.functions.invoke<Record<string, unknown>>('user-password-reset', {
+    body: { target_user_id: args.target_user_id, reason, redirect_to: hostedInviteRedirect() },
+  });
+  if (error) throw new Error(await readFunctionErrorMessage(error, 'password reset failed'));
+  const { merged } = requireFunctionMutationResult(data, 'user-password-reset', ['password_reset_intent_id']);
+  return merged;
 }

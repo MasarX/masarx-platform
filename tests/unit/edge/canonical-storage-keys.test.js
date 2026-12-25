@@ -88,6 +88,25 @@ test.each(['signed_url', 'delete'])('designer %s refuses a key outside the autho
   expect(from).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['upload', { file_name: 'logo.png', file_base64: 'Zg==' }],
+  ['delete', { path: organizationId + '/designer/logo.png' }],
+])('designer %s of a shared image is refused to an account that may only read them', async (mode, body) => {
+  const rpc = () => ({ single: async () => ({
+    data: { ok: true, organization_id: organizationId, can_read: true, can_write: false },
+    error: null,
+  }) });
+  const from = jest.fn();
+  const response = await handler('label-designer-assets', rpc, from)(new Request('https://example.test/assets', {
+    method: 'POST',
+    headers: { authorization: 'Bearer fixture', 'content-type': 'application/json' },
+    body: JSON.stringify({ mode, ...body }),
+  }));
+  expect(response.status).toBe(403);
+  expect((await response.json()).error.code).toBe('access_denied');
+  expect(from).not.toHaveBeenCalled();
+});
+
 test('designer upload rejects a generated key with an invalid filename segment', async () => {
   const rpc = () => ({ single: async () => ({
     data: { ok: true, organization_id: organizationId, can_write: true },
@@ -186,13 +205,42 @@ test.each([
   expect(from).not.toHaveBeenCalled();
 });
 
-test('import readback refuses to sign a key outside the scoped run organization', async () => {
-  const from = jest.fn();
-  const { hydrateArtifacts } = functions('resource-import-studio', ['hydrateArtifacts'], {
-    asRecord, asString: value => typeof value === 'string' ? value.trim() : '',
+describe.each([
+  ['Edge function', () => path.join(root, 'resource-import-studio/index.ts')],
+  ['Portal and Console route', () => path.resolve(root, '../../apps/shared/resource-import-route.ts')],
+])('import readback in the %s', (_surface, file) => {
+  const hydrate = (from, artifacts) => {
+    const source = ts.createSourceFile('import.ts', fs.readFileSync(file(), 'utf8'), ts.ScriptTarget.Latest, true);
+    const statement = source.statements.find(entry => (ts.isFunctionDeclaration(entry) && entry.name?.text === 'hydrateArtifacts') ||
+      (ts.isVariableStatement(entry) && entry.declarationList.declarations[0].name.getText(source) === 'hydrateArtifacts'));
+    const { hydrateArtifacts } = evaluate(statement.getText(source) + '\nmodule.exports = { hydrateArtifacts };', {
+      asRecord, asString: value => typeof value === 'string' ? value.trim() : '',
+      IMPORT_BUCKET: 'tabular-imports', SIGNED_URL_TTL_SECONDS: 3600,
+    });
+    return hydrateArtifacts({ storage: { from } }, { organization_id: organizationId, artifacts });
+  };
+
+  test.each([
+    ['a key outside the run organization', 'tabular-imports', () => foreignKey],
+    ['a key that leaves the run organization', 'tabular-imports', () => organizationId + '/../fixture.pdf'],
+    ['delivery evidence', 'fieldops-evidence', () => organizationId + '/evidence/identity.jpg'],
+    ['a rendered label', 'labels', () => organizationId + '/labels/label.pdf'],
+  ])('refuses to sign %s', async (_label, storage_bucket, key) => {
+    const from = jest.fn();
+    const artifacts = [{ storage_bucket, storage_key: key() }];
+    expect((await hydrate(from, artifacts)).artifacts).toEqual(artifacts);
+    expect(from).not.toHaveBeenCalled();
   });
-  const artifacts = [{ storage_bucket: 'tabular-imports', storage_key: foreignKey }];
-  const run = await hydrateArtifacts({ storage: { from } }, { organization_id: organizationId, artifacts });
-  expect(run.artifacts).toEqual(artifacts);
-  expect(from).not.toHaveBeenCalled();
+
+  test('signs an import file of the run organization', async () => {
+    const key = organizationId + '/imports/recipients/1-ملف.csv';
+    const signedUrl = 'https://storage.example.test/file';
+    const from = jest.fn(() => ({
+      createSignedUrls: async keys => ({ data: keys.map(() => ({ signedUrl })), error: null }),
+      createSignedUrl: async () => ({ data: { signedUrl }, error: null }),
+    }));
+    const run = await hydrate(from, [{ storage_bucket: 'tabular-imports', storage_key: key }]);
+    expect(run.artifacts[0].signed_url).toBe(signedUrl);
+    expect(from).toHaveBeenCalledWith('tabular-imports');
+  });
 });

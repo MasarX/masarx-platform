@@ -7,7 +7,7 @@ import { z } from "zod";
 import { getUiDefaults } from "@masarx/config";
 import { useTranslations } from "next-intl";
 import { Button } from "./button";
-import { classifySignInError } from "./auth-errors";
+import { classifySignInError, isUnknownAccountError } from "./auth-errors";
 import { AuthMfa } from "./auth-mfa";
 import { Form, FormField, useZodForm } from "./form";
 import { Input } from "./input";
@@ -307,7 +307,7 @@ export function AuthSignIn({
           emailRedirectTo: callbackRedirect.toString(),
         },
       });
-      if (error) {
+      if (error && !isUnknownAccountError(error)) {
         setFailure(error);
         return;
       }

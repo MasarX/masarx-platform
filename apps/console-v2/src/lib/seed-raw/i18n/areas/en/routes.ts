@@ -83,6 +83,8 @@ const messages = {
       '/platform/organizations': 'Organizations',
       '/platform/subscription': 'Plan & billing',
       '/platform/plans': 'Plans & subscriptions',
+      '/platform/tenants': 'Tenants',
+      '/platform/account': 'Account',
       '/platform/onboarding-readiness': 'Onboarding readiness',
       '/platform/mobile-policy': 'Mobile policy',
       '/platform/labels': 'Label Designer & templates',

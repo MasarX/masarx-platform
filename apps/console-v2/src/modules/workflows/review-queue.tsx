@@ -31,7 +31,7 @@ import {
   useBulkTransitionTasks,
   refreshFinanceWorkflowReadModels,
 } from '@/lib/queries';
-import { useIdentity, useCapability } from '@/lib/identity';
+import { useIdentity, useCapability, useSavedViewKey } from '@/lib/identity';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { CAP } from '@/lib/capabilities';
@@ -807,7 +807,8 @@ export function ReviewQueueModule() {
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('sla_due');
-  const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews());
+  const savedViewsKey = useSavedViewKey('review-queue');
+  const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews(savedViewsKey));
   const [bulkTaskReadback, setBulkTaskReadback] = useState<BulkTaskActionReadback | null>(null);
   const [taskActionReadback, setTaskActionReadback] = useState<TaskActionReadback | null>(null);
   // 1Hz tick — re-evaluates SLA percentages and `formatTimeUntil` strings so
@@ -1985,8 +1986,8 @@ export function ReviewQueueModule() {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.viewNameIsRequired'), 'warn');
                 return;
               }
-              saveView(label, activeFilter, search);
-              setSavedViews(listSavedViews());
+              saveView(savedViewsKey, label, activeFilter, search);
+              setSavedViews(listSavedViews(savedViewsKey));
               modal.close();
               pushToast(fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label: String(label) }), 'good');
             }}
@@ -2003,8 +2004,8 @@ export function ReviewQueueModule() {
   }
 
   function removeSavedView(id: string) {
-    deleteView(id);
-    setSavedViews(listSavedViews());
+    deleteView(savedViewsKey, id);
+    setSavedViews(listSavedViews(savedViewsKey));
   }
 
   // Keyboard navigation. Any handler that fires while focus sits in an

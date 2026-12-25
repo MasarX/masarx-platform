@@ -13,6 +13,20 @@ const messages = {
       unassigned: '{n} fit a partner',
       avgSolve: '95% under {seconds}',
     },
+    // First steps of a new organization.
+    start: {
+      title: 'Getting started',
+      progress: '{done} of {total} done',
+      hide: 'Hide',
+      done: '(done)',
+      steps: {
+        team: 'Invite your team',
+        branch: 'Add a branch',
+        client: 'Add a client',
+        sender: 'Add a sender',
+        shipment: 'Create a shipment',
+      },
+    },
     views: {
       my_day: 'My day',
       ops_focus: 'Operations',

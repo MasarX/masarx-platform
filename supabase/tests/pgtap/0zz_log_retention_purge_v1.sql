@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(29);
+SELECT plan(31);
 
 SELECT has_function(
   'public',
@@ -89,7 +89,7 @@ SELECT diag('purge catalog defaults: ' || pg_get_expr(proargdefaults, 0))
 FROM pg_proc WHERE oid='public.purge_log_retention_v1(jsonb,integer)'::regprocedure;
 SELECT is(
   (SELECT jsonb_build_object('targets',targets,'batch',batch) FROM pg_temp.purge_default_arguments()),
-  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}]'::jsonb,'batch',50000),
+  jsonb_build_object('targets','[{"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"}, {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"}, {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"}, {"rel":"public.public_tracking_access_events","ts":"created_at","keep":"30 days"}]'::jsonb,'batch',50000),
   'purge function defaults are semantically exact'
 );
 
@@ -195,6 +195,13 @@ SELECT public.purge_log_retention_v1(
 ) AS value;
 SELECT is((SELECT value->'pg_temp.no_such_retention_table'->'errors'->0->>'sqlstate' FROM purge_missing_result), '42P01', 'missing target is recorded as undefined_table');
 SELECT is((SELECT value->'pg_temp.purge_after_missing'->>'deleted' FROM purge_missing_result), '1', 'target after missing relation still purges');
+
+INSERT INTO public.public_tracking_access_events (action_name, ip_hash, created_at) VALUES
+  ('lookup', 'pgtap-retention', now() - interval '31 days'),
+  ('lookup', 'pgtap-retention', now() - interval '29 days');
+SELECT ok(public.purge_log_retention_v1()->'public.public_tracking_access_events'->'errors' = '[]'::jsonb, 'the default purge reads the tracking events');
+SELECT is((SELECT count(*)::int FROM public.public_tracking_access_events WHERE ip_hash = 'pgtap-retention'), 1,
+  'tracking events are removed after 30 days');
 
 SELECT finish();
 

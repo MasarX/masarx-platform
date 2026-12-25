@@ -71,6 +71,7 @@ vi.mock('@tanstack/react-router', async () => {
 
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
+import { getToasts } from '@/components/toastStore';
 import { UserMenuDrawer } from '../UserMenuDrawer';
 
 beforeEach(() => {
@@ -236,7 +237,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
           ? {
               ...row,
               revocation_audit_id: 'rva_account_non_current',
-              revocation_status: 'pending',
+              revocation_status: 'completed',
               revocation_reason: args.reason,
               revocation_requested_at: new Date().toISOString(),
               revocation_correlation_id: 'corr_account_non_current',
@@ -245,7 +246,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
       );
       return {
         ok: true,
-        status: 'pending',
+        status: 'completed',
         revocation_audit_id: 'rva_account_non_current',
         session_id: sessionId,
         target_user_id: 'usr_account_revoke',
@@ -280,7 +281,7 @@ describe('shell/UserMenuDrawer — current-user sessions', () => {
     });
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
     const updatedRow = await screen.findByTestId(`sessions-list-item-${sessionId}`);
-    expect(updatedRow).toHaveTextContent('revoke pending');
+    expect(updatedRow).toHaveTextContent('revoke completed');
     expect(within(updatedRow).getByTestId(`sessions-list-revocation-${sessionId}`))
       .toHaveTextContent('Account drawer security review');
     expect(screen.getByTestId('user-menu-drawer')).toBeInTheDocument();
@@ -357,6 +358,28 @@ describe('shell/UserMenuDrawer — sign-out (live mode)', () => {
     // Drawer stays open + no redirect when sign-out fails.
     expect(onClose).not.toHaveBeenCalled();
     expect(assignFn).not.toHaveBeenCalled();
+  });
+});
+
+describe('shell/UserMenuDrawer — sign out other sessions', () => {
+  it.each([
+    ['success', null, 'Your other sessions are ended. You stay signed in here.', 'good'],
+    ['failure', { message: 'offline' }, 'Your other sessions could not be ended. Try again.', 'danger'],
+  ])('ends only the other sessions and reports %s', async (_label, error, message, tone) => {
+    supabaseMocks.client = { auth: { signOut: supabaseMocks.signOut } };
+    supabaseMocks.signOut.mockImplementation(async () => ({ error }));
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(<UserMenuDrawer open onClose={onClose} />, {
+      identity: { user: { id: 'usr_live', name: 'Live User' }, capabilities: [] },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Sign out other sessions' }));
+
+    expect(supabaseMocks.signOut).toHaveBeenCalledWith({ scope: 'others' });
+    await waitFor(() => expect(getToasts().at(-1)).toMatchObject({ message, tone }));
+    expect(supabaseMocks.signOutConsole).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

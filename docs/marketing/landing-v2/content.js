@@ -417,6 +417,7 @@
       form_status_invalid_email: { en: 'Please enter a valid email.', ar: 'يرجى إدخال بريد إلكتروني صحيح.' },
       form_status_required: { en: 'Please fill in the highlighted required fields.', ar: 'يرجى تعبئة الحقول المطلوبة المحددة.' },
       form_status_invalid_url: { en: 'Please enter a full website address.', ar: 'يرجى إدخال عنوان الموقع الإلكتروني كاملًا.' },
+      form_status_field_too_long: { en: 'One of the answers is too long. Shorten it, then try again.', ar: 'إحدى الإجابات أطول من المسموح. اختصرها ثم حاول مرة أخرى.' },
       form_status_invalid_format: { en: 'Please check the format of the highlighted field.', ar: 'يرجى التحقق من صيغة الحقل المحدد.' },
       form_status_full_name_required: { en: 'Please enter your full name.', ar: 'يرجى إدخال الاسم الكامل.' },
       form_status_organization_required: { en: 'Please enter your organization name.', ar: 'يرجى إدخال اسم المنظمة.' },

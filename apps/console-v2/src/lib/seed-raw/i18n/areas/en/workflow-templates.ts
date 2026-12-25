@@ -201,6 +201,7 @@ const messages = {
       updatePermission: 'Workflow update permission required to update workflow steps',
       createPermission: 'Workflow update permission required to create workflow steps',
       duplicatePermission: 'Workflow update permission required to duplicate workflow steps',
+      sharedReadOnly: 'Every organization runs this shared template. Publish a copy to change it.',
       stepUpdated: 'Step updated',
       stepUpdateFailed: 'Step update could not be saved. Review the step and try again.',
     },

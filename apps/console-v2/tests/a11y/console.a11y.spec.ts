@@ -71,6 +71,8 @@ const ROUTES: Array<[string, string]> = [
   ['Plans and subscriptions', '/platform/plans'],
   ['Onboarding Readiness', '/platform/onboarding-readiness'],
   ['Release Proof', '/platform/release-proof'],
+  ['Tenants', '/platform/tenants'],
+  ['Account', '/platform/account'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk / Front / Linear-triage
   // parity 3-pane surface (queue / thread / customer profile + KPI strip).
   ['Support Cases', '/support/cases'],

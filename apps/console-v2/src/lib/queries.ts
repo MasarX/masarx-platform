@@ -3832,28 +3832,17 @@ export function useUpsertBranchCoverageWindow() {
 //                                     closure) per
 //                                     supabase/migrations/202604300300..202604300330.
 //                                     Each RPC asserts capability `users.manage`
-//                                     server-side and follows the same INTENT-
-//                                     ledger pattern as revoke_session_v1.
-//   - force_password_reset_v1      -> canonical *_v1 RPC writes an INTENT row
-//                                     to revocation_audit (kind='password_reset')
-//                                     per supabase/migrations/202604300340; the
-//                                     out-of-band edge worker invokes
-//                                     auth.admin.resetPasswordForEmail() /
-//                                     auth.admin.generateLink(). Gated by
-//                                     `users.manage` for FE parity.
+//                                     server-side and writes a
+//                                     decision and a domain event.
+//   - force_password_reset_v1      -> Edge Function `user-password-reset`: ends the
+//                                     person's sessions and sends the recovery email.
+//                                     Gated by `users.manage`.
 
 /**
  * Revoke an auth session (or all sessions for a user).
  *
- * Backed by the canonical Phase B6 RPC `public.revoke_session_v1` per
- * supabase/migrations/202604280212_revoke_session_v1.sql:21. The RPC writes a
- * revocation INTENT row to `public.revocation_audit` (status='pending') and
- * emits `domain_events.session.revocation_requested`; the actual
- * `auth.sessions` termination is performed by an out-of-band edge worker
- * via Supabase Admin API `auth.admin.signOut(user_id)`.
- *
- * Capability: `users.manage`. Cross-tenant targets are rejected at the RPC
- * unless the caller is a platform user.
+ * Backed by `public.revoke_session_v1`, which ends the session before it answers. Another person's session needs
+ * `users.manage` in that person's organization; own sessions need no capability.
  */
 export function useRevokeSession() {
   const qc = useQueryClient();
@@ -3897,8 +3886,6 @@ interface UsersReactivateArgs extends UsersCommandArgs {
 }
 
 interface UsersForcePasswordResetArgs extends UsersCommandArgs {
-  /** Optional override email (defaults to the user's primary email). */
-  email?: string;
   /** Required operator-entered reason persisted to password reset intent and decision log. */
   reason: string;
 }
@@ -4013,17 +4000,8 @@ export function useReactivateUser() {
 }
 
 /**
- * Force a password reset for a user. W37 closure: routes through canonical
- * `force_password_reset_v1` RPC per
- * supabase/migrations/202604300340_force_password_reset_v1.sql. The canonical
- * path is out-of-band: the RPC writes an INTENT row, then a Supabase edge
- * worker invokes `auth.admin.resetPasswordForEmail()` /
- * `auth.admin.generateLink()`. Capability stays `users.manage` so the
- * operator surface enforces the same posture as `revoke_session_v1`.
- *
- * The RPC returns the reset intent and the drawer reads the backend-backed
- * user security-action stream, so refresh the active drawer evidence query
- * immediately after success. A toast alone is not enough completion proof.
+ * Force a password reset: the person is signed out everywhere and gets an email with a link to set a new password.
+ * `email_sent: false` in the result means the sessions ended but the email did not go out.
  */
 export function useForcePasswordReset() {
   const qc = useQueryClient();

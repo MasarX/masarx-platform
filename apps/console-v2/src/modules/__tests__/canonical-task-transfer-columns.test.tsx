@@ -12,12 +12,13 @@ import { TasksTab } from '@/modules/operate/shipment-tabs';
 import type { Shipment } from '@/modules/operate/shipments';
 import { WarehouseModule } from '@/modules/platform/warehouse';
 import { renderWithProviders } from '@/test/render';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const REAL_LIST = ds.ui_list_resource_v1;
 
 afterEach(() => {
   vi.restoreAllMocks();
-  localStorage.removeItem('demo-v2.view.warehouse_transfers');
+  localStorage.removeItem(ownViewKey('warehouse_transfers'));
   document.body.style.pointerEvents = '';
   window.history.pushState(null, '', '/');
 });
@@ -68,7 +69,7 @@ describe('canonical task references and warehouse transfer columns (#632)', () =
 
   it('renders canonical transfer columns and migrates legacy saved views once', async () => {
     localStorage.setItem(
-      'demo-v2.view.warehouse_transfers',
+      ownViewKey('warehouse_transfers'),
       JSON.stringify({
         activeViewId: 'ops_custom',
         views: {
@@ -153,7 +154,7 @@ describe('canonical task references and warehouse transfer columns (#632)', () =
     expect(within(table).queryByText('WTR-LIVE-902')).toBeNull();
     expect(within(table).queryByText('Destination')).toBeNull();
 
-    const migratedRaw = localStorage.getItem('demo-v2.view.warehouse_transfers');
+    const migratedRaw = localStorage.getItem(ownViewKey('warehouse_transfers'));
     expect(migratedRaw).toBeTruthy();
     interface MigratedView {
       sort?: string | null;

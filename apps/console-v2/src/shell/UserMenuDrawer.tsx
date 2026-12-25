@@ -20,7 +20,7 @@
 // than the imperative `useDrawer` hook because the body is statically known
 // and we want declarative wiring from AppShell — same pattern decisionTrail's
 // `DecisionTrailDrawer` follows.
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Drawer } from '@/components/Drawer';
 import { Button } from '@/components/Button';
@@ -149,6 +149,23 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
     { key: 'density', label: t('shell.userMenu.density'), value: t(`shell.density.${density}`, density), onPick: cycleDensity },
     { key: 'language', label: t('shell.userMenu.language'), value: t('shell.userMenu.languageValue'), onPick: toggleLocale },
   ];
+
+  const [endingOthers, setEndingOthers] = useState(false);
+  const handleSignOutOthers = async () => {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    setEndingOthers(true);
+    try {
+      const { error } = await sb.auth.signOut({ scope: 'others' });
+      if (error) throw error;
+      pushToast(t('shell.userMenu.signedOutOthers'), 'good');
+      await queryClient.invalidateQueries({ queryKey: ['user_sessions'] });
+    } catch {
+      pushToast(t('shell.userMenu.signOutOthersFailed'), 'danger');
+    } finally {
+      setEndingOthers(false);
+    }
+  };
 
   const handleSignOut = useCallback(async () => {
     // Live mode: route through Supabase auth so refresh tokens get revoked
@@ -339,6 +356,18 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
         {user?.id ? (
           <div style={{ padding: '4px 12px 0' }} data-testid="user-menu-sessions">
             <SessionsList userId={user.id} title={t('shell.userMenu.sessions')} />
+            {getSupabaseClient() ? (
+              <div style={{ padding: '8px 0' }}>
+                <Button
+                  label={endingOthers ? t('shell.userMenu.signingOutOthers') : t('shell.userMenu.signOutOthers')}
+                  iconName="lock"
+                  kind="ghost"
+                  size="sm"
+                  disabled={endingOthers}
+                  onClick={() => void handleSignOutOthers()}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
 

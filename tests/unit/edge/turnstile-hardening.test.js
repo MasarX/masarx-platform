@@ -52,7 +52,7 @@ function setup(secret = 'fixture-secret', handlerName = 'public-shipment-trackin
   const sandbox = vm.createContext({
     atob,
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
-    Error, crypto: webcrypto, fetch, performance,
+    Error, AbortSignal, crypto: webcrypto, fetch, performance,
     console: { log, info: log, warn: logWarn, error: logError, debug: log, trace: log, dir: log },
     Deno: { env: { get: (key) => env[key] }, serve: (fn) => { handler = fn; } },
   });

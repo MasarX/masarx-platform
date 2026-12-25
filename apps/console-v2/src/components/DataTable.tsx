@@ -7,7 +7,7 @@
 //   1. Single-row toolbar: saved views as tabs with counts + search + icon actions
 //      (filter / sort / group / columns / density / export / save) +
 //      filtered-count.
-//   2. Multi-view stash in localStorage (key `demo-v2.view.{viewKey}`),
+//   2. Multi-view stash in localStorage (one key per person, organization and `viewKey`),
 //      identical schema to the demo: { activeViewId, views: { [id]: { … } } }.
 //   3. Inline cell editing on dbl-click for text/number/date/boolean and
 //      via reference picker for `lookup` / `reference` columns.
@@ -42,6 +42,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { toCsvRow } from '@masarx/ui/csv';
 import * as api from '@/lib/api';
 import { fill, useI18n, useT } from '@/lib/i18n';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
@@ -67,7 +68,7 @@ import {
   useDrawer as useDrawerImpl,
   usePalette as usePaletteImpl,
 } from '@/hooks/useOverlay';
-import { useIdentity } from '@/lib/identity';
+import { useIdentity, useSavedViewKey } from '@/lib/identity';
 import type { PaletteItem as CanonicalPaletteItem } from '@/components/Palette';
 import { pushToast } from '@/components/toastStore';
 
@@ -215,10 +216,6 @@ type GroupAggMode = 'count' | 'sum' | 'avg';
 
 // ---------- LocalStorage stash helpers (port of loadStash/saveStash) ----------
 
-function viewStorageKey(key?: string): string {
-  return `demo-v2.view.${key ?? ''}`;
-}
-
 export function migrateViewStashColumnKeys(
   stash: ViewStash,
   legacyColumnKeyMap?: Record<string, string>
@@ -301,14 +298,14 @@ export function migrateViewStashColumnKeys(
 
 // `defaultView` seeds the default view only while nothing is stored; a stored view always wins.
 function loadStash(
-  key?: string,
+  key: string | null,
   legacyColumnKeyMap?: Record<string, string>,
   defaultView?: ViewSnapshot
 ): ViewStash {
   const initial: ViewStash = { views: { default: { name: 'Default', ...defaultView } }, activeViewId: 'default' };
   if (!key) return initial;
   try {
-    const raw = JSON.parse(localStorage.getItem(viewStorageKey(key)) || 'null');
+    const raw = JSON.parse(localStorage.getItem(key) || 'null');
     if (raw?.views) {
       const { stash, changed } = migrateViewStashColumnKeys(raw as ViewStash, legacyColumnKeyMap);
       if (changed) saveStash(key, stash);
@@ -330,10 +327,10 @@ function loadStash(
   return initial;
 }
 
-function saveStash(key: string | undefined, value: ViewStash): void {
+function saveStash(key: string | null, value: ViewStash): void {
   if (!key) return;
   try {
-    localStorage.setItem(viewStorageKey(key), JSON.stringify(value));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     /* ignore */
   }
@@ -472,15 +469,6 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
 
-function csvCell(v: unknown): string {
-  if (v == null) return '';
-  const s = String(v);
-  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -500,8 +488,8 @@ function exportSelectionCsv<T extends Record<string, unknown>>(
 ): void {
   if (!rows.length) return;
   const visible = cols.filter((c) => !c.hidden);
-  const head = visible.map((c) => c.label).join(',');
-  const lines = rows.map((r) => visible.map((c) => csvCell(r[c.key])).join(','));
+  const head = toCsvRow(visible.map((c) => c.label));
+  const lines = rows.map((r) => toCsvRow(visible.map((c) => r[c.key])));
   const csv = [head, ...lines].join('\n');
   downloadCsv(`selection-${Date.now()}.csv`, csv);
   pushToast(tCount('shell.table.exported', rows.length), 'good');
@@ -545,6 +533,12 @@ const DOUBLE_CLICK_MS = 250;
 export function DataTable<T extends Record<string, unknown> = Record<string, unknown>>(
   props: DataTableProps<T>
 ) {
+  // A new owner starts a new table, so one person's filters are never stored under another's key.
+  const owner = useSavedViewKey('owner');
+  return <OwnedDataTable key={owner} {...props} />;
+}
+
+function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps<T>) {
   const {
     columns: cols0,
     rows: rows0,
@@ -571,6 +565,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // The default view keeps its stored English seed name; show it in the active language.
   const viewName = (id: string, v: { name?: string }) => (id === 'default' ? t('shell.table.defaultView') : v.name || id);
   const { hasCapability } = useIdentity();
+  const storageKey = useSavedViewKey(viewKey);
   // Only a table whose rows open a panel gets phone rows, so nothing they leave out is out of reach.
   const phone = usePhone() && typeof onRowClick === 'function';
   const rowHeight = phone ? PHONE_ROW_H : ROW_H;
@@ -592,8 +587,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   // Callers pass `defaultView` inline, so keep the first one: a new object each render must not reload the stash.
   const [firstDefaultView] = useState(defaultView);
   const initialStash = useMemo<ViewStash>(
-    () => loadStash(viewKey, legacyColumnKeyMap, firstDefaultView),
-    [viewKey, legacyColumnKeyMap, firstDefaultView]
+    () => loadStash(storageKey, legacyColumnKeyMap, firstDefaultView),
+    [storageKey, legacyColumnKeyMap, firstDefaultView]
   );
   const initialActiveViewId = initialStash.activeViewId || 'default';
   const initialView: ViewSnapshot =
@@ -657,8 +652,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- Persist current state to active view ----------
   const persist = useCallback(() => {
-    if (!viewKey) return;
-    const cur = loadStash(viewKey, legacyColumnKeyMap);
+    if (!storageKey) return;
+    const cur = loadStash(storageKey, legacyColumnKeyMap);
     cur.activeViewId = activeViewId;
     cur.views = cur.views || { default: { name: 'Default' } };
     cur.views[activeViewId] = {
@@ -671,8 +666,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       groupAggMode,
       cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
     };
-    saveStash(viewKey, cur);
-  }, [viewKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
+    saveStash(storageKey, cur);
+  }, [storageKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
 
   // Auto-persist on any tracked piece of state changing.
   useEffect(() => {
@@ -681,8 +676,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(viewKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
-  }, [viewKey, legacyColumnKeyMap, firstDefaultView]);
+    return loadStash(storageKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
+  }, [storageKey, legacyColumnKeyMap, firstDefaultView]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
@@ -707,7 +702,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const createView = useCallback(
     (name: string) => {
       const id = 'v_' + Date.now();
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       cur.views = cur.views || { default: { name: 'Default' } };
       cur.views[id] = {
         name,
@@ -720,42 +715,42 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
       };
       cur.activeViewId = id;
-      saveStash(viewKey, cur);
+      saveStash(storageKey, cur);
       setActiveViewId(id);
     },
-    [viewKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
+    [storageKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
   );
 
   const renameView = useCallback(
     (viewId: string, name: string) => {
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       if (cur.views?.[viewId]) {
         cur.views[viewId].name = name;
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         // Force re-render: bump active id assignment to itself triggers persistence cycle.
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey, legacyColumnKeyMap]
+    [storageKey, legacyColumnKeyMap]
   );
 
   const deleteView = useCallback(
     (viewId: string) => {
       if (viewId === 'default') return;
-      const cur = loadStash(viewKey, legacyColumnKeyMap);
+      const cur = loadStash(storageKey, legacyColumnKeyMap);
       if (!cur.views) return;
       delete cur.views[viewId];
       if (activeViewId === viewId) {
         cur.activeViewId = 'default';
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         applyView('default');
       } else {
-        saveStash(viewKey, cur);
+        saveStash(storageKey, cur);
         // Force re-render of view chip / tab strip.
         setActiveViewId((prev) => prev);
       }
     },
-    [viewKey, legacyColumnKeyMap, activeViewId, applyView]
+    [storageKey, legacyColumnKeyMap, activeViewId, applyView]
   );
 
   // ---------- Derived data ----------
@@ -1461,9 +1456,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   function exportCsv() {
     const cols = visibleColumns();
-    const head = cols.map((c) => c.label).join(',');
+    const head = toCsvRow(cols.map((c) => c.label));
     const lines = processed.map((r) =>
-      cols.map((c) => csvCell((r as Record<string, unknown>)[c.key])).join(',')
+      toCsvRow(cols.map((c) => (r as Record<string, unknown>)[c.key]))
     );
     const csv = [head, ...lines].join('\n');
     downloadCsv(`${viewKey || 'table'}-${Date.now()}.csv`, csv);

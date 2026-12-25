@@ -19,6 +19,7 @@ export async function renderPortal(
     <PortalContextProvider
       value={{
         basePath: "/portal",
+        userId: "user-1",
         timeZone: "Asia/Riyadh",
         organization: { id: "org-1", name: "Test organization" },
         scopeType,

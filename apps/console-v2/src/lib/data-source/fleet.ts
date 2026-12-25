@@ -23,8 +23,10 @@ export async function read_driver_hours_of_service_v1(
     DriverHoursOfServiceRecord | undefined
   >;
   if (getSupabaseClient()) {
+    // A reset swaps this object, so a late answer lands in the old one.
+    const cache = liveMetadataCache.driverHoursOfService;
     const live = await loadLiveDriverHoursOfService(driver_id);
-    liveMetadataCache.driverHoursOfService[driver_id] = live;
+    cache[driver_id] = live;
     return SEED_MODE_ENABLED ? live ?? map[driver_id] ?? null : live;
   }
   if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('RPC resolve_driver_hours_of_service_v1');

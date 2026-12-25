@@ -123,6 +123,8 @@ export const ROUTE_ICONS = {
   '/platform/organizations': 'building',
   '/platform/subscription': 'wallet',
   '/platform/plans': 'layers',
+  '/platform/tenants': 'layers',
+  '/platform/account': 'database',
   '/platform/onboarding-readiness': 'check',
   '/platform/mobile-policy': 'shield',
   '/platform/labels': 'file',

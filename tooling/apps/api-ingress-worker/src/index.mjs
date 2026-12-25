@@ -358,7 +358,6 @@ const extractTokenFromHeaders = (req, { allowApiKeyHeader, allowBasicToken }) =>
 const extractTokenFromQuery = (url) => {
   const queryToken = sanitizeToken(url.searchParams.get('token'));
   if (!queryToken) return null;
-  url.searchParams.delete('token');
   return { token: queryToken, source: 'query' };
 };
 
@@ -521,7 +520,22 @@ export const resolveIngress = (request, env) => {
   const allowBasicToken = isTruthy(env.ALLOW_BASIC_TOKEN);
   const allowApiKeyHeader = env.ALLOW_API_KEY_HEADER === undefined ? true : isTruthy(env.ALLOW_API_KEY_HEADER);
 
-  const tokenFromPath = extractTokenFromPath(url, tokenPathSegment);
+  let tokenFromPath;
+  try {
+    decodeURIComponent(url.pathname);
+    tokenFromPath = extractTokenFromPath(url, tokenPathSegment);
+  } catch {
+    return {
+      response: jsonError({
+        status: 400,
+        error: 'Malformed URL.',
+        correlationId,
+        traceparent: trace.traceparent,
+        tracestate: trace.tracestate,
+      }),
+      authSource: null,
+    };
+  }
   if (tokenFromPath) {
     url.pathname = tokenFromPath.strippedPath;
   }
@@ -532,6 +546,9 @@ export const resolveIngress = (request, env) => {
   const tokenFromQuery = (tokenFromPath || tokenFromHeaders || !allowQueryToken)
     ? null
     : extractTokenFromQuery(url);
+
+  // Never forward a query token, whether or not it was the one used.
+  if (url.searchParams.has('token')) url.searchParams.delete('token');
 
   const tokenInfo = tokenFromPath || tokenFromHeaders || tokenFromQuery;
   const token = tokenInfo ? tokenInfo.token : null;

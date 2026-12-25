@@ -134,7 +134,6 @@ export type { ProviderHealthRow } from './_api-gateway.helpers';
 import { getSupabaseClient } from '@/lib/supabase';
 import { ExternalIntakeWorkspaceToolbar } from '@/modules/integrations/ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from '@/modules/integrations/IntakeTabs';
-import { resetSavedDefaultColumns } from '@/modules/integrations/_reset-saved-columns';
 import { lookupWord } from '@/modules/integrations/_lookup-words';
 import { phoneColumns } from '@/modules/integrations/_phone-columns';
 import { usePhoneWidth } from '@/modules/integrations/_use-phone-width';
@@ -436,8 +435,6 @@ const VIEW_FILTERS: Record<ApiGatewayView, readonly ApiGatewayFilterKey[]> = {
   routes: ['routePack'],
   sources: [],
 };
-
-const TRIMMED_TABLES = ['api_call_log', 'api_gateway_requests', 'api_gateway_auth_rejections', 'api_routes', 'api_gateway_source_controls'];
 
 function requestStatusLabel(t: Translate, code: number | null | undefined, state?: string | null): string {
   if (typeof code === 'number' && Number.isFinite(code)) {
@@ -1143,10 +1140,6 @@ function isCapabilityDenied(err: unknown): boolean {
 export function ApiGatewayModule() {
   const { t, fmtRelative, fmtDateTime, fmtNumber } = useI18n();
   const tl = useMemo(() => scopeT(t, 'insightsApiGateway.apiGatewayModule'), [t]);
-  useState(() => {
-    for (const viewKey of TRIMMED_TABLES) resetSavedDefaultColumns(viewKey, '1');
-    return null;
-  });
   // Capability gate at the module entry — fail-closed, per AGENTS.md
   // ladder/identity policy. The data-source seam exposes the api_gateway_*
   // resources unconditionally (no per-resource RPC capability check is
