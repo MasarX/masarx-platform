@@ -1,24 +1,16 @@
-// The theme and spacing pills shown on More and Settings, so both offer the same choices.
+// The theme and spacing choices shown on More and Settings, so both offer the same ones.
 
 import * as React from "react";
-import { Pressable, Text as NativeText } from "react-native";
+import { View } from "react-native";
 
 import { getStrings, resolveLocaleCode } from "./i18n";
-import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
+import { AkSegments } from "./mobile-v2-account-kit";
 import type { MobileV2DensityMode } from "./mobile-v2-display-prefs";
-import { FxCol, FxRow } from "./mobile-v2-primitives";
-import { createFieldOpsText } from "./mobile-v2-text";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-  type MobileV2ThemeKey,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import type { MobileV2Theme, MobileV2ThemeKey } from "./mobile-v2-themes";
 
 const DENSITIES: ReadonlyArray<MobileV2DensityMode> = ["comfy", "compact"];
+const THEME_ICONS: Readonly<Record<MobileV2ThemeKey, MobileV2IconName>> = { light: "sun", dark: "moon", hivis: "bolt" };
 
 export interface MobileV2DisplayChoicesProps {
   readonly theme: MobileV2Theme;
@@ -30,102 +22,37 @@ export interface MobileV2DisplayChoicesProps {
   readonly onSelectDensity?: (density: MobileV2DensityMode) => void;
 }
 
-function renderChoiceRow(props: {
-  readonly theme: MobileV2Theme;
-  readonly heading: string;
-  readonly choices: ReadonlyArray<{
-    readonly key: string;
-    readonly label: string;
-    readonly accessibilityLabel: string;
-    readonly testID: string;
-    readonly selected: boolean;
-    readonly onPress: () => void;
-  }>;
-}): React.ReactElement {
-  const { theme } = props;
-  return (
-    <FxCol gap={MOBILE_V2_SPACING.xs}>
-      <Text
-        style={{
-          fontSize: 11,
-          color: theme.muted,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-          letterSpacing: 0.4,
-          textTransform: "uppercase",
-          fontFamily: MOBILE_V2_FONT_SANS,
-        }}
-      >
-        {props.heading}
-      </Text>
-      <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
-        {props.choices.map((choice) => (
-          <Pressable
-            key={choice.key}
-            testID={choice.testID}
-            onPress={choice.onPress}
-            accessibilityRole="button"
-            accessibilityLabel={choice.accessibilityLabel}
-            accessibilityState={{ selected: choice.selected }}
-            style={{
-              backgroundColor: choice.selected ? theme.accentSoft : theme.surfaceAlt,
-              borderColor: choice.selected ? theme.accent : theme.border,
-              borderWidth: 1,
-              borderRadius: 999,
-              minHeight: MIN_TOUCH_TARGET_PX,
-              justifyContent: "center",
-              paddingHorizontal: 14,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 12,
-                color: choice.selected ? theme.accent : theme.ink,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                textTransform: "capitalize",
-              }}
-            >
-              {choice.label}
-            </Text>
-          </Pressable>
-        ))}
-      </FxRow>
-    </FxCol>
-  );
-}
-
-/** A plain render function: no state of its own, so the pills stay part of the calling screen. */
+/** A plain render function: no state of its own, so the choices stay part of the calling screen. */
 export function renderMobileV2DisplayChoices(props: MobileV2DisplayChoicesProps): React.ReactElement {
   const t = getStrings(resolveLocaleCode(props.locale)).more;
   const { onSelectDensity } = props;
   return (
-    <FxCol gap={MOBILE_V2_SPACING.md}>
-      {renderChoiceRow({
-        theme: props.theme,
-        heading: t.theme,
-        choices: props.availableThemeKeys.map((key) => ({
+    <View style={{ rowGap: 10 }}>
+      <AkSegments
+        theme={props.theme}
+        activeKey={props.activeThemeKey}
+        onSelect={(key) => props.onSelectTheme(key as MobileV2ThemeKey)}
+        segments={props.availableThemeKeys.map((key) => ({
           key,
+          icon: THEME_ICONS[key],
           label: t.themeNames[key],
           accessibilityLabel: t.themeA11y.replace("{theme}", () => t.themeNames[key]),
           testID: `mobile-v2-theme-option-${key}`,
-          selected: props.activeThemeKey === key,
-          onPress: () => props.onSelectTheme(key),
-        })),
-      })}
+        }))}
+      />
       {onSelectDensity !== undefined ? (
-        renderChoiceRow({
-          theme: props.theme,
-          heading: t.density,
-          choices: DENSITIES.map((key) => ({
+        <AkSegments
+          theme={props.theme}
+          activeKey={props.density}
+          onSelect={(key) => onSelectDensity(key as MobileV2DensityMode)}
+          segments={DENSITIES.map((key) => ({
             key,
             label: t.densityNames[key],
             accessibilityLabel: t.densityA11y.replace("{density}", () => t.densityNames[key]),
             testID: `mobile-v2-density-option-${key}`,
-            selected: props.density === key,
-            onPress: () => onSelectDensity(key),
-          })),
-        })
+          }))}
+        />
       ) : null}
-    </FxCol>
+    </View>
   );
 }

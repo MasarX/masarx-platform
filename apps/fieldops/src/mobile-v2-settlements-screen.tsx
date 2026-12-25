@@ -11,7 +11,6 @@ import {
   getStrings,
   resolveDirectionForLocale,
   resolveLocaleCode,
-  selectFieldOpsPluralForm,
   type FieldOpsStrings,
 } from "./i18n";
 import { formatSettlementState } from "./mobile-shell-surface-helpers";
@@ -21,22 +20,16 @@ import {
   shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 import {
-  FxButton,
-  FxCard,
-  FxCol,
-  FxLtrText,
-  FxRow,
-  FxSectionHead,
-  FxStatusDot,
-} from "./mobile-v2-primitives";
+  AK_SCREEN,
+  AkFigure,
+  AkGroup,
+  AkPills,
+  AkRow,
+  akText,
+} from "./mobile-v2-account-kit";
+import { FxChip, FxCol, FxIconButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -103,14 +96,22 @@ export interface MobileV2SettlementsScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-function statusKind(status: string): "done" | "current" | "pending" | "failed" | "sla" {
+type SettlementFilter = "all" | "open" | "closed";
+const SETTLEMENT_FILTERS: ReadonlyArray<SettlementFilter> = ["all", "open", "closed"];
+
+/** Posted and canceled settlements can no longer change. */
+function isClosedSettlement(row: MobileV2SettlementLedgerRow): boolean {
+  return ["posted", "canceled"].includes(row.status.trim().toLowerCase());
+}
+
+function statusTone(status: string): "success" | "info" | "danger" | "warning" {
   const normalized = status.trim().toLowerCase();
-  if (normalized === "posted" || normalized === "approved") return "done";
-  if (normalized === "locked") return "current";
+  if (normalized === "posted" || normalized === "approved") return "success";
+  if (normalized === "locked") return "info";
   if (normalized === "canceled" || normalized === "rejected" || normalized === "failed") {
-    return "failed";
+    return "danger";
   }
-  return "pending";
+  return "warning";
 }
 
 function formatUpdatedAt(
@@ -135,24 +136,6 @@ function formatSettlementAmount(
     locale,
     signDisplay: signed ? "exceptZero" : undefined,
   });
-}
-
-function formatStatusBatches(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["settlements"],
-): string {
-  const template = selectFieldOpsPluralForm(
-    copy,
-    "statusBatches",
-    displayLocale,
-    count,
-  );
-  return formatFieldOpsTemplate(
-    template,
-    { count: formatMobileV2Number(count, displayLocale) },
-    displayLocale,
-  );
 }
 
 function formatSettlementKind(
@@ -189,275 +172,109 @@ export function MobileV2SettlementsScreen(
   const writingDirection = resolveDirectionForLocale(locale);
   const timeZone = props.timeZone ?? null;
 
+  const text = akText(theme, writingDirection);
+  const [filter, setFilter] = React.useState<SettlementFilter>("all");
+  const closedCount = data.settlements.filter(isClosedSettlement).length;
+  const filterCounts: Readonly<Record<SettlementFilter, number>> = {
+    all: data.settlements.length,
+    open: data.settlements.length - closedCount,
+    closed: closedCount,
+  };
+  const filterLabels: Readonly<Record<SettlementFilter, string>> = {
+    all: copy.filterAll,
+    open: copy.filterOpen,
+    closed: copy.filterClosed,
+  };
+  const rows = data.settlements.filter((row) => filter === "all" || isClosedSettlement(row) === (filter === "closed"));
+  const summaryLine = (label: string, value: string, color: string): React.ReactElement => (
+    <FxRow justify="space-between" align="center" gap={12}>
+      <Text style={{ ...text.title, fontSize: 14 }}>{label}</Text>
+      <FxLtrText style={{ ...text.value, fontSize: 18, color }}>{value}</FxLtrText>
+    </FxRow>
+  );
+
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING.lg,
-        }}
-      >
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 14,
-            padding: 14,
-          }}
-        >
-          <FxRow gap={18} align="flex-start" wrap>
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  color: theme.onChrome,
-                  opacity: 0.65,
-                  fontSize: 11,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.expectedLabel}
-              </Text>
-              <FxLtrText
-                style={{
-                  color: theme.onChrome,
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {formatSettlementAmount(data.summary.expectedAmount, currency, displayLocale)}
-              </FxLtrText>
-            </FxCol>
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  color: theme.onChrome,
-                  opacity: 0.65,
-                  fontSize: 11,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.remittedLabel}
-              </Text>
-              <FxLtrText
-                style={{
-                  color: theme.onChrome,
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {formatSettlementAmount(data.summary.remittedAmount, currency, displayLocale)}
-              </FxLtrText>
-            </FxCol>
-            <FxCol gap={MOBILE_V2_SPACING.xs}>
-              <Text
-                style={{
-                  color: theme.onChrome,
-                  opacity: 0.65,
-                  fontSize: 11,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.varianceLabel}
-              </Text>
-              <FxLtrText
-                style={{
-                  color: data.summary.varianceAmount === 0 ? theme.success : theme.warning,
-                  fontSize: 24,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {formatSettlementAmount(data.summary.varianceAmount, currency, displayLocale, true)}
-              </FxLtrText>
-            </FxCol>
-          </FxRow>
-        </View>
-
-        <FxCard theme={theme} padding={14} testID="mobile-v2-settlements-readback-card">
-          <FxCol gap={MOBILE_V2_SPACING.md}>
-            <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.lg}>
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    letterSpacing: 0.6,
-                    textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {copy.updateConfirmed}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    color: theme.ink,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                >
-                  {formatStatusBatches(data.readback.count, displayLocale, copy)}
-                </Text>
-              </FxCol>
-              <FxButton
-                theme={theme}
-                variant="ghost"
-                size="sm"
-                icon="refresh"
-                disabled={props.refreshing === true}
-                onPress={props.onRefresh}
-                accessibilityLabel={copy.refreshStatusA11y}
-              >
-                {copy.refresh}
-              </FxButton>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={AK_SCREEN}>
+        <AkGroup theme={theme} testID="mobile-v2-settlements-readback-card">
+          <View style={{ padding: 14, rowGap: 10 }}>
+            <FxRow gap={24} align="flex-start" wrap>
+              <AkFigure theme={theme} dir={writingDirection} label={copy.collectedLabel}>
+                <FxLtrText style={{ ...text.value, fontSize: 18 }}>
+                  {formatSettlementAmount(data.summary.collectedAmount, currency, displayLocale)}
+                </FxLtrText>
+              </AkFigure>
+              <AkFigure theme={theme} dir={writingDirection} label={copy.remittedLabel}>
+                <FxLtrText style={{ ...text.value, fontSize: 18 }}>
+                  {formatSettlementAmount(data.summary.remittedAmount, currency, displayLocale)}
+                </FxLtrText>
+              </AkFigure>
             </FxRow>
-            <Text
-              style={{
-                fontSize: 11,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {formatFieldOpsTemplate(
-                copy.lastResolved,
-                {
-                  time: formatUpdatedAt(
-                    data.readback.resolvedAt,
-                    displayLocale,
-                    timeZone,
-                    copy.updatePending,
-                  ),
-                },
-                displayLocale,
-              )}
-            </Text>
-          </FxCol>
-        </FxCard>
+            {summaryLine(
+              copy.expectedLabel,
+              formatSettlementAmount(data.summary.expectedAmount, currency, displayLocale),
+              theme.muted,
+            )}
+            {summaryLine(
+              copy.withYou,
+              formatSettlementAmount(data.summary.collectedAmount - data.summary.remittedAmount, currency, displayLocale),
+              data.summary.collectedAmount === data.summary.remittedAmount ? theme.success : theme.warning,
+            )}
+            {summaryLine(
+              copy.varianceLabel,
+              formatSettlementAmount(data.summary.varianceAmount, currency, displayLocale, true),
+              data.summary.varianceAmount === 0 ? theme.success : theme.warning,
+            )}
+          </View>
+        </AkGroup>
 
-        <FxSectionHead theme={theme} label={copy.batchesHeading} />
+        <FxRow justify="space-between" align="center" gap={12}>
+          <Text style={{ ...text.sub, flex: 1, minWidth: 0 }}>
+            {formatFieldOpsTemplate(
+              copy.lastResolved,
+              { time: formatUpdatedAt(data.readback.resolvedAt, displayLocale, timeZone, copy.updatePending) },
+              displayLocale,
+            )}
+          </Text>
+          <FxIconButton
+            icon="refresh"
+            iconSize={20}
+            slot={44}
+            color={theme.ink}
+            tile={{ backgroundColor: theme.surfaceAlt, borderRadius: 12, borderColor: theme.borderStrong }}
+            disabled={props.refreshing === true}
+            onPress={props.onRefresh}
+            accessibilityLabel={copy.refreshStatusA11y}
+          />
+        </FxRow>
+
         {data.settlements.length === 0 ? (
-          <FxCard theme={theme} soft padding={16}>
-            <FxCol gap={MOBILE_V2_SPACING.sm}>
-              <Text
-                style={{
-                  color: theme.ink,
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.emptyTitle}
-              </Text>
-              <Text
-                style={{
-                  color: theme.muted,
-                  fontSize: 12,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.emptyBody}
-              </Text>
-            </FxCol>
-          </FxCard>
+          <AkGroup theme={theme}>
+            <AkRow theme={theme} dir={writingDirection} icon="cash" title={copy.emptyTitle} sub={copy.emptyBody} />
+          </AkGroup>
         ) : (
-          <FxCol gap={MOBILE_V2_SPACING.md}>
-            {data.settlements.map((row) => (
-              <FxCard key={row.id} theme={theme} padding={14}>
-                <FxCol gap={MOBILE_V2_SPACING.md}>
-                  <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
-                    <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        style={{
-                          color: theme.ink,
-                          fontSize: 14,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                        numberOfLines={2}
-                      >
-                        {row.title}
-                      </Text>
-                      <Text
-                        style={{
-                          color: theme.muted,
-                          fontSize: 11,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {formatFieldOpsTemplate(
-                          copy.batchMeta,
-                          {
-                            kind: formatSettlementKind(row.kind, copy),
-                            scope: formatSettlementScopeType(row.scopeType, copy),
-                            window: row.windowLabel,
-                          },
-                          displayLocale,
-                        )}
-                      </Text>
-                    </FxCol>
-                    <FxRow gap={MOBILE_V2_SPACING.sm} align="center">
-                      <FxStatusDot theme={theme} kind={statusKind(row.status)} />
-                      <Text
-                        style={{
-                          color: theme.muted,
-                          fontSize: 11,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                      >
-                        {formatSettlementState(row.status, copy)}
-                      </Text>
-                    </FxRow>
+          <>
+            <AkPills
+              theme={theme}
+              activeKey={filter}
+              onSelect={(key) => setFilter(key as SettlementFilter)}
+              pills={SETTLEMENT_FILTERS.map((key) => ({
+                key,
+                label: `${filterLabels[key]} ${formatMobileV2Number(filterCounts[key], displayLocale)}`,
+              }))}
+            />
+            {rows.map((row) => (
+              <AkGroup key={row.id} theme={theme}>
+                <View style={{ padding: 14, rowGap: 10 }}>
+                  <FxRow justify="space-between" align="flex-start" gap={10}>
+                    <Text style={{ ...text.title, flex: 1, minWidth: 0 }} numberOfLines={2}>{row.title}</Text>
+                    <FxChip theme={theme} tone={statusTone(row.status)} icon={statusTone(row.status) === "success" ? "check" : undefined}>
+                      {formatSettlementState(row.status, copy)}
+                    </FxChip>
                   </FxRow>
-                  <FxRow justify="space-between" gap={MOBILE_V2_SPACING.lg} wrap>
-                    <AmountColumn
-                      theme={theme}
-                      label={copy.expectedLabel}
-                      value={row.expectedAmount}
-                      currency={row.currency}
-                      locale={displayLocale}
-                      writingDirection={writingDirection}
-                    />
-                    <AmountColumn
-                      theme={theme}
-                      label={copy.collectedLabel}
-                      value={row.collectedAmount}
-                      currency={row.currency}
-                      locale={displayLocale}
-                      writingDirection={writingDirection}
-                    />
-                    <AmountColumn
-                      theme={theme}
-                      label={copy.remittedLabel}
-                      value={row.remittedAmount}
-                      currency={row.currency}
-                      locale={displayLocale}
-                      writingDirection={writingDirection}
-                    />
+                  <FxRow gap={18} align="flex-start" wrap>
+                    <AmountColumn theme={theme} label={copy.collectedLabel} value={row.collectedAmount} currency={row.currency} locale={displayLocale} writingDirection={writingDirection} />
+                    <AmountColumn theme={theme} label={copy.remittedLabel} value={row.remittedAmount} currency={row.currency} locale={displayLocale} writingDirection={writingDirection} />
                     <AmountColumn
                       theme={theme}
                       label={copy.varianceLabel}
@@ -469,32 +286,37 @@ export function MobileV2SettlementsScreen(
                       signed
                     />
                   </FxRow>
-                  <Text
-                    style={{
-                      color: theme.muted,
-                      fontSize: 11,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {formatFieldOpsTemplate(
-                      copy.batchUpdated,
-                      {
-                        id: shortFieldOpsId(row.id),
-                        time: formatUpdatedAt(
-                          row.updatedAt,
-                          displayLocale,
-                          timeZone,
-                          copy.updatePending,
-                        ),
-                      },
-                      displayLocale,
-                    )}
-                  </Text>
-                </FxCol>
-              </FxCard>
+                  <FxCol gap={2}>
+                    <Text style={text.sub}>
+                      {copy.expectedLabel}{" "}
+                      <FxLtrText>{formatSettlementAmount(row.expectedAmount, row.currency, displayLocale)}</FxLtrText>
+                    </Text>
+                    <Text style={text.sub}>
+                      {formatFieldOpsTemplate(
+                        copy.batchMeta,
+                        {
+                          kind: formatSettlementKind(row.kind, copy),
+                          scope: formatSettlementScopeType(row.scopeType, copy),
+                          window: row.windowLabel,
+                        },
+                        displayLocale,
+                      )}
+                    </Text>
+                    <Text style={{ ...text.sub, fontSize: 12 }}>
+                      {formatFieldOpsTemplate(
+                        copy.batchUpdated,
+                        {
+                          id: shortFieldOpsId(row.id),
+                          time: formatUpdatedAt(row.updatedAt, displayLocale, timeZone, copy.updatePending),
+                        },
+                        displayLocale,
+                      )}
+                    </Text>
+                  </FxCol>
+                </View>
+              </AkGroup>
             ))}
-          </FxCol>
+          </>
         )}
       </ScrollView>
     </View>
@@ -511,38 +333,14 @@ function AmountColumn(props: {
   readonly tone?: "success" | "warning";
   readonly signed?: boolean;
 }): React.ReactElement {
-  const color =
-    props.tone === "success"
-      ? props.theme.success
-      : props.tone === "warning"
-        ? props.theme.warning
-        : props.theme.ink;
-  const value = formatSettlementAmount(props.value, props.currency, props.locale, props.signed === true);
+  const { theme } = props;
   return (
-    <FxCol gap={MOBILE_V2_SPACING.xs} style={{ minWidth: 96 }}>
-      <Text
-        style={{
-          color: props.theme.muted,
-          fontSize: 11,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          letterSpacing: 0.6,
-          textTransform: "uppercase",
-          fontFamily: MOBILE_V2_FONT_SANS,
-          writingDirection: props.writingDirection,
-        }}
-      >
-        {props.label}
-      </Text>
+    <AkFigure theme={theme} dir={props.writingDirection} label={props.label}>
       <FxLtrText
-        style={{
-          color,
-          fontSize: 14,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          fontFamily: MOBILE_V2_FONT_MONO,
-        }}
+        style={{ ...akText(theme).value, fontSize: 15, color: props.tone === undefined ? theme.ink : theme[props.tone] }}
       >
-        {value}
+        {formatSettlementAmount(props.value, props.currency, props.locale, props.signed === true)}
       </FxLtrText>
-    </FxCol>
+    </AkFigure>
   );
 }

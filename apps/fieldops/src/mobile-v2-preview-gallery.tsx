@@ -736,7 +736,6 @@ function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly l
       activeRole={activeRole}
       availableRoles={MORE_DEMO_ROLES}
       onSelectRole={setActiveRole}
-      capabilities={MORE_DEMO_CAPS}
       online
       outbox={MOBILE_V2_PREVIEW_MORE_OUTBOX}
       userName={MOBILE_V2_PREVIEW_USER.name}

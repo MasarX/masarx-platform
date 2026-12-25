@@ -36,7 +36,6 @@ import {
   FxCol,
   FxIconButton,
   FxRow,
-  FxStatusDot,
 } from "./mobile-v2-primitives";
 import {
   AppDrawer,
@@ -1874,13 +1873,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
     : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, liveCodLedgerExpectedLabel, ctx.locale);
-  const liveCashDropHeaderLabel = liveCashDropCurrency === null
-    ? liveCashDropMixed && !liveHasUnrecordedCash
-      ? strings.eor.cashCurrencyUnavailable
-      : strings.eor.cashUnassigned
-    : strings.cashDrop.expectedAmount.replace("{amount}", () =>
-        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),
-      );
+  const canOpenTab = (tabId: string): boolean => visibleRoutingItems.some((item) => item.id === tabId);
 
   // ---------------------------------------------------------------------
   // Write-side mutations — one hook per RPC shipped in
@@ -5280,18 +5273,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 </FxChip>
               ) : null;
             })()
-          ) : activeTabId === "mobile-wallet" ? (
-            walletRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="success" icon="cash" dense mono>
-              {walletAmount(liveWallet.wallet.balanceSar)}
-            </FxChip>
-            )
-          ) : activeTabId === "mobile-returns" ? (
-            returnsRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="warning" icon="package" dense>
-              {formatMobileV2ParcelCount(liveReturns.failed.reduce((n, s) => n + s.parcels, 0) + liveReturns.returned.reduce((n, s) => n + s.parcels, 0), ctx.locale)}
-            </FxChip>
-            )
           ) : activeTabId === "mobile-hub-pickup" ? (
             <FxChip theme={ctx.theme} tone="info" icon="user" dense>
               {strings.header.counter}
@@ -5300,22 +5281,24 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <FxChip theme={ctx.theme} tone="warning" icon="flag" dense>
               {strings.header.exceptions}
             </FxChip>
-          ) : activeTabId === "mobile-cash-drop" ? (
-            cashDropRpc.data === undefined ? null : (
-            <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {liveCashDropHeaderLabel}
-            </FxChip>
-            )
-          ) : activeTabId === "mobile-cod-ledger" ? (
-            <FxChip theme={ctx.theme} tone="warning" icon="cash" dense mono>
-              {ledgerCurrencyUnrecorded
-                ? strings.eor.cashUnassigned
-                : strings.cashDrop.expectedAmount.replace("{amount}", () => isolateFieldOpsValue(liveCodLedgerExpectedLabel))}
-            </FxChip>
-          ) : activeTabId === "mobile-settlements" ? (
-            <FxChip theme={ctx.theme} tone={liveSettlements.summary.varianceAmount === 0 ? "success" : "warning"} icon="cash" dense mono>
-              {selectFieldOpsPluralForm(strings.header, "batches", ctx.locale, liveSettlements.summary.count).replace("{count}", () => headerNumber(liveSettlements.summary.count))}
-            </FxChip>
+          ) : activeTabId === "mobile-cash-drop" && canOpenTab("mobile-cod-ledger") ? (
+            <FxIconButton
+              icon="list"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
+              accessibilityLabel={strings.shell.screenTitles.codLedger}
+              onPress={() => setActiveTabId("mobile-cod-ledger")}
+            />
+          ) : activeTabId === "mobile-cod-ledger" && canOpenTab("mobile-settlements") ? (
+            <FxIconButton
+              icon="doc"
+              iconSize={20}
+              slot={MOBILE_V2_DIMENSIONS.appBarActionSlot}
+              color={ctx.theme.ink}
+              accessibilityLabel={strings.settlements.title}
+              onPress={() => setActiveTabId("mobile-settlements")}
+            />
           ) : activeTabId === "mobile-trip-nav" ? (
             <FxChip theme={ctx.theme} tone="accent" icon="truck" dense>
               {strings.header.inTransit}
@@ -5364,10 +5347,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             </FxChip>
             )
           ) : (
-            <FxRow gap={6} align="center">
-              {activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null}
-              <FxStatusDot theme={ctx.theme} kind="current" size={8} />
-            </FxRow>
+            activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null
           )
         }
         online={online}
@@ -5429,7 +5409,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             documents={liveKycDocs}
             route={eorRpc.data?.summary}
             waitingToSend={deviceStateUnknown ? null : queueCount}
-            canOpenTab={(tabId) => visibleRoutingItems.some((item) => item.id === tabId)}
+            canOpenTab={canOpenTab}
             onOpenTab={accountNav.open}
             onOpenIncident={() => openIncidentSheet(null)}
             onSyncNow={handleManualSync}
@@ -5454,7 +5434,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             activeRole={activeRole}
             availableRoles={availableRoles}
             onSelectRole={handleActiveRoleChange}
-            capabilities={visibleCapabilities}
             online={online}
             // B3 fix: real outbox entries in the native shell
             // (props.outboxEntries, fed from the live outbox); the

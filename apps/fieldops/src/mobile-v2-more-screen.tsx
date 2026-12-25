@@ -24,7 +24,8 @@ import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { renderMobileV2DisplayChoices } from "./mobile-v2-display-choices";
 import type { MobileV2DensityMode } from "./mobile-v2-display-prefs";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxChip, FxCol, FxRow, FxSectionHead, FxStatusDot } from "./mobile-v2-primitives";
+import { FxAvatar, FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
+import { AK_SCREEN, AkGroup, AkLabel, AkPills, AkRow, AkTile, akText, type AkTone } from "./mobile-v2-account-kit";
 import {
   resolveMobileV2MoreSupportActions,
   type MobileV2MoreSupportActionId,
@@ -90,7 +91,6 @@ export interface MobileV2MoreScreenProps {
   readonly activeRole: string;
   readonly availableRoles: ReadonlyArray<string>;
   readonly onSelectRole: (role: string) => void;
-  readonly capabilities: ReadonlyArray<string>;
   readonly online: boolean;
   readonly outbox: ReadonlyArray<MobileV2MoreOutboxEntry>;
   readonly onSyncNow?: () => void;
@@ -128,13 +128,9 @@ export function resolveMobileV2DrawerIdentity(
   return { name: state.kind === "loading" ? state.label : state.message };
 }
 
-const SECTION_HEAD_STYLE = {
-  fontSize: 11,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  letterSpacing: 0.8,
-  textTransform: "uppercase" as const,
-  fontFamily: MOBILE_V2_FONT_SANS,
-  paddingHorizontal: MOBILE_V2_SPACING.xs,
+const SUPPORT_TONES: Readonly<Partial<Record<MobileV2MoreSupportActionId, AkTone>>> = {
+  "message-dispatch": "info",
+  "report-incident": "danger",
 };
 
 export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactElement {
@@ -148,18 +144,20 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
     const shown = errorCode != null ? getMobileV2SessionMessage(t, errorCode) : status;
     return t.readiness.replace("{status}", () => shown);
   };
-  const queuedCount = props.outbox.filter((o) => o.status === "queued").length;
+  const direction = resolveDirectionForLocale(locale);
+  const text = akText(theme, direction);
+  const unsentCount = props.outbox.length;
   const inFlightCount = props.outbox.filter((o) => o.status === "in-flight").length;
   const failedCount = props.outbox.filter((o) => o.status === "failed").length;
-  const outboxSegments = [
-    queuedCount > 0 ? formatFieldOpsTemplate(t.outboxQueued, { count: formatMobileV2Number(queuedCount, props.locale) }, props.locale) : null,
-    inFlightCount > 0 ? formatFieldOpsTemplate(t.outboxInFlight, { count: formatMobileV2Number(inFlightCount, props.locale) }, props.locale) : null,
-    failedCount > 0 ? formatFieldOpsTemplate(selectFieldOpsPluralForm(t, "outboxFailed", displayLocale, failedCount), { count: formatMobileV2Number(failedCount, props.locale) }, props.locale) : null,
-  ].filter((segment): segment is string => segment !== null);
-  const outboxLabel = props.deviceStateUnknownLabel
-    ?? (outboxSegments.length > 0 ? outboxSegments.join(" · ") : t.outboxClear);
-  const syncLabel = props.deviceStateUnknownLabel ?? (props.online ? strings.shell.online : strings.shell.offline);
-  const statusDot = props.deviceStateUnknownLabel !== undefined ? "pending" : props.online ? "current" : "failed";
+  const counted = (template: string, count: number): string =>
+    formatFieldOpsTemplate(template, { count: formatMobileV2Number(count, props.locale) }, props.locale);
+  const outboxTitle = props.deviceStateUnknownLabel
+    ?? counted(selectFieldOpsPluralForm(t, "outboxToSend", displayLocale, unsentCount), unsentCount);
+  const outboxSub = props.deviceStateUnknownLabel !== undefined
+    ? undefined
+    : failedCount > 0
+      ? counted(selectFieldOpsPluralForm(t, "outboxFailed", displayLocale, failedCount), failedCount)
+      : unsentCount === 0 ? t.outboxInSync : inFlightCount > 0 && props.online ? t.outboxSyncing : t.outboxWaiting;
   const supportActionHandlers: Readonly<Record<MobileV2MoreSupportActionId, (() => void) | undefined>> = {
     inbox: props.inbox?.open,
     "message-dispatch": props.inbox?.messageDispatch,
@@ -168,56 +166,22 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
     "sign-out": props.onSignOut,
   };
   // While the profile read loads or has failed, the card holds its own retry button instead.
+  const supportActions = resolveMobileV2MoreSupportActions(strings)
+    .filter((action) => supportActionHandlers[action.id] !== undefined);
   const onOpenProfile = props.identityState === undefined ? props.onOpenProfile : undefined;
-  const IdentityCard: React.ElementType = onOpenProfile === undefined ? View : Pressable;
   const shiftOpenedAt = props.driverShift?.openedAt ?? null;
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          rowGap: MOBILE_V2_SPACING["2xl"],
-          paddingBottom: 96,
-        }}
-      >
-        {/* Identity */}
-        <IdentityCard
-          {...(onOpenProfile === undefined ? {} : {
-            onPress: onOpenProfile,
-            accessibilityRole: "button" as const,
-            accessibilityLabel: `${t.openProfile}: ${props.userName}`,
-            testID: "mobile-v2-more-open-profile",
-          })}
-        >
-        <FxCard theme={theme} padding={14}>
-          <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-            <View
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: theme.accentSoft,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text
-                style={{
-                  color: theme.accent,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  fontSize: 14,
-                }}
-              >
-                {props.userName.split(" ").map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
-              </Text>
-            </View>
-            {props.identityState !== undefined ? (
-              <FxCol gap={MOBILE_V2_SPACING.md} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
+      <ScrollView contentContainerStyle={AK_SCREEN}>
+        <AkGroup theme={theme}>
+          {props.identityState !== undefined ? (
+            <FxRow gap={12} align="center" style={{ padding: 14 }}>
+              <FxAvatar theme={theme} name={props.userName} size={44} />
+              <FxCol gap={8} style={{ flex: 1, minWidth: 0, alignItems: "flex-start" }}>
                 <StatusText
                   politeness={props.identityState.kind === "error" ? "assertive" : "polite"}
-                  style={{ fontSize: 13, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, textAlign: "auto" }}
+                  style={{ ...akText(theme).sub, textAlign: "auto" }}
                 >
                   {props.identityState.kind === "loading" ? props.identityState.label : props.identityState.message}
                 </StatusText>
@@ -225,7 +189,7 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   <FxButton
                     theme={theme}
                     variant="soft"
-                    size="sm"
+                    size="md"
                     onPress={props.identityState.onRetry}
                     accessibilityLabel={props.identityState.retryLabel}
                   >
@@ -233,167 +197,74 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   </FxButton>
                 ) : null}
               </FxCol>
-            ) : (
-            <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontSize: 15,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-                numberOfLines={1}
-              >
-                {props.userName}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_MONO,
-                }}
-              >
-                {isolateFieldOpsValue(props.userBadge, displayLocale)} · {activeRoleLabel}
-              </Text>
-            </FxCol>
-            )}
-            <FxStatusDot theme={theme} kind={statusDot} size={10} />
-            {onOpenProfile !== undefined ? <FxIcon name="chevron-right" size={16} color={theme.muted} /> : null}
-          </FxRow>
-        </FxCard>
-        </IdentityCard>
+            </FxRow>
+          ) : (
+            <AkRow
+              theme={theme}
+              dir={direction}
+              leading={<FxAvatar theme={theme} name={props.userName} size={44} />}
+              title={props.userName}
+              titleLines={1}
+              sub={`${isolateFieldOpsValue(props.userBadge, displayLocale)} · ${activeRoleLabel}`}
+              onPress={onOpenProfile}
+              accessibilityLabel={`${t.openProfile}: ${props.userName}`}
+              testID="mobile-v2-more-open-profile"
+            />
+          )}
+        </AkGroup>
 
-        {/* Sync / outbox */}
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>
-            {t.syncHeading.replace("{status}", () => syncLabel)}
-          </Text>
-          <FxCard theme={theme} padding={14}>
-            <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-              <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {t.outboxHeading.replace("{status}", () => outboxLabel)}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {props.outbox.length === 0
-                    ? t.outboxInSync
-                    : inFlightCount > 0
-                      ? t.outboxSyncing
-                      : t.outboxWaiting}
-                </Text>
-              </FxCol>
+        <AkGroup theme={theme}>
+          <AkRow
+            theme={theme}
+            dir={direction}
+            leading={(
+              <AkTile
+                theme={theme}
+                icon={unsentCount === 0 ? "cloud-check" : "cloud-up"}
+                tone={props.deviceStateUnknownLabel !== undefined ? "neutral" : failedCount > 0 ? "danger" : unsentCount > 0 ? "warning" : "success"}
+              />
+            )}
+            title={outboxTitle}
+            sub={outboxSub}
+            right={(
               <FxButton
                 theme={theme}
                 variant="soft"
-                size="sm"
-                icon="cloud-up"
+                size="md"
                 onPress={props.onSyncNow}
                 accessibilityLabel={strings.shell.syncNow}
+                style={{ borderWidth: 1, borderColor: theme.borderStrong }}
               >
                 {strings.shell.syncNow}
               </FxButton>
-            </FxRow>
-            {props.outbox.slice(0, 3).map((o) => (
-              <FxRow
-                key={o.id}
-                justify="space-between"
-                align="center"
-                style={{
-                  paddingTop: MOBILE_V2_SPACING.md,
-                  borderTopColor: theme.border,
-                  borderTopWidth: 1,
-                  marginTop: MOBILE_V2_SPACING.md,
-                }}
-              >
-                <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {o.label}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                    }}
-                  >
-                    {formatRelativeAge(o.ageMin * 60_000, props.locale, props.timeZone)}
-                  </Text>
-                </FxCol>
-                <FxChip
-                  theme={theme}
-                  tone={o.status === "failed" ? "danger" : o.status === "in-flight" ? "info" : "neutral"}
-                  dense
-                >
-                  {t.outboxStatus[o.status === "in-flight" ? "inFlight" : o.status]}
-                </FxChip>
-              </FxRow>
-            ))}
-          </FxCard>
-        </FxCol>
+            )}
+          />
+        </AkGroup>
 
         {props.breakEntry}
 
         {props.driverShift !== undefined ? (
-          <FxCol gap={MOBILE_V2_SPACING.md}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.driverShift}</Text>
-            <FxCard theme={theme} padding={14}>
-              <FxCol gap={MOBILE_V2_SPACING.md}>
-                <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {props.driverShift.activeOpsSessionId !== null
-                        ? shiftOpenedAt
-                          ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, props.locale ?? locale, props.timeZone))
-                          : t.activeShift
-                        : t.noActiveShift}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {readinessText(
-                        props.driverShift.readinessLabel ??
-                          (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
-                        props.driverShift.errorCode,
-                      )}
-                    </Text>
-                  </FxCol>
-                  <FxStatusDot
-                    theme={theme}
-                    kind={props.driverShift.activeOpsSessionId !== null ? "done" : props.driverShift.canStart ? "current" : "pending"}
-                    size={10}
-                  />
-                </FxRow>
+          <FxCol gap={8}>
+            <AkLabel theme={theme} dir={direction}>{t.driverShift}</AkLabel>
+            <FxCard theme={theme} padding={14} style={{ borderColor: theme.borderStrong }}>
+              <FxCol gap={12}>
+                <AkRow
+                  theme={theme}
+                  dir={direction}
+                  icon="clock"
+                  tone={props.driverShift.activeOpsSessionId !== null ? "success" : "neutral"}
+                  title={props.driverShift.activeOpsSessionId !== null
+                    ? shiftOpenedAt
+                      ? t.shiftActiveSince.replace("{time}", () => formatFieldOpsDateTime(shiftOpenedAt, props.locale ?? locale, props.timeZone))
+                      : t.activeShift
+                    : t.noActiveShift}
+                  sub={readinessText(
+                    props.driverShift.readinessLabel ??
+                      (props.driverShift.canStart ? t.readinessDeviceReady : t.readinessRegisterDevice),
+                    props.driverShift.errorCode,
+                  )}
+                  style={{ paddingHorizontal: 0, paddingVertical: 0, minHeight: 0 }}
+                />
                 {props.driverShift.deviceRegistrationFailed ? (
                   <FxCard
                     theme={theme}
@@ -421,15 +292,16 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   </FxCard>
                 ) : null}
                 {props.driverShift.activeOpsSessionId !== null ? (
-                  <FxChip theme={theme} tone="success" dense mono>
-                    {props.driverShift.activeOpsSessionId}
-                  </FxChip>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>
+                    {isolateFieldOpsValue(props.driverShift.activeOpsSessionId, displayLocale)}
+                  </Text>
                 ) : null}
-                <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
+                <FxRow gap={8}>
                   <FxButton
                     theme={theme}
                     variant="primary"
-                    size="sm"
+                    size="md"
+                    style={{ flex: 1 }}
                     icon="check"
                     onPress={props.driverShift.onStartShift}
                     disabled={
@@ -447,7 +319,8 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   <FxButton
                     theme={theme}
                     variant="soft"
-                    size="sm"
+                    size="md"
+                    style={{ flex: 1 }}
                     icon="x"
                     onPress={props.driverShift.onEndShift}
                     disabled={
@@ -468,40 +341,19 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
         ) : null}
 
         {props.loaderSession !== undefined ? (
-          <FxCol gap={MOBILE_V2_SPACING.md}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.loaderSession}</Text>
-            <FxCard theme={theme} padding={14}>
-              <FxCol gap={MOBILE_V2_SPACING.md}>
-                <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {props.loaderSession.activeOpsSessionId !== null
-                        ? t.loaderSessionActive
-                        : t.loaderSessionNone}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {readinessText(props.loaderSession.readinessLabel, props.loaderSession.errorCode)}
-                    </Text>
-                  </FxCol>
-                  <FxStatusDot
-                    theme={theme}
-                    kind={props.loaderSession.activeOpsSessionId !== null ? "done" : props.loaderSession.canStart ? "current" : "pending"}
-                    size={10}
-                  />
-                </FxRow>
+          <FxCol gap={8}>
+            <AkLabel theme={theme} dir={direction}>{t.loaderSession}</AkLabel>
+            <FxCard theme={theme} padding={14} style={{ borderColor: theme.borderStrong }}>
+              <FxCol gap={12}>
+                <AkRow
+                  theme={theme}
+                  dir={direction}
+                  icon="package"
+                  tone={props.loaderSession.activeOpsSessionId !== null ? "success" : "neutral"}
+                  title={props.loaderSession.activeOpsSessionId !== null ? t.loaderSessionActive : t.loaderSessionNone}
+                  sub={readinessText(props.loaderSession.readinessLabel, props.loaderSession.errorCode)}
+                  style={{ paddingHorizontal: 0, paddingVertical: 0, minHeight: 0 }}
+                />
                 <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
                   {props.loaderSession.bay !== null ? (
                     <FxChip theme={theme} tone="info" dense mono>
@@ -525,14 +377,15 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
                   ) : null}
                 </FxRow>
                 {props.loaderSession.activeOpsSessionId !== null ? (
-                  <FxChip theme={theme} tone="success" dense mono>
-                    {props.loaderSession.activeOpsSessionId}
-                  </FxChip>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>
+                    {isolateFieldOpsValue(props.loaderSession.activeOpsSessionId, displayLocale)}
+                  </Text>
                 ) : null}
                 <FxButton
                   theme={theme}
                   variant="primary"
-                  size="sm"
+                  size="md"
+                  full
                   icon="scan"
                   onPress={props.loaderSession.onStartSession}
                   disabled={
@@ -552,121 +405,65 @@ export function MobileV2MoreScreen(props: MobileV2MoreScreenProps): React.ReactE
           </FxCol>
         ) : null}
 
-        {/* Display preferences */}
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.display}</Text>
-          <FxCard theme={theme} padding={14}>
-            {renderMobileV2DisplayChoices(props)}
-          </FxCard>
-        </FxCol>
+        <AkLabel theme={theme} dir={direction}>{t.display}</AkLabel>
+        {renderMobileV2DisplayChoices(props)}
 
-        {/* Role + access */}
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.activeRole}</Text>
-          <FxCard theme={theme} padding={14}>
-            <FxCol gap={MOBILE_V2_SPACING.md}>
-              <FxRow gap={MOBILE_V2_SPACING.sm} wrap>
-                {props.availableRoles.map((r) => {
-                  const on = props.activeRole === r;
-                  const roleLabel = resolveFieldOpsWorkRoleLabel(r, locale);
-                  return (
-                    <Pressable
-                      key={r}
-                      onPress={() => props.onSelectRole(r)}
-                      accessibilityRole="button"
-                      accessibilityLabel={t.switchRole.replace("{role}", () => roleLabel)}
-                      accessibilityState={{ selected: on }}
-                      style={{
-                        backgroundColor: on ? theme.accentSoft : theme.surfaceAlt,
-                        borderColor: on ? theme.accent : theme.border,
-                        borderWidth: 1,
-                        borderRadius: 999,
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          color: on ? theme.accent : theme.ink,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          textTransform: "capitalize",
-                        }}
-                      >
-                        {roleLabel}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </FxRow>
-              <FxCol gap={MOBILE_V2_SPACING.xs}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    letterSpacing: 0.4,
-                    textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {t.capabilities.replace("{count}", formatMobileV2Number(props.capabilities.length, props.locale))}
-                </Text>
-                <FxRow gap={6} wrap>
-                  {props.capabilities.map((c) => (
-                    <FxChip key={c} theme={theme} tone="neutral" dense mono>
-                      {c}
-                    </FxChip>
-                  ))}
-                </FxRow>
-              </FxCol>
-            </FxCol>
-          </FxCard>
-        </FxCol>
+        <AkLabel theme={theme} dir={direction}>{t.activeRole}</AkLabel>
+        <AkPills
+          theme={theme}
+          activeKey={props.activeRole}
+          onSelect={props.onSelectRole}
+          pills={props.availableRoles.map((role) => {
+            const roleLabel = resolveFieldOpsWorkRoleLabel(role, locale);
+            return { key: role, label: roleLabel, accessibilityLabel: t.switchRole.replace("{role}", () => roleLabel) };
+          })}
+        />
 
-        {/* Support actions */}
-        <FxCol gap={MOBILE_V2_SPACING.md}>
-          <Text style={[SECTION_HEAD_STYLE, { color: theme.muted }]}>{t.support}</Text>
-          {props.onOpenSettings !== undefined ? (
-            <FxButton
-              theme={theme}
-              variant="ghost"
-              full
-              icon="settings"
-              onPress={props.onOpenSettings}
-              accessibilityLabel={t.settings}
-              testID="mobile-v2-more-open-settings"
-            >
-              {t.settings}
-            </FxButton>
-          ) : null}
-          {resolveMobileV2MoreSupportActions(strings).map((action) => {
-            const handler = supportActionHandlers[action.id];
-            if (handler === undefined) {
-              return null;
-            }
-
+        <AkLabel theme={theme} dir={direction}>{t.support}</AkLabel>
+        <AkGroup theme={theme}>
+          {supportActions.filter((action) => action.id !== "sign-out").map((action) => {
+            const unread = action.id === "inbox" ? props.inbox?.unreadCount ?? 0 : 0;
+            const unreadText = formatMobileV2Number(unread, props.locale);
             return (
-              <FxButton
+              <AkRow
                 key={action.id}
                 theme={theme}
-                variant="ghost"
-                full
-                icon={action.icon}
-                onPress={handler}
-                accessibilityLabel={action.id === "inbox" && (props.inbox?.unreadCount ?? 0) > 0
-                  ? formatFieldOpsTemplate(strings.inboxScreen.openUnreadA11y, { count: formatMobileV2Number(props.inbox!.unreadCount, props.locale) }, props.locale)
+                dir={direction}
+                leading={<AkTile theme={theme} size={36} icon={action.icon} tone={SUPPORT_TONES[action.id]} />}
+                title={action.label}
+                right={unread > 0 ? <FxChip theme={theme} tone="accent" mono>{unreadText}</FxChip> : undefined}
+                onPress={supportActionHandlers[action.id]}
+                accessibilityLabel={unread > 0
+                  ? formatFieldOpsTemplate(strings.inboxScreen.openUnreadA11y, { count: unreadText }, props.locale)
                   : action.accessibilityLabel}
-                testID={action.id === "sign-out" ? "mobile-v2-more-sign-out" : undefined}
-              >
-                {action.id === "inbox" && (props.inbox?.unreadCount ?? 0) > 0
-                  ? formatFieldOpsTemplate(strings.inboxScreen.moreUnread, { count: formatMobileV2Number(props.inbox!.unreadCount, props.locale) }, props.locale)
-                  : action.label}
-              </FxButton>
+              />
             );
           })}
-        </FxCol>
+          {props.onOpenSettings !== undefined ? (
+            <AkRow
+              theme={theme}
+              dir={direction}
+              leading={<AkTile theme={theme} size={36} icon="settings" />}
+              title={t.settings}
+              onPress={props.onOpenSettings}
+              testID="mobile-v2-more-open-settings"
+            />
+          ) : null}
+        </AkGroup>
+        {supportActions.filter((action) => action.id === "sign-out").map((action) => (
+          <FxButton
+            key={action.id}
+            theme={theme}
+            variant="outline-danger"
+            full
+            icon={action.icon}
+            onPress={props.onSignOut}
+            accessibilityLabel={action.accessibilityLabel}
+            testID="mobile-v2-more-sign-out"
+          >
+            {action.label}
+          </FxButton>
+        ))}
       </ScrollView>
     </View>
   );
