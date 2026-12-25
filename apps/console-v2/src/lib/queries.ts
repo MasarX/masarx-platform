@@ -731,7 +731,7 @@ const SHIPMENT_ROUTING_READBACK_RESOURCES = [
   'route_plan_delivery_wave_candidates',
 ] as const;
 
-async function refreshListQueries(qc: QueryClient, resources: string[]) {
+export async function refreshListQueries(qc: QueryClient, resources: string[]) {
   await Promise.all(
     resources.flatMap((resource) => [
       qc.invalidateQueries({ queryKey: ['list', resource], refetchType: 'active' }),
@@ -746,7 +746,7 @@ async function refreshListQueries(qc: QueryClient, resources: string[]) {
   );
 }
 
-async function refreshCompleteListQueries(qc: QueryClient, resources: string[]) {
+export async function refreshCompleteListQueries(qc: QueryClient, resources: string[]) {
   await Promise.all(
     resources.map((resource) =>
       qc.invalidateQueries({ queryKey: ['list', resource, 'complete'], refetchType: 'active' }),
@@ -2098,31 +2098,6 @@ export function useTenantSignupConsoleRequest() {
       await Promise.all([
         refreshListQueries(qc, resources),
         refreshCompleteListQueries(qc, resources),
-      ]);
-    },
-  });
-}
-
-export function useUpdateOrganizationProfile() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (args: api.OrganizationProfileUpdateArgs) =>
-      api.ui_update_organization_profile_v1(args),
-    onSuccess: async (data, vars) => {
-      qc.setQueryData(qk.organizationProfile(vars.organization_id), data);
-      await Promise.all([
-        refreshListQueries(qc, ['organizations']),
-        refreshCompleteListQueries(qc, ['organizations']),
-        qc.invalidateQueries({ queryKey: ['resources_by_ids', 'organizations'], refetchType: 'active' }),
-        qc.invalidateQueries({ queryKey: qk.resource('organizations', vars.organization_id), refetchType: 'active' }),
-        qc.invalidateQueries({ queryKey: ['settings_resolution'], refetchType: 'active' }),
-        qc.invalidateQueries({ queryKey: ['onboarding_readiness'], refetchType: 'active' }),
-      ]);
-      await Promise.all([
-        qc.refetchQueries({ queryKey: ['resources_by_ids', 'organizations'], type: 'active' }),
-        qc.refetchQueries({ queryKey: qk.resource('organizations', vars.organization_id), type: 'active' }),
-        qc.refetchQueries({ queryKey: ['settings_resolution'], type: 'active' }),
-        qc.refetchQueries({ queryKey: ['onboarding_readiness'], type: 'active' }),
       ]);
     },
   });

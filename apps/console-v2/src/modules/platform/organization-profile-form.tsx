@@ -10,8 +10,12 @@ import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 import { useCapability } from '@/lib/identity';
-import { useResource, useUpdateOrganizationProfile } from '@/lib/queries';
-import { useOrganizationLogoUrl, useOrganizationProfile } from './_organization-settings-queries';
+import { useResource } from '@/lib/queries';
+import {
+  useOrganizationLogoUrl,
+  useOrganizationProfile,
+  useUpdateOrganizationProfile,
+} from './_organization-settings-queries';
 
 // The same limits as `supabase/functions/organization-profile`.
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];

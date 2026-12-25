@@ -1,7 +1,7 @@
-// The organization settings page's reads. They live with the page, so no other screen loads them.
+// The organization settings page's reads and profile save. They live with the page, so no other screen loads them.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as api from '@/lib/api';
-import { qk } from '@/lib/queries';
+import { qk, refreshCompleteListQueries, refreshListQueries } from '@/lib/queries';
 
 /** Settings the user's own organization may set, with the platform default next to its own value. */
 export function useOrganizationSettings(categories: string[], enabled = true) {
@@ -41,5 +41,32 @@ export function useOrganizationLogoUrl(organizationId: string, artifactId: strin
     enabled: Boolean(artifactId),
     // The link stops working after a minute, so a later visit asks for a new one.
     gcTime: 0,
+  });
+}
+
+export function useUpdateOrganizationProfile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: api.OrganizationProfileUpdateArgs) => api.ui_update_organization_profile_v1(args),
+    onSuccess: async (data, vars) => {
+      qc.setQueryData(qk.organizationProfile(vars.organization_id), data);
+      await Promise.all([
+        refreshListQueries(qc, ['organizations']),
+        refreshCompleteListQueries(qc, ['organizations']),
+        qc.invalidateQueries({ queryKey: ['resources_by_ids', 'organizations'], refetchType: 'active' }),
+        qc.invalidateQueries({
+          queryKey: qk.resource('organizations', vars.organization_id),
+          refetchType: 'active',
+        }),
+        qc.invalidateQueries({ queryKey: ['settings_resolution'], refetchType: 'active' }),
+        qc.invalidateQueries({ queryKey: ['onboarding_readiness'], refetchType: 'active' }),
+      ]);
+      await Promise.all([
+        qc.refetchQueries({ queryKey: ['resources_by_ids', 'organizations'], type: 'active' }),
+        qc.refetchQueries({ queryKey: qk.resource('organizations', vars.organization_id), type: 'active' }),
+        qc.refetchQueries({ queryKey: ['settings_resolution'], type: 'active' }),
+        qc.refetchQueries({ queryKey: ['onboarding_readiness'], type: 'active' }),
+      ]);
+    },
   });
 }
