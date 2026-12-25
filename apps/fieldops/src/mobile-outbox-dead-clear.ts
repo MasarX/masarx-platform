@@ -97,7 +97,7 @@ export function createFieldOpsOutboxEntryExecutor(
 
 /** Only an accepted, entry-specific server receipt authorizes local removal. */
 export async function clearDeadOutboxEntries(
-  store: Pick<OutboxStore, "list" | "remove">,
+  store: Pick<OutboxStore, "list" | "remove" | "assertCurrent">,
   deviceId: string | null,
   execute: RpcExecutor,
 ) {
@@ -113,6 +113,7 @@ export async function clearDeadOutboxEntries(
       }
       let report;
       try {
+        await store.assertCurrent?.();
         report = objectOf(await execute(DEAD_OUTBOX_RECORD_RPC, {
           p_entry: { entry_id: entry.id, device_id: deviceId, queued_at: entry.created_at },
         }, "rpc"));

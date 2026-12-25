@@ -55,7 +55,8 @@ import {
   type MobileV2NavigationItem,
   type MobileV2NavigationSection,
 } from "./mobile-v2-navigation";
-import { createFieldOpsStorage } from "./mobile-storage";
+import { createFieldOpsStorage, IDENTITY_STORAGE_KEYS } from "./mobile-storage";
+import { storeScopeFromPolicyContext } from "./mobile-policy-context";
 import { createMobileAttestRpc } from "./mobile-attestation-envelope";
 import { useMobileBackgroundLocationTracking } from "./mobile-background-location-lifecycle";
 import { resolvePolicyRow } from "./mobile-policy-row";
@@ -70,12 +71,14 @@ import {
   shouldSyncMobilePushToken,
   useMobilePushTokenLifecycle,
 } from "./mobile-push-registration";
+import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
   MOBILE_V2_DEVICE_INSTALL_ID_STORAGE_KEY,
   MOBILE_V2_DEVICE_ID_STORAGE_KEY,
   MOBILE_V2_DRIVER_SHIFT_CLOSE_READBACK_FAILED_MESSAGE,
+  adoptLegacyMobileV2DriverShift,
   buildMobileV2OpsSessionReadbackInput,
   buildMobileV2EndDriverShiftInput,
   buildMobileV2StartDriverShiftInput,
@@ -8745,6 +8748,17 @@ export type SupabaseLikeClient = NonNullable<
   React.ComponentProps<typeof MobileV2RpcProvider>["value"]["supabase"]
 >;
 
+/** Device storage whose identity-bound keys belong to the signed-in user and organization. */
+function useMobileV2OwnedStorage(policyContext: Record<string, unknown> | undefined): MobileStorageAdapter {
+  const owner = storeScopeFromPolicyContext(policyContext);
+  const userId = owner?.userId;
+  const organizationId = owner?.organizationId;
+  return React.useMemo(
+    () => createFieldOpsStorage(userId && organizationId ? { userId, organizationId } : null),
+    [userId, organizationId],
+  );
+}
+
 /**
  * Production-shell body. Runs INSIDE the V2 providers so it can read the
  * live supabase client + outbox from the RPC context and feed
@@ -8768,7 +8782,7 @@ function MobileV2NativeShellBody(props: {
   const rpcCtx = useMobileV2Rpc();
   const queryClient = useQueryClient();
   const outbox = props.outbox;
-  const storage = React.useMemo(() => createFieldOpsStorage(), []);
+  const storage = useMobileV2OwnedStorage(rpcCtx.policyContext);
   const [storedDeviceId, setStoredDeviceId] = React.useState<string | null>(null);
   const deviceId = resolveMobileV2NativeShellDeviceId(props.deviceId, storedDeviceId);
   const { locale: displayLocale } = useMobileV2Theme();
@@ -9048,7 +9062,8 @@ function MobileV2NativeShellBody(props: {
   );
 
   React.useEffect(() => {
-    if (rpcCtx.supabase === null) return;
+    const supabase = rpcCtx.supabase;
+    if (supabase === null) return;
     if (!connectivity.online) {
       deviceRegistrationAttemptedRef.current = false;
       failedPushTokenRef.current = null;
@@ -9068,6 +9083,19 @@ function MobileV2NativeShellBody(props: {
       const stored = normalizeMobileV2DeviceId(await storage.getItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY));
       if (stored !== null) {
         if (isMountedRef.current) setStoredDeviceId(stored);
+        return;
+      }
+      const adopted = await adoptLegacyMobileV2DriverShift({
+        client: () => getMobileV2SupabaseSchemaClient(supabase, "api"),
+        legacy: createFieldOpsStorage(),
+        owned: storage,
+        keys: IDENTITY_STORAGE_KEYS,
+      });
+      if (adopted !== null) {
+        if (isMountedRef.current) {
+          setStoredDeviceId(adopted.deviceId);
+          setActiveDriverShift(adopted.shift);
+        }
         return;
       }
 
@@ -9361,7 +9389,7 @@ function MobileV2NativeShellBody(props: {
 export function MobileV2NativeShell(
   props: MobileV2NativeShellProps,
 ): React.ReactElement {
-  const storage = React.useMemo(() => createFieldOpsStorage(), []);
+  const storage = useMobileV2OwnedStorage(props.policyContext);
   const queryClient = React.useMemo(
     () => props.queryClient ?? new QueryClient(buildMobileV2QueryClientOptions()),
     [props.queryClient],

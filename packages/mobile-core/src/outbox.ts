@@ -71,7 +71,16 @@ export type OutboxStore = {
   remove: (id: string, expected?: OutboxEntryVersion) => Promise<void>;
   clear: (params?: { status?: OutboxEntryStatus[] }) => Promise<number>;
   recoverStaleInFlight?: (params: { olderThanMs: number }) => Promise<number>;
+  /** Rejects when the live session is no longer the identity whose rows this store returns. */
+  assertCurrent?: () => Promise<void>;
 };
+
+const OUTBOX_IDENTITY_CHANGED = "OUTBOX_IDENTITY_CHANGED";
+
+/** Checks the code, which survives callers that rewrap the error. */
+export function isOutboxIdentityChangedError(error: unknown) {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === OUTBOX_IDENTITY_CHANGED;
+}
 
 export const DEFAULT_OUTBOX_BACKOFF_MS = {
   base: 1_000,
@@ -770,7 +779,19 @@ export function createOutbox(store: OutboxStore) {
     });
   }
 
-  async function sync(executor: RpcExecutor, options: OutboxSyncOptions = {}) {
+  async function assertCurrent() {
+    try {
+      await store.assertCurrent?.();
+    } catch {
+      throw Object.assign(new Error("Outbox identity changed before send."), { code: OUTBOX_IDENTITY_CHANGED });
+    }
+  }
+
+  async function sync(execute: RpcExecutor, options: OutboxSyncOptions = {}) {
+    const executor: RpcExecutor = async (rpc, args, transport) => {
+      await assertCurrent();
+      return execute(rpc, args, transport);
+    };
     const limit = normalizeOutboxLimit(options.limit, 50);
     const force = options.force === true;
     const shouldRetry = options.shouldRetry ?? (() => true);
@@ -798,7 +819,7 @@ export function createOutbox(store: OutboxStore) {
       dead: 0,
     };
 
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       result.attempted += 1;
       if (!store.claimPending) {
         await store.update(entry.id, {
@@ -823,6 +844,14 @@ export function createOutbox(store: OutboxStore) {
           // Missing observation remains unverified; the accepted mutation stays succeeded.
         }
       } catch (error) {
+        if (isOutboxIdentityChangedError(error)) {
+          // Not sent. Hand this row and the rest of the claim back to their owner without using an attempt.
+          result.attempted -= 1;
+          for (const held of entries.slice(index)) {
+            await store.update(held.id, { status: "queued", updated_at: createOutboxNow() });
+          }
+          break;
+        }
         const attemptCount = (Number.isSafeInteger(entry.attempt_count) && entry.attempt_count >= 0
           ? Math.min(entry.attempt_count, Number.MAX_SAFE_INTEGER - 1) : 0) + 1;
         const retriable = shouldRetry(error);
@@ -855,6 +884,8 @@ export function createOutbox(store: OutboxStore) {
     init: () => store.init(),
     enqueue,
     sync,
+    /** For callers that send outside the executor given to `sync`, or that await work before sending. */
+    assertCurrent,
     countPending,
     get: (id: string) => store.get(id),
     // Entry listing — surfaced so observability UIs (e.g. the Mobile V2

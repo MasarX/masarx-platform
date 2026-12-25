@@ -916,6 +916,8 @@ export interface MobileV2OutboxDrainBundle extends MobileV2OutboxHandle {
     },
   ) => Promise<MobileV2OutboxDrainResult>;
   readonly countPending: () => Promise<number>;
+  /** Rejects once the signed-in identity no longer owns this outbox's entries. */
+  readonly assertCurrent?: () => Promise<void>;
   /**
    * Optional entry listing for observability UIs. The production native
    * outbox (`packages/mobile-core` `createOutbox`) supplies it; callers
@@ -952,7 +954,17 @@ export async function drainMobileV2Outbox(params: {
   /** #990: shared policy reader invoked before draining when syncPolicy is omitted. Errors propagate (fail-closed). */
   readonly readSyncPolicy?: MobileV2ReadSyncPolicy;
 }): Promise<MobileV2OutboxDrainResult> {
-  const { supabase, outbox, limit, force, attestRpc, onSucceeded, syncPolicy, readSyncPolicy } = params;
+  const { supabase, outbox, limit, force, onSucceeded, syncPolicy, readSyncPolicy } = params;
+  // callRpc sends right after this resolves. Attestation awaits the network, so the owner is checked after it.
+  const attestRpc: MobileV2AttestRpc = async (rpc, args) => {
+    const attested = await withMobileV2Attestation({ attestRpc: params.attestRpc }, rpc, args);
+    await outbox.assertCurrent?.();
+    return attested;
+  };
+  const assertOwner: MobileV2AttestRpc = async (_rpc, args) => {
+    await outbox.assertCurrent?.();
+    return args;
+  };
   if (supabase === null) {
     // No client — drain is impossible. Caller should re-invoke once
     // the client is connected.
@@ -993,7 +1005,7 @@ export async function drainMobileV2Outbox(params: {
     // Attestation is issued for the canonical operation before the tracking wrapper dispatches it.
     const args = await withMobileV2Attestation({ attestRpc }, attempt.rpc, attempt.args);
     return trackEntry({ ...attempt, args }, (rpc, params) =>
-      callRpc({ supabase, schema: "api", name: rpc, params }));
+      callRpc({ supabase, schema: "api", name: rpc, params, attestRpc: assertOwner }));
   };
   emitMobileV2TraceEvent("rpc.outbox.drain.start", {
     limit: limit ?? policyOptions?.limit ?? null,
@@ -1042,7 +1054,7 @@ export async function drainMobileV2Outbox(params: {
 /** #2200: clears dead entries through the server discard report. Entries stay when offline or unconfirmed. */
 export async function clearMobileV2DeadOutbox(params: {
   readonly supabase: MobileV2SupabaseClient | null;
-  readonly store: Pick<OutboxStore, "list" | "remove">;
+  readonly store: Pick<OutboxStore, "list" | "remove" | "assertCurrent">;
   readonly deviceId: string | null;
 }): Promise<{ cleared: number; retained: number }> {
   const { supabase, store, deviceId } = params;

@@ -14,6 +14,7 @@ import {
   normalizeMobileLocationTrackingPolicy,
   type MobileLocationTrackingPolicy,
 } from "./mobile-location-policy";
+import { storeScopeFromPolicyContext } from "./mobile-policy-context";
 import { resolvePolicyRow } from "./mobile-policy-row";
 
 export type LocationTrackingPolicyClient = Parameters<typeof resolvePolicyRow>[0];
@@ -76,6 +77,9 @@ export function useMobileBackgroundLocationTracking(
   } = params;
   const policyContext = params.policyContext ?? EMPTY_POLICY_CONTEXT;
   const policyContextKey = stableStringify(policyContext);
+  const ownerScope = storeScopeFromPolicyContext(policyContext);
+  const ownerUserId = ownerScope?.userId;
+  const ownerOrganizationId = ownerScope?.organizationId;
 
   const [backgroundSyncing, setBackgroundSyncing] = React.useState(false);
   const backgroundPolicyGenerationRef = React.useRef(0);
@@ -203,6 +207,7 @@ export function useMobileBackgroundLocationTracking(
         const next = await syncBackgroundLocationTracking({
           deviceId,
           policy: backgroundSyncPolicy,
+          owner: ownerUserId && ownerOrganizationId ? { userId: ownerUserId, organizationId: ownerOrganizationId } : null,
         });
         if (!cancelled) setBackgroundTracking(next);
       } catch (error) {
@@ -220,7 +225,7 @@ export function useMobileBackgroundLocationTracking(
       cancelled = true;
       backgroundPolicyGenerationRef.current += 1;
     };
-  }, [backgroundSyncPolicy, deviceId, policyReady, queryEnabled]);
+  }, [backgroundSyncPolicy, deviceId, ownerOrganizationId, ownerUserId, policyReady, queryEnabled]);
 
   React.useEffect(() => {
     if (!hydrateInitialState) return;

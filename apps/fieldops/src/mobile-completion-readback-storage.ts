@@ -1,5 +1,6 @@
 import type { createMobileClient } from "@masarx/auth/mobile";
 import type { KeyValueStore, OutboxEntry, OutboxSyncOptions, OutboxSyncResult, RpcExecutor } from "@masarx/mobile-core";
+import type { SqliteKeyValueStore, SqliteOutboxStore } from "@masarx/mobile-core/sqlite";
 import type { AcceptedReturnScan } from "./mobile-return-scan";
 import { boundedMobileRead } from "./mobile-request-timeout";
 import { pendingExpectation, normalizedReadbackMatches } from "./mobile-normalized-readback";
@@ -367,6 +368,23 @@ export async function forgetUnqueuedIncident(store: KeyValueStore, record: Incid
 
 export async function latestIncidentReadback(store: KeyValueStore, actor: string, scope: string, taskId: string): Promise<IncidentReadbackRecord | null> {
   return (await listIncidentReadbacks(store, actor, scope, taskId)).at(-1) ?? null;
+}
+
+/**
+ * Rows queued before the outbox recorded owners stay quarantined, except incidents: the receipt saved with each one
+ * names the actor and verified scope that queued it. Returns how many rows remain quarantined.
+ */
+export async function adoptOwnedLegacyIncidents(
+  outbox: Pick<SqliteOutboxStore, "listOwnerlessIds" | "adoptOwnerless">, store: SqliteKeyValueStore, verified: CompletionScope,
+): Promise<number> {
+  const ownerless = await outbox.listOwnerlessIds();
+  if (!ownerless.length) return 0;
+  const key = incidentKey(verified.actor, verified.scope);
+  await store.adoptOwnerless(key);
+  const receipts = new Set(incidentRows(await store.get(key), verified).map(row => row.queueId));
+  const owned = ownerless.filter(id => receipts.has(id));
+  for (const id of owned) await outbox.adoptOwnerless(id);
+  return ownerless.length - owned.length;
 }
 
 export function incidentReadbackMatches(value: unknown, record: IncidentReadbackRecord): boolean {

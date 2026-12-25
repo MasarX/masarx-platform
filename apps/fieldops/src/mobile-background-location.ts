@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 
 import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
-import { createOutbox, createOutboxId } from "@masarx/mobile-core";
+import { createOutbox, createOutboxId, type StoreScope } from "@masarx/mobile-core";
 import { createSqliteOutboxStore, createSqliteKeyValueStore } from "@masarx/mobile-core/sqlite";
 import { syncCompletionOutbox, resolveVerifiedCompletionScope } from "./mobile-completion-readback-storage";
 import { createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./mobile-outbox-dead-clear";
@@ -26,6 +26,8 @@ type BackgroundLocationState = {
   deviceId: string | null;
   trackingEnabled: boolean;
   maxAccuracyM: number | null;
+  /** Who started tracking. Absent in state saved by older versions, which never queues or sends. */
+  owner?: StoreScope;
 };
 
 type SecureStoreModule = {
@@ -81,15 +83,23 @@ function normalizeMaxAccuracy(value: unknown): number | null {
   return next;
 }
 
+function normalizeOwner(value: unknown): StoreScope | null {
+  const { userId, organizationId } = (value ?? {}) as Record<string, unknown>;
+  return typeof userId === "string" && userId && typeof organizationId === "string" && organizationId
+    ? { userId, organizationId } : null;
+}
+
 function normalizeState(value: unknown): BackgroundLocationState {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { deviceId: null, trackingEnabled: false, maxAccuracyM: null };
   }
   const input = value as Record<string, unknown>;
+  const owner = normalizeOwner(input.owner);
   return {
     deviceId: normalizeDeviceId(input.deviceId),
     trackingEnabled: input.trackingEnabled === true,
     maxAccuracyM: normalizeMaxAccuracy(input.maxAccuracyM),
+    ...(owner ? { owner } : {}),
   };
 }
 
@@ -137,23 +147,31 @@ function resolveLocationAccuracy(value: MobileLocationAccuracy): Location.Accura
   return Location.Accuracy.Balanced;
 }
 
-const backgroundOutboxStore = createSqliteOutboxStore({
-  databaseName: "fieldops.db",
-  tableName: "outbox",
-});
-const backgroundOutbox = createOutbox(backgroundOutboxStore);
-const backgroundReadbackStore = createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" });
-let outboxInitPromise: Promise<void> | null = null;
+type BackgroundClient = ReturnType<typeof createMobileClient>;
 
-function ensureOutboxInit() {
-  if (!outboxInitPromise) {
-    outboxInitPromise = backgroundOutbox.init();
-  }
-  return outboxInitPromise;
+async function openBackgroundStores(client: BackgroundClient, owner: StoreScope) {
+  const scope: StoreScope = {
+    ...owner,
+    assertCurrent: async () => {
+      const { data, error } = await client.auth.getSession();
+      if (error || data.session?.user.id !== owner.userId) throw new Error("Background outbox identity changed.");
+    },
+  };
+  const outbox = createOutbox(createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox", scope }));
+  await outbox.init();
+  return { outbox, readbackStore: createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store", scope }) };
+}
+
+let backgroundStores: { key: string; opened: ReturnType<typeof openBackgroundStores> } | null = null;
+
+function ensureBackgroundStores(client: BackgroundClient, owner: StoreScope) {
+  const key = JSON.stringify([owner.userId, owner.organizationId]);
+  if (backgroundStores?.key !== key) backgroundStores = { key, opened: openBackgroundStores(client, owner) };
+  return backgroundStores.opened;
 }
 
 const backgroundStorage = createFieldOpsStorage();
-let backgroundClient: ReturnType<typeof createMobileClient> | null = null;
+let backgroundClient: BackgroundClient | null = null;
 let backgroundExecutor: ReturnType<typeof createSupabaseExecutor> | null = null;
 let backgroundSyncActive = false;
 let backgroundSyncLastAt = 0;
@@ -207,7 +225,7 @@ function ensureBackgroundClient() {
   return { client: backgroundClient, executor: backgroundExecutor };
 }
 
-async function syncOutboxInBackground() {
+async function syncOutboxInBackground(owner: StoreScope) {
   if (backgroundSyncActive) return;
 
   const now = Date.now();
@@ -217,17 +235,21 @@ async function syncOutboxInBackground() {
 
   backgroundSyncActive = true;
   try {
-    await ensureOutboxInit();
     const deps = ensureBackgroundClient();
     if (!deps) return;
+    const { outbox, readbackStore } = await ensureBackgroundStores(deps.client, owner);
 
     const session = await deps.client.auth.getSession();
-    if (!session.data.session) return;
+    if (session.data.session?.user.id !== owner.userId) return;
 
-    const pending = await backgroundOutboxStore.countPending();
+    const pending = await outbox.countPending();
     if (pending <= 0) return;
 
-    await syncCompletionOutbox(backgroundOutbox, deps.executor, backgroundReadbackStore, () => resolveVerifiedCompletionScope(deps.client), {
+    // The session names the user only; the server confirms the user still belongs to the owning organization.
+    const verified = await resolveVerifiedCompletionScope(deps.client);
+    if (verified?.actor !== owner.userId || JSON.parse(verified.scope)[0] !== owner.organizationId) return;
+
+    await syncCompletionOutbox(outbox, deps.executor, readbackStore, () => resolveVerifiedCompletionScope(deps.client), {
       executeEntry: createFieldOpsOutboxEntryExecutor(deps.client, async () => (await readBackgroundState()).deviceId),
       limit: Math.min(BACKGROUND_SYNC_LIMIT, pending),
       shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)
@@ -259,11 +281,13 @@ if (!TaskManager.isTaskDefined(FIELDOPS_BACKGROUND_LOCATION_TASK)) {
 
     const state = await readBackgroundState();
     if (!state.trackingEnabled || !state.deviceId) return;
+    // Another driver may have signed in since tracking started. Their own shell restarts or stops it.
+    if (!state.owner || state.owner.userId !== session.data.session.user.id) return;
 
     const locations = (data as { locations?: Location.LocationObject[] } | undefined)?.locations;
     if (!Array.isArray(locations) || locations.length === 0) return;
 
-    await ensureOutboxInit();
+    const { outbox } = await ensureBackgroundStores(deps.client, state.owner);
 
     for (const location of locations) {
       const coords = location?.coords;
@@ -277,7 +301,7 @@ if (!TaskManager.isTaskDefined(FIELDOPS_BACKGROUND_LOCATION_TASK)) {
       }
 
       const id = createOutboxId();
-      await backgroundOutbox.enqueue({
+      await outbox.enqueue({
         id,
         rpc: "record_location_ping_v1",
         args: {
@@ -302,7 +326,7 @@ if (!TaskManager.isTaskDefined(FIELDOPS_BACKGROUND_LOCATION_TASK)) {
       });
     }
 
-    await syncOutboxInBackground();
+    await syncOutboxInBackground(state.owner);
   });
 }
 
@@ -351,16 +375,18 @@ export function stopBackgroundLocationTracking() {
 export async function syncBackgroundLocationTracking(params: {
   deviceId: string | null;
   policy: MobileLocationTrackingPolicy;
+  owner: StoreScope | null;
 }): Promise<BackgroundTrackingSyncResult> {
   const generation = ++backgroundLifecycleGeneration;
   const isCurrent = () => generation === backgroundLifecycleGeneration;
   const superseded: BackgroundTrackingSyncResult = { running: false, reason: "disabled_by_policy_or_device" };
-  const shouldRun = Boolean(params.deviceId && params.policy.enabled && params.policy.backgroundEnabled);
+  const owner = params.owner ?? undefined;
+  const shouldRun = Boolean(owner && params.deviceId && params.policy.enabled && params.policy.backgroundEnabled);
 
   if (!shouldRun) {
     return serializeBackgroundLifecycle<BackgroundTrackingSyncResult>(async () => {
       if (!isCurrent()) return superseded;
-      await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM });
+      await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM, owner });
       if (!isCurrent()) return superseded;
       const wasRunning = await Location.hasStartedLocationUpdatesAsync(FIELDOPS_BACKGROUND_LOCATION_TASK);
       if (wasRunning && isCurrent()) await Location.stopLocationUpdatesAsync(FIELDOPS_BACKGROUND_LOCATION_TASK);
@@ -372,13 +398,13 @@ export async function syncBackgroundLocationTracking(params: {
   if (!isCurrent()) return superseded;
   if (!taskManagerAvailable) {
     await serializeBackgroundLifecycle(async () => {
-      if (isCurrent()) await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM });
+      if (isCurrent()) await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM, owner });
     });
     return superseded;
   }
 
   await serializeBackgroundLifecycle(async () => {
-    if (isCurrent()) await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM });
+    if (isCurrent()) await writeBackgroundState({ deviceId: params.deviceId, trackingEnabled: false, maxAccuracyM: params.policy.maxAccuracyM, owner });
   });
   if (!isCurrent()) return superseded;
 
@@ -447,6 +473,7 @@ export async function syncBackgroundLocationTracking(params: {
       deviceId: params.deviceId,
       trackingEnabled: true,
       maxAccuracyM: params.policy.maxAccuracyM,
+      owner,
     });
 
     return { running: true, reason: wasRunning ? "updated" : "started" };

@@ -1,4 +1,5 @@
 import type { UiMe } from "@masarx/api";
+import type { StoreScope } from "@masarx/mobile-core";
 
 function coerceContextText(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -25,4 +26,11 @@ export function buildPolicyContextFromMe(me: UiMe | null | undefined): Record<st
   }
 
   return ctx;
+}
+
+/** The signed-in identity that owns what this device stores, or null when the context names no user or organization. */
+export function storeScopeFromPolicyContext(context: Record<string, unknown> | undefined): StoreScope | null {
+  const userId = coerceContextText(context?.user_id);
+  const organizationId = coerceContextText(context?.organization_id);
+  return userId && organizationId ? { userId, organizationId } : null;
 }

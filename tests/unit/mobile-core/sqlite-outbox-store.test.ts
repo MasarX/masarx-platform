@@ -1,3 +1,5 @@
+const SCOPE = { userId: "user-a", organizationId: "org-a" };
+
 describe("sqlite outbox store", () => {
   test("falls back to a dedicated database directory when Expo default SQLite directory is blocked", async () => {
     jest.resetModules();
@@ -26,7 +28,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox", scope: SCOPE });
     await store.init();
 
     expect(openDatabaseAsync).toHaveBeenCalledTimes(2);
@@ -67,7 +69,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteKeyValueStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" });
+    const store = createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store", scope: SCOPE });
     await store.init();
 
     expect(openDatabaseAsync).toHaveBeenNthCalledWith(
@@ -96,7 +98,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox", scope: SCOPE });
     await expect(store.init()).rejects.toThrow("Could not open database fieldops.db");
     expect(openDatabaseAsync).toHaveBeenCalledTimes(1);
   });
@@ -136,7 +138,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox", scope: SCOPE });
     await store.init();
 
     execCalls.length = 0; // init has its own additive-schema transaction.
@@ -167,14 +169,14 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox", scope: SCOPE });
     await store.init();
     await store.claimPending({ limit: 10, force: true });
 
     const claim = getAllAsync.mock.calls.find(([sql]) => /SELECT.*FROM outbox/i.test(sql));
-    expect(claim?.[0]).toContain("WHERE status IN ('queued','failed')");
+    expect(claim?.[0]).toContain("AND status IN ('queued','failed')");
     expect(claim?.[0]).not.toContain("next_attempt_at");
-    expect(claim?.slice(1)).toEqual([10]);
+    expect(claim?.slice(1)).toEqual(["user-a", "org-a", 10]);
   });
 
   test("claimPending rolls back on failure", async () => {
@@ -201,7 +203,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox", scope: SCOPE });
     await store.init();
 
     execCalls.length = 0;
@@ -268,7 +270,7 @@ describe("sqlite outbox store", () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
 
-    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox" });
+    const store = createSqliteOutboxStore({ databaseName: "test.db", tableName: "outbox", scope: SCOPE });
     await store.init();
 
     const first = await store.enqueue({
@@ -305,11 +307,15 @@ test("actual SQLite upgrades populated legacy rows once and preserves Edge repla
   jest.doMock("expo-sqlite", () => ({ openDatabaseAsync: async () => adapter }), { virtual: true });
   try {
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
-    let store = createSqliteOutboxStore({ databaseName: "owned-memory" });
+    let store = createSqliteOutboxStore({ databaseName: "owned-memory", scope: SCOPE });
     await store.init();
     await store.init();
     expect(db.prepare("PRAGMA table_info(outbox)").all().filter((c: any) => c.name === "transport")).toHaveLength(1);
-    expect(db.prepare("SELECT * FROM outbox WHERE id='legacy'").get()).toEqual({ ...before, transport: "rpc", display_json: null });
+    expect(db.prepare("SELECT * FROM outbox WHERE id='legacy'").get())
+      .toEqual({ ...before, transport: "rpc", display_json: null, owner_user_id: null, owner_organization_id: null });
+    expect(await store.get("legacy")).toBeNull();
+    expect(await store.claimPending({ limit: 10 })).toEqual([]);
+    await store.adoptOwnerless("legacy");
     expect((await store.get("legacy")).display).toBeUndefined();
     expect(db.prepare("PRAGMA table_info(outbox)").all().filter((c: any) => c.name === "display_json")).toHaveLength(1);
     const display = { actionLabel: " Request ", targetLabel: " Shipment A " };
@@ -317,7 +323,7 @@ test("actual SQLite upgrades populated legacy rows once and preserves Edge repla
     await store.enqueue({ id: "edge", rpc: "fieldops-reassignment-request", transport: "edge", args, display });
     display.actionLabel = "mutated caller";
     await store.enqueue({ id: "edge", rpc: "replacement", args: {}, display: { actionLabel: "replacement" } });
-    store = createSqliteOutboxStore({ databaseName: "owned-memory" });
+    store = createSqliteOutboxStore({ databaseName: "owned-memory", scope: SCOPE });
     await store.init();
     expect(await store.get("edge")).toMatchObject({ rpc: "fieldops-reassignment-request", transport: "edge", args });
     expect((await store.get("edge")).display).toEqual({ actionLabel: "Request", targetLabel: "Shipment A" });
@@ -355,7 +361,7 @@ test("SQLite query bounds, eligible-now count and invalid-row rollback preserve 
   jest.doMock("expo-sqlite", () => ({ openDatabaseAsync: async () => adapter }), { virtual: true });
   try {
     const { createSqliteOutboxStore } = require("@masarx/mobile-core/sqlite");
-    const store = createSqliteOutboxStore({ databaseName: "owned-memory" });
+    const store = createSqliteOutboxStore({ databaseName: "owned-memory", scope: SCOPE });
     await store.init();
     await store.enqueue({ id: "ready", rpc: "rpc", args: {} });
     await store.enqueue({ id: "future", rpc: "rpc", args: { retained: true } });

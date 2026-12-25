@@ -27,12 +27,13 @@ export {
   redactOutboxErrorText,
   classifyOutboxErrorText,
   createOutbox,
+  isOutboxIdentityChangedError,
   createOutboxId,
   createOutboxNow,
 } from "./outbox";
 
-export type { KeyValueStore } from "./kv";
+export type { KeyValueStore, StoreScope } from "./kv";
 
-export { createCacheKey, stableStringify } from "./kv";
+export { createCacheKey, requireStoreScope, scopedStoreKey, stableStringify } from "./kv";
 
 export { createStableId } from "./ids";

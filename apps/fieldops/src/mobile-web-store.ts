@@ -1,15 +1,8 @@
-import type { KeyValueStore, OutboxEntry, OutboxStore } from "@masarx/mobile-core";
+import { scopedStoreKey, type KeyValueStore, type OutboxEntry, type OutboxStore, type StoreScope } from "@masarx/mobile-core";
 import { createMemoryKeyValueStore, createMemoryOutboxStore } from "./mobile-memory-store";
 
 const OUTBOX_KEY = "fieldops:outbox:v1";
 const CACHE_KEY = "fieldops:cache:v1";
-
-export type WebStoreScope = { userId: string; organizationId: string; assertCurrent?: () => Promise<void> };
-
-function scopedKey(key: string, scope: WebStoreScope | null): string {
-  if (!scope?.userId || !scope.organizationId) throw new Error("Offline storage requires an authenticated user and organization.");
-  return `${key}:${encodeURIComponent(scope.userId)}:${encodeURIComponent(scope.organizationId)}`;
-}
 
 async function locked<T>(key: string, operation: (storage: Storage) => Promise<T>): Promise<T> {
   if (typeof navigator === "undefined" || !navigator.locks || typeof window === "undefined") {
@@ -44,9 +37,9 @@ function isEntry(value: unknown): value is OutboxEntry {
     (entry.last_error === null || typeof entry.last_error === "string");
 }
 
-export function createWebOutboxStore(scope: WebStoreScope | null): OutboxStore {
+export function createWebOutboxStore(scope: StoreScope | null): OutboxStore {
   async function run<T>(write: boolean, operation: (store: OutboxStore) => Promise<T>): Promise<T> {
-    const key = scopedKey(OUTBOX_KEY, scope);
+    const key = scopedStoreKey(OUTBOX_KEY, scope);
     return locked(key, async (storage) => {
       await scope?.assertCurrent?.();
       const rows = readArray(storage, key);
@@ -77,12 +70,13 @@ export function createWebOutboxStore(scope: WebStoreScope | null): OutboxStore {
     remove: (id, expected) => run(true, (store) => store.remove(id, expected)),
     clear: (params) => run(true, (store) => store.clear(params)),
     recoverStaleInFlight: (params) => run(true, (store) => store.recoverStaleInFlight!(params)),
+    assertCurrent: async () => { await scope?.assertCurrent?.(); },
   };
 }
 
-export function createWebKeyValueStore(scope: WebStoreScope | null): KeyValueStore {
+export function createWebKeyValueStore(scope: StoreScope | null): KeyValueStore {
   async function run<T>(write: boolean, operation: (store: KeyValueStore, keys: Set<string>) => Promise<T>): Promise<T> {
-    const key = scopedKey(CACHE_KEY, scope);
+    const key = scopedStoreKey(CACHE_KEY, scope);
     return locked(key, async (storage) => {
       await scope?.assertCurrent?.();
       const rows = readArray(storage, key);

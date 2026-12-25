@@ -156,19 +156,19 @@ describe("durable FieldOps web stores", () => {
 
   test("app uses durable web stores, retains native sqlite and clears both on logout", () => {
     const app = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/App.tsx"), "utf8");
-    expect(app).toContain("? createWebOutboxStore(webStoreScope)");
-    expect(app).toContain("? createWebKeyValueStore(webStoreScope)");
-    expect(app).toContain(': createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox" })');
-    expect(app).toContain(': createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" })');
+    expect(app).toContain("nativeStores?.outbox ?? createWebOutboxStore(scope)");
+    expect(app).toContain("nativeStores?.cache ?? createWebKeyValueStore(scope)");
+    expect(app).toContain('createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox", scope })');
+    expect(app).toContain('createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store", scope })');
     expect(app).toContain('await outboxStore.clear({ status: ["queued", "failed", "in_flight", "succeeded"] });');
     expect(app).toContain("clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear())");
     expect(app).toContain("outboxInitQuery.isError || cacheInitQuery.isError");
     expect(app).toContain('if (Platform.OS === "web") return "Unavailable in the web app";');
-    expect(app).toContain('queryKey: ["outbox", "init", webScopeKey]');
-    expect(app).toContain("boundWebScope !== webScopeKey");
+    expect(app).toContain('queryKey: ["outbox", "init", storeScopeKey]');
+    expect(app).toContain("boundStoreScope !== storeScopeKey");
     expect(app).toContain("queryClient.removeQueries({ predicate })");
-    expect(app).toContain("data.session?.user.id !== webUserId");
-    expect(app).toContain("await webStoreScope.assertCurrent()");
+    expect(app).toContain("data.session?.user.id !== storeUserId");
+    expect(app).toContain("await storeScope.assertCurrent()");
     expect(app).toContain('Platform.OS === "web" ? auth.revision : null');
     const diagnosticClear = app.slice(app.indexOf("onClearLocal={async () =>"), app.indexOf("onRetryDeviceRegistration="));
     const clear = diagnosticClear.indexOf("clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear())");
