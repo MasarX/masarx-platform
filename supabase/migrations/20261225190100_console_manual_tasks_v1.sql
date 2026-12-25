@@ -370,7 +370,7 @@ BEGIN
     END IF;
     IF v_next IS NOT NULL AND v_next IS DISTINCT FROM v_setting.value THEN
       PERFORM public.upsert_settings_value_v1(v_setting.category, v_setting.scope_type, v_setting.scope_id, v_next,
-        'migration:20261225170100_console_manual_tasks_v1.sql', v_setting.schema_version,
+        'migration:20261225190100_console_manual_tasks_v1.sql', v_setting.schema_version,
         'Let staff create tasks by hand and read their notes');
     END IF;
   END LOOP;

@@ -1,7 +1,7 @@
 -- Client administrators manage their own team in the Portal.
 -- client_team.manage goes to client_admin only and never replaces users.manage: every function below takes the
 -- client from the caller's own account, and people outside that client stay out of reach.
--- client_updates.manage is granted in the same policy version; 20261225170420 uses it.
+-- client_updates.manage is granted in the same policy version; 20261225190420 uses it.
 -- Invitations keep using the tenant-user-invite Edge Function and its three database functions.
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -38,7 +38,7 @@ ON CONFLICT (key) DO NOTHING;
 
 DO $grant_client_team$
 DECLARE
-  v_actor CONSTANT TEXT := 'migration:20261225170400_client_team_v1.sql';
+  v_actor CONSTANT TEXT := 'migration:20261225190400_client_team_v1.sql';
   v_keys CONSTANT JSONB := '["client_team.manage", "client_updates.manage"]';
   v_row RECORD;
   v_value JSONB;

@@ -1138,7 +1138,7 @@ BEGIN
     IF v_value IS DISTINCT FROM v_row.value THEN
       PERFORM public.upsert_settings_value_v1(
         'shipment_operation_policy', v_row.scope_type, v_row.scope_id, v_value,
-        'migration:20261225170320_shipment_change_request_cancel_return_v1.sql',
+        'migration:20261225190320_shipment_change_request_cancel_return_v1.sql',
         v_row.schema_version,
         'Let clients and senders ask to cancel or return a shipment'
       );

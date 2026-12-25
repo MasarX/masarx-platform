@@ -37,13 +37,13 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('pass_fieldops_pre_shift_gate_v1',
    'Requires tenant scope, tasks.complete, routes.read and the caller''s own shift, and raises on denial (20261217102914_fieldops_preshift_departure_write_access_v1.sql).'),
   ('shipment_change_request_target_v1',
-   'Requires client or sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261225170320_shipment_change_request_cancel_return_v1.sql).'),
+   'Requires client or sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261225190320_shipment_change_request_cancel_return_v1.sql).'),
   ('client_money_scope_v1',
-   'Requires client or sender scope and the named read capability, returns only the caller''s own client or sender, and raises on denial (20261225170310_portal_client_money_v1.sql).'),
+   'Requires client or sender scope and the named read capability, returns only the caller''s own client or sender, and raises on denial (20261225190310_portal_client_money_v1.sql).'),
   ('portal_pickup_scope_v1',
-   'Requires client or sender scope and pickups.request, returns only the caller''s own client and sender, and raises on denial (20261225170330_portal_pickup_requests_v1.sql).'),
+   'Requires client or sender scope and pickups.request, returns only the caller''s own client and sender, and raises on denial (20261225190330_portal_pickup_requests_v1.sql).'),
   ('token_rotation_assert_v1',
-   'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225170610_token_rotation_requests_v1.sql).'),
+   'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225190610_token_rotation_requests_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 

@@ -39,7 +39,7 @@ BEGIN
     FROM jsonb_array_elements(v_setting.value->'task_types') WITH ORDINALITY AS items(item, ordinal);
     IF v_next IS NOT NULL AND v_next IS DISTINCT FROM v_setting.value THEN
       PERFORM public.upsert_settings_value_v1('task_type_catalog', v_setting.scope_type, v_setting.scope_id, v_next,
-        'migration:20261225170110_driver_wallet_withdrawals_v1.sql', v_setting.schema_version,
+        'migration:20261225190110_driver_wallet_withdrawals_v1.sql', v_setting.schema_version,
         'Send driver withdrawal requests to the finance queue');
     END IF;
   END LOOP;
@@ -729,7 +729,7 @@ BEGIN
       'task_type_key', 'wallet_withdrawal_request',
       'resource_type', 'user', 'resource_id', v_log.driver_user_id,
       'idempotency_key', 'fieldops:wallet-withdrawal:' || v_log.driver_user_id || ':' || COALESCE(v_log.correlation_id, v_log.id),
-      'actor_system', 'migration:20261225170110_driver_wallet_withdrawals_v1.sql',
+      'actor_system', 'migration:20261225190110_driver_wallet_withdrawals_v1.sql',
       'context', jsonb_build_object('organization_id', v_log.organization_id),
       'metadata', jsonb_build_object(
         'requested_amount', v_log.amount::numeric, 'currency', 'SAR', 'requested_by_user_id', v_log.driver_user_id,
