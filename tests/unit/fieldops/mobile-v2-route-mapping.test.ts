@@ -1,5 +1,5 @@
 // Unit coverage for `mapMobileV2TaskToRouteStop`, the pure projection that
-// turns a `resolve_fieldops_tasks_v1` driver task (`stop:<UUID>`) into the
+// turns a `resolve_fieldops_tasks_v2` driver task (`stop:<UUID>`) into the
 // `MobileV2RouteStop` the Route screen renders.
 
 import {
@@ -12,7 +12,7 @@ import {
   buildMobileV2RouteDepartureMutationInput,
   buildMobileV2RouteLoadScanMutationInput,
   mobileV2RouteHasDepartureReadback,
-  mobileV2RouteHasReadyScanOutReadback,
+  mobileV2RouteHasManifestReadback,
 } from "../../../apps/fieldops/src/mobile-v2-route-departure";
 import type { MobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
 import { createMobileV2RouteEta } from "../../../apps/fieldops/src/mobile-v2-tasks-views";
@@ -56,10 +56,15 @@ describe("mapMobileV2TaskToRouteStop", () => {
     expect(stop.seq).toBe(5);
   });
 
-  test("projects title to customer and sub to address", () => {
+  test("projects title to customer and the place to address", () => {
     const stop = mapMobileV2TaskToRouteStop(makeTask(), 0);
     expect(stop.customer).toBe("MX-2026-04421-003");
-    expect(stop.address).toBe("Al Murooj \u00b7 4419 \u00b7 Apt 12");
+    // `sub` starts with the service level on live rows, so the area wins over it.
+    expect(stop.address).toBe("Al Murooj");
+    const detailed = mapMobileV2TaskToRouteStop(
+      makeTask({ sub: "express · Olaya", meta: { customer_name: "Sample Person", district: "Olaya", street: "Street 12" } }), 0);
+    expect(detailed.customer).toBe("Sample Person");
+    expect(detailed.address).toBe("Olaya · Street 12");
   });
 
   test("falls back to area for address when sub is null", () => {
@@ -510,10 +515,10 @@ describe("mobileV2RouteHasDepartureReadback", () => {
   });
 });
 
-describe("mobileV2RouteHasReadyScanOutReadback", () => {
-  test("accepts only backend-refetched scan-out ready state for the same route run", () => {
+describe("mobileV2RouteHasManifestReadback", () => {
+  test("accepts the refetched manifest of the same route run", () => {
     expect(
-      mobileV2RouteHasReadyScanOutReadback(
+      mobileV2RouteHasManifestReadback(
         {
           routeRunId: "046b311e-33d2-4d07-802f-694d8698a1eb",
           routeId: "RT-046b311e",
@@ -533,9 +538,9 @@ describe("mobileV2RouteHasReadyScanOutReadback", () => {
     ).toBe(true);
   });
 
-  test("rejects stale scan-out and raw mutation readback", () => {
+  test("accepts a part loaded route and rejects another route or a raw mutation answer", () => {
     expect(
-      mobileV2RouteHasReadyScanOutReadback(
+      mobileV2RouteHasManifestReadback(
         {
           routeRunId: "046b311e-33d2-4d07-802f-694d8698a1eb",
           routeId: "RT-046b311e",
@@ -552,10 +557,18 @@ describe("mobileV2RouteHasReadyScanOutReadback", () => {
         },
         "046b311e-33d2-4d07-802f-694d8698a1eb",
       ),
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
-      mobileV2RouteHasReadyScanOutReadback(
+      mobileV2RouteHasManifestReadback(
+        { routeRunId: "046b311e-33d2-4d07-802f-694d8698a1eb", rows: [], totalStops: 0, manifestSummary: null },
+        "046b311e-33d2-4d07-802f-694d8698a1eb",
+      ),
+    ).toBe(false);
+    expect(mobileV2RouteHasManifestReadback({ routeRunId: "other", manifestSummary: {} }, "046b311e-33d2-4d07-802f-694d8698a1eb")).toBe(false);
+
+    expect(
+      mobileV2RouteHasManifestReadback(
         { scan_event_id: "de1b3572-6210-4c5d-a0a7-3afd37fe235b", created: true },
         "046b311e-33d2-4d07-802f-694d8698a1eb",
       ),

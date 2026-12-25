@@ -200,7 +200,7 @@ describe("FieldOps COD per currency on Today (#600 slice 6)", () => {
     const { client, calls } = liveRouteClient([liveTask(1, 100, "AED"), liveTask(2, 70, "SAR"), liveTask(3, 50, "SAR")]);
     const query = fieldopsRouteQuery(routeCtx(client), { fallback: routeFixture(), timeZone: null });
     const envelope = await query.queryFn();
-    expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
+    expect(calls).toEqual(["resolve_fieldops_tasks_v2"]);
     expect(envelope.rows.map((r) => r.codCurrency)).toEqual(["AED", "SAR", "SAR"]);
     expect(envelope.today.codExpected).toBeNull();
     expect(envelope.today.codTotals).toEqual([

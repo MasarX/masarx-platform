@@ -15,6 +15,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
+import { MobileV2FxMap, type MobileV2FxMapProps } from "./mobile-v2-fx-map";
 import { FxIcon } from "./mobile-v2-icon";
 import { FxButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
@@ -29,7 +30,6 @@ import {
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 import {
-  formatMobileV2Number,
   formatMobileV2Speed,
   type MobileV2UnitSystem,
 } from "./mobile-v2-ops-helpers";
@@ -39,16 +39,18 @@ const Text = createFieldOpsText(NativeText);
 export interface MobileV2DrivingLockNextStop {
   readonly tracking: string;
   readonly addressLine1: string;
-  readonly etaMinutes: number;
-  readonly distanceKm: number;
-  readonly window: string;
+  /** Arrival clock time, already formatted. Empty when the server sent none. */
+  readonly arrival: string;
 }
 
 export interface MobileV2DrivingLockProps {
   readonly theme: MobileV2Theme;
   readonly currentSpeedKph: number;
   readonly thresholdKph: number;
-  readonly nextStop: MobileV2DrivingLockNextStop;
+  /** The route's stops for the map. */
+  readonly mapStops?: MobileV2FxMapProps["stops"];
+  /** Null when the route has no open stop. */
+  readonly nextStop: MobileV2DrivingLockNextStop | null;
   /**
    * Unit system resolved upstream from `localization_policy.unit_system`.
    * Defaults to "metric" (kph). Per AGENTS.md zero-hardcoding, the screen
@@ -80,11 +82,9 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
     },
     displayLocale,
   );
-  const formattedDistance = formatMobileV2Number(nextStop.distanceKm, displayLocale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
-  const formattedEta = formatMobileV2Number(nextStop.etaMinutes, displayLocale);
+  const arrival = nextStop?.arrival ?? "";
+  // Only stops the server placed go on the map.
+  const mappedStops = (props.mapStops ?? []).filter((stop) => stop.latitude != null && stop.longitude != null);
 
   const sansSemibold = {
     fontFamily: MOBILE_V2_FONT_SANS,
@@ -140,118 +140,22 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
         </View>
       </View>
 
-      {/* Map placeholder consuming theme.mapBg + theme.mapRoute */}
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: theme.mapBg,
-          margin: MOBILE_V2_SPACING["4xl"],
-          borderRadius: MOBILE_V2_RADII.card,
-          borderColor: theme.borderStrong,
-          borderWidth: 1,
-          overflow: "hidden",
-          position: "relative",
-        }}
-        accessibilityRole="image"
-        accessibilityLabel={copy.activeRouteMapA11y}
-      >
-        {/* Faux route polyline using border to evoke a path; production wires
-            react-native-maps + map_policy.clustering. */}
+      {mappedStops.length === 0 ? <View style={{ flex: 1 }} /> : (
         <View
           style={{
-            position: "absolute",
-            top: "30%",
-            left: "10%",
-            right: "10%",
-            height: 4,
-            backgroundColor: theme.mapRoute,
-            transform: [{ rotate: "-12deg" }],
-            borderRadius: 4,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            top: "55%",
-            left: "20%",
-            right: "20%",
-            height: 4,
-            backgroundColor: theme.mapRoute,
-            transform: [{ rotate: "8deg" }],
-            borderRadius: 4,
-          }}
-        />
-        {/* Driver pin — accent dot */}
-        <View
-          style={{
-            position: "absolute",
-            top: "30%",
-            left: "10%",
-            width: 14,
-            height: 14,
-            borderRadius: 999,
-            backgroundColor: theme.accent,
-            borderWidth: 3,
-            borderColor: theme.bg,
-            marginLeft: -7,
-            marginTop: -7,
-          }}
-        />
-        {/* Next stop pin */}
-        <View
-          style={{
-            position: "absolute",
-            top: "55%",
-            right: "20%",
-            width: 14,
-            height: 14,
-            borderRadius: 999,
-            backgroundColor: theme.success,
-            borderWidth: 3,
-            borderColor: theme.bg,
-            marginRight: -7,
-            marginTop: -7,
-          }}
-        />
-        <View
-          style={{
-            position: "absolute",
-            bottom: MOBILE_V2_SPACING["3xl"],
-            start: MOBILE_V2_SPACING["3xl"],
-            backgroundColor: theme.surface,
-            paddingHorizontal: MOBILE_V2_SPACING["2xl"],
-            paddingVertical: MOBILE_V2_SPACING.md,
-            borderRadius: MOBILE_V2_RADII.button,
-            borderColor: theme.border,
+            flex: 1,
+            margin: MOBILE_V2_SPACING["4xl"],
+            borderRadius: MOBILE_V2_RADII.card,
+            borderColor: theme.borderStrong,
             borderWidth: 1,
-            flexDirection: "row",
-            alignItems: "center",
-            columnGap: MOBILE_V2_SPACING.md,
+            overflow: "hidden",
           }}
+          accessibilityRole="image"
+          accessibilityLabel={copy.activeRouteMapA11y}
         >
-          <FxIcon name="navigate" size={14} color={theme.muted} />
-          <Text
-            style={{
-              ...monoBold,
-              color: theme.ink,
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              writingDirection,
-            }}
-          >
-            {formatFieldOpsTemplate(
-              copy.mapOverlaySummary,
-              {
-                distance: formattedDistance,
-                distanceUnit: strings.units.km,
-                eta: formattedEta,
-                etaUnit: copy.minUnit,
-              },
-              displayLocale,
-            )}
-          </Text>
+          <MobileV2FxMap theme={theme} locale={displayLocale} stops={mappedStops} />
         </View>
-      </View>
+      )}
 
       {/* Next-stop card */}
       <View
@@ -266,6 +170,7 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
           rowGap: MOBILE_V2_SPACING.lg,
         }}
       >
+        {nextStop !== null ? <>
         <FxRow gap={MOBILE_V2_SPACING.md} align="center">
           <FxIcon name="pin" size={18} color={theme.accent} />
           <Text
@@ -290,7 +195,7 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
           {nextStop.addressLine1}
         </Text>
 
-        <FxRow gap={MOBILE_V2_SPACING["3xl"]}>
+        {arrival !== "" ? (
           <View>
             <Text
               style={{
@@ -303,52 +208,16 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
             >
               {copy.etaLabel}
             </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
-              {formattedEta}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
-                {` ${copy.minUnit}`}
-              </Text>
+            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection, textAlign }}>
+              {arrival}
             </Text>
           </View>
-          <View>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {copy.distanceLabel}
-            </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection }}>
-              {formattedDistance}
-              <Text style={{ fontSize: 14, color: theme.muted, fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium }}>
-                {` ${strings.units.km}`}
-              </Text>
-            </Text>
-          </View>
-          <View style={{ flex: 1, alignItems: "flex-end" }}>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {copy.windowLabel}
-            </Text>
-            <FxLtrText style={{ ...monoBold, color: theme.ink, fontSize: 18 }}>
-              {nextStop.window}
-            </FxLtrText>
-          </View>
-        </FxRow>
+        ) : null}
 
         <FxButton theme={theme} variant="primary" full size="lg" icon="navigate" onPress={props.onNavigate}>
           {copy.navigate}
         </FxButton>
+        </> : null}
 
         <Pressable onPress={props.onSafetyBypass} accessibilityRole="button" accessibilityLabel={copy.safetyBypassA11y}>
           <Text

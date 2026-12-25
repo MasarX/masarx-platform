@@ -18,7 +18,7 @@ describe("Mobile V2 RPC permission errors", () => {
         supabase: { schema: () => ({ rpc }) } as unknown as MobileV2RpcContext["supabase"],
         activeRole: "driver",
       },
-      "resolve_fieldops_tasks_v1",
+      "resolve_fieldops_tasks_v2",
       {},
     );
     const error = await request.catch((reason: unknown) => reason);

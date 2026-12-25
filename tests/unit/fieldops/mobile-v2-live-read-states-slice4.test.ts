@@ -221,7 +221,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
         readFieldopsTaskList(raw);
         return routeFixture();
       });
-      await expect(query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v1 malformed payload/);
+      await expect(query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v2 malformed payload/);
     },
   );
 
@@ -267,10 +267,10 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
     const { query, calls } = liveRouteQuery(LIVE_ROUTE_TASKS);
     expect(query.initialData).toBeUndefined();
     const envelope = await query.queryFn();
-    expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
+    expect(calls).toEqual(["resolve_fieldops_tasks_v2"]);
     expect(envelope.rows.map((r) => r.id)).toEqual(LIVE_ROUTE_TASKS.map((t) => t.task_id));
     expect(envelope.today).toEqual(projectMobileV2TodaySummary(envelope.rows));
-    await expect(liveRouteQuery([{ junk: true }]).query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v1 malformed payload/);
+    await expect(liveRouteQuery([{ junk: true }]).query.queryFn()).rejects.toThrow(/resolve_fieldops_tasks_v2 malformed payload/);
   });
 
   test("the Today tab renders the route read, never the Today fixture fields", async () => {
@@ -304,7 +304,7 @@ describe("FieldOps Today live read (#600 slice 4)", () => {
       const route = result.current.data!;
       unmount();
       queryClient.clear();
-      expect(calls).toEqual(["resolve_fieldops_tasks_v1"]);
+      expect(calls).toEqual(["resolve_fieldops_tasks_v2"]);
       const liveBlockers = [{ key: "test-blocker", title: "Test pre-shift blocker" }];
       const today = selectMobileV2TodayTabProps(route, false, liveBlockers);
       for (const key of ["done", "total", "pending", "failed", "slaRisk", "etaFinish", "distanceKm", "codExpected", "activeStop"] as const) {

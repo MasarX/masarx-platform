@@ -50,6 +50,7 @@ function placeFor(locale: Locale) {
 }
 
 // The stop number as the catalog writes it, with the display locale's digits, isolated in Arabic.
+const EXPRESS = { en: "Express", "ar-SA": "سريع", "ar-AE": "سريع" } as const;
 const STOP_TWO: Readonly<Record<Locale, string>> = {
   en: "Stop 2",
   "ar-SA": `المحطة ${FSI}٢${PDI}`,
@@ -127,7 +128,7 @@ describe("deriveMobileV2TaskRowText title fallback with v2 details (#2321)", () 
     const text = deriveMobileV2TaskRowText(parse(row), locale);
     expect(text.title).toBe(place.name);
     expect(text.code).toBe(TRACKING);
-    expect(text.sub).toBe(`${place.district} · ${place.street} · express`);
+    expect(text.sub).toBe(`${place.district} · ${place.street} · ${EXPRESS[locale]}`);
   });
 
   test.each(LOCALES)("%s: a read title that is not a reference comes before the place", (locale) => {
@@ -218,7 +219,7 @@ describe("Row text never repeats itself (#2321)", () => {
     const row = v2Row({ row: { area: place.district, sub: `express · ${place.district}` }, meta: { district: place.district, street: place.street } });
     const text = deriveMobileV2TaskRowText(parse(row), locale);
     expect(text.title).toBe(`${place.district} · ${place.street}`);
-    expect(text.sub).toBe("express");
+    expect(text.sub).toBe(EXPRESS[locale]);
   });
 
   test.each(LOCALES)("%s: a second line that only repeats the title is dropped", (locale) => {
@@ -232,7 +233,7 @@ describe("Row text never repeats itself (#2321)", () => {
     const row = v2Row({ meta: { sequence_order: 2, customer_name: place.name, district: place.district, street: place.street } });
     const text = deriveMobileV2TaskRowText(parse(row), locale, "Asia/Riyadh");
     expect(joinMobileV2TaskSecondLine(text)).toBe(
-      `${text.window} · ${STOP_TWO[locale]} · ${place.district} · ${place.street} · express`,
+      `${text.window} · ${STOP_TWO[locale]} · ${place.district} · ${place.street} · ${EXPRESS[locale]}`,
     );
     expect(joinMobileV2TaskSecondLine({ ...text, window: null, sub: null })).toBeNull();
   });
@@ -297,7 +298,7 @@ describe("Mobile V2 Tasks row shows a human title, the window and the code once 
     expect(within(row!).getByTestId("mobile-v2-task-title").textContent).toBe(place.name);
     expect(within(row!).getByTestId("mobile-v2-task-tracking-code").textContent).toBe(TRACKING);
     expect(within(row!).getByTestId("mobile-v2-task-sub").textContent).toBe(
-      `${window} · ${STOP_TWO[locale]} · ${place.district} · ${place.street} · express`,
+      `${window} · ${STOP_TWO[locale]} · ${place.district} · ${place.street} · ${EXPRESS[locale]}`,
     );
     expect(row!.textContent?.split(TRACKING)).toHaveLength(2);
     expect(row!.getAttribute("aria-label")).toContain(window);

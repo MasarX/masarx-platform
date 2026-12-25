@@ -92,7 +92,7 @@ import {
   MOBILE_V2_ROUTE_DEPARTURE_READBACK_FAILED_MESSAGE,
   buildMobileV2RouteDepartureMutationInput,
   mobileV2RouteHasDepartureReadback,
-  mobileV2RouteHasReadyScanOutReadback,
+  mobileV2RouteHasManifestReadback,
   planMobileV2RouteLoadScans,
 } from "./mobile-v2-route-departure";
 import {
@@ -117,6 +117,7 @@ import { useMobileV2DriverComms } from "./mobile-v2-driver-comms-panel";
 import {
   filterMobileV2TasksByQuery,
   isMobileV2StopClosedState,
+  resolveMobileV2ReturnReasonLabel,
   resolveMobileV2StopAllowedActions,
   resolveMobileV2StopCloseoutState,
   type MobileV2Task,
@@ -226,6 +227,14 @@ import {
 } from "./mobile-v2-loader-session";
 import { emitMobileV2TraceEvent } from "./mobile-v2-trace-context";
 import { MobileV2DrivingLockScreen } from "./mobile-v2-driving-lock-screen";
+import {
+  resolveMobileV2LookupStopId,
+  resolveMobileV2ScanActionKey,
+  resolveMobileV2ScanTitle,
+  useMobileV2ScanOriginTab,
+} from "./mobile-v2-scan-entry";
+import { localizeMobileV2LookupValues } from "./mobile-v2-server-text";
+import { resolveMobileV2DrivingLockNextStop, useMobileV2DrivingLock } from "./mobile-v2-driving-lock";
 import {
   DEFAULT_MOBILE_DRIVER_SAFETY_POLICY,
   DEFAULT_MOBILE_MAP_POLICY,
@@ -1041,23 +1050,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [loaderMode, setLoaderMode] = React.useState<MobileV2LoaderScanMode>(
     MOBILE_V2_LOADER_DEFAULT_POLICY.defaultMode,
   );
-  const [loaderActionKey, setLoaderActionKey] = React.useState<string>(
-    MOBILE_V2_LOADER_DEFAULT_POLICY.defaultAction,
-  );
-  const [drivingLockKph, setDrivingLockKph] = React.useState(() => {
-    if (typeof window !== "undefined" && typeof window.location !== "undefined") {
-      try {
-        const speed = new URL(window.location.href).searchParams.get("speed");
-        if (speed !== null) {
-          const n = Number(speed);
-          if (Number.isFinite(n) && n >= 0) return n;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return 0;
-  });
+  const [pickedLoaderAction, setLoaderActionKey] = React.useState<string | null>(null);
+  const scanOriginTabId = useMobileV2ScanOriginTab(activeTabId);
+  const drivingLock = useMobileV2DrivingLock(activeRole);
   const [pickupsQuery, setPickupsQuery] = React.useState("");
   const [pickupsTab, setPickupsTab] = React.useState<MobileV2PickupsTab>("pending");
   const [activePickupId, setActivePickupId] = React.useState<string | null>(null);
@@ -2750,6 +2745,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     // before the first delivery still has the stored list.
     enabled: true,
   });
+  const handoverModes = React.useMemo(
+    () => localizeMobileV2LookupValues(handoverModeRows.data ?? [], strings.stop.handoverModes, ctx.locale),
+    [ctx.locale, handoverModeRows.data, strings.stop.handoverModes],
+  );
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
@@ -2908,6 +2907,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   });
   const podPolicy = podPolicyQuery.data ?? MOBILE_V2_POD_DEFAULT_POLICY;
   const loaderPolicy = loaderPolicyQuery.data ?? MOBILE_V2_LOADER_DEFAULT_POLICY;
+  const loaderActionKey = resolveMobileV2ScanActionKey(pickedLoaderAction, activeRole, loaderPolicy);
   const damageHoldPolicy = damageHoldPolicyQuery.data ?? MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY;
   const mapPolicy = mapPolicyQuery.data ?? (isShowcase ? DEFAULT_MOBILE_MAP_POLICY : null);
   const reschedulePolicy = reschedulePolicyQuery.data ?? MOBILE_V2_RESCHEDULE_DEFAULT_POLICY;
@@ -4734,13 +4734,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     [selectTab],
   );
 
-  // P0 audit fix: driving lock threshold must come from
-  // driver_safety_policy (ladder-resolved). Use DEFAULT for preview; real
-  // app reads via resolve_driver_safety_policy on session bootstrap. The
-  // previous hardcode of 25kph violated the AGENTS.md mobile policy
-  // contract and disagreed with V1's safer 8kph baseline.
-  const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
-  const drivingLocked = drivingLockKph >= lockThresholdKph;
+  const drivingLocked = drivingLock.locked;
 
   const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
   const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
@@ -4844,30 +4838,39 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
 
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
+    const nextStop = routeRpc.data?.today.activeStop ?? null;
+    const nextRow = routeRows.find((row) => row.id === nextStop?.id);
     return (
       <MobileV2DrivingLockScreen
         theme={ctx.theme}
         locale={ctx.locale}
-        currentSpeedKph={drivingLockKph}
-        thresholdKph={lockThresholdKph}
-        nextStop={{
-          tracking: "DLX-784521",
-          addressLine1: strings.drivingLockScreen.exampleAddress,
-          etaMinutes: 22,
-          distanceKm: 1.4,
-          window: formatFieldOpsTemplate(strings.taskControls.timeRange, { start: formatMobileV2WallClock("12:00", ctx.locale), end: formatMobileV2WallClock("14:00", ctx.locale) }, ctx.locale),
-        }}
+        currentSpeedKph={drivingLock.speedKph}
+        thresholdKph={drivingLock.thresholdKph}
+        nextStop={resolveMobileV2DrivingLockNextStop(routeRpc.data, ctx.locale)}
+        mapStops={routeRows.map((row) => ({ ...row, active: row.id === nextStop?.id }))}
         onNavigate={() =>
-          // B1 fix: real maps intent to the next stop (allowed while
-          // moving — navigation is the one safe action in driving lock).
           runIntent(
-            () => openMobileV2Maps(strings.drivingLockScreen.exampleAddress),
-            { success: strings.shell.openingNavigation },
+            () =>
+              nextRow?.latitude != null && nextRow.longitude != null
+                ? openMobileV2Url(buildMobileV2MapsUrlFromCoords(nextRow.latitude, nextRow.longitude))
+                : openMobileV2Maps(nextStop?.address),
+            { success: strings.shell.openingNavigation, missing: strings.stop.noAddress },
           )
         }
         onSafetyBypass={() => {
-          setDrivingLockKph(0);
-          setToast({ id: `bypass-${Date.now()}`, message: strings.drivingLockScreen.bypassRecorded, kind: "warning" });
+          const { speedKph, thresholdKph } = drivingLock;
+          drivingLock.bypass();
+          void logRouteIntentEvent({
+            event_type: "mobile_driving_lock_bypass",
+            captured_at: new Date().toISOString(),
+            metadata: { app: "fieldops", platform: Platform.OS, speed_kph: speedKph, threshold_kph: thresholdKph, route_run_id: activeRouteRunId },
+          })
+            .then((readback) => readback.status !== "retryable_failure" || isShowcase, () => false)
+            .then((recorded) => setToast({
+              id: `bypass-${Date.now()}`,
+              message: recorded ? strings.drivingLockScreen.bypassRecorded : strings.drivingLockScreen.bypassNotRecorded,
+              kind: "warning",
+            }));
         }}
       />
     );
@@ -4915,7 +4918,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 ? ""
                 : strings.shell.screenTitles.pod.replace("{code}", () => liveStop.trackingCode)
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
-                ? strings.shell.screenTitles.loaderScan
+                ? resolveMobileV2ScanTitle(activeRole, strings)
                 : activeTabId === "mobile-route"
                   ? getMobileV2RouteViewName(routeActiveView.id, routeActiveView.name, strings)
                   : activeTabId === "mobile-map"
@@ -5172,7 +5175,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   setActiveTabId("mobile-stop");
                 }
               : activeTabId === "mobile-loader-scan" || activeTabId === "mobile-scan"
-                ? () => setActiveTabId(hub.scanReturnTab ?? "mobile-tasks")
+                ? () => setActiveTabId(hub.scanReturnTab ?? scanOriginTabId)
                 : activeTabId === "mobile-pickup-detail"
                   ? () => setActiveTabId("mobile-pickups")
                   : activeTabId === "mobile-trip-detail"
@@ -6128,7 +6131,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
           <MobileV2ReturnsScreen
             theme={ctx.theme}
-            failed={liveReturns.failed}
+            failed={isShowcase ? liveReturns.failed : liveReturns.failed.map((row) => ({
+              ...row,
+              failReason: resolveMobileV2ReturnReasonLabel(row.failReason, strings, podPolicy.failReasons),
+            }))}
             returned={liveReturns.returned}
             latestReturn={returnsLatestReadback}
             returningStopId={returningStopId}
@@ -6561,6 +6567,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setActiveTabId("mobile-scan");
             }}
             onOpenRecord={(r) => {
+              const lookupStopId = isShowcase ? activeStopId : resolveMobileV2LookupStopId(r.parcel, tasksRpc.data ?? []);
+              const lookupPickup = r.kind === "pickup" ? livePickups.find((p) => p.wb === r.parcel || p.id === r.id) : undefined;
+              if (lookupPickup === undefined && lookupStopId === null) {
+                setToast({ id: `lookup-${Date.now()}`, message: strings.lookupScreen.notOnRoute, kind: "info" });
+                return;
+              }
               // Persist into recent-lookups state, then navigate by kind.
               setLookupRecentExtras((prev) => {
                 if (prev.some((x) => x.wb === r.parcel)) return prev;
@@ -6573,15 +6585,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 return [entry, ...prev].slice(0, 5);
               });
               setToast({ id: `open-${Date.now()}`, message: formatFieldOpsTemplate(strings.shell.opening, { item: r.parcel }, ctx.locale), kind: "info" });
-              if (r.kind === "pickup") {
-                const match = livePickups.find((p) => p.wb === r.parcel || p.id === r.id);
-                if (match !== undefined) {
-                  setActivePickupId(match.id);
-                  setActiveTabId("mobile-pickup-detail");
-                  return;
-                }
+              if (lookupPickup !== undefined) {
+                setActivePickupId(lookupPickup.id);
+                setActiveTabId("mobile-pickup-detail");
+                return;
               }
-              // Stops + fallback route to the Stop screen
+              if (lookupStopId !== null) setActiveStopId(lookupStopId);
               setActiveTabId("mobile-stop");
             }}
             onOpenRecent={(r) => {
@@ -7020,7 +7029,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                         label: "route",
                         refetch: routeRpc.refetch,
                         expect: (data) =>
-                          routeRunId !== null && mobileV2RouteHasReadyScanOutReadback(data, routeRunId),
+                          routeRunId !== null && mobileV2RouteHasManifestReadback(data, routeRunId),
                       },
                       {
                         label: "tasks",
@@ -7196,7 +7205,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
-            handoverModes={handoverModeRows.data}
+            handoverModes={handoverModes}
             handoverModesLoading={handoverModeRows.isLoading}
             handoverModesFailed={handoverModeRows.isError}
             handoverModesOffline={!online}

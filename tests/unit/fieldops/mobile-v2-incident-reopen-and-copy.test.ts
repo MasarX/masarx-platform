@@ -47,6 +47,7 @@ const mockStorage = {
 const mockNative = () => ({
   ActivityIndicator: "ActivityIndicator",
   Animated: { View: "AnimatedView", Value: class {}, timing: () => ({ start: () => undefined }) },
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
   Easing: { out: () => 0, cubic: 0 },
   Platform: { OS: "android", Version: 35, select: (options: { readonly default?: unknown }) => options.default },
