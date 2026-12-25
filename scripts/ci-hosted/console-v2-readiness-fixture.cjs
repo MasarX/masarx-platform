@@ -151,18 +151,28 @@ async function seedReadinessFixture(values, manifest) {
       [organizationId],
     );
     assert.equal(offering.rowCount, 1);
-    // Keep the address workflow local for this synthetic tenant.
+    // Do not geocode the shipment that Story 02 creates: the scheduled run would add a third map pin.
+    // Onboarding copies this policy to every sender, including the client's default sender, and the
+    // sender's copy wins over the tenant's.
     phase = 'offline address policy';
-    const policy = await db.query(
+    await db.query(
       `SELECT public.upsert_settings_value_v1(
-         s.category, 'tenant', $1, jsonb_set(s.cached_value, '{address,re_geocode}', 'false'::jsonb),
+         s.category, 'sender', senders.id, jsonb_set(s.cached_value, '{address,re_geocode}', 'false'::jsonb),
          sv.schema_version, 'Generated Console V2 readiness fixture'
        ) FROM public.settings s
        JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
+       JOIN public.senders ON senders.client_id = $1
        WHERE s.category = 'shipment_operation_policy' AND s.scope_type = 'global'`,
-      [organizationId],
+      [clientId],
     );
-    assert.equal(policy.rowCount, 1);
+    const { rows: [policy] } = await db.query(
+      `SELECT bool_and(public.resolve_shipment_operation_policy_v1(jsonb_build_object(
+         'organization_id', $1::uuid, 'client_id', client_id, 'sender_id', id
+       )) #> '{address,re_geocode}' = 'false'::jsonb) AS offline
+       FROM public.senders WHERE client_id = $2`,
+      [organizationId, clientId],
+    );
+    assert.equal(policy.offline, true);
     phase = 'API shipment route policy';
     const route = await db.query(
       `WITH pack AS (
