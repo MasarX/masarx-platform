@@ -104,6 +104,9 @@ printf 'ERROR: synthetic error (SQLSTATE 23505)\nSELECT %s;\n' "'quoted SQLSTATE
 check 'lock code in printed SQL is ignored' 23 1 'SQLSTATE 23505'
 printf 'Applying migration %s...\nERROR: synthetic lock error (SQLSTATE 40P01)\nAt statement: 0\nSELECT 1;\n' "$migration" > log
 
+printf '%s\n' 'BEGIN; DO $$ BEGIN EXECUTE format('"'GRANT sample_role TO %I WITH INHERIT TRUE', current_user"'); END $$; COMMIT;' > "$file"
+check 'role grant to the current user retries once' 0 2 'SQLSTATE 40P01 while applying'
+
 printf 'BEGIN; SELECT 1; COMMIT; BEGIN; SELECT 2; END;\n' > "$file"
 check 'two committed blocks' 23 1 'COMMIT or END'
 printf 'BEGIN; SELECT 1; END WORK; SELECT 2;\n' > "$file"
@@ -152,7 +155,8 @@ for sql in \
   'EXECUTE sample_statement;' \
   'DO LANGUAGE plpythonu $$ pass $$;' \
   'DO $$ BEGIN EXECUTE current_setting('"'sample.command'"'); END $$;' \
-  'DO $$ BEGIN EXECUTE '"'SELECT pg_reload_conf()'"'; END $$;'; do
+  'DO $$ BEGIN EXECUTE '"'SELECT pg_reload_conf()'"'; END $$;' \
+  'DO $$ BEGIN EXECUTE format('"'SELECT %I()', 'sample'"'); END $$;'; do
   printf '%s\n' "$sql" > "$file"
   check "$sql" 23 1 'unsafe to replay'
 done

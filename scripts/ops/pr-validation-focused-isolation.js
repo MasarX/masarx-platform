@@ -203,7 +203,9 @@ function inspectExecuteExpression(tokens, executeIndex, statement, depth = 0) {
   const args = expression.slice(2, closeIndex);
   const template = args[0];
   if (!template || template.type !== 'string' || (args[1] && args[1].value !== ',')) return unresolved();
-  const formatText = String(template.literal || '');
+  let formatText = String(template.literal || '');
+  // A quoted identifier cannot turn a grant or revoke into another kind of statement.
+  if (/^\s*(?:grant|revoke)\s/i.test(formatText)) formatText = formatText.replace(/%I/g, '"identifier"');
   for (let index = 0; index < formatText.length; index += 1) {
     if (formatText[index] !== '%') continue;
     const directive = formatText[index + 1] || '';
