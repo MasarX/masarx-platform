@@ -25,7 +25,7 @@ export function Stepper({ stages, current, className }: StepperProps) {
         if (i < idx) stepClass.push('is-done');
         else if (i === idx) stepClass.push('is-current');
         return (
-          <div key={s.id} className={stepClass.join(' ')}>
+          <div key={s.id} className={stepClass.join(' ')} aria-current={i === idx ? 'step' : undefined}>
             <span className="lifecycle__node">{i < idx ? '✓' : String(i + 1)}</span>
             <span>{s.label}</span>
             {s.meta ? <span className="lifecycle__meta">{s.meta}</span> : null}
