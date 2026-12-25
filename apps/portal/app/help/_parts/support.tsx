@@ -101,8 +101,8 @@ function Contacts() {
               className="flex min-h-[48px] items-center gap-3 px-4 py-2.5 text-ui-ink no-underline hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent"
             >
               <Icon name={CONTACT_ICONS[kind]} className="text-ui-subtle" />
-              <span className="font-medium">{t(kind)}</span>
-              <bdi dir="ltr" className="ms-auto min-w-0 break-all text-ui-muted">{text}</bdi>
+              <span className="min-w-0 flex-1 font-medium">{t(kind)}</span>
+              <bdi dir="ltr" className="min-w-0 break-all text-ui-muted">{text}</bdi>
             </a>
           </li>
         ))}
