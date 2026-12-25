@@ -315,7 +315,6 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         activeRole: "سائق",
         availableRoles: ["سائق"],
         onSelectRole: noop,
-        capabilities: [],
         online: false,
         outbox: [
           { id: "item-1", label: "مهمة ١", status: "queued", ageMin: 1 },

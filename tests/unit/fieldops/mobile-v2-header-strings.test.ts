@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import * as React from "react";
 import { act, render } from "@testing-library/react";
-import { AR_STRINGS, EN_STRINGS } from "../../../apps/fieldops/src/i18n";
+import { AR_STRINGS, EN_STRINGS, formatFieldOpsVehicleState } from "../../../apps/fieldops/src/i18n";
 
 const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
@@ -184,7 +184,7 @@ describe("FieldOps header subtitles follow the display locale (#1760)", () => {
     expect({ quoted, templates, jsxText, rawStates }).toEqual({ quoted: [], templates: [], jsxText: [], rawStates: [] });
   });
 
-  test("vehicle readback state in the header subtitle is localized and never leaks raw server tokens", () => {
+  test("vehicle readback state is localized and never leaks raw server tokens", () => {
     expect(formatFieldOpsVehicleState("submitted", EN_STRINGS)).toBe("Submitted");
     expect(formatFieldOpsVehicleState("submitted", AR_STRINGS)).toBe("تم الإرسال");
     expect(formatFieldOpsVehicleState("approved", AR_STRINGS)).toBe("مقبولة");

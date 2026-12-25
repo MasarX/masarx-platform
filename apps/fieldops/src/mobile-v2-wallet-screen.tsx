@@ -132,12 +132,13 @@ export function resolveMobileV2WalletDayLabel(
 }
 
 /** 0..6 weekday of today in the organization's time zone, matching `weekdayIndex`. */
-function resolveTodayWeekdayIndex(timeZone: string | null): number {
+function resolveTodayWeekdayIndex(locale: string, timeZone: string | null): number {
   try {
-    const name = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: timeZone ?? "UTC" }).format(new Date());
-    return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(name);
+    const today = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: timeZone ?? "UTC" }).format(new Date());
+    return [0, 1, 2, 3, 4, 5, 6].findIndex((weekdayIndex) =>
+      resolveMobileV2WalletDayLabel({ day: "", value: 0, weekdayIndex }, locale) === today);
   } catch {
-    return new Date().getUTCDay();
+    return -1;
   }
 }
 
@@ -175,7 +176,7 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
   const text = akText(theme, writingDirection);
   const timeZone = props.timeZone ?? null;
 
-  const todayIndex = resolveTodayWeekdayIndex(timeZone);
+  const todayIndex = resolveTodayWeekdayIndex(displayLocale, timeZone);
   const latestWithdrawal = props.latestWithdrawal ?? null;
   const currency = props.currency ?? "SAR";
   const currencyDisplay = props.currencyDisplay ?? "symbol";

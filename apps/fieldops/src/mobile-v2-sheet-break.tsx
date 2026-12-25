@@ -72,7 +72,7 @@ export function formatMobileV2BreakClock(ms: number, locale: string): string {
 
 function formatDuration(minutes: number, locale: string, copy: FieldOpsStrings["breakSheet"]): string {
   return formatFieldOpsTemplate(
-    selectFieldOpsPluralForm(copy, "durationMin", locale, minutes),
+    selectFieldOpsPluralForm(copy, "length", locale, minutes),
     { minutes: formatMobileV2Number(minutes, locale) },
     locale,
   );

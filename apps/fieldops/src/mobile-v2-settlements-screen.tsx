@@ -2,6 +2,7 @@
 // settlement batches they are allowed to read through settlement access policy.
 
 import * as React from "react";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -239,7 +240,7 @@ export function MobileV2SettlementsScreen(
           <FxIconButton
             icon="refresh"
             iconSize={20}
-            slot={44}
+            slot={MIN_TOUCH_TARGET_PX}
             color={theme.ink}
             tile={{ backgroundColor: theme.surfaceAlt, borderRadius: 12, borderColor: theme.borderStrong }}
             disabled={props.refreshing === true}
