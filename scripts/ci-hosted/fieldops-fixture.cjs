@@ -353,14 +353,18 @@ async function seedHubPickup({ organizationId, branchId, clientId, senderId }, p
       ORDER BY n LIMIT 1`, [clientId, ['+1', '202', '555', '0'].join('')]);
     await db.query('INSERT INTO public.recipients(id,organization_id,client_id,name,phone_number) VALUES ($1,$2,$3,$4,$5)',
       [recipient, organizationId, clientId, customer, phone]);
-    await db.query("INSERT INTO public.providers(id,organization_id,name,provider_type) VALUES ($1,$2,'Synthetic SMS','comms')",
-      [provider, organizationId]);
-    await db.query(`INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
-      VALUES ($1,'provider_response',$2,'{"success_path":"$.ok","field_mappings":{}}',1)`, [mapping, 'hub-' + mapping]);
-    await db.query(`INSERT INTO public.operation_templates
-      (provider_id,handler_key,operation_name,method,url_template,mapping_config_id,call_type,body_template)
-      VALUES ($1,'outbound_http','hub_sms','POST','https://example.invalid/send',$2,'comms_sms',$3)`,
-      [provider, mapping, { to: '{{recipient_phone}}', message: '{{message_text}}' }]);
+    // The tenant keeps one SMS provider; a second seeded pickup reuses it.
+    const { rowCount: createdProvider } = await db.query(`INSERT INTO public.providers(id,organization_id,name,provider_type)
+      VALUES ($1,$2,'Synthetic SMS','comms') ON CONFLICT (organization_id, name, provider_type) DO NOTHING`,
+    [provider, organizationId]);
+    if (createdProvider) {
+      await db.query(`INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
+        VALUES ($1,'provider_response',$2,'{"success_path":"$.ok","field_mappings":{}}',1)`, [mapping, 'hub-' + mapping]);
+      await db.query(`INSERT INTO public.operation_templates
+        (provider_id,handler_key,operation_name,method,url_template,mapping_config_id,call_type,body_template)
+        VALUES ($1,'outbound_http','hub_sms','POST','https://example.invalid/send',$2,'comms_sms',$3)`,
+        [provider, mapping, { to: '{{recipient_phone}}', message: '{{message_text}}' }]);
+    }
     const tracking = 'hub-' + shipment;
     await db.query(`INSERT INTO public.shipments
       (id,organization_id,client_id,sender_id,recipient_id,tracking_number,service_type,status,metadata,box_count)

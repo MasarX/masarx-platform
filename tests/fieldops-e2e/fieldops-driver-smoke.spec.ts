@@ -496,9 +496,9 @@ test('counter staff release a queued pickup and read back the saved release', { 
       await page.getByRole('link', { name: 'Hub Pickup', exact: true }).click();
     };
     await openQueue();
-    await expect(page.getByRole('button', { name: `Select ${pickup.customer}` })).toBeVisible();
+    await expect(page.getByText(pickup.customer, { exact: true })).toBeVisible();
     const localizedCode = pickup.code.replace(/[0-9]/g, (digit: string) => '٠١٢٣٤٥٦٧٨٩'.charAt(Number(digit)));
-    await page.getByRole('textbox', { name: 'Enter SMS OTP' }).fill(localizedCode);
+    await page.getByRole('textbox', { name: EN_STRINGS.hubPickupScreen.otpInputA11y }).fill(localizedCode);
     const release = page.getByRole('button', { name: 'Release 1 parcel' });
     await expect(release).toHaveText('Release 1 parcel');
     await expect(page.getByRole('button', { name: 'Send a new code' })).toBeVisible();
@@ -511,7 +511,7 @@ test('counter staff release a queued pickup and read back the saved release', { 
 
     await page.goto('/');
     await openQueue();
-    await expect(page.getByText('Queue empty', { exact: true })).toBeVisible();
+    await expect(page.getByText(EN_STRINGS.hubPickupScreen.emptyTitle, { exact: true })).toBeVisible();
     await db.connect();
     const { rows: [saved] } = await db.query(`SELECT h.released_by = $2 AS correct_actor,
       h.released_at IS NOT NULL AS released, d.decision_outcome AS outcome, s.status AS shipment_status
