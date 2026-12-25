@@ -55,7 +55,9 @@ describe.each(['en', 'ar'] as const)('Home time range (%s)', (locale) => {
     const strip = within(screen.getByRole('region', { name: copy.widget.kpi }));
     const card = async () => (await strip.findByText(copy.figure.shipments_delivered)).closest('.kpi')!;
     expect((await card()).querySelector('.kpi__value')).toHaveTextContent(/^(10|١٠)$/);
-    expect((await card()).querySelector('.kpi__delta')!.textContent).toContain(copy.figure.before.replace('{count} ', ''));
+    expect((await card()).querySelector('.kpi__delta')!.textContent).toContain(
+      copy.figure.before.replace('{count} ', ''),
+    );
     expect(strip.getByText(copy.figure.now)).toBeInTheDocument();
 
     await pickRange('7d');
@@ -64,7 +66,11 @@ describe.each(['en', 'ar'] as const)('Home time range (%s)', (locale) => {
   });
 
   it('lists only the decisions of the picked period', async () => {
-    vi.spyOn(api, 'listDecisionLog').mockResolvedValue([decision('a', 0), decision('b', 5), decision('c', 50)]);
+    vi.spyOn(api, 'listDecisionLog').mockResolvedValue([
+      decision('a', 0),
+      decision('b', 5),
+      decision('c', 50),
+    ]);
     renderWithProviders(<DashboardModule />, { capabilities: ['all'], locale });
 
     const feed = within(screen.getByRole('region', { name: copy.activity.decision_log }));
