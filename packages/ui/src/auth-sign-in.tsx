@@ -180,6 +180,21 @@ export function AuthSignIn({
   const isMountedRef = React.useRef(false);
   const signInRootRef = React.useRef<HTMLDivElement>(null);
 
+  // Text typed or filled in before the scripts load is only in the page. Take it into the form
+  // before the first update writes the empty defaults over it.
+  React.useLayoutEffect(() => {
+    const root = signInRootRef.current;
+    const typed = (selector: string) => root?.querySelector<HTMLInputElement>(selector)?.value;
+    const chosen = typed('input[name="method"]:checked') as AuthMethod | undefined;
+    if (chosen && resolvedMethods.includes(chosen)) form.setValue("method", chosen);
+    for (const name of ["email", "password"] as const) {
+      const value = typed(`input[name="${name}"]`);
+      if (value) form.setValue(name, value);
+    }
+    // Only the first commit can hold such text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   React.useEffect(() => {
     isMountedRef.current = true;
     signInRootRef.current?.setAttribute("data-hydrated", "true");
