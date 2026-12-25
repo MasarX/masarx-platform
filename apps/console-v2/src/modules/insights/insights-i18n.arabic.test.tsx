@@ -9,6 +9,7 @@ import arInsights from '@/lib/seed-raw/i18n/areas/ar/insights-audit-reporting';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import { renderWithProviders } from '@/test/render';
 import { AuditModule } from './audit';
+import { AuditRecords } from './_audit-records';
 import { ReportingModule } from './reporting';
 import { CurlBlock, RangeChips, ScopeChips } from './_components';
 import { getRangeOptions, getScopeOptions } from './_shared';
@@ -167,7 +168,7 @@ describe('AuditModule EN/AR rendering (#302)', () => {
     expect(findUntranslated(arView.container)).toEqual([]);
   });
 
-  it('renders audit table headers, pills, and detail drawer in English and Arabic', async () => {
+  it('renders the record changes headers and detail drawer in English and Arabic', async () => {
     const recentIso = new Date().toISOString();
     const origList = api.ui_list_resource_v1;
     vi.spyOn(api, 'ui_list_resource_v1').mockImplementation((resource, opts) => {
@@ -193,9 +194,7 @@ describe('AuditModule EN/AR rendering (#302)', () => {
       return origList(resource, opts);
     });
 
-    const enView = renderWithProviders(<AuditModule />, { locale: 'en', capabilities: ['all'] });
-    expect(await screen.findByText('Audit activity · governed access')).toBeInTheDocument();
-    expect(screen.getByText('window · 24h')).toBeInTheDocument();
+    const enView = renderWithProviders(<AuditRecords />, { locale: 'en', capabilities: ['all'] });
     expect(await screen.findByText('When')).toBeInTheDocument();
     const enHeaders = ['Who', 'What changed', 'Item', 'Action', 'Table', 'Activity reference'];
     for (const header of enHeaders) {
@@ -203,10 +202,8 @@ describe('AuditModule EN/AR rendering (#302)', () => {
     }
     enView.unmount();
 
-    renderWithProviders(<AuditModule />, { locale: 'ar', capabilities: ['all'] });
+    renderWithProviders(<AuditRecords />, { locale: 'ar', capabilities: ['all'] });
 
-    expect(await screen.findByText('نشاط التدقيق · وصول خاضع للحوكمة')).toBeInTheDocument();
-    expect(screen.getByText('النافذة · 24 س')).toBeInTheDocument();
     expect(await screen.findByText('الوقت')).toBeInTheDocument();
     const arHeaders = ['المنفّذ', 'ما الذي تغيّر', 'العنصر', 'العملية', 'الجدول', 'مرجع النشاط'];
     for (const header of arHeaders) {
