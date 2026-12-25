@@ -29,6 +29,24 @@ WITH functions AS (
   FROM pg_class c
   WHERE c.relnamespace::regnamespace::text IN ('public', 'api') AND c.relkind IN ('r', 'p', 'v', 'm')
     AND NOT c.relispartition
+), objects AS (
+  -- One row for each part of a table, so a relation hash that differs can be traced to its part.
+  SELECT kind, c.oid::regclass::text || ' ' || part.name AS name, md5(definition) AS hash
+  FROM pg_class c CROSS JOIN LATERAL (
+    SELECT 'column', a.attname::text, concat_ws(' ', format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid))
+      FROM pg_attribute a LEFT JOIN pg_attrdef d ON (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+      WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    UNION ALL SELECT 'constraint', k.conname, pg_get_constraintdef(k.oid)
+      FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype <> 'n' AND k.conparentid = 0
+    UNION ALL SELECT 'index', i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
+      FROM pg_index i WHERE i.indrelid = c.oid
+    UNION ALL SELECT 'policy', p.polname, concat_ws(' ', p.polcmd, p.polroles::regrole[]::text,
+        pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+      FROM pg_policy p WHERE p.polrelid = c.oid
+    UNION ALL SELECT 'trigger', t.tgname, pg_get_triggerdef(t.oid)
+      FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
+  ) part(kind, name, definition)
+  WHERE c.relnamespace::regnamespace::text IN ('public', 'api') AND c.relkind IN ('r', 'p') AND NOT c.relispartition
 ), partitions AS (
   SELECT c.oid::regclass::text AS name, md5((SELECT string_agg(p.polname, ',' ORDER BY p.polname)
     FROM pg_policy p WHERE p.polrelid = c.oid)) AS hash
@@ -37,6 +55,10 @@ WITH functions AS (
   SELECT concat_ws(' ', s.category, s.scope_type, row_number() OVER (PARTITION BY s.category, s.scope_type
       ORDER BY md5(s.cached_value::text))) AS name, md5(s.cached_value::text) AS hash
   FROM public.settings s
+), setting_keys AS (
+  SELECT concat_ws(' ', s.category, entry.key) AS name, md5(entry.value::text) AS hash
+  FROM public.settings s CROSS JOIN LATERAL jsonb_each(s.cached_value) entry
+  WHERE s.scope_type = 'global' AND jsonb_typeof(s.cached_value) = 'object'
 ), schemas AS (
   SELECT concat_ws(' ', category, version, is_active) AS name, md5(schema::text) AS hash FROM public.schema_registry
 ), lookups AS (
@@ -45,8 +67,10 @@ WITH functions AS (
 ), report(kind, name, hash) AS (
   SELECT 'function', * FROM functions
   UNION ALL SELECT 'relation', * FROM relations
+  UNION ALL SELECT * FROM objects
   UNION ALL SELECT 'partition', * FROM partitions
   UNION ALL SELECT 'setting', * FROM settings
+  UNION ALL SELECT 'setting_key', * FROM setting_keys
   UNION ALL SELECT 'schema', * FROM schemas
   UNION ALL SELECT 'lookup', * FROM lookups
 )
