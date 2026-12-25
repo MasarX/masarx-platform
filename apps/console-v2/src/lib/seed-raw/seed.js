@@ -120,6 +120,8 @@ export * from './platform-alerts.js';
 // feature_flag_scope lookups are injected via the additive Object.assign
 // pattern (same as catalog-offerings.js / network-zones.js).
 export * from './platform-flags.js';
+// Release notes for /platform/releases, with the release lookups.
+export * from './platform-releases.js';
 // Wave 3 (CLAIM-INSIGHTS-API-GW, Phase C) — operator API gateway observability
 // surface. Mirrors public.api_call_log + public.api_gateway_requests +
 // public.api_gateway_rate_limits + public.api_routes + public.api_route_packs +

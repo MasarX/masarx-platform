@@ -1,7 +1,7 @@
 // queries.ts — TanStack Query keys + hooks. Modules MUST use these (not call api.* directly)
 // so cache invalidation, devtools, and refetch on focus all work uniformly.
 
-import { useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import * as api from './api';
 import type { ListResult, DecisionLogEntry, SettingsResolution, UiTrace, UiOnboardingReadiness } from '../types/domain';
 
@@ -1948,6 +1948,33 @@ export function useBulkToggleFeatureFlags() {
   return useMutation({
     mutationFn: (args: Record<string, unknown>) => api.bulk_toggle_feature_flags_v1(args),
     onSuccess: () => refreshFeatureFlagReadModels(qc),
+  });
+}
+
+// ---------- PLATFORM/releases ----------
+/** Published release notes, or every release for platform staff with `manage`. Showing more keeps what is on screen. */
+export function useReleases(args: { manage?: boolean; limit: number }) {
+  return useQuery({
+    queryKey: ['releases', args],
+    queryFn: () => api.list_releases_v1(args),
+    placeholderData: keepPreviousData,
+  });
+}
+export function useMarkReleasesSeen() {
+  return useMutation({ mutationFn: () => api.mark_releases_seen_v1() });
+}
+export function useSaveRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: Record<string, unknown>) => api.save_release_v1(args),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
+  });
+}
+export function useSetReleaseStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { release_id: string; status: string }) => api.set_release_status_v1(args),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['releases'] }),
   });
 }
 
