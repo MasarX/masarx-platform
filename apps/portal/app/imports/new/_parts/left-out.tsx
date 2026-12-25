@@ -6,7 +6,17 @@ import { saveCsv } from "./shipment-file";
 import type { LeftOut } from "./use-upload";
 
 /** Rows taken out of the file before it was created, to download, correct and upload on their own. */
-export function LeftOutCard({ rows, headings, name, why }: { rows: LeftOut[]; headings: string[]; name: string; why: (row: LeftOut) => string }) {
+export function LeftOutCard({
+  rows,
+  headings,
+  name,
+  why,
+}: {
+  rows: LeftOut[];
+  headings: string[];
+  name: string;
+  why: (row: LeftOut) => string;
+}) {
   const t = useTranslations("portal.import");
   if (!rows.length) return null;
   return (
@@ -17,10 +27,16 @@ export function LeftOutCard({ rows, headings, name, why }: { rows: LeftOut[]; he
           size="sm"
           icon="download"
           onClick={() =>
-            saveCsv(`${name.replace(/\.\w+$/, "")}-${t("run.fileSuffix")}.csv`, [
-              [...headings, t("run.why")],
-              ...rows.map((entry) => [...headings.map((key) => entry.row[key]), why(entry)]),
-            ])
+            saveCsv(
+              `${name.replace(/\.\w+$/, "")}-${t("run.fileSuffix")}.csv`,
+              [
+                [...headings, t("run.why")],
+                ...rows.map((entry) => [
+                  ...headings.map((key) => entry.row[key]),
+                  why(entry),
+                ]),
+              ],
+            )
           }
         >
           {t("run.download")}

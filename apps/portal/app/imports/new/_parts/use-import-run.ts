@@ -4,14 +4,20 @@ import * as React from "react";
 import { createUiClient, type ResourceImportRun } from "@masarx/api";
 
 const ADDRESS_KEY = "run";
-const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const RUN_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export const runStatus = (run: ResourceImportRun | null) => String(run?.status ?? "").trim().toLowerCase();
-export const isMoving = (status: string) => status === "queued" || status === "processing";
+export const runStatus = (run: ResourceImportRun | null) =>
+  String(run?.status ?? "")
+    .trim()
+    .toLowerCase();
+export const isMoving = (status: string) =>
+  status === "queued" || status === "processing";
 
 /** The upload's id lives in the address, so a reload or a shared link comes back to the same upload. */
 export function runInAddress(): string | null {
-  const id = new URLSearchParams(window.location.search).get(ADDRESS_KEY)?.trim() ?? "";
+  const id =
+    new URLSearchParams(window.location.search).get(ADDRESS_KEY)?.trim() ?? "";
   return RUN_ID.test(id) ? id : null;
 }
 
@@ -20,7 +26,11 @@ export function putRunInAddress(id: string | null) {
   if (id) query.set(ADDRESS_KEY, id);
   else query.delete(ADDRESS_KEY);
   const text = query.toString();
-  window.history.replaceState(window.history.state, "", `${window.location.pathname}${text ? `?${text}` : ""}${window.location.hash}`);
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${window.location.pathname}${text ? `?${text}` : ""}${window.location.hash}`,
+  );
 }
 
 /** Starting, following and stopping one upload. Start never runs twice: the server keys it to the run. */
@@ -29,8 +39,13 @@ export function useImportRun() {
   const [run, setRun] = React.useState<ResourceImportRun | null>(null);
   const [opening, setOpening] = React.useState(true);
   const [openError, setOpenError] = React.useState<unknown>(null);
-  const [busy, setBusy] = React.useState<"start" | "cancel" | "refresh" | null>(null);
-  const [error, setError] = React.useState<{ during: "start" | "cancel" | "refresh"; error: unknown } | null>(null);
+  const [busy, setBusy] = React.useState<"start" | "cancel" | "refresh" | null>(
+    null,
+  );
+  const [error, setError] = React.useState<{
+    during: "start" | "cancel" | "refresh";
+    error: unknown;
+  } | null>(null);
   const [stale, setStale] = React.useState(false);
   const turn = React.useRef(0);
   const lock = React.useRef(false);
@@ -40,20 +55,18 @@ export function useImportRun() {
   const read = React.useCallback(
     async (runId: string) => {
       const next = await ui.resourceImports.getRun({ runId });
-      if (next?.id !== runId || !next.status) throw new Error("import run not confirmed");
+      if (next?.id !== runId || !next.status)
+        throw new Error("import run not confirmed");
       return next;
     },
-    [ui]
+    [ui],
   );
 
   const open = React.useCallback(async () => {
     const wanted = runInAddress();
-    setOpenError(null);
-    if (!wanted) return setOpening(false);
     const mine = ++turn.current;
-    setOpening(true);
     try {
-      const next = await read(wanted);
+      const next = await (wanted ? read(wanted) : null);
       if (mine === turn.current) setRun(next);
     } catch (caught) {
       if (mine === turn.current) setOpenError(caught);
@@ -63,39 +76,53 @@ export function useImportRun() {
   }, [read]);
 
   React.useEffect(() => {
-    void open();
+    const timer = window.setTimeout(() => void open(), 0);
     return () => {
+      window.clearTimeout(timer);
       turn.current += 1;
     };
   }, [open]);
 
-  const act = React.useCallback(async (during: "start" | "cancel" | "refresh", work: () => Promise<ResourceImportRun>) => {
-    if (lock.current) return false;
-    lock.current = true;
-    const mine = ++turn.current;
-    setBusy(during);
-    setError(null);
-    try {
-      const next = await work();
-      if (mine !== turn.current) return false;
-      setRun(next);
-      setStale(false);
-      return true;
-    } catch (caught) {
-      if (mine === turn.current) setError({ during, error: caught });
-      return false;
-    } finally {
-      lock.current = false;
-      if (mine === turn.current) setBusy(null);
-    }
-  }, []);
+  const act = React.useCallback(
+    async (
+      during: "start" | "cancel" | "refresh",
+      work: () => Promise<ResourceImportRun>,
+    ) => {
+      if (lock.current) return false;
+      lock.current = true;
+      const mine = ++turn.current;
+      setBusy(during);
+      setError(null);
+      try {
+        const next = await work();
+        if (mine !== turn.current) return false;
+        setRun(next);
+        setStale(false);
+        return true;
+      } catch (caught) {
+        if (mine === turn.current) setError({ during, error: caught });
+        return false;
+      } finally {
+        lock.current = false;
+        if (mine === turn.current) setBusy(null);
+      }
+    },
+    [],
+  );
 
   const start = (runId: string, saveProfile?: Record<string, unknown>) =>
     act("start", async () => {
       try {
-        const answer = await ui.resourceImports.start({ run_id: runId, ...(saveProfile ? { save_profile: saveProfile } : {}) });
-        if (answer.run?.id !== runId || !answer.run.status) throw new Error("import run not confirmed");
-        return { ...answer.run, report: answer.report ?? answer.run.report ?? null };
+        const answer = await ui.resourceImports.start({
+          run_id: runId,
+          ...(saveProfile ? { save_profile: saveProfile } : {}),
+        });
+        if (answer.run?.id !== runId || !answer.run.status)
+          throw new Error("import run not confirmed");
+        return {
+          ...answer.run,
+          report: answer.report ?? answer.run.report ?? null,
+        };
       } catch (caught) {
         // The answer can be lost after the upload started; ask before offering to start again.
         const known = await read(runId).catch(() => null);
@@ -106,8 +133,12 @@ export function useImportRun() {
 
   const cancel = (reason: string) =>
     act("cancel", async () => {
-      const answer = await ui.resourceImports.cancel({ runId: id as string, reason });
-      if (answer.run?.id !== id || !answer.run?.status) throw new Error("import run not confirmed");
+      const answer = await ui.resourceImports.cancel({
+        runId: id as string,
+        reason,
+      });
+      if (answer.run?.id !== id || !answer.run?.status)
+        throw new Error("import run not confirmed");
       return answer.run;
     });
 
@@ -142,6 +173,12 @@ export function useImportRun() {
     };
   }, [busy, id, read, status]);
 
+  const reopen = () => {
+    setOpenError(null);
+    setOpening(true);
+    return open();
+  };
+
   const forget = () => {
     turn.current += 1;
     lock.current = false;
@@ -154,7 +191,20 @@ export function useImportRun() {
     setStale(false);
   };
 
-  return { run, status, opening, openError, reopen: open, busy, error, stale, start, cancel, refresh, forget };
+  return {
+    run,
+    status,
+    opening,
+    openError,
+    reopen,
+    busy,
+    error,
+    stale,
+    start,
+    cancel,
+    refresh,
+    forget,
+  };
 }
 
 export type ImportRunState = ReturnType<typeof useImportRun>;

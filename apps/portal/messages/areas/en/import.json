@@ -1,1 +1,305 @@
-{}
+{
+  "title": "Upload shipments",
+  "dataTitle": "Upload data",
+  "notAllowed": "Your account cannot upload shipments. Ask your administrator for access.",
+  "back": "Back",
+  "backToShipments": "Back to shipments",
+  "openShipments": "Open shipments",
+  "openTable": "Open {table}",
+  "home": "Go to home",
+  "retry": "Try again",
+  "next": "Continue",
+  "technical": "Technical details",
+  "loading": "Loading",
+  "comma": ", ",
+  "past": "Past uploads",
+  "report": "Full report",
+  "rowCount": "{count, plural, one {# row} other {# rows}}",
+  "sender": "Sender",
+  "senderChoose": "Choose a sender",
+  "senderFirst": "Choose the sender first.",
+  "senderFailed": "The senders did not load.",
+  "drop": "Drop your file here or choose it",
+  "dropHint": "Excel (.xlsx) or CSV, up to 5,000 rows and 10 MB",
+  "template": "Download the template",
+  "templateName": "shipments-template",
+  "sheet": "Sheet",
+  "create": "{count, plural, one {Create # shipment} other {Create # shipments}}",
+  "importRows": "{count, plural, one {Upload # row} other {Upload # rows}}",
+  "another": "Choose another file",
+  "steps": {
+    "label": "Upload steps",
+    "file": "File",
+    "match": "Match columns",
+    "check": "Check",
+    "result": "Result"
+  },
+  "tables": {
+    "label": "What are you uploading?",
+    "choose": "Choose a list",
+    "first": "Choose what you are uploading first.",
+    "none": "Your account cannot upload data. Ask your administrator for access.",
+    "failed": "The page did not load. Try again."
+  },
+  "mode": {
+    "label": "If a record already exists",
+    "create": "Add new records only",
+    "upsert": "Update it and add the new ones"
+  },
+  "owner": {
+    "tenant": "Organization",
+    "client": "Client",
+    "sender": "Sender"
+  },
+  "choices": {
+    "pick": "Choose",
+    "none": "No match. Try another word.",
+    "refused": "You do not have access to this list.",
+    "failed": "The list did not load."
+  },
+  "nodes": {
+    "recipient": "Recipient",
+    "destination_address": "Delivery address",
+    "origin_address": "Pickup address"
+  },
+  "match": {
+    "title": "Match the columns",
+    "missing": "{count, plural, one {# field still needs a column} other {# fields still need a column}}",
+    "stillMissing": "These fields still need a value: {fields}",
+    "saved": "Matched with the saved setup",
+    "empty": "Leave empty",
+    "same": "Same value for every row",
+    "fromFile": "Columns in your file",
+    "valueFor": "{field}: value for every row",
+    "optional": "{count, plural, one {# more field you can fill} other {# more fields you can fill}}",
+    "unused": "{count, plural, one {# column will not be used:} other {# columns will not be used:}}",
+    "preview": "First rows of your file",
+    "studio": "Open the full matching page"
+  },
+  "related": {
+    "add": "Also create from each row:",
+    "take": "Remove",
+    "remove": "Remove {name}"
+  },
+  "counts": {
+    "create": "{count, plural, one {# new} other {# new}}",
+    "update": "{count, plural, one {# to update} other {# to update}}",
+    "skip": "{count, plural, one {# skipped} other {# skipped}}",
+    "fix": "{count, plural, one {# to fix} other {# to fix}}",
+    "related": "{name}: {create, number} new, {link, number} existing"
+  },
+  "remarks": {
+    "title": "{count, plural, one {# note about your file} other {# notes about your file}}",
+    "changed": "<from></from> will be saved as <to></to>"
+  },
+  "save": {
+    "label": "Keep this matching for next time",
+    "none": "Do not keep it",
+    "update": "Update “{name}”",
+    "new": "Save as new",
+    "name": "Name",
+    "known": "Already saved: {names}"
+  },
+  "records": {
+    "title": "Records from this upload",
+    "open": "Open",
+    "openOne": "Open {name}, row {row, number}"
+  },
+  "busy": {
+    "reading": "Reading the file",
+    "checking": "{count, plural, one {Checking # row} other {Checking # rows}}",
+    "opening": "Opening your upload"
+  },
+  "rows": {
+    "row": "Row {row, number}",
+    "ready": "{ready, number} of {total, plural, one {# row is} other {# rows are}} ready",
+    "skip": "{count, plural, one {# row repeats a shipment you already have, so it will be skipped.} other {# rows repeat shipments you already have, so they will be skipped.}}",
+    "zero": "{count, plural, one {# phone number lost its first 0 in Excel.} other {# phone numbers lost their first 0 in Excel.}}",
+    "zeroFix": "Add the 0 to all",
+    "unnamed": "{count, plural, one {# more row has a problem we cannot point to. Correct the file and upload it again.} other {# more rows have problems we cannot point to. Correct the file and upload it again.}}",
+    "chooseAgain": "{count, plural, one {# row needs a correction. Choose the file again to fix it.} other {# rows need corrections. Choose the file again to fix them.}}",
+    "leaveOut": "{count, plural, one {The row with a problem will be left out. You can download it and upload it later.} other {The # rows with problems will be left out. You can download them and upload them later.}}",
+    "nothing": "There is nothing new in this file.",
+    "checkAgain": "Check again",
+    "leftOut": "{count, plural, one {# row was left out} other {# rows were left out}}",
+    "leftOutNext": "Download them, correct them and upload that file.",
+    "fixed": "Corrected",
+    "fix": "Fix",
+    "fixRow": "Fix row {row, number}",
+    "save": "Save correction",
+    "close": "Close",
+    "usual": "Usual value",
+    "showMore": "{count, plural, one {Show # more} other {Show # more}}",
+    "more": "{count, plural, one {And # more row.} other {And # more rows.}}"
+  },
+  "columns": {
+    "open": "Columns",
+    "title": "Match the columns",
+    "missing": "{count, plural, one {We could not find one column. Choose it below.} other {We could not find # columns. Choose them below.}}",
+    "needed": "Required",
+    "choose": "Choose a column",
+    "none": "Not in my file",
+    "check": "{count, plural, one {Check # row} other {Check # rows}}"
+  },
+  "guide": {
+    "title": "Columns in the template",
+    "needed": "Required"
+  },
+  "fields": {
+    "reference": "Your reference",
+    "recipient_name": "Recipient name",
+    "recipient_phone": "Recipient phone",
+    "recipient_email": "Recipient email",
+    "destination_line1": "Address",
+    "destination_city": "City",
+    "destination_district": "District",
+    "cod_amount": "Cash to collect",
+    "cod_currency": "Currency",
+    "service_type": "Service",
+    "box_count": "Number of boxes",
+    "special_instructions": "Delivery notes"
+  },
+  "hints": {
+    "reference": "Your own order number, used once.",
+    "recipient_phone": "Starts with 0 or with + and the country code.",
+    "cod_amount": "Leave empty when there is nothing to collect.",
+    "cod_currency": "Three letters, for example SAR.",
+    "service_type": "Leave empty for a normal delivery.",
+    "box_count": "Leave empty for one box."
+  },
+  "services": {
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "swap": "Swap",
+    "return_to_origin": "Return to origin"
+  },
+  "problems": {
+    "recipient_name_required": "Recipient name is missing",
+    "recipient_name_too_long": "Recipient name is longer than 120 letters",
+    "recipient_phone_required": "Phone number is missing",
+    "recipient_phone_invalid": "Phone number is not right",
+    "recipient_email_invalid": "Email is not right",
+    "cod_amount_invalid": "Cash amount is not a number",
+    "cod_amount_too_large": "Cash amount is above the limit",
+    "cod_currency_invalid": "Currency must be three letters, such as SAR",
+    "destination_address_required": "Address or city is missing",
+    "destination_line1_required": "Address is missing",
+    "destination_city_required": "City is missing",
+    "client_reference_in_use": "This reference is already on another shipment",
+    "duplicate_identity_in_file": "This appears more than once in the file",
+    "shipment_create_input_too_long": "A value is too long",
+    "lookup_value_invalid": "This value is not in the list",
+    "enum_value_invalid": "This value is not in the list",
+    "number_parse_failed": "This is not a number",
+    "integer_parse_failed": "This is not a whole number",
+    "boolean_parse_failed": "This must be yes or no",
+    "json_parse_failed": "This value cannot be read",
+    "required_field_missing": "A required value is missing",
+    "required_target_unmapped": "A required field has no column",
+    "related_required_field_missing": "A required value is missing",
+    "target_unresolved": "A required field has no column",
+    "related_match_missing": "No matching record was found",
+    "identity_match_ambiguous": "More than one record matches",
+    "related_identity_match_ambiguous": "More than one record matches",
+    "related_reference_conflict": "This does not fit the linked record",
+    "existing_identity_conflict": "This record already exists",
+    "related_target_unknown": "This field is not known",
+    "rows_limit_exceeded": "The file has too many rows",
+    "rows_missing": "The file has no rows",
+    "source_format_invalid": "This file type is not accepted",
+    "source_format_not_allowed": "This file type is not accepted",
+    "execution_failed": "It could not be created. Try this row again.",
+    "unknown": "Something in this row was refused",
+    "any": {
+      "lookup_value_invalid": "{field} is not in the list",
+      "enum_value_invalid": "{field} is not in the list",
+      "number_parse_failed": "{field} is not a number",
+      "integer_parse_failed": "{field} is not a whole number",
+      "boolean_parse_failed": "{field} must be yes or no",
+      "json_parse_failed": "{field} cannot be read",
+      "required_field_missing": "{field} is missing",
+      "related_required_field_missing": "{field} is missing",
+      "required_target_unmapped": "{field} has no column",
+      "target_unresolved": "{field} has no column",
+      "duplicate_identity_in_file": "{field} appears more than once in the file",
+      "shipment_create_input_too_long": "{field} is too long",
+      "related_match_missing": "{field}: no matching record was found"
+    }
+  },
+  "errors": {
+    "format": "This file type does not work. Save it as Excel (.xlsx) or CSV and choose it again.",
+    "empty": "This file has no rows. Add your data under the headings and choose it again.",
+    "rows": "This file has more than 5,000 rows. Split it into smaller files.",
+    "size": "This file is larger than 10 MB. Split it into smaller files.",
+    "unreadable": "We could not read this file. Save it again as Excel (.xlsx) or CSV and choose it.",
+    "headings": "The first row has no headings. Add them, or start from the template.",
+    "noMatch": "No column in this file was recognised. Match the columns and check again.",
+    "inactive": "This account is not active, so nothing can be created for it.",
+    "owner": "Choose who these rows belong to, then check again.",
+    "gone": "This upload was not found. It may belong to another account. Start a new one.",
+    "ended": "This upload has already ended. Start a new one.",
+    "blocked": "Some rows still have problems, so nothing was created. Fix them and check again.",
+    "unavailable": "Uploading is not available right now. Your file is still here; try again later.",
+    "signIn": "Your session ended. Sign in again, then choose the file.",
+    "denied": "Your account cannot do this. Ask your administrator for access.",
+    "slow": "The check took too long. Try again, or split the file.",
+    "other": "That did not work. Your file and corrections are still here; try again."
+  },
+  "run": {
+    "status": {
+      "queued": "Waiting",
+      "processing": "In progress",
+      "completed": "Finished",
+      "completed_with_errors": "Finished with problems",
+      "failed": "Failed",
+      "canceled": "Stopped"
+    },
+    "moving": {
+      "shipments": "Creating your shipments",
+      "rows": "Uploading your rows"
+    },
+    "none": {
+      "shipments": "No shipment was created",
+      "rows": "Nothing was uploaded"
+    },
+    "canceled": "The upload was stopped",
+    "created": {
+      "shipments": "{count, plural, one {# shipment created} other {# shipments created}}",
+      "rows": "{count, plural, one {# record created} other {# records created}}"
+    },
+    "progress": "{done, number} of {total, number} done",
+    "leave": "You can leave this page. The upload goes on, and this link brings you back.",
+    "updated": "{count, plural, one {# updated} other {# updated}}",
+    "failed": {
+      "shipments": "{count, plural, one {# not created} other {# not created}}",
+      "rows": "{count, plural, one {# failed} other {# failed}}"
+    },
+    "skipped": "{count, plural, one {# skipped} other {# skipped}}",
+    "canceledWhy": "Reason:",
+    "again": "Upload another file",
+    "refresh": "Refresh",
+    "cancel": "Stop the upload",
+    "stale": "We cannot reach the server right now. The upload goes on; this page keeps trying.",
+    "badTitle": {
+      "shipments": "{count, plural, one {# row without a shipment} other {# rows without a shipment}}",
+      "rows": "{count, plural, one {# row not uploaded} other {# rows not uploaded}}"
+    },
+    "download": "Download these rows",
+    "preparing": "The file with these rows is being prepared.",
+    "fileSuffix": "to-fix",
+    "why": "Problem",
+    "id": "Upload ID",
+    "statusLabel": "Status",
+    "started": "Started",
+    "ended": "Ended",
+    "badFile": "File with problem rows",
+    "sourceFile": "Your file",
+    "cancelTitle": "Stop this upload?",
+    "cancelText": {
+      "shipments": "Shipments already created stay. The rest will not be created.",
+      "rows": "Rows already uploaded stay. The rest will not be uploaded."
+    },
+    "cancelReason": "Reason",
+    "keep": "Keep uploading"
+  }
+}
