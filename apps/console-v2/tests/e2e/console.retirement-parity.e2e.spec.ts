@@ -99,7 +99,7 @@ test('Shipment creation rejects an empty reference and leaves the form usable', 
 });
 
 for (const [path, title, detail] of [
-  ['/insights/audit?range=all', 'Audit log', 'Audit activity'],
+  ['/insights/audit?range=all', 'Audit log', 'Audit entry'],
   ['/insights/domain-events', 'Domain events', 'Activity details'],
 ] as const) {
   test(title + ' opens the details of a visible ledger row', async ({ page }) => {

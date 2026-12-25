@@ -11,6 +11,10 @@ Use [Deploy dev](../../.github/workflows/deploy.yml) for the dry run and [Nightl
 
 A target that has not applied the pg_net retirement keeps one wake receipt a minute, and the retirement refuses to run while any remain. For DEV, `scripts/deploy/drain-pg-net.sh` stops the deploy before the push if an outbound job still waits for a legacy result. Otherwise it applies the migrations before the retirement, waits for the last request, expires the receipts with the existing retention job and lets the full push continue.
 
+Partition retention also moves old partitions away without updating the webhook follow-up receipt, which the retirement compares with the current plan. The same script removes the moved partitions from that receipt before the retirement. Any other difference stops the deploy before the push.
+
+Before unlocking a DEV apply after a failure, run the `DEV executor plan diagnostic` workflow on `main` with the `pending-preconditions` mode. It is read-only and prints names, counts and hashes of what the pending migrations depend on. Compare it with the same report from a new database at the same applied revision.
+
 ## Recover from an unsuccessful apply
 
 1. Keep the apply guard in place while investigating. Record the failing run, commit, and migration evidence from its summary.

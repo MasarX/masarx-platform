@@ -151,6 +151,14 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة المسارات",
     write: "تحديث المسارات",
   },
+  saas_billing: {
+    read: "الباقة والفوترة",
+    write: "تغيير الباقة والفوترة",
+  },
+  saas_plans: {
+    read: "باقات مسار إكس",
+    write: "تغيير باقات مسار إكس",
+  },
   senders: {
     read: "الوصول إلى المرسلين",
     write: "تحديث المرسلين",

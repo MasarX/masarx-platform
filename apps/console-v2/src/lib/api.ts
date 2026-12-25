@@ -99,6 +99,7 @@ export const setRole = (roleId: string): void => ds.setRole(roleId);
 
 // ---------- Registries ----------
 export const getNavigation = () => ds.getNavigation();
+export const isScreenHidden = (path: string) => ds.isScreenHidden(path);
 export const getReadRegistry = () => ds.getReadRegistry();
 export const getCommandRegistry = () => ds.getCommandRegistry();
 export const getSettingsCategories = () => ds.getSettingsCategories();
@@ -324,6 +325,18 @@ export const listDecisionLog = (
   ds.listDecisionLog(filters) as unknown as Promise<DecisionLogEntry[]>;
 export const listResolutionLog = (filters?: { category?: string; limit?: number }) =>
   ds.listResolutionLog(filters);
+export type {
+  AuditCursor,
+  AuditEvent,
+  AuditEventFilters,
+  AuditEventOptions,
+  AuditEventPage,
+  AuditTrailCheck,
+} from './data-source/insights';
+export const listAuditEvents = ds.listAuditEvents;
+export const auditEventOptions = ds.auditEventOptions;
+export const exportAuditEvents = ds.exportAuditEvents;
+export const verifyAuditTrail = ds.verifyAuditTrail;
 export const listAuditLog = (filters?: { limit?: number }) => ds.listAuditLog(filters);
 export const listUiEventLog = (filters?: { limit?: number }) => ds.listUiEventLog(filters);
 export const streamEvidence = (cb: (entry: DecisionLogEntry) => void): (() => void) =>
@@ -1438,6 +1451,13 @@ export const set_rollout_v1 = (args: Record<string, unknown>) => ds.set_rollout_
 export const bulk_toggle_feature_flags_v1 = (args: Record<string, unknown>) => ds.bulk_toggle_feature_flags_v1(args);
 export const create_feature_flag_v1 = (args: Record<string, unknown>) => ds.create_feature_flag_v1(args);
 export const update_feature_flag_v1 = (args: Record<string, unknown>) => ds.update_feature_flag_v1(args);
+
+// PLATFORM: releases
+export type { ReleaseChange, ReleaseList, ReleaseRow } from './data-source';
+export const list_releases_v1 = (args: { manage?: boolean; limit?: number; offset?: number }) => ds.list_releases_v1(args);
+export const save_release_v1 = (args: Record<string, unknown>) => ds.save_release_v1(args);
+export const set_release_status_v1 = (args: Record<string, unknown>) => ds.set_release_status_v1(args);
+export const mark_releases_seen_v1 = () => ds.mark_releases_seen_v1();
 
 // PLATFORM — access (capability grants) replaces PREVIEW
 export const request_capability_grant_v1 = (args: Record<string, unknown>) => ds.request_capability_grant_v1(args);
@@ -3267,6 +3287,7 @@ export const api = {
   resolve_access_control_policy_v1,
   user_capability_eval_v1,
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
+  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
   listProjectItems, listExecutionCards, listWorkerClaims, getAuthEmailUrlPolicy,
   listTasks, transition_task_v1, resolve_manual_review_task_v1,
   ui_get_shipment_timeline_v1, ui_create_shipment_v1, ui_execute_onboarding_bootstrap_v1,
@@ -3317,6 +3338,7 @@ export const api = {
   delete_alert_rule_v1, test_alert_rule_v1, acknowledge_ops_alert_v1, resolve_ops_alert_v1,
   toggle_feature_flag_v1, engage_kill_switch_v1, release_kill_switch_v1,
   set_rollout_v1, bulk_toggle_feature_flags_v1, create_feature_flag_v1, update_feature_flag_v1,
+  list_releases_v1, save_release_v1, set_release_status_v1, mark_releases_seen_v1,
   request_capability_grant_v1, ui_review_capability_grant_request_v1, tenant_signup_review_apply_v1,
   tenant_signup_console_request_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,

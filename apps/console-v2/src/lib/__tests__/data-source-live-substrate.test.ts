@@ -13616,6 +13616,38 @@ describe('data-source live backend substrate', () => {
     );
   });
 
+  it('hides the pages a feature flag keeps off, and keeps every page when flags cannot be read', async () => {
+    const groups = [{ id: 'finance', label: 'Finance', items: [
+      { key: 'billing', label: 'Billing', route: '/finance/billing' },
+      { key: 'cod', label: 'COD', route: '/finance/cod' },
+    ] }];
+    const answer = (flags: unknown) => async (name: string) => {
+      if (name === 'ui_navigation_v1') return { data: { app: 'console', groups }, error: null };
+      if (name === 'ui_read_registry_v1') return { data: { resources: [] }, error: null };
+      if (name === 'ui_command_registry_v1') return { data: { commands: [] }, error: null };
+      if (name === 'ui_list_resource_v1') return { data: { rows: [], total: 0 }, error: null };
+      if (name === 'my_feature_flags_v1') return flags;
+      return { data: {}, error: null };
+    };
+    const routes = (navigation: unknown) =>
+      (navigation as { groups: Array<{ items: Array<{ route: string }> }> }).groups.flatMap((group) => group.items.map((item) => item.route));
+
+    mocks.rpc.mockImplementation(answer({ data: { enabled: [], hidden_screens: ['/finance/billing'] }, error: null }));
+    const ds = await import('../data-source');
+    await ds.hydrateConsoleLiveMetadata();
+    expect(routes(ds.getNavigation())).toEqual(['/finance/cod']);
+    expect(ds.isScreenHidden('/finance/billing')).toBe(true);
+    expect(ds.isScreenHidden('/finance/billing/invoice-1')).toBe(true);
+    expect(ds.isScreenHidden('/finance/billing-runs')).toBe(false);
+
+    vi.resetModules();
+    mocks.rpc.mockImplementation(answer({ data: null, error: { message: 'timeout' } }));
+    const again = await import('../data-source');
+    await again.hydrateConsoleLiveMetadata();
+    expect(routes(again.getNavigation())).toEqual(['/finance/billing', '/finance/cod']);
+    expect(again.isScreenHidden('/finance/billing')).toBe(false);
+  });
+
   it('retries Console read registry hydration once when the live RPC hits a statement timeout', async () => {
     mocks.rpc
       .mockResolvedValueOnce({

@@ -8,7 +8,7 @@ name: DEV executor plan diagnostic
         type: choice
         required: true
         default: executor-plan
-        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback]
+        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback, pending-preconditions]
       probe_run_id:
         description: DEV outbound probe run ID for outbound-wake-readback
         type: number
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$DIAGNOSTIC_MODE" in
-            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback) ;;
+            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback|pending-preconditions) ;;
             *) exit 1 ;;
           esac
           unreadable() {
@@ -78,7 +78,7 @@ jobs:
           read_catalog() {
             PGHOST="$pooler" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.$SUPABASE_PROJECT_REF" \
               PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
-              timeout 20s psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
+              timeout "${READ_TIMEOUT:-20s}" psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
           }
           if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]]; then
             readout="$(read_catalog -v "probe_run=$PROBE_RUN_ID-$PROBE_RUN_ATTEMPT" \
@@ -87,6 +87,12 @@ jobs:
               -c 'ROLLBACK;' -c '\echo :outbound_wake_readback_report')" || unreadable catalog-query
             readout="$(jq -sce -f scripts/deploy/dev-outbound-wake-readback.jq <<< "$readout" 2>/dev/null)" || unreadable evidence-format
             printf '%s\n' "$readout" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$DIAGNOSTIC_MODE" == pending-preconditions ]]; then
+            # The report has catalog names, counts and hashes only. It is too long for the summary.
+            READ_TIMEOUT=90s read_catalog -c 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+              -f scripts/deploy/dev-pending-preconditions.sql -c 'ROLLBACK;' || unreadable catalog-query
             exit 0
           fi
           if [[ "$DIAGNOSTIC_MODE" == find-extent-acl ]]; then

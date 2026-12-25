@@ -201,6 +201,8 @@ export const navigation = {
           capabilities: ['organizations.read', 'tenant_signup_requests.read'],
           required_scope_type: 'platform',
         },
+        { key: 'saas-subscription', label: 'Plan & billing', icon: 'wallet', route: '/platform/subscription', capability: 'saas_billing.read' },
+        { key: 'saas-plans', label: 'Plans & subscriptions', icon: 'layers', route: '/platform/plans', capability: 'saas_plans.read', required_scope_type: 'platform' },
         { key: 'onboarding-readiness', label: 'Onboarding readiness', icon: 'check', route: '/platform/onboarding-readiness', capability: 'settings.read' },
         { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.write' },
         { key: 'labels', label: 'Label Designer & templates', icon: 'file', route: '/platform/labels', capability: 'labels.read' },
@@ -221,6 +223,7 @@ export const navigation = {
         // actions on the page (New flag / Toggle / Set rollout / Engage kill
         // switch / Bulk toggle) are gated by `feature_flags.write`.
         { key: 'platform-feature-flags', label: 'Feature flags', icon: 'flag', route: '/platform/feature-flags', capability: 'feature_flags.read' },
+        { key: 'platform-releases', label: 'Releases', icon: 'history', route: '/platform/releases' },
         // CLAIM-PLATFORM-USERS (Phase D4) — operator-visible users admin
         // surface. Mirrors public.users with the canonical user_type,
         // access_scope_type, status projection. Read-gated by `users.read`;

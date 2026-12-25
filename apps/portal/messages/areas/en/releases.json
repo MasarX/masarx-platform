@@ -1,0 +1,21 @@
+{
+  "title": "What’s new",
+  "unread": "Unread",
+  "none": "No updates yet.",
+  "failed": "We could not load the updates.",
+  "older": "Show older updates",
+  "kinds": {
+    "new": "New",
+    "improved": "Improved",
+    "fixed": "Fixed",
+    "security": "Security",
+    "action": "Action needed"
+  },
+  "areas": {
+    "console": "Console",
+    "portal": "Portal",
+    "driver_app": "Driver app",
+    "tracking": "Tracking page",
+    "api": "API and integrations"
+  }
+}

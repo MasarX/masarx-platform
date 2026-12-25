@@ -1,0 +1,4 @@
+# This migration alters dated partitions by name. Databases built from 28 December 2026 never create
+# all of them, and it stops the build before any later migration can help. No hosted database has it.
+expires 2027-01-08
+20261225025500_list_read_access_once_per_statement_v1.sql 0ea5cd89402ba502d9341f1ac1c8e59169305e7cc2b06c9679eae08c00cb41b9

@@ -352,6 +352,8 @@ export const liveMetadataCache: {
   readRegistry?: unknown;
   commandRegistry?: unknown;
   settingsCategories?: SettingsCategoryRow[];
+  /** Pages a feature flag keeps off for this user's organization. */
+  hiddenScreens?: string[];
   lookups: Record<string, LookupOptionRow[]>;
   workflowTemplateIds: Record<string, string | null>;
   driverHoursOfService: Record<string, DriverHoursOfServiceRecord | null>;
@@ -370,6 +372,7 @@ function clearLiveBootMetadataCache(): void {
   liveMetadataCache.readRegistry = undefined;
   liveMetadataCache.commandRegistry = undefined;
   liveMetadataCache.settingsCategories = undefined;
+  liveMetadataCache.hiddenScreens = undefined;
   liveMetadataCache.lookups = {};
   liveMetadataPending.clear();
 }
@@ -402,8 +405,27 @@ function setLiveReadRegistryCache(value: unknown): void {
   }
 }
 
+/** True for a page, or anything under it, that a feature flag keeps off here. Rollout only: the server decides access. */
+export function isScreenHidden(path: string): boolean {
+  const pathname = path.split(/[?#]/, 1)[0] ?? path;
+  return (liveMetadataCache.hiddenScreens ?? []).some((screen) => pathname === screen || pathname.startsWith(`${screen}/`));
+}
+
+function withoutHiddenScreens(navigation: unknown): unknown {
+  if (!liveMetadataCache.hiddenScreens?.length) return navigation;
+  const record = objectRecord(navigation);
+  const groups = Array.isArray(record.groups) ? record.groups.map(objectRecord) : [];
+  return {
+    ...record,
+    groups: groups.map((group) => ({
+      ...group,
+      items: (Array.isArray(group.items) ? group.items : []).filter((item) => !isScreenHidden(String(objectRecord(item).route ?? ''))),
+    })),
+  };
+}
+
 export function getNavigation(): unknown {
-  if (liveMetadataCache.navigation !== undefined) return liveMetadataCache.navigation;
+  if (liveMetadataCache.navigation !== undefined) return withoutHiddenScreens(liveMetadataCache.navigation);
   if (shouldFailClosedLiveMetadata()) return { groups: [] };
   primeLiveMetadata('navigation', loadLiveNavigation, setLiveNavigationCache);
   return seed.navigation ?? { groups: [] };
@@ -3639,6 +3661,7 @@ function _projectFeatureFlagSummary(): ResourceRow[] {
       rollout_percentage:
         typeof f.rollout_percentage === 'number' ? f.rollout_percentage : 0,
       targeting: (f.targeting as Record<string, unknown> | undefined) ?? {
+        screens: [],
         summary: translateAdapterMessage('platformReleaseProof.dataSource.noOverrides'),
         scopes: [],
       },
@@ -6301,6 +6324,16 @@ async function loadLiveLookupCatalog(): Promise<Record<string, LookupOptionRow[]
   return normalizeLookupCatalogPayload(live.data);
 }
 
+/** A failed flag read must not close the console: every page stays, and the server still decides access. */
+async function loadLiveHiddenScreens(): Promise<string[]> {
+  try {
+    const flags = objectRecord((await liveRpc('my_feature_flags_v1'))?.data);
+    return Array.isArray(flags.hidden_screens) ? flags.hidden_screens.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function hydrateConsoleLiveMetadata(): Promise<void> {
   if (!hasConsoleLiveBackend()) return;
   if (liveMetadataHydration) return liveMetadataHydration;
@@ -6324,6 +6357,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
       liveMetadataCache.settingsCategories = settingsCategories;
     }
     if (lookups !== null && lookups !== undefined) liveMetadataCache.lookups = lookups;
+    liveMetadataCache.hiddenScreens = await loadLiveHiddenScreens();
     liveMetadataHydrationFailed = false;
   })().catch((error) => {
     liveMetadataHydrationFailed = true;
@@ -6918,6 +6952,10 @@ export async function listAuditLog(filters: { limit?: number } = {}): Promise<Re
   const { listAuditLog } = await loadInsightsAdapter();
   return listAuditLog(filters);
 }
+export const listAuditEvents = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.listAuditEvents);
+export const auditEventOptions = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.auditEventOptions);
+export const exportAuditEvents = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.exportAuditEvents);
+export const verifyAuditTrail = /* @__PURE__ */ lazyAdapter(loadInsightsAdapter, adapter => adapter.verifyAuditTrail);
 export async function listUiEventLog(filters: { limit?: number } = {}): Promise<Record<string, unknown>[]> {
   const { listUiEventLog } = await loadInsightsAdapter();
   return listUiEventLog(filters);
@@ -8258,6 +8296,52 @@ export const set_rollout_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('set_rollout_v1', args, 'feature_flag');
 export const bulk_toggle_feature_flags_v1 = (args: Record<string, unknown>) =>
   phaseC6Rpc('bulk_toggle_feature_flags_v1', args);
+
+// PLATFORM/releases (supabase/migrations/20261225114800_platform_releases_v1.sql)
+export interface ReleaseChange {
+  kind: string;
+  area: string;
+  title: string;
+  title_ar: string;
+  body: string;
+  body_ar: string;
+  /** Only platform staff get this: readers get the change without it, or not at all. */
+  flag_key?: string | null;
+}
+export interface ReleaseRow extends Record<string, unknown> {
+  id: string;
+  version: string;
+  title: string;
+  title_ar: string;
+  summary: string;
+  summary_ar: string;
+  changes: ReleaseChange[];
+  published_at: string | null;
+  /** Managed list only. */
+  status?: string;
+  updated_at?: string;
+}
+export interface ReleaseList {
+  total: number;
+  /** When this user last opened the page; null before the first visit. Not in the managed list. */
+  seen_at?: string | null;
+  releases: ReleaseRow[];
+}
+export async function list_releases_v1(args: { manage?: boolean; limit?: number; offset?: number }): Promise<ReleaseList> {
+  const live = await liveRpc<ReleaseList>('list_releases_v1', { p_args: args });
+  if (live) {
+    if (!live.data) throw new Error('list_releases_v1 returned no data');
+    return live.data;
+  }
+  const rows = ((seed as Record<string, unknown>).platform_releases ?? []) as ReleaseRow[];
+  const releases = args.manage ? rows : rows.filter((row) => row.status === 'published');
+  return { total: releases.length, seen_at: null, releases: releases.slice(0, args.limit) };
+}
+export const save_release_v1 = (args: Record<string, unknown>) => phaseC6Rpc('save_release_v1', args, 'release');
+export const set_release_status_v1 = (args: Record<string, unknown>) => phaseC6Rpc('set_release_status_v1', args, 'release');
+export async function mark_releases_seen_v1(): Promise<void> {
+  await liveRpc('mark_releases_seen_v1');
+}
 
 export const request_capability_grant_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.request_capability_grant_v1);
 
@@ -10588,6 +10672,7 @@ export const api = {
   user_capability_eval_v1,
   // Logs
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
+  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
   // Tasks
   listTasks, transition_task_v1, resolve_manual_review_task_v1, ui_request_warehouse_scan_correction_v1,
   // Shipments
