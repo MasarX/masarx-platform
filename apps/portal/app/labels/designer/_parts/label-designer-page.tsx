@@ -18,7 +18,7 @@ export function LabelDesignerPage(props: DesignerProps) {
         <Blank
           action={
             can("labels.read") ? (
-              <ActionLink href={href("/resources/labels")} kind="main">
+              <ActionLink href={href("/labels")} kind="main">
                 {t("phone.labels")}
               </ActionLink>
             ) : null
