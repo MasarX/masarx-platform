@@ -23,7 +23,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function renderForm({ locale = 'en', reason = 'Sender asked', policy }: { locale?: 'en' | 'ar'; reason?: string; policy?: object } = {}) {
+async function renderForm({
+  locale = 'en',
+  reason = 'Sender asked',
+  policy,
+}: { locale?: 'en' | 'ar'; reason?: string; policy?: object } = {}) {
   const copy = (locale === 'en' ? en : ar).pickups.reschedule;
   const send = vi.spyOn(api, 'pickup_request_reschedule_v1');
   if (policy) {
@@ -69,7 +73,11 @@ describe('pickup reschedule form', () => {
     });
     await preview();
     const status = screen.getByRole('status');
-    await waitFor(() => expect(status).toHaveTextContent(/New window: .*Nothing is saved yet\. The stop in its pickup wave moves too\./));
+    await waitFor(() =>
+      expect(status).toHaveTextContent(
+        /New window: .*Nothing is saved yet\. The stop in its pickup wave moves too\./,
+      ),
+    );
     expect(send.mock.calls[0]![0]).toEqual({
       pickup_request_id: 'shp_1',
       window_start_at: '2026-07-16T14:00:00.000Z',
@@ -96,7 +104,9 @@ describe('pickup reschedule form', () => {
       await apply();
       await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(text));
     }
-    send.mockRejectedValueOnce(new Error('pickup_request_reschedule_v1 requires shipments.write in the scope of the request'));
+    send.mockRejectedValueOnce(
+      new Error('pickup_request_reschedule_v1 requires shipments.write in the scope of the request'),
+    );
     await apply();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(copy.errors.denied));
     expect(onDone).not.toHaveBeenCalled();

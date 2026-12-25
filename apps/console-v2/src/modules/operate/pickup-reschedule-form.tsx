@@ -73,7 +73,15 @@ export function PickupRescheduleForm({
   }
 
   function show(instant: string | null | undefined) {
-    return instant ? fmtDateTime(instant, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
+    return instant
+      ? fmtDateTime(instant, {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : '—';
   }
 
   async function send(dryRun: boolean) {
@@ -118,7 +126,9 @@ export function PickupRescheduleForm({
         onDone();
       }
     } catch (cause) {
-      const denied = /42501|requires shipments\.write|permission denied/i.test(cause instanceof Error ? cause.message : '');
+      const denied = /42501|requires shipments\.write|permission denied/i.test(
+        cause instanceof Error ? cause.message : '',
+      );
       setPreview(null);
       setError({ text: t(`pickups.reschedule.errors.${denied ? 'denied' : 'failed'}`) });
     }
@@ -142,7 +152,9 @@ export function PickupRescheduleForm({
         })}
       </p>
       <div className="field">
-        <label htmlFor={`${fieldId}-date`} className="field__label">{t('pickups.reschedule.newDate')}</label>
+        <label htmlFor={`${fieldId}-date`} className="field__label">
+          {t('pickups.reschedule.newDate')}
+        </label>
         <input
           id={`${fieldId}-date`}
           type="date"
@@ -154,26 +166,59 @@ export function PickupRescheduleForm({
       </div>
       <div className="pickup-form__grid">
         <div className="field">
-          <label htmlFor={`${fieldId}-start`} className="field__label">{t('pickups.form.windowStart')}</label>
-          <input id={`${fieldId}-start`} type="time" value={start} onChange={edit(setPickedStart)} {...invalid('window')} />
+          <label htmlFor={`${fieldId}-start`} className="field__label">
+            {t('pickups.form.windowStart')}
+          </label>
+          <input
+            id={`${fieldId}-start`}
+            type="time"
+            value={start}
+            onChange={edit(setPickedStart)}
+            {...invalid('window')}
+          />
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input id={`${fieldId}-end`} type="time" value={end} onChange={edit(setPickedEnd)} {...invalid('window')} />
+          <label htmlFor={`${fieldId}-end`} className="field__label">
+            {t('pickups.form.windowEnd')}
+          </label>
+          <input
+            id={`${fieldId}-end`}
+            type="time"
+            value={end}
+            onChange={edit(setPickedEnd)}
+            {...invalid('window')}
+          />
         </div>
       </div>
       <div className="field">
-        <label htmlFor={`${fieldId}-reason`} className="field__label">{t('pickups.reschedule.reason')}</label>
-        <input id={`${fieldId}-reason`} value={reason} aria-required onChange={edit(setReason)} {...invalid('reason')} />
+        <label htmlFor={`${fieldId}-reason`} className="field__label">
+          {t('pickups.reschedule.reason')}
+        </label>
+        <input
+          id={`${fieldId}-reason`}
+          value={reason}
+          aria-required
+          onChange={edit(setReason)}
+          {...invalid('reason')}
+        />
       </div>
-      {error ? <p id={errorId} role="alert" className="pickup-form__error">{error.text}</p> : null}
+      {error ? (
+        <p id={errorId} role="alert" className="pickup-form__error">
+          {error.text}
+        </p>
+      ) : null}
       <div role="status">
         {preview ? (
           <p className="state__hint">
             {preview.changed
-              ? fill(t('pickups.reschedule.preview'), { start: show(preview.window_start_at), end: show(preview.window_end_at) })
+              ? fill(t('pickups.reschedule.preview'), {
+                  start: show(preview.window_start_at),
+                  end: show(preview.window_end_at),
+                })
               : t('pickups.reschedule.noChange')}
-            {preview.changed && preview.route_run_ids?.length ? ` ${t('pickups.reschedule.waveMoves')}` : null}
+            {preview.changed && preview.route_run_ids?.length
+              ? ` ${t('pickups.reschedule.waveMoves')}`
+              : null}
           </p>
         ) : null}
       </div>
