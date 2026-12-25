@@ -99,6 +99,8 @@ export type WorkbenchProps<R extends Row> = {
   bulk?: { label: string; icon: IconName; run: (rows: R[]) => void }[];
   empty?: React.ReactNode;
   emptyAction?: React.ReactNode;
+  /** Server lists: told about each page that arrives, to look up names or counts for just those rows. */
+  onRows?: (rows: R[]) => void;
   testId?: string;
 };
 
@@ -223,6 +225,15 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         serverSort
       ),
   });
+
+  const onRows = React.useRef(props.onRows);
+  React.useEffect(() => {
+    onRows.current = props.onRows;
+  });
+  const arrived = query.data?.items;
+  React.useEffect(() => {
+    if (arrived) onRows.current?.(arrived as R[]);
+  }, [arrived]);
 
   const byKey = new Map(columns.map((column) => [column.key, column]));
   const rows: R[] = memory
