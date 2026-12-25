@@ -558,6 +558,10 @@ test('Console V2 reporter emits one public-safe line per case and retains projec
       shipmentTableText: '1 rendered rows\n[redacted] | — | [test recipient] | [created shipment reference]',
     });
     expect(safeDiagnosticLine(`Log payload: ${contact} ${token}`)).toBe('[redacted]');
+    expect(safeDiagnosticLine('TimeoutError: locator.click: Timeout 15000ms exceeded.'))
+      .toBe('TimeoutError: locator.click: Timeout 15000ms exceeded.');
+    expect(safeDiagnosticLine(`Error: locator.click: Error: strict mode violation: getByText('${contact}')`))
+      .toBe('Error: locator.click: Error: strict mode violation: [redacted]');
     expect(JSON.stringify(failed)).not.toContain(contact);
     expect(JSON.stringify(failed)).not.toContain(token);
   } finally {

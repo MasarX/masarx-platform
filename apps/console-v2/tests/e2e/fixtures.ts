@@ -105,6 +105,7 @@ export function waitForLiveResourceList(
   page: Page,
   resource: string,
   timeout = 30_000,
+  matchesFilters: (filters: Record<string, unknown>) => boolean = () => true,
 ): Promise<Response> {
   requireLiveConsoleReadinessMode();
   return page
@@ -114,8 +115,8 @@ export function waitForLiveResourceList(
           return false;
         }
         try {
-          const payload = response.request().postDataJSON() as { p_resource?: unknown };
-          return payload.p_resource === resource;
+          const payload = response.request().postDataJSON() as { p_resource?: unknown; p_filters?: Record<string, unknown> | null };
+          return payload.p_resource === resource && matchesFilters(payload.p_filters ?? {});
         } catch {
           return false;
         }
