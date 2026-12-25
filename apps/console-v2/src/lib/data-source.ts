@@ -4882,6 +4882,8 @@ function _projectRouteRunDirectory(): ResourceRow[] {
   const stops = ((seed as Record<string, unknown>).route_stops ?? []) as Array<{
     route_run_id?: string;
     shipment_id?: string;
+    load_scan_count?: number | null;
+    metadata?: { closeout?: { state?: string } } | null;
   }>;
   const shipments = ((seed as Record<string, unknown>).shipments ?? []) as Array<{
     id: string;
@@ -4917,9 +4919,17 @@ function _projectRouteRunDirectory(): ResourceRow[] {
 
   const stopCountByRun = new Map<string, number>();
   const codTotalByRun = new Map<string, number>();
+  const loadedStopCountByRun = new Map<string, number>();
+  const closedStopCountByRun = new Map<string, number>();
   for (const st of stops) {
     if (!st.route_run_id) continue;
     stopCountByRun.set(st.route_run_id, (stopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    if ((st.load_scan_count ?? 0) > 0) {
+      loadedStopCountByRun.set(st.route_run_id, (loadedStopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    }
+    if (st.metadata?.closeout?.state) {
+      closedStopCountByRun.set(st.route_run_id, (closedStopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    }
     const ship = st.shipment_id ? shipmentById.get(st.shipment_id) : undefined;
     const cod = typeof ship?.cod_amount === 'number' ? ship.cod_amount : 0;
     codTotalByRun.set(st.route_run_id, (codTotalByRun.get(st.route_run_id) ?? 0) + cod);
@@ -4965,6 +4975,7 @@ function _projectRouteRunDirectory(): ResourceRow[] {
     const isPartner =
       lookupRow('route_assignment_mode', aa?.assignment_mode ?? '')?.metadata?.is_partner === true;
     const runDisplayId = formatRunDisplayId(rr.id);
+    const isOpen = !['completed', 'cancelled', 'canceled', 'closed'].includes(String(rr.status ?? '').toLowerCase());
     return {
       id: rr.id,
       organization_id: rr.organization_id ?? null,
@@ -4998,6 +5009,9 @@ function _projectRouteRunDirectory(): ResourceRow[] {
       partner_payload: aa?.partner ?? null,
       partner_name: partnerName,
       is_partner_run: !!isPartner,
+      // Progress is null for a finished route, as in the view.
+      loaded_stop_count: isOpen ? (loadedStopCountByRun.get(rr.id) ?? 0) : null,
+      closed_stop_count: isOpen ? (closedStopCountByRun.get(rr.id) ?? 0) : null,
     } as ResourceRow;
   });
 }

@@ -93,7 +93,7 @@ describe('user-password-reset', () => {
     [{ sendError: { code: 'over_email_send_rate_limit' } }, 'over_email_send_rate_limit'],
     [{ sendError: { status: 500 } }, 'auth_500'],
     [{ sendThrows: true }, 'auth_unavailable'],
-  ])('records and reports a failed email', async (options, errorCode) => {
+  ])('records and reports a failed email (%j)', async (options, errorCode) => {
     const app = load(options);
     const result = await app.send(valid);
     expect(result.body).toMatchObject({ ok: true, email_sent: false, error_code: errorCode });
@@ -110,7 +110,7 @@ describe('user-password-reset', () => {
     [{ ...valid, reason: ' ' }, 400, 'reason_required'],
     [{ ...valid, redirect_to: 'http://console.example.test/auth/callback' }, 400, 'invalid_redirect_to'],
     [{ ...valid, redirect_to: 'https://console.example.test/elsewhere' }, 400, 'invalid_redirect_to'],
-  ])('refuses invalid input before any call', async (body, status, code) => {
+  ])('refuses invalid input before any call (%j)', async (body, status, code) => {
     const app = load();
     expect(await app.send(body)).toEqual({ status, body: { ok: false, error: { code } } });
     expect(app.calls).toEqual([]);
