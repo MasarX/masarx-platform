@@ -7,28 +7,19 @@ const PAGES = [
     path: "/",
     arPath: "/ar/",
     tracked: {
-      ".eyebrow": 0.18,
-      ".hero h1": -0.05,
-      ".section h2": -0.03,
-      ".card-title": -0.02,
-      ".compare-old h3": -0.02,
-      ".compare-new h3": -0.02,
-      ".footer-col strong": 0.08,
+      ".hero h1": -0.045,
+      ".section-title": -0.04,
+      ".step h3": -0.025,
     },
   },
   {
     path: "/track/",
     arPath: "/ar/track/",
     tracked: {
-      ".eyebrow": 0.18,
-      ".track-copy h1": -0.05,
-      ".section h2": -0.03,
-      ".track-step-index": 0.08,
-      ".track-overview-pill": 0.08,
-      ".track-lock": 0.08,
-      ".track-request-banner-badge": 0.04,
-      ".track-definition dt": 0.08,
-      ".footer-col strong": 0.08,
+      ".track-band h1": -0.04,
+      ".track-step h2": -0.025,
+      ".track-arrive dd": -0.03,
+      "#faq h2": -0.025,
     },
   },
 ] as const;
@@ -51,7 +42,7 @@ async function open(page: Page, path: string, lang: "en" | "ar") {
 
 for (const target of PAGES) {
   test.describe(`letter spacing on ${target.path}`, () => {
-    test("Arabic eyebrows and headings are not tracked", async ({ page }) => {
+    test("Arabic headings are not tracked", async ({ page }) => {
       await open(page, target.arPath, "ar");
       for (const selector of Object.keys(target.tracked)) {
         const values = await spacing(page, selector);

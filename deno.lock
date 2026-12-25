@@ -303,7 +303,6 @@
         "npm:jest@^29.7.0",
         "npm:jszip@3.10.2",
         "npm:leaflet@^1.9.4",
-        "npm:lottie-web@^5.12.2",
         "npm:metro@0.88.0",
         "npm:nx@22.7.12",
         "npm:pdf-lib@^1.17.1",

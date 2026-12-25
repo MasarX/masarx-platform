@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload } from "./helpers";
+import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload, openTrackingChange } from "./helpers";
 
 test.use({
   geolocation: { latitude: 24.123456, longitude: -46.5 },
@@ -47,6 +47,7 @@ for (const { path, zoomIn, zoomOut, coordinates } of locales) {
     await verify.locator('input[name="phone_last3"]').fill("123");
     await verify.locator('button[type="submit"]').click();
 
+    await openTrackingChange(page, "location");
     await page.locator("[data-track-map-locate]").filter({ visible: true }).click();
     const mapValue = page.locator("[data-track-map-value]");
     await expect(mapValue).toHaveText(coordinates);

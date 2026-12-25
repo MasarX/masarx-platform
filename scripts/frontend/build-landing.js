@@ -288,7 +288,9 @@ function patchHtml(html, patch) {
 
   if (patch.isDev) {
     let formIndex = 0;
-    out = out.replace(/(<form\b[^>]*>)([\s\S]*?)<\/form>/g, (_, openingTag, contents) => {
+    out = out.replace(/(<form\b[^>]*>)([\s\S]*?)<\/form>/g, (form, openingTag, contents) => {
+      // A method="get" form only opens another page of this site, so it needs no notice or endpoint.
+      if (/\smethod="get"/.test(openingTag)) return form;
       const noticeId = `dev-form-notice-${++formIndex}`;
       const describedForm = setTagAttribute(openingTag, "aria-describedby", noticeId);
       let fields = contents.replace(/<(?:input|select|textarea|button)\b[^>]*>/, (control) => {
@@ -315,6 +317,7 @@ function patchHtml(html, patch) {
   // Use absolute pathing so localized routes (e.g. /ar/) resolve shared assets.
   const brandBase = `${joinUrlPath(patch.assetBasePath, "brand")}/`;
   out = out.replace(/\.\.\/brand\//g, brandBase);
+  out = out.replace(/\.\.\/assets\//g, `${joinUrlPath(patch.assetBasePath, "assets")}/`);
 
   const cssHref = joinUrlPath(patch.assetBasePath, patch.cssFile);
   const extraCssTags = [];
@@ -338,9 +341,6 @@ function patchHtml(html, patch) {
   const scriptTags = [
     `<script defer src="${joinUrlPath(patch.assetBasePath, patch.runtimeFile)}"></script>`,
   ];
-  if (patch.lottieFile) {
-    scriptTags.push(`<script defer src="${joinUrlPath(patch.assetBasePath, patch.lottieFile)}"></script>`);
-  }
   if (patch.leafletFile) {
     scriptTags.push(`<script defer src="${joinUrlPath(patch.assetBasePath, patch.leafletFile)}"></script>`);
   }
@@ -372,8 +372,8 @@ function patchHtml(html, patch) {
 
   // Theme color meta tags.
   const headInserts = [
-    `  <meta name="theme-color" content="#070c16" media="(prefers-color-scheme: dark)" />`,
-    `  <meta name="theme-color" content="#f7f7ff" media="(prefers-color-scheme: light)" />`,
+    `  <meta name="theme-color" content="#062418" media="(prefers-color-scheme: dark)" />`,
+    `  <meta name="theme-color" content="#062418" media="(prefers-color-scheme: light)" />`,
     `  <link rel="apple-touch-icon" href="${joinUrlPath(patch.assetBasePath, "brand/apple-touch-icon.png")}" />`,
     `  <link rel="manifest" href="${joinUrlPath(patch.assetBasePath, "manifest.json")}" />`,
     `  <link rel="dns-prefetch" href="https://challenges.cloudflare.com" />`,
@@ -549,6 +549,9 @@ function buildHeaders({
     "/brand/*",
     "  Cache-Control: public, max-age=604800",
     "",
+    "/assets/*",
+    "  Cache-Control: public, max-age=604800",
+    "",
   ].join("\n");
 }
 
@@ -563,11 +566,6 @@ function buildRedirects() {
   ].join("\n");
 }
 
-function writeLandingAliases(outDir, html, segments = []) {
-  if (!Array.isArray(segments) || !segments.length) return;
-  writeFile(path.join(outDir, ...segments, "index.html"), html);
-}
-
 function buildRobotsTxt(siteUrl) {
   const lines = ["User-agent: *", "Allow: /"];
   if (siteUrl) {
@@ -578,7 +576,7 @@ function buildRobotsTxt(siteUrl) {
 }
 
 function buildSitemapXml(siteUrl) {
-  const urls = [`${siteUrl}/`, `${siteUrl}/ar/`, `${siteUrl}/track/`, `${siteUrl}/ar/track/`];
+  const urls = ["", "track/", "drivers/"].flatMap((page) => [`${siteUrl}/${page}`, `${siteUrl}/ar/${page}`]);
   const lastmod = new Date().toISOString().split("T")[0];
   return [
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
@@ -593,7 +591,6 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
   const homeUrl = siteUrl ? `${siteUrl}/` : "/";
   const cssHref = joinUrlPath(assetBasePath, cssFile);
   const faviconHref = joinUrlPath(assetBasePath, "brand/masarx-favicon.svg");
-  const markHref = joinUrlPath(assetBasePath, "brand/masarx-mark-a.svg");
 
   return [
     '<!doctype html>',
@@ -612,7 +609,7 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
     '      <div class="container">',
     '        <div class="header-row">',
     `          <a class="brand" href="${escapeAttr(homeUrl)}" aria-label="MasarX">`,
-    `            <img class="brand-mark" src="${markHref}" alt="" />`,
+    '            <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg>',
     '            <span class="brand-name">MasarX</span>',
     '          </a>',
     '        </div>',
@@ -736,6 +733,7 @@ function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   copyDir(brandDir, path.join(outDir, "brand"));
+  copyDir(path.join(srcDir, "assets"), path.join(outDir, "assets"));
 
   const cssSource = readSharedUiTokenCss(repoRoot) +
     readText(path.join(srcDir, "app.css")) +
@@ -751,11 +749,6 @@ function main() {
   const leafletCssPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.css");
   const leafletJsPath = path.join(repoRoot, "node_modules", "leaflet", "dist", "leaflet.js");
 
-  // Read lottie-web light build
-  const lottiePath = path.join(repoRoot, "node_modules/lottie-web/build/player/lottie_light.min.js");
-  const lottieSrc = fs.existsSync(lottiePath) ? readText(lottiePath) : "";
-  const lottieFile = lottieSrc ? `lottie.${sha8(lottieSrc)}.js` : "";
-  if (lottieSrc) writeFile(path.join(outDir, lottieFile), lottieSrc);
   const leafletCssSrc = fs.existsSync(leafletCssPath) ? readText(leafletCssPath) : "";
   const leafletJsSrc = fs.existsSync(leafletJsPath) ? readText(leafletJsPath) : "";
   const leafletCssFile = leafletCssSrc ? `leaflet.${sha8(leafletCssSrc)}.css` : "";
@@ -801,104 +794,42 @@ function main() {
   const htmlSource = readText(path.join(srcDir, "index.html"));
   const trackHtmlSource = readText(path.join(srcDir, "track.html"));
   const devMarkup = { isDev, formsDisabled };
-  const enHtml = applyStaticI18n(
-    patchHtml(htmlSource, {
+  const siteHref = (lang, page) => (siteUrl ? `${siteUrl}/${lang === "ar" ? "ar/" : ""}${page}` : "");
+  const renderPage = (source, lang, page, assets = {}) => {
+    const html = patchHtml(source, {
       ...devMarkup,
       siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/` : "",
+      canonicalUrl: siteHref(lang, page),
+      alternateEnUrl: siteHref("en", page),
+      alternateArUrl: siteHref("ar", page),
+      alternateDefaultUrl: siteHref("en", page),
       cssFile,
       contentFile,
       appFile,
       runtimeFile,
-      lottieFile,
       assetBasePath,
-    }),
-    landingI18n,
-    "en"
-  );
+      ...assets,
+    });
+    return applyStaticI18n(
+      lang === "ar" ? html.replace(/<html lang="en" dir="ltr"/, '<html lang="ar" dir="rtl"') : html,
+      landingI18n,
+      lang
+    );
+  };
+  // The driver pages share the home document and show only its driver section, so the hidden hero is not fetched.
+  const driversHtmlSource = htmlSource
+    .replace("<html ", '<html data-view="drivers" ')
+    .replace(/="meta_title"/g, '="drivers_meta_title"')
+    .replace(/="meta_description"/g, '="drivers_sub"')
+    .replace(' fetchpriority="high"', ' loading="lazy"');
 
-  const arHtml = applyStaticI18n(
-    patchHtml(htmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      lottieFile,
-      assetBasePath,
-    }).replace(
-      /<html lang="en" dir="ltr"/,
-      '<html lang="ar" dir="rtl"'
-    ),
-    landingI18n,
-    "ar"
-  );
-
-  const enTrackHtml = applyStaticI18n(
-    patchHtml(trackHtmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/track/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      lottieFile,
-      leafletCssFile,
-      leafletFile,
-      assetBasePath,
-    }),
-    landingI18n,
-    "en"
-  );
-
-  const arTrackHtml = applyStaticI18n(
-    patchHtml(trackHtmlSource, {
-      ...devMarkup,
-      siteUrl,
-      canonicalUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateEnUrl: siteUrl ? `${siteUrl}/track/` : "",
-      alternateArUrl: siteUrl ? `${siteUrl}/ar/track/` : "",
-      alternateDefaultUrl: siteUrl ? `${siteUrl}/track/` : "",
-      cssFile,
-      contentFile,
-      appFile,
-      runtimeFile,
-      lottieFile,
-      leafletCssFile,
-      leafletFile,
-      assetBasePath,
-    }).replace(
-      /<html lang="en" dir="ltr"/,
-      '<html lang="ar" dir="rtl"'
-    ),
-    landingI18n,
-    "ar"
-  );
-
-  writeFile(path.join(outDir, "index.html"), enHtml);
-  writeFile(path.join(outDir, "ar", "index.html"), arHtml);
-  writeFile(path.join(outDir, "track", "index.html"), enTrackHtml);
-  writeFile(path.join(outDir, "ar", "track", "index.html"), arTrackHtml);
-
-  const aliasSegments = [
-    ["drivers"],
-    ["drivers", "apply"],
-    ["drivers", "status"],
-  ];
-  aliasSegments.forEach((segments) => writeLandingAliases(outDir, enHtml, segments));
-  aliasSegments.forEach((segments) => writeLandingAliases(outDir, arHtml, ["ar", ...segments]));
+  for (const lang of ["en", "ar"]) {
+    const root = lang === "ar" ? path.join(outDir, "ar") : outDir;
+    writeFile(path.join(root, "index.html"), renderPage(htmlSource, lang, ""));
+    writeFile(path.join(root, "track", "index.html"), renderPage(trackHtmlSource, lang, "track/", { leafletCssFile, leafletFile }));
+    const driversHtml = renderPage(driversHtmlSource, lang, "drivers/");
+    for (const page of ["", "apply", "status"]) writeFile(path.join(root, "drivers", page, "index.html"), driversHtml);
+  }
 
   writeFile(
     path.join(outDir, "_headers"),
@@ -937,8 +868,8 @@ function main() {
     description: "Last-mile delivery operations platform",
     start_url: "/",
     display: "browser",
-    theme_color: "#070c16",
-    background_color: "#070c16",
+    theme_color: "#062418",
+    background_color: "#062418",
     icons: [
       { src: joinUrlPath(assetBasePath, "brand/apple-touch-icon.png"), sizes: "180x180", type: "image/png" },
     ],
@@ -958,9 +889,6 @@ function main() {
     { label: "content.js", raw: contentSource.length, out: contentOut.length, file: contentFile },
     { label: "runtime.js", raw: runtimeSource.length, out: runtimeSource.length, file: runtimeFile },
   ];
-  if (lottieSrc) {
-    sizeReport.push({ label: "lottie.js", raw: lottieSrc.length, out: lottieSrc.length, file: lottieFile });
-  }
   if (leafletCssSrc) {
     sizeReport.push({ label: "leaflet.css", raw: leafletCssSrc.length, out: leafletCssSrc.length, file: leafletCssFile });
   }
