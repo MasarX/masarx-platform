@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(93);
+SELECT plan(96);
 SET LOCAL pgtap.vendor_company_id = '999999';
 
 -- Ensure time partitions exist for decision_log/settings_resolution_log inserts.
@@ -1793,6 +1793,41 @@ SELECT ok(
       AND (oc.body ? 'email' OR oc.body ? 'password')
   ),
   'merged provider-account outbound payload still strips credential fields at rest'
+);
+
+-- A route takes its workflow template by name. Names are unique across tenants, so the name alone proves nothing.
+INSERT INTO organizations (id, name, slug)
+VALUES ('aaaa0000-0000-0000-0000-000000004999', 'API Gateway Foreign Org', 'api-gateway-foreign-org-049');
+INSERT INTO workflow_templates (name, status, scope_type, scope_id) VALUES
+  ('pgtap_api_gateway_foreign_template', 'active', 'tenant', 'aaaa0000-0000-0000-0000-000000004999'),
+  ('pgtap_api_gateway_own_template', 'active', 'tenant', 'aaaa0000-0000-0000-0000-000000000049');
+INSERT INTO api_routes (
+  pack_id, route_name, enabled, method, path_template, scope_type, scope_id, provider_id,
+  upstream_method, upstream_path_template, policy
+)
+SELECT '22220000-0000-0000-0000-000000000049', 'pgtap_' || owner || '_template', TRUE, 'POST',
+       '/pgtap/' || owner || '-template', 'tenant', 'aaaa0000-0000-0000-0000-000000000049',
+       'ffff0000-0000-0000-0000-000000000049', 'POST', '/pgtap/' || owner || '-template',
+       jsonb_build_object(
+         'delivery', jsonb_build_object('mode', 'accepted_async', 'status_code', 202),
+         'workflow', jsonb_build_object('enabled', TRUE, 'template_name', 'pgtap_api_gateway_' || owner || '_template'),
+         'provider_account', jsonb_build_object('required', FALSE))
+  FROM unnest(ARRAY['foreign', 'own']) AS owner;
+
+SELECT throws_like(
+  $$SELECT public.workflow_intake_api_gateway_v1('token-api-gateway-051', 'POST', '/pgtap/foreign-template', '', '{}', '{}')$$,
+  'api_gateway workflow template not found for name=pgtap_api_gateway_foreign_template%',
+  'the gateway does not run the workflow template of another tenant'
+);
+SELECT is(
+  (SELECT count(*)::int FROM workflow_runs wr JOIN workflow_templates wt ON wt.id = wr.workflow_template_id
+    WHERE wt.name = 'pgtap_api_gateway_foreign_template'),
+  0,
+  'no run of the foreign template exists'
+);
+SELECT lives_ok(
+  $$SELECT public.workflow_intake_api_gateway_v1('token-api-gateway-051', 'POST', '/pgtap/own-template', '', '{}', '{}')$$,
+  'the gateway runs a workflow template of its own tenant'
 );
 
 -- ----------------------------------------------------------------------------
