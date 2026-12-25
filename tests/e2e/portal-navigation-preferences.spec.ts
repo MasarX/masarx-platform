@@ -48,10 +48,12 @@ test.describe("portal navigation preferences", () => {
     await expect(sidebar).toBeVisible();
 
     await toggle.click();
-    await expect(sidebar).not.toBeVisible();
+    // The menu stays, as icons that keep their names.
+    await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    await expect(sidebar.getByRole("link", { name: "Home", exact: true })).toBeVisible();
 
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(sidebar).not.toBeVisible();
+    await expect(sidebar).toHaveAttribute("data-collapsed", "true");
 
     await page.goto(`${portalBasePath}/auth/sign-out`, {
       waitUntil: "domcontentloaded",
@@ -67,7 +69,7 @@ test.describe("portal navigation preferences", () => {
       scopeType: secondaryUser.scope_type ?? null,
     });
     await assertSingleAppShellSidebar(page, "portal");
-    await expect(sidebar).toBeVisible();
+    await expect(sidebar).toHaveAttribute("data-collapsed", "false");
   });
 });
 

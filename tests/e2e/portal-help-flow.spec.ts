@@ -13,12 +13,14 @@ test.describe("portal help flow", () => {
     await assertNoAppErrorReload(page);
     await expect(page.locator('[data-testid="portal-help-ready"]')).toBeVisible();
     await expect(page.locator('[data-testid="portal-auth-required"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="portal-help-intro"]')).toContainText(
-      /\S+/
-    );
-    await expect(
-      page.locator('[data-testid="portal-help-contact"]')
-    ).toContainText(/\S+/);
+    const answers = page.getByTestId("portal-help-answers").locator("details");
+    await expect(answers.first()).toBeVisible();
+    // Someone signed out reads how to get in first, then how to find a shipment.
+    const whereIsIt = answers.nth(1);
+    await whereIsIt.locator("summary").click();
+    await expect(whereIsIt.getByRole("link")).toHaveAttribute("href", `${portalBasePath === "/" ? "" : portalBasePath}/tracking`);
+    // Open requests need a signed-in person.
+    await expect(page.getByTestId("portal-help-open-requests")).toHaveCount(0);
     await assertNavigationPerformance(page);
   });
 });

@@ -7,11 +7,14 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveConfirmableActions,
   resolveResourceKeysForUser,
+  usesOperatorTable,
   fetchResourceSampleId,
 } from "./utils/core-resource";
 import {
   resolveBulkActionsTestIdPrefix,
   ensureBulkActionVisible,
+  expectNoOperatorActions,
+  selectFirstTableRow,
 } from "./utils/table-actions";
 import { assertNavigationPerformance } from "./utils/performance";
 import { captureUiEventRequests, captureUiEvents, waitForUiEvent } from "./utils/ui-events";
@@ -176,6 +179,13 @@ for (const config of appConfigs) {
           )
         ).toBeVisible();
 
+        if (!usesOperatorTable(config.app, targetResourceKey)) {
+          expect(await selectFirstTableRow(page)).toBe(true);
+          await expect(page.getByTestId(`${tableTestIdPrefix}-selection-bar`)).toBeVisible();
+          await expectNoOperatorActions(page, tableTestIdPrefix);
+          return;
+        }
+
         const listActionButton = await ensureBulkActionVisible({
           page,
           actionKey: targetActionKey,
@@ -209,6 +219,16 @@ for (const config of appConfigs) {
         `[data-testid="${config.resourceTestIdPrefix}-detail"]`
       );
       await expect(detail).toBeVisible();
+
+      if (!usesOperatorTable(config.app, targetResourceKey)) {
+        // The Portal's own shipment page never offers the operator's confirmable actions (#1926);
+        // the customer's own change and cancel requests are covered by portal-shipment-amend-cancel.
+        await expectNoOperatorActions(page, `${config.resourceTestIdPrefix}-detail-actions`);
+        expect(
+          [...events, ...requestEvents].filter((entry) => entry.type.startsWith("ui.bulk_action."))
+        ).toEqual([]);
+        return;
+      }
 
       const detailActionsPrefix = `${config.resourceTestIdPrefix}-detail-actions`;
       const actionButton = await ensureBulkActionVisible({

@@ -10,11 +10,6 @@ import {
   resolveResourceKeysForUser,
 } from "./utils/core-resource";
 import { ensureBulkActionVisible, selectFirstTableRow } from "./utils/table-actions";
-import {
-  captureUiEvents,
-  captureUiEventRequests,
-  waitForUiEvent,
-} from "./utils/ui-events";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -48,9 +43,6 @@ test.describe("portal wildcard surfaces", () => {
     if (!wildcardUser) {
       test.skip(true, "No wildcard demo user available.");
     }
-
-    const events = captureUiEvents(page);
-    const requestEvents = captureUiEventRequests(page);
     const portalBasePath = getPortalBasePath();
     const context = await fetchUserContext({
       app: "portal",
@@ -99,11 +91,10 @@ test.describe("portal wildcard surfaces", () => {
       ).toBeVisible();
       if (!(await ready.isVisible())) continue;
 
-      const viewsControl = page.locator(
-        '[data-testid="portal-resource-table-view-control-views"]'
+      const search = page.locator(
+        '[data-testid="portal-resource-table"] input[type="search"]'
       );
-      if ((await viewsControl.count()) === 0) continue;
-      if (await viewsControl.first().isDisabled()) continue;
+      if ((await search.count()) === 0) continue;
 
       viewResourceKey = resourceKey;
       break;
@@ -118,39 +109,14 @@ test.describe("portal wildcard surfaces", () => {
     });
     await expect(page.locator('[data-testid="portal-resource-ready"]')).toBeVisible();
 
-    const viewsControl = page.locator(
-      '[data-testid="portal-resource-table-view-control-views"]'
-    );
-    await viewsControl.first().click();
-    await expect(
-      page.locator('[data-testid="portal-resource-table-views-panel"]')
-    ).toBeVisible();
-
-    const viewSaveToggle = page.locator(
-      '[data-testid="portal-resource-table-view-save-toggle"]'
-    );
-    await expect(viewSaveToggle).toBeVisible();
-    await viewSaveToggle.click();
-    await expect(
-      page.locator('[data-testid="portal-resource-table-view-save-name"]')
-    ).toBeVisible();
-    await page
-      .locator('[data-testid="portal-resource-table-view-save-name"]')
-      .fill(`E2E Wildcard View ${Date.now()}`);
-    const saveCreate = page.locator(
-      '[data-testid="portal-resource-table-view-save-create"]'
-    );
-    if (await saveCreate.count()) {
-      await saveCreate.click();
-      const saveEvent = await waitForUiEvent(
-        [events, requestEvents],
-        (entry) => entry.type === "ui.table.view.save",
-        { timeout: 15_000, required: false }
-      );
-      if (saveEvent) {
-        expect(saveEvent.timestamp).toBeTruthy();
-      }
-    }
+    // A narrowed list can be kept as a named view, which stays with this person.
+    const list = page.locator('[data-testid="portal-resource-table"]');
+    const viewName = `E2E Wildcard View ${Date.now()}`;
+    await list.locator('input[type="search"]').fill("e2e");
+    await list.getByRole("button", { name: "Save view" }).click();
+    await list.getByRole("textbox", { name: "View name" }).fill(viewName);
+    await list.getByRole("textbox", { name: "View name" }).press("Enter");
+    await expect(list.getByText(viewName, { exact: true })).toBeVisible();
 
     let downloadResourceKey: string | null = null;
     const downloadBasePath = `${portalBasePath}/api/resource-download`;
@@ -213,7 +179,7 @@ test.describe("portal wildcard surfaces", () => {
 
       const hasSelection = await selectFirstTableRow(page);
       if (hasSelection) {
-        await expect(selectionBar).toContainText("Selected 1");
+        await expect(selectionBar).toContainText("1 selected");
         if (await isActionDisabled(action)) {
           throw new Error(
             `Download action ${target.actionKey} is disabled after selecting a row for ${target.resourceKey}.`

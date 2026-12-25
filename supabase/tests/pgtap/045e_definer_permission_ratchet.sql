@@ -17,11 +17,11 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('assert_capability_v1',
    'Evaluates the caller capability and raises on denial (202604161915_onboarding_readiness_plugin_baseline_v1.sql:602).'),
   ('fieldops_hub_pickup_branches_v1',
-   'Returns only branches where one active role gives the user both the hub pickup permission and a membership (20261225104500_fieldops_hub_pickup_handoff_v1.sql:128).'),
+   'Returns only branches where one active role gives the user both the hub pickup permission and a membership (20261225108000_fieldops_hub_pickup_handoff_v1.sql:128).'),
   ('fieldops_hub_pickup_manual_send_v1',
-   'Raises unless the caller holds the hub pickup release or recovery permission at the branch (20261225105500_fieldops_hub_pickup_lock_recovery_v1.sql:108).'),
+   'Raises unless the caller holds the hub pickup release or recovery permission at the branch (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:108).'),
   ('fieldops_hub_pickup_retry_v1',
-   'Runs only the guarded manual send (20261225105500_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
+   'Runs only the guarded manual send (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
   ('user_has_permission_v1',
    'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
   ('user_has_capability_v1',
@@ -29,7 +29,7 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('user_has_resource_capability_v1',
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
   ('fieldops_outbox_device_eligible_v1',
-   'Requires tenant scope, the caller''s own active device and an active driver or rider role (20261225104000_fieldops_dead_outbox_entry_record_v1.sql:53).'),
+   'Requires tenant scope, the caller''s own active device and an active driver or rider role (20261225107900_fieldops_dead_outbox_entry_record_v1.sql:53).'),
   ('organization_profile_assert_writer_v1',
    'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
   ('fieldops_loader_scope_v1',
@@ -39,7 +39,7 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
   ('shipment_change_request_target_v1',
    'Requires sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261224230200_shipment_change_request_sender_v1.sql).'),
   ('scan_event_write_scope_v1',
-   'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225103500_route_load_scan_planned_only_v1.sql:10).');
+   'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 
 CREATE TEMP TABLE definer_permission_no_check (
   signature regprocedure PRIMARY KEY,

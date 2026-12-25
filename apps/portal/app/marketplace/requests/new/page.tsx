@@ -1,10 +1,16 @@
-import { MarketplaceRequestCreatePage } from "../../../_components/marketplace-request-create-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { RequestForm } from "../../_parts/request-form";
 
-export default withPortalConfig(({ appBasePath }) => (
-  <MarketplaceRequestCreatePage
-    appBasePath={appBasePath}
-    requestsHref={`${appBasePath}/marketplace/requests`}
-    testIdPrefix="portal-marketplace-request-create"
+type PageProps = {
+  searchParams: Record<string, string | string[] | undefined>;
+};
+
+const one = (value: string | string[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
+
+export default portalPage<PageProps>((_context, { searchParams }) => (
+  <RequestForm
+    partner={one(searchParams.partner)}
+    kind={one(searchParams.kind)}
   />
 ));

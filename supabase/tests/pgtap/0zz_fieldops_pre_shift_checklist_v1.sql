@@ -120,7 +120,7 @@ BEGIN
     (v_org, 'fieldops-evidence', v_front, 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2'),
     (v_org, 'fieldops-evidence', v_clean, 'image/jpeg', 1024, v_driver, 'fieldops_mobile_v2');
 
-  -- Identity documents need the caller's own registered photo (20261225102500).
+  -- Identity documents need the caller's own registered photo (20261225107600).
   INSERT INTO public.artifacts (
     organization_id, storage_bucket, storage_key, mime_type, size_bytes, created_by_user_id, source_system, metadata
   )

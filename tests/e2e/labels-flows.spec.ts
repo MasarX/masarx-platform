@@ -284,11 +284,12 @@ for (const config of appConfigs) {
               waitUntil: "domcontentloaded",
               timeout: 60_000,
             });
-            await expect(ready).toBeVisible();
-            await assertNavigationPerformance(page);
             const detail = page.locator(
               `[data-testid="${config.resourceTestIdPrefix}-detail"]`
             );
+            // A Portal record is its own page, not a panel inside the list page.
+            await expect(config.app === "portal" ? detail : ready).toBeVisible();
+            await assertNavigationPerformance(page);
             await expect(detail).toBeVisible();
           }
         }

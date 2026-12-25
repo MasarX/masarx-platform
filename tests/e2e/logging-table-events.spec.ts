@@ -25,6 +25,12 @@ import {
   captureViewSaveDiagnostics,
   waitForUiEvent,
 } from "./utils/ui-events";
+import {
+  closePortalListMenu,
+  openPortalListMenu, portalMenuChoices,
+  openPortalSaveView,
+  portalListWords,
+} from "./utils/portal-list";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -192,6 +198,50 @@ for (const config of appConfigs) {
         )
       ).toBeVisible();
       await expect(ready, `${config.label} resource ${resourceKey} must be ready for filter logging`).toBeVisible();
+
+      if (config.app === "portal") {
+        const testId = config.tableTestIdPrefix;
+        const words = await portalListWords(page);
+        const list = page.getByTestId(testId);
+        const expectReported = async (type: string, named: boolean) => {
+          for (const source of [[events, requestEvents], [requestEvents]]) {
+            const reported = await waitForUiEvent(
+              source,
+              (entry) => entry.type === type && entry.context === resourceKey,
+              { timeout: 10_000 }
+            );
+            expect(reported?.timestamp).toBeTruthy();
+            expect(Boolean(reported?.name)).toBe(named);
+          }
+        };
+        const filters = await openPortalListMenu(page, testId, words.filter);
+        await portalMenuChoices(filters).first().click();
+        await expect.poll(() => page.url()).toContain("f.");
+        await closePortalListMenu(page);
+        await expectReported("ui.table.filter.apply", true);
+        await list.getByRole("button", { name: words.clearAll, exact: true }).click();
+        await expect.poll(() => page.url()).not.toContain("f.");
+
+        const groups = await openPortalListMenu(page, testId, words.group);
+        await portalMenuChoices(groups).nth(1).click();
+        await closePortalListMenu(page);
+        await expect(list.locator('th[scope="colgroup"]').first()).toBeVisible();
+        await expectReported("ui.table.group.add", true);
+
+        const viewName = await openPortalSaveView(page, testId);
+        await expectReported("ui.table.sort.add", true);
+        await viewName.fill(`E2E View ${Date.now()}`);
+        await list.getByRole("button", { name: words.save, exact: true }).click();
+        await expectReported("ui.table.view.save", false);
+
+        expect(await selectFirstTableRow(page)).toBe(true);
+        await page.getByTestId(`${testId}-selection-bar`)
+          .getByRole("button", { name: words.clearSelection, exact: true })
+          .click();
+        await expect(page.getByTestId(`${testId}-selection-bar`)).toHaveCount(0);
+        await expectReported("ui.table.selection.clear", false);
+        return;
+      }
 
       const filterControl = page.locator(
         `[data-testid="${config.tableTestIdPrefix}-view-control-filters"]`

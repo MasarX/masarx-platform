@@ -8,24 +8,13 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 
 // Exact Arabic text for the fixed fixture values in scripts/ci-hosted/portal-sender-fixture.cjs, written out here
 // rather than recomputed with the product formatter. The organization time zone is the fixture default, Asia/Riyadh.
-const PENDING_AR = "قيد الانتظار";
+const PENDING_AR = "بانتظار الاستلام";
 const LAST_UPDATE_AR = "آخر تحديث";
-// LAST_EVENT_AT 2026-12-07T09:30:00Z, isolated by the Arabic field join (U+2068 ... U+2069).
-const LAST_EVENT_TIME_AR = "\u206807\u200f/12\u200f/2026، 12:30 م\u2069";
-const DELIVERY_DATE_LABEL_AR = "تاريخ التسليم";
+// LAST_EVENT_AT 2026-12-07T09:30:00Z.
+const LAST_EVENT_TIME_AR = "7 ديسمبر، 12:30 م";
+const DELIVERY_DATE_LABEL_AR = "يوم التسليم";
 // PROMISED_WINDOW 2026-12-20T11:00:00Z to 15:00:00Z.
-const DELIVERY_WINDOW_AR = "20\u200f/12\u200f/2026، 2:00\u20136:00 م";
-const BLOCKED_REASON_AR =
-  `غير متاح بينما حالة الشحنة ${PENDING_AR}. ` +
-  "تابع آخر تحديث في عرض التفاصيل، أو تواصل مع الدعم إذا كنت لا تزال تحتاج إلى هذا التغيير.";
-// Change actions for this pending shipment. sender_user holds no shipments.write, so the server denies the amend and
-// cancel options read and the card draws none of them.
-const EXPECTED_CHANGES: Record<"reschedule" | "address" | "cancel" | "return", "allowed" | "blocked" | "hidden"> = {
-  reschedule: "hidden",
-  address: "hidden",
-  cancel: "hidden",
-  return: "hidden",
-};
+const DELIVERY_WINDOW_AR = "الأحد، 20 ديسمبر، 2:00\u20136:00 م";
 
 type FixtureAccount = {
   shipment?: { id?: unknown };
@@ -69,18 +58,18 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
   const input = page.getByTestId("portal-tracking-input");
   const submit = page.getByTestId("portal-tracking-submit");
   const result = page.getByTestId("portal-tracking-results-ready");
-  const references = result.locator('[data-column-key="tracking_number"]');
+  const references = result.getByRole("heading", { level: 2 });
   const readback = page.getByTestId("portal-tracking-query-readback");
   const card = page.getByTestId("portal-tracking-one-match");
   const cardStatus = card.getByTestId("portal-tracking-one-match-status");
   const lastUpdate = card.getByTestId("portal-tracking-one-match-last-update");
   const delivery = card.getByTestId("portal-tracking-one-match-delivery");
   const open = card.getByTestId("portal-tracking-one-match-open");
-  const trackingCells = page.locator('[data-column-key="tracking_number"]');
-  // The two places that show the user's own query back: the read-back and the applied identifier filter chip.
-  const queryEcho = '[data-testid="portal-tracking-query-readback"], [data-testid="portal-tracking-results-filter-chips"]';
+  const change = card.getByTestId("portal-tracking-one-match-change");
+  const missing = page.getByTestId("portal-tracking-missing");
+  // The three places that show the user's own query back: the search box, the read-back and the not-found notice.
+  const queryEcho = '[data-testid="portal-tracking-input"], [data-testid="portal-tracking-query-readback"], [data-testid="portal-tracking-missing"]';
   const outsideQueryEcho = page.locator(`:not(:is(${queryEcho})):not(:is(${queryEcho}) *)`);
-  const filterChips = page.getByTestId("portal-tracking-results-filter-chips");
 
   const progress = { completed: [] as string[], checkpoint: "open" };
   const check = <T>(label: string, action: () => T | Promise<T>) =>
@@ -91,7 +80,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("open", () => page.goto(target.href, { waitUntil: "domcontentloaded" }));
     await check("account-menu-open", () => page.getByTestId("portal-app-shell-account-open").click());
     await check("signed-in", () => expect(page.getByTestId("ui-context-strip-sign-out")).toBeVisible());
-    await check("sender-scope", () => expect(page.getByTestId("ui-context-strip-scope")).toContainText(/\bsender\b/));
+    await check("sender-scope", () => expect(page.getByTestId("ui-context-strip-scope")).toHaveAttribute("data-scope-type", "sender"));
     await check("account-menu-close", async () => {
       await page.keyboard.press("Escape");
       await expect(accountMenu).toHaveCount(0);
@@ -117,9 +106,8 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       ).toHaveCount(0);
     });
     await check("other-query-echo", async () => {
-      // The applied identifier chip is the second echo: it shows the user's own query once as text and once as title.
-      await expect(filterChips.getByText(excludedReference, { exact: true })).toHaveCount(1);
-      await expect(filterChips.locator(`[title="${excludedReference}"]`)).toHaveCount(1);
+      // Another sender's number reads exactly like a number that does not exist.
+      await expect(missing.getByText(excludedReference, { exact: true })).toHaveCount(1);
     });
     await check("other-no-data", async () => {
       // None of the other shipment's data: its id, its promised date, any data cell in any column, or a status badge.
@@ -127,7 +115,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       await expect(page.locator(["href", "title", "aria-label", "value"]
         .map((name) => `[${name}*="${fixture.otherId}"]`).join(", "))).toHaveCount(0);
       await expect(page.getByText(DELIVERY_WINDOW_AR)).toHaveCount(0);
-      await expect(result.locator("[data-column-key]")).toHaveCount(0);
+      await expect(result.getByRole("article")).toHaveCount(0);
       await expect(page.getByTestId("portal-tracking-one-match-status")).toHaveCount(0);
     });
     await check("other-no-link", () => expect(page.locator(`a[href*="${fixture.otherId}"]`)).toHaveCount(0));
@@ -142,7 +130,7 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
     await check("own-stepper", () => expect(card.getByTestId("portal-tracking-one-match-status-stepper")).toBeVisible());
     await check("own-last-update", async () => {
       await expect(lastUpdate.locator("dt")).toHaveText(LAST_UPDATE_AR);
-      await expect(lastUpdate.locator("dd")).toHaveText(PENDING_AR + LAST_EVENT_TIME_AR);
+      await expect(lastUpdate.locator("dd")).toHaveText(`${PENDING_AR} ${LAST_EVENT_TIME_AR}`);
       await expect(lastUpdate.locator("dd bdi")).toHaveText(LAST_EVENT_TIME_AR);
     });
     await check("own-delivery", async () => {
@@ -151,23 +139,9 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       await expect(delivery.locator("dd bdi")).toHaveText(DELIVERY_WINDOW_AR);
     });
     await check("own-changes", async () => {
-      for (const [operation, state] of Object.entries(EXPECTED_CHANGES)) {
-        const action = card.getByTestId(`portal-tracking-one-match-change-${operation}`);
-        if (state === "allowed") {
-          await expect(action).toHaveAttribute("href", `/operations/shipment-amend-cancel?shipment_id=${fixture.ownId}`);
-        } else if (state === "blocked") {
-          const reasonId = `portal-tracking-one-match-change-${operation}-reason`;
-          await expect(action).toHaveAttribute("aria-disabled", "true");
-          await expect(action).toHaveAttribute("aria-describedby", reasonId);
-          await expect(card.getByTestId(reasonId)).toHaveText(BLOCKED_REASON_AR);
-        } else {
-          await expect(action).toHaveCount(0);
-        }
-      }
-      await expect(card.getByTestId("portal-tracking-one-match-change-modify")).toHaveCount(0);
-      if (Object.values(EXPECTED_CHANGES).every((state) => state === "hidden")) {
-        await expect(card.getByTestId("portal-tracking-one-match-changes")).toHaveCount(0);
-      }
+      // A sender asks for a change; the staff screen that changes the shipment directly is never offered.
+      await expect(change).toHaveAttribute("href", `/resources/shipments/change?id=${fixture.ownId}`);
+      await expect(page.locator('main a[href*="/operations/"]')).toHaveCount(0);
     });
     await check("own-open", () => expect(open).toHaveAttribute("href", `/resources/shipments?id=${fixture.ownId}`));
     await check("own-arabic-copy", async () => {
@@ -182,21 +156,20 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       ]);
       expect(copy.join("\n").replaceAll(reference, "")).not.toMatch(/\p{Script=Latin}/u);
     });
-    await check("own-no-table", async () => {
-      await expect(result).toHaveCount(0);
-      await expect(trackingCells).toHaveCount(0);
-      await expect(page.getByRole("row")).toHaveCount(0);
+    await check("own-only", async () => {
+      await expect(references).toHaveCount(1);
+      await expect(missing).toHaveCount(0);
     });
     await check("capture-evidence", () => captureRouteEvidence(page, cardStatus, { role: "sender_user", route }));
 
     await check("many-fill", () => input.fill(fixture.manyIdentifier));
     await check("many-submit", () => submit.click());
     await check("many-query-readback", () => expect(readback).toContainText(fixture.manyIdentifier));
-    await check("many-card-count", () => expect(card).toHaveCount(0));
     await check("many-results-ready", () => expect(result).toBeVisible());
+    await check("many-card-count", () => expect(card).toHaveCount(fixture.manyReferences.length));
     await check("many-reference-count", () => expect(references).toHaveCount(fixture.manyReferences.length));
     await check("many-reference-set", async () => {
-      // Each seeded number fills exactly one cell and the counts match, so the cells are exactly the seeded set.
+      // Each seeded number heads exactly one card and the counts match, so the cards are exactly the seeded set.
       for (const manyReference of fixture.manyReferences) {
         await expect(references.getByText(manyReference, { exact: true })).toHaveCount(1);
       }
@@ -211,14 +184,12 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       cards: card.count(),
       cardStatus: cardStatus.count(),
       openLinks: open.count(),
-      trackingCells: references.count(),
+      references: references.count(),
       ownReferenceMatches: references.getByText(reference, { exact: true }).count(),
       otherReferenceMatches: references.getByText(excludedReference, { exact: true }).count(),
       otherReferenceOutsideQueryEcho: page.getByText(excludedReference).and(outsideQueryEcho).count(),
-      otherReferenceChipMatches: filterChips.getByText(excludedReference, { exact: true }).count(),
+      otherReferenceMissingMatches: missing.getByText(excludedReference, { exact: true }).count(),
       otherIdMatches: page.getByText(fixture.otherId).count(),
-      dataCells: result.locator("[data-column-key]").count(),
-      matchingRows: page.getByRole("row").count(),
     };
     const observed = Object.fromEntries(await Promise.all(Object.entries(observations)
       .map(async ([key, value]) => [key, await value.catch(() => null)])));

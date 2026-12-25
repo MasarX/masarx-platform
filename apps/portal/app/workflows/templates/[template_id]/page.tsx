@@ -1,21 +1,6 @@
-import dynamic from "next/dynamic";
-import { LoadingState } from "@masarx/ui";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { TemplateView } from "../../_parts/template-view";
 
-const WorkflowTemplateStudioPage = dynamic(
-  () => import("@masarx/ui").then((mod) => ({ default: mod.WorkflowTemplateStudioPage })),
-  { loading: () => <LoadingState variant="page" /> }
-);
+type PageProps = { params: { template_id: string } };
 
-type PageProps = {
-  params: { template_id: string };
-};
-
-export default withPortalConfig<PageProps>(({ appBasePath }, { params }) => (
-  <WorkflowTemplateStudioPage
-    templateId={params.template_id}
-    appBasePath={appBasePath}
-    testIdPrefix="portal-workflow-template-studio"
-  />
-));
-
+export default portalPage<PageProps>((_context, { params }) => <TemplateView templateId={params.template_id} />);

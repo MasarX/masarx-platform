@@ -3,6 +3,7 @@ import { loadDemoContext } from "./utils/demo-accounts";
 import { expectSignedIn, signInWithPassword } from "./utils/auth";
 import { getConsoleBaseUrl, getPortalBaseUrl } from "./utils/base-urls";
 import { isStrictE2EEnv } from "./utils/env";
+import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
 import { fetchUserContext } from "./utils/role-matrix";
 import { assertNavigationPerformance } from "./utils/performance";
 import { assertNoAppErrorReload } from "./utils/error-guards";
@@ -18,6 +19,7 @@ import {
   ensureBulkActionVisible,
   resolveBulkActionsTestIdPrefix,
   selectFirstTableRow,
+  expectNoOperatorActions,
 } from "./utils/table-actions";
 import {
   matchesResourceCategory,
@@ -209,13 +211,16 @@ for (const config of appConfigs) {
         await assertNavigationPerformance(page);
 
         if (!usesOperatorTable(config.app, shipmentsKey)) {
-          // Portal customers get a dedicated shipment list with no operator selection or bulk actions (#1926).
-          await expect(page.getByTestId(`${config.resourceTestIdPrefix}-row-0`)).toBeVisible();
-          await expect(page.locator("tbody input[type='checkbox']")).toHaveCount(0);
-          await expect(page.getByTestId(`${config.tableTestIdPrefix}-selection-bar`)).toHaveCount(0);
-          await expect(
-            page.getByTestId(resolveBulkActionsTestIdPrefix(config.tableTestIdPrefix))
-          ).toHaveCount(0);
+          // Portal customers get their own shipment list: ticked rows can be exported and their labels downloaded,
+          // but none of the operator's bulk actions is offered (#1926).
+          expect(await selectFirstTableRow(page)).toBe(true);
+          const portalSelection = page.getByTestId(`${config.tableTestIdPrefix}-selection-bar`);
+          await expect(portalSelection).toContainText("1 selected");
+          await expect(portalSelection.getByRole("button", { name: "Export", exact: true })).toBeVisible();
+          const granted = resolveCapabilitySet(context.me?.capabilities ?? []);
+          const mayDownload = hasCapability(granted, "labels.read") && hasCapability(granted, "labels.download");
+          await expect(portalSelection.getByRole("button", { name: "Download labels", exact: true })).toHaveCount(mayDownload ? 1 : 0);
+          await expectNoOperatorActions(page, config.tableTestIdPrefix);
           await expectNoRuntimeErrors(capture);
           return;
         }

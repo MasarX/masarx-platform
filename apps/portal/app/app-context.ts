@@ -10,6 +10,7 @@ import {
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n";
+import { PortalGate } from "./_frame/gate";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const appBasePath = resolveAppBasePath(appDir);
@@ -31,5 +32,6 @@ export function withPortalConfig<P = DefaultPageProps>(
     render,
     authMode: options?.authMode ?? "required",
     testIdPrefix: options?.testIdPrefix ?? "portal",
+    gate: PortalGate,
   });
 }

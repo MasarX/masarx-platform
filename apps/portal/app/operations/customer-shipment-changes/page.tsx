@@ -1,16 +1,3 @@
-import { CustomerShipmentChangesPage } from "../../_components/customer-shipment-changes-page";
-import { withPortalConfig } from "../../app-context";
+import { changesPage } from "./_parts/changes-page";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(({ appBasePath, appKey }, { searchParams }) => (
-  <CustomerShipmentChangesPage
-    appKey={appKey}
-    appBasePath={appBasePath}
-    searchParams={searchParams}
-    baseHref={`${appBasePath}/operations/customer-shipment-changes`}
-    testIdPrefix="portal-customer-shipment-changes"
-  />
-));
+export default changesPage("/operations/customer-shipment-changes", "all", "portal-customer-shipment-changes");

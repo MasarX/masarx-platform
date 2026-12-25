@@ -656,19 +656,21 @@ describe('FieldOps Android disposable fixture', () => {
       await element(menu).tap();
       // The menu is longer than the small test screen.
       const hub = tab('Hub Pickup');
-      await scrollTo(hub, stage, 'open-hub-pickup');
+      await scrollTo(hub, stage, 'open-hub-pickup', 'mobile-v2-menu-mobile-hub-pickup');
       await element(hub).tap();
 
       stage('single-parcel-release', 'toExist', 'mobile-v2-hub-pickup-queue');
       const first = tab('Select ' + one.customer);
       await waitFor(element(first)).toExist().withTimeout(15_000);
       await waitFor(element(first)).toBeVisible().whileElement(queue).scroll(120, 'right');
+      waitForAndroidBoundsToSettle('mobile-v2-hub-pickup-' + one.queueId);
       await element(first).tap();
       await waitFor(element(releaseText('Release 1 parcel'))).toExist().withTimeout(15_000);
 
       stage('three-parcel-release', 'toExist', 'mobile-v2-hub-pickup-queue');
       const next = tab('Select ' + three.customer);
       await waitFor(element(next)).toBeVisible().whileElement(queue).scroll(120, 'right');
+      waitForAndroidBoundsToSettle('mobile-v2-hub-pickup-' + three.queueId);
       await element(next).tap();
       await waitFor(element(releaseText('Release 3 parcels'))).toExist().withTimeout(15_000);
     }, { driver: 'counter', drivers: [one, three] });

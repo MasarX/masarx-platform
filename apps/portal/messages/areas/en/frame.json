@@ -1,0 +1,139 @@
+{
+  "home": "Home",
+  "menu": {
+    "label": "Main menu",
+    "open": "Open menu",
+    "close": "Close menu",
+    "collapse": "Show icons only",
+    "expand": "Show names"
+  },
+  "theme": {
+    "label": "Theme",
+    "system": "Same as this device",
+    "light": "Light",
+    "dark": "Dark",
+    "hivis": "High visibility"
+  },
+  "scope": {
+    "platform": "All organizations",
+    "tenant": "{hasName, select, yes {All of ⁨{name}⁩} other {The whole organization}}",
+    "client": "{hasName, select, yes {⁨{name}⁩ (client)} other {One client}}",
+    "sender": "{hasName, select, yes {⁨{name}⁩ (sender)} other {One sender}}"
+  },
+  "account": {
+    "title": "Account",
+    "open": "{user}, account",
+    "close": "Close",
+    "name": "Name",
+    "signed-in": "Signed in as",
+    "noEmail": "No email on this account",
+    "org": "Organization",
+    "scope": "You see",
+    "switch": "Work in",
+    "choose": "Choose",
+    "switchFailed": "This could not be opened. Choose another one or try again.",
+    "access": "Your access",
+    "requestAccess": "Ask to change access",
+    "support": "Support",
+    "shortcuts": "Keyboard shortcuts",
+    "signOut": "Sign out",
+    "technical": "Technical details",
+    "details": {
+      "userId": "User ID",
+      "orgId": "Organization ID",
+      "scopeType": "Access level",
+      "scopeId": "Access level ID",
+      "settingsId": "Settings version",
+      "permissions": "Permissions"
+    }
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "group": "Portal",
+    "menu": "Show or hide menu names",
+    "help": "Show these shortcuts"
+  },
+  "states": {
+    "loading": "Loading",
+    "retry": "Try again",
+    "home": "Go to Home",
+    "signOut": "Sign out",
+    "error": {
+      "title": "This page could not load",
+      "text": "Check your connection, then try again. If it keeps happening, contact support.",
+      "reference": "Reference:"
+    },
+    "noAccess": {
+      "title": "You can’t open this page",
+      "text": "Ask your administrator if you need it."
+    },
+    "account": {
+      "title": "Your account could not load",
+      "text": "Try again. If it keeps happening, ask your administrator to check your access."
+    },
+    "notFound": {
+      "title": "Page not found",
+      "text": "The address may be wrong, or the page has moved."
+    }
+  },
+  "titles": {
+    "home": "Home",
+    "signIn": "Sign in",
+    "notFound": "Page not found",
+    "records": "Records",
+    "shipments": "Shipments",
+    "createShipment": "New shipment",
+    "changeDelivery": "Change delivery",
+    "import": "Upload a file",
+    "track": "Track",
+    "labels": "Labels",
+    "labelDesigner": "Label designer",
+    "support": "Support",
+    "routes": "Routes",
+    "exceptions": "Exceptions",
+    "pickups": "Pickups",
+    "deliveryChanges": "Delivery changes",
+    "transfers": "Transfers",
+    "newTransfer": "New transfer",
+    "requests": "Requests",
+    "request": "Request",
+    "newRequest": "New request",
+    "providerWork": "Provider work",
+    "contracts": "Contracts",
+    "contract": "Contract",
+    "settlements": "Settlements",
+    "workPackages": "Work packages",
+    "privatePools": "Private pools",
+    "network": "Network",
+    "reviews": "Reviews",
+    "runs": "Runs",
+    "run": "Run",
+    "templates": "Templates",
+    "template": "Template",
+    "newTemplate": "New template",
+    "access": "Access",
+    "setup": "Setup",
+    "changeSettings": "Change settings",
+    "mapping": "Mapping",
+    "newConnection": "New connection",
+    "activity": "Activity",
+    "actions": "All actions"
+  },
+  "palette": {
+    "keys": "Ctrl K",
+    "keysMac": "⌘ K",
+    "title": "Search",
+    "placeholder": "Tracking number, name or page",
+    "placeholderPages": "Search pages",
+    "results": "Results",
+    "close": "Close search",
+    "recent": "Recent",
+    "shipments": "Shipments",
+    "pages": "Pages",
+    "actions": "Actions",
+    "allShipments": "{count, plural, one {See the # match} other {See all # matches}}",
+    "looking": "Searching",
+    "failed": "We could not search shipments. Try again.",
+    "none": "Nothing matches."
+  }
+}

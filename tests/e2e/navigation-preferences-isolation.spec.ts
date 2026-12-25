@@ -72,6 +72,8 @@ for (const config of appCases) {
 
       const baseUrl = config.baseUrl();
       const sidebar = page.locator(`[data-testid="${config.appKey}-app-shell-sidebar"]`);
+      // The Portal menu stays as icons; the Console hides its sidebar.
+      const collapsed = (config.appKey === "portal" ? ["data-collapsed", "true"] : ["aria-hidden", "true"]) as [string, string];
       const sidebarToggle = page.locator(
         `[data-testid="${config.appKey}-app-shell-sidebar-toggle-main"]`
       );
@@ -85,10 +87,10 @@ for (const config of appCases) {
         scopeType: userA.scope_type ?? null,
       });
       await waitForAppShellHydrated(page, config.appKey);
-      await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).not.toHaveAttribute(...collapsed);
 
       await sidebarToggle.click();
-      await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).toHaveAttribute(...collapsed);
 
       const switchUser = async (user: typeof userA) => {
         await signOut(page, baseUrl, config.authTestId);
@@ -103,10 +105,10 @@ for (const config of appCases) {
       };
 
       await switchUser(userB);
-      await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).not.toHaveAttribute(...collapsed);
 
       await switchUser(userA);
-      await expect(sidebar).toHaveAttribute("aria-hidden", "true");
+      await expect(sidebar).toHaveAttribute(...collapsed);
     });
   });
 }
