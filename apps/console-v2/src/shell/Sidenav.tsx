@@ -191,6 +191,8 @@ export interface SidenavFlyoutProps {
   anchorRect: DOMRect | null;
   onMouseEnter: () => void;
   onMouseLeave?: () => void;
+  /** Keyboard focus left the panel for another control. */
+  onFocusLeave?: () => void;
   onItemPick?: () => void;
 }
 
@@ -199,6 +201,7 @@ export function SidenavFlyout({
   anchorRect,
   onMouseEnter,
   onMouseLeave,
+  onFocusLeave,
   onItemPick,
 }: SidenavFlyoutProps) {
   const location = useLocation();
@@ -226,6 +229,13 @@ export function SidenavFlyout({
       style={style}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      // Focus inside keeps the panel open, so its close delay never removes the focused link.
+      onFocus={onMouseEnter}
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        if (e.relatedTarget) onFocusLeave?.();
+        else onMouseLeave?.();
+      }}
     >
       <div className="sidenav-flyout__title">{navGroupLabel(group, locale, t)}</div>
       {group.items.map((item) => {

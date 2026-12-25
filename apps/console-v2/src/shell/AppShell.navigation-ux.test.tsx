@@ -335,6 +335,22 @@ describe('AppShell navigation permission UX', () => {
     expect(screen.queryByText('Route plans')).not.toBeInTheDocument();
   });
 
+  it('keeps the flyout while focus is inside it and closes it when focus leaves', async () => {
+    renderWithProviders(<AppShell />, { capabilities: ['all'] });
+    const operateButton = await screen.findByRole('button', { name: 'Operate' });
+    act(() => operateButton.focus());
+    const link = (await screen.findByText('Route plans')).closest('a')!;
+    vi.useFakeTimers();
+    act(() => link.focus());
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(link).toHaveFocus();
+    const outside = screen.getAllByRole('button').find((button) => !button.closest('#primary-nav'))!;
+    act(() => outside.focus());
+    expect(screen.queryByText('Route plans')).not.toBeInTheDocument();
+  });
+
   it('#2306 clears a pending flyout close timer when the shell unmounts', async () => {
     const view = renderWithProviders(<AppShell />, {
       capabilities: ['all'],

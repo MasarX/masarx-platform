@@ -506,6 +506,7 @@ export function AppShell({
             anchorRect={flyoutAnchor}
             onMouseEnter={cancelFlyoutClose}
             onMouseLeave={flyoutPersistent ? undefined : scheduleFlyoutClose}
+            onFocusLeave={handleFlyoutItemPick}
             onItemPick={handleFlyoutItemPick}
           />
         ) : null}
