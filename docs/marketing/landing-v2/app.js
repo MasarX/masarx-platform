@@ -847,6 +847,7 @@
     if (c === 'domain_not_allowed') return `${prefix}_status_domain_not_allowed`;
     if (c === 'domain_blocked') return `${prefix}_status_domain_blocked`;
     if (c === 'rate_limited') return `${prefix}_status_rate_limited`;
+    if (c === 'field_too_long') return 'form_status_field_too_long';
     if (c === 'disabled' || c === 'public_intake_not_allowed') return `${prefix}_status_disabled`;
     return `${prefix}_status_error`;
   }
@@ -1695,6 +1696,28 @@
     if (!input) return;
     input.focus({ preventScroll });
     if (typeof input.select === 'function') input.select();
+  }
+
+  // The server decides how many phone digits it checks, 3 to 6. The page text is written for 3.
+  function setPhoneDigits(value) {
+    state.phoneDigits = Number.isInteger(value) && value >= 3 && value <= 6 ? value : 3;
+    applyPhoneDigits(root.lang || 'en');
+  }
+
+  function applyPhoneDigits(lang) {
+    const input = trackVerifyForm && trackVerifyForm.querySelector('input[name="phone_last3"]');
+    if (!input) return;
+    const count = state.phoneDigits || 3;
+    for (const key of ['track_verify_subtitle', 'track_verify_label']) {
+      document.querySelectorAll(`[data-i18n="${key}"]`).forEach((el) => {
+        el.textContent = getText(key, lang).replace('3', String(count));
+      });
+    }
+    input.minLength = 0;
+    input.maxLength = count;
+    input.minLength = count;
+    input.pattern = `[0-9]{${count}}`;
+    input.placeholder = '123456'.slice(0, count);
   }
 
   function resetTrackingFlow({ clearReference = true, scroll = false } = {}) {
@@ -3977,6 +4000,7 @@
         setOwnedTrackingRequestStatus(request, resolveTrackingErrorKey(data?.error?.code), 'error');
         return;
       }
+      setPhoneDigits(data.verification?.phone_digits);
       const movedFocus = setTrackingStage('verify');
       setOwnedTrackingRequestStatus(request, '');
       setFormStatus(trackVerifyStatus, '');
@@ -4242,6 +4266,7 @@
       if (value) el.setAttribute('aria-label', value);
     });
 
+    if (state.phoneDigits && state.phoneDigits !== 3) applyPhoneDigits(next);
     refreshFormStatusesForLang(next);
     applyTrackLinks();
     applyHomeLinks();
