@@ -475,6 +475,9 @@
   border-radius: var(--r-2);
   margin: 8px;
 }
+.kanban__col-body:lang(ar):empty::after {
+  content: 'لا توجد عناصر';
+}
 .kanban__card {
   background: var(--paper-2);
   border: 1px solid var(--line);
