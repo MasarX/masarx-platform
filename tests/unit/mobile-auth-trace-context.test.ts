@@ -102,7 +102,7 @@ describe("mobile trace context instrumentation", () => {
     expect(createClientMock).toHaveBeenCalledWith("https://rpc-proof.invalid", "test-only-key", {
       db: { schema: schema ?? "api" },
       auth: { storage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
-      global: { fetch: expect.any(Function) },
+      global: { headers: { "x-client-info": "fieldops" }, fetch: expect.any(Function) },
     });
   });
 

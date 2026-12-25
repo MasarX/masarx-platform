@@ -13,7 +13,10 @@ const deploy = parse(readFileSync(join(root, '.github/workflows/deploy.yml'), 'u
 const status = (clear, unsettled = 0) =>
   `${clear} {"unsettled_jobs": ${unsettled}, "queued_or_sending": 0, "retained_responses": ${clear === 't' ? 0 : 3}}`;
 
-function drain(mode, reads, { push = 'exit 0' } = {}) {
+const explained = 'webhook_receipt ok=t stale=9 []';
+const unexplained = 'webhook_receipt ok=f stale=1 []';
+
+function drain(mode, reads, { push = 'exit 0', receipt = explained } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'pg-net-drain-'));
   const at = path => join(directory, path);
   const write = (path, content) => {
@@ -36,6 +39,10 @@ function drain(mode, reads, { push = 'exit 0' } = {}) {
     write('bin/psql', `#!/bin/bash
 sql=$(cat)
 if [[ "$sql" == *purge_log_retention_v1* ]]; then echo expire >> "$TRACE"; exit 0; fi
+if [[ "$sql" == *webhook-receipt* ]]; then
+  [[ "$sql" == *prune-webhook-receipt* ]] && echo prune >> "$TRACE" || echo receipt >> "$TRACE"
+  echo '${receipt}'; exit 0
+fi
 echo read >> "$TRACE"
 head -n 1 "$READS"; sed -i 1d "$READS"
 `);
@@ -68,7 +75,7 @@ test.each(['check', 'drain'])('%s leaves a target without the old transport alon
 });
 
 test('check accepts retained receipts but not jobs waiting for one', () => {
-  expect(drain('check', [status('f')])).toMatchObject({ status: 0, trace: ['read'] });
+  expect(drain('check', [status('f')])).toMatchObject({ status: 0, trace: ['read', 'receipt'] });
   const held = drain('check', [status('f', 2)]);
   expect(held).toMatchObject({ status: 1, trace: ['read'], files: migrations });
   expect(held.stderr).toContain('outbound jobs still waiting for a legacy result');
@@ -78,7 +85,13 @@ test('drain applies everything before the retirement, then needs two clear reads
   const result = drain('drain', [status('f'), status('t'), status('f'), status('t'), status('t')]);
   expect(result).toMatchObject({ status: 0, files: migrations, log: `Applying migration ${migrations[0]}...\n` });
   expect(result.trace).toEqual(['read', `push ${migrations[0]} `,
-    ...Array(4).fill(['expire', 'read']).flat()]);
+    ...Array(4).fill(['expire', 'read']).flat(), 'prune']);
+});
+
+test.each(['check', 'drain'])('%s stops on a webhook receipt that retention does not explain', mode => {
+  const result = drain(mode, Array(3).fill(status('t')), { receipt: unexplained });
+  expect(result).toMatchObject({ status: 1, files: migrations });
+  expect(result.stderr).toContain('partition retention does not explain');
 });
 
 test('drain restores the later migrations and expires nothing when its push fails', () => {
@@ -95,7 +108,7 @@ test('drain gives up when receipts stay', () => {
 
 test('the DEV deploy checks before recording an attempt and drains before the full push', () => {
   const order = ['bash scripts/deploy/drain-pg-net.sh check', 'bash scripts/deploy/prepare-executor-plan.sh',
-    'bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"', '"$cli" db push --linked --yes']
+    'bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"',  '"$cli" db push --linked --yes']
     .map(command => deploy.indexOf(command));
   expect(order[0]).toBeGreaterThan(deploy.indexOf('"$cli" link'));
   expect(order).toEqual([...order].sort((a, b) => a - b));

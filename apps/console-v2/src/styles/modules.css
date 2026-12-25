@@ -2599,3 +2599,50 @@ button.activity-row:hover { background: var(--paper-2); }
     min-block-size: 44px;
   }
 }
+
+/* ---------- Plan and billing ---------- */
+.saas-body { padding: 16px; min-width: 0; }
+.saas-body h2 { margin: 0 0 12px; font-size: 15px; }
+.saas-body .muted, .saas-stack .muted { color: var(--ink-3); }
+.saas-stack { display: grid; gap: 16px; min-width: 0; }
+.saas-stack h3, .saas-plan h3 { margin: 0 0 8px; font-size: 14px; }
+.saas-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.saas-section, .saas-fields { min-width: 0; margin: 0; }
+.saas-fields { border: 0; padding: 0; display: grid; column-gap: 12px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.saas-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; }
+.saas-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.saas-actions [aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+.saas-check { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 8px; font-size: 13px; }
+.saas-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-block: 0 12px; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-3); background: var(--paper-2); }
+.saas-stack > .saas-note { margin: 0; }
+.saas-note--warn { border-color: var(--warn); }
+.saas-note ul { width: 100%; margin: 0; padding-inline-start: 18px; }
+.saas-usage, .saas-list, .saas-plan ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.saas-usage__row, .saas-list li, .saas-plan li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.saas-usage__figures { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.saas-usage__track { height: 6px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.saas-usage__fill { display: block; height: 100%; border-radius: 3px; background: var(--good); }
+.saas-usage__fill--warn { background: var(--warn); }
+.saas-usage__fill--danger { background: var(--danger); }
+.saas-plans { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.saas-plan { display: flex; flex-direction: column; align-items: start; gap: 12px; padding: 16px; border: 1px solid var(--line-2); border-radius: var(--r-3); min-width: 0; }
+.saas-plan.is-current { border-color: var(--ink); }
+.saas-plan h3, .saas-plan p { margin: 0; }
+.saas-plan ul { width: 100%; flex: 1; gap: 8px; align-content: start; }
+.saas-plan__price { font-size: 18px; font-weight: 600; }
+.saas-invoice { display: grid; gap: 16px; }
+.saas-invoice h2 { margin: 0; font-size: 18px; }
+.saas-invoice p { margin: 0; }
+.saas-invoice__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.saas-invoice__parties { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); overflow-wrap: anywhere; }
+.saas-invoice table { width: 100%; border-collapse: collapse; }
+.saas-invoice th, .saas-invoice td { padding: 10px 0; border-bottom: 1px solid var(--line); text-align: start; font-weight: 400; vertical-align: top; }
+.saas-invoice td { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.saas-invoice__total th, .saas-invoice__total td { font-weight: 600; font-size: 15px; }
+@media print {
+  body:has(.saas-invoice) * { visibility: hidden; }
+  .saas-invoice, .saas-invoice * { visibility: visible !important; }
+  /* The side panel is moved with a transform, which would hold the invoice inside it. */
+  .drawer:has(.saas-invoice) { transform: none !important; animation: none !important; position: absolute; inset: 0; width: 100%; max-width: none; height: auto; overflow: visible; }
+  .saas-invoice { position: absolute; inset-block-start: 0; inset-inline: 0; padding: 0; color: #000; background: #fff; }
+}

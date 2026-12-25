@@ -1,12 +1,4 @@
-// audit.test.tsx — capability-denied flow + range-window smoke + canonical
-// resource reconciliation (Wave 6 W6-3) for the audit module.
-//
-// Wave 6 W6-3 reconciliation: this module now consumes
-// `useResourceList<AuditTableChangeRow>('audit_table_changes')` against the
-// canonical SSOT (public.audit_table_changes from
-// supabase/migrations/202512011211_audit_table_changes.sql). The capability
-// key remains `audit_log.read` (canonical, declared in
-// supabase/migrations/202601022113_access_control_policy_core.sql:215,241).
+// audit.test.tsx: the page's permission, and the `audit_table_changes` read behind its record changes tab.
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -34,22 +26,12 @@ describe('AuditModule', () => {
     });
   });
 
-  it('renders the audit log surface (page header + window pill) when capability is present', async () => {
+  it('opens on the activity tab when capability is present', async () => {
     renderWithProviders(<AuditModule />, { capabilities: ['all'] });
-    // Page header titleAccent + plain.
     await waitFor(() => {
       expect(screen.getByText('Audit')).toBeTruthy();
     });
-    // Window pill from J pass.
-    expect(screen.getByText(/window · /)).toBeTruthy();
-  });
-
-  it('renders the operator-facing audit activity pill without raw registry names', async () => {
-    renderWithProviders(<AuditModule />, { capabilities: ['all'] });
-    await waitFor(() => {
-      expect(screen.getByText(/Audit activity · governed access/)).toBeTruthy();
-      expect(document.body.textContent ?? '').not.toMatch(/audit_table_changes · audit_log\.read/i);
-    });
+    expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
   });
 });
 

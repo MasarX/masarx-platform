@@ -4041,6 +4041,7 @@ export const capabilities = [
   // edit drafts without holding the broadcast/refund authority.
   'billing.read', 'billing.write',
   'invoices.send', 'invoices.refund',
+  'saas_billing.read', 'saas_billing.write', 'saas_plans.read', 'saas_plans.write',
   // CLAIM-CATALOG-OFFERINGS — service catalog capability gates. Canonical
   // backend SSOT for writes is `agreements.write` per
   // supabase/migrations/202601300120_rbac_catalog_coverage_write_gates_v1.sql

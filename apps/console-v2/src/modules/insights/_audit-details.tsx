@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import { fillNodes, useI18n } from '@/lib/i18n';
 import { prettyOperatorJson } from '@/lib/operator-redaction';
-import type { AuditTableChangeRow } from './audit';
+import type { AuditTableChangeRow } from './_audit-records';
 import { fieldChanges, type AuditChangeWords } from './_audit-change';
 import { CurlBlock } from './_components';
 import { buildCurlGet } from './_shared';

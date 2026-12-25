@@ -4,6 +4,8 @@ set -euo pipefail
 # The pg_net retirement migration refuses to run while the old transport still holds receipts.
 # A target that skipped the cutover release writes one each minute until the cutover is applied,
 # so apply everything before the retirement, let the last request land, then expire the receipts.
+# The retirement also compares the webhook follow-up receipt with the executor plan, so drop the
+# partitions that retention has moved away since that receipt was written.
 mode=${1:-}
 cli=${2:-}
 output=${3:-}
@@ -62,6 +64,14 @@ printf 'pg_net_drain=%s\n' "$status"
 if [[ "$mode" == check ]]; then
   # Unread results belong to a caller, so expiring them needs a person. Stop before the push starts.
   [[ "$status" == *'"unsettled_jobs": 0'* ]] || refuse 'found outbound jobs still waiting for a legacy result.'
+  receipt="$(target_psql <<'SQL'
+BEGIN READ ONLY;
+\i scripts/deploy/webhook-receipt-delta.sql
+COMMIT;
+SQL
+)" || refuse 'could not read the webhook follow-up receipt.'
+  printf '%s\n' "$receipt"
+  [[ "$receipt" == 'webhook_receipt ok=t '* ]] || refuse 'found a webhook follow-up receipt that partition retention does not explain.'
   exit 0
 fi
 
@@ -101,7 +111,13 @@ SQL
   printf 'pg_net_drain=%s\n' "$status"
   if [[ "$status" == t\ * ]]; then
     clear=$((clear + 1))
-    (( clear < 2 )) || exit 0
+    (( clear >= 2 )) || continue
+    receipt="$(target_psql <<< '\i scripts/deploy/prune-webhook-receipt.sql')" ||
+      refuse 'could not re-seal the webhook follow-up receipt.'
+    printf '%s\n' "$receipt"
+    [[ "$receipt" == 'webhook_receipt ok=t '* ]] ||
+      refuse 'found a webhook follow-up receipt that partition retention does not explain.'
+    exit 0
   else
     clear=0
   fi

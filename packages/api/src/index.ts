@@ -581,6 +581,25 @@ export type UiShipmentTimeline = {
   timeline_events?: UiShipmentTimelineEvent[] | null;
 };
 
+/** One published version, with only the changes the server shows to this person. */
+export type UiRelease = {
+  id: string;
+  version: string;
+  title: string;
+  title_ar: string;
+  summary: string;
+  summary_ar: string;
+  published_at: string;
+  changes: { kind: string; area: string; title: string; title_ar: string; body: string; body_ar: string }[];
+};
+
+export type UiReleaseList = {
+  total: number;
+  /** When this person last opened the releases page; null before the first visit. */
+  seen_at: string | null;
+  releases: UiRelease[];
+};
+
 export type UiShipmentChangeRequestType = "reschedule_date" | "location_change";
 
 /** What a sender may ask to change on one of their shipments, and what was asked before. */

@@ -121,6 +121,8 @@ export const ROUTE_ICONS = {
   '/platform/config': 'settings',
   '/platform/access': 'shield',
   '/platform/organizations': 'building',
+  '/platform/subscription': 'wallet',
+  '/platform/plans': 'layers',
   '/platform/onboarding-readiness': 'check',
   '/platform/mobile-policy': 'shield',
   '/platform/labels': 'file',
@@ -131,6 +133,7 @@ export const ROUTE_ICONS = {
   '/platform/commands': 'cmd',
   '/platform/alerts': 'bell',
   '/platform/feature-flags': 'flag',
+  '/platform/releases': 'history',
   '/support/cases': 'message',
   '/platform/users': 'user',
 } as const satisfies Record<RoutePath, string>;
