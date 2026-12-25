@@ -1377,7 +1377,8 @@ describe('ImportsModule (W16-5)', () => {
     expect(within(drawer).getByText('Import Operator')).toBeInTheDocument();
     expect(within(drawer).getByText('Queued')).toBeInTheDocument();
     const table = await screen.findByTestId('imports-table-wrap');
-    expect(table.querySelector('[aria-label="Open import_jobs imp_test_001"]')).toBeInTheDocument();
+    expect(table.querySelector('tr[aria-label="Open Shipments"]')).toBeInTheDocument();
+    expect(table.querySelector('[aria-label*="imp_test_001"], [aria-label*="import_jobs"]')).toBeNull();
     expect(within(table).getByText('Shipments')).toBeInTheDocument();
     expect(within(table).getByText('API')).toBeInTheDocument();
     expect(within(table).getByText('Queued')).toBeInTheDocument();

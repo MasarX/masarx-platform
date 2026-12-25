@@ -516,8 +516,10 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
       expect(requestReadsAfter).toBeGreaterThan(requestReadsBefore);
     });
     await waitFor(() => {
-      expect(screen.getByRole('row', { name: /req_requests_auto_tail/i })).toBeTruthy();
-      expect(screen.getByText('/api/ship/request/by-email')).toBeTruthy();
+      // The row is named by what it shows; the raw request id stays out of its accessible name.
+      const row = screen.getByText('/api/ship/request/by-email').closest('tr');
+      expect(row?.getAttribute('aria-label')).toBe('Open Available');
+      expect(screen.queryByRole('row', { name: /req_requests_auto_tail/i })).toBeNull();
       expect(screen.getByText('API Gateway auto tail source')).toBeTruthy();
     });
     expect(screen.getByTestId('api-gateway-live-toggle').textContent ?? '').not.toMatch(/Pause/);
