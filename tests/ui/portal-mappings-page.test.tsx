@@ -51,10 +51,10 @@ describe("PortalMappingsPage", () => {
       locale: "ar",
     });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "التكاملات",
+      "ربط الحقول",
     );
     expect(
-      screen.getByText(/حسابك لا يسمح بعرض التكاملات/),
+      screen.getByText(/لا يتيح لك دورك عرض عمليات الربط المحفوظة/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "ربط جديد" }),
@@ -68,7 +68,7 @@ describe("PortalMappingsPage", () => {
       mappingName({
         mapping_key: `tabular_import::shipments::daily-sheet::${id}`,
       }),
-    ).toBe("daily sheet");
+    ).toBe("Daily sheet");
     expect(
       mappingName({
         mapping_key: `integration_plugin:${id}:source`,

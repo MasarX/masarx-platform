@@ -37,7 +37,12 @@
     "route_run": "مسار توصيل",
     "basket": "سلة",
     "branch": "فرع",
-    "alert_rule": "تنبيه"
+    "alert_rule": "تنبيه",
+    "domain_event": "تغيير",
+    "scan_event": "مسح",
+    "settings_version": "الإعدادات",
+    "tabular_import_run": "استيراد",
+    "workflow_run_trigger": "ربط بين مسارين"
   },
   "status": {
     "queued": "بانتظار الإرسال",
@@ -58,12 +63,27 @@
     "reused_existing_shipment": "كانت موجودة",
     "approved": "موافق عليه",
     "rejected": "مرفوض",
-    "no_alert": "لا تنبيه"
+    "no_alert": "لا تنبيه",
+    "archived": "مؤرشف",
+    "cloned": "منسوخ",
+    "curated_network": "مزوّدون مختارون",
+    "private_pool": "مجموعة خاصة",
+    "enqueued": "بانتظار الإرسال",
+    "processing": "قيد التنفيذ",
+    "checkpoint_accepted": "مقبول",
+    "reassigned": "منقول",
+    "resorted": "أُعيد الفرز",
+    "unassigned": "غير مُسند",
+    "updated": "محدَّث",
+    "unsupported_trigger_source": "غير مدعوم"
   },
   "notes": {
     "shipment_created_notification_enqueued": "رسالة عن الشحنة الجديدة",
     "request_created": "تم إنشاء الطلب",
-    "request_published": "تم نشر الطلب"
+    "request_published": "تم نشر الطلب",
+    "request_release_updated": "تغيّرت إمكانية الرؤية",
+    "request_reopened": "أُعيد فتح الطلب",
+    "assigned": "مُسند"
   },
   "events": {
     "comms_sms": "رسالة نصية",
@@ -110,6 +130,32 @@
     "shipment_action_status_change": "تغيّرت حالة الشحنة",
     "shipment_action_customer_change_applied": "تم تطبيق تغيير المستلم",
     "shipment_action_delivery_slot_reserved": "تم حجز موعد التوصيل",
-    "shipment_action_delivery_attempt": "محاولة توصيل"
+    "shipment_action_delivery_attempt": "محاولة توصيل",
+    "dispatch_reassign_stops": "نُقلت التوقفات إلى سائق آخر",
+    "domain_event_dispatch": "أُرسل التغيير إلى بقية أجزاء النظام",
+    "imports_cancel_ui_cancel_tabular_import_run": "أُلغي الاستيراد",
+    "tabular_import_run_canceled": "أُلغي الاستيراد",
+    "manual_review_resolve_task": "اتُّخذ قرار المراجعة",
+    "marketplace_request_policy_request_reopen": "أُعيد فتح طلب السوق",
+    "marketplace_visibility_policy_request_release_state": "تغيّر من يمكنه رؤية طلب السوق",
+    "settings_change_requested": "طُلب تغيير الإعدادات",
+    "settings_request": "طُلب تغيير الإعدادات",
+    "settings_resolution_basket_assign": "اختيرت السلة حسب الإعدادات",
+    "settings_resolution_shipment_resort": "أُعيد فرز الشحنة",
+    "shipment_action_basket_assigned": "وُضعت الشحنة في سلة",
+    "shipment_action_delete": "حُذفت الشحنة",
+    "shipment_action_exception": "سُجّلت مشكلة على الشحنة",
+    "shipment_action_modify": "عُدّلت الشحنة",
+    "task_completed_dispatch_reattempt_delivery": "جُدولت محاولة توصيل أخرى",
+    "task_completion_effects": "حُدّثت الشحنة بعد إتمام المهمة",
+    "task_unassign": "سُحبت المهمة من السائق",
+    "warehouse_receive": "استُلمت في المستودع",
+    "warehouse_reconcile": "طُوبق جرد المستودع",
+    "warehouse_record_scan_event": "مُسحت في المستودع",
+    "workflow_binding_workflow_run_trigger_create": "رُبط مسار عمل لبدء مسار آخر",
+    "workflow_run_trigger_created": "رُبط مسار عمل لبدء مسار آخر",
+    "workflow_binding_workflow_template_status_transition": "تغيّرت حالة مسار العمل",
+    "workflow_template_cloned": "نُسخ مسار العمل",
+    "workflows_template_clone_ui_create_workflow_template": "نُسخ مسار العمل"
   }
 }

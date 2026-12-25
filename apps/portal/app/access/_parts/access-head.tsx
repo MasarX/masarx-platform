@@ -16,11 +16,9 @@ const TABS = [
 /** One Access page in three addresses: my access, who can do what, and a change request. */
 export function AccessHead({
   current,
-  actions,
   sub,
 }: {
   current: (typeof TABS)[number]["key"];
-  actions?: React.ReactNode;
   sub?: React.ReactNode;
 }) {
   const t = useTranslations("portal.settings.access");
@@ -34,7 +32,7 @@ export function AccessHead({
   );
   return (
     <>
-      <PageHead title={t("title")} sub={sub} actions={actions} />
+      <PageHead title={t("title")} />
       {tabs.length > 1 ? (
         <nav
           aria-label={t("title")}
@@ -44,6 +42,7 @@ export function AccessHead({
             <Link
               key={tab.key}
               href={href(tab.path)}
+              data-testid={`portal-access-tab-${tab.key}`}
               aria-current={tab.key === current ? "page" : undefined}
               className={cn(
                 "inline-flex min-h-[44px] items-center whitespace-nowrap border-b-2 px-3 font-medium no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent",
@@ -57,6 +56,7 @@ export function AccessHead({
           ))}
         </nav>
       ) : null}
+      {sub ? <p className="text-ui-muted">{sub}</p> : null}
     </>
   );
 }

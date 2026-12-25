@@ -38,9 +38,6 @@ export default portalPage(async ({ me, appBasePath, locale }) => {
           (arabic && command.label_ar?.trim()) ||
           command.label?.trim() ||
           command.key,
-        // An English sentence helps nobody reading Arabic; the name and what it needs still show.
-        description:
-          (arabic ? command.description_ar : command.description)?.trim() || "",
         state: !hasCapability(capabilities, command.capability)
           ? "noPermission"
           : read === "unavailable"
@@ -59,8 +56,7 @@ export default portalPage(async ({ me, appBasePath, locale }) => {
           .join("/"),
         reference: formatCommandBackendReference(command) ?? "",
       };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label, locale));
+    });
   return (
     <ActionList
       rows={rows}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { ActionLink, Chip, Facts, PageHead, Screen, type Tone } from "../../_kit";
+import { ActionLink, Chip, Facts, Screen, type Tone } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row } from "../../_kit/client";
 import { NotAllowed, WorkflowSections } from "./bits";
 import { text, useWorkflows } from "./data";
@@ -40,10 +40,6 @@ export function TemplateList() {
 
   return (
     <Screen data-testid={`portal-workflow-templates-${workflows.error ? "error" : "ready"}`}>
-      <PageHead
-        title={t("title")}
-        actions={write ? <ActionLink kind="main" icon="plus" href={href("/workflows/templates/new")}>{t("new")}</ActionLink> : null}
-      />
       <WorkflowSections current="workflows" />
       <Workbench
         id="workflows"

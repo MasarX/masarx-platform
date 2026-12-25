@@ -12,6 +12,8 @@ import { useWorkflows } from "./data";
 import { readable, useWorkflowNames } from "./names";
 import { mergeTrace, type TraceEvent } from "./trace-events";
 
+const TRACE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 /** Everything recorded for one request, from the three logs, as one list. */
 export function TraceView({ correlationId }: { correlationId: string }) {
   const t = useTranslations("portal.trace");
@@ -24,7 +26,8 @@ export function TraceView({ correlationId }: { correlationId: string }) {
   const trace = useQuery({
     queryKey: ["portal-trace", correlationId],
     enabled: allowed,
-    queryFn: () => createUiClient().getTrace(correlationId),
+    // A mistyped link has no records; the server would answer it with an error.
+    queryFn: async () => (TRACE_ID.test(correlationId) ? createUiClient().getTrace(correlationId) : null),
   });
   const rows = React.useMemo(() => mergeTrace(trace.data), [trace.data]);
   if (!allowed) return <NotAllowed title={t("title")} testId="portal-trace-blocked" />;

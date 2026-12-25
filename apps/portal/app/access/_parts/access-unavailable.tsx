@@ -11,13 +11,11 @@ export function AccessUnavailable({
   current,
   denied = false,
   detail,
-  actions,
   testId,
 }: {
   current: "mine" | "roles" | "request";
   denied?: boolean;
   detail?: string | null;
-  actions?: React.ReactNode;
   testId: string;
 }) {
   const t = useTranslations("portal.settings.access");
@@ -25,7 +23,7 @@ export function AccessUnavailable({
   const [waiting, start] = React.useTransition();
   return (
     <Screen>
-      <AccessHead current={current} actions={actions} />
+      <AccessHead current={current} />
       <Notice
         data-testid={testId}
         tone={denied ? "info" : "danger"}
@@ -47,7 +45,7 @@ export function AccessUnavailable({
           {denied ? t("denied.title") : t("failed")}
         </p>
         {denied ? <p>{t("denied.next")}</p> : null}
-        {detail ? <p className="mt-1 text-[13px]">{detail}</p> : null}
+        {detail && !denied ? <p className="mt-1 text-[13px]">{detail}</p> : null}
       </Notice>
     </Screen>
   );

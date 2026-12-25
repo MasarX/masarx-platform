@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import {
-  ActionLink,
   Blank,
   Card,
   Chip,
@@ -11,7 +10,6 @@ import {
   Screen,
   Technical,
 } from "../../_kit";
-import { usePortal } from "../../_kit/client";
 import { AccessHead } from "./access-head";
 import { normalizePolicy } from "./access-model";
 import { RoleTable } from "./role-table";
@@ -23,24 +21,6 @@ export type PolicyInfo = {
   scopeReference: string | null;
   settingsReference: string | null;
 };
-
-export function RequestChange() {
-  const t = useTranslations("portal.settings.access");
-  const { can, href } = usePortal();
-  if (can("access_policy.request")) {
-    return (
-      <ActionLink
-        href={href("/access-policy/request")}
-        kind="main"
-        icon="edit"
-        data-testid="portal-access-policy-request"
-      >
-        {t("tabs.request")}
-      </ActionLink>
-    );
-  }
-  return null;
-}
 
 export function PolicyView({
   policy,
@@ -70,7 +50,6 @@ export function PolicyView({
             })}
           </span>
         }
-        actions={<RequestChange />}
       />
       <RoleTable policy={policy} testId="portal-access-policy-roles" />
       <div className="grid items-start gap-4 lg:grid-cols-2">

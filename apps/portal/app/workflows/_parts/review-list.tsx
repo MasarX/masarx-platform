@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
+import { useToast } from "@masarx/ui/client";
 import { ActionLink, Chip, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row } from "../../_kit/client";
 import { NotAllowed } from "./bits";
@@ -16,6 +17,7 @@ export function ReviewList({ userId, mineFirst }: { userId: string | null; mineF
   const words = useReviewWords();
   const format = useFormat();
   const { can, href } = usePortal();
+  const { toast } = useToast();
   const [decision, setDecision] = React.useState<{ outcome: Outcome; tasks: Row[] } | null>(null);
   const prefix = mineFirst ? "portal-manual-review-tasks" : "portal-manual-review-queue";
   if (!can("manual_review.read")) return <NotAllowed title={t("title")} testId={`${prefix}-blocked`} />;
@@ -25,6 +27,7 @@ export function ReviewList({ userId, mineFirst }: { userId: string | null; mineF
   const decideMany = (outcome: Outcome) => (rows: Row[]) => {
     const tasks = rows.filter((row) => !isDecided(row));
     if (tasks.length) setDecision({ outcome, tasks });
+    else toast({ tone: "neutral", title: t("decide.already") });
   };
 
   return (
@@ -57,7 +60,7 @@ export function ReviewList({ userId, mineFirst }: { userId: string | null; mineF
         groups={["task_type", "status"]}
         columns={[
           { key: "task_type", label: t("columns.type"), sortable: true, value: (row) => words.type(row.task_type) },
-          { key: "reason", label: t("columns.why"), width: "12rem", value: (row) => words.reason(row.reason) },
+          { key: "reason", label: t("columns.why"), width: "18rem", value: (row) => words.reason(row.reason) },
           { key: "shipment_id", label: t("columns.shipment"), cell: (row) => <Shipment task={row} /> },
           {
             key: "status",

@@ -91,7 +91,7 @@ Sources:
 | Public tracking requests | `/operations/public-tracking-requests` | loading, empty, error, denied, stale | Public tracking support-case queue for ops review. |
 | Workflow bindings | `/workflows/bindings` | loading, empty, error, denied, stale, submitted | Binding inventory, resolved scope provenance, clone override, reset, and studio deep-link workspace. |
 | Provider auth | `/integrations/provider-auth` | loading, empty, error, denied | Provider auth configuration surface. |
-| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Shared artifact-driven mapping studio for runtime mappings and governed drafts. |
+| New mapping | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Shared artifact-driven mapping studio for runtime mappings and governed drafts. |
 | Universal import | `/imports/new` | loading, error, denied, submitted, stale | Shared resource import workspace that preselects the current table, auto-stages CSV/XLSX dry-runs, and persists reusable profiles plus import reports. |
 | Integration plugins | `/integrations/plugins` | loading, empty, error, denied, stale | Tenant integration plugin catalog and lifecycle overview. |
 | Integration health | `/integrations/health` | loading, empty, error, denied | Integration health and component status. |
@@ -145,13 +145,18 @@ Sources:
 | Track | `/tracking` | loading, empty, error, signed out | One or more numbers (up to 50); a card per shipment with status, progress, last shipment event and delivery day, then the numbers not found. Customer-safe fields only, limited by the signed-in role; staff also get the Console handoff. `?id=` opens the shipment. |
 | Change delivery | `/resources/shipments/change?id=:shipment_id` | loading, error, denied, submitted | A sender asks for a new day or a new address on one shipment through `shipment_change_request_submit_v1`, sees why a change is closed, and follows earlier requests. Staff who can change shipments go to `/operations/shipment-amend-cancel`. |
 | Customer delivery signing | `/delivery-signing` | loading, ready, submitted, expired, error | Customer opens the task signing link and submits a signature to the private proof intake. The page supports Arabic, right-to-left layout, and keyboard controls. |
-| All actions | `/commands` | loading, empty, error, denied | Every action the product knows, whether this person may start it here, and what it needs. |
+| All actions | `/commands` | loading, empty, error, denied | Every action by its plain name and area, whether this person may start it here, and what it needs. |
 | Shipment create command | `/commands/shipments.create` | redirect | Opens `/resources/shipments/new` and keeps the query string. |
+<<<<<<< HEAD
 | Labels | `/labels` | loading, empty, error, denied | Ready, unfinished and failed labels the role can read. Chosen labels download, or open in a new tab to print, as one PDF through `/api/resource-download`. `/resources/labels` without an `id` opens this page. |
 | Label designer | `/labels/designer` | loading, error, denied, larger screen needed on phones | List of designs, label editor, and draft, check, publish and image tools. Images and previews show their own error state when their service does not answer. |
+=======
+| Labels | `/labels` | loading, empty, error, denied | Ready, unfinished and failed labels the role can read. Chosen labels download, or open in a new tab to print, as one PDF through `/api/resource-download`. |
+| Label designer | `/labels/designer` | loading, error, denied, larger screen needed on phones | List of designs, label editor that shows the label as it prints, item list with a side panel, and draft, check, publish and image tools. Images and previews show their own error state when their service does not answer. |
+>>>>>>> origin/claude/portal-polish-admin
 | Support | `/help` | loading, empty, error | Answers to everyday tasks, limited to what the person can do, and their open change requests. Works signed out. Support contacts are not shown: no setting holds them. |
-| Mapping studio entrypoint | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
-| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
+| Mapping | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
+| New mapping | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
 | Universal import | `/imports/new` | loading, error, denied, submitted, stale | Senders and client admins upload shipments: choose a file, fix rows, create, download failed rows. Staff import any allowed table with a matching step, saved profiles, and import reports. The run id stays in the address (`run`), so a reload returns to the same upload. |
 | Access: my access | `/access` | loading, empty, error, denied | What this person can do, in plain words with search. |
 | Access: who can do what | `/access-policy` | loading, empty, error, denied | Roles and permissions as a searchable table, with exceptions and the role of each account type. |
@@ -186,8 +191,13 @@ Sources:
 | Duplicate workflows | `/workflows/overlaps` | loading, empty, no match, error, denied | Workflows with exactly the same steps; a tab of Templates. |
 | Templates | `/workflows/templates` | loading, empty, no match, error, denied | Workflow list with views for own, on, drafts and off. |
 | New template | `/workflows/templates/new` | loading, error, denied, submitted | Empty workflow or a copy of one (`?clone=:template_id`). |
+<<<<<<< HEAD
 | Template | `/workflows/templates/:template_id` | loading, error, not found, denied, read-only, submitted | Ordered steps with a step panel, flow view, what starts it, its runs, duplicates, test run and status change with a reason. |
 | When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a closed list shows which events can be changed; a tab of Templates. |
+=======
+| Template | `/workflows/templates/:template_id` | loading, error, not found, denied, read-only, submitted | Steps in running order as a list or a simple flow, step panel with settings and rules as sentences, what starts it as a list with a side panel, its runs, duplicates, test run and status change with a reason. |
+| When workflows run | `/workflows/bindings` | loading, empty, error, denied, read-only, submitted | Which workflow runs at each event, make your own or go back to the default; a tab of Templates. |
+>>>>>>> origin/claude/portal-polish-admin
 | Runs | `/workflows/runs` | loading, empty, no match, error, denied | Runs with failed, running and done views, and try again. |
 | Run | `/workflows/runs/:run_id` | loading, error, denied | Steps in order, files, and run again. |
 | Trace | `/observability/trace/:correlation_id` | loading, empty, error, denied | Everything recorded for one request as one list, with a problems view. |

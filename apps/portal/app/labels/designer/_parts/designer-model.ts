@@ -86,6 +86,11 @@ export function readFields(json: string) {
             label: text(item.label, item.label_en),
             label_ar: text(item.label_ar),
             type: text(item.type, item.data_type),
+            group: text(item.group) ?? "",
+            example:
+              typeof item.example === "string" || typeof item.example === "number"
+                ? String(item.example)
+                : "",
           },
         ]
       : [];
