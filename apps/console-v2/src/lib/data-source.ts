@@ -7759,6 +7759,25 @@ export const pickup_failures_list_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchA
 
 export const create_pickup_request_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.create_pickup_request_v1);
 
+/** pickup_request_id is the shipment id of the request; the window is two instants. */
+export interface PickupRescheduleInput {
+  pickup_request_id: string;
+  window_start_at: string;
+  window_end_at: string;
+  reason: string;
+  idempotency_key?: string;
+  dry_run?: boolean;
+}
+export interface PickupRescheduleResult {
+  ok: boolean;
+  changed?: boolean;
+  window_start_at?: string;
+  window_end_at?: string;
+  /** Waves whose stop moves with the request. */
+  route_run_ids?: string[];
+  error?: { code?: string };
+}
+export const pickup_request_reschedule_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.pickup_request_reschedule_v1);
 export const create_pickup_wave_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.create_pickup_wave_v1);
 export const assign_pickup_wave_v1 = /* @__PURE__ */ lazyAdapter(loadDispatchAdapter, adapter => adapter.assign_pickup_wave_v1);
 
@@ -10525,7 +10544,7 @@ export const api = {
   ui_confirm_route_run_departure_v1, route_run_scan_out_reconciliation_v1,
   // Pickups
   pickup_requests_list_v1, pickup_waves_list_v1, pickup_failures_list_v1,
-  create_pickup_request_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
+  create_pickup_request_v1, pickup_request_reschedule_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
   // NDR
   ui_execute_dispatch_exception_resolution_v1,
   // Returned to branch

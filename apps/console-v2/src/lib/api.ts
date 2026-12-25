@@ -650,6 +650,8 @@ export const pickup_failures_list_v1 = <T extends Record<string, unknown> = Reco
 ): Promise<{ rows: T[]; total: number }> =>
   ds.pickup_failures_list_v1(filter) as Promise<{ rows: T[]; total: number }>;
 export const create_pickup_request_v1 = (payload: unknown) => ds.create_pickup_request_v1(payload);
+export type { PickupRescheduleInput, PickupRescheduleResult } from './data-source';
+export const pickup_request_reschedule_v1 = (input: ds.PickupRescheduleInput) => ds.pickup_request_reschedule_v1(input);
 export const create_pickup_wave_v1 = (payload: unknown) => ds.create_pickup_wave_v1(payload);
 export const assign_pickup_wave_v1 = (waveId: string, target: unknown) => ds.assign_pickup_wave_v1(waveId, target);
 
@@ -3281,7 +3283,7 @@ export const api = {
   route_plan_validate_constraints_v1,
   ui_execute_route_run_assign_v1, ui_execute_route_run_assignment_response_v1, ui_execute_route_stop_reassign_v1,
   ui_confirm_route_run_departure_v1, route_run_scan_out_reconciliation_v1,
-  pickup_requests_list_v1, pickup_waves_list_v1, pickup_failures_list_v1, create_pickup_request_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
+  pickup_requests_list_v1, pickup_waves_list_v1, pickup_failures_list_v1, create_pickup_request_v1, pickup_request_reschedule_v1, create_pickup_wave_v1, assign_pickup_wave_v1,
   ui_execute_dispatch_exception_resolution_v1, record_scan_event_v1,
   warehouse_transfer_execute_v1, transition_warehouse_transfer_v1, return_to_branch_shipments_v1,
   resolve_ndr_branch_next_action_v1,

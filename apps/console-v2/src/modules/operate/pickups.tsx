@@ -23,12 +23,12 @@
 //     ledger versions.
 //   • removed unbacked "Mark as resolved" failure action (no backing RPC).
 //   • wired "Add to wave…" → opens picker and calls create_pickup_wave_v1.
-//   • wired "Reschedule pickup" → shipment_amend_cancel_v1(op:'reschedule').
+//   • wired "Reschedule pickup" → pickup_request_reschedule_v1.
 //   • wired "Open wave detail" → drawer with route_run summary + bulk actions.
 //   • wired "Retry now" / Bulk retry on failures → create_pickup_wave_v1.
 //   • wired "Open original request" → hash deep-link to /operate/shipments.
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -40,10 +40,7 @@ import {
   usePickupRequests,
   usePickupWaves,
   usePickupFailures,
-  useShipmentAmendCancel,
   useCompleteResourceList,
-  // W54-C — strict canonical settings policy resolver for default windows.
-  useResolveSettings,
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
@@ -51,13 +48,13 @@ import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { calendarDateInstant, dateInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { isInternalId, nameOrWord } from '@/lib/display-text';
 import { formatRunDisplayId } from '@/lib/run-display-id';
 import { compactReferenceToken } from './shipment-display';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { createPickupWaveStrict, type CreatePickupWaveResult } from './pickup-commands';
+import { PickupRescheduleForm } from './pickup-reschedule-form';
 import { CreatePickupRequestBody, type PickupRequestReadback } from './pickup-request-form';
 import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
 import { usePhoneRows } from './use-phone-rows';
@@ -106,6 +103,7 @@ interface PickupRequestRow extends Record<string, unknown> {
   tracking_number?: string | null;  // SSOT: pickup_requests_list_v1.tracking_number
   client_reference_number?: string | null; // SSOT: pickup_requests_list_v1.client_reference_number
   requested_window_start_at: string; // SSOT: pickup_requests_list_v1.requested_window_start_at (canonical)
+  requested_window_end_at?: string | null; // SSOT: pickup_requests_list_v1.requested_window_end_at (canonical)
   box_count: number;                // SSOT: pickup_requests_list_v1.box_count (canonical)
   status: string;                   // SSOT: pickup_requests_list_v1.status (canonical)
 }
@@ -192,7 +190,6 @@ export function PickupsModule() {
   const requests = usePickupRequests<PickupRequestRow>();
   const waves = usePickupWaves<PickupWaveRow>();
   const failures = usePickupFailures<PickupFailureRow>();
-  const amend = useShipmentAmendCancel();
 
   useEffect(() => {
     if (activeTab === 'requests') {
@@ -303,7 +300,6 @@ export function PickupsModule() {
             }}
             modal={modal}
             drawer={drawer}
-            amend={amend}
             onOpenShipment={openShipmentContext}
             requestReadback={requestReadback}
           />
@@ -373,7 +369,6 @@ function RequestsTab({
   onChanged,
   modal,
   drawer,
-  amend,
   onOpenShipment,
   requestReadback,
 }: {
@@ -384,7 +379,6 @@ function RequestsTab({
   onChanged: () => void | Promise<unknown>;
   modal: ReturnType<typeof useModal>;
   drawer: ReturnType<typeof useDrawer>;
-  amend: ReturnType<typeof useShipmentAmendCancel>;
   onOpenShipment: (shipmentId: string) => void;
   requestReadback: PickupRequestReadback | null;
 }) {
@@ -480,12 +474,12 @@ function RequestsTab({
     modal.open({
       title: fill(t('pickups.requests.rescheduleTitle'), { id: pickupReference(r, t) }),
       body: (
-        <ReschedulePickupBody
+        <PickupRescheduleForm
           request={r}
-          amend={amend}
+          onCancel={modal.close}
           onDone={() => {
             modal.close();
-            onChanged();
+            void onChanged();
           }}
         />
       ),
@@ -731,136 +725,6 @@ function waveBranchLabel(w: PickupWaveRow, branchLabelById?: Map<string, string>
 function waveDriverLabel(w: PickupWaveRow, driverLabelById?: Map<string, string>, t: Translate = englishT): string {
   if (!w.driver_user_id) return t('pickups.waves.unassigned');
   return w.driver_label || driverLabelById?.get(w.driver_user_id) || nameOrWord(w.driver_user_id, t('pickups.waves.unnamedDriver'));
-}
-
-function ReschedulePickupBody({
-  request,
-  amend,
-  onDone,
-}: {
-  request: PickupRequestRow;
-  amend: ReturnType<typeof useShipmentAmendCancel>;
-  onDone: () => void;
-}) {
-  const fieldId = useId();
-  // W54-C — default window times resolved strictly from canonical
-  // `pickup_policy.default_window_start` / `default_window_end`. Replaces
-  // inline `'14:00'` / `'16:00'` magic literals.
-  // W27 Cycle D — `default_reschedule_offsets` (seconds) resolved
-  // strictly from canonical `pickup_policy`. Replaces inline `[+1, +2, +3]`
-  // day-offset literals. Surfaces a fail-loud StateView when the policy
-  // row is missing (no neutral default — operators see the gap).
-  const { t, timeZone, fmtDateTime } = useI18n();
-  const pickupPolicy = useResolveSettings('pickup_policy', undefined);
-  const policyValue = pickupPolicy.data?.value as
-    | {
-        default_window_start?: string;
-        default_window_end?: string;
-        default_reschedule_offsets?: number[];
-      }
-    | undefined;
-  const offsets = policyValue?.default_reschedule_offsets;
-  const now = Date.now();
-  const dateOpts = (offsets ?? []).map((sec) => dateInputValueInZone(new Date(now + sec * 1000), timeZone));
-  const [pickedDate, setPickedDate] = useState<string | null>(null);
-  const [windowStart, setWindowStart] = useState<string | null>(null);
-  const [windowEnd, setWindowEnd] = useState<string | null>(null);
-  const effectivePickedDate = pickedDate ?? (dateOpts[0] ?? '');
-  const effectiveWindowStart = windowStart ?? (policyValue?.default_window_start ?? '');
-  const effectiveWindowEnd = windowEnd ?? (policyValue?.default_window_end ?? '');
-
-  /** The typed window as instants; the times are wall-clock times in the tenant's zone. */
-  function typedWindow(): { start: string; end: string } | null {
-    const start = zonedDateTimeInputToUtc(`${effectivePickedDate}T${effectiveWindowStart}`, timeZone);
-    const end = zonedDateTimeInputToUtc(`${effectivePickedDate}T${effectiveWindowEnd}`, timeZone);
-    if (start && end) return { start, end };
-    pushToast(t('modules.pickups.invalidWindowTime'), 'danger');
-    return null;
-  }
-
-  if (pickupPolicy.isLoading) {
-    return <StateView kind="loading" />;
-  }
-
-  if (!offsets || offsets.length === 0) {
-    return (
-      <StateView
-        kind="error"
-        title={t('pickups.reschedule.policyMissing')}
-        hint={t('pickups.reschedule.policyMissingHint')}
-      />
-    );
-  }
-
-  return (
-    <div>
-      <p className="state__hint">
-        {t('pickups.reschedule.intro')}
-      </p>
-      <div className="field" style={{ marginTop: '12px' }}>
-        <label htmlFor={`${fieldId}-new-date`} className="field__label">{t('pickups.reschedule.newDate')}</label>
-        <select id={`${fieldId}-new-date`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
-          {dateOpts.map((date) => (
-            <option key={date} value={date}>{fmtDateTime(calendarDateInstant(date), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</option>
-          ))}
-        </select>
-      </div>
-      <div style={{ display: 'flex', gap: '8px' }}>
-        <div className="field" style={{ flex: 1 }}>
-          <label htmlFor={`${fieldId}-window-start`} className="field__label">{t('pickups.form.windowStart')}</label>
-          <input id={`${fieldId}-window-start`} type="time" value={effectiveWindowStart} onChange={(e) => setWindowStart(e.target.value)} />
-        </div>
-        <div className="field" style={{ flex: 1 }}>
-          <label htmlFor={`${fieldId}-window-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input id={`${fieldId}-window-end`} type="time" value={effectiveWindowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
-        </div>
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
-        <Button label={t('common.cancel')} kind="ghost" onClick={onDone} />
-        <Button
-          label={t('common.preview')}
-          kind="ghost"
-          onClick={async () => {
-            const window = typedWindow();
-            if (!window) return;
-            // W17-3: canonical FK is `shipment_id` (migration line 69).
-            await amend.mutateAsync({
-              shipmentId: request.shipment_id,
-              op: 'reschedule',
-              payload: { window },
-              dryRun: true,
-            });
-            pushToast(t('pickups.toast.reschedulePreview'), 'info');
-          }}
-        />
-        <Button
-          label={t('pickups.reschedule.apply')}
-          kind="primary"
-          capability={CAP.SHIPMENTS_WRITE}
-          onClick={async () => {
-            const window = typedWindow();
-            if (!window) return;
-            const res = await amend.mutateAsync({
-              shipmentId: request.shipment_id,
-              op: 'reschedule',
-              payload: { window },
-            });
-            // W27 Cycle D — strict no-fallback. NO inline 'wfr_unknown'.
-            // Mirrors operate/amend-cancel.tsx canonical pattern: when the
-            // canonical workflow_run_id is missing, surface a danger toast
-            // and abort so operators see the gap loudly.
-            const wf = (res as { workflow_run_id?: string }).workflow_run_id;
-            if (!wf) {
-            pushToast(t('pickups.toast.workflowFailed'), 'danger');
-              return;
-            }
-            pushToast(t('pickups.toast.workflowStarted'), 'good');
-            onDone();
-          }}
-        />
-      </div>
-    </div>
-  );
 }
 
 // Picker target for assign_pickup_wave_v1: either a single wave or a list of

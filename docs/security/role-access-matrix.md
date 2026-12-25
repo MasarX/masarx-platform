@@ -17,6 +17,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Client scope | The signed-in client sees its shipments, recipients and shipment actions. Another client's shipments and recipients are excluded, including those in the same tenant. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
+| Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
 
 ## Operational data and privileged callers
 
@@ -75,6 +76,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [manual-resolve]: ../../supabase/tests/pgtap/0zd_manual_review_resolve_capability.sql
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
+[pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
 [public-ci]: ../../.github/workflows/public-ci.yml
 [public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql

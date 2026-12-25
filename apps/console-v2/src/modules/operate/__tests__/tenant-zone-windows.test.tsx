@@ -56,40 +56,42 @@ const setTime = (input: HTMLElement, value: string) => fireEvent.change(input, {
 describe('pickup reschedule', () => {
   async function openReschedule(zone: string) {
     const user = userEvent.setup();
-    const amend = vi
-      .spyOn(api, 'shipment_amend_cancel_v1')
-      .mockResolvedValue({ ok: true, workflow_run_id: 'wfr_1' } as never);
+    const reschedule = vi
+      .spyOn(api, 'pickup_request_reschedule_v1')
+      .mockResolvedValue({ ok: true, changed: true });
     renderInZone(zone, <PickupsModule />);
     const [actions] = await screen.findAllByRole('button', { name: /Row actions/i });
     await user.click(actions!);
     await user.click(await screen.findByText(/Reschedule pickup/i, { selector: '.palette__item-label' }));
-    await screen.findByLabelText('New pickup date');
-    return { user, amend };
+    await user.type(await screen.findByLabelText('Reason'), 'Sender asked');
+    return { user, reschedule };
   }
 
   it.each([
     [RIYADH, '2026-07-16T07:00:00.000Z', '2026-07-16T09:30:00.000Z'],
     [NEW_YORK, '2026-07-16T14:00:00.000Z', '2026-07-16T16:30:00.000Z'],
   ])('sends 10:00 to 12:30 in %s as instants, in preview and on apply', async (zone, start, end) => {
-    const { user, amend } = await openReschedule(zone);
+    const { user, reschedule } = await openReschedule(zone);
     const modal = document.querySelector<HTMLElement>('.modal')!;
+    expect(within(modal).getByLabelText('New pickup date')).toHaveValue('2026-07-16');
     const [from, to] = modal.querySelectorAll<HTMLInputElement>('input[type="time"]');
     setTime(from!, '10:00');
     setTime(to!, '12:30');
     for (const name of [/^Preview$/, /^Apply reschedule$/]) {
       await user.click(within(modal).getByRole('button', { name }));
-      await waitFor(() => expect(amend).toHaveBeenCalled());
-      expect(amend.mock.calls[0]![2]).toEqual({ window: { start, end } });
-      amend.mockClear();
+      await waitFor(() => expect(reschedule).toHaveBeenCalled());
+      expect(reschedule.mock.calls[0]![0]).toMatchObject({ window_start_at: start, window_end_at: end });
+      reschedule.mockClear();
     }
   });
 
   it('sends nothing without a time', async () => {
-    const { user, amend } = await openReschedule(RIYADH);
+    const { user, reschedule } = await openReschedule(RIYADH);
     const modal = document.querySelector<HTMLElement>('.modal')!;
     setTime(modal.querySelector<HTMLInputElement>('input[type="time"]')!, '');
     await user.click(within(modal).getByRole('button', { name: /^Apply reschedule$/ }));
-    expect(amend).not.toHaveBeenCalled();
+    expect(reschedule).not.toHaveBeenCalled();
+    expect(within(modal).getByRole('alert')).toHaveTextContent('Enter a valid local start and end time.');
   });
 });
 

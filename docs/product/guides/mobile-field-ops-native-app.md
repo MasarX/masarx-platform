@@ -81,6 +81,7 @@ Native tool routes (mobile `href`)
 - Pickup route-stop execution reuses the same composer flow as delivery, but the shell should present pickup-aware labels and payload fields:
   - `api.resolve_fieldops_pickups_v1` returns only pickup stops on routes assigned to the caller, and only for the driver or rider role with `tasks.read`. Every other role gets no rows.
   - Each pickup route stop links one shipment. Scan its parcels through the `stop_parcel` command and refetch `api.resolve_fieldops_pickups_v1` after the write. For the matching `meta.route_stop_id`, `meta.picked` reflects distinct confirmed parcel barcodes when a proof count is unavailable. A shipment with no box barcodes uses its tracking barcode.
+  - Dispatch moves a pickup with `api.pickup_request_reschedule_v1`, which also moves the window of its stop. It refuses once the pickup wave has started, so a driver on the road keeps the window shown at departure.
   - completion captures `confirmed_quantity`, `handover_contact_name`, `handover_notes`, and `receipt_context`
   - failure captures pickup reasons like `sender_unavailable`, `pickup_not_ready`, `access_restricted`, and `quantity_mismatch`
   - route-stop pickup exceptions still finalize the stop through the completed task-transition bridge, so the app must not invent a separate pickup state machine
