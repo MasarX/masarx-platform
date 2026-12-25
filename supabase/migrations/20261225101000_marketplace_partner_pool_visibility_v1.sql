@@ -104,14 +104,21 @@ REVOKE ALL ON FUNCTION api.marketplace_organization_names_v1(uuid[]) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION api.marketplace_organization_names_v1(uuid[]) TO authenticated, service_role;
 
 -- The same rule as marketplace_can_read_request_v1(uuid), without a read of the request for every row.
-GRANT EXECUTE ON FUNCTION public.marketplace_private_pool_contains_v1(jsonb, uuid) TO ui_rpc_executor;
+-- The pool check of marketplace_private_pool_contains_v1 is written out here, so the server role that runs
+-- the lists needs no new permission.
 ALTER POLICY marketplace_requests_read_policy ON public.marketplace_requests USING (
   (SELECT public.user_has_resource_capability_v1('marketplace_requests', 'read'))
   AND public.marketplace_can_read_request_v1(requester_organization_id, status)
   AND (
     COALESCE(release_state, 'private_pool') <> 'private_pool'
     OR public.marketplace_org_match_v1(requester_organization_id)
-    OR public.marketplace_private_pool_contains_v1(private_pool, (SELECT public.current_user_org_id()))
+    OR EXISTS (
+      SELECT 1
+        FROM jsonb_array_elements_text(
+               CASE WHEN jsonb_typeof(private_pool) = 'array' THEN private_pool ELSE '[]'::jsonb END
+             ) AS pool(value)
+       WHERE lower(btrim(pool.value)) = (SELECT public.current_user_org_id())::text
+    )
   )
 );
 
