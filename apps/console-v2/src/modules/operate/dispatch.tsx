@@ -1820,7 +1820,7 @@ export function DispatchModule() {
   const moveTargets = runs.filter(canTakeSelectedStops).map(toRunView);
   const resolvedMoveTargetRunId = moveTargets.some((view) => view.run.id === moveTargetRunId)
     ? moveTargetRunId
-    : (moveTargets[0]?.run.id ?? '');
+    : (moveTargets.find((view) => !routeRunIsFinished(view.run))?.run.id ?? '');
 
   const stopViews = activeStops
     .slice()

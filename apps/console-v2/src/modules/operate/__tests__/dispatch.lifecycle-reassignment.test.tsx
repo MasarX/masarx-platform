@@ -159,6 +159,45 @@ describe('DispatchModule lifecycle wiring', () => {
     expect(target.driver_user_id || target.partner_id).toEqual(expect.any(String));
   });
 
+  it('suggests a run that is not finished, and none when every run is', async () => {
+    const user = userEvent.setup();
+    const realComplete = ds.ui_list_resource_complete;
+    let firstTargetId = '';
+    let finishAll = false;
+    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+      const result = await realComplete(resource, opts);
+      if (resource !== 'route_runs') return result;
+      return {
+        ...result,
+        rows: result.rows.map((row) => (finishAll || row.id === firstTargetId ? { ...row, status: 'completed' } : row)),
+      };
+    });
+    const openPanel = async () => {
+      const view = renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
+      await waitFor(() => {
+        expect(document.querySelectorAll('.dnd-stop').length).toBeGreaterThan(0);
+        expect(view.queryClient.isFetching()).toBe(0);
+      });
+      await user.click(document.querySelector('.dnd-stop input[type="checkbox"]')!);
+      const panel = within(await screen.findByTestId('dispatch-move-panel'));
+      return { view, panel, radios: panel.getAllByRole('radio') as HTMLInputElement[] };
+    };
+
+    const first = await openPanel();
+    firstTargetId = first.radios.find((radio) => radio.checked)!.value;
+    first.view.unmount();
+
+    const second = await openPanel();
+    expect(second.radios.find((radio) => radio.value === firstTargetId)).not.toBeChecked();
+    expect(second.radios.filter((radio) => radio.checked)).toHaveLength(1);
+    second.view.unmount();
+
+    finishAll = true;
+    const third = await openPanel();
+    expect(third.radios.some((radio) => radio.checked)).toBe(false);
+    expect(third.panel.getByTestId('dispatch-move-submit')).toBeDisabled();
+  });
+
   it('moves selected stops from Move here on a run row', async () => {
     const user = userEvent.setup();
     const reassignSpy = vi.spyOn(ds, 'ui_execute_route_stop_reassign_v1').mockResolvedValue({
