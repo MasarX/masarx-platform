@@ -222,9 +222,9 @@ for (const config of appConfigs) {
                 label: "workflows tasks",
                 href: `${baseUrl}/workflows/tasks`,
                 selector: [
-                  `[data-testid="portal-manual-review-tasks-ready"]`,
-                  `[data-testid="portal-manual-review-tasks-blocked"]`,
-                  `[data-testid="portal-manual-review-tasks-error"]`,
+                  `[data-testid="portal-manual-review-queue-ready"]`,
+                  `[data-testid="portal-manual-review-queue-blocked"]`,
+                  `[data-testid="portal-manual-review-queue-error"]`,
                   `[data-testid="${config.authTestId}"]`,
                 ].join(", "),
               },

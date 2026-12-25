@@ -50,11 +50,12 @@ async function expectDocumentScrolls(page: Page, selector: string) {
   expect(facts.scrollY, "the window scrolls").toBe(400);
 }
 
-// A shown toolbar always holds breadcrumbs; a toolbar with nothing in it stays hidden.
-async function expectToolbarNotEmpty(page: Page) {
+// One bar on a phone, with the menu button in it.
+async function expectOneBar(page: Page) {
+  await expect(page.getByRole("banner")).toHaveCount(1);
   const toolbar = page.getByTestId("portal-app-shell-toolbar");
   if (await toolbar.isVisible()) {
-    await expect(toolbar.getByRole("navigation")).toBeVisible();
+    await expect(toolbar.getByTestId("portal-app-shell-mobile-open")).toBeVisible();
   }
 }
 
@@ -88,7 +89,7 @@ for (const width of PHONES) {
           .evaluate((node) => node.getBoundingClientRect().width);
         // Nested panels left about 55% of the width on main; the fix leaves well over 65%.
         expect(fieldWidth, `email field width at ${width} px (${dir})`).toBeGreaterThanOrEqual(width * 0.65);
-        await expectToolbarNotEmpty(page);
+        await expectOneBar(page);
         await expectDocumentScrolls(page, signInHost);
       }
     });
@@ -101,7 +102,7 @@ for (const width of PHONES) {
     await expect(page.getByTestId("portal-app-shell-toolbar")).toHaveCount(1);
     for (const dir of DIRS) {
       await setDir(page, dir);
-      await expectToolbarNotEmpty(page);
+      await expectOneBar(page);
       await expectDocumentScrolls(page, `${shellContent} > *`);
     }
   });

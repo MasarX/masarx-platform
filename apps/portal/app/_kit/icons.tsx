@@ -55,6 +55,7 @@ const PATHS = {
 } as const;
 
 export type IconName = keyof typeof PATHS;
+export const isIconName = (name: unknown): name is IconName => typeof name === "string" && Object.hasOwn(PATHS, name);
 
 /** Icons that point somewhere and must mirror in Arabic. */
 const DIRECTIONAL = new Set<IconName>(["back", "chevronEnd", "send", "rotate"]);

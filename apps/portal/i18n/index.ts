@@ -121,7 +121,14 @@ const arAreas = areaMessages({
   trace: arTrace,
 });
 
+/** The shared sign-in form, in the Portal's words. */
+const signInWords = (messages: unknown) =>
+  ({ ui: { auth: { signIn: unwrapMessages(messages as MessagesImport) } } }) as AbstractIntlMessages;
+
+const portalMessages = (app: unknown, areas: AbstractIntlMessages, signIn: unknown) =>
+  mergeIntlMessages(mergeIntlMessages(unwrapMessages(app as MessagesImport), areas), signInWords(signIn)) as MessagesImport;
+
 export const loadMessages = createLoadMessages({
-  en: mergeIntlMessages(unwrapMessages(appEn as MessagesImport), enAreas) as MessagesImport,
-  ar: mergeIntlMessages(unwrapMessages(appAr as MessagesImport), arAreas) as MessagesImport,
+  en: portalMessages(appEn, enAreas, enSignin),
+  ar: portalMessages(appAr, arAreas, arSignin),
 });

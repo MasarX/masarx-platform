@@ -55,9 +55,8 @@ test.describe("portal customer shipment changes", () => {
     const customerChangesLink = navigation.getByTestId("navigation-item-portal-customer-shipment-changes").getByRole("link");
     await expect(customerChangesLink).toBeVisible();
     await expect(customerChangesLink).toHaveAttribute("href", `${basePath}/operations/customer-shipment-changes`);
-    const publicTrackingLink = navigation.getByTestId("navigation-item-portal-public-tracking-requests").getByRole("link");
-    await expect(publicTrackingLink).toBeVisible();
-    await expect(publicTrackingLink).toHaveAttribute("href", `${basePath}/operations/public-tracking-requests`);
+    // Public tracking requests are a view of this page, not a second menu item.
+    await expect(navigation.getByTestId("navigation-item-portal-public-tracking-requests")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Needs review", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Applied", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Rejected", exact: true })).toBeVisible();
@@ -156,7 +155,7 @@ test.describe("portal customer shipment changes", () => {
     });
     const reviewTableBody = page.locator("tbody").first();
     await expect(
-      page.locator('[data-testid="portal-public-tracking-requests-ready"]').first(),
+      page.locator('[data-testid="portal-customer-shipment-changes-ready"]').first(),
     ).toBeVisible();
     await expect(reviewTableBody).not.toContainText(
       fixtures.support_cases.pending_review_primary.change_summary,

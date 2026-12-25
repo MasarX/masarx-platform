@@ -40,6 +40,22 @@ const nextConfig = {
     "@masarx/config"
   ],
   env: publicEnv,
+  // Pages that became a view of another page. The query string always travels along.
+  async redirects() {
+    return [
+      { source: "/signin", destination: "/", permanent: false },
+      { source: "/commands/shipments.create", destination: "/resources/shipments/new", permanent: false },
+      { source: "/onboarding/readiness", destination: "/settings/readiness", permanent: false },
+      ...[
+        { source: "/workflows/tasks", destination: "/workflows/queue", view: "mine" },
+        { source: "/operations/public-tracking-requests", destination: "/operations/customer-shipment-changes", view: "review" },
+      ].flatMap(({ source, destination, view }) => [
+        // A link that already names a view, a record or a result keeps it.
+        ...["view", "id", "request_outcome"].map((key) => ({ source, has: [{ type: "query", key }], destination, permanent: false })),
+        { source, destination: `${destination}?view=${view}`, permanent: false },
+      ]),
+    ];
+  },
   async headers() {
     return [
       ...(process.env.NEXT_OUTPUT_STANDALONE === "1" ? [{

@@ -137,8 +137,11 @@ export async function assertNavigationMatches(params: {
   scopeType?: string | null;
   scopeId?: string | null;
   organizationId?: string | null;
+  /** The Portal lists only pages the person can open; the Console lists the others as unavailable. */
+  hidesBlocked?: boolean;
 }) {
   const {
+    hidesBlocked,
     page,
     basePath,
     sections,
@@ -174,6 +177,13 @@ export async function assertNavigationMatches(params: {
         !href || Boolean(item.disabled_reason) || missingCapability || scopeBlocked;
 
       const navigationItem = sectionNav.getByTestId(`navigation-item-${item.id}`);
+      const menuScopes = (item as { menu_scopes?: string[] | null }).menu_scopes;
+      const searchOnly = Array.isArray(menuScopes) &&
+        !menuScopes.includes(scopeType === "global" ? "platform" : scopeType ?? "");
+      if (hidesBlocked && (shouldDisable || searchOnly)) {
+        await expect(navigationItem).toHaveCount(0);
+        continue;
+      }
       await expect(navigationItem).toBeVisible();
       if (shouldDisable) {
         await expect(navigationItem).toHaveAttribute("aria-disabled", "true");
