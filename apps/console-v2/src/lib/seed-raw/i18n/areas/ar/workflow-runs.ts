@@ -34,7 +34,7 @@ const messages: CatalogShape<typeof English> = {
     scheduleSummary: {
       every: 'كل {interval}',
       daily: 'يوميًا {time} {zone}',
-      weekly: '{days} {time} {zone}',
+      weekly: 'كل {days}، الساعة {time} {zone}',
     },
     triggerAction: { updated: 'حُدّث', enabled: 'شُغّل', disabled: 'أُوقف', deleted: 'حُذف' },
     runDrawerBody: {
@@ -70,7 +70,23 @@ const messages: CatalogShape<typeof English> = {
       noStepSelected: 'لم تُحدَّد خطوة',
       clickAStepOn: 'انقر على خطوة في المخطط الزمني لفحصها.',
     },
+    composerErrors: {
+      twoTemplates: 'يلزم قالبان على الأقل',
+      source: 'اختر القالب المصدر',
+      target: 'اختر القالب الهدف',
+      sameTemplate: 'يجب أن يختلف القالب المصدر عن الهدف',
+      status: 'اختر حالة واحدة على الأقل',
+      exists: 'يوجد مشغّل لهذا المصدر والهدف والحالة. اختر حالة أخرى أو قالبًا هدفًا آخر.',
+      json: 'يجب أن تكون البيانات الإضافية كائن JSON',
+      template: 'اختر قالبًا',
+      scheduleType: 'اختر نوع الجدول',
+      interval: 'يجب أن يكون عدد الثواني أكبر من صفر',
+      time: 'اكتب وقت التشغيل بصيغة HH:MM',
+      day: 'اختر يومًا واحدًا على الأقل',
+      unsupported: 'نوع الجدول هذا غير مدعوم',
+    },
     workflowRunTriggerComposer: {
+      create: 'إنشاء مشغّل',
       workflowTriggerCouldNot: 'تعذّر إنشاء مشغّل سير العمل',
       sourceTemplate: 'القالب المصدر',
       sourceWorkflowTemplate: 'قالب سير العمل المصدر',

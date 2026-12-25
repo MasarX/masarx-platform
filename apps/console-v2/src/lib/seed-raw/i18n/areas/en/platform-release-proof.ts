@@ -44,6 +44,7 @@ const messages = {
       warning: 'Warning',
     },
     stages: {
+      any: 'Every environment',
       ci: 'Automated tests',
       dev: 'Development',
       stg: 'Staging',

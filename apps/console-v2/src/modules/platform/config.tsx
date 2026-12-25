@@ -3,7 +3,7 @@
 // useProposeSettingsChange(). Compare-scopes renders only the category's allowed scopes.
 // Request-change shows impact and diff preview, then persists justification.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -26,7 +26,7 @@ import type { ScopeType, SettingsResolution } from '@/types/domain';
 import { fill, useI18n } from '@/lib/i18n';
 import { settingDomain, settingLevel, settingName } from './setting-labels';
 import { SettingValue } from './setting-value';
-import { SettingChangeForm } from './setting-change-form';
+import { SettingChangeForm, requestableLevels } from './setting-change-form';
 
 interface SettingsCategory {
   category: string;
@@ -119,8 +119,17 @@ function CompareLevelsBody({
 export function ConfigModule() {
   const { t, fmtList } = useI18n();
   const [search, setSearch] = useState('');
+  // On a phone the setting opens under the list, so take the reader to it.
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const showDetail = () => {
+    const detail = detailRef.current;
+    if (!detail || !listRef.current || detail.offsetTop <= listRef.current.offsetTop) return;
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: 'start' });
+  };
   const canRead = useCapability(CAP.SETTINGS_READ);
-  const { scope } = useIdentity();
+  const { scope, user } = useIdentity();
   const drawer = useDrawer();
   const modal = useModal();
   const propose = useProposeSettingsChange();
@@ -276,7 +285,11 @@ export function ConfigModule() {
           // ladder_rank). Replaces the inline literal
           // `['global', 'tenant', 'client', 'sender']`. AGENTS.md §2 (ZERO
           // HARDCODING) + §4 (SSOT).
-          levels={selected.scopes ?? canonicalScopeOrder}
+          levels={requestableLevels(
+            selected.scopes ?? canonicalScopeOrder,
+            scopeIdForType,
+            user.access_scope_type === 'platform',
+          )}
           defaultLevel={requestedScope?.scopeType as ScopeType | undefined}
           initialValue={resolution?.value_redacted ? undefined : resolution?.value}
           canAutoApply={!selected.approval_required}
@@ -390,6 +403,7 @@ export function ConfigModule() {
       {/* The two panes sit side by side when there is room and stack on a phone. */}
       <div style={{ flex: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', minHeight: 0, overflow: 'auto' }}>
         <nav
+          ref={listRef}
           aria-label={t('platformConfig.configModule.settingsList')}
           style={{ flex: '1 1 260px', maxWidth: '100%', borderInlineEnd: '1px solid var(--line)', paddingBottom: '12px' }}
         >
@@ -424,7 +438,10 @@ export function ConfigModule() {
                       alignItems: 'center',
                       gap: '6px',
                     }}
-                    onClick={() => setSelected(c)}
+                    onClick={() => {
+                      setSelected(c);
+                      showDetail();
+                    }}
                     data-testid={`config-cat-${c.category}`}
                   >
                     <bdi>{settingName(c.category, t)}</bdi>
@@ -439,7 +456,10 @@ export function ConfigModule() {
         </nav>
 
         <div
+          ref={detailRef}
+          tabIndex={-1}
           style={{
+            outline: 'none',
             flex: '999 1 min(100%, 440px)',
             minWidth: 0,
             padding: '16px',
@@ -475,10 +495,10 @@ export function ConfigModule() {
                     size="xs"
                   />
                 </div>
-                <div className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px', overflowWrap: 'anywhere' }}>
-                  <bdi>{selected.category}</bdi>
+                <div style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '4px', overflowWrap: 'anywhere' }}>
+                  <bdi className="mono">{selected.category}</bdi>
                   {' · '}
-                  <bdi title={t('platformConfig.configModule.schemaIdServerSide')}>{selected.schema_id}</bdi>
+                  <bdi className="mono" title={t('platformConfig.configModule.schemaIdServerSide')}>{selected.schema_id}</bdi>
                 </div>
               </div>
 

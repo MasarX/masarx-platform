@@ -196,6 +196,8 @@ describe('FeatureFlagsModule', () => {
     await user.click(within(tabs).getByTestId('ff-tab-kill_switch'));
 
     const engage = await screen.findByRole('button', { name: /Stop now/ });
+    expect(engage).toBeDisabled();
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
     await user.click(engage);
     // Phase C6 — toast now reflects the canonical Phase B RPC name.
     await waitFor(() => {
@@ -224,12 +226,47 @@ describe('FeatureFlagsModule', () => {
     const tabs = await screen.findByTestId('ff-editor-tabs');
     await user.click(within(tabs).getByTestId('ff-tab-kill_switch'));
     const engage = await screen.findByRole('button', { name: /Stop now/ });
+    expect(engage).toBeDisabled();
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
     await user.click(engage);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({ feature_flag_id: expect.any(String) }),
+      { feature_flag_id: expect.any(String), reason: 'Orders fail' },
     );
     spy.mockRestore();
+  });
+
+  it('does not show a feature as stopped when the stop fails', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'engage_kill_switch_v1').mockRejectedValue(new Error('Not saved'));
+    const toast = vi.spyOn(toastStore, 'pushToast');
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+    await user.click(await screen.findByText('unified_dispatch_v2'));
+    await user.click(await screen.findByTestId('ff-tab-kill_switch'));
+    await user.type(screen.getByLabelText('Why are you stopping it?'), 'Orders fail');
+    await user.click(screen.getByRole('button', { name: /Stop now/ }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Not saved', 'danger'));
+    expect(screen.getByText('Emergency stop is off')).toBeInTheDocument();
+    expect(screen.queryByText('Emergency stop is on')).not.toBeInTheDocument();
+  });
+
+  it('sends the flags and the target state the bulk switch RPC reads', async () => {
+    const user = userEvent.setup();
+    const spy = vi.spyOn(api, 'bulk_toggle_feature_flags_v1').mockResolvedValue({ ok: true, correlation_id: 'cor_x' });
+    renderWithProviders(<FeatureFlagsModule />, {
+      capabilities: ['feature_flags.read', 'feature_flags.write'],
+    });
+    await screen.findByText('unified_dispatch_v2');
+    await user.click(screen.getByRole('button', { name: /Switch many/ }));
+    const form = await screen.findByTestId('ff-bulk-form');
+    await user.click(within(form).getByRole('button', { name: /Toggle \d+ flags/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]?.[0]).toEqual({
+      flags: expect.arrayContaining([{ feature_flag_id: 'ff_unified_dispatch_v2' }]),
+      enabled: false,
+    });
   });
 
   it('New flag form Create button calls create RPC with canonical envelope', async () => {

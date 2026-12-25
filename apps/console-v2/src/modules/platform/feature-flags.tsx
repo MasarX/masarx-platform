@@ -371,11 +371,16 @@ interface EditorDrawerProps {
   completePct: number;
 }
 
-function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
+function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDrawerProps) {
+  const fieldId = useId();
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const canWrite = useCapability(CAP.FEATURE_FLAGS_WRITE);
   const { scope } = useIdentity();
   const [tab, setTab] = useState<TabKey>('rollout');
+  const [stopReason, setStopReason] = useState('');
+  const [killEngaged, setKillEngaged] = useState<boolean>(openedFlag.kill_switch);
+  // The panel holds the row it was opened with, so the stop state follows the last saved answer.
+  const flag = useMemo(() => ({ ...openedFlag, kill_switch: killEngaged }), [openedFlag, killEngaged]);
   // CLAIM-PLATFORM-FF / Phase C6 — canonical write hooks. Each persist
   // routes the appropriate mutation through the swap-seam.
   const updateMutation = useUpdateFeatureFlag();
@@ -403,7 +408,6 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
   );
   const [scopes, setScopes] = useState<FeatureFlagScopeOverride[]>(initialScopes);
   const [rollout, setRollout] = useState<number>(flag.rollout_percentage ?? 0);
-  const [killEngaged, setKillEngaged] = useState<boolean>(flag.kill_switch);
 
   // Synthesize the ladder for the LadderViz from the LIVE editor state, not
   // the stale seed — that way operator edits flow into the visual immediately.
@@ -447,7 +451,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
 
   const profileRows: KvRow[] = useMemo(
     () => [
-      { key: 'key', label: t('platformFeatureFlags.editorDrawerBody.key'), value: flag.key, mono: true },
+      { key: 'key', label: t('platformFeatureFlags.editorDrawerBody.key'), value: <bdi className="mono">{flag.key}</bdi> },
       { key: 'label', label: t('platformFeatureFlags.editorDrawerBody.label'), value: flag.label },
       { key: 'description', label: t('platformFeatureFlags.editorDrawerBody.description'), value: flag.description ?? '' },
       {
@@ -460,7 +464,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
         label: t('platformFeatureFlags.editorDrawerBody.scope'),
         value: scopeName(flag.scope_type, t),
       },
-      { key: 'scope_id', label: t('platformFeatureFlags.editorDrawerBody.scopeId'), value: flag.scope_id, mono: true },
+      { key: 'scope_id', label: t('platformFeatureFlags.editorDrawerBody.scopeId'), value: <bdi className="mono">{flag.scope_id}</bdi> },
       {
         key: 'kill_switch',
         label: t('platformFeatureFlags.editorDrawerBody.killSwitch'),
@@ -478,7 +482,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
         label: t('platformFeatureFlags.featureFlagsModule.owners'),
         value: <bdi>{(flag.owners ?? []).join(', ') || '—'}</bdi>,
       },
-      { key: 'id', label: t('platformFeatureFlags.editorDrawerBody.reference'), value: <bdi>{flag.id}</bdi>, mono: true },
+      { key: 'id', label: t('platformFeatureFlags.editorDrawerBody.reference'), value: <bdi className="mono">{flag.id}</bdi> },
     ],
     [flag, t, fmtDateTime],
   );
@@ -754,7 +758,7 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
             </div>
             <div style={{ padding: 10, display: 'grid', gap: 8 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', alignItems: 'baseline', fontSize: 12 }}>
-                <bdi className="mono">{flag.last_updated_at ? fmtDateTime(flag.last_updated_at) : '—'}</bdi>
+                <bdi>{flag.last_updated_at ? fmtDateTime(flag.last_updated_at) : '—'}</bdi>
                 <span>
                   {t('platformFeatureFlags.editorDrawerBody.statusChanged')}{' '}
                   <strong>
@@ -795,6 +799,22 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                 ? t('platformFeatureFlags.editorDrawerBody.thisFlagIsCurrently')
                 : t('platformFeatureFlags.editorDrawerBody.engageTheKillSwitch')}
             </p>
+            {killEngaged ? null : (
+              <div className="field" style={{ margin: 0 }}>
+                <label htmlFor={`${fieldId}-stop-reason`} className="field__label">
+                  {t('platformFeatureFlags.stop.reason')}
+                </label>
+                <input
+                  id={`${fieldId}-stop-reason`}
+                  type="text"
+                  required
+                  value={stopReason}
+                  disabled={!canWrite || engageKillMutation.isPending}
+                  data-testid="ff-stop-reason"
+                  onChange={(e) => setStopReason(e.target.value)}
+                />
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8 }}>
               {killEngaged ? (
                 <Button
@@ -802,12 +822,20 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                   iconName="refresh"
                   kind="primary"
                   capability={CAP.FEATURE_FLAGS_WRITE}
+                  disabled={releaseKillMutation.isPending}
                   onClick={() => {
-                    setKillEngaged(false);
                     releaseKillMutation.mutate(
                       { feature_flag_id: flag.id },
                       {
-                        onSuccess: () => pushToast(fill(t('platformFeatureFlags.done.released'), { name: flag.label }), 'good'),
+                        onSuccess: (result) => {
+                          // Ending the stop brings back the state before it, which can be off.
+                          const stillOff = result?.enabled === false;
+                          setKillEngaged(stillOff);
+                          pushToast(
+                            fill(t(stillOff ? 'platformFeatureFlags.stop.stillOff' : 'platformFeatureFlags.done.released'), { name: flag.label }),
+                            stillOff ? 'warn' : 'good',
+                          );
+                        },
                         onError: (err: Error) => pushToast(err.message, 'danger'),
                       },
                     );
@@ -819,12 +847,17 @@ function EditorDrawerBody({ flag, onClose, completePct }: EditorDrawerProps) {
                   iconName="warn"
                   kind="danger"
                   capability={CAP.FEATURE_FLAGS_WRITE}
+                  disabled={!stopReason.trim() || engageKillMutation.isPending}
+                  title={stopReason.trim() ? undefined : t('platformFeatureFlags.stop.reasonFirst')}
                   onClick={() => {
-                    setKillEngaged(true);
                     engageKillMutation.mutate(
-                      { feature_flag_id: flag.id },
+                      { feature_flag_id: flag.id, reason: stopReason.trim() },
                       {
-                        onSuccess: () => pushToast(fill(t('platformFeatureFlags.done.stopped'), { name: flag.label }), 'warn'),
+                        onSuccess: () => {
+                          setKillEngaged(true);
+                          setStopReason('');
+                          pushToast(fill(t('platformFeatureFlags.done.stopped'), { name: flag.label }), 'warn');
+                        },
                         onError: (err: Error) => pushToast(err.message, 'danger'),
                       },
                     );
@@ -955,8 +988,8 @@ function BulkToggleConfirm({
   const submit = () => {
     bulkMutation.mutate(
       {
-        feature_flag_ids: flags.map((f) => f.id),
-        target_status: target,
+        flags: flags.map((f) => ({ feature_flag_id: f.id })),
+        enabled: target === 'on',
       },
       {
         onSuccess: () => {
@@ -989,7 +1022,7 @@ function BulkToggleConfirm({
         <div className="eyebrow" style={{ fontSize: 10.5 }}>{fill(t('platformFeatureFlags.bulkToggleConfirm.targets'), { length: String(flags.length) })}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
           {flags.slice(0, 24).map((f) => (
-            <Chip key={f.id} label={<bdi>{f.label}</bdi>} title={f.key} size="xs" />
+            <Chip key={f.id} label={<bdi>{f.label}</bdi>} title={f.key} kind={f.kill_switch ? 'danger' : undefined} size="xs" />
           ))}
           {flags.length > 24 ? <Chip label={fill(t('platformFeatureFlags.bulkToggleConfirm.more'), { value: String(flags.length - 24) })} size="xs" /> : null}
         </div>
@@ -1001,6 +1034,7 @@ function BulkToggleConfirm({
           iconName="check"
           kind="primary"
           capability={CAP.FEATURE_FLAGS_WRITE}
+          disabled={bulkMutation.isPending}
           onClick={submit}
         />
       </div>

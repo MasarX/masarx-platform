@@ -226,7 +226,11 @@ export function UiEventsModule() {
         sortable: true,
         filterable: true,
         searchText: (row) => personName(row.user_id) ?? '',
-        render: (raw) => <CodeValue value={personName(raw) ?? raw} />,
+        render: (raw) => (
+          <div style={{ minWidth: '110px' }}>
+            <CodeValue value={personName(raw) ?? raw} />
+          </div>
+        ),
       },
       {
         key: 'event_type',
@@ -317,7 +321,6 @@ export function UiEventsModule() {
             label={t('insightsEvents.ui.streamPill')}
             kind="neutral"
             size="xs"
-            className="mono"
           />,
           <Chip
             key="range"
@@ -326,7 +329,6 @@ export function UiEventsModule() {
             })}
             kind="info"
             size="xs"
-            className="mono"
           />,
           // W30 — Directory summary pill, sourced from
           // `public.v_ui_event_log_directory`. Surfaces action / resolution /
@@ -340,7 +342,6 @@ export function UiEventsModule() {
               }
               kind="info"
               size="xs"
-              className="mono"
               data-testid="ui-events-directory-pill"
               title={fill(t('insightsEvents.ui.directoryPillTitle'), {
                 actions: tCount('insightsEvents.ui.actionEventsCount', directoryStats.actions),

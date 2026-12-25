@@ -1,5 +1,5 @@
 // CustomerMigrationResults.tsx: what a check found, what a move created, and the past moves.
-import { useMemo } from 'react';
+import { Fragment, useMemo } from 'react';
 import { Chip } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KPICard } from '@/components/KPICard';
@@ -173,7 +173,7 @@ export function CreatedResult({
   recipientNames: string[];
   jobText: string | null;
 }) {
-  const { t, fmtNumber, fmtList } = useI18n();
+  const { t, fmtNumber, locale } = useI18n();
   const notCreated = t('integrationsCustomerMigration.customerMigrationModule.notCreated');
   const failed = !checkPassed(result);
   const shown = recipientNames.slice(0, 20);
@@ -200,7 +200,12 @@ export function CreatedResult({
             label: t(`${K}.recipientNames`),
             value: shown.length ? (
               <span>
-                <bdi>{fmtList(shown)}</bdi>
+                {shown.map((name, index) => (
+                  <Fragment key={index}>
+                    {index > 0 ? (locale === 'ar' ? '، ' : ', ') : null}
+                    <bdi>{name}</bdi>
+                  </Fragment>
+                ))}
                 {recipientNames.length > shown.length
                   ? ` ${fill(t(`${K}.andMore`), { count: fmtNumber(recipientNames.length - shown.length) })}`
                   : null}

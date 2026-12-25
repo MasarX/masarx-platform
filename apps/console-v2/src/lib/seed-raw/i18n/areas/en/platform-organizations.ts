@@ -80,6 +80,8 @@ const messages = {
     signupDrawerBody: {
       campaignSource: 'Campaign source',
       campaign: 'Campaign',
+      consent: 'Consent',
+      consentAt: 'Consent at',
       channel: 'Channel',
       referrer: 'Referrer',
       source: 'Source',
@@ -226,6 +228,12 @@ const messages = {
       pending: 'Pending',
       approved: 'Approved',
       rejected: 'Rejected',
+    },
+    attestation: {
+      terms_accepted: 'Terms accepted',
+      privacy_accepted: 'Privacy accepted',
+      kyc_documents_provided: 'KYC documents provided',
+      beneficial_owner_disclosed: 'Beneficial owner disclosed',
     },
     billingStatus: {
       active: 'Active',

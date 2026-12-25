@@ -14,6 +14,8 @@ const messages = {
       activeShipments: 'الشحنات النشطة',
       senders: 'المرسلون',
       recipients: 'المستلمون',
+      deliveryWindowStart: 'بداية فترة التوصيل',
+      deliveryWindowEnd: 'نهاية فترة التوصيل',
     },
     senders: {
       label: 'عروض المرسلين',

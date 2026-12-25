@@ -87,7 +87,7 @@ function pathTags(paths: string[] | null | undefined) {
   );
 }
 
-const STAGES = new Set(['ci', 'dev', 'stg', 'prod']);
+const STAGES = new Set(['any', 'ci', 'dev', 'stg', 'prod']);
 
 function stageLabel(raw: unknown, t: Translate) {
   const stage = String(raw ?? '');

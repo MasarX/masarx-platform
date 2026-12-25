@@ -233,6 +233,7 @@ export function LabelDesignComposer({
   labelTypes,
   canWrite,
   onClose,
+  onUnsavedChange,
 }: {
   baseSpec?: LabelSpec;
   initialDraft?: LabelDesignDraft;
@@ -242,6 +243,8 @@ export function LabelDesignComposer({
   labelTypes: LabelTypeOption[];
   canWrite: boolean;
   onClose: () => void;
+  /** Tells the page if closing now would lose work. */
+  onUnsavedChange?: (unsaved: boolean) => void;
 }) {
   const fieldId = useId();
   const { locale, t: appT, fmtNumber } = useI18n();
@@ -285,6 +288,12 @@ export function LabelDesignComposer({
         ? formatJson(labelDesignValueFromSpec(baseSpec, initialDraftLabelType))
         : '{}'
   ));
+  const [savedDesign, setSavedDesign] = useState({ text: draftText, name: draftName });
+  const unsaved = canWrite && (draftText !== savedDesign.text || draftName !== savedDesign.name);
+  useEffect(() => {
+    onUnsavedChange?.(unsaved);
+    return () => onUnsavedChange?.(false);
+  }, [onUnsavedChange, unsaved]);
   const [error, setError] = useState<string | null>(null);
   const [pastedAssetName, setPastedAssetName] = useState(() => `label-designer-asset-${Date.now()}.png`);
   const [pastedAssetDataUrl, setPastedAssetDataUrl] = useState('');
@@ -528,6 +537,7 @@ export function LabelDesignComposer({
 
     setCurrentDraft(result.draft);
     setLastSavedDraftId(result.draft.id);
+    setSavedDesign({ text: draftText, name: draftName });
     setPublishedReadback(null);
     pushToast(t('draftSaved', { id: result.draft.id }), 'good');
     return result.draft;
@@ -687,6 +697,7 @@ export function LabelDesignComposer({
     setDraftName(draft.draft_name ?? draft.label_type);
     setLabelType(draft.label_type);
     setDraftText(formatJson(draft.draft_value));
+    setSavedDesign({ text: formatJson(draft.draft_value), name: draft.draft_name ?? draft.label_type });
     setError(null);
   };
 

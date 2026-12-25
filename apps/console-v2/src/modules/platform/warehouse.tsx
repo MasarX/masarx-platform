@@ -452,11 +452,13 @@ function ScanCorrectionForm({
   );
 }
 
+const branchCode = (value: unknown) => <bdi style={{ whiteSpace: 'nowrap' }}>{value ? String(value) : '—'}</bdi>;
+
 function transferColumns(t: Translate, fmtNumber: (value: number) => string): DataTableColumn<TransferRow>[] {
   return [
     { key: 'transfer_code', label: t('platformWarehouse.warehouseModule.colTransfer'), mono: true, sortable: true, filterable: true },
-    { key: 'from_branch_id', label: t('platformWarehouse.warehouseModule.colOrigin'), sortable: true, filterable: true },
-    { key: 'to_branch_id', label: t('platformWarehouse.warehouseModule.colDestination'), sortable: true, filterable: true },
+    { key: 'from_branch_id', label: t('platformWarehouse.warehouseModule.colOrigin'), sortable: true, filterable: true, render: branchCode },
+    { key: 'to_branch_id', label: t('platformWarehouse.warehouseModule.colDestination'), sortable: true, filterable: true, render: branchCode },
     {
       key: 'received_count',
       label: t('platformWarehouse.view.receivedOfExpected'),
@@ -490,9 +492,11 @@ function transferColumns(t: Translate, fmtNumber: (value: number) => string): Da
   ];
 }
 
+const codeCell = (value: unknown) => (value ? <bdi className="mono">{String(value)}</bdi> : '—');
+
 function itemColumns(t: Translate): DataTableColumn<TransferItem & Record<string, unknown>>[] {
   return [
-    { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.itemColShipment'), mono: true },
+    { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.itemColShipment'), render: codeCell },
     { key: 'expected', label: t('platformWarehouse.warehouseModule.itemColExpected'), align: 'right' },
     { key: 'received', label: t('platformWarehouse.warehouseModule.itemColReceived'), align: 'right' },
     {
@@ -511,8 +515,8 @@ function scanColumns(t: Translate): DataTableColumn<CheckpointScan & Record<stri
       label: t('platformWarehouse.warehouseModule.scanColCheckpoint'),
       render: (_value, row) => transferCodeLabel('checkpoint', row.checkpoint, t),
     },
-    { key: 'barcode', label: t('platformWarehouse.warehouseModule.scanColBarcode'), mono: true },
-    { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.scanColShipment'), mono: true },
+    { key: 'barcode', label: t('platformWarehouse.warehouseModule.scanColBarcode'), render: codeCell },
+    { key: 'shipment_id', label: t('platformWarehouse.warehouseModule.scanColShipment'), render: codeCell },
     { key: 'correction_reason', label: t('platformWarehouse.warehouseModule.scanColCorrectionReason') },
     { key: 'occurred_at', label: t('platformWarehouse.warehouseModule.scanColWhen'), format: 'datetime' },
     {
@@ -523,7 +527,6 @@ function scanColumns(t: Translate): DataTableColumn<CheckpointScan & Record<stri
     },
   ];
 }
-
 
 function readbackString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -1695,7 +1698,7 @@ export function WarehouseModule() {
                     }}
                   >
                     <div>
-                      <div className="mono" style={{ fontSize: '11.5px' }}>
+                      <div style={{ fontSize: '11.5px' }}>
                         {warehouseTaskLabel(task, t)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
@@ -1738,7 +1741,7 @@ export function WarehouseModule() {
                     {h.notes ? <> · <bdi>{h.notes}</bdi></> : null}
                   </div>
                   {h.supervisor_approval_task_id ? (
-                    <div className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
+                    <div style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
                       {fill(t('platformWarehouse.warehouseModule.task'), { supervisor_approval_task_id: String(h.supervisor_approval_task_id) })}
                     </div>
                   ) : null}
@@ -1808,7 +1811,7 @@ export function WarehouseModule() {
                   const correction = scanCorrectionTaskMetadata(task);
                   return (
                     <div key={task.id}>
-                      <div className="mono" style={{ fontSize: '11.5px' }}>
+                      <div style={{ fontSize: '11.5px' }}>
                         {warehouseTaskLabel(task, t)}
                       </div>
                       <div style={{ color: 'var(--ink-3)', fontSize: '11px' }}>
@@ -2001,7 +2004,7 @@ export function WarehouseModule() {
         <KPICard label={t('platformWarehouse.view.missing')} value={fmtNumber(missingTotal)} tone={missingTotal > 0 ? 'danger' : undefined} />
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: 'var(--paper)', borderBottom: '1px solid var(--line)' }}>
         <ToolTabs
           name="warehouse"
           ariaLabel={t('platformWarehouse.warehouseModule.titleAccent')}

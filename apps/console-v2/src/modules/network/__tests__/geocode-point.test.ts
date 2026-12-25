@@ -6,6 +6,7 @@ const riyadh = { lat: 24.5, lng: 46.75 };
 describe('geocodeLatLng', () => {
   it.each([
     ['short columns', { lat: 24.5, lng: 46.75 }],
+    ['noisy columns', { lat: 24.499999999999996, lng: 46.75 }],
     ['long columns', { latitude: '24.5', longitude: '46.75' }],
     ['GeoJSON', { coordinates: { type: 'Point', coordinates: [46.75, 24.5] } }],
     ['WKT', { coordinates: 'SRID=4326;POINT(46.75 24.5)' }],

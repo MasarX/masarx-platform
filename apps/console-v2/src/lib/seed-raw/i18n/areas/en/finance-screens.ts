@@ -10,6 +10,7 @@ const messages = {
       posted: 'Posted',
       canceled: 'Canceled',
     },
+    settlementAction: { lock: 'Lock', post: 'Post' },
     settlementKind: { cod: 'COD', deposit: 'Deposit', billing: 'Billing', payout: 'Payout' },
     scopeType: {
       driver_shift: 'Driver shift',
@@ -74,7 +75,6 @@ const messages = {
       shift: 'Shift',
       noDriver: 'No driver',
       notCollected: 'Not collected yet',
-      shiftName: '{driver} · {day}',
     },
     settlements: {
       views: 'Settlements view',
@@ -120,7 +120,6 @@ const messages = {
           many: 'Approve {count} batches?',
           other: 'Approve {count} batches?',
         },
-        total: 'Total expected',
         reviewFirst: 'Open batches over the difference limit one by one to review them.',
         done: '{n} approved',
         failed: ' · {n} failed',
@@ -129,7 +128,6 @@ const messages = {
     bank: {
       accounts: 'Bank accounts',
       loadError: 'Unable to load bank reconciliation',
-      masked: '{bank} · •••• {last4}',
       openLines: '{n} open',
       allMatched: 'Matched',
       noLines: 'No lines',

@@ -1416,7 +1416,6 @@ export function GeocodingModule() {
         key: 'geocoded_at',
         label: t('geocoding.field.cached'),
         value: cachedAt ? fmtDateTime(cachedAt as string) : '—',
-        mono: true,
       },
     ];
 
@@ -1510,7 +1509,7 @@ export function GeocodingModule() {
     );
     const failureReason = metadataString(attempt, 'geocode_failure_reason', 'failure_reason', 'failure_code', 'error', 'message');
     const rows: KvRow[] = [
-      { key: 'created_at', label: t('geocoding.field.when'), value: attempt.created_at ? fmtDateTime(attempt.created_at) : '—', mono: true },
+      { key: 'created_at', label: t('geocoding.field.when'), value: attempt.created_at ? fmtDateTime(attempt.created_at) : '—' },
       { key: 'provider_name', label: t('geocoding.field.provider'), value: policyDisplayLabel(attempt.provider_name, t) },
       { key: 'status', label: t('geocoding.field.status'), value: label('geocoding_attempt_status', attempt.status) },
       { key: 'attempt_type', label: t('geocoding.field.type'), value: label('geocoding_attempt_type', type) },
@@ -1649,7 +1648,7 @@ export function GeocodingModule() {
         />
       );
     return (
-      <>
+      <div>
         <div className="section-eyebrow">{t('geocoding.section.cities')}</div>
         {cities.length ? (
           <DataTable<CanonicalCityRow>
@@ -1672,7 +1671,7 @@ export function GeocodingModule() {
         ) : (
           <StateView kind="empty" hint={t('geocoding.state.noDistricts')} />
         )}
-      </>
+      </div>
     );
   }
 
@@ -1977,7 +1976,7 @@ function PolicySignal({
       <div className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', marginBottom: '4px' }}>
         {label}
       </div>
-      <Chip label={value} kind={kind} size="xs" className="mono" />
+      <Chip label={<span style={{ whiteSpace: 'normal' }}>{value}</span>} kind={kind} size="xs" className="mono" />
     </div>
   );
 }
@@ -1991,6 +1990,7 @@ function GeocodeAttemptVariantSummary({
 }) {
   const t = useT();
   const tCount = useTCount();
+  const label = useNetworkLabel();
   const latest = attempts[0];
   const manualReview = attempts.find((attempt) =>
     isManualReviewExecution(
@@ -2038,12 +2038,6 @@ function GeocodeAttemptVariantSummary({
           <div className="section-eyebrow" style={{ padding: 0 }}>{t('geocoding.variants.title')}</div>
           <div className="state__hint">{t('geocoding.variants.hint')}</div>
         </div>
-        <Chip
-          label="geocoding_attempts" // i18n-literal-ok: resource key
-          kind="info"
-          size="xs"
-          className="mono"
-        />
       </div>
       <div
         style={{
@@ -2054,7 +2048,7 @@ function GeocodeAttemptVariantSummary({
       >
         <PolicySignal
           label={t('geocoding.variants.latest')}
-          value={latest ? `${policyDisplayLabel(latest.status, t)} / ${policyDisplayLabel(attemptTypeOf(latest), t)}` : t('geocoding.value.noneYet')}
+          value={latest ? `${label('geocoding_attempt_status', latest.status)} / ${label('geocoding_attempt_type', attemptTypeOf(latest))}` : t('geocoding.value.noneYet')}
           kind={latestKind}
         />
         <PolicySignal
@@ -2075,7 +2069,7 @@ function GeocodeAttemptVariantSummary({
           label={t('geocoding.variants.failure')}
           value={
             failure
-              ? policyDisplayLabel(metadataString(failure, 'failure_reason', 'failure_code', 'error', 'message') ?? failure.status, t)
+              ? label('geocoding_attempt_status', metadataString(failure, 'failure_reason', 'failure_code', 'error', 'message') ?? failure.status)
               : t('geocoding.variants.noFailures')
           }
           kind={failure ? 'danger' : 'neutral'}

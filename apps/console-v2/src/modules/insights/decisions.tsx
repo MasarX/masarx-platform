@@ -565,7 +565,6 @@ export function DecisionsModule() {
             label={t('insightsDecisions.pills.source')}
             kind="neutral"
             size="xs"
-            className="mono"
           />,
           // W30 — Directory summary pill, sourced from
           // `public.v_decision_log_directory` (joined decision_log +
@@ -581,7 +580,6 @@ export function DecisionsModule() {
               })}
               kind="info"
               size="xs"
-              className="mono"
               data-testid="decision-directory-pill"
               title={t('insightsDecisions.pills.directorySummaryTitle')}
             />
@@ -596,7 +594,6 @@ export function DecisionsModule() {
               label={t('insightsDecisions.pills.liveStream')}
               kind="good"
               size="xs"
-              className="mono"
               title={t('insightsDecisions.pills.liveStreamTitle')}
               data-testid="decisions-stream-mode"
             />
@@ -606,7 +603,6 @@ export function DecisionsModule() {
               label={t('insightsDecisions.pills.previewStream')}
               kind="info"
               size="xs"
-              className="mono"
               title={t('insightsDecisions.pills.previewStreamTitle')}
               data-testid="decisions-stream-mode"
             />
@@ -617,7 +613,6 @@ export function DecisionsModule() {
               label={tCount('insightsDecisions.pills.liveNew', liveCount)}
               kind="good"
               size="xs"
-              className="mono"
             />
           ) : (
             <Chip
@@ -625,7 +620,6 @@ export function DecisionsModule() {
               label={t('insightsDecisions.pills.liveOff')}
               kind="neutral"
               size="xs"
-              className="mono"
             />
           ),
         ]}
@@ -637,18 +631,20 @@ export function DecisionsModule() {
           <label className="eyebrow" htmlFor="decisions-category">
             {t('insightsDecisions.filters.category')}
           </label>
-          <select
-            id="decisions-category"
-            value={category}
-            onChange={(e) => onCategoryChange(e.target.value)}
-          >
-            <option value="">{t('insightsDecisions.filters.allCategories')}</option>
-            {categoryOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+          <span className="field" style={{ marginBottom: 0, minWidth: 0 }}>
+            <select
+              id="decisions-category"
+              value={category}
+              onChange={(e) => onCategoryChange(e.target.value)}
+            >
+              <option value="">{t('insightsDecisions.filters.allCategories')}</option>
+              {categoryOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </span>
         </div>
         <RangeChips
           value={range}

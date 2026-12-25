@@ -1011,7 +1011,7 @@ export function DisputesModule() {
             {d.resolution ? <DetailRow k={t('disputes.drawer.resolution')} v={<bdi>{resolutionText(d.resolution)}</bdi>} /> : null}
           </div>
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('disputes.drawer.backing')}</h4>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
             <SeamLine k={t('disputes.drawer.caseRecord')} v={t('disputes.drawer.caseRecordValue')} />
             <SeamLine k={t('disputes.drawer.resolution')} v={t('disputes.drawer.resolutionValue')} />
             <SeamLine k={t('disputes.drawer.audit')} v={t('disputes.drawer.auditValue')} />

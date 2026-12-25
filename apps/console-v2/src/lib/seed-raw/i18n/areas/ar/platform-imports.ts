@@ -331,7 +331,7 @@ const messages: CatalogShape<typeof English> = {
         other: '{count} خطأ',
       },
       download: 'تنزيل الأخطاء',
-      howTo: 'أصلح الصفوف في الملف، ثم استخدم رفع الملف.',
+      howTo: 'أصلح هذه الصفوف في ملفك، ثم استخدم رفع الملف.',
       part: 'يظهر {shown} من {total}. يمكن قراءة الصفوف الأولى فقط هنا.',
     },
     codes: {
@@ -366,6 +366,10 @@ const messages: CatalogShape<typeof English> = {
       writeMode: {
         create: 'إنشاء',
         upsert: 'إنشاء أو تحديث',
+      },
+      summary: {
+        by_kind: 'حسب النوع',
+        sample_errors: 'أمثلة على الأخطاء',
       },
       rowStatus: {
         prepared: 'مجهّز',

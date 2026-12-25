@@ -89,9 +89,9 @@ export function ExternalIntakeWorkspaceToolbar({ activePath }: { activePath?: st
   if (isPhone) {
     return (
       <div className="dash-toolbar" role="toolbar" aria-label={workspaceLabel}>
-        <label className="field" style={{ width: '100%' }}>
+        <label className="field" style={{ width: '100%', marginBottom: 0 }}>
           <span className="field__label">{t('intakeScreens.stepPicker')}</span>
-          <select className="field" value={activePath ?? ''} onChange={(event) => go(event.target.value)}>
+          <select value={activePath ?? ''} onChange={(event) => go(event.target.value)}>
             {EXTERNAL_INTAKE_WORKSPACE_GROUPS.map((group) => (
               <optgroup key={group.id} label={t(group.labelKey)}>
                 {group.actions.map((action) => (

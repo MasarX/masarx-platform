@@ -93,6 +93,33 @@ describe('MobilePolicyModule', () => {
     expect(options).toMatchObject({ dryRun: false });
   });
 
+  it('offers only levels with an item in scope, and sends the ID of the chosen one', async () => {
+    const propose = vi.spyOn(api, 'proposeSettingsChange');
+    mockMobileAttestationLookups();
+    renderWithProviders(<MobilePolicyModule />, {
+      identity: {
+        capabilities: ['settings.read', 'settings.write'],
+        user: { access_scope_type: 'tenant', organization_id: 'org_example' },
+        scope: {
+          tenant: { id: 'org_example', label: 'Example Delivery', rank: 2 },
+          client: { id: 'cl_example', label: 'Example Client', rank: 3 },
+        },
+      },
+    });
+    const card = await openPolicy('driver_safety_policy');
+    fireEvent.click(within(card).getByRole('button', { name: /Request change/i }));
+    const form = await screen.findByTestId('change-request-form');
+    const level = within(form).getByRole('combobox');
+    expect(within(level).getAllByRole('option').map((option) => (option as HTMLOptionElement).value)).toEqual([
+      'tenant',
+      'client',
+    ]);
+    fireEvent.change(level, { target: { value: 'client' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Submit request' }));
+    await waitFor(() => expect(propose).toHaveBeenCalled());
+    expect(propose.mock.calls[0]![1]).toEqual({ client: { id: 'cl_example' } });
+  });
+
   it('keeps the resolver and its reference for the attestation policy', async () => {
     renderMobilePolicy();
     const card = await openPolicy('mobile_attestation_policy');

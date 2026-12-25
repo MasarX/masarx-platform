@@ -242,7 +242,12 @@ export function ResolutionsModule() {
         key: 'value_text',
         label: t('insightsResolutions.columns.value'),
         sortable: true,
-        render: (raw) => <CodeValue value={raw} />,
+        // On a phone the table scrolls sideways; without this the value breaks into one word a line.
+        render: (raw) => (
+          <div style={{ minWidth: '180px' }}>
+            <CodeValue value={raw} />
+          </div>
+        ),
       },
       // The level chips above the table filter this column.
       {
@@ -356,14 +361,12 @@ export function ResolutionsModule() {
             label={t('insightsResolutions.pills.source')}
             kind="neutral"
             size="xs"
-            className="mono"
           />,
           <Chip
             key="scope"
             label={fillNodes(t('insightsResolutions.pills.scope'), { scope: scopePillValue })}
             kind="info"
             size="xs"
-            className="mono"
           />,
           // W30 — Directory summary pill, sourced from
           // `public.v_settings_resolution_directory`. Surfaces winner-scope
@@ -380,7 +383,6 @@ export function ResolutionsModule() {
               })}
               kind="info"
               size="xs"
-              className="mono"
               data-testid="resolutions-directory-pill"
               title={t('insightsResolutions.pills.directorySummaryTitle')}
             />

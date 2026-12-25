@@ -36,6 +36,7 @@ import { useIdentity, useCapability } from '@/lib/identity';
 import type { KpiRollupResolution } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
+import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { InsightsTabs } from './_tabs';
 
@@ -127,14 +128,6 @@ function groupOfDefinition(row: KpiDefinitionRow): string {
   return typeof g === 'string' && g.length > 0 ? g : '';
 }
 
-const GRID_STYLE: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
-  gap: '12px',
-  padding: '16px',
-};
-
-const SPAN_FULL_ROW: CSSProperties = { gridColumn: '1 / -1' };
 const SECTION_HEADER_STYLE: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -192,7 +185,7 @@ function KpiRollupCard({ card, scopeOrgId, trend }: KpiRollupCardProps): ReactEl
   return (
     <div data-testid={`kpi-card-${card.definition_key}`} style={{ display: 'contents' }}>
       <KPICard
-        label={data?.label ?? card.name}
+        label={catalogLabel(t, 'insightsReporting.kpi', card.definition_key) ?? data?.label ?? card.name}
         value={renderKpiValue(data, isLoading, isError, fmtNumber, t)}
         tone={tone}
         delta={status || target || data?.delta ? details : undefined}
@@ -407,7 +400,6 @@ export function ReportingModule(): ReactElement {
             label={t('insightsReporting.pills.sourceLabel')}
             kind="good"
             size="xs"
-            className="mono"
             title={t('insightsReporting.pills.sourceTitle')}
           />,
           // W30 — Freshness summary pill, sourced from
@@ -420,7 +412,6 @@ export function ReportingModule(): ReactElement {
               label={freshnessLabel}
               kind={directoryStats.stale > 0 ? 'warn' : 'good'}
               size="xs"
-              className="mono"
               data-testid="kpi-freshness-pill"
               title={freshnessTitle}
             />
@@ -452,27 +443,27 @@ export function ReportingModule(): ReactElement {
           ]}
         >
           {area === 'all' && summaryKpis.length > 0 ? (
-          <div className="kpi-strip" data-testid="kpi-strip-canonical">
-            {summaryKpis.map((k) => (
-              <KPICard
-                key={k.key}
-                label={k.label}
-                value={typeof k.value === 'number' ? fmtNumber(k.value) : k.value}
-                tone={(k.tone as KPITone | undefined) ?? 'neutral'}
-                delta={k.delta}
-                spark={k.spark}
-              />
-            ))}
-          </div>
+            <div className="kpi-strip" data-testid="kpi-strip-canonical">
+              {summaryKpis.map((k) => (
+                <KPICard
+                  key={k.key}
+                  label={k.label}
+                  value={typeof k.value === 'number' ? fmtNumber(k.value) : k.value}
+                  tone={(k.tone as KPITone | undefined) ?? 'neutral'}
+                  delta={k.delta}
+                  spark={k.spark}
+                />
+              ))}
+            </div>
           ) : null}
 
-          <div style={GRID_STYLE} data-testid="kpi-rollup-groups">
+          <div data-testid="kpi-rollup-groups">
             {shownGroups.map((groupKey) => {
               const cards = groups[groupKey] ?? [];
               return (
-                <div key={groupKey} style={{ display: 'contents' }}>
+                <section key={groupKey} aria-label={groupLabel(groupKey)}>
                   <div
-                    style={{ ...SPAN_FULL_ROW, ...SECTION_HEADER_STYLE }}
+                    style={SECTION_HEADER_STYLE}
                     className="section-eyebrow"
                     data-testid={`kpi-group-${groupKey}`}
                   >
@@ -481,19 +472,20 @@ export function ReportingModule(): ReactElement {
                       label={t('insightsReporting.pills.sourceLabel')}
                       kind="good"
                       size="xs"
-                      className="mono"
                       title={t('insightsReporting.pills.groupSourceTitle')}
                     />
                   </div>
-                  {cards.map((c) => (
-                    <KpiRollupCard
-                      key={c.definition_key}
-                      card={c}
-                      trend={trendByKey.get(c.definition_key)}
-                      scopeOrgId={scopeOrgId}
-                    />
-                  ))}
-                </div>
+                  <div className="kpi-strip" style={{ borderTop: '1px solid var(--line)' }}>
+                    {cards.map((c) => (
+                      <KpiRollupCard
+                        key={c.definition_key}
+                        card={c}
+                        trend={trendByKey.get(c.definition_key)}
+                        scopeOrgId={scopeOrgId}
+                      />
+                    ))}
+                  </div>
+                </section>
               );
             })}
           </div>

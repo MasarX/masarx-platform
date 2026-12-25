@@ -14,6 +14,8 @@ const messages = {
       activeShipments: 'Active shipments',
       senders: 'Senders',
       recipients: 'Recipients',
+      deliveryWindowStart: 'Delivery window start',
+      deliveryWindowEnd: 'Delivery window end',
     },
     senders: {
       label: 'Sender views',

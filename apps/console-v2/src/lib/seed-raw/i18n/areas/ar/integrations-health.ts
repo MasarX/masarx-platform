@@ -36,8 +36,19 @@ const messages: CatalogShape<typeof English> = {
       noProblems: 'لا توجد مشكلات لدى أي مزوّد الآن.',
       noProviders: 'لا توجد فحوصات للمزوّدين بعد.',
     },
+    confirm: {
+      title: 'إعادة تشغيل الاتصالات - {provider}',
+      text: 'يُسجَّل المزوّد على أنه جيد وتعود الاتصالات به فورًا. ولا يُجرى اتصال تجريبي قبل ذلك.',
+      cancel: 'إلغاء',
+    },
     status: {
       notChecked: 'لم يُفحص',
+      healthy: 'جيد',
+      degraded: 'بطيء',
+      unhealthy: 'لا يعمل جيدًا',
+      down: 'متوقف',
+      critical: 'حرج',
+      unknown: 'غير معروف',
     },
     switchState: {
       open: 'متوقف',

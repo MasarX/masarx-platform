@@ -45,13 +45,12 @@
 // a runtime UX choice. The `scopeId` value remains identity-derived
 // (`tenantId` from `scope.tenant?.id`) so INV-SCOPE compliance holds.
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
 import { Button } from '@/components/Button';
-import { Sparkline } from '@/components/Sparkline';
 import { ExpiryChip } from '@/components/ExpiryChip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
@@ -75,7 +74,7 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow } from '@/lib/api';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { NetworkChip, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
+import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 
 // ────────── Domain row shapes ──────────
 //
@@ -762,8 +761,6 @@ function daysUntil(iso: string | undefined, now: Date = new Date()): number | nu
 // ledger (offer_submitted / award_received / award_cancelled /
 // reputation_recomputed / dispute_opened). Earlier the events seed shipped
 // with no FE consumer; the new tab closes that gap.
-const DATE_ONLY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
-
 // Saved views name the columns these replaced.
 const PARTNER_COLUMN_KEYS = { participant_id: 'partner_name', status: 'status_label' };
 const REQUEST_COLUMN_KEYS = { request_kind: 'kind_label', status: 'status_label' };
@@ -838,10 +835,12 @@ export function MarketplaceModule() {
 
   const [activeTab, setActiveTab] = useState<TabId>('offers');
   const urlTab = readUrlParam('tab', useUrlSource());
-  useEffect(() => {
+  const [appliedUrlTab, setAppliedUrlTab] = useState<string | null>(null);
+  if (urlTab !== appliedUrlTab) {
+    setAppliedUrlTab(urlTab);
     const tab = TABS.find((candidate) => candidate === urlTab);
     if (tab) setActiveTab(tab);
-  }, [urlTab]);
+  }
 
   // ── Reads (registry-driven, fail-closed) ───────────────────────────────
   const offersQuery = useResourceList<OfferRow>('marketplace_offers');
@@ -1337,13 +1336,11 @@ export function MarketplaceModule() {
               key: 'price',
               label: t('marketplace.field.price'),
               value: offerPrice == null ? '—' : fmtCurrency(offerPrice, offerCurrency),
-              mono: true,
             },
             {
               key: 'valid_until',
               label: t('marketplace.field.validUntil'),
               value: offerValidUntil ? fmtDateTime(offerValidUntil) : '—',
-              mono: true,
             },
           ]}
         />
@@ -1697,20 +1694,17 @@ export function MarketplaceModule() {
         key: 'price',
         label: t('marketplace.field.price'),
         value: offerPrice == null ? '—' : fmtCurrency(offerPrice, offerCurrency),
-        mono: true,
       },
       {
         key: 'valid_until',
         label: t('marketplace.field.validUntil'),
         value: offerValidUntil ? fmtDateTime(offerValidUntil) : '—',
-        mono: true,
       },
       { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_offer_status', o.status) },
       {
         key: 'submitted_at',
         label: t('marketplace.field.submitted'),
         value: o.submitted_at ? fmtDateTime(o.submitted_at) : '—',
-        mono: true,
       },
     ];
 
@@ -1832,7 +1826,6 @@ export function MarketplaceModule() {
         key: 'awarded_at',
         label: t('marketplace.field.awarded'),
         value: awardedAt ? fmtDateTime(awardedAt) : '—',
-        mono: true,
       },
       { key: 'awarded_by', label: t('marketplace.field.awardedBy'), value: awardedByDisplay },
       // W17-2 — `terms_summary` resolved from canonical award_terms jsonb.
@@ -1844,7 +1837,6 @@ export function MarketplaceModule() {
         key: 'cancelled_at',
         label: t('marketplace.field.cancelled'),
         value: fmtDateTime(awardCancelledAt),
-        mono: true,
       });
       kvRows.push({
         key: 'cancellation_reason',
@@ -1951,13 +1943,11 @@ export function MarketplaceModule() {
         key: 'started_at',
         label: t('marketplace.field.started'),
         value: contractStartedAt ? fmtDateTime(contractStartedAt) : '—',
-        mono: true,
       },
       {
         key: 'ends_at',
         label: t('marketplace.field.ends'),
         value: contractEndsAt ? fmtDateTime(contractEndsAt) : '—',
-        mono: true,
       },
       { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_contract_status', c.status) },
       { key: 'terms', label: t('marketplace.field.terms'), value: c.terms ?? '—' },
@@ -2102,7 +2092,6 @@ export function MarketplaceModule() {
         key: 'opened_at',
         label: t('marketplace.field.opened'),
         value: requestOpenedAt ? fmtDateTime(requestOpenedAt) : '—',
-        mono: true,
       },
       { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_request_status', r.status) },
       {
@@ -2159,7 +2148,7 @@ export function MarketplaceModule() {
           const o = row as OfferRow;
           const p = priceOf(o);
           if (p == null) return <span>—</span>;
-          return <span className="mono">{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</span>;
+          return <bdi>{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</bdi>;
         },
       },
       {
@@ -2291,7 +2280,6 @@ export function MarketplaceModule() {
           latest?.score != null
             ? fill(t('marketplace.value.outOf100'), { n: fmtNumber(latest.score) })
             : '—',
-        mono: true,
       },
       {
         key: 'snapshot_at',
@@ -2301,7 +2289,6 @@ export function MarketplaceModule() {
           const at = snapshotAtOf(latest);
           return at ? fmtDateTime(at) : '—';
         })(),
-        mono: true,
       },
       {
         key: 'samples',
@@ -2313,13 +2300,11 @@ export function MarketplaceModule() {
         key: 'memberships',
         label: t('marketplace.field.members'),
         value: fill(t('marketplace.value.activeOfTotal'), { active: fmtNumber(activeMemberships.length), total: fmtNumber(profileMemberships.length) }),
-        mono: true,
       },
       {
         key: 'capabilities',
         label: t('marketplace.field.capabilities'),
         value: fill(t('marketplace.value.activeOfTotal'), { active: fmtNumber(activeCapabilities.length), total: fmtNumber(profileCapabilities.length) }),
-        mono: true,
       },
       {
         key: 'verification',
@@ -2344,7 +2329,6 @@ export function MarketplaceModule() {
           }).length;
           return fill(t('marketplace.value.verificationCounts'), { approved: fmtNumber(approvedCount), pending: fmtNumber(pendingCount) });
         })(),
-        mono: true,
       },
     ];
 
@@ -2357,7 +2341,7 @@ export function MarketplaceModule() {
         sortable: true,
         render: (_raw, row) => {
           const v = snapshotAtOf(row as ReputationSnapshot);
-          return v ? <span className="mono">{fmtDateTime(v)}</span> : <span>—</span>;
+          return v ? <bdi>{fmtDateTime(v)}</bdi> : <span>—</span>;
         },
       },
       {
@@ -2443,8 +2427,8 @@ export function MarketplaceModule() {
           );
         },
       },
-      { key: 'issued_at', label: t('marketplace.field.issued'), format: 'date', sortable: true },
-      { key: 'expires_at', label: t('marketplace.field.expires'), format: 'date', sortable: true },
+      { key: 'issued_at', label: t('marketplace.field.issued'), sortable: true, render: (raw) => dateCell(raw, true) },
+      { key: 'expires_at', label: t('marketplace.field.expires'), sortable: true, render: (raw) => dateCell(raw, true) },
     ];
 
     // W13-1 — reads breakdown via canonical metadata path (no top-level field).
@@ -2683,7 +2667,7 @@ export function MarketplaceModule() {
 
   const dateCell = (value: unknown, dateOnly = false) =>
     value ? (
-      <bdi className="mono">
+      <bdi>
         {dateOnly ? fmtDateTime(String(value), DATE_ONLY) : fmtDateTime(String(value))}
       </bdi>
     ) : (
@@ -2705,7 +2689,11 @@ export function MarketplaceModule() {
     render: (_raw, row) =>
       row.days_left != null && warnDays != null && row.days_left <= warnDays ? (
         <span data-testid={testId}>
-          <ExpiryChip expiresAt={dateOf(row) ?? null} size="xs" />
+          {row.days_left < 0 ? (
+            <Chip label={label('marketplace_offer_status', 'expired')} kind="danger" size="xs" />
+          ) : (
+            <ExpiryChip expiresAt={dateOf(row) ?? null} size="xs" />
+          )}
         </span>
       ) : (
         <span>—</span>
@@ -2749,7 +2737,7 @@ export function MarketplaceModule() {
         row.price == null ? (
           <span>—</span>
         ) : (
-          <bdi className="mono">{fmtCurrency(row.price, row.currency)}</bdi>
+          <bdi>{fmtCurrency(row.price, row.currency)}</bdi>
         ),
     },
     {
@@ -2987,7 +2975,7 @@ export function MarketplaceModule() {
               color: REPUTATION_TONE_COLOR[tone],
             }}
           >
-            <Sparkline values={values} width={84} height={22} />
+            <TrendLine values={values} />
           </div>
         );
       },

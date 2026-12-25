@@ -46,6 +46,7 @@ const messages: CatalogShape<typeof English> = {
       warning: 'تحذير',
     },
     stages: {
+      any: 'كل البيئات',
       ci: 'الاختبارات الآلية',
       dev: 'التطوير',
       stg: 'ما قبل الإنتاج',

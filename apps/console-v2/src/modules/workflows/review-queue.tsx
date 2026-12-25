@@ -51,7 +51,7 @@ import {
 } from './_review-queue/views';
 import { KeyHints } from './_review-queue/key-hints';
 import { useReviewWords } from './_review-queue/words';
-import { lookupText } from './_shared/format';
+import { useWorkflowWord } from './_shared/words';
 import { NARROW_QUERY, useMedia } from './_shared/use-media';
 import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 
@@ -344,7 +344,10 @@ function taskPriorityValue(task: Task): string {
 // `task_sla_thresholds.no_sla_default_percent` for tasks lacking
 // sla_due_at/created_at. Caller passes the resolved default.
 function slaPercent(t: Task, noSlaDefaultPct: number, nowMs: number = Date.now()): number {
-  if (!t.sla_due_at || !t.created_at) return noSlaDefaultPct;
+  if (!t.sla_due_at) return noSlaDefaultPct;
+  // Past its due time a task is late, even when its created time is missing.
+  if (new Date(t.sla_due_at).getTime() <= nowMs) return 100;
+  if (!t.created_at) return noSlaDefaultPct;
   const created = new Date(t.created_at).getTime();
   const breach = new Date(t.sla_due_at).getTime();
   const total = breach - created;
@@ -651,6 +654,19 @@ function timestampMs(value: string | null | undefined, fallback: number): number
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/** The open, unassigned task that is due first, whatever view or search is on screen. */
+function dueFirstUnassigned(tasks: Task[]): Task | null {
+  return (
+    tasks
+      .filter((task) => !task.assigned_to && !isTaskTerminal(task.status) && !isTaskSnoozed(task.status))
+      .sort(
+        (a, b) =>
+          timestampMs(a.sla_due_at, Number.MAX_SAFE_INTEGER) -
+            timestampMs(b.sla_due_at, Number.MAX_SAFE_INTEGER) || prioritySortOrder(a) - prioritySortOrder(b),
+      )[0] ?? null
+  );
+}
+
 // W52 strict closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT):
 // SAMPLE_USERS and SNOOZE_OPTIONS were hardcoded inline. Both now read
 // from canonical sources:
@@ -669,8 +685,10 @@ interface UserRow {
 export function ReviewQueueModule() {
   const { t, tCount, fmtDateTime, fmtNumber, dir } = useI18n();
   const words = useReviewWords();
+  const word = useWorkflowWord();
   const narrow = useMedia(NARROW_QUERY);
   const modal = useModal();
+  const modalOpen = modal.isOpen;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user, scope } = useIdentity();
@@ -680,7 +698,10 @@ export function ReviewQueueModule() {
   // `tasks.write`. Gate the FE bulk affordances and keyboard shortcuts on the
   // same capability so the UI fail-closes optimistically and never invokes
   // mutations the server will reject. Closes REAUDIT3/WORKFLOWS.md P1-2.
+  // The server asks for tasks.write to assign or claim, and in bulk. One task's own
+  // actions (transition_task_v1) need tasks.complete.
   const canWriteTasks = useCapability(CAP.TASKS_WRITE);
+  const canCompleteTasks = useCapability(CAP.TASKS_COMPLETE);
   const canRead = useCapability(CAP.TASKS_READ);
   const canReadAuditLog = useCapability(CAP.AUDIT_LOG_READ);
   const taskReadQueryOptions = useMemo(() => ({ enabled: canRead }), [canRead]);
@@ -1088,23 +1109,29 @@ export function ReviewQueueModule() {
     [assignTask, me, t]
   );
 
-  // The unassigned task that is due first, whatever view or search is open.
-  const nextToClaim = useMemo(
-    () =>
-      allTasks
-        .filter((task) => !task.assigned_to && !isTaskTerminal(task.status) && !isTaskSnoozed(task.status))
-        .sort(
-          (a, b) =>
-            timestampMs(a.sla_due_at, Number.MAX_SAFE_INTEGER) -
-              timestampMs(b.sla_due_at, Number.MAX_SAFE_INTEGER) ||
-            prioritySortOrder(a) - prioritySortOrder(b),
-        )[0] ?? null,
-    [allTasks],
-  );
+  const nextToClaim = useMemo(() => dueFirstUnassigned(allTasks), [allTasks]);
 
   async function claimNext() {
     if (!nextToClaim || !startTaskAction('claim-next')) return;
-    const task = nextToClaim;
+    // Read the queue again first: a colleague may have claimed the task on this screen.
+    const latest = await tasksQuery.refetch();
+    const task = latest.isError
+      ? null
+      : dueFirstUnassigned(
+          ((latest.data ?? []) as Task[]).map((row) =>
+            overrides[row.id] ? { ...row, ...overrides[row.id] } : row,
+          ),
+        );
+    if (!task) {
+      finishTaskAction('claim-next');
+      pushToast(
+        latest.isError
+          ? t('workflowReviewQueue.reviewQueueModule.taskClaimCouldNot')
+          : t('workflowReviewQueue.claimNextNone'),
+        latest.isError ? 'danger' : 'info',
+      );
+      return;
+    }
     setSearch('');
     setActiveFilter('all');
     setActiveTaskId(task.id);
@@ -1848,10 +1875,9 @@ export function ReviewQueueModule() {
   }
 
   function openContextMenu(taskRow: Task) {
-    // W27 Cycle D closure: write actions (claim/resolve/snooze/escalate)
-    // are gated on `canWriteTasks` (CAP.TASKS_WRITE) so the FE matches
-    // the server-side `tasks.write` enforcement and the operator never
-    // sees an action they cannot complete. The "Snooze 4h" literal is
+    // W27 Cycle D closure: claim is gated on tasks.write, and
+    // resolve/snooze/escalate on tasks.complete, as the server does, so the
+    // operator never sees an action they cannot complete. The "Snooze 4h" literal is
     // replaced with the canonical default key from
     // `ui_presentation_policy.task_snooze.default_key` (resolved label
     // from the matching option row). When the policy default key is
@@ -1869,8 +1895,10 @@ export function ReviewQueueModule() {
         },
       },
     ];
-    if (canWriteTasks) {
+    if (canWriteTasks && !isTaskTerminal(taskRow.status)) {
       acts.push({ label: t('workflowReviewQueue.reviewQueueModule.claim'), onPick: () => claim(taskRow) });
+    }
+    if (canCompleteTasks && !isTaskTerminal(taskRow.status)) {
       acts.push({ label: t('workflowReviewQueue.reviewQueueModule.resolve'), onPick: () => void resolve(taskRow) });
       if (defaultOption) {
         acts.push({
@@ -2010,7 +2038,10 @@ export function ReviewQueueModule() {
 
       if (inField) return;
       // A picker is open: its own keys must not act on the task behind it.
-      if (focused?.closest('[role="dialog"]')) return;
+      if (modalOpen || focused?.closest('[role="dialog"]')) return;
+      // Ctrl+C, Ctrl+K and similar belong to the browser and the app; only Ctrl+Enter is ours.
+      const finishes = (e.metaKey || e.ctrlKey) && e.key === 'Enter';
+      if (!finishes && (e.metaKey || e.ctrlKey || e.altKey)) return;
 
       const tasks = filteredTasks;
       if (!tasks.length) return;
@@ -2040,26 +2071,25 @@ export function ReviewQueueModule() {
         e.preventDefault();
         return;
       }
-      // W35c-2 — write-action keyboard shortcuts gate on `tasks.write`. The
-      // canonical RPCs (`bulk_transition_tasks_v1` / `transition_task_v1`)
-      // server-assert this capability, so the FE shortcut surface fail-closes
+      // A finished task has no actions, on screen or by key.
+      if (!activeTask || isTaskTerminal(activeTask.status)) return;
+      // W35c-2 — write-action keyboard shortcuts gate on the capability the
+      // server asserts: `assign_task_v1` (claim) needs `tasks.write`, and
+      // `transition_task_v1` (every other key) needs `tasks.complete`, so the FE shortcut surface fail-closes
       // optimistically and surfaces a permission-denied toast instead of
       // dispatching a mutation the server will reject. Navigation/selection
       // keys (j/k/x/Arrow*/Escape/`/`) remain read-only and are never gated.
       // Closes REAUDIT3/WORKFLOWS.md P1-2.
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        if (!canWriteTasks) {
+      if (finishes) {
+        if (!canCompleteTasks) {
           pushToast(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate'), 'warn');
           e.preventDefault();
           return;
         }
-        if (activeTask) void resolve(activeTask);
+        void resolve(activeTask);
         e.preventDefault();
         return;
       }
-      // Ctrl+C, Ctrl+S and similar belong to the browser.
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (!activeTask) return;
       if (e.key === 'c' || e.key === 'C') {
         if (!canWriteTasks) {
           pushToast(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate2'), 'warn');
@@ -2071,7 +2101,7 @@ export function ReviewQueueModule() {
         return;
       }
       if (e.key === 'e' || e.key === 'E') {
-        if (!canWriteTasks) {
+        if (!canCompleteTasks) {
           pushToast(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate3'), 'warn');
           e.preventDefault();
           return;
@@ -2081,7 +2111,7 @@ export function ReviewQueueModule() {
         return;
       }
       if (e.key === 's' || e.key === 'S') {
-        if (!canWriteTasks) {
+        if (!canCompleteTasks) {
           pushToast(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate4'), 'warn');
           e.preventDefault();
           return;
@@ -2102,7 +2132,7 @@ export function ReviewQueueModule() {
         const acts = actionsOf(activeTask);
         const a = acts[parseInt(e.key, 10) - 1];
         if (a) {
-          if (!canWriteTasks) {
+          if (!canCompleteTasks) {
             pushToast(fill(t('workflowReviewQueue.reviewQueueModule.permissionDeniedTaskUpdate5'), { label: String(a.label) }), 'warn');
             e.preventDefault();
             return;
@@ -2124,6 +2154,8 @@ export function ReviewQueueModule() {
     escalateOne,
     snoozeOne,
     canWriteTasks,
+    canCompleteTasks,
+    modalOpen,
     defaultSnoozeKey,
     actionsOf,
     t,
@@ -2404,7 +2436,7 @@ export function ReviewQueueModule() {
               className="dt-inline-input"
               value={sortMode}
               onChange={(event) => setSortMode(event.target.value as SortMode)}
-              style={{ width: 120 }}
+              style={{ width: 160 }}
             >
               {SORT_MODES.map((mode) => (
                 <option key={mode.id} value={mode.id}>
@@ -2504,8 +2536,12 @@ export function ReviewQueueModule() {
                       <SLARing percent={slaPct} warnPct={slaRingWarnPct} dangerPct={slaRingDangerPct} />
                       <div className="wf-rq-row__body">
                         <div className="wf-rq-row__head">
-                          <div className="wf-rq-row__subject" style={{ flex: 1, minWidth: 0 }}>
-                            <bdi>{titleOf(task)}</bdi>
+                          <div
+                            className="wf-rq-row__subject"
+                            dir="auto"
+                            style={{ flex: 1, minWidth: 0, textAlign: dir === 'rtl' ? 'right' : 'left' }}
+                          >
+                            {titleOf(task)}
                           </div>
                           <bdi className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
                             {taskDisplayRef(task)}
@@ -2601,7 +2637,7 @@ export function ReviewQueueModule() {
                       kind="primary"
                       disabled={!primaryTaskAction}
                       title={primaryTaskAction ? undefined : t('workflowReviewQueue.reviewQueueModule.noRowAllowedTask')}
-                      capability={CAP.TASKS_WRITE}
+                      capability={CAP.TASKS_COMPLETE}
                       onClick={() => {
                         if (completionPrimaryAction) {
                           void apply(item, completionPrimaryAction);
@@ -2628,7 +2664,7 @@ export function ReviewQueueModule() {
                       lineHeight: 1.5,
                     }}
                   >
-                    {item.description || words.help(taskTypeValue(item))}
+                    <bdi>{item.description || words.help(taskTypeValue(item))}</bdi>
                   </div>
                   <div className="wf-insp__section-eyebrow">
                     {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
@@ -2661,9 +2697,9 @@ export function ReviewQueueModule() {
                             data-action-kind={a.kind}
                             aria-pressed={isSnoozed ? 'true' : undefined}
                             className="wf-rq-action"
-                            disabled={!canWriteTasks}
+                            disabled={!canCompleteTasks}
                             title={
-                              canWriteTasks
+                              canCompleteTasks
                                 ? undefined
                                 : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
                             }
@@ -2781,7 +2817,7 @@ export function ReviewQueueModule() {
                               <>
                                 <Dot kind={dotKind} />
                                 <Chip
-                                  label={lookupText(t, 'workflow_run_status', runStatus)}
+                                  label={word('workflow_run_status', runStatus) ?? humanizeToken(runStatus)}
                                   kind={tone ?? 'neutral'}
                                   size="xs"
                                 />

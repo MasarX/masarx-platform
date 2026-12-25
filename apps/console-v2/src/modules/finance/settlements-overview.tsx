@@ -86,7 +86,7 @@ export function SettlementTotals({ rows, now }: { rows: BatchView[]; now: Date }
     { key: 'posted', rows: posted, value: total(posted, (row) => row.expected_amount), tone: 'good' },
   ] as const;
   return (
-    <div className="kpi-strip">
+    <div className="kpi-strip kpi-strip--compact">
       {tiles.map((tile) => (
         <KPICard
           key={tile.key}
@@ -137,7 +137,7 @@ export function SettlementBoard({
   const empty = columns.filter((column) => column.items.length === 0);
   return (
     <>
-      <div className="kanban">
+      <div className="kanban" style={{ flex: '0 1 auto' }}>
         {columns
           .filter((column) => column.items.length > 0)
           .map(({ stage, items }) => (

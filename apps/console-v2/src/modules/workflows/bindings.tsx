@@ -42,7 +42,7 @@ import { LadderViz } from '@/components/LadderViz';
 import { groupByAreaOnFirstOpen } from './_bindings/default-view';
 import { BindingPanel } from './_bindings/binding-panel';
 import { bindingArea, byArea, conditionWords, nodeWords } from './_bindings/words';
-import { workflowEventLabel } from './_shared/format';
+import { useWorkflowWord, workflowEventLabel, type WorkflowWord } from './_shared/words';
 import {
   DataTable,
   type DataTableColumn,
@@ -509,6 +509,7 @@ function GroupBlock({
 }
 
 function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: ConditionBuilderProps) {
+  const word = useWorkflowWord();
   const { t, tCount, fmtNumber } = useI18n();
   // Initialise from legacy flat shape for round-trip compatibility.
   const [tree, setTree] = useState<ConditionGroup>(() => fromLegacyFlat(row.condition));
@@ -625,7 +626,7 @@ function ConditionBuilder({ row, events, onSave, onCancel, ladder, maxDepth }: C
         {recentForEvent.length === 0 ? (
           <div className="state__hint">
             {fill(t('workflowBindings.conditionBuilder.noRecentEventsFor2'), {
-              event: workflowEventLabel(row.event),
+              event: workflowEventLabel(row.event, word),
             })}
           </div>
         ) : (
@@ -677,6 +678,7 @@ interface EventTesterBodyProps {
 }
 
 function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
+  const word = useWorkflowWord();
   const { t } = useI18n();
   const eventOptions = useMemo(
     () => Array.from(new Set(bindings.map((b) => b.event))).sort(),
@@ -723,7 +725,7 @@ function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
         >
           {eventOptions.map((e) => (
             <option key={e} value={e}>
-              {workflowEventLabel(e)}
+              {workflowEventLabel(e, word)}
             </option>
           ))}
         </select>
@@ -737,6 +739,7 @@ function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
         )}
       </div>
       <textarea
+        dir="ltr"
         className="wf-code-block wf-code-block--editable"
         rows={5}
         value={payloadText}
@@ -754,7 +757,7 @@ function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
               setPayloadText(JSON.stringify(e.payload, null, 2));
             }}
           >
-            <span title={e.event}>{workflowEventLabel(e.event)}</span>
+            <span title={e.event}>{workflowEventLabel(e.event, word)}</span>
             <bdi className="mono">{e.id}</bdi>
           </button>
         ))}
@@ -766,7 +769,7 @@ function EventTesterBody({ bindings, events }: EventTesterBodyProps) {
         ) : matches.length === 0 ? (
           <div className="state__hint">
             {fill(t('workflowBindings.eventTesterBody.noBindingsFor'), {
-              selectedEvent: workflowEventLabel(selectedEvent),
+              selectedEvent: workflowEventLabel(selectedEvent, word),
             })}
           </div>
         ) : (
@@ -866,11 +869,10 @@ function workflowBindingLabel(value: unknown, fallback = 'Workflow option'): str
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-function workflowBindingStatusLabel(value: unknown, t: Translate): string {
+function workflowBindingStatusLabel(value: unknown, t: Translate, word: WorkflowWord): string {
   const token = String(value ?? '').trim();
   if (!token) return t('workflowBindings.bindingsModule.notReported');
-  const row = lookupRow('workflow_binding_status', token);
-  return (row?.label as string | undefined) ?? workflowBindingLabel(token);
+  return word('workflow_binding_status', token) ?? workflowBindingLabel(token);
 }
 
 function readWorkflowBindingStatus(row: WorkflowBinding | WorkflowBindingDirectoryRow | null | undefined): string | null {
@@ -940,6 +942,7 @@ function readWorkflowBindingKey(row: WorkflowBinding | WorkflowBindingDirectoryR
 // silent `neutral` default. Replaces the inline switch over outcome
 // literals (AGENTS.md §2 ZERO HARDCODING + §4 SSOT).
 function DispatchOutcomeChip({ outcome }: { outcome: string }) {
+  const word = useWorkflowWord();
   const { t } = useI18n();
   const row = lookupRow('workflow_binding_dispatch_outcome', outcome);
   if (!row) {
@@ -953,7 +956,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
   }
   return (
     <Chip
-      label={(row.label as string | undefined) ?? outcome}
+      label={word('workflow_binding_dispatch_outcome', outcome) ?? outcome}
       kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
       size="xs"
     />
@@ -961,6 +964,7 @@ function DispatchOutcomeChip({ outcome }: { outcome: string }) {
 }
 
 function BindingStatusChip({ status }: { status: string }) {
+  const word = useWorkflowWord();
   const { t } = useI18n();
   const row = lookupRow('workflow_binding_status', status);
   if (!row) {
@@ -974,10 +978,11 @@ function BindingStatusChip({ status }: { status: string }) {
       />
     );
   }
-  return <Chip label={row.label ?? status} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
+  return <Chip label={word('workflow_binding_status', status) ?? status} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
 }
 
 export function BindingsModule() {
+  const word = useWorkflowWord();
   const fieldId = useId();
   const { t, tCount, fmtNumber } = useI18n();
   const navigate = useNavigate();
@@ -1324,7 +1329,7 @@ export function BindingsModule() {
 
   function openConditionBuilder(row: DecoratedBinding) {
     modal.open({
-      title: fill(t('workflowBindings.bindingsModule.condition'), { event: workflowEventLabel(row.event) }),
+      title: fill(t('workflowBindings.bindingsModule.condition'), { event: workflowEventLabel(row.event, word) }),
       body: (
         <ConditionBuilder
           row={row}
@@ -1351,7 +1356,7 @@ export function BindingsModule() {
   function openBindingDrawer(row: DecoratedBinding) {
     const stageKey = row.stage_key || 'default';
     drawer.open({
-      title: fill(t('workflowBindings.bindingsModule.binding'), { event: workflowEventLabel(row.event) }),
+      title: fill(t('workflowBindings.bindingsModule.binding'), { event: workflowEventLabel(row.event, word) }),
       size: 'lg',
       body: (
         <BindingPanel
@@ -1435,13 +1440,13 @@ export function BindingsModule() {
             }
             return (
               <Button
-                label={toggleLabel}
+                label={word('workflow_binding_status_action', toggleTo, toggleLabel) ?? toggleLabel}
                 kind={toggleKind}
                 // W37 — persistBindingChange dispatches register_workflow_binding_v1
                 // (server-asserts workflows.write). Closes REAUDIT4 WORKFLOWS NEW P1.
                 capability={CAP.WORKFLOWS_WRITE}
                 onClick={() => {
-                  const verb = lookupRow('workflow_binding_status', toggleTo)?.label ?? toggleTo;
+                  const verb = word('workflow_binding_status', toggleTo) ?? toggleTo;
                   void persistBindingChange(row, { status: toggleTo }, verb);
                   drawer.close();
                 }}
@@ -1528,7 +1533,7 @@ export function BindingsModule() {
             >
               {eventOptions.map((e) => (
                 <option key={e} value={e}>
-                  {workflowEventLabel(e)}
+                  {workflowEventLabel(e, word)}
                 </option>
               ))}
             </select>
@@ -1624,7 +1629,7 @@ export function BindingsModule() {
                 modal.close();
                 pushToast(
                   fill(t('workflowBindings.bindingsModule.bindingCreated'), {
-                    event: workflowEventLabel(event),
+                    event: workflowEventLabel(event, word),
                     stage: String(stage),
                     value: String(tplById.get(template_id)?.name || template_id),
                     finalPriority: String(finalPriority),
@@ -1697,7 +1702,7 @@ export function BindingsModule() {
                       template_id: pickedId,
                       template_name: tpl?.name || pickedId,
                     },
-                    `${t('workflowBindings.rules.reassigned')} · ${workflowEventLabel(r.event)}`,
+                    `${t('workflowBindings.rules.reassigned')} · ${workflowEventLabel(r.event, word)}`,
                   ),
                 ),
               );
@@ -1720,21 +1725,21 @@ export function BindingsModule() {
       label: t('workflowBindings.rules.when'),
       sortable: true,
       filterable: true,
-      searchText: (row) => workflowEventLabel(row.event),
+      searchText: (row) => workflowEventLabel(row.event, word),
       render: (raw, row) => (
         <button
           type="button"
           className="btn btn--ghost btn--sm"
           title={String(raw)}
           aria-label={fill(t('workflowBindings.bindingsModule.openBinding'), {
-            event: workflowEventLabel(raw),
+            event: workflowEventLabel(raw, word),
           })}
           onClick={(e) => {
             e.stopPropagation();
             openBindingDrawer(row);
           }}
         >
-          {workflowEventLabel(raw)}
+          {workflowEventLabel(raw, word)}
         </button>
       ),
     },
@@ -1817,18 +1822,21 @@ export function BindingsModule() {
       const targetStatus = r.value;
       const meta = r.metadata ?? {};
       const action: DataTableAction<DecoratedBinding> = {
-        label: meta.action_label as string,
+        label:
+          word('workflow_binding_status_action', targetStatus, meta.action_label as string) ??
+          (meta.action_label as string),
         icon: meta.action_icon,
         capability: CAP.WORKFLOWS_WRITE,
         onClick: (row) => {
           const verb = lookupRow('workflow_binding_status', targetStatus)?.metadata as
             | { action_label?: string }
             | undefined;
-          const verbLabel = verb?.action_label ?? targetStatus;
+          const verbLabel =
+            word('workflow_binding_status_action', targetStatus, verb?.action_label) ?? targetStatus;
           void persistBindingChange(
             row,
             { status: targetStatus },
-            `${verbLabel} · ${workflowEventLabel(row.event)}`,
+            `${verbLabel} · ${workflowEventLabel(row.event, word)}`,
           );
         },
       };
@@ -1892,7 +1900,7 @@ export function BindingsModule() {
             correlation_id: result.correlation_id ? String(result.correlation_id) : undefined,
           });
           pushToast(
-            fill(t('workflowBindings.bindingsModule.simulated'), { event: workflowEventLabel(row.event) }),
+            fill(t('workflowBindings.bindingsModule.simulated'), { event: workflowEventLabel(row.event, word) }),
             'good',
           );
         } catch (err) {
@@ -1919,7 +1927,7 @@ export function BindingsModule() {
             persistBindingChange(
               r,
               { status: 'disabled' },
-              `${workflowBindingStatusLabel('disabled', t)} · ${workflowEventLabel(r.event)}`,
+              `${workflowBindingStatusLabel('disabled', t, word)} · ${workflowEventLabel(r.event, word)}`,
             ),
           ),
         );
@@ -2065,8 +2073,8 @@ export function BindingsModule() {
       label: t('workflowBindings.bindingsModule.event'),
       sortable: true,
       filterable: true,
-      searchText: (row) => workflowEventLabel(row.event),
-      render: (raw) => <span title={String(raw ?? '')}>{workflowEventLabel(raw)}</span>,
+      searchText: (row) => workflowEventLabel(row.event, word),
+      render: (raw) => <span title={String(raw ?? '')}>{workflowEventLabel(raw, word)}</span>,
     },
     {
       key: 'template_name',
@@ -2105,6 +2113,7 @@ export function BindingsModule() {
       label: t('workflowBindings.bindingsModule.scope'),
       filterable: true,
       lookup: 'workflow_trigger_scope_type',
+      render: (raw) => word('workflow_trigger_scope_type', raw) ?? '—',
     },
     {
       key: 'idempotency_key',
@@ -2254,6 +2263,7 @@ export function BindingsModule() {
                 <div style={{ overflowWrap: 'anywhere' }} title={mutationReadback.bindingKey}>
                   {workflowEventLabel(
                     mutationReadback.bindingKey.replace(new RegExp(`\\.${mutationReadback.stageKey}$`), ''),
+                    word,
                   )}
                 </div>
               </div>
@@ -2267,6 +2277,7 @@ export function BindingsModule() {
                   {workflowBindingStatusLabel(
                     mutationReadback.confirmedStatus ?? mutationReadback.expectedStatus,
                     t,
+                    word,
                   )}
                 </div>
               </div>

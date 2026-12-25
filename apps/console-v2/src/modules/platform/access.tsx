@@ -62,8 +62,9 @@ import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtFields, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName, type RoleNameSource } from '@masarx/config';
-import { buildMatrixRoles, matrixPermissions, type AccessDecision, type MatrixRole, type PolicyDenyRule, type PolicyRoleRule } from './access-matrix';
+import { buildMatrixRoles, matrixPermissions, serverLevel, type AccessDecision, type MatrixRole, type PolicyDenyRule, type PolicyRoleRule } from './access-matrix';
 import { AccessLadder, AccessRoleMatrix, AccessWhy, type MatrixPerson } from './access-role-matrix';
+import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 import { ModuleTabPanel, ModuleTabs, type ModuleTab } from './module-tabs';
 
@@ -105,9 +106,9 @@ function PermissionLabel({ value }: { value: string | null | undefined }) {
   return (
     <span style={{ minWidth: 0, overflowWrap: 'anywhere', fontSize: '12px' }}>
       <bdi>{formatCapabilityLabel(value, { titleCase: true }, t)}</bdi>
-      <code className="mono" style={{ display: 'block', fontSize: '11px', color: 'var(--ink-2)' }}>
-        <bdi dir="ltr">{value}</bdi>
-      </code>
+      <span style={{ display: 'block', fontSize: '11px', color: 'var(--ink-2)' }}>
+        <code className="mono">{value}</code>
+      </span>
     </span>
   );
 }
@@ -1973,7 +1974,8 @@ export function AccessModule() {
               roles={matrixRoles}
               permissions={matrixPermissionKeys}
               denies={policy?.denies ?? []}
-              scope={{ type: winningScopeType, id: access.data?.scope_id ?? null }}
+              // The level asked about, not the level the policy came from: the server tests deny rules against it.
+              scope={{ type: serverLevel(effectiveAccessScopeType), id: effectiveAccessScopeId ?? null }}
               onOpen={openWhy}
             />
           )}
@@ -2020,7 +2022,7 @@ export function AccessModule() {
             </div>
           ) : (
             <>
-          <div className="section-eyebrow">{fillNodes(t('platformAccess.accessModule.currentUserRole'), { name: <bdi>{String(user.name)}</bdi>, role: <bdi>{formatRoleName({ key: user.role }, locale)}</bdi> })}</div>
+          <div className="section-eyebrow">{fillNodes(t('platformAccess.accessModule.currentUserRole'), { name: <bdi>{String(user.name)}</bdi>, role: <bdi>{roleLabel({ key: user.role }, t, locale)}</bdi> })}</div>
           <div className="section-eyebrow">{t('platformAccess.accessModule.accessResolutionLadder')}</div>
           <div style={{ padding: '0 16px 12px' }}>
             <AccessLadder steps={scopePath} winner={winningScopeType} idPrefix="access-ladder" />

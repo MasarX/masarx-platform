@@ -123,9 +123,6 @@ const PERMISSION_DENIED_PATTERN =
 const RECEIVER_IDEMPOTENCY_KEY_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-// so the operator sees a clean editable buffer rather than seed leakage.
-
-
 export function resolveWebhookSamplePayload(rows: LookupValueRow[] | undefined): string | null {
   if (!rows?.length) return null;
   const defaultRow = rows.find((r) => r.is_default);
@@ -1365,7 +1362,6 @@ export function WebhookTesterModule() {
                 <span className="field__label">{t('integrationsWebhookTester.webhookTesterModule.plugin')}</span>
                 <select
                   id="webhook-tester-plugin"
-                  className="field"
                   value={selectedPlugin}
                   onChange={(e) => {
                     clearWebhookExecutionEvidence();
@@ -1414,7 +1410,6 @@ export function WebhookTesterModule() {
                   </span>
                   <select
                     id="webhook-tester-force-status"
-                    className="field"
                     value={forcedStatus}
                     onChange={(e) => void persistForceStatus(e.target.value as ForcedStatus)}
                     disabled={forceStatusDisabled}
@@ -1621,10 +1616,10 @@ export function WebhookTesterModule() {
                       className={`timeline__row ${s.ok ? '' : 'is-failed'}`}
                     >
                       <span className="timeline__node" />
-                      <span className="timeline__time mono">{fill(t('integrationsWebhookTester.webhookTesterModule.ms2'), { ms: String(s.ms) })}</span>
+                      <span className="timeline__time mono"><bdi>{fill(t('integrationsWebhookTester.webhookTesterModule.ms2'), { ms: String(s.ms) })}</bdi></span>
                       <div className="timeline__body">
                         <div className="timeline__action">{formatTraceStepLabel(s.name, t)}</div>
-                        <div className="timeline__detail mono">
+                        <div className="timeline__detail">
                           {s.ok ? t('integrationsWebhookTester.webhookTesterModule.completed') : t('integrationsWebhookTester.webhookTesterModule.needsAttention')}
                         </div>
                       </div>

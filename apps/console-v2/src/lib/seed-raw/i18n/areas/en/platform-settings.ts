@@ -3,6 +3,8 @@
 
 const messages = {
   platformSettings: {
+    noLevelTitle: 'No level to change here',
+    noLevelHint: 'This setting cannot be changed from the place you work in now.',
     yes: 'Yes',
     no: 'No',
     notSet: 'Not set',

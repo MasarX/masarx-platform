@@ -17,7 +17,6 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { TimelineLog, type TimelineEvent, type TimelineTone } from '@/components/TimelineLog';
-import { Sparkline } from '@/components/Sparkline';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import {
@@ -34,7 +33,7 @@ import { pushToast } from '@/components/toastStore';
 import { fill, useT, useTCount } from '@/lib/i18n';
 import { lookupRow } from '@/lib/api';
 import { zoneCountsAsActive, zoneCountsAsSuspended, zoneStatusOf } from './_zone-status';
-import { NetworkChip, useNetworkLabel } from './_network-labels';
+import { NetworkChip, TrendLine, useNetworkLabel } from './_network-labels';
 // W27 Cycle D Network closure (P2 #9): shared visual-band helper for the
 // priority projection. Identical helper previously inlined in branches.tsx
 // + zones-drawer.tsx.
@@ -372,7 +371,7 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
     },
     { key: 'status', label: t('zones.drawer.fields.status'), value: label('zone_status', status), editable: false },
     { key: 'hub_code', label: t('zones.drawer.fields.hub'), value: zone.hub_code ?? '—', mono: true, editable: false },
-    { key: 'updated_at', label: t('zones.drawer.fields.updated'), value: zone.updated_at ? fmtDateTime(zone.updated_at) : '—', mono: true, editable: false },
+    { key: 'updated_at', label: t('zones.drawer.fields.updated'), value: zone.updated_at ? fmtDateTime(zone.updated_at) : '—', editable: false },
     { key: 'extent', label: t('zones.drawer.fields.extent'), value: geometryExtent(zone.geometry), mono: true, editable: false },
     { key: 'districts', label: t('zones.drawer.fields.districts'), value: fmtNumber(linkedDistricts.length), mono: true, editable: false },
     { key: 'branches', label: t('zones.drawer.fields.branches'), value: fmtNumber(linkedBranches.length), mono: true, editable: false },
@@ -691,11 +690,11 @@ export function ZoneDrawerBody(props: ZoneDrawerBodyProps) {
 
       <div className="section-eyebrow">{t('zones.drawer.perf.todayHourly')}</div>
       <div style={{ padding: '6px 6px 12px' }}>
-        <Sparkline values={perf.spark_today} width={300} height={48} />
+        <TrendLine values={perf.spark_today} scale={3} />
       </div>
       <div className="section-eyebrow">{t('zones.drawer.perf.last7')}</div>
       <div style={{ padding: '6px 6px 12px' }}>
-        <Sparkline values={perf.spark_week} width={300} height={48} />
+        <TrendLine values={perf.spark_week} scale={3} />
       </div>
     </div>
   ) : (

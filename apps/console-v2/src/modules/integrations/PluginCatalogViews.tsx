@@ -1,10 +1,10 @@
 // PluginCatalogViews.tsx: the plugin catalog as one list (worst health first) or as cards.
-import type { ReactNode } from 'react';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { lookupRow } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
 import { fill, useI18n } from '@/lib/i18n';
+import { useCatalogWord } from './_catalog-words';
 
 export interface CatalogItem extends Record<string, unknown> {
   id: string;
@@ -30,9 +30,14 @@ interface ViewProps {
 }
 
 export function PluginStatusChip({ value }: { value: string }) {
+  const word = useCatalogWord();
   const row = lookupRow('plugin_status', value);
   return (
-    <Chip label={row?.label ?? humanizeToken(value)} kind={(row?.tone as ChipKind) ?? 'neutral'} size="xs" />
+    <Chip
+      label={word(value, row?.label ?? humanizeToken(value))}
+      kind={(row?.tone as ChipKind) ?? 'neutral'}
+      size="xs"
+    />
   );
 }
 
@@ -42,15 +47,18 @@ export function PluginVersionRowChip({ value }: { value: string }) {
   return row && row.metadata?.is_chip_visible !== true ? null : <PluginStatusChip value={value} />;
 }
 
-function useHealthText() {
+function HealthText({ health }: { health: number | null }) {
   const { fmtNumber } = useI18n();
-  return (health: number | null): ReactNode =>
-    health == null ? '—' : <bdi>{fmtNumber(health, { style: 'percent', maximumFractionDigits: 1 })}</bdi>;
+  return health == null ? (
+    '—'
+  ) : (
+    <bdi>{fmtNumber(health, { style: 'percent', maximumFractionDigits: 1 })}</bdi>
+  );
 }
 
 export function PluginCatalogList({ items, focusedId, onOpen }: ViewProps) {
   const { t, fmtNumber } = useI18n();
-  const healthText = useHealthText();
+  const word = useCatalogWord();
   const text = (raw: unknown) => (raw ? <bdi>{String(raw)}</bdi> : '—');
   const columns: Array<DataTableColumn<CatalogItem>> = [
     {
@@ -80,14 +88,15 @@ export function PluginCatalogList({ items, focusedId, onOpen }: ViewProps) {
       label: t('integrationsCatalog.list.working'),
       align: 'right',
       sortable: true,
-      render: (_raw, row) => healthText(row.health),
+      render: (_raw, row) => <HealthText health={row.health} />,
     },
     {
       key: 'status',
       label: t('integrationsCatalog.list.status'),
       sortable: true,
       filterable: true,
-      searchText: (row) => lookupRow('plugin_status', row.status)?.label ?? humanizeToken(row.status),
+      searchText: (row) =>
+        word(row.status, lookupRow('plugin_status', row.status)?.label ?? humanizeToken(row.status)),
       render: (_raw, row) => (
         <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
           <PluginStatusChip value={row.status} />
@@ -138,7 +147,6 @@ export function PluginCatalogList({ items, focusedId, onOpen }: ViewProps) {
 
 export function PluginCatalogCards({ items, focusedId, onOpen }: ViewProps) {
   const { t, fmtNumber } = useI18n();
-  const healthText = useHealthText();
   const facts = (item: CatalogItem) => [
     {
       id: 'versions',
@@ -155,7 +163,11 @@ export function PluginCatalogCards({ items, focusedId, onOpen }: ViewProps) {
           '—'
         ),
     },
-    { id: 'working', label: t('integrationsCatalog.list.working'), value: healthText(item.health) },
+    {
+      id: 'working',
+      label: t('integrationsCatalog.list.working'),
+      value: <HealthText health={item.health} />,
+    },
   ];
   return (
     <div

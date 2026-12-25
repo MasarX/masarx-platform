@@ -4,6 +4,7 @@
 import { useId, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { StateView } from '@/components/StateView';
 import type { SettingsChangePreviewResult } from '@/components/SettingsChangeForm';
 import { CAP } from '@/lib/capabilities';
 import { humanizeToken } from '@/lib/display-text';
@@ -27,6 +28,23 @@ interface ChangeArgs {
   scopeType: ScopeType;
   value: string;
   justification: string;
+}
+
+/**
+ * The levels a request can really go to: the ones with an item in the active scope. Without an
+ * item the request would go to the global level. Only a platform user may write global and
+ * resource values (`resolve_settings_scope_context_v1`).
+ */
+export function requestableLevels(
+  levels: ScopeType[],
+  idOf: (level: ScopeType) => string,
+  isPlatformUser: boolean,
+): ScopeType[] {
+  return levels.filter(
+    (level) =>
+      (isPlatformUser || (level !== 'global' && level !== 'resource')) &&
+      (level === 'global' || Boolean(idOf(level))),
+  );
 }
 
 export interface SettingChangeFormProps {
@@ -282,6 +300,18 @@ export function SettingChangeForm({
       return undefined;
     }
   };
+
+  if (levels.length === 0) {
+    return (
+      <div data-testid="change-request-form">
+        <StateView
+          kind="empty"
+          title={t('platformSettings.noLevelTitle')}
+          hint={t('platformSettings.noLevelHint')}
+        />
+      </div>
+    );
+  }
 
   const args = { scopeType, value, justification };
   const autoApply = canAutoApply && onApply;

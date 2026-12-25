@@ -82,10 +82,10 @@ describe('Settlements totals, list and bulk approval', () => {
     expect(screen.getByText(/^No batches in Approved.*Canceled$/)).toBeInTheDocument();
   });
 
-  it('caps long waits and names codes in words', async () => {
+  it('shows the exact wait and names codes in words', async () => {
     await openList();
     const row = screen.getByText('sb_lock_b').closest('tr') as HTMLElement;
-    expect(within(row).getByText('Over 30 days')).toBeInTheDocument();
+    expect(within(row).getByText('243d')).toBeInTheDocument();
     expect(within(row).getByText('Driver shift')).toBeInTheDocument();
     expect(screen.queryByText('driver_shift')).not.toBeInTheDocument();
   });
@@ -127,6 +127,67 @@ describe('Settlements totals, list and bulk approval', () => {
     await pick('sb_short');
     await pick('sb_open');
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+  });
+
+  it('reports each failure by batch and keeps the dialog open', async () => {
+    vi.spyOn(api, 'apply_settlement_v1').mockImplementation(async (args) => {
+      if (args.settlement_batch_id === 'sb_lock_a') throw new Error('not locked any more');
+      return { ok: true, settlement_batch_id: args.settlement_batch_id, status: 'approved' } as Awaited<
+        ReturnType<typeof api.apply_settlement_v1>
+      >;
+    });
+    const user = await openList();
+    for (const id of ['sb_lock_a', 'sb_lock_b']) {
+      await user.click(within(screen.getByText(id).closest('tr') as HTMLElement).getByRole('checkbox'));
+    }
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Approve batches' });
+    await user.click(within(dialog).getByRole('button', { name: 'Approve batches' }));
+    expect(await within(dialog).findByText('not locked any more')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Approved')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Approve batches' })).not.toBeInTheDocument();
+  });
+
+  it('skips a batch whose difference appeared after the dialog opened', async () => {
+    const live = rows.map((row) => ({ ...row }));
+    vi.mocked(api.ui_list_resource_complete).mockImplementation(async (resource, opts) =>
+      resource === 'settlement_batches' || resource === 'settlement_batch_summary'
+        ? { rows: live.map((row) => ({ ...row })), total: live.length }
+        : realCompleteList(resource, opts),
+    );
+    const spy = vi.spyOn(api, 'apply_settlement_v1').mockImplementation(async (args) => {
+      Object.assign(
+        live.find((row) => row.id === 'sb_lock_b')!,
+        { collected_amount: 20 },
+      );
+      return { ok: true, settlement_batch_id: args.settlement_batch_id, status: 'approved' } as Awaited<
+        ReturnType<typeof api.apply_settlement_v1>
+      >;
+    });
+    const user = await openList();
+    for (const id of ['sb_lock_a', 'sb_lock_b']) {
+      await user.click(within(screen.getByText(id).closest('tr') as HTMLElement).getByRole('checkbox'));
+    }
+    await user.click(screen.getByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Approve batches' });
+    await user.click(within(dialog).getByRole('button', { name: 'Approve batches' }));
+    expect(await within(dialog).findByText(/^Open batches over the difference limit/)).toBeInTheDocument();
+    expect(spy.mock.calls.map(([args]) => args.settlement_batch_id)).toEqual(['sb_lock_a']);
+  });
+
+  it('asks before approving one row, and never from the list when its difference needs review', async () => {
+    const spy = vi.spyOn(api, 'apply_settlement_v1');
+    const user = await openList();
+    const menu = (id: string) =>
+      within(screen.getByText(id).closest('tr') as HTMLElement).getByRole('button', { name: /Row actions/ });
+    await user.click(menu('sb_lock_a'));
+    await user.click(await screen.findByRole('option', { name: /^Approve/ }));
+    expect(await screen.findByText('Approve 1 batch?')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(menu('sb_short'));
+    await user.click(await screen.findByRole('option', { name: /Approve/ }));
+    expect(screen.queryByText('Approve 1 batch?')).not.toBeInTheDocument();
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('keeps bulk approval off without settlements.write', async () => {

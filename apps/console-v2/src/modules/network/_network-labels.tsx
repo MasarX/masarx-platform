@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { lookupRow } from '@/lib/api';
+import { Sparkline } from '@/components/Sparkline';
 import { useI18n } from '@/lib/i18n';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 
@@ -70,6 +71,9 @@ export function countryName(code: string | null | undefined, locale: string): st
   return new Intl.DisplayNames([locale], { type: 'region' }).of(code.toUpperCase()) ?? code;
 }
 
+/** A calendar date with its year and no time of day. */
+export const DATE_ONLY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
+
 export interface ViewTab<K extends string = string> {
   key: K;
   label: ReactNode;
@@ -83,13 +87,11 @@ export function ViewTabs<K extends string>({
   active,
   onChange,
   ariaLabel,
-  children,
 }: {
   tabs: ReadonlyArray<ViewTab<K>>;
   active: K;
   onChange: (key: K) => void;
   ariaLabel: string;
-  children?: ReactNode;
 }) {
   const { fmtNumber, dir } = useI18n();
   const buttons = useRef(new Map<K, HTMLButtonElement>());
@@ -120,35 +122,56 @@ export function ViewTabs<K extends string>({
   }
 
   return (
-    <div className="dt-toolbar">
-      <div role="tablist" aria-label={ariaLabel} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.key}
-            ref={(node) => {
-              if (node) buttons.current.set(tab.key, node);
-              else buttons.current.delete(tab.key);
-            }}
-            type="button"
-            role="tab"
-            aria-selected={active === tab.key}
-            tabIndex={active === tab.key ? 0 : -1}
-            className={`dt-tb-view-tab ${active === tab.key ? 'is-active' : ''}`}
-            onClick={() => onChange(tab.key)}
-            onKeyDown={(event) => onKeyDown(event, index)}
-            data-testid={tab.testId}
-          >
-            <span>{tab.label}</span>
-            {tab.count == null ? null : (
-              <>
-                {' '}
-                <bdi className="mono">{fmtNumber(tab.count)}</bdi>
-              </>
-            )}
-          </button>
-        ))}
+    <div className="tabs" role="tablist" aria-label={ariaLabel}>
+      {tabs.map((tab, index) => (
+        <button
+          key={tab.key}
+          ref={(node) => {
+            if (node) buttons.current.set(tab.key, node);
+            else buttons.current.delete(tab.key);
+          }}
+          type="button"
+          role="tab"
+          aria-selected={active === tab.key}
+          tabIndex={active === tab.key ? 0 : -1}
+          className={`tabs__tab ${active === tab.key ? 'is-active' : ''}`}
+          onClick={() => onChange(tab.key)}
+          onKeyDown={(event) => onKeyDown(event, index)}
+          data-testid={tab.testId}
+        >
+          <span>{tab.label}</span>
+          {tab.count == null ? null : (
+            <>
+              {' '}
+              <bdi className="mono">{fmtNumber(tab.count)}</bdi>
+            </>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A trend line in normal flow. `Sparkline` pins itself to the corner of a KPI
+ * tile, so anywhere else it needs a box that puts it back in place.
+ */
+export function TrendLine({ values, scale = 1 }: { values: number[]; scale?: number }) {
+  return (
+    <div dir="ltr" style={{ width: 64 * scale, height: 22 * scale }}>
+      <div
+        style={{
+          position: 'relative',
+          top: -8 * scale,
+          left: 8 * scale,
+          width: 64,
+          height: 22,
+          transform: `scale(${scale})`,
+          transformOrigin: 'left top',
+        }}
+      >
+        <Sparkline values={values} />
       </div>
-      {children}
     </div>
   );
 }

@@ -1162,13 +1162,13 @@ export function AlertsModule() {
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.lastTriggered')}</span>
-              <span className="kvgrid__val mono">
+              <span className="kvgrid__val">
                 {rule.last_triggered_relative}
               </span>
             </div>
             <div className="kvgrid__row">
               <span className="kvgrid__key mono">{t('platformAlerts.alertsModule.created')}</span>
-              <span className="kvgrid__val mono">
+              <span className="kvgrid__val">
                 {rule.created_at ? fmtDateTime(rule.created_at, { dateStyle: 'medium' }) : '—'}
               </span>
             </div>
@@ -1259,9 +1259,7 @@ export function AlertsModule() {
                     <bdi className="mono">{entry.id}</bdi>
                     <bdi style={{ flex: 1, fontSize: 11.5, color: 'var(--ink-2)' }}>{payloadSummary(entry.payload)}</bdi>
                     <AlertCodeChip kind="triggerStatus" value={entry.status} />
-                    <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                      {fmtRelative(entry.fired_at)}
-                    </span>
+                    <bdi style={{ fontSize: 11, color: 'var(--ink-3)' }}>{fmtRelative(entry.fired_at)}</bdi>
                   </div>
                 );
               })
@@ -1510,7 +1508,7 @@ export function AlertsModule() {
         const age = ageChip(row.last_triggered_at, ageThresholds);
         return (
           <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-            <span className="mono" style={{ fontSize: 11 }}>{row.last_triggered_relative}</span>
+            <bdi style={{ fontSize: 11 }}>{row.last_triggered_relative}</bdi>
             {age ? <Chip label={t(`platformAlerts.live.age.${age.key}`)} kind={age.kind} size="xs" /> : null}
           </span>
         );

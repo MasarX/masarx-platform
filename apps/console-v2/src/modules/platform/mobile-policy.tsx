@@ -2,7 +2,7 @@
 // phone that shows the result; and the registered devices with their check status. A change
 // goes through the same `request_settings_change_v1` flow as platform/config.
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -27,7 +27,7 @@ import type { Scope, SettingsResolution, ScopeType } from '@/types/domain';
 import { catalogLabel } from '@/lib/decision-labels';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { ModuleTabPanel, ModuleTabs } from './module-tabs';
-import { SettingChangeForm } from './setting-change-form';
+import { SettingChangeForm, requestableLevels } from './setting-change-form';
 import { settingLevel, settingName, settingValueText } from './setting-labels';
 import { SettingValue } from './setting-value';
 
@@ -255,8 +255,7 @@ interface ScopeTypeRegistryRow {
 function PolicyChangeForm({ category, onClose }: { category: string; onClose: () => void }) {
   const { t } = useI18n();
   const propose = useProposeSettingsChange();
-  const { scope } = useIdentity();
-  const tenantId = scope.tenant?.id ?? '';
+  const { scope, user } = useIdentity();
   const { data, isLoading } = useResolveMobilePolicy(category);
   const levelsQuery = useResourceList<ScopeTypeRegistryRow>('scope_type_registry');
   const levels = (levelsQuery.data?.rows ?? [])
@@ -269,7 +268,11 @@ function PolicyChangeForm({ category, onClose }: { category: string; onClose: ()
   return (
     <SettingChangeForm
       category={category}
-      levels={levels}
+      levels={requestableLevels(
+        levels,
+        (level) => resolveScopeId(level, scope),
+        user.access_scope_type === 'platform',
+      )}
       defaultLevel="tenant"
       initialValue={(data as PolicyResolutionShape | null | undefined)?.value ?? undefined}
       writeCapabilities={[CAP.SETTINGS_WRITE]}
@@ -278,7 +281,7 @@ function PolicyChangeForm({ category, onClose }: { category: string; onClose: ()
         try {
           const result = (await propose.mutateAsync({
             category,
-            scope: { [scopeType]: { id: tenantId } },
+            scope: { [scopeType]: { id: resolveScopeId(scopeType, scope) } },
             value: JSON.parse(value) as unknown,
             dryRun,
             justification,
@@ -514,6 +517,15 @@ export function MobilePolicyModule() {
   const tenantId = scope.tenant?.id ?? '';
   const [activeTab, setActiveTab] = useState<'policies' | 'devices'>('policies');
   const [selectedPolicy, setSelectedPolicy] = useState<string>(POLICY_GROUPS[0].policies[0]);
+  // On a phone the policy opens under the list, so take the reader to it.
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const showDetail = () => {
+    const detail = detailRef.current;
+    if (!detail || !listRef.current || detail.offsetTop <= listRef.current.offsetTop) return;
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: 'start' });
+  };
 
   // W39 PLATFORM closure — consume canonical paired projection view
   // `public.v_user_device_summary` (supabase/migrations/
@@ -628,6 +640,7 @@ export function MobilePolicyModule() {
         // Three panes when there is room; they stack on a phone.
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch' }}>
           <nav
+            ref={listRef}
             aria-label={t('platformMobilePolicy.mobilePolicyModule.policies')}
             style={{ flex: '1 1 220px', maxWidth: '100%', borderInlineEnd: '1px solid var(--line)', paddingBottom: '12px' }}
           >
@@ -649,7 +662,10 @@ export function MobilePolicyModule() {
                         background: isActive ? 'var(--accent-soft)' : 'transparent',
                         color: isActive ? 'var(--accent-ink)' : 'var(--ink-2)',
                       }}
-                      onClick={() => setSelectedPolicy(category)}
+                      onClick={() => {
+                        setSelectedPolicy(category);
+                        showDetail();
+                      }}
                       data-testid={`policy-nav-${category}`}
                     >
                       {settingName(category, t)}
@@ -659,7 +675,11 @@ export function MobilePolicyModule() {
               </div>
             ))}
           </nav>
-          <div style={{ flex: '999 1 min(100%, 380px)', minWidth: 0, padding: '16px' }}>
+          <div
+            ref={detailRef}
+            tabIndex={-1}
+            style={{ flex: '999 1 min(100%, 380px)', minWidth: 0, padding: '16px', outline: 'none' }}
+          >
             <PolicyCard
               key={selectedPolicy}
               category={selectedPolicy}
@@ -693,6 +713,7 @@ export function MobilePolicyModule() {
                   type="button"
                   aria-pressed={attestationFilter === f}
                   className={`dt-tb-view-tab ${attestationFilter === f ? 'is-active' : ''}`}
+                  style={attestationFilter === f ? { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } : undefined}
                   onClick={() => setAttestationFilter(f)}
                   data-testid={`attestation-filter-${f}`}
                 >

@@ -181,6 +181,19 @@ const messages: CatalogShape<typeof English> = {
       certificationEvidenceIsIncomplete: 'دليل الاعتماد غير مكتمل',
       recordingPrinterCertificationRequires: 'يتطلب تسجيل اعتماد الطابعة صلاحية الكتابة على تصميم الملصقات.',
     },
+    reprint: {
+      notAvailable: 'الملصق {id} غير متاح بعد',
+      noVersion: 'لا يوجد إصدار نشط للملصق {id}',
+      needsShipment: 'تحتاج إعادة الطباعة إلى ملصق شحنة',
+      notConfirmed: 'لا يوجد تأكيد ملصق للشحنة {target} بعد',
+      shipmentNoVersion: 'لا يوجد إصدار نشط لملصقات الشحنة {target}',
+    },
+    unsaved: {
+      title: 'لم يُحفظ هذا الملصق',
+      hint: 'احفظ المسودة أولًا للإبقاء على تغييراتك.',
+      keep: 'متابعة التعديل',
+      discard: 'تجاهل التغييرات',
+    },
     tabs: {
       designer: 'المصمم',
       templates: 'القوالب',

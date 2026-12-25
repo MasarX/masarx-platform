@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
-import { SettingChangeForm } from '@/modules/platform/setting-change-form';
+import { SettingChangeForm, requestableLevels } from '@/modules/platform/setting-change-form';
 import { SettingValue } from '@/modules/platform/setting-value';
 
 const value = {
@@ -133,5 +133,18 @@ describe('SettingValue', () => {
     expect(rows).toHaveTextContent('NoteNot set');
     expect(rows).not.toHaveTextContent('hold_at_branch');
     expect(screen.getByTestId('resolved-value-json')).not.toBeVisible();
+  });
+});
+
+describe('requestableLevels', () => {
+  const ids: Record<string, string> = { global: 'global', tenant: 'org_example' };
+  const idOf = (level: string) => ids[level] ?? '';
+
+  it('leaves out a level with no item, because its request would go to global', () => {
+    expect(requestableLevels(['global', 'tenant', 'client'], idOf, true)).toEqual(['global', 'tenant']);
+  });
+
+  it('keeps global and resource for the platform team only', () => {
+    expect(requestableLevels(['global', 'tenant', 'resource'], () => 'x', false)).toEqual(['tenant']);
   });
 });

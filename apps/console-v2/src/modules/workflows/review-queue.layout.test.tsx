@@ -33,8 +33,8 @@ const TASKS = [
   task('tsk-done', { status: 'completed', sla_due_at: new Date(Date.now() - DAY).toISOString() }),
 ];
 
-async function mount(locale: 'en' | 'ar' = 'en') {
-  const view = renderWithProviders(<ReviewQueueModule />, { locale, capabilities: CAPS });
+async function mount(locale: 'en' | 'ar' = 'en', capabilities = CAPS) {
+  const view = renderWithProviders(<ReviewQueueModule />, { locale, capabilities });
   await screen.findByTestId('wf-rq-search');
   return view;
 }
@@ -82,6 +82,64 @@ describe('Review queue layout', () => {
       expect(screen.getByRole('button', { name: /Assigned to me/ })).toHaveAttribute('aria-pressed', 'true'),
     );
     expect(row('TSK-OLD')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('reads the queue again before "Claim next", so a colleague keeps their task', async () => {
+    const user = userEvent.setup();
+    const assign = vi.spyOn(apiMod, 'assign_task_v1').mockRejectedValue(new Error('stop here'));
+    await mount();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Claim next' })).toBeEnabled());
+    vi.mocked(apiMod.listTasks).mockResolvedValue(
+      TASKS.map((row) => (row.id === 'tsk-old' ? { ...row, assigned_to: 'usr_other' } : row)) as never,
+    );
+    await user.click(screen.getByRole('button', { name: 'Claim next' }));
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(expect.objectContaining({ task_id: 'tsk-soon' })),
+    );
+  });
+
+  it('gates each action on the permission the server asks for', async () => {
+    const user = userEvent.setup();
+    const assign = vi.spyOn(apiMod, 'assign_task_v1');
+    const transition = vi.spyOn(apiMod, 'transition_task_v1').mockRejectedValue(new Error('stop here'));
+    // transition_task_v1 needs tasks.complete; assign_task_v1 needs tasks.write.
+    await mount('en', ['tasks.read', 'tasks.complete', 'console_metadata.read']);
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    await user.click(row('TSK-SOON'));
+    const actions = document.querySelectorAll<HTMLButtonElement>('.wf-rq-action');
+    expect(actions.length).toBeGreaterThan(0);
+    actions.forEach((action) => expect(action).toBeEnabled());
+    expect(screen.getByRole('button', { name: /Claim next/ })).toBeDisabled();
+    await user.keyboard('c');
+    expect(assign).not.toHaveBeenCalled();
+    await user.keyboard('e');
+    await waitFor(() => expect(transition).toHaveBeenCalledWith('tsk-soon', expect.anything()));
+  });
+
+  it('turns the task actions off without tasks.complete, and by key on a finished task', async () => {
+    const user = userEvent.setup();
+    const transition = vi.spyOn(apiMod, 'transition_task_v1');
+    const view = await mount('en', ['tasks.read', 'tasks.write', 'console_metadata.read']);
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    await user.click(row('TSK-SOON'));
+    document
+      .querySelectorAll<HTMLButtonElement>('.wf-rq-action')
+      .forEach((action) => expect(action).toBeDisabled());
+    await user.keyboard('e1');
+    view.unmount();
+    await mount();
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    await user.click(row('TSK-DONE'));
+    await user.keyboard('es1');
+    expect(transition).not.toHaveBeenCalled();
+  });
+
+  it('lists a task past its due time as late, even without a created time', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiMod.listTasks).mockResolvedValue([{ ...TASKS[1], created_at: null }] as never);
+    await mount();
+    await user.click(await screen.findByRole('button', { name: /^Late/ }));
+    expect(row('TSK-OLD')).toBeInTheDocument();
   });
 
   it('leaves browser shortcuts and open pickers alone', async () => {

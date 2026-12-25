@@ -71,6 +71,7 @@ import { readAuthorizedTenantOrganizationOverride } from '@/lib/scope-url';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { fill, fillNodes, useFmtFields, useI18n, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName } from '@masarx/config';
+import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 
 // Canonical user projection — mirrors public.users column shape (only the
@@ -138,17 +139,28 @@ function userStatusLabel(value: unknown, t: Translate): string {
   );
 }
 
+const ACTIVE_FILTER_STYLE = { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } as const;
+
 function UserStatusChip({ value }: { value: unknown }) {
   const { t } = useI18n();
   const tone = lookupRow('user_status', String(value ?? ''))?.tone as ChipKind | undefined;
   return <Chip size="xs" kind={tone ?? 'neutral'} label={userStatusLabel(value, t) || '—'} />;
 }
 
-function userColumns(t: Translate): DataTableColumn<UserRow>[] {
+function userColumns(t: Translate, locale: string): DataTableColumn<UserRow>[] {
   return [
     { key: 'full_name', label: t('platformUsers.usersModule.name'), sortable: true, filterable: true },
     { key: 'email', label: t('platformUsers.usersModule.email'), mono: true, sortable: true, filterable: true },
-    { key: 'user_type', label: t('platformUsers.usersModule.role'), sortable: true, filterable: true, lookup: 'user_type' },
+    { key: 'user_type', label: t('platformUsers.usersModule.role'), sortable: true, filterable: true, lookup: 'user_type',
+      searchText: (row) => roleLabel({ key: row.user_type }, t, locale),
+      render: (raw) => (
+        <Chip
+          size="xs"
+          kind={(lookupRow('user_type', String(raw ?? ''))?.tone as ChipKind | undefined) ?? 'neutral'}
+          label={raw ? roleLabel({ key: String(raw) }, t, locale) : '—'}
+        />
+      ),
+    },
     {
       key: 'access_scope_type',
       label: t('platformUsers.usersModule.scope'),
@@ -438,7 +450,7 @@ function ProfileTab({
     {
       key: 'user_type',
       label: t('platformUsers.profileTab.role'),
-      value: <RoleName role={{ key: user.user_type }} locale={locale} />,
+      value: <bdi>{roleLabel({ key: user.user_type }, t, locale)}</bdi>,
       editable: false,
     },
     {
@@ -506,7 +518,7 @@ function ProfileTab({
             <span style={{ marginInlineStart: 6 }}>
               ·{' '}
               <span data-testid="users-drawer-active-role-keys">
-                {fmtList(activeRoleKeys.map((key) => formatRoleName({ key }, locale)))}
+                {fmtList(activeRoleKeys.map((key) => roleLabel({ key }, t, locale)))}
               </span>
             </span>
           ) : null}
@@ -656,7 +668,7 @@ function UserSecurityActions({ user }: { user: UserRow }) {
                   {roleKey ? (
                     <span>
                       {passwordResetIntentId ? ' - ' : null}
-                      {t('platformUsers.userSecurityActions.role')} <bdi>{formatRoleName({ key: roleKey }, locale)}</bdi>
+                      {t('platformUsers.userSecurityActions.role')} <bdi>{roleLabel({ key: roleKey }, t, locale)}</bdi>
                     </span>
                   ) : null}
                   {sessionId ? (
@@ -744,7 +756,7 @@ function RolesTab({
         {t('platformUsers.rolesTab.activeRoles')}{' '}
         <span data-testid="users-active-role-rollup">
           {effectiveActiveRoleKeys.length > 0
-            ? fmtList(effectiveActiveRoleKeys.map((key) => formatRoleName(roleOptions.find((role) => role.key === key) ?? { key }, locale)))
+            ? fmtList(effectiveActiveRoleKeys.map((key) => roleLabel(roleOptions.find((role) => role.key === key) ?? { key }, t, locale)))
             : t('platformUsers.rolesTab.noActiveRbacRoles')}
         </span>
         .{' '}
@@ -942,8 +954,8 @@ function CapabilitiesTab({
             >
               <span style={{ fontSize: 12, minWidth: 0, overflowWrap: 'anywhere' }}>
                 <bdi>{formatCapabilityLabel(cap, { titleCase: true }, t)}</bdi>
-                <span className="mono" style={{ color: 'var(--ink-3)', display: 'block', fontSize: 11 }}>
-                  <bdi dir="ltr">{cap}</bdi>
+                <span style={{ color: 'var(--ink-3)', display: 'block', fontSize: 11 }}>
+                  <bdi className="mono">{cap}</bdi>
                 </span>
               </span>
               <CapabilityEvalDrilldown
@@ -1241,7 +1253,7 @@ function InviteUserForm({
           }))}
         >
           {scopeRows.map((scope) => (
-            <option key={scope.value} value={scope.value}>{scope.label ?? scope.value}</option>
+            <option key={scope.value} value={scope.value}>{settingLevel(scope.value, t)}</option>
           ))}
         </select>
         {scopeReferenceType ? (
@@ -1566,7 +1578,7 @@ function UsersDrawerBody({
 // ─── Top-level module ───────────────────────────────────────────────────
 export function UsersModule() {
   const { t, tCount, fmtNumber, locale } = useI18n();
-  const columns = useMemo(() => userColumns(t), [t]);
+  const columns = useMemo(() => userColumns(t, locale), [t, locale]);
   const identity = useIdentity();
   const { scope } = identity;
   const tenantId = scope.tenant?.id;
@@ -2101,6 +2113,7 @@ export function UsersModule() {
                 type="button"
                 aria-pressed={statusFilter === f}
                 className={`dt-tb-view-tab ${statusFilter === f ? 'is-active' : ''}`}
+                style={statusFilter === f ? ACTIVE_FILTER_STYLE : undefined}
                 onClick={() => setStatusFilter(f)}
                 data-testid={`users-status-${f}`}
               >
@@ -2108,10 +2121,6 @@ export function UsersModule() {
                 <bdi className="mono">{fmtNumber(statusCounts.get(f) ?? 0)}</bdi>
               </button>
             ))}
-            <span className="dt-tb-spacer" />
-            <span className="dt-tb-count mono">
-              <bdi>{`${fmtNumber(filteredUsers.length)}/${fmtNumber(usersQuery.data?.rows?.length ?? 0)}`}</bdi>
-            </span>
           </div>
           <DataTable<UserRow>
             columns={columns}

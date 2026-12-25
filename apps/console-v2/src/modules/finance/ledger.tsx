@@ -605,6 +605,7 @@ export function LedgerModule() {
           <div
             className="card mono"
             style={{
+              direction: 'inherit',
               marginTop: '12px',
               padding: '10px 14px',
               display: 'flex',

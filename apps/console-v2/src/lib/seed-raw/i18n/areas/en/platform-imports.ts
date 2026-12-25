@@ -329,7 +329,7 @@ const messages = {
         other: '{count} errors',
       },
       download: 'Download errors',
-      howTo: 'Fix the rows in the file, then use Upload file.',
+      howTo: 'Fix these rows in your own file, then use Upload file.',
       part: 'Showing {shown} of {total}. Only the first rows can be read here.',
     },
     codes: {
@@ -364,6 +364,10 @@ const messages = {
       writeMode: {
         create: 'Create',
         upsert: 'Create or update',
+      },
+      summary: {
+        by_kind: 'By kind',
+        sample_errors: 'Sample errors',
       },
       rowStatus: {
         prepared: 'Prepared',

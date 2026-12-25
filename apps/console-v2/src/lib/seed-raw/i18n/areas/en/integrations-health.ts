@@ -34,8 +34,19 @@ const messages = {
       noProblems: 'No provider has a problem now.',
       noProviders: 'No provider checks yet.',
     },
+    confirm: {
+      title: 'Turn calls back on - {provider}',
+      text: 'The provider is marked as good and calls to it start again at once. No test call is made first.',
+      cancel: 'Cancel',
+    },
     status: {
       notChecked: 'Not checked',
+      healthy: 'Good',
+      degraded: 'Slow',
+      unhealthy: 'Not working',
+      down: 'Down',
+      critical: 'Critical',
+      unknown: 'Unknown',
     },
     switchState: {
       open: 'Stopped',

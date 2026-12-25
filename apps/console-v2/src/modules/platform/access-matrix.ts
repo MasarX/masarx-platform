@@ -6,7 +6,7 @@
 // is not enough to act, so the table never shows it as allowed.
 import type { RoleNameSource } from '@masarx/config';
 
-export type AccessAnswer = 'allowed' | 'roleOnly' | 'notAllowed';
+export type AccessAnswer = 'allowed' | 'partly' | 'roleOnly' | 'notAllowed';
 
 export interface PolicyRoleRule {
   key?: string;
@@ -40,14 +40,16 @@ export interface AccessDecision {
   /** The policy rule that allows it, such as `shipments.*`. */
   rule: string | null;
   blocked: boolean;
+  /** Narrower levels where a deny rule still refuses it. */
+  blockedBelow: string[];
   held: boolean;
   grantedAt: string | null;
 }
 
 /** The same test as `public.capability_key_match`. */
 export function capabilityRuleMatches(capability: string, rule: string | null | undefined): boolean {
-  const value = (rule ?? '').trim();
-  if (!value) return false;
+  const value = rule ?? '';
+  if (!value.trim()) return false;
   if (value === '*' || value === capability) return true;
   return value.endsWith('.*') && capability.startsWith(value.slice(0, -1));
 }
@@ -95,6 +97,22 @@ export function permissionGroup(permission: string): string {
   return permission.split('.')[0] ?? permission;
 }
 
+// Deny rules match one level only, so a rule below the viewed level does not show in its answer.
+const LEVEL_RANK: Record<string, number> = {
+  global: 0,
+  tenant: 1,
+  client: 2,
+  sender: 3,
+  source: 4,
+  resource: 4,
+};
+
+/** The level the server checks at: it reads `platform` as `global` and `organization` as `tenant`. */
+export function serverLevel(type: string | null | undefined): string {
+  const level = (type || 'global').toLowerCase();
+  return level === 'platform' ? 'global' : level === 'organization' ? 'tenant' : level;
+}
+
 export function decideAccess(
   permission: string,
   role: MatrixRole,
@@ -107,8 +125,28 @@ export function decideAccess(
       (!deny.scope_type ||
         (deny.scope_type === scope.type && (!deny.scope_id || deny.scope_id === scope.id))),
   );
+  const viewed = LEVEL_RANK[serverLevel(scope.type)] ?? 0;
+  const blockedBelow = [
+    ...new Set(
+      denies.flatMap((deny) =>
+        deny.scope_type &&
+        (LEVEL_RANK[deny.scope_type] ?? 0) > viewed &&
+        capabilityRuleMatches(permission, deny.capability_key)
+          ? [deny.scope_type]
+          : [],
+      ),
+    ),
+  ];
   const rule = role.rules.find((candidate) => capabilityRuleMatches(permission, candidate)) ?? null;
   const held = [...role.granted.keys()].some((candidate) => capabilityRuleMatches(permission, candidate));
-  const answer = !blocked && rule ? 'allowed' : !blocked && held ? 'roleOnly' : 'notAllowed';
-  return { answer, rule, blocked, held, grantedAt: role.granted.get(permission) ?? null };
+  const answer = blocked
+    ? 'notAllowed'
+    : rule
+      ? blockedBelow.length > 0
+        ? 'partly'
+        : 'allowed'
+      : held
+        ? 'roleOnly'
+        : 'notAllowed';
+  return { answer, rule, blocked, blockedBelow, held, grantedAt: role.granted.get(permission) ?? null };
 }

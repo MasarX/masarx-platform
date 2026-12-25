@@ -135,6 +135,8 @@ const messages = {
       other: 'Other status',
     },
     field: {
+      policy: 'Policy',
+      selected_capacity: 'Selected capacity',
       address: 'Address',
       amount: 'Amount',
       assigned_to: 'Assigned to',

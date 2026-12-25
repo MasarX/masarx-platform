@@ -1484,6 +1484,9 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     expect(args?.config_id).toBeTruthy();
   });
 
+  /** Names carry invisible direction marks, which a reader does not see. */
+  const plainText = (node: HTMLElement) => (node.textContent ?? '').replace(/[\u2066-\u2069]/g, '');
+
   it('warns about expired credentials, leads with them, and filters by tab', async () => {
     const user = userEvent.setup();
     const realList = apiMod.ui_list_resource_v1;
@@ -1514,8 +1517,8 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
     try {
       renderWithProviders(<CredentialsModule />, { capabilities: ['all'] });
       const warning = await screen.findByRole('region', { name: 'Credentials that need attention' });
-      expect(warning).toHaveTextContent('1 credential has expired: Example Returns');
-      expect(warning).toHaveTextContent('1 credential expires soon: Example Depot');
+      expect(plainText(warning)).toContain('1 credential has expired: Example Returns');
+      expect(plainText(warning)).toContain('1 credential expires soon: Example Depot');
 
       const providers = credentialTableRows().map((row) => row.textContent ?? '');
       expect(providers[0]).toContain('Example Returns');
@@ -1523,7 +1526,11 @@ describe('CredentialsModule (Phase C5 wiring)', () => {
       expect(providers[1]).toContain('Example Depot');
       expect(providers[2]).toContain('Example Courier');
 
+      await user.click(within(credentialTableRows()[2] as HTMLTableRowElement).getByRole('checkbox'));
+      expect(within(credentialTableRows()[2] as HTMLTableRowElement).getByRole('checkbox')).toBeChecked();
       await user.click(within(warning).getByRole('button', { name: 'Show expired' }));
+      // The selected row is hidden now, so nothing stays selected for a bulk revoke.
+      expect(document.querySelectorAll('.dt__table input:checked')).toHaveLength(0);
       expect(screen.getByRole('tab', { name: 'Expired 1' })).toHaveAttribute('aria-selected', 'true');
       await waitFor(() => expect(credentialTableRows()).toHaveLength(1));
 

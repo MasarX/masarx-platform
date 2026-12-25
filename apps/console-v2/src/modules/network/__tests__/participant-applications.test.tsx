@@ -936,7 +936,7 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
     expect(document.querySelectorAll('.dt__table tbody tr[data-row-key], .dt__table tbody .dt-row-actions')).toHaveLength(3);
   });
 
-  it('approves from the row without opening the drawer', async () => {
+  it('asks before approving from the row, without opening the drawer', async () => {
     const user = userEvent.setup();
     const reviewSpy = vi
       .spyOn(ds, 'marketplace_participant_request_review_apply_v1')
@@ -946,6 +946,8 @@ describe('ParticipantApplicationsModule (Phase D5)', () => {
       }) as never);
     renderWithProviders(<ParticipantApplicationsModule />, { capabilities: FULL_CAPS });
     await user.click(await screen.findByRole('button', { name: 'Approve Swift Logistics' }));
+    expect(reviewSpy).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
     await waitFor(() =>
       expect(reviewSpy).toHaveBeenCalledWith(expect.objectContaining({ decision: 'approve' })),
     );

@@ -183,10 +183,12 @@ export function CommandsModule() {
         </div>
         <div className="dt-tb-spacer" />
         <span className="dt-tb-count mono" role="status">
-          {fill(t('platformCommands.countOfTotal'), {
-            filtered: fmtNumber(filtered.length),
-            total: fmtNumber(cmds.length),
-          })}
+          <bdi>
+            {fill(t('platformCommands.countOfTotal'), {
+              filtered: fmtNumber(filtered.length),
+              total: fmtNumber(cmds.length),
+            })}
+          </bdi>
         </span>
       </div>
 

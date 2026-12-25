@@ -638,6 +638,26 @@ describe('LabelsModule', () => {
     expect(composer).toBeVisible();
   });
 
+  it('asks before closing a label with unsaved work, and not when nothing changed', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LabelsModule />, { identity: labelDesignIdentity });
+    await screen.findByTestId('label-design-composer');
+    await user.type(screen.getByLabelText('Draft name'), ' v2');
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    await user.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByLabelText('Draft name') as HTMLInputElement).value).toMatch(/ v2$/);
+
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    await user.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByTestId('label-design-composer')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /New active label design/i }));
+    await screen.findByTestId('label-design-composer');
+    await user.click(screen.getByRole('button', { name: /Close designer/i }));
+    expect(screen.queryByTestId('label-designer-unsaved')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('label-design-composer')).not.toBeInTheDocument();
+  });
+
   it('W28: SPEC_COLUMNS exposes "Renders" + "Last used" columns from the directory projection', async () => {
     renderWithProviders(<LabelsModule />, { capabilities: ['labels.read'] });
     await userEvent.setup().click(await screen.findByTestId('labels-tab-templates'));

@@ -308,6 +308,11 @@ describe('HealthModule', () => {
     await openProvider();
     expect(await screen.findByRole('button', { name: /Turn calls back on/i })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: /Turn calls back on/i }));
+    // Nothing is sent until the person confirms.
+    const dialog = await screen.findByRole('dialog', { name: /Turn calls back on - Examplecourier/ });
+    expect(dialog).toHaveTextContent('No test call is made first.');
+    expect(resetSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Turn calls back on$/ }));
 
     await waitFor(() => {
       expect(resetSpy).toHaveBeenCalledWith({
@@ -320,12 +325,44 @@ describe('HealthModule', () => {
 
     const drawer = await screen.findByTestId('provider-health-drawer');
     expect(within(drawer).getAllByText('Normal').length).toBeGreaterThan(0);
-    expect(within(drawer).getAllByText('Healthy').length).toBeGreaterThan(0);
+    expect(within(drawer).getAllByText('Good').length).toBeGreaterThan(0);
     const readback = await screen.findByTestId('provider-circuit-reset-readback');
     expect(within(readback).getByText('Calls are back on')).toBeInTheDocument();
     expect(within(readback).getByText('dec-reset-1')).toBeInTheDocument();
     expect(screen.getByText('Stopped calls')).toBeInTheDocument();
     expect(screen.getAllByText('0').length).toBeGreaterThan(0);
+  });
+
+  it('keeps a late result with the provider it belongs to', async () => {
+    const open = { ...breakerRows[0], state: 'open' } as MockBreakerRow;
+    mockProviderHealthReads({
+      healthRows: [],
+      breakerRows: [open, { ...open, provider_id: 'prv_other', provider_name: 'Example Depot' }],
+    });
+    let fail!: (reason: Error) => void;
+    vi.spyOn(apiMod, 'ui_execute_provider_circuit_reset_v1').mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }) as never,
+    );
+    renderWithProviders(<HealthModule />, { capabilities: ['integrations.read', 'integrations.write'] });
+
+    await openProvider();
+    fireEvent.click(screen.getByRole('button', { name: /Turn calls back on/i }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: /^Turn calls back on - / })).getByRole('button', {
+        name: /^Turn calls back on$/,
+      }),
+    );
+    fireEvent.click(screen.getByText('Example Depot'));
+    expect(
+      await screen.findByRole('dialog', { name: 'Provider health - Example Depot' }),
+    ).toBeInTheDocument();
+    fail(new Error('Example failure'));
+
+    // The other provider has a switch for the same call.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Turn calls back on/i })).toBeEnabled());
+    expect(screen.queryByText('Example failure')).not.toBeInTheDocument();
   });
 
   it('probes a half-open circuit breaker and refreshes the same drawer from backend readback', async () => {
@@ -373,6 +410,12 @@ describe('HealthModule', () => {
     expect(await screen.findByRole('button', { name: /Try now/i })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /Turn calls back on/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Try now/i }));
+    let dialog = await screen.findByRole('dialog', { name: /Turn calls back on - Examplecourier/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Cancel$/ }));
+    expect(probeSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Try now/i }));
+    dialog = await screen.findByRole('dialog', { name: /Turn calls back on - Examplecourier/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Turn calls back on$/ }));
 
     await waitFor(() => {
       expect(probeSpy).toHaveBeenCalledWith({
@@ -385,7 +428,7 @@ describe('HealthModule', () => {
 
     const drawer = await screen.findByTestId('provider-health-drawer');
     expect(within(drawer).getAllByText('Normal').length).toBeGreaterThan(0);
-    expect(within(drawer).getAllByText('Healthy').length).toBeGreaterThan(0);
+    expect(within(drawer).getAllByText('Good').length).toBeGreaterThan(0);
     const readback = await screen.findByTestId('provider-circuit-reset-readback');
     expect(within(readback).getByText('Try confirmed')).toBeInTheDocument();
     expect(within(readback).getByText('dec-probe-1')).toBeInTheDocument();

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { importErrorsCsv, jobErrorRows, runErrorRows } from '../imports-list';
 
 describe('runErrorRows', () => {
-  it('keeps failed rows with their original values and leaves warnings out', () => {
+  it('keeps failed rows without their contents and leaves warnings out', () => {
     expect(
       runErrorRows([
         { row_number: 1, execution_status: 'succeeded', diagnostics: [{ level: 'warn', message: 'Later' }] },
@@ -17,8 +17,8 @@ describe('runErrorRows', () => {
         { row_number: 3, execution_status: 'blocked', reason_messages: ['City not recognised'] },
       ]),
     ).toEqual([
-      { row: '2', problem: 'Phone is too short', original: { Phone: '05', Name: 'A' } },
-      { row: '3', problem: 'City not recognised', original: {} },
+      { row: '2', problem: 'Phone is too short' },
+      { row: '3', problem: 'City not recognised' },
     ]);
   });
 });
@@ -34,18 +34,22 @@ describe('jobErrorRows', () => {
 });
 
 describe('importErrorsCsv', () => {
-  it('puts the original columns first, quotes cells and stops formulas', () => {
+  it('holds only the row and problem, quotes cells and stops formulas', () => {
+    const problems = ['Bad, "phone"', '=1+1', '+966', '-2+3', '@SUM(A1)', ' =1', '\t=1', 'City - unknown'];
     const csv = importErrorsCsv(
-      [
-        { row: '2', problem: 'Bad, phone', original: { Name: '=1+1', Phone: '+966500000000' } },
-        { row: '3', problem: 'Empty', original: { Name: 'He said "hi"' } },
-      ],
+      problems.map((problem, index) => ({ row: String(index + 1), problem })),
       { row: 'Row', problem: 'Problem' },
     );
     expect(csv.split('\n')).toEqual([
-      'Name,Phone,Row,Problem',
-      `'=1+1,+966500000000,2,"Bad, phone"`,
-      '"He said ""hi""",,3,Empty',
+      'Row,Problem',
+      '1,"Bad, ""phone"""',
+      "2,'=1+1",
+      "3,'+966",
+      "4,'-2+3",
+      "5,'@SUM(A1)",
+      "6,' =1",
+      "7,'\t=1",
+      '8,City - unknown',
     ]);
   });
 });

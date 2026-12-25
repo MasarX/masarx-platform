@@ -109,7 +109,7 @@ export function RelatedShipmentsPanel({
                 .map((part, index) => (
                   <span key={index}>
                     {index ? ' · ' : null}
-                    <bdi>{part}</bdi>
+                    <bdi style={{ display: 'inline-block' }}>{part}</bdi>
                   </span>
                 ))}
             </div>

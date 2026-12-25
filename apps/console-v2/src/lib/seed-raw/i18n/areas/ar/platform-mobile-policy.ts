@@ -66,7 +66,7 @@ const messages: CatalogShape<typeof English> = {
       colAccess: 'الوصول',
       colRevocation: 'سبب الإلغاء',
       colLastSeen: 'آخر ظهور',
-      notRevoked: '—',
+      notRevoked: 'غير ملغى',
       revokedByBackend: 'ألغاه النظام',
       titleAccent: 'سياسات',
       titlePlain: 'الجوّال',
@@ -85,6 +85,7 @@ const messages: CatalogShape<typeof English> = {
       safety: 'السلامة',
     },
     deviceCheck: {
+      verified: 'تم التحقق',
       all: 'الكل',
       trusted: 'موثوق',
       pending: 'قيد الانتظار',

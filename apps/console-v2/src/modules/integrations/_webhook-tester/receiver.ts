@@ -86,6 +86,7 @@ const KNOWN_OUTCOMES: Record<string, string> = {
   failed: 'failed',
   pending: 'pending',
   processing: 'processing',
+  response_processing: 'response_processing',
   failed_missing_shipment_readback: 'failedMissingShipment',
 };
 

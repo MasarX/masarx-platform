@@ -293,7 +293,7 @@ const messages: CatalogShape<typeof English> = {
     drawer: {
       titleAccent: 'تحويلات',
       titlePlain: 'الاستقبال',
-      title: '{name} · {type}',
+      title: 'تحويل {name} · {type}',
       entity: 'تحويل',
       views: 'عروض التحويلات',
       all: 'الكل',

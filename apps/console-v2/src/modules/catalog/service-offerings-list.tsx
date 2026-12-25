@@ -19,7 +19,10 @@ export interface OfferingListRow extends Record<string, unknown> {
   maxKg: number | null;
   clients: number;
   status: string;
+  /** Lifecycle is active: the service can be archived. */
   active: boolean;
+  /** The availability switch. A draft can be on or off. */
+  on: boolean;
   offering: ServiceOfferingRow;
 }
 
@@ -122,13 +125,13 @@ export function OfferingsList({
         {
           label: vt('turnOn'),
           capability,
-          hidden: (row) => row.active,
+          hidden: (row) => row.on,
           onClick: (row) => onToggle([row.offering]),
         },
         {
           label: vt('turnOff'),
           capability,
-          hidden: (row) => !row.active,
+          hidden: (row) => !row.on,
           onClick: (row) => onToggle([row.offering]),
         },
         {
@@ -143,14 +146,14 @@ export function OfferingsList({
         {
           label: vt('turnOn'),
           capability,
-          disabled: (picked) => picked.every((row) => row.active),
-          onClick: (picked) => onToggle(offeringsOf(picked.filter((row) => !row.active))),
+          disabled: (picked) => picked.every((row) => row.on),
+          onClick: (picked) => onToggle(offeringsOf(picked.filter((row) => !row.on))),
         },
         {
           label: vt('turnOff'),
           capability,
-          disabled: (picked) => !picked.some((row) => row.active),
-          onClick: (picked) => onToggle(offeringsOf(picked.filter((row) => row.active))),
+          disabled: (picked) => !picked.some((row) => row.on),
+          onClick: (picked) => onToggle(offeringsOf(picked.filter((row) => row.on))),
         },
         {
           label: vt('archive'),
@@ -194,7 +197,7 @@ export function LevelBar({
   const { fmtNumber } = useI18n();
   return (
     <div className="section" data-testid="offerings-distribution" style={{ padding: '0 16px 10px' }}>
-      <div className="section-eyebrow" style={{ marginTop: '6px' }}>
+      <div className="section-eyebrow" style={{ paddingInline: 0 }}>
         {title}
       </div>
       {segments.length === 0 ? (

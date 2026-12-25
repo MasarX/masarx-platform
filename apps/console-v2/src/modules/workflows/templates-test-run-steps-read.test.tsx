@@ -11,6 +11,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { TemplatesModule } from '@/modules/workflows/templates';
+// The Test tab loads on demand; loading it here keeps its first open fast.
+import '@/modules/workflows/_templates/test-tab';
 import * as apiMod from '@/lib/api';
 import { typedSpy } from '@/test/helpers/typed-spy';
 import { clearToasts, getToasts } from '@/components/toastStore';
@@ -73,7 +75,7 @@ async function runTemplateTest(locale: 'en' | 'ar', testRunName: RegExp, runName
   renderWithProviders(<TemplatesModule />, { capabilities: ['all'], locale });
   await waitFor(() => expect(screen.getByText('Exampleparcel KSA inbound intake')).toBeInTheDocument());
   await user.click(screen.getByRole('button', { name: testRunName }));
-  await user.click(screen.getByRole('button', { name: runName }));
+  await user.click(await screen.findByRole('button', { name: runName }));
   return user;
 }
 
@@ -224,7 +226,7 @@ describe('Template Studio test run toast', () => {
 
   it.each([
     ['en', 'Test run wfr-fmt-01 · Failed · 1,234ms'],
-    ['ar', 'تشغيل تجريبي wfr-fmt-01 · Failed · 1,234 مللي ثانية'],
+    ['ar', 'تشغيل تجريبي wfr-fmt-01 · فشلت · 1,234 مللي ثانية'],
   ] as const)('shows the run-status lookup label and a formatted duration (%s)', async (locale, expected) => {
     const restore = mockFinishedRun('failed', 2);
     try {

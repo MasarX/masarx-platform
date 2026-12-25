@@ -5,7 +5,7 @@ import { LadderViz } from '@/components/LadderViz';
 import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
 import { useI18n } from '@/lib/i18n';
-import { workflowEventLabel } from '@/modules/workflows/_shared/format';
+import { useWorkflowWord, workflowEventLabel } from '@/modules/workflows/_shared/words';
 import { conditionWords } from './words';
 
 type PanelTab = 'rule' | 'ladder' | 'test' | 'history';
@@ -39,11 +39,12 @@ export function BindingPanel(props: BindingPanelProps) {
   const [tab, setTab] = useState<PanelTab>('rule');
   const id = useId();
   const text = (key: string) => t(`workflowBindings.rules.${key}`);
+  const word = useWorkflowWord();
   const label = (key: string) => t(`workflowBindings.bindingsModule.${key}`);
   return (
     <div>
       <div style={ROW}>
-        <strong>{workflowEventLabel(props.event)}</strong>
+        <strong>{workflowEventLabel(props.event, word)}</strong>
         {props.statusChip}
         <bdi className="mono" style={{ color: 'var(--ink-3)', fontSize: '11px', overflowWrap: 'anywhere' }}>
           {props.event}

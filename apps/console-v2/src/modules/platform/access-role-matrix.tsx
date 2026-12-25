@@ -4,13 +4,11 @@ import { Button } from '@/components/Button';
 import { CapabilityEvalDrilldown } from '@/components/CapabilityEvalDrilldown';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
-import { RoleName } from '@/components/RoleName';
 import { StateView } from '@/components/StateView';
 import { CAP, formatCapabilityLabel } from '@/lib/capabilities';
 import { catalogLabel } from '@/lib/decision-labels';
 import { fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
 import { useUserCapabilityEval } from '@/lib/queries';
-import { formatRoleName, roleDisplayName } from '@masarx/config';
 import {
   decideAccess,
   permissionGroup,
@@ -19,15 +17,22 @@ import {
   type MatrixRole,
   type PolicyDenyRule,
 } from './access-matrix';
+import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 
 const ANSWER_CHIP: Record<AccessAnswer, ChipKind> = {
   allowed: 'good',
+  partly: 'warn',
   roleOnly: 'warn',
   notAllowed: 'neutral',
 };
-const ANSWERS: AccessAnswer[] = ['allowed', 'roleOnly', 'notAllowed'];
+const ANSWERS: AccessAnswer[] = ['allowed', 'partly', 'roleOnly', 'notAllowed'];
 const PEOPLE_SHOWN = 8;
+const ROW_HEAD_STYLE = {
+  textAlign: 'start',
+  padding: 'var(--cell-py) var(--cell-px)',
+  borderBottom: '1px solid var(--line)',
+} as const;
 
 export interface ScopeStep {
   scope_type: string;
@@ -59,6 +64,8 @@ function AnswerMark({ answer }: { answer: AccessAnswer }) {
     <span className={`chip chip--xs chip--${ANSWER_CHIP[answer]}`} aria-hidden="true">
       {answer === 'allowed' ? (
         <Icon name="check" size={12} />
+      ) : answer === 'partly' ? (
+        <span style={{ display: 'inline-block', width: 12, textAlign: 'center' }}>±</span>
       ) : answer === 'roleOnly' ? (
         <Icon name="alert" size={12} />
       ) : (
@@ -162,21 +169,21 @@ export function AccessRoleMatrix({
             data-testid="access-matrix-search"
           />
         </div>
-        <select
-          className="dt-inline-input"
-          style={{ width: 'auto', maxWidth: '100%' }}
-          aria-label={t('platformAccess.matrix.role')}
-          value={roleKey}
-          onChange={(event) => setRoleKey(event.target.value)}
-          data-testid="access-matrix-role"
-        >
-          <option value="">{t('platformAccess.matrix.allRoles')}</option>
-          {roles.map((role) => (
-            <option key={role.key} value={role.key}>
-              {formatRoleName(role.name, locale)}
-            </option>
-          ))}
-        </select>
+        <span className="field" style={{ marginBottom: 0, minWidth: 0 }}>
+          <select
+            aria-label={t('platformAccess.matrix.role')}
+            value={roleKey}
+            onChange={(event) => setRoleKey(event.target.value)}
+            data-testid="access-matrix-role"
+          >
+            <option value="">{t('platformAccess.matrix.allRoles')}</option>
+            {roles.map((role) => (
+              <option key={role.key} value={role.key}>
+                {roleLabel(role.name, t, locale)}
+              </option>
+            ))}
+          </select>
+        </span>
         <span className="dt-tb-spacer" />
         <span
           style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', fontSize: 12 }}
@@ -212,7 +219,7 @@ export function AccessRoleMatrix({
                 <th scope="col">{t('platformAccess.matrix.permission')}</th>
                 {shownRoles.map((role) => (
                   <th key={role.key} scope="col">
-                    <RoleName role={role.name} locale={locale} />
+                    <bdi>{roleLabel(role.name, t, locale)}</bdi>
                   </th>
                 ))}
               </tr>
@@ -220,7 +227,11 @@ export function AccessRoleMatrix({
             {groups.map(([group, list]) => (
               <tbody key={group}>
                 <tr>
-                  <th scope="rowgroup" colSpan={shownRoles.length + 1} style={{ textAlign: 'start' }}>
+                  <th
+                    scope="rowgroup"
+                    colSpan={shownRoles.length + 1}
+                    style={{ ...ROW_HEAD_STYLE, background: 'var(--paper-3)' }}
+                  >
                     <bdi>{group}</bdi>
                   </th>
                 </tr>
@@ -228,7 +239,7 @@ export function AccessRoleMatrix({
                   const label = formatCapabilityLabel(permission, { titleCase: true }, t);
                   return (
                     <tr key={permission} data-testid={`access-matrix-row-${permission}`}>
-                      <th scope="row" style={{ textAlign: 'start', fontWeight: 400 }} title={permission}>
+                      <th scope="row" style={{ ...ROW_HEAD_STYLE, fontWeight: 400 }} title={permission}>
                         <bdi>{label}</bdi>
                       </th>
                       {shownRoles.map((role) => {
@@ -241,7 +252,7 @@ export function AccessRoleMatrix({
                               data-answer={decision.answer}
                               data-testid={`access-matrix-${permission}-${role.key}`}
                               aria-label={fill(t('platformAccess.matrix.cell'), {
-                                role: formatRoleName(role.name, locale),
+                                role: roleLabel(role.name, t, locale),
                                 permission: label,
                                 answer: t(`platformAccess.matrix.${decision.answer}`),
                               })}
@@ -330,7 +341,7 @@ export function AccessWhy({
   onOpenRole: (() => void) | null;
   onOpenRequests: () => void;
 }) {
-  const { t, tCount, locale, fmtDateTime } = useI18n();
+  const { t, tCount, locale, fmtDateTime, fmtList } = useI18n();
   const [personId, setPersonId] = useState('');
   const person = people.find((candidate) => candidate.id === personId) ?? null;
   const reason = decision.blocked ? 'blocked' : decision.answer;
@@ -343,7 +354,8 @@ export function AccessWhy({
         />
         <p style={{ margin: '8px 0 0' }}>
           {fillNodes(t(`platformAccess.why.${reason}`), {
-            role: <bdi>{roleDisplayName(role.name, locale)}</bdi>,
+            role: <bdi>{roleLabel(role.name, t, locale)}</bdi>,
+            levels: fmtList(decision.blockedBelow.map((level) => settingLevel(level, t))),
           })}
         </p>
       </div>
@@ -401,7 +413,6 @@ export function AccessWhy({
             </label>
             <select
               id="access-why-person"
-              className="dt-inline-input"
               value={personId}
               onChange={(event) => setPersonId(event.target.value)}
             >

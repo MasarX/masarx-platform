@@ -217,6 +217,7 @@ const messages = {
     words: {
       task: 'Review task',
       noHelp: 'No description was added to this task.',
+      priorityNumber: 'Priority {number}',
       task_status: {
         open: 'Open',
         assigned: 'Assigned',
@@ -255,6 +256,10 @@ const messages = {
         snooze: 'Snooze',
       },
       task_type: {
+        warehouse_transfer_pack: 'Transfer packing',
+        warehouse_transfer_dispatch: 'Transfer dispatch',
+        warehouse_transfer_receive: 'Transfer receiving',
+        warehouse_transfer_reconcile: 'Transfer check',
         manual_review: 'Manual review',
         dispatch_exception_review: 'Delivery problem',
         route_stop_execute: 'Route stop',
@@ -279,6 +284,17 @@ const messages = {
         warehouse: 'Warehouse',
       },
       help: {
+        shipment_amend_review:
+          'The customer asked to change this shipment. Check the change, then approve or reject it.',
+        tenant_signup_review:
+          'A new organization asked to join. Check its name, billing details and documents, then decide.',
+        marketing_lead_followup: 'A company asked for a call. Read its request, then follow up.',
+        cod_cash_handover: 'Record how much cash the driver handed over.',
+        cod_cashier_count: 'Record how much cash the cashier counted.',
+        cod_manager_approval:
+          'The cash amounts do not match. Check the difference, then approve or reject it.',
+        bank_deposit_slip_create: 'Record the amount, currency and reference of the bank deposit slip.',
+        route_stop_execute: 'The driver finishes this stop in the driver app.',
         manual_review: 'The workflow is paused until someone decides. Choose an action to continue it.',
         dispatch_exception_review:
           'The driver tried to deliver and could not finish. Choose what happens to the shipment next.',

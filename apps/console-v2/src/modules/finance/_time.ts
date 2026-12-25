@@ -3,15 +3,14 @@ import { fill, type Translate } from '@/lib/i18n';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** Past this many days the exact age helps nobody, so the label says "Over 30 days". */
+/** Past this many days a broken promise needs no exact count, so the label says "Over 30 days". */
 export const MAX_SHOWN_DAYS = 30;
 
 export type FmtNumber = (n: number, opts?: Intl.NumberFormatOptions) => string;
 
-/** A narrow duration ("45m", "6h", "3d"), or null when it is longer than MAX_SHOWN_DAYS. */
-export function shortDuration(ms: number, fmtNumber: FmtNumber): string | null {
+/** A narrow duration in the app language: "45m", "6h", "3d". */
+function duration(ms: number, fmtNumber: FmtNumber): string {
   const span = Math.max(0, ms);
-  if (span > MAX_SHOWN_DAYS * DAY) return null;
   const [value, unit] =
     span < HOUR
       ? [Math.floor(span / 60_000), 'minute']
@@ -21,14 +20,10 @@ export function shortDuration(ms: number, fmtNumber: FmtNumber): string | null {
   return fmtNumber(value as number, { style: 'unit', unit: unit as string, unitDisplay: 'narrow' });
 }
 
-/** How long something has waited, or null when the start time is unreadable. */
-export function waitingLabel(start: string, now: Date, t: Translate, fmtNumber: FmtNumber): string | null {
+/** Exactly how long something has waited ("2h", "30d"), or null when the start time is unreadable. */
+export function waitingLabel(start: string, now: Date, fmtNumber: FmtNumber): string | null {
   const startMs = Date.parse(start);
-  if (!Number.isFinite(startMs)) return null;
-  return (
-    shortDuration(now.getTime() - startMs, fmtNumber) ??
-    fill(t('financeUi.time.overMax'), { n: fmtNumber(MAX_SHOWN_DAYS) })
-  );
+  return Number.isFinite(startMs) ? duration(now.getTime() - startMs, fmtNumber) : null;
 }
 
 export interface PromiseState {
@@ -52,7 +47,7 @@ export function promiseState(
   if (!Number.isFinite(startMs)) return null;
   const left = startMs + hours * HOUR - now.getTime();
   const late = left <= 0;
-  const time = shortDuration(Math.abs(left), fmtNumber);
+  const time = Math.abs(left) > MAX_SHOWN_DAYS * DAY ? null : duration(Math.abs(left), fmtNumber);
   return {
     late,
     tone: late ? 'danger' : left <= DAY ? 'warn' : 'info',

@@ -43,6 +43,19 @@ describe('MarketplaceModule', () => {
     expect(screen.queryByRole('button', { name: 'Terminate' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['active', 'mawd_801', true],
+    ['cancelled', 'mawd_804', false],
+  ])('offers cancel on an award by its status (%s)', async (_status, id, offered) => {
+    window.history.pushState(null, '', '/network/marketplace?tab=awards');
+    const user = userEvent.setup();
+    renderWithProviders(<MarketplaceModule />, { capabilities });
+    const row = (await screen.findByText(id)).closest('tr') as HTMLElement;
+    await user.click(within(row).getByRole('button', { name: /Row actions/ }));
+    expect(await screen.findAllByRole('option')).not.toHaveLength(0);
+    expect(screen.queryAllByRole('option', { name: /Cancel award/ })).toHaveLength(offered ? 1 : 0);
+  });
+
   it('opens the focused award in its drawer', async () => {
     window.history.pushState(null, '', '/network/marketplace?tab=awards&focus=mawd_803');
     renderWithProviders(<MarketplaceModule />, { capabilities });

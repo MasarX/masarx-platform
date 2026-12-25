@@ -1,8 +1,5 @@
 import { useCallback } from 'react';
-import { lookupRow } from '@/lib/api';
-import { catalogLabel } from '@/lib/decision-labels';
-import { humanizeToken } from '@/lib/display-text';
-import { useI18n, type Translate } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -49,22 +46,4 @@ export function useFmtDuration(): (ms: number | null | undefined) => string {
             .join(' '),
     [fmtNumber],
   );
-}
-
-/** A saved event or entry point in words. */
-export function workflowEventLabel(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '—';
-  return (
-    lookupRow('workflow_binding_event', raw)?.label ??
-    lookupRow('request_entry_point', raw)?.label ??
-    humanizeToken(raw)
-  );
-}
-
-/** The catalog label when there is one, then the configured label, then the code in words. */
-export function lookupText(t: Translate, category: string, value: unknown, path?: string): string {
-  const raw = String(value ?? '').trim();
-  if (!raw) return '—';
-  return (path ? catalogLabel(t, path, raw) : null) ?? lookupRow(category, raw)?.label ?? humanizeToken(raw);
 }

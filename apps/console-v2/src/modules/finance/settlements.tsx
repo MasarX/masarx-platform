@@ -26,7 +26,7 @@
 //     `public.v_settlement_batch_summary`, migration
 //     202604301120_v_settlement_batch_summary.sql) joined to each row by id.
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
@@ -54,6 +54,7 @@ import { DetailRow, SeamLine } from './_shared';
 import { agingBucket, varianceState } from './_matcher';
 import { financeLabel } from './_labels';
 import { waitingLabel } from './_time';
+import { ApproveBatchesForm } from './settlements-approve';
 import { SettlementBoard, SettlementList, SettlementTotals, type BatchView } from './settlements-overview';
 import {
   type FinanceScopeLabelRow,
@@ -440,6 +441,8 @@ export function SettlementsModule() {
   const applyMutation = useApplySettlement();
   const rejectMutation = useRejectSettlement();
   const varianceThreshold = varianceThresholdSar ?? 0;
+  // Kept current on every render, so an open approval dialog checks fresh data.
+  const approvalBlockRef = useRef<(id: string) => string | undefined>(() => undefined);
 
   useEffect(() => {
     if (
@@ -946,8 +949,8 @@ export function SettlementsModule() {
     );
   }
 
-  // Each batch still passes its own approval check. A batch over the difference limit is
-  // left out of bulk approval, so its difference is always reviewed on its own.
+  // List approval, for one row or many. Each batch still passes its own approval check. A batch over the difference limit is
+  // left out, so its difference is always reviewed in the batch panel first.
   function bulkApproveDisabledReason(selected: BatchView[]): string | undefined {
     return (
       selected.map(approveDisabledReason).find(Boolean) ??
@@ -961,48 +964,17 @@ export function SettlementsModule() {
       if (disabledReason) pushToast(disabledReason, 'warn');
       return;
     }
-    function BulkApproveForm() {
-      const [running, setRunning] = useState(false);
-      return (
-        <div>
-          <p className="state__hint">{tCount('financeUi.settlements.bulk.confirm', selected.length)}</p>
-          <div className="card" style={{ marginTop: '12px' }}>
-            {selected.map((row) => (
-              <DetailRow key={row.id} k={row.id} v={<bdi>{fmtCurrency(row.expected_amount, row.currency)}</bdi>} />
-            ))}
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
-            <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
-            <Button
-              label={t('financeUi.settlements.bulk.title')}
-              kind="primary"
-              capability={CAP.SETTLEMENTS_WRITE}
-              disabled={running}
-              onClick={async () => {
-                setRunning(true);
-                let done = 0;
-                for (const row of selected) {
-                  try {
-                    await applyMutation.mutateAsync({ settlement_batch_id: row.id });
-                    done += 1;
-                  } catch (err) {
-                    pushToast((err as Error).message, 'danger');
-                  }
-                }
-                modal.close();
-                const failed = selected.length - done;
-                pushToast(
-                  fill(t('financeUi.settlements.bulk.done'), { n: fmtNumber(done) }) +
-                    (failed ? fill(t('financeUi.settlements.bulk.failed'), { n: fmtNumber(failed) }) : ''),
-                  failed ? 'warn' : 'good',
-                );
-              }}
-            />
-          </div>
-        </div>
-      );
-    }
-    modal.open({ title: t('financeUi.settlements.bulk.title'), body: <BulkApproveForm /> });
+    modal.open({
+      title: t('financeUi.settlements.bulk.title'),
+      body: (
+        <ApproveBatchesForm
+          batches={selected}
+          blockedReason={(id) => approvalBlockRef.current(id)}
+          approve={(id) => applyMutation.mutateAsync({ settlement_batch_id: id })}
+          onClose={() => modal.close()}
+        />
+      ),
+    });
   }
 
   function toBatchView(item: SettlementBatchRow): BatchView {
@@ -1011,7 +983,7 @@ export function SettlementsModule() {
     const canWait =
       (lookupRow('settlement_status', item.status)?.metadata as { is_aging_eligible?: boolean } | undefined)
         ?.is_aging_eligible === true;
-    const age = canWait && item.updated_at ? waitingLabel(item.updated_at, now, t, fmtNumber) : null;
+    const age = canWait && item.updated_at ? waitingLabel(item.updated_at, now, fmtNumber) : null;
     return {
       id: item.id,
       organization_id: item.organization_id ?? s.organization_id,
@@ -1036,6 +1008,14 @@ export function SettlementsModule() {
     };
   }
   const batches = rows.map(toBatchView);
+  approvalBlockRef.current = (id) => {
+    const batch = batches.find((row) => row.id === id);
+    if (!batch) return t('settlements.reasons.approveNotAllowed');
+    const tenantReason = settlementTenantActionDisabledReason(batch);
+    if (tenantReason) return tenantReason;
+    if (!settlementAllows(batch.status, 'allows_approve')) return t('settlements.reasons.approveNotAllowed');
+    return batch.needsReview ? t('financeUi.settlements.bulk.reviewFirst') : undefined;
+  };
 
   function cardDrawerOptions(item: SettlementBatchRow): OpenDrawerOptions {
     const v = deriveVariance(item);
@@ -1076,7 +1056,7 @@ export function SettlementsModule() {
             <DetailRow k={t('settlements.detail.posted')} v={<bdi>{s.posted_at ? fmtDateTime(String(s.posted_at)) : '—'}</bdi>} />
           </div>
           <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('settlements.backing.title')}</h4>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
             <SeamLine k={t('settlements.backing.summary')} v={t('settlements.backing.summaryValue')} />
             <SeamLine k={t('settlements.backing.expectedAmount')} v={t('settlements.backing.expectedAmountValue')} />
             <SeamLine k={t('settlements.backing.lifecycle')} v={t('settlements.backing.lifecycleValue')} />
@@ -1094,7 +1074,7 @@ export function SettlementsModule() {
             return (
               <Button
                 key={action.value}
-                label={action.label}
+                label={financeLabel(t, 'settlementAction', action.value)}
                 iconName="arrowR"
                 kind="ghost"
                 capability={CAP.SETTLEMENTS_WRITE}
@@ -1120,7 +1100,7 @@ export function SettlementsModule() {
                       onSuccess: (res) => {
                         setActiveDrawer({ kind: 'batch', batchId: item.id });
                         pushToast(
-                          fill(t('settlements.toast.moved'), { status: res.status ?? toStatus, id: res.settlement_batch_id }),
+                          fill(t('settlements.toast.moved'), { status: financeLabel(t, 'settlementStatus', res.status ?? toStatus), id: res.settlement_batch_id }),
                           'good',
                         );
                       },
@@ -1217,9 +1197,9 @@ export function SettlementsModule() {
                   label: t('common.approve'),
                   icon: 'check',
                   capability: CAP.SETTLEMENTS_WRITE,
-                  disabled: (row) => Boolean(approveDisabledReason(row)),
-                  disabledReason: approveDisabledReason,
-                  onClick: approveBatch,
+                  disabled: (row) => Boolean(bulkApproveDisabledReason([row])),
+                  disabledReason: (row) => bulkApproveDisabledReason([row]),
+                  onClick: (row) => openBulkApproveModal([row]),
                 },
                 {
                   label: t('common.reject'),

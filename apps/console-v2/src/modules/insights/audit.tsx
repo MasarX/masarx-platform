@@ -154,13 +154,21 @@ export function AuditModule() {
         sortable: true,
         filterable: true,
         searchText: (row) => row.who ?? '',
-        render: (raw, row) => <CodeValue value={row.who ?? raw} />,
+        render: (raw, row) => (
+          <div style={{ minWidth: '110px' }}>
+            <CodeValue value={row.who ?? raw} />
+          </div>
+        ),
       },
       {
         key: 'what_changed',
         label: t('insightsAudit.columns.whatChanged'),
         sortable: true,
-        render: (raw) => <CodeValue value={raw} />,
+        render: (raw) => (
+          <div style={{ minWidth: '180px' }}>
+            <CodeValue value={raw} />
+          </div>
+        ),
       },
       { key: 'pk', label: t('insightsAudit.columns.pk'), mono: true, sortable: true, filterable: true },
       {
@@ -267,14 +275,12 @@ export function AuditModule() {
             label={t('insightsAudit.pills.source')}
             kind="neutral"
             size="xs"
-            className="mono"
           />,
           <Chip
             key="range"
             label={fill(t('insightsAudit.pills.window'), { range: rangeLabel })}
             kind="info"
             size="xs"
-            className="mono"
           />,
         ]}
         actions={[]}

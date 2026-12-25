@@ -24,7 +24,7 @@
 //       ui_list_resource_v1 (see __audit__/CROSSWALK/WORKFLOWS.md §"Important
 //       gaps (P1)" — `recent_workflow_events` mock-only resolution).
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CAP } from '@/lib/capabilities';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -54,9 +54,26 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { workflowRunTraceSearch } from './_runs/trace-search';
-import { fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
-import { useFmtDuration, workflowEventLabel } from './_shared/format';
-import { isFailedStatus, RunFailure, RunKpis, StepsWithoutResult } from './_runs/run-parts';
+import { fill, useI18n, useTCount, type Translate } from '@/lib/i18n';
+import { useFmtDuration } from './_shared/format';
+import { useWorkflowWord, workflowEventLabel, type WorkflowWord } from './_shared/words';
+import {
+  isFailedStatus,
+  normalizeWorkflowRunTriggerStatus,
+  RunFailure,
+  RunKpis,
+  StepsWithoutResult,
+  useWorkflowRunsT,
+} from './_runs/run-parts';
+import type { ScheduleTypeOption, WorkflowRunTrigger, WorkflowStatusOption } from './_runs/composers';
+
+// The trigger and schedule forms open in a dialog, so they load on demand.
+const WorkflowRunTriggerComposer = lazy(() =>
+  import('./_runs/composers').then((m) => ({ default: m.WorkflowRunTriggerComposer })),
+);
+const WorkflowScheduleComposer = lazy(() =>
+  import('./_runs/composers').then((m) => ({ default: m.WorkflowScheduleComposer })),
+);
 
 // Cycle E (Workflows P2 #6) — canonical replay-playback animation budget
 // shape. Resolved through `useResolveSettings('ui_presentation_policy')
@@ -136,11 +153,6 @@ function readReplayAnimation(value: unknown): WorkflowReplayAnimation | null {
 //   - WorkflowTemplateStep.manual_path -> manual_action_required (semantics: bool)
 //   - RunStep.status               -> step_status
 //   - RunStep.error                -> last_error
-function useWorkflowRunsT() {
-  const t = useT();
-  return (key: string, fallback?: string) => t(`workflowRuns.${key}`, fallback);
-}
-
 interface WorkflowRun extends Record<string, unknown> {
   id: string;                         // SSOT: workflow_runs.id
   run_id: string;                     // SSOT: display alias (FE-fabricated WFR-* code; tests + table primary key)
@@ -235,27 +247,6 @@ interface WorkflowRunDirectoryRow extends Record<string, unknown> {
   max_retries: number | null;
 }
 
-// W11-6 (CLAIM-WORKFLOWS-DEFERRED) — workflow_run_triggers row shape.
-// Mirrors public.workflow_run_triggers from
-// supabase/migrations/202601281600_workflow_run_triggers.sql:14.
-interface WorkflowRunTrigger extends Record<string, unknown> {
-  id: string;
-  source_workflow_template_id: string;
-  source_template_name?: string;     // SSOT: projection — workflow_templates.name via join
-  target_workflow_template_id: string;
-  target_template_name?: string;     // SSOT: projection — workflow_templates.name via join
-  source_statuses: string[];
-  scope_type: string;
-  scope_id: string;
-  enabled: boolean;
-  deleted_at?: string | null;
-  last_scanned_completed_at?: string | null;
-  context_patch?: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-  notes?: string;
-}
-
 type WorkflowRunTriggerCreateReadback = {
   triggerId: string;
   sourceWorkflowTemplateId: string | null;
@@ -307,11 +298,12 @@ interface WorkflowScheduleTrigger extends Record<string, unknown> {
 function statusTone(
   category: 'workflow_run_status' | 'workflow_step_status',
   s: string,
+  word: WorkflowWord,
 ): { tone: ChipKind | null; label: string | null } {
   const row = lookupRow(category, s);
   return {
     tone: (row?.tone as ChipKind | undefined) ?? null,
-    label: row?.label ?? null,
+    label: row ? word(category, s) : null,
   };
 }
 
@@ -364,9 +356,9 @@ function workflowRunDisplayId(id: string): string {
   return `WFR-${id.slice(0, 8).toUpperCase()}`;
 }
 
-function workflowRunAbortDisabledReason(status: string, t: Translate): string {
+function workflowRunAbortDisabledReason(status: string, t: Translate, word: WorkflowWord): string {
   return fill(t('runsModule.cannotCancel'), {
-    status: statusTone('workflow_run_status', status).label ?? status,
+    status: statusTone('workflow_run_status', status, word).label ?? status,
   });
 }
 
@@ -408,6 +400,7 @@ interface RunDrawerBodyProps {
 }
 
 function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawerBodyProps) {
+  const word = useWorkflowWord();
   const t = useWorkflowRunsT();
   const { fmtNumber } = useI18n();
   const fmtDuration = useFmtDuration();
@@ -762,7 +755,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
         </div>
         <bdi className="wf-run-gantt__dur">{dur > 0 ? fmtDuration(dur) : '—'}</bdi>
         {(() => {
-          const r = statusTone('workflow_step_status', status);
+          const r = statusTone('workflow_step_status', status, word);
           return r.tone && r.label
             ? (
               <span className={`wf-run-gantt__pill chip chip--${r.tone} chip--xs`}>
@@ -782,12 +775,13 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
   return (
     <div>
       <div className="wf-run-head" style={{ flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ flex: '1 1 240px', minWidth: 0 }}>
           <div
             style={{
               display: 'flex',
+              flexWrap: 'wrap',
               alignItems: 'center',
-              gap: '8px',
+              gap: '2px 8px',
               fontSize: '11px',
               color: 'var(--ink-3)',
             }}
@@ -796,9 +790,9 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
             <span>·</span>
             <span>{template?.name || run.template_name}</span>
           </div>
-          <div style={{ marginTop: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ marginTop: '2px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 6px' }}>
             {(() => {
-              const r = statusTone('workflow_run_status', run.status);
+              const r = statusTone('workflow_run_status', run.status, word);
               return r.tone && r.label
                 ? <Chip label={r.label} kind={r.tone} size="xs" />
                 : <Chip label={t('runDrawerBody.statusLabelIsNot')} kind="danger" size="xs" />;
@@ -902,17 +896,17 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
                   {selectedStep ? (
                     <>
                       <div className="wf-insp__step-kind">
-                        {lookupRow('workflow_step_kind', selectedStep.kind)?.label ?? t('steps.step')}
+                        {word('workflow_step_kind', selectedStep.kind) ?? t('steps.step')}
                       </div>
                       <h3 className="wf-insp__step-title">{selectedStep.label}</h3>
                       {selectedStep.op ? (
                         <div className="wf-insp__step-id" title={selectedStep.op}>
-                          {titleFromToken(selectedStep.op)}
+                          {word('operation', selectedStep.op) ?? titleFromToken(selectedStep.op)}
                         </div>
                       ) : null}
                       <div style={{ padding: '0 0 6px' }}>
                         {(() => {
-                          const r = statusTone('workflow_step_status', selectedStep.status);
+                          const r = statusTone('workflow_step_status', selectedStep.status, word);
                           return r.tone && r.label ? (
                             <Chip label={r.label} kind={r.tone} size="xs" />
                           ) : (
@@ -1090,6 +1084,8 @@ const RUNS_TABS: Array<{ key: RunsTab }> = [{ key: 'runs' }, { key: 'triggers' }
 // canonical row → renders the raw `type` value (loud surface; the
 // operator sees the un-mapped key string instead of a fabricated
 // summary).
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
 function useScheduleSummary(): (
   row: { schedule?: Record<string, unknown>; schedule_summary?: unknown } | undefined,
 ) => string {
@@ -1123,9 +1119,12 @@ function useScheduleSummary(): (
     }
     const values = { time: String(schedule.at_time ?? '—'), zone: String(schedule.timezone ?? 'UTC') };
     if (template === 'daily') return fill(t('scheduleSummary.daily'), values);
-    const days = (Array.isArray(schedule.days) ? schedule.days : []).map((day) =>
-      t(`workflowScheduleComposer.${String(day).slice(0, 3).toLowerCase()}`, String(day)),
-    );
+    // The form saves day numbers (0 is Sunday); older rows hold names.
+    const savedDays = [schedule.days_of_week, schedule.days].find(Array.isArray) ?? [];
+    const days = savedDays.map((day: unknown) => {
+      const key = typeof day === 'number' ? WEEKDAYS[day] : String(day).slice(0, 3).toLowerCase();
+      return t(`workflowScheduleComposer.${key}`, String(day));
+    });
     return fill(t('scheduleSummary.weekly'), { ...values, days: days.length ? fmtList(days) : '—' });
   };
 }
@@ -1164,48 +1163,18 @@ function normalizeWorkflowRun(row: WorkflowRun, templatesById: Map<string, Workf
   const template = templatesById.get(row.template_id);
   return {
     ...row,
-    template_name: workflowTemplateOperatorLabel(row.template_name ?? template?.name ?? row.template_id),
+    template_name: workflowTemplateOperatorLabel(
+      // Without a name, the saved code reads as words.
+      row.template_name ?? template?.name ?? titleFromToken(row.template_id),
+    ),
   };
 }
 
-type ScheduleTypeOption = {
-  value: string;
-  label: string;
-  rank?: number;
-  metadata?: Record<string, unknown>;
-};
-
-function defaultWorkflowScheduleTimezone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
-
-function parseJsonObjectInput(value: string, label: string): Record<string, unknown> {
-  const trimmed = value.trim();
-  if (!trimmed) return {};
-  const parsed = JSON.parse(trimmed) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`${label} must be a JSON object`);
-  }
-  return parsed as Record<string, unknown>;
-}
-
-type WorkflowStatusOption = {
-  value: string;
-  label: string;
-  rank?: number;
-  tone?: string;
-  metadata?: Record<string, unknown>;
-};
-
-function workflowRunStatusOptions(): WorkflowStatusOption[] {
+function workflowRunStatusOptions(word: WorkflowWord): WorkflowStatusOption[] {
   return api.getLookups('workflow_run_status')
     .map((row) => ({
       value: String(row.value),
-      label: String(row.label ?? row.value),
+      label: word('workflow_run_status', row.value) ?? String(row.value),
       rank: row.rank,
       tone: row.tone,
       metadata: row.metadata,
@@ -1214,491 +1183,8 @@ function workflowRunStatusOptions(): WorkflowStatusOption[] {
     .sort((a, b) => Number(a.rank ?? 0) - Number(b.rank ?? 0));
 }
 
-function defaultWorkflowRunTriggerStatuses(statusOptions: WorkflowStatusOption[]): string[] {
-  const defaultRows = statusOptions.filter((row) => {
-    const metadata = row.metadata ?? {};
-    return metadata.allows_abort === false && metadata.is_failed === false && row.tone === 'good';
-  });
-  return defaultRows[0]?.value ? [defaultRows[0].value] : [];
-}
-
-function normalizeWorkflowRunTriggerStatus(status: string): string {
-  const value = status.trim().toLowerCase();
-  return value === 'completed' ? 'succeeded' : value;
-}
-
-function workflowRunTriggerStatusesForSubmit(statuses: string[], statusOptions: WorkflowStatusOption[]): string[] {
-  const allowed = new Set(statusOptions.map((option) => normalizeWorkflowRunTriggerStatus(option.value)));
-  const normalized = statuses
-    .map((status) => normalizeWorkflowRunTriggerStatus(status))
-    .filter((status) => status.length > 0 && allowed.has(status));
-  return [...new Set(normalized)];
-}
-
-function workflowRunTriggerStatusKey(statuses: string[]): string {
-  return [...new Set(statuses.map((status) => normalizeWorkflowRunTriggerStatus(status)).filter(Boolean))]
-    .sort()
-    .join('\u0000');
-}
-
-function workflowRunTriggerBindingExists(
-  triggers: WorkflowRunTrigger[],
-  sourceTemplateId: string,
-  targetTemplateId: string,
-  sourceStatuses: string[],
-  ignoreTriggerId?: string | null,
-): boolean {
-  const sourceKey = workflowRunTriggerStatusKey(sourceStatuses);
-  return triggers.some((trigger) => {
-    if (ignoreTriggerId && trigger.id === ignoreTriggerId) return false;
-    const triggerStatuses = Array.isArray(trigger.source_statuses)
-      ? trigger.source_statuses.map((status) => String(status))
-      : [];
-    return trigger.source_workflow_template_id === sourceTemplateId
-      && trigger.target_workflow_template_id === targetTemplateId
-      && workflowRunTriggerStatusKey(triggerStatuses) === sourceKey;
-  });
-}
-
-function WorkflowRunTriggerComposer({
-  templates,
-  statusOptions,
-  existingTriggers,
-  initialTrigger,
-  submitLabel = 'Create trigger',
-  onCancel,
-  onSubmit,
-}: {
-  templates: WorkflowTemplate[];
-  statusOptions: WorkflowStatusOption[];
-  existingTriggers: WorkflowRunTrigger[];
-  initialTrigger?: WorkflowRunTrigger | null;
-  submitLabel?: string;
-  onCancel: () => void;
-  onSubmit: (args: {
-    source_workflow_template_id: string;
-    target_workflow_template_id: string;
-    source_statuses: string[] | null;
-    context_patch: Record<string, unknown>;
-    enabled: boolean;
-    notes: string | null;
-  }) => Promise<void>;
-}) {
-  const t = useWorkflowRunsT();
-  const [sourceTemplateId, setSourceTemplateId] = useState(
-    initialTrigger?.source_workflow_template_id ?? templates[0]?.id ?? '',
-  );
-  const [targetTemplateId, setTargetTemplateId] = useState(
-    initialTrigger?.target_workflow_template_id
-      ?? templates.find((template) => template.id !== (initialTrigger?.source_workflow_template_id ?? templates[0]?.id))?.id
-      ?? '',
-  );
-  const [sourceStatuses, setSourceStatuses] = useState<string[]>(() =>
-    Array.isArray(initialTrigger?.source_statuses) && initialTrigger.source_statuses.length > 0
-      ? initialTrigger.source_statuses.map((status) => normalizeWorkflowRunTriggerStatus(String(status)))
-      : defaultWorkflowRunTriggerStatuses(statusOptions),
-  );
-  const [contextPatch, setContextPatch] = useState(() =>
-    JSON.stringify(initialTrigger?.context_patch ?? {}, null, 2),
-  );
-  const [notes, setNotes] = useState(initialTrigger?.notes ?? '');
-  const [enabled, setEnabled] = useState(initialTrigger?.enabled ?? true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (targetTemplateId && targetTemplateId !== sourceTemplateId) return;
-    setTargetTemplateId(templates.find((template) => template.id !== sourceTemplateId)?.id ?? '');
-  }, [sourceTemplateId, targetTemplateId, templates]);
-
-  function toggleStatus(status: string, checked: boolean) {
-    setSourceStatuses((current) => (
-      checked
-        ? [...new Set([...current, status])]
-        : current.filter((value) => value !== status)
-    ));
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    try {
-      if (templates.length < 2) throw new Error('At least two workflow templates are required');
-      if (!sourceTemplateId) throw new Error('Select a source workflow template');
-      if (!targetTemplateId) throw new Error('Select a target workflow template');
-      if (sourceTemplateId === targetTemplateId) throw new Error('Source and target templates must differ');
-      const statusesForSubmit = workflowRunTriggerStatusesForSubmit(sourceStatuses, statusOptions);
-      if (statusesForSubmit.length === 0) throw new Error('Select at least one source status');
-      if (
-        workflowRunTriggerBindingExists(
-          existingTriggers,
-          sourceTemplateId,
-          targetTemplateId,
-          statusesForSubmit,
-          initialTrigger?.id ?? null,
-        )
-      ) {
-        throw new Error(
-          'A workflow trigger for this source, target, and status already exists. Choose another status or target template.',
-        );
-      }
-      const parsedContext = parseJsonObjectInput(contextPatch, 'Context patch');
-      setSubmitting(true);
-      await onSubmit({
-        source_workflow_template_id: sourceTemplateId,
-        target_workflow_template_id: targetTemplateId,
-        source_statuses: statusesForSubmit,
-        context_patch: parsedContext,
-        enabled,
-        notes: notes.trim() || null,
-      });
-    } catch (err) {
-      setError((err as Error)?.message ?? t('workflowRunTriggerComposer.workflowTriggerCouldNot'));
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '12px' }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '140px 1fr',
-          gap: '10px',
-          alignItems: 'center',
-          padding: '0 4px',
-        }}
-      >
-        <label className="mono" htmlFor="workflow-run-trigger-source">{t('workflowRunTriggerComposer.sourceTemplate')}</label>
-        <select
-          id="workflow-run-trigger-source"
-          className="dt-inline-input"
-          value={sourceTemplateId}
-          onChange={(event) => setSourceTemplateId(event.target.value)}
-          aria-label={t('workflowRunTriggerComposer.sourceWorkflowTemplate')}
-        >
-          {templates.map((template) => (
-            <option key={template.id} value={template.id}>
-              {template.name}
-            </option>
-          ))}
-        </select>
-        <label className="mono" htmlFor="workflow-run-trigger-target">{t('workflowRunTriggerComposer.targetTemplate')}</label>
-        <select
-          id="workflow-run-trigger-target"
-          className="dt-inline-input"
-          value={targetTemplateId}
-          onChange={(event) => setTargetTemplateId(event.target.value)}
-          aria-label={t('workflowRunTriggerComposer.targetWorkflowTemplate')}
-        >
-          {templates
-            .filter((template) => template.id !== sourceTemplateId)
-            .map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.name}
-              </option>
-            ))}
-        </select>
-      </div>
-      <fieldset
-        style={{
-          border: '1px solid var(--line)',
-          borderRadius: '8px',
-          padding: '10px',
-          display: 'flex',
-          gap: '8px',
-          flexWrap: 'wrap',
-        }}
-      >
-        <legend className="mono" style={{ padding: '0 4px' }}>{t('workflowRunTriggerComposer.sourceStatus')}</legend>
-        {statusOptions.map((option) => (
-          <label key={option.value} className="chip chip--xs" style={{ cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={sourceStatuses.includes(option.value)}
-              onChange={(event) => toggleStatus(option.value, event.target.checked)}
-              aria-label={fill(t('workflowRunTriggerComposer.triggerOn'), { label: String(option.label) })}
-            />{' '}
-            {option.label}
-          </label>
-        ))}
-      </fieldset>
-      <label className="mono" htmlFor="workflow-run-trigger-context" style={{ padding: '0 4px' }}>
-        {t('workflowRunTriggerComposer.contextPatch')}
-      </label>
-      <textarea
-        id="workflow-run-trigger-context"
-        className="dt-inline-input mono"
-        rows={4}
-        value={contextPatch}
-        onChange={(event) => setContextPatch(event.target.value)}
-        aria-label={t('workflowRunTriggerComposer.triggerContextPatchJson')}
-      />
-      <label className="mono" htmlFor="workflow-run-trigger-notes" style={{ padding: '0 4px' }}>
-        {t('workflowRunTriggerComposer.notes')}
-      </label>
-      <input
-        id="workflow-run-trigger-notes"
-        className="dt-inline-input"
-        value={notes}
-        onChange={(event) => setNotes(event.target.value)}
-        aria-label={t('workflowRunTriggerComposer.triggerNotes')}
-      />
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '0 4px' }}>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-          aria-label={t('workflowRunTriggerComposer.triggerEnabled')}
-        />
-        <span>{t('workflowRunTriggerComposer.enabled')}</span>
-      </label>
-      {error ? (
-        <div role="alert" className="state__hint" style={{ color: 'var(--danger)' }}>
-          {error}
-        </div>
-      ) : null}
-      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-        <Button label={t('workflowRunTriggerComposer.cancel')} kind="ghost" onClick={onCancel} disabled={submitting} />
-        <Button
-          label={submitLabel}
-          iconName="plus"
-          kind="primary"
-          capability={CAP.WORKFLOWS_WRITE}
-          type="submit"
-          disabled={submitting || templates.length < 2}
-        />
-      </div>
-    </form>
-  );
-}
-
-function WorkflowScheduleComposer({
-  templates,
-  scheduleTypeOptions,
-  onCancel,
-  onSubmit,
-}: {
-  templates: WorkflowTemplate[];
-  scheduleTypeOptions: ScheduleTypeOption[];
-  onCancel: () => void;
-  onSubmit: (args: {
-    workflow_template_id: string;
-    schedule: Record<string, unknown>;
-    context_patch: Record<string, unknown>;
-    enabled: boolean;
-    notes: string | null;
-  }) => Promise<void>;
-}) {
-  const t = useWorkflowRunsT();
-  const [templateId, setTemplateId] = useState(templates[0]?.id ?? '');
-  const [scheduleType, setScheduleType] = useState(scheduleTypeOptions[0]?.value ?? '');
-  const [intervalSeconds, setIntervalSeconds] = useState('3600');
-  const [atTime, setAtTime] = useState('04:00');
-  const [timezone, setTimezone] = useState(defaultWorkflowScheduleTimezone());
-  const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1]);
-  const [contextPatch, setContextPatch] = useState('{}');
-  const [notes, setNotes] = useState('');
-  const [enabled, setEnabled] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    try {
-      if (!templateId) throw new Error('Select a workflow template');
-      if (!scheduleType) throw new Error('Select a schedule type');
-      let schedule: Record<string, unknown>;
-      if (scheduleType === 'interval') {
-        const parsed = Number(intervalSeconds);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          throw new Error('Interval seconds must be greater than zero');
-        }
-        schedule = { type: scheduleType, interval_seconds: Math.floor(parsed) };
-      } else if (scheduleType === 'daily') {
-        if (!/^\d{2}:\d{2}$/.test(atTime)) throw new Error('Run time must use HH:MM');
-        schedule = { type: scheduleType, at_time: atTime, timezone };
-      } else if (scheduleType === 'weekly') {
-        if (!/^\d{2}:\d{2}$/.test(atTime)) throw new Error('Run time must use HH:MM');
-        if (daysOfWeek.length === 0) throw new Error('Select at least one day');
-        schedule = { type: scheduleType, at_time: atTime, timezone, days_of_week: daysOfWeek };
-      } else {
-        throw new Error('This schedule type is not supported by the workflow schedule worker');
-      }
-      const parsedContext = parseJsonObjectInput(contextPatch, 'Context patch');
-      setSubmitting(true);
-      await onSubmit({
-        workflow_template_id: templateId,
-        schedule,
-        context_patch: parsedContext,
-        enabled,
-        notes: notes.trim() || null,
-      });
-    } catch (err) {
-      setError((err as Error)?.message ?? t('workflowScheduleComposer.scheduleCouldNotBe'));
-      setSubmitting(false);
-    }
-  }
-
-  const dayOptions = [
-    { value: 0, label: t('workflowScheduleComposer.sun') },
-    { value: 1, label: t('workflowScheduleComposer.mon') },
-    { value: 2, label: t('workflowScheduleComposer.tue') },
-    { value: 3, label: t('workflowScheduleComposer.wed') },
-    { value: 4, label: t('workflowScheduleComposer.thu') },
-    { value: 5, label: t('workflowScheduleComposer.fri') },
-    { value: 6, label: t('workflowScheduleComposer.sat') },
-  ];
-
-  return (
-    <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '12px' }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '140px 1fr',
-          gap: '10px',
-          alignItems: 'center',
-          padding: '0 4px',
-        }}
-      >
-        <label className="mono" htmlFor="workflow-schedule-template">{t('workflowScheduleComposer.template')}</label>
-        <select
-          id="workflow-schedule-template"
-          className="dt-inline-input"
-          value={templateId}
-          onChange={(event) => setTemplateId(event.target.value)}
-          aria-label={t('workflowScheduleComposer.workflowTemplate')}
-        >
-          {templates.map((template) => (
-            <option key={template.id} value={template.id}>
-              {template.name}
-            </option>
-          ))}
-        </select>
-        <label className="mono" htmlFor="workflow-schedule-type">{t('workflowScheduleComposer.scheduleType')}</label>
-        <select
-          id="workflow-schedule-type"
-          className="dt-inline-input"
-          value={scheduleType}
-          onChange={(event) => setScheduleType(event.target.value)}
-          aria-label={t('workflowScheduleComposer.scheduleType')}
-        >
-          {scheduleTypeOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        {scheduleType === 'interval' ? (
-          <>
-            <label className="mono" htmlFor="workflow-schedule-interval">{t('workflowScheduleComposer.everySeconds')}</label>
-            <input
-              id="workflow-schedule-interval"
-              className="dt-inline-input"
-              type="number"
-              min={1}
-              value={intervalSeconds}
-              onChange={(event) => setIntervalSeconds(event.target.value)}
-              aria-label={t('workflowScheduleComposer.intervalSeconds')}
-            />
-          </>
-        ) : null}
-        {scheduleType === 'daily' || scheduleType === 'weekly' ? (
-          <>
-            <label className="mono" htmlFor="workflow-schedule-at-time">{t('workflowScheduleComposer.runTime')}</label>
-            <input
-              id="workflow-schedule-at-time"
-              className="dt-inline-input"
-              type="time"
-              value={atTime}
-              onChange={(event) => setAtTime(event.target.value)}
-              aria-label={t('workflowScheduleComposer.runTime')}
-            />
-            <label className="mono" htmlFor="workflow-schedule-timezone">{t('workflowScheduleComposer.timezone')}</label>
-            <input
-              id="workflow-schedule-timezone"
-              className="dt-inline-input mono"
-              type="text"
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              aria-label={t('workflowScheduleComposer.timezone')}
-            />
-          </>
-        ) : null}
-      </div>
-      {scheduleType === 'weekly' ? (
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '0 4px' }} aria-label={t('workflowScheduleComposer.daysOfWeek')}>
-          {dayOptions.map((day) => (
-            <label key={day.value} className="chip chip--xs" style={{ cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={daysOfWeek.includes(day.value)}
-                onChange={(event) => {
-                  setDaysOfWeek((current) =>
-                    event.target.checked
-                      ? [...new Set([...current, day.value])].sort()
-                      : current.filter((value) => value !== day.value),
-                  );
-                }}
-                aria-label={fill(t('workflowScheduleComposer.runOn'), { label: String(day.label) })}
-              />{' '}
-              {day.label}
-            </label>
-          ))}
-        </div>
-      ) : null}
-      <label className="mono" htmlFor="workflow-schedule-context" style={{ padding: '0 4px' }}>
-        {t('workflowScheduleComposer.contextPatch')}
-      </label>
-      <textarea
-        id="workflow-schedule-context"
-        className="dt-inline-input mono"
-        rows={4}
-        value={contextPatch}
-        onChange={(event) => setContextPatch(event.target.value)}
-        aria-label={t('workflowScheduleComposer.contextPatchJson')}
-      />
-      <label className="mono" htmlFor="workflow-schedule-notes" style={{ padding: '0 4px' }}>
-        {t('workflowScheduleComposer.notes')}
-      </label>
-      <input
-        id="workflow-schedule-notes"
-        className="dt-inline-input"
-        value={notes}
-        onChange={(event) => setNotes(event.target.value)}
-        aria-label={t('workflowScheduleComposer.scheduleNotes')}
-      />
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '0 4px' }}>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-          aria-label={t('workflowScheduleComposer.enabled')}
-        />
-        <span>{t('workflowScheduleComposer.enabled')}</span>
-      </label>
-      {error ? (
-        <div role="alert" className="state__hint" style={{ color: 'var(--danger)' }}>
-          {error}
-        </div>
-      ) : null}
-      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-        <Button label={t('workflowScheduleComposer.cancel')} kind="ghost" onClick={onCancel} disabled={submitting} />
-        <Button
-          label={t('workflowScheduleComposer.createSchedule')}
-          iconName="plus"
-          kind="primary"
-          capability={CAP.WORKFLOWS_WRITE}
-          type="submit"
-          disabled={submitting || templates.length === 0 || scheduleTypeOptions.length === 0}
-        />
-      </div>
-    </form>
-  );
-}
-
 export function RunsModule() {
+  const word = useWorkflowWord();
   const t = useWorkflowRunsT();
   const tCount = useTCount();
   const fmtDuration = useFmtDuration();
@@ -1799,12 +1285,12 @@ export function RunsModule() {
       .sort((a, b) => Number(a.rank ?? 0) - Number(b.rank ?? 0))
       .map((row) => ({
         value: row.value,
-        label: row.label,
+        label: word('workflow_schedule_type', row.value) ?? row.label,
         rank: row.rank,
         metadata: row.metadata,
       }));
-  }, []);
-  const triggerStatusOptions = useMemo(() => workflowRunStatusOptions(), []);
+  }, [word]);
+  const triggerStatusOptions = useMemo(() => workflowRunStatusOptions(word), [word]);
 
   function updateRunsRoute(nextQuery: Record<string, string>) {
     setHashQ(nextQuery);
@@ -2068,26 +1554,28 @@ export function RunsModule() {
     modal.open({
       title: t('runsModule.editWorkflowTrigger'),
       body: (
-        <WorkflowRunTriggerComposer
-          templates={templates}
-          statusOptions={triggerStatusOptions}
-          existingTriggers={activeTriggerRows}
-          initialTrigger={row}
-          submitLabel={t('runsModule.saveTrigger')}
-          onCancel={() => modal.close()}
-          onSubmit={async (args) => {
-            await updateWorkflowRunTrigger(
-              row,
-              {
-                workflow_run_trigger_id: row.id,
-                ...args,
-                scope_id: activeTenantScopeIdForWorkflowTrigger(),
-              },
-              'updated',
-            );
-            modal.close();
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <WorkflowRunTriggerComposer
+            templates={templates}
+            statusOptions={triggerStatusOptions}
+            existingTriggers={activeTriggerRows}
+            initialTrigger={row}
+            submitLabel={t('runsModule.saveTrigger')}
+            onCancel={() => modal.close()}
+            onSubmit={async (args) => {
+              await updateWorkflowRunTrigger(
+                row,
+                {
+                  workflow_run_trigger_id: row.id,
+                  ...args,
+                  scope_id: activeTenantScopeIdForWorkflowTrigger(),
+                },
+                'updated',
+              );
+              modal.close();
+            }}
+          />
+        </Suspense>
       ),
     });
   }
@@ -2197,60 +1685,62 @@ export function RunsModule() {
     modal.open({
       title: t('runsModule.newWorkflowTrigger'),
       body: (
-        <WorkflowRunTriggerComposer
-          templates={templates}
-          statusOptions={triggerStatusOptions}
-          existingTriggers={activeTriggerRows}
-          onCancel={() => modal.close()}
-          onSubmit={async (args) => {
-            const result = await api.ui_create_workflow_run_trigger_v1({
-              ...args,
-              scope_id: activeTenantScopeIdForWorkflowTrigger(),
-            });
-            const refreshed = await triggersQuery.refetch();
-            const rows = (refreshed.data?.rows ?? triggersQuery.data?.rows ?? []).filter((row) =>
-              isWorkflowRunTriggerActive(row),
-            );
-            const readbackRow = rows.find((row) => row.id === result.workflow_run_trigger_id);
-            if (!readbackRow) {
-              throw new Error('Created workflow trigger was not visible in the refreshed Triggers list');
-            }
-            const sourceLabel = workflowTemplateOperatorLabel(
-              readbackRow.source_template_name
-                || tplById.get(readbackRow.source_workflow_template_id)?.name
-                || readbackRow.source_workflow_template_id,
-            );
-            const targetLabel = workflowTemplateOperatorLabel(
-              readbackRow.target_template_name
-                || tplById.get(readbackRow.target_workflow_template_id)?.name
-                || readbackRow.target_workflow_template_id,
-            );
-            setTriggerCreateReadback({
-              triggerId: readbackRow.id,
-              sourceWorkflowTemplateId: readbackRow.source_workflow_template_id ?? null,
-              targetWorkflowTemplateId: readbackRow.target_workflow_template_id ?? null,
-              sourceLabel,
-              targetLabel,
-              sourceStatuses: Array.isArray(readbackRow.source_statuses)
-                ? readbackRow.source_statuses.map((status) => String(status))
-                : result.source_statuses,
-              enabled: Boolean(readbackRow.enabled),
-              scopeLabel: readbackRow.scope_type && readbackRow.scope_id
-                ? `${readbackRow.scope_type}:${readbackRow.scope_id}`
-                : null,
-              notes: String(readbackRow.notes ?? '').trim() || null,
-              requestedAt: new Date().toISOString(),
-            });
-            setTriggerLifecycleReadback(null);
-            setScheduleCreateReadback(null);
-            setScheduleRunNowReadback(null);
-            setScheduleRunNowRunReadback(null);
-            setScheduleTaskRepairReadback(null);
-            modal.close();
-            setActiveTab('triggers');
-            pushToast(fill(t('runsModule.workflowTriggerCreated'), { sourceLabel: String(sourceLabel), targetLabel: String(targetLabel) }), 'good');
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <WorkflowRunTriggerComposer
+            templates={templates}
+            statusOptions={triggerStatusOptions}
+            existingTriggers={activeTriggerRows}
+            onCancel={() => modal.close()}
+            onSubmit={async (args) => {
+              const result = await api.ui_create_workflow_run_trigger_v1({
+                ...args,
+                scope_id: activeTenantScopeIdForWorkflowTrigger(),
+              });
+              const refreshed = await triggersQuery.refetch();
+              const rows = (refreshed.data?.rows ?? triggersQuery.data?.rows ?? []).filter((row) =>
+                isWorkflowRunTriggerActive(row),
+              );
+              const readbackRow = rows.find((row) => row.id === result.workflow_run_trigger_id);
+              if (!readbackRow) {
+                throw new Error('Created workflow trigger was not visible in the refreshed Triggers list');
+              }
+              const sourceLabel = workflowTemplateOperatorLabel(
+                readbackRow.source_template_name
+                  || tplById.get(readbackRow.source_workflow_template_id)?.name
+                  || readbackRow.source_workflow_template_id,
+              );
+              const targetLabel = workflowTemplateOperatorLabel(
+                readbackRow.target_template_name
+                  || tplById.get(readbackRow.target_workflow_template_id)?.name
+                  || readbackRow.target_workflow_template_id,
+              );
+              setTriggerCreateReadback({
+                triggerId: readbackRow.id,
+                sourceWorkflowTemplateId: readbackRow.source_workflow_template_id ?? null,
+                targetWorkflowTemplateId: readbackRow.target_workflow_template_id ?? null,
+                sourceLabel,
+                targetLabel,
+                sourceStatuses: Array.isArray(readbackRow.source_statuses)
+                  ? readbackRow.source_statuses.map((status) => String(status))
+                  : result.source_statuses,
+                enabled: Boolean(readbackRow.enabled),
+                scopeLabel: readbackRow.scope_type && readbackRow.scope_id
+                  ? `${readbackRow.scope_type}:${readbackRow.scope_id}`
+                  : null,
+                notes: String(readbackRow.notes ?? '').trim() || null,
+                requestedAt: new Date().toISOString(),
+              });
+              setTriggerLifecycleReadback(null);
+              setScheduleCreateReadback(null);
+              setScheduleRunNowReadback(null);
+              setScheduleRunNowRunReadback(null);
+              setScheduleTaskRepairReadback(null);
+              modal.close();
+              setActiveTab('triggers');
+              pushToast(fill(t('runsModule.workflowTriggerCreated'), { sourceLabel: String(sourceLabel), targetLabel: String(targetLabel) }), 'good');
+            }}
+          />
+        </Suspense>
       ),
     });
   }
@@ -2288,42 +1778,44 @@ export function RunsModule() {
     modal.open({
       title: t('runsModule.newSchedule'),
       body: (
-        <WorkflowScheduleComposer
-          templates={templates}
-          scheduleTypeOptions={scheduleTypeOptions}
-          onCancel={() => modal.close()}
-          onSubmit={async (args) => {
-            const result = await api.ui_create_workflow_schedule_trigger_v1(args);
-            const refreshed = await schedulesQuery.refetch();
-            const rows = refreshed.data?.rows ?? schedulesQuery.data?.rows ?? [];
-            const readbackRow = rows.find((row) => row.id === result.workflow_schedule_trigger_id);
-            if (!readbackRow) {
-              throw new Error('Created schedule was not visible in the refreshed Schedules list');
-            }
-            setScheduleCreateReadback({
-              scheduleId: readbackRow.id,
-              workflowTemplateId: readbackRow.workflow_template_id ?? null,
-              templateLabel: workflowTemplateOperatorLabel(
-                readbackRow.template_name || readbackRow.workflow_template_id,
-              ),
-              scheduleLabel: scheduleSummary(readbackRow),
-              enabled: Boolean(readbackRow.enabled),
-              nextRunAt: readbackRow.next_run_at || null,
-              scopeLabel: readbackRow.scope_type && readbackRow.scope_id
-                ? `${readbackRow.scope_type}:${readbackRow.scope_id}`
-                : null,
-              notes: String(readbackRow.notes ?? '').trim() || null,
-              requestedAt: new Date().toISOString(),
-            });
-            setScheduleRunNowReadback(null);
-            setScheduleRunNowRunReadback(null);
-            setScheduleTaskRepairReadback(null);
-            setTriggerLifecycleReadback(null);
-            modal.close();
-            setActiveTab('schedules');
-            pushToast(fill(t('runsModule.scheduleCreated'), { value: String(workflowTemplateOperatorLabel(readbackRow.template_name || readbackRow.workflow_template_id)) }), 'good');
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <WorkflowScheduleComposer
+            templates={templates}
+            scheduleTypeOptions={scheduleTypeOptions}
+            onCancel={() => modal.close()}
+            onSubmit={async (args) => {
+              const result = await api.ui_create_workflow_schedule_trigger_v1(args);
+              const refreshed = await schedulesQuery.refetch();
+              const rows = refreshed.data?.rows ?? schedulesQuery.data?.rows ?? [];
+              const readbackRow = rows.find((row) => row.id === result.workflow_schedule_trigger_id);
+              if (!readbackRow) {
+                throw new Error('Created schedule was not visible in the refreshed Schedules list');
+              }
+              setScheduleCreateReadback({
+                scheduleId: readbackRow.id,
+                workflowTemplateId: readbackRow.workflow_template_id ?? null,
+                templateLabel: workflowTemplateOperatorLabel(
+                  readbackRow.template_name || readbackRow.workflow_template_id,
+                ),
+                scheduleLabel: scheduleSummary(readbackRow),
+                enabled: Boolean(readbackRow.enabled),
+                nextRunAt: readbackRow.next_run_at || null,
+                scopeLabel: readbackRow.scope_type && readbackRow.scope_id
+                  ? `${readbackRow.scope_type}:${readbackRow.scope_id}`
+                  : null,
+                notes: String(readbackRow.notes ?? '').trim() || null,
+                requestedAt: new Date().toISOString(),
+              });
+              setScheduleRunNowReadback(null);
+              setScheduleRunNowRunReadback(null);
+              setScheduleTaskRepairReadback(null);
+              setTriggerLifecycleReadback(null);
+              modal.close();
+              setActiveTab('schedules');
+              pushToast(fill(t('runsModule.scheduleCreated'), { value: String(workflowTemplateOperatorLabel(readbackRow.template_name || readbackRow.workflow_template_id)) }), 'good');
+            }}
+          />
+        </Suspense>
       ),
     });
   }
@@ -2389,7 +1881,7 @@ export function RunsModule() {
       filterable: true,
       render: (raw) => {
         const v = String(raw);
-        const r = statusTone('workflow_run_status', v);
+        const r = statusTone('workflow_run_status', v, word);
         return r.tone && r.label
           ? <Chip label={r.label} kind={r.tone} size="xs" />
           : <Chip label={t('runsModule.statusLabelIsNot')} kind="danger" size="xs" />;
@@ -2400,8 +1892,8 @@ export function RunsModule() {
       label: t('runsModule.triggeredBy'),
       sortable: true,
       filterable: true,
-      render: (raw) => <span title={String(raw ?? '')}>{workflowEventLabel(raw)}</span>,
-      searchText: (row) => workflowEventLabel(row.triggered_by),
+      render: (raw) => <span title={String(raw ?? '')}>{workflowEventLabel(raw, word)}</span>,
+      searchText: (row) => workflowEventLabel(row.triggered_by, word),
     },
     {
       key: 'correlation_id',
@@ -2450,7 +1942,7 @@ export function RunsModule() {
       kind: 'danger',
       capability: CAP.WORKFLOWS_WRITE,
       disabled: (r) => !workflowRunAllowsAbort(r.status),
-      disabledReason: (r) => workflowRunAbortDisabledReason(r.status, t),
+      disabledReason: (r) => workflowRunAbortDisabledReason(r.status, t, word),
       onClick: async (r) => {
         try {
           await cancelRunBulk.mutateAsync({ run_id: r.id });
@@ -2635,7 +2127,7 @@ export function RunsModule() {
         return (
           <span style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
             {arr.map((s) => {
-              const r = statusTone('workflow_run_status', s);
+              const r = statusTone('workflow_run_status', s, word);
               return r.tone && r.label
                 ? <Chip key={s} label={r.label} kind={r.tone} size="xs" />
                 : <Chip key={s} label={t('runsModule.statusLabelIsNot')} kind="danger" size="xs" />;
@@ -2644,7 +2136,7 @@ export function RunsModule() {
         );
       },
     },
-    { key: 'scope_type', label: t('runsModule.scope'), filterable: true, lookup: 'workflow_trigger_scope_type' },
+    { key: 'scope_type', label: t('runsModule.scope'), filterable: true, lookup: 'workflow_trigger_scope_type', render: (raw) => word('workflow_trigger_scope_type', raw) ?? '—' },
     {
       key: 'enabled',
       label: t('runsModule.enabled'),
@@ -2667,7 +2159,7 @@ export function RunsModule() {
         }
         return (
           <Chip
-            label={row.label ?? value}
+            label={word('workflow_binding_enabled_state', value) ?? value}
             kind={(row.tone as ChipKind) ?? 'neutral'}
             size="xs"
           />
@@ -2705,7 +2197,7 @@ export function RunsModule() {
       sortable: true,
       render: (raw, row) => scheduleSummary({ schedule: row?.schedule, schedule_summary: raw }),
     },
-    { key: 'scope_type', label: t('runsModule.scope'), filterable: true, lookup: 'workflow_trigger_scope_type' },
+    { key: 'scope_type', label: t('runsModule.scope'), filterable: true, lookup: 'workflow_trigger_scope_type', render: (raw) => word('workflow_trigger_scope_type', raw) ?? '—' },
     {
       key: 'enabled',
       label: t('runsModule.enabled'),
@@ -2728,7 +2220,7 @@ export function RunsModule() {
         }
         return (
           <Chip
-            label={row.label ?? value}
+            label={word('workflow_schedule_enabled_state', value) ?? value}
             kind={(row.tone as ChipKind) ?? 'neutral'}
             size="xs"
           />
@@ -3044,7 +2536,7 @@ export function RunsModule() {
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.sourceStatus')}</span>
                     <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
                       {triggerCreateReadback.sourceStatuses.map((status) => {
-                        const resolved = statusTone('workflow_run_status', status);
+                        const resolved = statusTone('workflow_run_status', status, word);
                         return resolved.tone && resolved.label ? (
                           <Chip key={status} label={resolved.label} kind={resolved.tone} size="xs" />
                         ) : (
@@ -3120,7 +2612,7 @@ export function RunsModule() {
                     <span style={{ color: 'var(--ink-3)' }}>{t('runsModule.sourceStatus')}</span>
                     <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
                       {triggerLifecycleReadback.sourceStatuses.map((status) => {
-                        const resolved = statusTone('workflow_run_status', status);
+                        const resolved = statusTone('workflow_run_status', status, word);
                         return resolved.tone && resolved.label ? (
                           <Chip key={status} label={resolved.label} kind={resolved.tone} size="xs" />
                         ) : (
@@ -3343,7 +2835,7 @@ export function RunsModule() {
                   {activeScheduleRunNowStatus === 'preflight_failed' ? (
                     <Chip label={t('runsModule.setupCheckFailed')} kind="danger" size="xs" />
                   ) : activeScheduleRunNowStatus ? (() => {
-                    const resolved = statusTone('workflow_run_status', activeScheduleRunNowStatus);
+                    const resolved = statusTone('workflow_run_status', activeScheduleRunNowStatus, word);
                     return resolved.tone && resolved.label ? (
                       <Chip label={resolved.label} kind={resolved.tone} size="xs" />
                     ) : (

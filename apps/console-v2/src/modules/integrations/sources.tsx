@@ -61,6 +61,9 @@ import {
 import { IntakeTabs } from './IntakeTabs';
 import { humanizeReceiverOutcome } from './_webhook-tester/receiver';
 import { resetSavedDefaultColumns } from './_reset-saved-columns';
+import { lookupWord } from './_lookup-words';
+import { phoneColumns } from './_phone-columns';
+import { usePhoneWidth } from './_use-phone-width';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 
 // ─── Strict canonical lookup row resolver (NO fallback constants) ─────────
@@ -188,7 +191,7 @@ function ProviderChip({ value }: { value: string }) {
   const { t } = useI18n();
   const r = lookupRow('webhook_provider_type', value);
   if (!r) return <Chip label={fill(t('integrationsSources.providerChip.unknownProvider'), { value: String(value) })} kind="danger" size="xs" />;
-  return <Chip label={r.label} kind={r.tone as ChipKind} size="xs" />;
+  return <Chip label={lookupWord(t, 'webhook_provider_type', value, r.label)} kind={r.tone as ChipKind} size="xs" />;
 }
 
 function shortReference(value: unknown): string {
@@ -205,9 +208,7 @@ type ReferenceKind = 'mapping' | 'sender' | 'source';
 
 function operatorReference(t: Translate, kind: ReferenceKind, value: unknown): string {
   const raw = String(value ?? '').trim();
-  const friendly = shortReference(raw);
-  const shown = !raw ? t('integrationsSources.reference.none') : friendly === raw ? raw : `${friendly} (${raw})`;
-  return fill(t(`integrationsSources.reference.${kind}`), { value: shown });
+  return fill(t(`integrationsSources.reference.${kind}`), { value: raw || t('integrationsSources.reference.none') });
 }
 
 function authTokenStatusLabel(t: Translate, projection: WebhookSourceDirectoryRow | undefined): string {
@@ -237,7 +238,10 @@ function HmacValidationChip({ row }: { row: WebhookSourceDirectoryRow | undefine
 }
 
 function providerLabel(t: Translate, value: string): string {
-  return lookupRow('webhook_provider_type', value)?.label ?? fill(t('integrationsSources.providerChip.unknownProvider'), { value });
+  const row = lookupRow('webhook_provider_type', value);
+  return row
+    ? lookupWord(t, 'webhook_provider_type', value, row.label)
+    : fill(t('integrationsSources.providerChip.unknownProvider'), { value });
 }
 
 function mappingOptionLabel(row: MappingConfigOptionRow): string {
@@ -295,7 +299,7 @@ function sourceMappingLabel(
 function senderOptionLabel(row: SenderOptionRow): string {
   const name = String(row.name ?? row.sender_id ?? row.id).trim();
   const client = String(row.client_label ?? '').trim();
-  return client ? `${name} -> ${client}` : name;
+  return client ? `${name} → ${client}` : name;
 }
 
 function hmacCredentialOptionLabel(row: IntegrationCredentialOptionRow): string {
@@ -308,7 +312,7 @@ function hmacCredentialOptionLabel(row: IntegrationCredentialOptionRow): string 
 function sourceSenderLabel(t: Translate, row: WebhookSourceRow & WebhookSourceDirectoryRow): string {
   const sender = String(row.sender_label ?? '').trim();
   const client = String(row.client_label ?? '').trim();
-  if (sender && client) return `${sender} -> ${client}`;
+  if (sender && client) return `${sender} → ${client}`;
   if (sender) return sender;
   if (row.sender_id) return operatorReference(t, 'sender', row.sender_id);
   return t('integrationsSources.sourcesModule.notBound');
@@ -368,15 +372,16 @@ function EnabledChip({ value }: { value: boolean }) {
   const { t } = useI18n();
   const row = lookupRow('enabled_state', enabledStateKey(value));
   if (!row) return <Chip label={t('integrationsSources.enabledChip.unknownEnabledState')} kind="danger" size="xs" />;
-  return <Chip label={row.label ?? row.value} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
+  return <Chip label={lookupWord(t, 'enabled_state', row.value, row.label)} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
 }
 
 function enabledLabel(t: Translate, value: boolean): string {
   const row = lookupRow('enabled_state', enabledStateKey(value));
-  return row?.label ?? (value ? t('integrationsSources.sourcesModule.enabledFallback') : t('integrationsSources.sourcesModule.disabledFallback'));
+  if (row) return lookupWord(t, 'enabled_state', row.value, row.label);
+  return (value ? t('integrationsSources.sourcesModule.enabledFallback') : t('integrationsSources.sourcesModule.disabledFallback'));
 }
 
-function enabledStateOptions(): Array<{ key: string; enabled: boolean; label: string }> {
+function enabledStateOptions(t: Translate): Array<{ key: string; enabled: boolean; label: string }> {
   return [true, false].flatMap((enabled) => {
     const key = enabledStateKey(enabled);
     const row = key ? lookupRow('enabled_state', key) : null;
@@ -384,7 +389,7 @@ function enabledStateOptions(): Array<{ key: string; enabled: boolean; label: st
       ? [{
           key,
           enabled,
-          label: row.label ?? row.value,
+          label: lookupWord(t, 'enabled_state', row.value, row.label),
         }]
       : [];
   });
@@ -424,13 +429,15 @@ function HealthChip({ isHealthy, errorCount24h }: { isHealthy: boolean; errorCou
     return (
       <Chip label={t('integrationsSources.healthChip.unknownSourceHealth')} kind="danger" size="xs" />
     );
-  return <Chip label={row.label ?? row.value} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
+  return <Chip label={lookupWord(t, 'webhook_source_health', row.value, row.label)} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />;
 }
 
 function healthLabel(t: Translate, isHealthy: boolean, errorCount24h: number): string {
   const healthState = deriveHealthStateKey(isHealthy, errorCount24h);
   const row = lookupRow('webhook_source_health', healthState);
-  return row?.label ?? t('integrationsSources.healthChip.unknownSourceHealth');
+  return row
+    ? lookupWord(t, 'webhook_source_health', row.value, row.label)
+    : t('integrationsSources.healthChip.unknownSourceHealth');
 }
 
 function sourceManagedMetadata(row: WebhookSourceRow | WebhookSourceDirectoryRow): Record<string, unknown> {
@@ -499,6 +506,7 @@ export function SourcesModule() {
   const { t, fmtDateTime, fmtNumber } = useI18n();
   useState(() => resetSavedDefaultColumns('webhook_sources', '1'));
   const [tab, setTab] = useState<SourceTab>('all');
+  const isPhone = usePhoneWidth();
   const drawer = useDrawer();
   const modal = useModal();
   const navigate = useConsoleNavigator();
@@ -731,7 +739,7 @@ export function SourcesModule() {
         () => mappingOptionsForSource(mappingOptions, row),
         [mappingOptions, row],
       );
-      const enabledOptions = useMemo(() => enabledStateOptions(), []);
+      const enabledOptions = useMemo(() => enabledStateOptions(t), []);
       const [formState, setFormState] = useState<Partial<WebhookSourceRow>>({
         name: row?.name ?? '',
         source_identifier: row?.source_identifier ?? '',
@@ -1207,7 +1215,7 @@ export function SourcesModule() {
     const summaryRows: KvRow[] = [
       { key: 'name', label: t('integrationsSources.sourcesModule.name'), value: row.name },
       { key: 'source_id', label: t('integrationsSources.sourcesModule.sourceId'), value: row.id, mono: true },
-      { key: 'source_identifier', label: t('integrationsSources.sourcesModule.sourceReference'), value: operatorReference(t, 'source', row.source_identifier), mono: true },
+      { key: 'source_identifier', label: t('integrationsSources.sourcesModule.sourceReference'), value: row.source_identifier, mono: true },
       {
         key: 'provider_type',
         label: t('integrationsSources.sourcesModule.provider'),
@@ -1237,7 +1245,6 @@ export function SourcesModule() {
         key: 'rate_limit_per_hour',
         label: t('integrationsSources.sourcesModule.rateHr'),
         value: row.rate_limit_per_hour != null ? <bdi>{fmtNumber(row.rate_limit_per_hour)}</bdi> : '—',
-        mono: true,
       },
       {
         key: 'enabled',
@@ -1255,7 +1262,6 @@ export function SourcesModule() {
               key: 'archived_at',
               label: t('integrationsSources.sourcesModule.archivedAt'),
               value: sourceArchivedAt(row) ? <bdi>{fmtDateTime(sourceArchivedAt(row) as string)}</bdi> : '—',
-              mono: true,
             },
             {
               key: 'archive_reason',
@@ -1273,25 +1279,21 @@ export function SourcesModule() {
         key: 'event_count_24h',
         label: t('integrationsSources.sourcesModule.events24h'),
         value: <bdi>{fmtNumber(eventCount24h)}</bdi>,
-        mono: true,
       },
       {
         key: 'error_count_24h',
         label: t('integrationsSources.sourcesModule.errors24h'),
         value: <bdi>{fmtNumber(errorCount24h)}</bdi>,
-        mono: true,
       },
       {
         key: 'rule_count',
         label: t('integrationsSources.sourcesModule.routingRules'),
         value: fill(t('integrationsSources.sourcesModule.ruleCounts'), { active: fmtNumber(activeRuleCount), total: fmtNumber(ruleCount) }),
-        mono: true,
       },
       {
         key: 'last_event_at',
         label: t('integrationsSources.sourcesModule.lastEvent'),
         value: row.last_event_at ? <bdi>{fmtDateTime(row.last_event_at)}</bdi> : '—',
-        mono: true,
       },
       {
         key: 'last_event_status',
@@ -1310,7 +1312,7 @@ export function SourcesModule() {
           <KvGrid
             rows={section(['name', 'provider_type', 'enabled', 'lifecycle', 'archived_at', 'archive_reason', 'rate_limit_per_hour', 'source_identifier', 'source_id'])}
           />
-          <h4 className="eyebrow">{t('intakeScreens.sources.token')}</h4>
+          <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.token')}</h4>
           <KvGrid rows={section(['auth_token_status', 'hmac_validation'])} />
           <p
             className="state__hint"
@@ -1319,9 +1321,9 @@ export function SourcesModule() {
           >
             {tokenStatusReadback}
           </p>
-          <h4 className="eyebrow">{t('intakeScreens.sources.routing')}</h4>
+          <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.routing')}</h4>
           <KvGrid rows={section(['mapping_config_id', 'sender_id', 'rule_count'])} />
-          <h4 className="eyebrow">{t('intakeScreens.sources.activity')}</h4>
+          <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.activity')}</h4>
           <KvGrid rows={section(['health', 'event_count_24h', 'error_count_24h', 'last_event_at', 'last_event_status'])} />
         </div>
       ),
@@ -1439,10 +1441,9 @@ export function SourcesModule() {
       key: 'source_identifier',
       label: t('integrationsSources.sourcesModule.sourceReference'),
       hidden: true,
-      mono: true,
       sortable: true,
       filterable: true,
-      render: (raw) => <span className="mono">{operatorReference(t, 'source', raw)}</span>,
+      render: (raw) => operatorReference(t, 'source', raw),
     },
     {
       key: 'provider_type',
@@ -1656,7 +1657,9 @@ export function SourcesModule() {
       />
       <div id="sources-panel" role="tabpanel" aria-labelledby={`sources-tab-${tab}`} style={{ minWidth: 0 }}>
         <DataTable<WebhookSourceRow>
-          columns={COLUMNS}
+          // A new tab starts with nothing selected.
+          key={tab}
+          columns={phoneColumns(COLUMNS, isPhone, ['name', 'source_status', 'error_count_24h'])}
           rows={visibleSources}
           viewKey="webhook_sources"
           entityKind="webhook_source"

@@ -7,7 +7,8 @@ export interface LatLng {
 
 function valid(lat: unknown, lng: unknown): LatLng | null {
   if (lat == null || lng == null || lat === '' || lng === '') return null;
-  const point = { lat: Number(lat), lng: Number(lng) };
+  // Six decimals is about 10 cm; more is floating-point noise.
+  const point = { lat: Number(Number(lat).toFixed(6)), lng: Number(Number(lng).toFixed(6)) };
   return Math.abs(point.lat) <= 90 && Math.abs(point.lng) <= 180 ? point : null;
 }
 

@@ -92,7 +92,7 @@ describe('COD list by shift', () => {
     const row = (id: string) => screen.getByText(`TRK-${id}`).closest('tr') as HTMLElement;
     expect(within(row('WAIT')).getByText('2h')).toBeInTheDocument();
     expect(within(row('PAID')).queryByText('2h')).not.toBeInTheDocument();
-    expect(within(row('PENDING')).getByText('Over 30 days')).toBeInTheDocument();
+    expect(within(row('PENDING')).getByText('243d')).toBeInTheDocument();
   });
 
   it('opens the existing cash count for the whole shift, and only for finance writers', async () => {

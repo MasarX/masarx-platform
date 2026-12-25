@@ -153,7 +153,7 @@ export function OpenAlertsTable({
         label: t('platformAlerts.live.since'),
         sortable: true,
         render: (raw) => (
-          <bdi title={raw ? fmtDateTime(String(raw)) : undefined}>
+          <bdi style={{ whiteSpace: 'nowrap' }} title={raw ? fmtDateTime(String(raw)) : undefined}>
             {fmtRelative(raw == null ? null : String(raw))}
           </bdi>
         ),

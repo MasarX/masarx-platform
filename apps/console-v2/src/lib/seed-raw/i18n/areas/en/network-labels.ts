@@ -229,6 +229,7 @@ const messages = {
       rate_limited: 'Rate limited',
     },
     geocoding_attempt_type: {
+      initial: 'First try',
       primary: 'Primary',
       fallback: 'Fallback',
       retry: 'Retry',

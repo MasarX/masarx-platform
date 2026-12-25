@@ -267,7 +267,7 @@ export function HealthModule() {
       });
     } catch (err) {
       setSwitchError({
-        operation_name: row.operation_name,
+        ...target,
         message: err instanceof Error ? err.message : String(err),
       });
     }

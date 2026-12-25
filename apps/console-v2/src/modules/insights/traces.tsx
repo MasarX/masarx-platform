@@ -143,7 +143,6 @@ export function TracesModule() {
         label={t('insightsTraces.tracesModule.activityHistory')}
         kind="neutral"
         size="xs"
-        className="mono"
       />,
     ];
     if (totalMs > 0) {
@@ -153,7 +152,6 @@ export function TracesModule() {
           label={fill(t('insightsTraces.tracesModule.totalMs'), { ms: fmtNumber(totalMs) })}
           kind="info"
           size="xs"
-          className="mono"
         />,
       );
     }
@@ -167,7 +165,6 @@ export function TracesModule() {
           })}
           kind="neutral"
           size="xs"
-          className="mono"
         />,
       );
     }
@@ -224,7 +221,7 @@ export function TracesModule() {
           </div>
         </div>
         <div className="view-bar__spacer" />
-        <div className="view-bar__group">
+        <div className="view-bar__group" style={{ flexWrap: 'wrap' }}>
           {activeId ? (
             <>
               <button

@@ -38,7 +38,7 @@ import { CAP } from '@/lib/capabilities';
 import { getLookups, lookupRow } from '@/lib/api';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
-import { NetworkChip, ViewTabs, countryName, useNetworkLabel, useOpenFocusedRow, type ViewTab } from './_network-labels';
+import { DATE_ONLY, NetworkChip, ViewTabs, countryName, useNetworkLabel, useOpenFocusedRow, type ViewTab } from './_network-labels';
 
 const COMPLIANCE_CATEGORY = 'marketplace_participant_compliance_state';
 
@@ -558,7 +558,6 @@ export function PartnersModule() {
         key: 'settlement_balance_sar',
         label: t('partners.cols.balance'),
         value: fmtCurrency(balance, tenantCurrencyIso),
-        mono: true,
       },
     ];
 
@@ -566,6 +565,7 @@ export function PartnersModule() {
     // The historical `contract_no` display now lives in metadata jsonb;
     // resolved via `contractNoOf()` for a stable monospace identifier
     // column ahead of the row id.
+    const dateCell = (raw: unknown) => <bdi>{raw ? fmtDateTime(String(raw), DATE_ONLY) : '—'}</bdi>;
     const contractColumns: Array<DataTableColumn<ContractRow>> = [
       { key: 'id', label: t('partners.cols.id'), mono: true, sortable: true, hidden: true },
       {
@@ -585,8 +585,8 @@ export function PartnersModule() {
         filterable: true,
         render: (_raw, row) => <span>{termsOf(row)}</span>,
       },
-      { key: 'started_at', label: t('partners.cols.started'), mono: true, sortable: true, format: 'datetime' },
-      { key: 'ends_at', label: t('partners.cols.ends'), mono: true, sortable: true, format: 'datetime' },
+      { key: 'started_at', label: t('partners.cols.started'), sortable: true, render: (raw) => dateCell(raw) },
+      { key: 'ends_at', label: t('partners.cols.ends'), sortable: true, render: (raw) => dateCell(raw) },
       {
         key: 'status',
         label: t('partners.cols.status'),
@@ -861,7 +861,7 @@ export function PartnersModule() {
   useOpenFocusedRow(
     partners,
     useLatestCallback(openPartner),
-    canRead && !contractsQuery.isLoading && !awardsQuery.isLoading && !disputesQuery.isLoading && !settlementBatchesQuery.isLoading,
+    canRead && !tenantCurrencyPolicy.isLoading && !contractsQuery.isLoading && !awardsQuery.isLoading && !disputesQuery.isLoading && !settlementBatchesQuery.isLoading,
   );
 
   if (!canRead) {

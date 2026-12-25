@@ -231,6 +231,7 @@ const messages: CatalogShape<typeof English> = {
       rate_limited: 'مقيّدة المعدل',
     },
     geocoding_attempt_type: {
+      initial: 'محاولة أولى',
       primary: 'أساسية',
       fallback: 'بديلة',
       retry: 'إعادة محاولة',

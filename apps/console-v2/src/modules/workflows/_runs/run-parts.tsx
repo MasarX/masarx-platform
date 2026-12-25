@@ -1,6 +1,6 @@
 import { KPICard } from '@/components/KPICard';
 import { lookupRow } from '@/lib/api';
-import { fill, useI18n } from '@/lib/i18n';
+import { fill, useI18n, useT } from '@/lib/i18n';
 import { useFmtDuration } from '@/modules/workflows/_shared/format';
 
 /** True for a run or step status that means the work failed. */
@@ -57,7 +57,7 @@ export function RunKpis({ runs, total }: { runs: RunFigures[]; total: number }) 
 export function RunFailure({ step, reason }: { step?: string; reason: string | null }) {
   const { t } = useI18n();
   return (
-    <div className="wf-step-error" style={{ margin: '0 14px 12px' }}>
+    <div className="wf-step-error" style={{ margin: '12px 14px' }}>
       <strong>
         {step ? fill(t('workflowRuns.failure.atStep'), { step }) : t('workflowRuns.failure.title')}
       </strong>
@@ -99,4 +99,14 @@ export function StepsWithoutResult({
       ))}
     </ul>
   );
+}
+
+export function useWorkflowRunsT() {
+  const t = useT();
+  return (key: string, fallback?: string) => t(`workflowRuns.${key}`, fallback);
+}
+
+export function normalizeWorkflowRunTriggerStatus(status: string): string {
+  const value = status.trim().toLowerCase();
+  return value === 'completed' ? 'succeeded' : value;
 }

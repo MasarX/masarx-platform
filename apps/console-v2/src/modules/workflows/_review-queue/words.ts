@@ -24,6 +24,10 @@ export function useReviewWords() {
     const label = (category: WordCategory, value: unknown): string => {
       const raw = String(value ?? '').trim();
       if (!raw) return '—';
+      // tasks.priority is saved as a number.
+      if (category === 'task_priority' && /^\d+$/.test(raw)) {
+        return fill(t('workflowReviewQueue.words.priorityNumber'), { number: fmtNumber(Number(raw)) });
+      }
       const configured = lookupRow(category, raw)?.label;
       const translated = catalogLabel(t, `workflowReviewQueue.words.${category}`, raw);
       const text =

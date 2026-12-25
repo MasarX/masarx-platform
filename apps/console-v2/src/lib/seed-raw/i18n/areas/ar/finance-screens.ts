@@ -11,6 +11,7 @@ const messages: CatalogShape<typeof English> = {
       posted: 'مرحّلة',
       canceled: 'ملغاة',
     },
+    settlementAction: { lock: 'إقفال', post: 'ترحيل' },
     settlementKind: { cod: 'الدفع عند الاستلام', deposit: 'إيداع', billing: 'فوترة', payout: 'صرف' },
     scopeType: {
       driver_shift: 'وردية سائق',
@@ -75,7 +76,6 @@ const messages: CatalogShape<typeof English> = {
       shift: 'الوردية',
       noDriver: 'بلا سائق',
       notCollected: 'لم يُحصّل بعد',
-      shiftName: '{driver} · {day}',
     },
     settlements: {
       views: 'طريقة عرض التسويات',
@@ -121,7 +121,6 @@ const messages: CatalogShape<typeof English> = {
           many: 'اعتماد {count} دفعةً؟',
           other: 'اعتماد {count} دفعة؟',
         },
-        total: 'إجمالي المتوقع',
         reviewFirst: 'افتح الدفعات التي تتجاوز حد الفرق واحدة تلو الأخرى لمراجعتها.',
         done: 'اعتُمدت {n}',
         failed: ' · تعذّر {n}',
@@ -130,7 +129,6 @@ const messages: CatalogShape<typeof English> = {
     bank: {
       accounts: 'الحسابات البنكية',
       loadError: 'تعذّر تحميل مطابقة البنوك',
-      masked: '{bank} · •••• {last4}',
       openLines: '{n} مفتوحة',
       allMatched: 'مطابق',
       noLines: 'لا توجد بنود',

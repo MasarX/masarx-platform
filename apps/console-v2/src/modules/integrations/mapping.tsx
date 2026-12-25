@@ -938,7 +938,12 @@ export function MappingModule() {
     const hasSample = sample.sample_input != null || sample.sample_output != null;
     const sourceCount = knownSourceCount(row);
     drawer.open({
-      title: fill(t('integrationsMapping.drawer.title'), { name: mappingDisplayLabel(row), type: words.type(row.mapping_type) }),
+      title: (
+        // A long key must wrap, or it pushes the close button off a phone screen.
+        <span style={{ overflowWrap: 'anywhere' }}>
+          {fill(t('integrationsMapping.drawer.title'), { name: mappingDisplayLabel(row), type: words.type(row.mapping_type) })}
+        </span>
+      ),
       size: 'lg',
       body: (
         <div>
@@ -1235,12 +1240,12 @@ export function MappingModule() {
           <p className="state__hint">
             {t('integrationsMapping.mappingModule.editTheMappingBody')}
           </p>
-          <label className="wf-insp__section-eyebrow" htmlFor="mapping-body-editor">
+          <label className="wf-insp__section-eyebrow" style={{ display: 'block', padding: '8px 14px 6px' }} htmlFor="mapping-body-editor">
             {t('integrationsMapping.mappingModule.mappingBody')}
           </label>
           <textarea
             id="mapping-body-editor"
-            className="wf-code-block wf-code-block--editable"
+            className="wf-code-block wf-code-block--editable" dir="ltr"
             rows={12}
             defaultValue={mappingBody}
             onChange={(e) => {
@@ -1326,12 +1331,12 @@ export function MappingModule() {
           <p className="state__hint">
             {fill(t('integrationsMapping.mappingModule.provideConsoleV2Runs'), { contextLabel: String(contextLabel) })}
           </p>
-          <label className="wf-insp__section-eyebrow" htmlFor="mapping-test-payload">
+          <label className="wf-insp__section-eyebrow" style={{ display: 'block', padding: '8px 14px 6px' }} htmlFor="mapping-test-payload">
             {t('integrationsMapping.mappingModule.input2')}
           </label>
           <textarea
             id="mapping-test-payload"
-            className="wf-code-block wf-code-block--editable"
+            className="wf-code-block wf-code-block--editable" dir="ltr"
             rows={6}
             defaultValue={payload}
             onChange={(e) => {

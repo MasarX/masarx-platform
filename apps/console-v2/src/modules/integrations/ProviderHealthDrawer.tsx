@@ -1,13 +1,14 @@
 // ProviderHealthDrawer.tsx: one provider's latest signal with the safety switches that protect it.
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
+import { Modal } from '@/components/Modal';
 import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
 import { humanizeToken } from '@/lib/display-text';
-import { useI18n } from '@/lib/i18n';
+import { fill, useI18n } from '@/lib/i18n';
 import {
   nextTryAt,
   switchState,
@@ -27,6 +28,7 @@ export interface SwitchReadback {
 }
 
 export interface SwitchError {
+  provider_id: string;
   operation_name: string;
   message: string;
 }
@@ -38,7 +40,11 @@ export function ProviderStatusChip({ value }: { value: string | null }) {
   if (!value) return <Chip label={t('integrationsHealth.status.notChecked')} kind="neutral" size="xs" />;
   const row = lookupRow('provider_health', value);
   return (
-    <Chip label={row?.label ?? humanizeToken(value)} kind={(row?.tone as ChipKind) ?? 'neutral'} size="xs" />
+    <Chip
+      label={t(`integrationsHealth.status.${value}`, row?.label ?? humanizeToken(value))}
+      kind={(row?.tone as ChipKind) ?? 'neutral'}
+      size="xs"
+    />
   );
 }
 
@@ -70,6 +76,8 @@ function useCells() {
   const isolate = (value: ReactNode) => <bdi>{value}</bdi>;
   return {
     text: (value: unknown) => (value == null || value === '' ? null : isolate(String(value))),
+    // Not the grid's own mono style: that one starts from the left in Arabic too.
+    code: (value: unknown) => (value ? <bdi className="mono">{String(value)}</bdi> : null),
     time: (value: unknown) => (value ? isolate(fmtDateTime(String(value))) : null),
     percent: (value: number | null | undefined) =>
       value == null
@@ -96,18 +104,21 @@ function useCells() {
 
 function SafetySwitch({
   row,
+  providerName,
   readback,
   error,
   pending,
   onAction,
 }: {
   row: CircuitBreakerRow;
+  providerName: string;
   readback: SwitchReadback | null;
   error: string | null;
   pending: SwitchAction | null;
   onAction: (action: SwitchAction, row: CircuitBreakerRow) => void;
 }) {
   const { t, fmtNumber } = useI18n();
+  const [confirming, setConfirming] = useState(false);
   const cell = useCells();
   const state = switchState(row);
   const action: SwitchAction | null = state === 'open' ? 'reset' : state === 'half_open' ? 'probe' : null;
@@ -158,8 +169,7 @@ function SafetySwitch({
     {
       key: 'code',
       label: t('integrationsHealth.detail.operationCode'),
-      value: cell.text(row.operation_name),
-      mono: true,
+      value: cell.code(row.operation_name),
     },
   ];
   return (
@@ -187,10 +197,38 @@ function SafetySwitch({
             kind="primary"
             disabled={pending != null}
             anyCapabilities={[CAP.INTEGRATIONS_WRITE, CAP.INTEGRATION_PLUGINS_WRITE]}
-            onClick={() => onAction(action, row)}
+            onClick={() => setConfirming(true)}
           />
         ) : null}
       </div>
+      {action ? (
+        <Modal
+          open={confirming}
+          title={fill(t('integrationsHealth.confirm.title'), { provider: providerName })}
+          onClose={() => setConfirming(false)}
+          footer={
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <Button
+                label={t('integrationsHealth.confirm.cancel')}
+                kind="ghost"
+                onClick={() => setConfirming(false)}
+              />
+              <Button
+                label={t('integrationsHealth.healthModule.resetBreaker')}
+                kind="primary"
+                disabled={pending != null}
+                anyCapabilities={[CAP.INTEGRATIONS_WRITE, CAP.INTEGRATION_PLUGINS_WRITE]}
+                onClick={() => {
+                  setConfirming(false);
+                  onAction(action, row);
+                }}
+              />
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>{t('integrationsHealth.confirm.text')}</p>
+        </Modal>
+      ) : null}
       <KvGrid rows={rows} />
       {readback ? (
         <div data-testid="provider-circuit-reset-readback" role="status">
@@ -216,14 +254,12 @@ function SafetySwitch({
               {
                 key: 'correlation',
                 label: t('integrationsHealth.detail.correlation'),
-                value: cell.text(readback.correlation_id),
-                mono: true,
+                value: cell.code(readback.correlation_id),
               },
               {
                 key: 'decision',
                 label: t('integrationsHealth.detail.decisionLog'),
-                value: cell.text(readback.decision_log_id),
-                mono: true,
+                value: cell.code(readback.decision_log_id),
               },
             ]}
           />
@@ -232,6 +268,11 @@ function SafetySwitch({
       {error ? <StateView kind="error" hint={error} /> : null}
     </section>
   );
+}
+
+/** Two providers can share a call name, so a result belongs to a provider and a call. */
+function isFor(result: SwitchReadback | SwitchError, row: CircuitBreakerRow): boolean {
+  return result.provider_id === row.provider_id && result.operation_name === row.operation_name;
 }
 
 export function ProviderHealthDrawer({
@@ -260,8 +301,9 @@ export function ProviderHealthDrawer({
           <SafetySwitch
             key={entry.operation_name}
             row={entry}
-            readback={readback?.operation_name === entry.operation_name ? readback : null}
-            error={error?.operation_name === entry.operation_name ? error.message : null}
+            providerName={row.provider_name}
+            readback={readback && isFor(readback, entry) ? readback : null}
+            error={error && isFor(error, entry) ? error.message : null}
             pending={pending}
             onAction={onAction}
           />
@@ -303,20 +345,17 @@ export function ProviderHealthDrawer({
           {
             key: 'provider',
             label: t('integrationsHealth.detail.providerId'),
-            value: cell.text(row.provider_id),
-            mono: true,
+            value: cell.code(row.provider_id),
           },
           {
             key: 'correlation',
             label: t('integrationsHealth.detail.correlation'),
-            value: cell.text(health?.correlation_id),
-            mono: true,
+            value: cell.code(health?.correlation_id),
           },
           {
             key: 'decision',
             label: t('integrationsHealth.detail.decisionLog'),
-            value: cell.text(health?.decision_log_id),
-            mono: true,
+            value: cell.code(health?.decision_log_id),
           },
         ]}
       />

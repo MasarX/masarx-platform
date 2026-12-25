@@ -59,6 +59,9 @@ import { openWorkflowRunContextDrawer } from '@/modules/workflows/workflow-run-c
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
 import { resetSavedDefaultColumns } from './_reset-saved-columns';
+import { lookupWord } from './_lookup-words';
+import { phoneColumns } from './_phone-columns';
+import { usePhoneWidth } from './_use-phone-width';
 import { intakeOutcomeLabel, readInboundTab, replayActionLabel, writeInboundTab, type InboundTab } from './_inbound-labels';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 
@@ -267,7 +270,7 @@ function CanonicalChip({ category, value }: { category: string; value: string })
   const { t } = useI18n();
   const row = lookupRow(category, value);
   return row ? (
-    <Chip label={row.label ?? value} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
+    <Chip label={lookupWord(t, category, value, row.label)} kind={(row.tone as ChipKind) ?? 'neutral'} size="xs" />
   ) : (
     <Chip label={fill(t('integrationsIntake.canonicalChip.unknown'), { category: lookupCategoryLabels(t)[category] ?? t('integrationsIntake.lookupCategory.status'), value: String(value) })} kind="danger" size="xs" />
   );
@@ -357,7 +360,7 @@ function ReplayLedgerCell({ row }: { row: Partial<WebhookInboxDirectoryRow> }) {
         </span>
       );
     }
-    return <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.replayLedgerCell.noReplay')}</span>;
+    return <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.replayLedgerCell.noReplay')}</span>;
   }
   return (
     <span style={{ display: 'inline-flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
@@ -462,10 +465,10 @@ function marketingColumns(t: Translate): Array<DataTableColumn<MarketingIntakeEv
         const workflowRunId = readOptionalString(row, 'workflow_run_id');
         const dispatchId = readOptionalString(row, 'dispatch_id');
         if (!taskId && !workflowRunId && !dispatchId) {
-          return <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.marketingColumns.pendingLineage')}</span>;
+          return <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.marketingColumns.pendingLineage')}</span>;
         }
         return (
-          <span className="mono">
+          <span>
             {taskId ? operatorReference(t, 'task', taskId) : t('integrationsIntake.marketingColumns.taskPending')}
             {workflowRunId ? ` - ${operatorReference(t, 'workflow', workflowRunId)}` : ''}
             {dispatchId ? ` - ${operatorReference(t, 'dispatch', dispatchId)}` : ''}
@@ -595,6 +598,7 @@ export function IntakeModule() {
   const forceInboxStatus = useForceWebhookInboxStatus();
   const drawer = useDrawer();
   const [tab, setTab] = useState<InboundTab>(readInboundTab);
+  const isPhone = usePhoneWidth();
   useState(() => {
     for (const viewKey of ['webhook_inbox', 'webhook_auth_rejections', 'marketing_intake']) {
       resetSavedDefaultColumns(viewKey, '1');
@@ -1286,6 +1290,7 @@ export function IntakeModule() {
           // lookup key). One SSOT for the terminal-failure taxonomy.
           const rows = (getLookups('processing_status') ?? []) as Array<{
             value: string;
+            label?: string;
             metadata?: { is_terminal_failure?: boolean };
           }>;
           const failedRow = rows.find((r) => r.metadata?.is_terminal_failure === true);
@@ -1315,7 +1320,7 @@ export function IntakeModule() {
             lastReplayActor: readback.last_replay_actor ?? null,
             lastReplayAt: readback.last_replay_at ?? null,
           });
-          pushToast(fill(t('integrationsIntake.intakeModule.forced'), { value: String(lookupRow('processing_status', failedRow.value)?.label ?? failedRow.value), value2: String(operatorReference(t, 'event', row.id)) }), 'warn');
+          pushToast(fill(t('integrationsIntake.intakeModule.forced'), { value: lookupWord(t, 'processing_status', failedRow.value, failedRow.label), value2: String(operatorReference(t, 'event', row.id)) }), 'warn');
         } catch (err) {
           pushToast(fill(t('integrationsIntake.intakeModule.forceStatusFailed2'), { value: String((err as Error)?.message ?? '') }), 'danger');
         }
@@ -1498,11 +1503,11 @@ export function IntakeModule() {
         >
           <div className="state__title">{t('integrationsIntake.intakeModule.inboundActionConfirmed')}</div>
           <div className="state__hint">
-            <span className="mono">{intakeActionReadback.actionLabel}</span>
+            <span>{intakeActionReadback.actionLabel}</span>
             {t('integrationsIntake.intakeModule.event3')}
-            <span className="mono">{operatorReference(t, 'event', intakeActionReadback.eventId)}</span>
+            <span>{operatorReference(t, 'event', intakeActionReadback.eventId)}</span>
             {t('integrationsIntake.intakeModule.status2')}
-            <span>{lookupRow('processing_status', intakeActionReadback.processingStatus)?.label ?? intakeOutcomeLabel(t, intakeActionReadback.processingStatus)}</span>
+            <span>{lookupWord(t, 'processing_status', intakeActionReadback.processingStatus, intakeOutcomeLabel(t, intakeActionReadback.processingStatus))}</span>
             {t('integrationsIntake.intakeModule.replay2')}
             <span className="mono">{intakeActionReadback.replayCount}</span>
             {t('integrationsIntake.intakeModule.force')}
@@ -1516,7 +1521,7 @@ export function IntakeModule() {
             {intakeActionReadback.newInboxId ? (
               <>
                 {t('integrationsIntake.intakeModule.fresh')}
-                <span className="mono">{operatorReference(t, 'event', intakeActionReadback.newInboxId)}</span>
+                <span>{operatorReference(t, 'event', intakeActionReadback.newInboxId)}</span>
               </>
             ) : null}
           </div>
@@ -1547,7 +1552,7 @@ export function IntakeModule() {
               />
             ) : (
               <DataTable<WebhookInboxRow>
-                columns={inboxColumns}
+                columns={phoneColumns(inboxColumns, isPhone, ['source_label', 'webhook_source_id', 'processing_status', 'created_at'])}
                 rows={inbox}
                 viewKey="webhook_inbox"
                 entityKind="webhook_inbox"
@@ -1669,11 +1674,13 @@ function WebhookAuthRejectionDrawerBody({ row }: { row: WebhookAuthRejectionRow 
 
   return (
     <div data-testid="webhook-auth-rejection-drawer-body">
-      <div className="chain" style={{ marginBottom: 14 }}>
+      <div className="kvgrid" style={{ marginBottom: 14 }}>
         {kvRows.map((item) => (
-          <div key={item.label} className="chain__row">
-            <span>{item.label}</span>
-            <bdi className={item.mono ? 'mono' : undefined}>{item.value}</bdi>
+          <div key={item.label} className="kvgrid__row">
+            <span className="kvgrid__key">{item.label}</span>
+            <span className="kvgrid__val" style={{ overflowWrap: 'anywhere' }}>
+              <bdi className={item.mono ? 'mono' : undefined}>{item.value}</bdi>
+            </span>
           </div>
         ))}
       </div>
@@ -1760,10 +1767,10 @@ function ProvenanceDrawerBody({
       detail: (
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
           <span>{(row as Partial<WebhookInboxDirectoryRow>).source_label ?? t('integrationsIntake.provenanceDrawerBody.intakeSource')}</span>
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>
+          <span style={{ color: 'var(--ink-3)' }}>
             {sourceReference(t, row as WebhookInboxRow & Partial<WebhookInboxDirectoryRow>)}
           </span>
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>
+          <span style={{ color: 'var(--ink-3)' }}>
             {fill(t('integrationsIntake.provenanceDrawerBody.id'), { webhook_source_id: String(row.webhook_source_id) })}
           </span>
         </span>
@@ -1774,7 +1781,7 @@ function ProvenanceDrawerBody({
       key: 'inbox',
       label: t('integrationsIntake.provenanceDrawerBody.inboxEvent'),
       detail: (
-        <span className="mono">
+        <span>
           {operatorReference(t, 'event', row.id)} · <CanonicalChip category="processing_status" value={row.processing_status} />
         </span>
       ),
@@ -1787,7 +1794,7 @@ function ProvenanceDrawerBody({
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
           <ReceiverOutcomeCell row={row as Partial<WebhookInboxDirectoryRow>} />
           {receiverStatusCode(row as Partial<WebhookInboxDirectoryRow>) != null ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {fill(t('integrationsIntake.provenanceDrawerBody.http'), { value: String(receiverStatusCode(row as Partial<WebhookInboxDirectoryRow>)) })}
             </span>
           ) : null}
@@ -1816,12 +1823,12 @@ function ProvenanceDrawerBody({
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_label ? (
             <span className="mono">{(row as Partial<WebhookInboxDirectoryRow>).mapping_label}</span>
           ) : (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {operatorReference(t, 'mapping', (row as Partial<WebhookInboxDirectoryRow>).mapping_config_id)}
             </span>
           )}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_target ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {fill(t('integrationsIntake.provenanceDrawerBody.target'), { mapping_target: String((row as Partial<WebhookInboxDirectoryRow>).mapping_target) })}
             </span>
           ) : null}
@@ -1831,7 +1838,7 @@ function ProvenanceDrawerBody({
             </span>
           ) : null}
           {(row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count != null ? (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
+            <span style={{ color: 'var(--ink-3)' }}>
               {tCount('integrationsIntake.provenanceDrawerBody.rules', Number((row as Partial<WebhookInboxDirectoryRow>).mapping_rules_count))}
             </span>
           ) : null}
@@ -1852,7 +1859,7 @@ function ProvenanceDrawerBody({
       key: 'run',
       label: t('integrationsIntake.provenanceDrawerBody.workflowRun'),
       detail: hasWorkflowRun ? (
-        <span className="mono">
+        <span>
           {operatorReference(t, 'run', prov?.workflow_run?.id ?? projectedWorkflowRunId)}
           {runStatus ? (
             <>
@@ -1876,7 +1883,7 @@ function ProvenanceDrawerBody({
           testId="prov-shipment-context-button"
         />
       ) : (
-        <span className="mono" style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.provenanceDrawerBody.notYetEmitted')}</span>
+        <span style={{ color: 'var(--ink-3)' }}>{t('integrationsIntake.provenanceDrawerBody.notYetEmitted')}</span>
       ),
       tone: shipmentTone,
     },
@@ -1923,7 +1930,7 @@ function ProvenanceDrawerBody({
       {prov?.correlation_id ? (
         <p className="state__hint" style={{ marginTop: '12px' }}>
           {t('integrationsIntake.provenanceDrawerBody.activityReference')}{' '}
-          <a className="mono" href={buildTraceDeepLink(prov.correlation_id)}>
+          <a href={buildTraceDeepLink(prov.correlation_id)}>
             {operatorReference(t, 'activity', prov.correlation_id)}
           </a>
         </p>

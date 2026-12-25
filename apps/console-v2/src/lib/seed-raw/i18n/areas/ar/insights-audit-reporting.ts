@@ -89,6 +89,20 @@ const messages: CatalogShape<typeof English> = {
     },
   },
   insightsReporting: {
+    kpi: {
+      on_time_delivery_rate: 'نسبة التوصيل في الموعد',
+      exception_rate: 'معدل الاستثناءات',
+      avg_dispatch_time_minutes: 'متوسط زمن الإسناد',
+      active_partners: 'الشركاء النشطون',
+      cod_collection_rate: 'تحصيل الدفع عند الاستلام',
+      dispute_rate: 'معدل النزاعات',
+      webhook_delivery_rate: 'تسليم الويب هوك',
+      provider_error_rate: 'معدل أخطاء المزوّدين',
+      plugin_event_volume: 'أحداث الإضافات',
+      workflow_run_success_rate: 'معدل نجاح التشغيل',
+      manual_review_open: 'المراجعة اليدوية',
+      workflow_avg_run_seconds: 'متوسط زمن التشغيل',
+    },
     areaFilter: 'المجال',
     target: {
       atLeast: 'الهدف: {value} أو أكثر',

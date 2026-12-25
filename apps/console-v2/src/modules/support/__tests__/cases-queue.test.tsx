@@ -60,6 +60,17 @@ describe('support queue', () => {
     await waitFor(() => expect(bulk).toBeDisabled());
   });
 
+  it('leaves out a ticked case once the view hides it', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SupportCasesModule />, { locale: 'en', capabilities: ['all'] });
+    const views = within(await screen.findByRole('group', { name: 'Queue filters' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select COD amount disputed by recipient' }));
+    const resolve = screen.getByRole('button', { name: /Bulk resolve/ });
+    expect(resolve).toBeEnabled();
+    await user.click(views.getByRole('button', { name: /^Resolved/ }));
+    expect(resolve).toBeDisabled();
+  });
+
   it('offers no selection without the write permission', async () => {
     renderWithProviders(<SupportCasesModule />, { locale: 'en', capabilities: ['support.read'] });
     await screen.findByTestId('support-queue-list');

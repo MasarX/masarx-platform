@@ -32,6 +32,11 @@ const messages: CatalogShape<typeof English> = {
       created: 'تم إنشاء الميزة · {name}',
       bulk: 'تم تبديل الميزات · {state}',
     },
+    stop: {
+      reason: 'لماذا توقفها؟',
+      reasonFirst: 'اكتب السبب أولًا. يُحفظ في سجل القرارات.',
+      stillOff: 'ما زالت معطّلة · {name}. كانت معطّلة قبل الإيقاف.',
+    },
     statusPill: {
       killSwitchEngagedFlag: 'الإيقاف الطارئ مفعّل. هذه الميزة معطّلة للجميع.',
       killed: 'موقوف',
@@ -91,7 +96,7 @@ const messages: CatalogShape<typeof English> = {
       createsANewFlag: 'تبدأ الميزة الجديدة معطّلة عن الجميع. حدّد من يحصل عليها بعد إنشائها.',
     },
     bulkToggleConfirm: {
-      bulkTogglesTheSelected: 'يبدّل كل الميزات المدرجة أدناه. تُتخطّى الميزات الموقوفة: أنهِ إيقافها الطارئ أولًا.',
+      bulkTogglesTheSelected: 'يبدّل كل الميزات المدرجة أدناه. الميزات الحمراء موقوفة الآن، والتبديل إلى «مفعّل» يشغّلها من جديد.',
       targetStatus: 'التبديل إلى',
       off: 'معطّل',
       on: 'مفعّل',

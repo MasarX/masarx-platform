@@ -135,6 +135,9 @@ import { getSupabaseClient } from '@/lib/supabase';
 import { ExternalIntakeWorkspaceToolbar } from '@/modules/integrations/ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from '@/modules/integrations/IntakeTabs';
 import { resetSavedDefaultColumns } from '@/modules/integrations/_reset-saved-columns';
+import { lookupWord } from '@/modules/integrations/_lookup-words';
+import { phoneColumns } from '@/modules/integrations/_phone-columns';
+import { usePhoneWidth } from '@/modules/integrations/_use-phone-width';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 
@@ -506,6 +509,14 @@ function providerStatusLabel(t: Translate, status: unknown): string {
 function formatOptionalDurationMs(value: unknown, t: Translate): string {
   const numeric = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(numeric) ? fill(t('insightsApiGateway.units.ms'), { ms: String(Math.round(numeric)) }) : '—';
+}
+
+function LookupChip({ category, value }: { category: string; value: string }) {
+  const { t } = useI18n();
+  const row = lookupRow(category, value);
+  return (
+    <Chip label={lookupWord(t, category, value, row?.label)} kind={(row?.tone as ChipKind) ?? 'neutral'} size="xs" />
+  );
 }
 
 function routeScopeName(t: Translate, scope: unknown): string {
@@ -1214,6 +1225,7 @@ export function ApiGatewayModule() {
   // Filter state — local only. URL-scoped persistence is a follow-up; the
   // page intentionally remains URL-light so the live tail does not thrash
   // the router on every prepend.
+  const isPhone = usePhoneWidth();
   const [range, setRange] = useState<RangeKey>('1h');
   const [routePackId, setRoutePackId] = useState<string>(() => apiGatewayRoutePackFromLocation());
   const [focusRouteId] = useState<string>(() => apiGatewayFocusRouteFromLocation());
@@ -1872,7 +1884,6 @@ export function ApiGatewayModule() {
         key: 'duration_ms',
         label: tl('duration'),
         align: 'right',
-        mono: true,
         sortable: true,
         type: 'number',
         render: (raw) => {
@@ -1887,7 +1898,6 @@ export function ApiGatewayModule() {
               label={fill(t('insightsApiGateway.units.ms'), { ms: String(raw) })}
               kind={kind ?? 'neutral'}
               size="xs"
-              className="mono"
               title={
                 kind === null
                   ? tl('responseTimingThresholdsAre')
@@ -2711,7 +2721,7 @@ export function ApiGatewayModule() {
         sortable: true,
         filterable: true,
         render: (raw, row) => (
-          <div style={{ display: 'grid', gap: 3 }}>
+          <div style={{ display: 'grid', gap: 3, justifyItems: 'start' }}>
             <Chip label={routeScopeName(t, raw)} kind={String(raw ?? 'global') === 'client' ? 'info' : 'neutral'} size="xs" />
             {row.scope_id ? (
               <span className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{row.scope_id}</span>
@@ -2745,7 +2755,7 @@ export function ApiGatewayModule() {
           const ref = routeRequestMappingRef(row);
           const directory = routeMappingDirectoryRow(row);
           return (
-            <div style={{ display: 'grid', gap: 4 }}>
+            <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
               <Chip
                 label={ref ? routeMappingLabel(row) : tl('notLinked')}
                 kind={ref ? 'good' : 'warn'}
@@ -2804,8 +2814,8 @@ export function ApiGatewayModule() {
           <div>
             <strong>{String(raw)}</strong>
             {row.source_identifier ? (
-              <div className="mono" style={{ fontSize: 11, opacity: 0.72 }}>
-                {row.source_identifier}
+              <div style={{ fontSize: 11, opacity: 0.72 }}>
+                <bdi className="mono">{row.source_identifier}</bdi>
               </div>
             ) : null}
           </div>
@@ -2841,7 +2851,6 @@ export function ApiGatewayModule() {
             label={typeof raw === 'number' ? fill(t('insightsApiGateway.units.perMinute'), { count: String(raw) }) : '—'}
             kind="info"
             size="xs"
-            className="mono"
           />
         ),
       },
@@ -3120,7 +3129,7 @@ export function ApiGatewayModule() {
           ) : (
             <DataTable<ApiCallRow>
               key="api_call_log"
-              columns={columns}
+              columns={phoneColumns(columns, isPhone, ['status_code', 'path', 'occurred_at'])}
               rows={rows}
               viewKey="api_call_log"
               entityKind="api_request"
@@ -3142,7 +3151,7 @@ export function ApiGatewayModule() {
           ) : (
             <DataTable<ApiGatewayRequestRow>
               key="api_gateway_requests"
-              columns={requestColumns}
+              columns={phoneColumns(requestColumns, isPhone, ['status_code', 'path', 'occurred_at'])}
               rows={filteredRequests}
               viewKey="api_gateway_requests"
               entityKind="api_gateway_request"
@@ -3164,7 +3173,7 @@ export function ApiGatewayModule() {
           ) : (
             <DataTable<ApiGatewayAuthRejectionRow>
               key="api_gateway_auth_rejections"
-              columns={authRejectionColumns}
+              columns={phoneColumns(authRejectionColumns, isPhone, ['source_label', 'http_status', 'occurred_at'])}
               rows={filteredAuthRejections}
               viewKey="api_gateway_auth_rejections"
               entityKind="api_gateway_auth_rejection"
@@ -3333,7 +3342,7 @@ function KpiStrip({ kpi, thresholds }: KpiStripProps) {
         : tl('noSaturation');
   return (
     <div
-      className="kpi-strip"
+      className="kpi-strip kpi-strip--compact"
       data-testid="api-gateway-kpi-strip"
     >
       <KPICard
@@ -3486,7 +3495,7 @@ function ApiGatewayRequestDrawerBody({ row, route }: { row: ApiGatewayRequestRow
     { key: 'outbound_call_id_value', label: tl('providerCallId'), value: row.outbound_call_id ?? '-', mono: true },
     { key: 'outbound_status', label: tl('providerStatus'), value: providerStatusLabel(t, row.outbound_status) },
     { key: 'shipment', label: tl('shipment'), value: row.tracking_number ?? row.shipment_id ?? '—', mono: !row.tracking_number },
-    { key: 'shipment_status', label: tl('shipmentStatus'), value: row.shipment_status ?? '—', lookup: row.shipment_status ? 'shipment_status' : undefined },
+    { key: 'shipment_status', label: tl('shipmentStatus'), value: row.shipment_status ? <LookupChip category="shipment_status" value={row.shipment_status} /> : '—' },
     { key: 'settings_resolution_id', label: tl('settingsConfirmation'), value: row.settings_resolution_id ? tl('confirmed') : '—' },
     { key: 'occurred_at', label: tl('received'), value: fmtDateTime(row.occurred_at) },
   ];
@@ -3626,7 +3635,7 @@ function ApiCallDrawerBody({ row, rateRow, provider, usagePctWarn, downstreamDom
         </div>
         <div style={{ minWidth: 100 }}>
           <Chip label={String(row.status_code)} kind={statusKind(row.status_code)} size="xs" className="mono" />
-          <div className="mono" style={{ marginTop: 4, fontSize: 11 }}>
+          <div style={{ marginTop: 4, fontSize: 11 }}>
             {formatOptionalDurationMs(row.duration_ms, t)}
           </div>
         </div>
@@ -3693,7 +3702,7 @@ function ResponseTab({ row }: { row: ApiCallRow }) {
   const kvRows: KvRow[] = [
     { key: 'status_code', label: tl('status'), value: row.status_code, mono: true },
     { key: 'error_code', label: tl('requestOutcome'), value: row.error_code ? tl('needsReview') : '—' },
-    { key: 'duration_ms', label: tl('duration'), value: formatOptionalDurationMs(row.duration_ms, t), mono: true },
+    { key: 'duration_ms', label: tl('duration'), value: formatOptionalDurationMs(row.duration_ms, t) },
     { key: 'response_size_bytes', label: tl('responseSize'), value: fill(t('insightsApiGateway.units.bytes'), { count: row.response_size_bytes.toLocaleString() }), mono: true },
   ];
   return (
@@ -3820,12 +3829,11 @@ function LatencyTab({
         <KvGrid
           rows={[
             { key: 'provider_id', label: tl('provider'), value: provider.provider_id, mono: true },
-            { key: 'status', label: tl('status'), value: provider.status, lookup: 'provider_health_status' },
+            { key: 'status', label: tl('status'), value: <LookupChip category="provider_health_status" value={provider.status} /> },
             {
               key: 'latency_ms',
               label: tl('latency'),
               value: downstream == null ? '—' : fill(t('insightsApiGateway.units.ms'), { ms: String(downstream) }),
-              mono: true,
             },
             { key: 'occurred_at', label: tl('when'), value: fmtDateTime(provider.occurred_at) },
             { key: 'error_message', label: tl('note'), value: provider.error_message ?? '—' },
@@ -4930,7 +4938,7 @@ function BlockSourceForm({
           pushToast(message, 'danger');
         }
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 320 }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 'min(320px, 100%)' }}
     >
       <label className="eyebrow" htmlFor="block-source">{tl('source')}</label>
       <select
@@ -5044,7 +5052,7 @@ function AdjustRateLimitForm({
           pushToast(message, 'danger');
         }
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 360 }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 'min(360px, 100%)' }}
     >
       {policyMissing ? (
         <Chip
@@ -5056,6 +5064,7 @@ function AdjustRateLimitForm({
       <label className="eyebrow" htmlFor="rate-bucket">{tl('bucket')}</label>
       <select
         id="rate-bucket"
+        style={{ width: '100%', minWidth: 0 }}
         value={bucketId}
         onChange={(e) => setBucketId(e.target.value)}
         required

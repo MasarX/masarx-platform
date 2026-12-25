@@ -109,7 +109,7 @@ export function CustomerMigrationModule() {
   const [inputError, setInputError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'config' | 'preview' | 'execute' | null>(null);
   const [configResult, setConfigResult] = useState<api.LogisticsCustomerMigrationConfigResult | null>(null);
-  const [check, setCheck] = useState<MigrationResult | null>(null);
+  const [lastCheck, setLastCheck] = useState<{ input: string; result: MigrationResult } | null>(null);
   const [created, setCreated] = useState<MigrationResult | null>(null);
 
   const sources = sourcesQuery.data?.rows ?? [];
@@ -130,6 +130,17 @@ export function CustomerMigrationModule() {
   const runProfileId = selectedProfileId || (savedPair ? profileId : '');
   const inSetup = wantsSetup || (sources.length === 0 && !savedPair);
   const setupReady = !inSetup && Boolean(runSourceId && runProfileId);
+  // A check only counts for the exact input it ran on. Anything else that moves the source, the profile,
+  // the rules, the batch or the data (a reload of the lists too) makes the data unchecked again.
+  const checkInput = JSON.stringify([
+    runSourceId,
+    runProfileId,
+    selectedProfile?.mapping_rules ?? null,
+    selectedProfile?.validation_rules ?? null,
+    externalBatchId.trim(),
+    payload,
+  ]);
+  const check = lastCheck?.input === checkInput ? lastCheck.result : null;
   const passed = checkPassed(check);
   const finished = checkPassed(created);
 
@@ -150,7 +161,7 @@ export function CustomerMigrationModule() {
 
   function clearResults() {
     setInputError(null);
-    setCheck(null);
+    setLastCheck(null);
     setCreated(null);
   }
 
@@ -233,7 +244,7 @@ export function CustomerMigrationModule() {
       return;
     }
     setInputError(null);
-    if (mode === 'preview') setCheck(null);
+    if (mode === 'preview') setLastCheck(null);
     setCreated(null);
     setBusy(mode);
     try {
@@ -244,7 +255,7 @@ export function CustomerMigrationModule() {
         payload: parsed,
         dry_run: mode === 'preview',
       });
-      if (mode === 'preview') setCheck(response);
+      if (mode === 'preview') setLastCheck({ input: checkInput, result: response });
       else setCreated(response);
       await Promise.all([
         requestsQuery.refetch(),
@@ -354,7 +365,9 @@ export function CustomerMigrationModule() {
     selectedProfile?.validation_rules?.limits as Record<string, unknown> | undefined,
     'max_recipients',
   );
-  const back = (to: number) => <Button label={t(`${K}.back`)} onClick={() => goTo(to)} />;
+  const back = (to: number) => (
+    <Button label={t(`${K}.back`)} disabled={busy != null} onClick={() => goTo(to)} />
+  );
 
   const whereFrom = (
     <GuidedStep
@@ -580,7 +593,7 @@ export function CustomerMigrationModule() {
         </>
       }
     >
-      {created ? null : (
+      {created ? null : check ? (
         <KvGrid
           rows={[
             {
@@ -595,6 +608,8 @@ export function CustomerMigrationModule() {
             },
           ]}
         />
+      ) : (
+        <p role="status">{t(`${K}.notCheckedYet`)}</p>
       )}
       {canExecute ? null : <p>{t(`${M}.clientAndRecipientWrite`)}</p>}
       {lineError}

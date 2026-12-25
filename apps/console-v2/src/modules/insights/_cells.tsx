@@ -16,9 +16,9 @@ export function NamedCode({ name, code }: { name: string; code: string }) {
     <>
       <span>{name}</span>
       {name === code ? null : (
-        <bdi className="mono" style={CODE_STYLE}>
-          {code}
-        </bdi>
+        <span style={CODE_STYLE}>
+          <bdi className="mono">{code}</bdi>
+        </span>
       )}
     </>
   );

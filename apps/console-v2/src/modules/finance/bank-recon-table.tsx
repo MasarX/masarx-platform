@@ -72,9 +72,7 @@ function BankAccountCard({
   const last4 = account.iban_last4 || account.account_last4;
   const bank = account.bank_name?.trim() ?? '';
   const waiting =
-    data && data.balance < 0 && data.last_match_at
-      ? waitingLabel(data.last_match_at, now, t, fmtNumber)
-      : null;
+    data && data.balance < 0 && data.last_match_at ? waitingLabel(data.last_match_at, now, fmtNumber) : null;
   return (
     <button
       type="button"
@@ -123,7 +121,7 @@ function BankAccountCard({
         }}
       >
         <bdi style={{ color: 'var(--ink-3)' }}>
-          {last4 ? fill(t('financeUi.bank.masked'), { bank, last4 }) : bank}
+          {[bank, last4 ? `•••• ${last4}` : ''].filter(Boolean).join(' · ')}
         </bdi>
         <bdi style={{ fontWeight: 600, color: data && data.balance < 0 ? 'var(--danger-ink)' : undefined }}>
           {data ? fmtCurrency(data.balance, account.currency) : '—'}

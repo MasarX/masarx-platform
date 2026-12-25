@@ -41,6 +41,9 @@ import { countByTab, credentialDaysLeft, sortByUrgency, type CredentialTab } fro
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
 import { resetSavedDefaultColumns } from './_reset-saved-columns';
+import { lookupWord } from './_lookup-words';
+import { phoneColumns } from './_phone-columns';
+import { usePhoneWidth } from './_use-phone-width';
 import { fill, useI18n } from '@/lib/i18n';
 
 const DATE_ONLY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
@@ -402,12 +405,13 @@ export function CredentialsModule() {
     () => sortByUrgency(
       rawCredentials.map((r) => {
         const proj = credDirectoryById.get(r.id);
+        const status = proj?.status ?? deriveCredStatus(r, Date.now(), expiringDaysThreshold);
         return {
           ...r,
-          status: proj?.status ?? deriveCredStatus(r, Date.now(), expiringDaysThreshold),
+          status,
           last_rotated_at: proj?.last_rotated_at ?? deriveLastRotatedAt(r),
           // Carry projection-derived fields through for column rendering.
-          days_until_expiry: credentialDaysLeft({ status: proj?.status ?? r.status ?? '', expires_at: r.expires_at, days_until_expiry: proj?.days_until_expiry }),
+          days_until_expiry: credentialDaysLeft({ status, expires_at: r.expires_at, days_until_expiry: proj?.days_until_expiry }),
           provider_label: proj?.provider_label ?? null,
           provider_kind: proj?.provider_kind ?? null,
           provider_vendor: proj?.provider_vendor ?? null,
@@ -452,6 +456,7 @@ export function CredentialsModule() {
     ? credentials.find((credential) => credential.id === providerAccountAuthConfigId)
     : undefined;
   const [tab, setTab] = useState<CredentialTab>('all');
+  const isPhone = usePhoneWidth();
   const tabCounts = useMemo(() => countByTab(credentials), [credentials]);
   const visibleCredentials = useMemo(
     () => (tab === 'all' ? credentials : credentials.filter((row) => row.status === tab)),
@@ -459,8 +464,9 @@ export function CredentialsModule() {
   );
   const providerNameOf = (row: ProviderAuthConfig) =>
     row.provider_label ?? providerById.get(row.provider_id)?.name ?? row.provider_id;
+  // Each name is isolated, so an English name keeps its place in an Arabic list.
   const namesWithStatus = (status: string) =>
-    fmtList([...new Set(credentials.filter((row) => row.status === status).map(providerNameOf))]);
+    fmtList([...new Set(credentials.filter((row) => row.status === status).map(providerNameOf))].map((name) => `\u2068${name}\u2069`));
   function navigateToReadiness() {
     window.history.pushState(null, '', readinessHref);
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -916,7 +922,7 @@ export function CredentialsModule() {
           <div className="state state--warn">
             <div className="state__title">{t('integrationsCredentials.credentialsModule.revocationDisablesLiveProvider')}</div>
             <div className="state__hint">
-              {rows.length === 1 ? <bdi>{providerNameOf(rows[0]!)}</bdi> : fill(t('integrationsCredentials.credentialsModule.selectedCredentials'), { length: String(rows.length) })}
+              {rows.length === 1 ? <><bdi>{providerNameOf(rows[0]!)}</bdi> <bdi className="mono" style={{ display: 'block' }}>{rows[0]!.id}</bdi></> : fill(t('integrationsCredentials.credentialsModule.selectedCredentials'), { length: String(rows.length) })}
             </div>
           </div>
           <label className="field">
@@ -976,9 +982,9 @@ export function CredentialsModule() {
                   // Missing canonical row fails loud as a danger chip.
                   const r = lookupRow('provider_auth_type', row.auth_type);
                   return r ? (
-                    <Chip label={r.label ?? row.auth_type} kind={r.tone as ChipKind} size="xs" />
+                    <Chip label={lookupWord(t, 'provider_auth_type', row.auth_type, r.label)} kind={r.tone as ChipKind} size="xs" />
                   ) : (
-                    <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" />
+                    <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" title={row.auth_type} />
                   );
                 })()}
               </span>
@@ -1109,9 +1115,9 @@ export function CredentialsModule() {
         const v = String(raw ?? '');
         const r = lookupRow('provider_auth_type', v);
         return r ? (
-          <Chip label={r.label ?? v} kind={r.tone as ChipKind} size="xs" />
+          <Chip label={lookupWord(t, 'provider_auth_type', v, r.label)} kind={r.tone as ChipKind} size="xs" />
         ) : (
-          <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" />
+          <Chip label={t('intakeScreens.credentials.unknownType')} kind="danger" size="xs" title={v} />
         );
       },
     },
@@ -1304,15 +1310,15 @@ export function CredentialsModule() {
         >
           <div style={{ minWidth: 0 }}>
             {tabCounts.expired > 0 ? (
-              <div className="state__title">
+              <div className="state__title" style={{ fontSize: 14 }}>
                 {tCount('intakeScreens.credentials.expiredCount', tabCounts.expired)}{' '}
-                <bdi>{namesWithStatus('expired')}</bdi>
+                {namesWithStatus('expired')}
               </div>
             ) : null}
             {tabCounts.expiring > 0 ? (
               <div className={tabCounts.expired > 0 ? 'state__hint' : 'state__title'}>
                 {tCount('intakeScreens.credentials.expiringCount', tabCounts.expiring)}{' '}
-                <bdi>{namesWithStatus('expiring')}</bdi>
+                {namesWithStatus('expiring')}
               </div>
             ) : null}
           </div>
@@ -1430,7 +1436,9 @@ export function CredentialsModule() {
       />
       <div id="credentials-panel" role="tabpanel" aria-labelledby={`credentials-tab-${tab}`} style={{ minWidth: 0 }}>
         <DataTable<ProviderAuthConfig>
-          columns={COLUMNS}
+          // A new tab starts with nothing selected, so a bulk revoke never counts hidden rows.
+          key={tab}
+          columns={phoneColumns(COLUMNS, isPhone, ['provider_id', 'days_until_expiry', 'status'])}
           rows={visibleCredentials}
           viewKey="provider_auth_configs"
           entityKind="provider_auth_config"

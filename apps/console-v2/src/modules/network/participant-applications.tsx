@@ -705,6 +705,48 @@ export function ParticipantApplicationsModule() {
     [applyReviewDecision, t]
   );
 
+  /** Approval cannot be undone and the row shows little, so the row button asks first. */
+  const confirmApprove = useCallback(
+    (row: ParticipantRequestRow) => {
+      const name = row.organization_name || row.full_name || row.id;
+      modal.open({
+        title: fill(t('participantApplications.action.approveNamed'), { name }),
+        body: (
+          <>
+            <p style={{ marginBlockStart: 0 }}>{t('participantApplications.partner.approveFirst')}</p>
+            <KvGrid
+              rows={[
+                {
+                  key: 'type',
+                  label: t('participantApplications.field.type'),
+                  value: label('participant_type', row.requested_participant_type_key),
+                },
+                { key: 'full_name', label: t('participantApplications.field.applicant'), value: row.full_name },
+                { key: 'email', label: t('participantApplications.field.email'), value: row.email, mono: true },
+              ]}
+            />
+          </>
+        ),
+        footer: (
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
+            <Button
+              label={t('common.approve')}
+              iconName="check"
+              kind="primary"
+              capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
+              onClick={() => {
+                modal.close();
+                onApprove(row, false);
+              }}
+            />
+          </div>
+        ),
+      });
+    },
+    [label, modal, onApprove, t],
+  );
+
   // ── Bulk handlers (operator queue parity with /platform/organizations) ─
   const onBulkApprove = useCallback(
     (rs: ParticipantRequestRow[]) => {
@@ -1263,7 +1305,7 @@ export function ParticipantApplicationsModule() {
                     })}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onApprove(row, false);
+                      confirmApprove(row);
                     }}
                   />
                 ) : null,
@@ -1271,7 +1313,7 @@ export function ParticipantApplicationsModule() {
           ]
         : []),
     ],
-    [approvingIds, canApplyReviewAction, canApplyReviewInScope, onApprove, statusTone, t]
+    [approvingIds, canApplyReviewAction, canApplyReviewInScope, confirmApprove, statusTone, t]
   );
 
   useOpenFocusedRow(rows, useLatestCallback(openRequestDrawer), canRead);

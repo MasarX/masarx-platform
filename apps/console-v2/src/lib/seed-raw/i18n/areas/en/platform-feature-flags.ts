@@ -30,6 +30,11 @@ const messages = {
       created: 'Feature created · {name}',
       bulk: 'Features switched · {state}',
     },
+    stop: {
+      reason: 'Why are you stopping it?',
+      reasonFirst: 'Write a reason first. It is kept in the decision log.',
+      stillOff: 'Still off · {name}. It was off before the stop.',
+    },
     statusPill: {
       killSwitchEngagedFlag: 'Emergency stop is on. This feature is off for everyone.',
       killed: 'Stopped',
@@ -89,7 +94,7 @@ const messages = {
       createsANewFlag: 'New features start off for everyone. Set who gets it after you create it.',
     },
     bulkToggleConfirm: {
-      bulkTogglesTheSelected: 'Switches every feature listed below. Stopped features are skipped: end their emergency stop first.',
+      bulkTogglesTheSelected: 'Switches every feature listed below. Red ones are stopped now: switching to On turns them on again.',
       targetStatus: 'Switch to',
       off: 'Off',
       on: 'On',

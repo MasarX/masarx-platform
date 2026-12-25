@@ -5,10 +5,30 @@ import userEvent from '@testing-library/user-event';
 import * as apiMod from '@/lib/api';
 import { renderWithProviders } from '@/test/render';
 import ar from '@/lib/seed-raw/i18n/areas/ar/catalog-views';
+import { OfferingsList, type OfferingListRow } from '@/modules/catalog/service-offerings-list';
 import { ServiceOfferingsModule } from '@/modules/catalog/service-offerings';
 
 const WRITE = ['service_offerings.read', 'service_offerings.write'];
 const rowOf = async (name: string) => (await screen.findByText(name)).closest('tr') as HTMLElement;
+
+const listRow = (id: string, status: string, on: boolean): OfferingListRow => ({
+  id,
+  name: id,
+  branch: 'Hub',
+  level: 'Economy',
+  levelTone: 'neutral',
+  levelTitle: 'Economy',
+  price: 1,
+  priceText: 'SAR 1',
+  promise: 60,
+  promiseText: '1 hour',
+  maxKg: 1,
+  clients: 0,
+  status,
+  active: status === 'active',
+  on,
+  offering: { id } as OfferingListRow['offering'],
+});
 
 describe('Service offerings list', () => {
   beforeEach(() => {
@@ -57,6 +77,29 @@ describe('Service offerings list', () => {
       service_offering_id: 'sof_eco_kingdom',
       is_active: false,
     });
+  });
+
+  it('switches a draft by its own on or off state, never the opposite', async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    renderWithProviders(
+      <OfferingsList
+        rows={[listRow('draft-on', 'draft', true), listRow('draft-off', 'draft', false)]}
+        clientsKnown
+        emptyText=""
+        onOpen={vi.fn()}
+        onEditPrice={vi.fn()}
+        onToggle={onToggle}
+        onArchive={vi.fn()}
+      />,
+      { capabilities: WRITE },
+    );
+    await user.click(await screen.findByRole('checkbox', { name: /select all/i }));
+    await user.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(onToggle).toHaveBeenLastCalledWith([{ id: 'draft-off' }]);
+    await user.click(screen.getByRole('button', { name: 'Turn off' }));
+    expect(onToggle).toHaveBeenLastCalledWith([{ id: 'draft-on' }]);
+    expect(screen.getByRole('button', { name: 'Archive' })).toBeDisabled();
   });
 
   it('shows columns, views and layout switch in Arabic', async () => {

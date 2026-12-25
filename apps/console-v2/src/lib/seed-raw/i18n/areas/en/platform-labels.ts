@@ -180,6 +180,19 @@ const messages = {
       certificationEvidenceIsIncomplete: 'Certification evidence is incomplete',
       recordingPrinterCertificationRequires: 'Recording printer certification requires label design write access.',
     },
+    reprint: {
+      notAvailable: 'Label {id} is not available yet',
+      noVersion: 'Label {id} has no active version',
+      needsShipment: 'Reprint requires a shipment label target',
+      notConfirmed: 'Shipment {target} has no label confirmation yet',
+      shipmentNoVersion: 'Shipment {target} labels have no active version',
+    },
+    unsaved: {
+      title: 'This label is not saved',
+      hint: 'Save the draft first to keep your changes.',
+      keep: 'Keep editing',
+      discard: 'Discard changes',
+    },
     tabs: {
       designer: 'Designer',
       templates: 'Templates',

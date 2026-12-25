@@ -218,6 +218,7 @@ const messages: CatalogShape<typeof English> = {
     words: {
       task: 'مهمة مراجعة',
       noHelp: 'لم يُضف وصف لهذه المهمة.',
+      priorityNumber: 'أولوية {number}',
       task_status: {
         open: 'مفتوحة',
         assigned: 'مُسندة',
@@ -256,6 +257,10 @@ const messages: CatalogShape<typeof English> = {
         snooze: 'تأجيل',
       },
       task_type: {
+        warehouse_transfer_pack: 'تعبئة نقل المستودع',
+        warehouse_transfer_dispatch: 'إرسال نقل المستودع',
+        warehouse_transfer_receive: 'استلام نقل المستودع',
+        warehouse_transfer_reconcile: 'مطابقة نقل المستودع',
         manual_review: 'مراجعة يدوية',
         dispatch_exception_review: 'مشكلة توصيل',
         route_stop_execute: 'محطة مسار',
@@ -280,6 +285,15 @@ const messages: CatalogShape<typeof English> = {
         warehouse: 'المستودع',
       },
       help: {
+        shipment_amend_review: 'طلب العميل تغيير هذه الشحنة. راجع التغيير ثم وافق عليه أو ارفضه.',
+        tenant_signup_review:
+          'طلبت مؤسسة جديدة الانضمام. راجع اسمها وبيانات الفوترة والمستندات ثم اتخذ القرار.',
+        marketing_lead_followup: 'طلبت شركة التواصل معها. اقرأ طلبها ثم تابع معها.',
+        cod_cash_handover: 'سجّل المبلغ النقدي الذي سلّمه السائق.',
+        cod_cashier_count: 'سجّل المبلغ النقدي الذي عدّه أمين الصندوق.',
+        cod_manager_approval: 'المبالغ النقدية غير متطابقة. راجع الفرق ثم وافق عليه أو ارفضه.',
+        bank_deposit_slip_create: 'سجّل مبلغ قسيمة الإيداع البنكي وعملتها ومرجعها.',
+        route_stop_execute: 'يُنهي السائق هذه المحطة في تطبيق السائق.',
         manual_review: 'سير العمل متوقف حتى يُتخذ قرار. اختر إجراءً لمتابعته.',
         dispatch_exception_review: 'حاول السائق التوصيل ولم يكتمل. اختر ما سيحدث للشحنة بعد ذلك.',
         warehouse_supervisor_approval: 'عدد المستودع غير مطابق. راجع الفرق ثم وافق عليه أو ارفضه.',

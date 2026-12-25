@@ -40,6 +40,8 @@ import {
 import { fill, fillNodes, useI18n } from '@/lib/i18n';
 import { humanizeToken } from '@/lib/display-text';
 import { CountTabs } from './CountTabs';
+import { useCatalogWord } from './_catalog-words';
+import { KvGrid } from '@/components/KvGrid';
 import { PanelTabs } from './PanelTabs';
 import { byHealth, readCatalogView, saveCatalogView, type CatalogView } from './_plugin-catalog-view';
 import {
@@ -215,6 +217,7 @@ function ManualIntegrationDraftModal({
   onCreate: (values: ManualDraftFormValues) => Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const word = useCatalogWord();
   const [pluginName, setPluginName] = useState('');
   const [vendor, setVendor] = useState('');
   const [pluginKind, setPluginKind] = useState(defaultPluginKind);
@@ -287,7 +290,7 @@ function ManualIntegrationDraftModal({
         >
           {pluginKindOptions.map((k) => (
             <option key={k.value} value={k.value}>
-              {k.label ?? k.value}
+              {word(k.value, k.label ?? k.value)}
             </option>
           ))}
         </select>
@@ -296,7 +299,7 @@ function ManualIntegrationDraftModal({
           id="manual-plugin-source"
           className="dt-inline-input"
           readOnly
-          value={lookupLabel(sourceTypeOptions, sourceType)}
+          value={word(sourceType, lookupLabel(sourceTypeOptions, sourceType))}
         />
         <label className="mono" htmlFor="manual-plugin-auth">{t('integrationsCatalog.manualIntegrationDraftModal.auth')}</label>
         <select
@@ -307,7 +310,7 @@ function ManualIntegrationDraftModal({
         >
           {authModeOptions.map((a) => (
             <option key={a.value} value={a.value}>
-              {a.label ?? a.value}
+              {word(a.value, a.label ?? a.value)}
             </option>
           ))}
         </select>
@@ -477,11 +480,12 @@ function LookupChip({
   category: string;
   value?: string | null;
 }) {
+  const word = useCatalogWord();
   if (!value) return <Chip label="-" kind="neutral" size="xs" />;
   const row = lookupRow(category, value);
   return (
     <Chip
-      label={row?.label ?? humanizeToken(value)}
+      label={word(value, row?.label ?? humanizeToken(value))}
       kind={(row?.tone as ChipKind | undefined) ?? 'neutral'}
       size="xs"
     />
@@ -498,9 +502,9 @@ function hashPreview(value?: string | null): string {
   return value.length > 16 ? `${value.slice(0, 12)}...` : value;
 }
 
-function pluginKindLabel(value?: string | null): string {
+function pluginKindLabel(value: string | null | undefined, word: ReturnType<typeof useCatalogWord>): string {
   if (!value) return '—';
-  return lookupRow('integration_plugin_kind', value)?.label ?? value;
+  return word(value, lookupRow('integration_plugin_kind', value)?.label ?? value);
 }
 
 function formatRuntimeBindingSummary(
@@ -849,6 +853,7 @@ function PluginDrawerBody({
   onAfterBindingToggle,
 }: PluginDrawerProps) {
   const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
+  const word = useCatalogWord();
   const latest = versions[0] ?? null;
   const activeVersion = versions.find((version) => version.id === plugin.active_version_id) ?? null;
   const latestBindings = latest
@@ -922,28 +927,20 @@ function PluginDrawerBody({
       <p className="state__hint">
         {t('integrationsCatalog.pluginDrawerBody.pluginAuthoringLivesIn')}
       </p>
-      <div className="card" style={{ marginTop: '10px' }}>
-        <KvRow label={t('integrationsCatalog.pluginDrawerBody.vendor')} value={plugin.vendor} />
-        <KvRow label={t('integrationsCatalog.pluginDrawerBody.version')} value={plugin.version} />
-        <KvRow label={t('integrationsCatalog.pluginDrawerBody.kind')} value={pluginKindLabel(plugin.plugin_kind)} />
-        <KvRow label={t('integrationsCatalog.pluginDrawerBody.binding')} value={bindingLabel} />
-        <KvRow
-          label={t('integrationsCatalog.pluginDrawerBody.status')}
-          value={<PluginStatusChip value={plugin.status} />}
+      <div style={{ marginTop: '10px' }}>
+        <KvGrid
+          rows={[
+            { key: 'vendor', label: t('integrationsCatalog.pluginDrawerBody.vendor'), value: plugin.vendor ? <bdi>{plugin.vendor}</bdi> : null },
+            { key: 'version', label: t('integrationsCatalog.pluginDrawerBody.version'), value: plugin.version ? <bdi>{plugin.version}</bdi> : null },
+            { key: 'kind', label: t('integrationsCatalog.pluginDrawerBody.kind'), value: pluginKindLabel(plugin.plugin_kind, word) },
+            { key: 'binding', label: t('integrationsCatalog.pluginDrawerBody.binding'), value: bindingLabel },
+            { key: 'status', label: t('integrationsCatalog.pluginDrawerBody.status'), value: <PluginStatusChip value={plugin.status} /> },
+            { key: 'latest', label: t('integrationsCatalog.pluginDrawerBody.latestVersion'), value: latest ? <bdi>{pluginVersionDisplay(latest)}</bdi> : null },
+            { key: 'latestStatus', label: t('integrationsCatalog.pluginDrawerBody.latestVersionStatus'), value: latest ? <PluginStatusChip value={latest.status} /> : null },
+            { key: 'health', label: t('integrationsCatalog.pluginDrawerBody.health24h'), value: plugin.health == null ? null : <bdi>{fmtNumber(plugin.health, { style: 'percent', maximumFractionDigits: 1 })}</bdi> },
+            { key: 'active', label: t('integrationsCatalog.pluginDrawerBody.activeVersion'), value: <bdi>{activeVersionLabel}</bdi> },
+          ]}
         />
-        <KvRow
-          label={t('integrationsCatalog.pluginDrawerBody.latestVersion')}
-          value={latest ? pluginVersionDisplay(latest) : '—'}
-        />
-        <KvRow
-          label={t('integrationsCatalog.pluginDrawerBody.latestVersionStatus')}
-          value={latest ? <PluginStatusChip value={latest.status} /> : '—'}
-        />
-        <KvRow
-          label={t('integrationsCatalog.pluginDrawerBody.health24h')}
-          value={plugin.health == null ? '—' : <bdi>{fmtNumber(plugin.health, { style: 'percent', maximumFractionDigits: 1 })}</bdi>}
-        />
-        <KvRow label={t('integrationsCatalog.pluginDrawerBody.activeVersion')} value={activeVersionLabel} />
       </div>
               </>
             ),
@@ -981,7 +978,9 @@ function PluginDrawerBody({
                     (e.g. `archived`). Replaces the inline
                     `v.status === 'archived'` literal compare + `<Chip
                     label="archived" />` literal label/tone. */}
-                <PluginVersionRowChip value={v.status} />
+                {v.id === plugin.active_version_id && v.status === 'active' ? null : (
+                  <PluginVersionRowChip value={v.status} />
+                )}
                 <div style={{ flex: 1 }} />
                 <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>
                   <bdi>{fmtDateTime(v.created_at, { year: 'numeric', month: 'short', day: 'numeric' })}</bdi>
@@ -1125,24 +1124,6 @@ function PluginDrawerBody({
   );
 }
 
-function KvRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        padding: '4px 0',
-        borderBottom: '1px solid var(--line)',
-        fontSize: '11.5px',
-      }}
-    >
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '140px' }}>
-        {label}
-      </span>
-      <span>{value ?? ''}</span>
-    </div>
-  );
-}
-
 export function CatalogModule() {
   const { t, tCount, fmtNumber } = useI18n();
   const navigate = useNavigate();
@@ -1251,6 +1232,7 @@ export function CatalogModule() {
   const defaultPluginKind = defaultLookupValue(pluginKindOptions);
   const defaultSourceType = defaultLookupValue(sourceTypeOptions);
   const defaultAuthMode = defaultLookupValue(authModeOptions);
+  const word = useCatalogWord();
   const [view, setView] = useState<CatalogView>(readCatalogView);
   const [filter, setFilter] = useState<'all' | 'attention'>('all');
   const [manualDraftReadback, setManualDraftReadback] = useState<ManualDraftReadback | null>(null);
@@ -1781,7 +1763,7 @@ export function CatalogModule() {
         id: plugin.id,
         name: plugin.name,
         vendor: directory?.vendor ?? plugin.vendor ?? null,
-        kind: pluginKindLabel(plugin.plugin_kind),
+        kind: pluginKindLabel(plugin.plugin_kind, word),
         version: directory?.version_label ?? plugin.version ?? null,
         usedFor: normalizePluginBindingLabel(plugin.binding),
         bindingLabel: formatPluginBindingLabel(plugin.binding, activeBindingCount, bindingCount, tCount, fmtNumber),
@@ -1887,19 +1869,21 @@ export function CatalogModule() {
               t('integrationsCatalog.draftReadback.confirmed'),
               manualDraftReadback.vendor ? fill(t('integrationsCatalog.draftReadback.vendor'), { value: manualDraftReadback.vendor }) : null,
               manualDraftReadback.pluginKind
-                ? fill(t('integrationsCatalog.draftReadback.type'), { value: pluginKindLabel(manualDraftReadback.pluginKind) })
+                ? fill(t('integrationsCatalog.draftReadback.type'), { value: pluginKindLabel(manualDraftReadback.pluginKind, word) })
                 : null,
               manualDraftReadback.sourceType
-                ? fill(t('integrationsCatalog.draftReadback.source'), { value: lookupLabel(sourceTypeOptions, manualDraftReadback.sourceType) })
+                ? fill(t('integrationsCatalog.draftReadback.source'), { value: word(manualDraftReadback.sourceType, lookupLabel(sourceTypeOptions, manualDraftReadback.sourceType)) })
                 : null,
               manualDraftReadback.authMode
-                ? fill(t('integrationsCatalog.draftReadback.security'), { value: lookupLabel(authModeOptions, manualDraftReadback.authMode) })
+                ? fill(t('integrationsCatalog.draftReadback.security'), { value: word(manualDraftReadback.authMode, lookupLabel(authModeOptions, manualDraftReadback.authMode)) })
                 : null,
               manualDraftReadback.directoryStatus
                 ? fill(t('integrationsCatalog.draftReadback.directory'), {
-                    value:
+                    value: word(
+                      manualDraftReadback.directoryStatus,
                       lookupRow('plugin_status', manualDraftReadback.directoryStatus)?.label
                       ?? humanizeToken(manualDraftReadback.directoryStatus),
+                    ),
                   })
                 : null,
               manualDraftReadback.pluginId ? fill(t('integrationsCatalog.draftReadback.reference'), { value: manualDraftReadback.pluginId }) : null,

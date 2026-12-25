@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { CustomerMigrationModule } from '@/modules/integrations/customer-migration';
@@ -437,6 +437,52 @@ describe('CustomerMigrationModule', () => {
     expect(screen.queryByTestId('migration-check-result')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /^Create$/i })).toBeDisabled();
+  });
+
+  it('drops a passing check when a reload changes the saved rules', async () => {
+    const user = userEvent.setup();
+    const readSpy = installBackendListReadback();
+    const executeSpy = vi
+      .spyOn(api, 'ui_execute_logistics_customer_migration_v1')
+      .mockResolvedValue(previewResult);
+    const { queryClient } = renderWithProviders(<CustomerMigrationModule />, {
+      capabilities: fullCapabilities,
+    });
+
+    await openCheckStep(user);
+    await enterMigrationInput(user);
+    await press(user, /^Check the data$/i);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Next: create$/i })).toBeEnabled());
+    await press(user, /^Next: create$/i);
+    expect(screen.getByRole('button', { name: /^Create client and recipients$/i })).toBeEnabled();
+
+    const read = readSpy.getMockImplementation()!;
+    readSpy.mockImplementation(async (resource, ...rest) =>
+      resource === 'logistics_migration_profiles'
+        ? ({
+            rows: [{ ...profileRow, validation_rules: { limits: { max_recipients: 1 } } }],
+            total: 1,
+          } as never)
+        : read(resource, ...rest),
+    );
+    await act(() => queryClient.refetchQueries());
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^Create client and recipients$/i })).toBeDisabled(),
+    );
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot leave the check step while a check runs', async () => {
+    const user = userEvent.setup();
+    installBackendListReadback();
+    vi.spyOn(api, 'ui_execute_logistics_customer_migration_v1').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<CustomerMigrationModule />, { capabilities: fullCapabilities });
+
+    await openCheckStep(user);
+    await enterMigrationInput(user);
+    await press(user, /^Check the data$/i);
+    expect(screen.getByRole('button', { name: /^Back$/i })).toBeDisabled();
   });
 
   it('reports data that is not JSON without quoting it', async () => {

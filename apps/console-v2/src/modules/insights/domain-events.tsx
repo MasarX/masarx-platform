@@ -278,7 +278,6 @@ export function DomainEventsModule() {
             label={t('insightsEvents.domain.streamPill')}
             kind="neutral"
             size="xs"
-            className="mono"
           />,
           <Chip
             key="range"
@@ -287,7 +286,6 @@ export function DomainEventsModule() {
             })}
             kind="info"
             size="xs"
-            className="mono"
           />,
         ]}
         actions={[]}

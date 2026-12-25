@@ -6,6 +6,7 @@ import type { Translate } from '@/lib/i18n';
 /** Catalog group under `financeUi` and the lookup category that holds the same codes. */
 const LOOKUPS = {
   settlementStatus: 'settlement_status',
+  settlementAction: 'settlement_batch_transition_action',
   settlementKind: 'settlement_kind',
   scopeType: 'settlement_scope_type',
   disputeKind: 'dispute_kind',

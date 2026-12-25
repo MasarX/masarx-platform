@@ -303,12 +303,11 @@ export function CodModule() {
     () =>
       codEntriesQuery.data?.rows.map((row) => ({
         ...row,
-        shift: fill(t('financeUi.cod.shiftName'), {
-          driver: driverOf(row) || t('financeUi.cod.noDriver'),
-          day: row.collected_at
+        shift: `${driverOf(row) || t('financeUi.cod.noDriver')} · ${
+          row.collected_at
             ? fmtDateTime(row.collected_at, { day: 'numeric', month: 'short', year: 'numeric' })
-            : t('financeUi.cod.notCollected'),
-        }),
+            : t('financeUi.cod.notCollected')
+        }`,
       })),
     [codEntriesQuery.data?.rows, t, fmtDateTime],
   );
@@ -765,7 +764,7 @@ export function CodModule() {
               ? ` ${tCount('cod.bulkSettlement.skippedRows', skipped.length)}`
               : ''}
           </p>
-          <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6, marginTop: 10 }}>
+          <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6, marginTop: 10 }}>
             {eligible.slice(0, 5).map((row) => (
               <SeamLine
                 key={row.id}
@@ -1192,7 +1191,7 @@ export function CodModule() {
       sortable: false,
       render: (_raw: unknown, row: CodEntryRow): ReactNode => {
         const anchor = row.collected_at ?? row.created_at;
-        const label = anchor ? waitingLabel(anchor, now, t, fmtNumber) : null;
+        const label = anchor ? waitingLabel(anchor, now, fmtNumber) : null;
         if (!label) return null;
         const title = fill(t('cod.agingTitle'), { age: label, hours: String(handoverSlaHours) });
         // `suppress_aging_chip` in the status lookup turns the SLA tone off. Cash still with

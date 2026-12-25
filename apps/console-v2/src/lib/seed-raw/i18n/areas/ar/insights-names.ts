@@ -136,6 +136,8 @@ const messages: CatalogShape<typeof English> = {
       other: 'حالة أخرى',
     },
     field: {
+      policy: 'الإعداد',
+      selected_capacity: 'السعة المختارة',
       address: 'العنوان',
       amount: 'المبلغ',
       assigned_to: 'مسند إلى',

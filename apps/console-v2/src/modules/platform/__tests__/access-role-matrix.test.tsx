@@ -118,6 +118,23 @@ describe('decideAccess', () => {
     expect(decideAccess('shipments.read', finance, otherScope, SCOPE).answer).toBe('allowed');
   });
 
+  it('never says a plain yes when a deny rule refuses it at a narrower level', () => {
+    const denies = [{ capability_key: 'shipments.read', scope_type: 'client', scope_id: 'cl_example' }];
+    expect(decideAccess('shipments.read', finance, denies, SCOPE)).toMatchObject({
+      answer: 'partly',
+      blockedBelow: ['client'],
+    });
+    const tenantDeny = [{ capability_key: 'shipments.read', scope_type: 'tenant' }];
+    expect(decideAccess('shipments.read', finance, tenantDeny, { type: 'platform', id: null }).answer).toBe(
+      'partly',
+    );
+  });
+
+  it('reads a rule exactly as stored, like the server', () => {
+    const spaced = buildMatrixRoles([], [], [{ key: 'typo', capability_keys: ['shipments.read '] }])[0]!;
+    expect(decideAccess('shipments.read', spaced, [], SCOPE).answer).toBe('notAllowed');
+  });
+
   it('leaves out inactive roles, keeps policy-only roles, and lists no wildcard as a permission', () => {
     const withPolicyRole = buildMatrixRoles(ROLES, PERMISSIONS, [
       ...POLICY.roles,
@@ -214,6 +231,26 @@ describe('Access control table', () => {
     renderAccess();
     await user.click(await screen.findByTestId('access-matrix-shipments.read-finance'));
     expect(await screen.findByTestId('access-why')).toHaveTextContent(/deny rule/);
+  });
+
+  it('tests deny rules at the level asked about, not the level the policy came from', async () => {
+    mockReads([{ capability_key: 'shipments.read', scope_type: 'tenant', scope_id: 'org_example' }]);
+    const resolved = queries.useResolveAccessPolicy('tenant', 'org_example');
+    vi.mocked(queries.useResolveAccessPolicy).mockReturnValue({
+      ...resolved,
+      data: { ...resolved.data!, scope_type: 'global', scope_id: null },
+    } as ReturnType<typeof queries.useResolveAccessPolicy>);
+    renderWithProviders(<AccessModule />, {
+      identity: {
+        capabilities: ['access_policy.read'],
+        user: { access_scope_type: 'tenant', organization_id: 'org_example' },
+        scope: { tenant: { id: 'org_example', label: 'Example Delivery', rank: 2 } },
+      },
+    });
+    expect(await screen.findByTestId('access-matrix-shipments.read-finance')).toHaveAttribute(
+      'data-answer',
+      'notAllowed',
+    );
   });
 
   it('reads in Arabic', async () => {

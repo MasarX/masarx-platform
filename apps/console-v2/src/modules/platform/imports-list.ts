@@ -1,6 +1,6 @@
 // imports-list.ts: one list of imports. Import jobs (API and by hand) and file runs
 // come from two reads; here they become the same kind of row. Also the plain names
-// for stored codes and the errors file an operator can fix and upload again.
+// for stored codes and the errors file.
 import { lookupRow } from '@/lib/api';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
@@ -162,13 +162,11 @@ function list(value: unknown): unknown[] {
 export interface ImportErrorRow {
   row: string;
   problem: string;
-  /** The row as it was in the uploaded file, when the read returns it. */
-  original: Record<string, unknown>;
 }
 
 const NOT_AN_ERROR = ['warn', 'warning', 'info'];
 
-/** Rows of a file run that did not go in, with the problem and the original values. */
+/** Rows of a file run that did not go in, with the problem. */
 export function runErrorRows(rows: Array<Record<string, unknown>>): ImportErrorRow[] {
   return rows.flatMap((row) => {
     const diagnostics = [
@@ -183,12 +181,10 @@ export function runErrorRows(rows: Array<Record<string, unknown>>): ImportErrorR
     const problems = errors.length
       ? errors.map((entry) => String(entry.message ?? '') || humanizeToken(entry.code))
       : (list(row.reason_messages).length ? list(row.reason_messages) : list(row.reason_codes)).map(String);
-    const original = record(row.original_row);
     return [
       {
         row: String(row.row_number ?? ''),
         problem: [...new Set(problems.filter(Boolean))].join('; '),
-        original: Object.keys(original).length ? original : record(row.mapped_row),
       },
     ];
   });
@@ -204,24 +200,21 @@ export function jobErrorRows(summary: unknown): ImportErrorRow[] {
         .filter(Boolean)
         .map((part) => humanizeToken(part))
         .join(': '),
-      original: {},
     }));
 }
 
-function csvCell(value: unknown): string {
-  const raw = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
-  // A cell from an uploaded file must not run as a formula when the errors file is opened.
-  const text = /^[=@\t\r]/.test(raw) ? `'${raw}` : raw;
+function csvCell(raw: string): string {
+  // Text from an uploaded file must not run as a formula when the errors file is opened.
+  const text = /^\s*[=+\-@]|^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** The original columns first, so the fixed file can be uploaded again, then row and problem. */
+/**
+ * The same row numbers and problems the panel shows. The rows themselves hold names, phones and
+ * addresses that the panel does not show, so they stay out of the file.
+ */
 export function importErrorsCsv(errors: ImportErrorRow[], labels: { row: string; problem: string }): string {
-  const columns = [...new Set(errors.flatMap((entry) => Object.keys(entry.original)))];
-  return [
-    [...columns, labels.row, labels.problem],
-    ...errors.map((entry) => [...columns.map((key) => entry.original[key]), entry.row, entry.problem]),
-  ]
+  return [[labels.row, labels.problem], ...errors.map((entry) => [entry.row, entry.problem])]
     .map((cells) => cells.map(csvCell).join(','))
     .join('\n');
 }

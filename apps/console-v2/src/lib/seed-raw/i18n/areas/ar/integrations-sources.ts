@@ -21,7 +21,7 @@ const messages: CatalogShape<typeof English> = {
     },
     sourceLifecycleChip: {
       archived: 'مؤرشف',
-      open: 'فتح',
+      open: 'مفتوح',
     },
     sourcesModule: {
       tokenHandoffIsUnavailable: 'تسليم الرمز غير متاح في جلسة المتصفح هذه. انسخ الرمز يدويًا.',

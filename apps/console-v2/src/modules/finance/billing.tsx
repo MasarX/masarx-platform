@@ -1336,7 +1336,7 @@ export function BillingModule() {
       render: (_raw, row) => {
         if (!isOverdueDisplayRow(row, now)) return null;
         const a = agingBucket(String(row.due_date), now, agingSlaHours);
-        const age = waitingLabel(String(row.due_date), now, t, fmtNumber) ?? '—';
+        const age = waitingLabel(String(row.due_date), now, fmtNumber) ?? '—';
         return (
           <Chip
             label={promiseState(String(row.due_date), 0, now, t, fmtNumber)?.label ?? '—'}
@@ -1493,7 +1493,7 @@ export function BillingModule() {
         ]}
       />
 
-      <div className="kpi-strip" data-testid="billing-kpi-strip">
+      <div className="kpi-strip kpi-strip--compact" data-testid="billing-kpi-strip">
         <KPICard
           label={t('billing.kpi.totalOutstanding')}
           value={fmtCurrency(totalOutstanding)}
@@ -1702,7 +1702,7 @@ function BillingDrawerBody({
         </div>
         <div style={{ minWidth: 120, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <InvoiceStatusChip status={overdue ? 'overdue' : invoice.status} />
-          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px' }}>
+          <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '10.5px', direction: 'inherit' }}>
             {t('billing.drawer.due')} <bdi>{dayText(locale, invoice.due_date)}</bdi>
           </span>
         </div>

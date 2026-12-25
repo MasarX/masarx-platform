@@ -1,4 +1,4 @@
-// imports-errors.tsx: the errors of one import, with a file the operator can fix.
+// imports-errors.tsx: the errors of one import, with a file to work from.
 import { Button } from '@/components/Button';
 import { fill, useI18n } from '@/lib/i18n';
 import { importErrorsCsv, type ImportErrorRow } from './imports-list';

@@ -41,6 +41,7 @@ import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { catalogLabel } from '@/lib/decision-labels';
 import { ModuleTabPanel, ModuleTabs } from './module-tabs';
 import { OrganizationReadiness } from './organization-readiness';
+import { settingDomain, settingName } from './setting-labels';
 
 // W10-5 schema-drift remediation (PLATFORM §6) — applies the SCHEMA-DRIFT
 // inventory verdict for `public.organizations`:
@@ -192,6 +193,8 @@ function SignupStatusChip({ value }: { value: unknown }) {
 }
 
 /** A stored time in the reader's own format, or a dash. */
+const ACTIVE_FILTER_STYLE = { background: 'var(--accent-soft)', color: 'var(--accent-ink)' } as const;
+
 function When({ value }: { value: string | null | undefined }) {
   const { fmtDateTime } = useI18n();
   return <bdi>{value ? fmtDateTime(value) : '—'}</bdi>;
@@ -227,7 +230,6 @@ function signupColumns(t: Translate): DataTableColumn<TenantSignupRequestRow>[] 
     {
       key: 'created_at',
       label: t('platformOrganizations.organizationsModule.received'),
-      format: 'datetime',
       sortable: true,
       render: (raw, row) => <When value={(raw as string | undefined) ?? row.received_at} />,
     },
@@ -324,24 +326,18 @@ interface OrgDefaultKeyOption {
   domain?: string;
 }
 
-function labelFromSettingsCategory(category: string): string {
-  return category
-    .split(/[._-]+/g)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
-function normalizeSettingsCategoryOption(row: Record<string, unknown>): OrgDefaultKeyOption | null {
+function normalizeSettingsCategoryOption(row: Record<string, unknown>, t: Translate): OrgDefaultKeyOption | null {
   const value = typeof row.category === 'string' ? row.category.trim() : '';
   if (!value || value === 'branding') return null;
   return {
     value,
     label:
-      typeof row.label === 'string' && row.label.trim()
-        ? row.label.trim()
-        : labelFromSettingsCategory(value),
-    domain: typeof row.domain === 'string' && row.domain.trim() ? row.domain.trim() : undefined,
+      catalogLabel(t, 'platformSettings.name', value) ??
+      (typeof row.label === 'string' && row.label.trim() ? row.label.trim() : settingName(value, t)),
+    domain:
+      typeof row.domain === 'string' && row.domain.trim()
+        ? settingDomain(row.domain.trim(), t)
+        : undefined,
   };
 }
 
@@ -364,13 +360,13 @@ function orgDefaultKeyOptions(
     .forEach((key) => {
       merged.set(key, {
         value: key,
-        label: labelFromSettingsCategory(key),
+        label: settingName(key, t),
         domain: t('platformOrganizations.orgProfileForm.currentDefaults'),
       });
     });
 
   settingsCategoryRows
-    .map(normalizeSettingsCategoryOption)
+    .map((row) => normalizeSettingsCategoryOption(row, t))
     .filter((row): row is OrgDefaultKeyOption => Boolean(row))
     .sort((a, b) => {
       const domainCompare = String(a.domain ?? '').localeCompare(String(b.domain ?? ''));
@@ -781,10 +777,11 @@ function OrgProfileForm({
           ))}
         </select>
         <label className="mono" htmlFor="org-profile-default-value">{t('platformOrganizations.orgProfileForm.defaultValue')}</label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           <input
             id="org-profile-default-value"
             className="dt-inline-input"
+            style={{ flex: '1 1 160px', minWidth: 0 }}
             value={draft.quick_default_value}
             disabled={controlsDisabled}
             onChange={(e) => {
@@ -929,6 +926,9 @@ function intakeContextLabel(key: string, t: Translate): string {
   const overrides: Record<string, string> = {
     utm_source: t('platformOrganizations.signupDrawerBody.campaignSource'),
     utm_campaign: t('platformOrganizations.signupDrawerBody.campaign'),
+    campaign: t('platformOrganizations.signupDrawerBody.campaign'),
+    consent: t('platformOrganizations.signupDrawerBody.consent'),
+    consent_at: t('platformOrganizations.signupDrawerBody.consentAt'),
     utm_medium: t('platformOrganizations.signupDrawerBody.channel'),
     referrer: t('platformOrganizations.signupDrawerBody.referrer'),
     source: t('platformOrganizations.signupDrawerBody.source'),
@@ -1014,6 +1014,8 @@ function RejectReasonForm({ count, pending, onCancel, onSubmit }: RejectReasonFo
   );
 }
 
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
 function IntakeContextGrid({
   values,
   emptyText,
@@ -1032,7 +1034,11 @@ function IntakeContextGrid({
     <div className="kvgrid" data-testid={testId}>
       {entries.map(([key, value]) => (
         <KvRow key={key} label={intakeContextLabel(key, t)}>
-          <span>{intakeContextValue(value, t, tCount)}</span>
+          {typeof value === 'string' && ISO_DATE_TIME.test(value) ? (
+            <When value={value} />
+          ) : (
+            <bdi>{intakeContextValue(value, t, tCount)}</bdi>
+          )}
         </KvRow>
       ))}
     </div>
@@ -1187,7 +1193,7 @@ function SignupDrawerBody({
             <AttestationChip
               key={k}
               ok={Boolean(attestationsRaw[k])}
-              label={k.replace(/_/g, ' ')}
+              label={catalogLabel(t, 'platformOrganizations.attestation', k) ?? k.replace(/_/g, ' ')}
             />
           ))
         )}
@@ -2173,6 +2179,7 @@ export function OrganizationsModule() {
                 type="button"
                 aria-pressed={statusFilter === f}
                 className={`dt-tb-view-tab ${statusFilter === f ? 'is-active' : ''}`}
+                style={statusFilter === f ? ACTIVE_FILTER_STYLE : undefined}
                 onClick={() => setStatusFilter(f)}
                 data-testid={`signup-status-${f}`}
               >

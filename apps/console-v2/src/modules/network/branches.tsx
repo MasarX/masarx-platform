@@ -2063,7 +2063,6 @@ export function BranchesModule() {
               label={fill(tCount('branches.card.vehiclesRoutes', summary.active_vehicles ?? 0), { routes: tCount('branches.card.routeCount', summary.active_routes ?? 0) })}
               kind="neutral"
               size="xs"
-              className="mono"
             />
           </div>
         </div>
@@ -2219,7 +2218,6 @@ export function BranchesModule() {
                 return (
                   <li
                     key={row.id}
-                    className="mono"
                     style={{
                       display: 'flex',
                       gap: '8px',
@@ -2438,7 +2436,7 @@ export function BranchesModule() {
         label: t('branches.staff.member'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => branchMemberDisplayLabel(row, 0),
+        render: (_raw, row) => branchMemberDisplayLabel(row, staff.findIndex((member) => member.user_id === row.user_id)),
       },
       {
         key: 'role',
@@ -2458,7 +2456,13 @@ export function BranchesModule() {
           return v ? fmtDateTime(v) : '—';
         },
       },
-      { key: 'is_active', label: t('branches.staff.active'), sortable: true, filterable: true },
+      {
+        key: 'is_active',
+        label: t('branches.staff.active'),
+        sortable: true,
+        filterable: true,
+        render: (raw) => (raw == null ? '—' : raw ? t('common.yes') : t('common.no')),
+      },
     ];
     return (
       <div>
@@ -2775,15 +2779,15 @@ export function BranchesModule() {
                         lineHeight: 1.32,
                       }}
                     >
-                      <span className="mono">
+                      <span>
                         {fill(tCount('branches.card.stops', totalDay), { used: fmtNumber(usedDay) })}
                       </span>
-                      <span className="mono" style={{ color: 'var(--ink-3)' }}>
+                      <span style={{ color: 'var(--ink-3)' }}>
                         {fill(tCount('branches.card.vehiclesRoutes', cardSummary.active_vehicles ?? 0), {
                           routes: tCount('branches.card.routeCount', cardSummary.active_routes ?? 0),
                         })}
                       </span>
-                      <span className="mono" style={{ color: 'var(--ink-3)' }}>
+                      <span style={{ color: 'var(--ink-3)' }}>
                         {tCount('branches.card.zones', linked.length)}
                       </span>
                     </div>

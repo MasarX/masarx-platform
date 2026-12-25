@@ -87,6 +87,20 @@ const messages = {
     },
   },
   insightsReporting: {
+    kpi: {
+      on_time_delivery_rate: 'On-time delivery %',
+      exception_rate: 'Exception rate',
+      avg_dispatch_time_minutes: 'Avg dispatch time',
+      active_partners: 'Active partners',
+      cod_collection_rate: 'COD collection',
+      dispute_rate: 'Dispute rate',
+      webhook_delivery_rate: 'Webhook delivery',
+      provider_error_rate: 'Provider error rate',
+      plugin_event_volume: 'Plugin events',
+      workflow_run_success_rate: 'Run success rate',
+      manual_review_open: 'Manual review',
+      workflow_avg_run_seconds: 'Avg run time',
+    },
     areaFilter: 'Area',
     target: {
       atLeast: 'Target: {value} or more',

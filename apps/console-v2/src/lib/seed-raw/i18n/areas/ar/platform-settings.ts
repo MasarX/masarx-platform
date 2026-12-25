@@ -5,6 +5,8 @@ import type English from '../en/platform-settings';
 
 const messages: CatalogShape<typeof English> = {
   platformSettings: {
+    noLevelTitle: 'لا يوجد مستوى يمكن تغييره هنا',
+    noLevelHint: 'لا يمكن تغيير هذا الإعداد من المكان الذي تعمل فيه الآن.',
     yes: 'نعم',
     no: 'لا',
     notSet: 'غير محدد',
@@ -220,7 +222,7 @@ const messages: CatalogShape<typeof English> = {
       off: 'متوقف',
       play_integrity_app_attest: 'Play Integrity وApp Attest',
       android: 'أندرويد',
-      ios: 'iOS',
+      ios: 'آي أو إس',
       route_freeze: 'تجميد المسار',
       retry: 'إعادة المحاولة',
       reschedule: 'إعادة الجدولة',

@@ -79,11 +79,16 @@ export function TransferBoard({
                     ) : null}
                   </div>
                   <TransferRoute transfer={transfer} />
-                  <div className="kanban__card-meta">
+                  <div className="kanban__card-meta" style={{ direction: 'inherit' }}>
                     {fill(tCount('platformWarehouse.warehouseModule.items', transfer.item_count), {
                       received_count: fmtNumber(transfer.received_count),
                     })}
                   </div>
+                  {transfer.hold_reason ? (
+                    <div className="kanban__card-meta" style={{ direction: 'inherit' }}>
+                      <bdi>{transfer.hold_reason}</bdi>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>

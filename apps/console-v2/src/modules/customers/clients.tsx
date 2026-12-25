@@ -149,6 +149,12 @@ function clientMatchesView(row: ClientRow, view: ClientView, timeZone: string): 
   return contractState(row.contract_end_date, timeZone) === view;
 }
 
+/** Settings with a translated name; any other key falls back to its plain words. */
+const SETTING_LABELS: Record<string, string> = {
+  delivery_window_start: 'customerViews.clients.deliveryWindowStart',
+  delivery_window_end: 'customerViews.clients.deliveryWindowEnd',
+};
+
 function humanizeSettingKey(key: string): string {
   return key
     .replace(/[_-]+/g, ' ')
@@ -186,7 +192,7 @@ function objectSummaryRows(value: Record<string, unknown> | null | undefined, pr
   }
   return entries.map(([key, val]) => ({
     key: `${prefix}-${key}`,
-    label: humanizeSettingKey(key),
+    label: SETTING_LABELS[key] ? t(SETTING_LABELS[key]) : humanizeSettingKey(key),
     value: formatSummaryValue(val, t, tCount),
     editable: false,
   }));

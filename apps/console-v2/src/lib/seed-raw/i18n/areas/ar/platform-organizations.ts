@@ -82,6 +82,8 @@ const messages: CatalogShape<typeof English> = {
     signupDrawerBody: {
       campaignSource: 'مصدر الحملة',
       campaign: 'الحملة',
+      consent: 'الموافقة',
+      consentAt: 'وقت الموافقة',
       channel: 'القناة',
       referrer: 'جهة الإحالة',
       source: 'المصدر',
@@ -228,6 +230,12 @@ const messages: CatalogShape<typeof English> = {
       pending: 'بانتظار المراجعة',
       approved: 'معتمد',
       rejected: 'مرفوض',
+    },
+    attestation: {
+      terms_accepted: 'قبول الشروط',
+      privacy_accepted: 'قبول إشعار الخصوصية',
+      kyc_documents_provided: 'تقديم مستندات النشاط',
+      beneficial_owner_disclosed: 'الإفصاح عن المالك المستفيد',
     },
     billingStatus: {
       active: 'نشط',

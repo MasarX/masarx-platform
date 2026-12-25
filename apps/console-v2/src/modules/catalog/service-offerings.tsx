@@ -669,9 +669,7 @@ export function ServiceOfferingsModule() {
           fulfilledIds,
           (row) => {
             const previous = targets.find((offering) => offering.id === row.id);
-            return previous
-              ? row.is_active !== previous.is_active && isOfferingActive(row) !== isOfferingActive(previous)
-              : false;
+            return previous ? row.is_active !== previous.is_active : false;
           },
         );
       }
@@ -1435,6 +1433,7 @@ export function ServiceOfferingsModule() {
     return () => window.cancelAnimationFrame(frame);
   }, [focusParam, focusTarget, openOfferingDrawerStable]);
 
+  // The switch flips `is_active`, so its label follows that flag: a draft can be on or off.
   // The drawer shows one snapshot of the service, so it closes before a change that the list then reads back.
   function renderDrawerFooter(offering: ServiceOfferingRow): ReactNode {
     const active = isOfferingActive(offering);
@@ -1453,7 +1452,7 @@ export function ServiceOfferingsModule() {
           onClick={() => openEditPrice(offering)}
         />
         <Button
-          label={active ? viewT('turnOff') : viewT('turnOn')}
+          label={offering.is_active ? viewT('turnOff') : viewT('turnOn')}
           kind="ghost"
           size="sm"
           capability={CAP.SERVICE_OFFERINGS_WRITE}
@@ -1582,7 +1581,7 @@ export function ServiceOfferingsModule() {
             <SubscriptionsTab
               offering={offering}
               registryAvailable={subsRegistryAvailable}
-              liveCount={liveSubsByOffering.get(offering.id)}
+              liveCount={subsQuery.data ? (liveSubsByOffering.get(offering.id) ?? 0) : undefined}
               fmtNumber={fmtNumber}
             />
           )}
@@ -1612,6 +1611,7 @@ export function ServiceOfferingsModule() {
       clients: liveSubsByOffering.get(offering.id) ?? 0,
       status: effectiveStatus(offering),
       active: isOfferingActive(offering),
+      on: offering.is_active,
       offering,
     };
   }
@@ -1755,7 +1755,13 @@ export function ServiceOfferingsModule() {
           />
 
           <div
-            style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between', padding: '0 16px' }}
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              background: 'var(--paper)',
+              borderBlock: '1px solid var(--line)',
+            }}
           >
             <ViewTabs
               label={viewT('viewsLabel')}
@@ -1781,7 +1787,7 @@ export function ServiceOfferingsModule() {
           {layout === 'list' && offerings.length > 0 ? (
             <OfferingsList
               rows={viewOfferings.map(toListRow)}
-              clientsKnown={subsRegistryAvailable}
+              clientsKnown={subsRegistryAvailable && subsQuery.data != null}
               emptyText={viewT('empty')}
               onOpen={openOfferingDrawer}
               onEditPrice={openEditPrice}
@@ -2057,18 +2063,16 @@ function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrency
       label: t('profileTab.serviceLevel'),
       value: level?.name ?? t('profileTab.serviceLevelNotLinked'),
     },
-    { key: 'branch', label: t('profileTab.branch'), value: branch?.name ?? t('profileTab.branchNotLinked'), mono: Boolean(branch) },
+    { key: 'branch', label: t('profileTab.branch'), value: branch?.name ?? t('profileTab.branchNotLinked') },
     {
       key: 'zone',
       label: t('profileTab.zone'),
       value: zone ? `${zone.name}${zone.slug ? ` (${zone.slug})` : ''}` : t('profileTab.allBranchZones'),
-      mono: true,
     },
     {
       key: 'base_price',
       label: t('profileTab.basePrice'),
       value: m.base_price != null ? fmtCurrency(m.base_price, m.currency ?? tenantCurrencyIso ?? '') : '—',
-      mono: true,
     },
     { key: 'currency', label: t('profileTab.currency'), value: m.currency ?? '—', mono: true },
     {
@@ -2080,7 +2084,6 @@ function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrency
             minutes: fmtNumber(level.metadata.sla_minutes),
           })
         : '—',
-      mono: true,
     },
     { key: 'max_weight_kg', label: t('profileTab.maxWeightKg'), value: m.max_weight_kg ?? '—', mono: true },
     {
@@ -2089,7 +2092,6 @@ function ProfileTab({ offering, level, branch, zone, fmtDateTime, tenantCurrency
       value: `${fmtDateTime(offering.effective_from)} → ${
         offering.effective_to ? fmtDateTime(offering.effective_to) : t('profileTab.noEnd')
       }`,
-      mono: true,
     },
     { key: 'priority', label: t('profileTab.priority'), value: offering.priority, mono: true },
     { key: 'is_active', label: t('profileTab.active'), value: offering.is_active ? t('profileTab.yes') : t('profileTab.no') },
@@ -2186,7 +2188,7 @@ function SlaTab({ offering, level, fmtDateTime }: SlaTabProps) {
   }
   const lm = level.metadata ?? {};
   const slaRows: KvRow[] = [
-    { key: 'tier', label: t('slaTab.tier'), value: lookupDisplayLabel('service_level_tier', lm.tier), mono: true },
+    { key: 'tier', label: t('slaTab.tier'), value: lookupDisplayLabel('service_level_tier', lm.tier) },
     {
       key: 'sla_minutes',
       label: t('slaTab.slaPromise'),
@@ -2196,7 +2198,6 @@ function SlaTab({ offering, level, fmtDateTime }: SlaTabProps) {
             minutes: fmtNumber(lm.sla_minutes),
           })
         : '—',
-      mono: true,
     },
     { key: 'sla_label', label: t('slaTab.slaLabel'), value: lm.sla_label ?? '—' },
     { key: 'priority_rank', label: t('slaTab.priorityRank'), value: lm.priority_rank ?? '—', mono: true },
@@ -2209,7 +2210,6 @@ function SlaTab({ offering, level, fmtDateTime }: SlaTabProps) {
       key: 'updated_at',
       label: t('slaTab.updated'),
       value: level.updated_at ? fmtDateTime(level.updated_at) : '—',
-      mono: true,
     },
   ];
   return (

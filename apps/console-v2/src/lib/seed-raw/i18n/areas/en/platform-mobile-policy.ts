@@ -65,7 +65,7 @@ const messages = {
       colAccess: 'Access',
       colRevocation: 'Reason removed',
       colLastSeen: 'Last seen',
-      notRevoked: '—',
+      notRevoked: 'Not revoked',
       revokedByBackend: 'Removed by the system',
       titleAccent: 'Mobile',
       titlePlain: 'policies',
@@ -84,6 +84,7 @@ const messages = {
       safety: 'Safety',
     },
     deviceCheck: {
+      verified: 'Verified',
       all: 'All',
       trusted: 'Trusted',
       pending: 'Waiting',

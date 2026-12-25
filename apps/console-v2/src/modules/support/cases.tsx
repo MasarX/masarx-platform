@@ -1054,9 +1054,9 @@ export function SupportCasesModule() {
       })),
     [t, decoratedCases, user.id, allMessages, resolvedLifecycleStatuses],
   );
-  // Bulk actions run on the open cases the operator ticks, never on the whole queue unseen.
+  // Bulk actions run on the ticked open cases in the view on screen, never on cases out of sight.
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set());
-  const checkedCases = decoratedCases.filter((c) => c.effective_is_open && checkedIds.has(c.id));
+  const checkedCases = filteredCases.filter((c) => c.effective_is_open && checkedIds.has(c.id));
   const { paneRef: threadPaneRef, scrollIfStacked } = useStackedScroll();
 
   // ─── Active case selection ──────────────────────────────────────────────
@@ -1740,8 +1740,10 @@ export function SupportCasesModule() {
         style={{
           display: 'flex',
           flexWrap: 'wrap',
+          alignItems: 'flex-start',
+          flexShrink: 0,
           gap: '12px',
-          marginTop: '12px',
+          padding: '12px',
           minHeight: '560px',
         }}
       >
@@ -1917,6 +1919,8 @@ function QueuePane({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
+        // A long queue scrolls on its own, so the conversation and the reply box stay near.
+        maxHeight: '75vh',
         overflow: 'hidden',
         padding: 0,
       }}
@@ -1974,6 +1978,7 @@ function QueuePane({
                 background: c.id === activeCaseId ? 'var(--paper-3)' : 'transparent',
               }}
             >
+              {canSelect && !c.effective_is_open ? <span style={{ width: 30, flexShrink: 0 }} /> : null}
               {canSelect && c.effective_is_open ? (
                 <label style={{ ...CHECK_TARGET, marginBlockStart: 6, marginInlineStart: 6 }}>
                   <input
@@ -2065,9 +2070,9 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           <Chip label={publicTrackingContactKindLabel(publicTrackingContact.kind, t)} kind="info" size="xs" />
         ) : null}
         <span style={{ flex: 1 }} />
-        <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
+        <bdi style={{ fontSize: 10.5, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
           {fmtRelative(row.opened_at, now.getTime())}
-        </span>
+        </bdi>
       </div>
       <div
         style={{
@@ -2091,11 +2096,14 @@ function QueueRow({ row, isActive, onPick, users, now }: QueueRowProps) {
           color: 'var(--ink-3)',
         }}
       >
-        <span title={clientDisplay(row, t)}>
+        <bdi
+          title={clientDisplay(row, t)}
+          style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        >
           {clientDisplay(row, t)}
-        </span>
+        </bdi>
         <span>·</span>
-        <span>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
+        <span style={{ whiteSpace: 'nowrap' }}>{tCount('supportCases.queueRow.messageCountMsg', row.message_count)}</span>
         {row.effective_is_open ? <SlaClock dueAt={row.sla_due_at} now={now} /> : null}
         <span style={{ flex: 1 }} />
         {assigneeLabel ? (
@@ -2251,7 +2259,7 @@ function ThreadPane({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h3
-            style={{ fontSize: 14, margin: 0, flex: 1, minWidth: 0 }}
+            style={{ fontSize: 14, margin: 0, flex: '1 1 220px', minWidth: 0 }}
             title={subject}
             data-testid="support-thread-subject"
           >

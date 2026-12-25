@@ -1,7 +1,8 @@
 import type { CSSProperties } from 'react';
 import { Button } from '@/components/Button';
-import * as api from '@/lib/api';
+import { lookupRow } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useWorkflowWord } from '../_shared/words';
 import { FLOW_ZOOM_MAX, FLOW_ZOOM_MIN, stepZoom, type FlowEdge, type FlowPoint } from './flow-layout';
 
 const ARROW = 5;
@@ -17,6 +18,14 @@ function arrowHead(points: FlowPoint[]): string {
 }
 
 export function FlowEdges({ edges, width, height }: { edges: FlowEdge[]; width: number; height: number }) {
+  const { locale } = useI18n();
+  const word = useWorkflowWord();
+  const branchName = (kind: string) =>
+    (locale === 'en'
+      ? (lookupRow('workflow_branch_kind', kind)?.metadata?.label as string | undefined)
+      : null) ??
+    word('workflow_branch_kind', kind) ??
+    kind;
   return (
     <svg className="wf-edges" style={{ top: 0, left: 0 }} width={width} height={height} aria-hidden="true">
       {edges.map(({ id, kind, points, label }) => (
@@ -43,7 +52,7 @@ export function FlowEdges({ edges, width, height }: { edges: FlowEdge[]; width: 
                 className={`wf-edge-label wf-edge-label--${kind}`}
                 textAnchor="middle"
               >
-                {(api.lookupRow('workflow_branch_kind', kind)?.metadata?.label as string | undefined) ?? kind}
+                {branchName(kind)}
               </text>
             </>
           )}

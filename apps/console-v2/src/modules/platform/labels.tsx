@@ -2,7 +2,7 @@
 // reprint composer (reason capture → useReprintLabel). Adds a status filter on
 // the print queue and presents reprint targets as a chip list.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LabelCanvas } from '@masarx/ui/label-designer/canvas';
 import type { PageConfig, TemplateBlock } from '@masarx/ui/label-designer/canvas-types';
 import { draftStatusName } from '@masarx/ui/label-designer/utils';
@@ -31,7 +31,7 @@ import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow, resolve_resource_download_url_v1 } from '@/lib/api';
 import type { LabelDesignDraft, LabelDesignScopeType } from '@/lib/api';
 import { labelReprintReasonOptions } from '@/lib/label-reprint';
-import { fill, NUMERIC_DATE_TIME, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+import { englishT, fill, NUMERIC_DATE_TIME, useI18n, type FmtList, type Translate } from '@/lib/i18n';
 import {
   type LabelSpec,
   type LabelTypeOption,
@@ -565,18 +565,19 @@ export function resolveLabelReprintTarget(
 export function labelReprintDisabledReason(
   job: LabelJob,
   labels: ShipmentLabelRow[],
+  t: Translate = englishT,
 ): string | null {
   if (resolveLabelReprintTarget(job, labels)) return null;
 
   const directLabelId = nonEmptyString(job.label_id);
   if (directLabelId) {
     const direct = labels.find((label) => label.id === directLabelId);
-    if (!direct) return `Label ${directLabelId} is not available yet`;
-    return `Label ${directLabelId} has no active version`;
+    if (!direct) return fill(t('platformLabels.reprint.notAvailable'), { id: directLabelId });
+    return fill(t('platformLabels.reprint.noVersion'), { id: directLabelId });
   }
 
   const shipmentId = labelJobShipmentId(job);
-  if (!shipmentId) return 'Reprint requires a shipment label target';
+  if (!shipmentId) return t('platformLabels.reprint.needsShipment');
 
   const boxId = labelJobBoxId(job);
   const candidates = labels.filter((label) => {
@@ -586,8 +587,8 @@ export function labelReprintDisabledReason(
   });
 
   const target = `${shipmentId}${boxId ? ` / ${boxId}` : ''}`;
-  if (candidates.length === 0) return `Shipment ${target} has no label confirmation yet`;
-  return `Shipment ${target} labels have no active version`;
+  if (candidates.length === 0) return fill(t('platformLabels.reprint.notConfirmed'), { target });
+  return fill(t('platformLabels.reprint.shipmentNoVersion'), { target });
 }
 
 function resolveLabelReprintTargets(
@@ -1525,6 +1526,10 @@ export function LabelsModule() {
     enabled: canRead && designScopeReady,
   });
   const recordPrinterCertification = useRecordLabelPrinterCertification();
+  const unsavedDesign = useRef(false);
+  const reportUnsavedDesign = useCallback((unsaved: boolean) => {
+    unsavedDesign.current = unsaved;
+  }, []);
   const [designerComposer, setDesignerComposer] = useState<{ spec?: LabelSpec; draft?: LabelDesignDraft } | null>(null);
   const [autoOpenedDesignScopeKey, setAutoOpenedDesignScopeKey] = useState<string | null>(null);
   const designScopeLoading = designScopeType === 'client'
@@ -1658,9 +1663,9 @@ export function LabelsModule() {
       label: t('platformLabels.labelsModule.spec'),
       sortable: true,
       filterable: true,
-      render: (_raw, row) => specDisplayName(row),
+      render: (_raw, row) => <bdi dir="ltr">{specDisplayName(row)}</bdi>,
     },
-    { key: 'dimensions', label: t('platformLabels.labelsModule.dimensions'), sortable: true, filterable: true },
+    { key: 'dimensions', label: t('platformLabels.labelsModule.dimensions'), sortable: true, filterable: true, render: (raw) => <bdi dir="ltr">{String(raw ?? '—')}</bdi> },
     { key: 'dpi', label: 'DPI', align: 'right', sortable: true, type: 'number' },
     { key: 'barcode_format', label: t('platformLabels.labelsModule.barcode'), sortable: true, filterable: true },
     {
@@ -1700,9 +1705,9 @@ export function LabelsModule() {
         const ts = dir?.last_used_at;
         if (!ts) return '—';
         return (
-          <span className="mono" style={{ fontSize: 11 }}>
+          <bdi style={{ fontSize: 11 }}>
             {fmtDateTime(ts, { calendar: 'gregory', year: 'numeric', month: 'numeric', day: 'numeric' })}
-          </span>
+          </bdi>
         );
       },
     },
@@ -1838,6 +1843,34 @@ export function LabelsModule() {
     });
   };
 
+  /** Runs a step that would close or replace the open label. Asks first when it has unsaved work. */
+  const leaveDesign = (next: () => void) => {
+    if (!unsavedDesign.current) {
+      next();
+      return;
+    }
+    modal.open({
+      title: t('platformLabels.unsaved.title'),
+      body: (
+        <div data-testid="label-designer-unsaved">
+          <p style={{ marginTop: 0 }}>{t('platformLabels.unsaved.hint')}</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+            <Button label={t('platformLabels.unsaved.keep')} kind="primary" onClick={() => modal.close()} />
+            <Button
+              label={t('platformLabels.unsaved.discard')}
+              kind="danger"
+              onClick={() => {
+                modal.close();
+                next();
+              }}
+            />
+          </div>
+        </div>
+      ),
+    });
+  };
+  const closeDesigner = () => leaveDesign(() => setDesignerComposer(null));
+
   const openDesignComposer = (spec?: LabelSpec) => {
     if (!designScopeId) {
       pushToast(t('platformLabels.labelsModule.selectATenantClient'), 'warn');
@@ -1847,8 +1880,10 @@ export function LabelsModule() {
       pushToast(t('platformLabels.labelsModule.labelTypeLookupIs'), 'warn');
       return;
     }
-    setDesignerComposer({ spec });
-    setTab('designer');
+    leaveDesign(() => {
+      setDesignerComposer({ spec });
+      setTab('designer');
+    });
   };
 
   const openDraftComposer = (draft: LabelDesignDraft) => {
@@ -1856,8 +1891,10 @@ export function LabelsModule() {
       pushToast(t('platformLabels.labelsModule.selectATenantClient2'), 'warn');
       return;
     }
-    setDesignerComposer({ draft });
-    setTab('designer');
+    leaveDesign(() => {
+      setDesignerComposer({ draft });
+      setTab('designer');
+    });
   };
 
   const requestRouteRunLabel = async () => {
@@ -2052,7 +2089,7 @@ export function LabelsModule() {
       <ToolTabPanel name="labels" active={tab}>
       {/* Kept in the page while another tab is open, so an unsaved label is not lost. */}
       <div hidden={tab !== 'designer'}>
-      <div data-testid="label-designer-workbench" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '10px', marginTop: '10px' }}>
+      <div data-testid="label-designer-workbench" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '10px', padding: '10px 12px' }}>
       <div style={{ flex: '999 1 min(100%, 560px)', minWidth: 0 }}>
       <div className="card" style={{ padding: '12px', marginBottom: '10px' }}>
         <div className="dt-toolbar">
@@ -2093,7 +2130,7 @@ export function LabelsModule() {
                 label={t('platformLabels.labelsModule.closeDesigner')}
                 iconName="x"
                 kind="ghost"
-                onClick={() => setDesignerComposer(null)}
+                onClick={closeDesigner}
               />
             </div>
             <DeferredView load={loadLabelDesignComposer}>
@@ -2107,7 +2144,8 @@ export function LabelsModule() {
                   scopeLabel={designScopeLabel}
                   labelTypes={labelTypes}
                   canWrite={canWriteDesign}
-                  onClose={() => setDesignerComposer(null)}
+                  onClose={closeDesigner}
+                  onUnsavedChange={reportUnsavedDesign}
                 />
               )}
             </DeferredView>
@@ -2135,7 +2173,10 @@ export function LabelsModule() {
               aria-label={t('platformLabels.labelsModule.designPublishScope')}
               className="field"
               value={designScopeType}
-              onChange={(event) => setDesignScopeType(event.target.value as LabelDesignScopeType)}
+              onChange={(event) => {
+                const next = event.target.value as LabelDesignScopeType;
+                leaveDesign(() => setDesignScopeType(next));
+              }}
               disabled={!activeTenantId}
             >
               <option value="tenant">{t('platformLabels.labelDesign.scopes.tenant')}</option>
@@ -2150,7 +2191,10 @@ export function LabelsModule() {
               aria-label={t('platformLabels.labelsModule.clientLabelDesignScope')}
               className="field"
               value={selectedClientScopeId}
-              onChange={(event) => setDesignClientScopeId(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                leaveDesign(() => setDesignClientScopeId(next));
+              }}
               disabled={!activeTenantId || designScopeType !== 'client' || clientScopeOptions.length === 0}
             >
               {clientScopeOptions.length === 0 ? (
@@ -2169,7 +2213,10 @@ export function LabelsModule() {
               aria-label={t('platformLabels.labelsModule.senderLabelDesignScope')}
               className="field"
               value={selectedSenderScopeId}
-              onChange={(event) => setDesignSenderScopeId(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                leaveDesign(() => setDesignSenderScopeId(next));
+              }}
               disabled={!activeTenantId || designScopeType !== 'sender' || senderScopeOptions.length === 0}
             >
               {senderScopeOptions.length === 0 ? (
@@ -2563,7 +2610,7 @@ export function LabelsModule() {
             data-testid="label-reprint-blocked-readback"
             data-label-job-id={latestReprintBlockedJob.id}
             data-label-job-target={labelJobTargetSummary(latestReprintBlockedJob, t)}
-            data-label-reprint-blocked-reason={labelReprintDisabledReason(latestReprintBlockedJob, labels) ?? ''}
+            data-label-reprint-blocked-reason={labelReprintDisabledReason(latestReprintBlockedJob, labels, t) ?? ''}
             style={{ padding: '12px', marginBottom: '10px' }}
           >
             <div className="dt-toolbar">
@@ -2573,7 +2620,7 @@ export function LabelsModule() {
               <Chip label={labelJobTargetSummary(latestReprintBlockedJob, t)} size="xs" />
             </div>
             <div className="mono" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
-              {labelReprintDisabledReason(latestReprintBlockedJob, labels)}
+              {labelReprintDisabledReason(latestReprintBlockedJob, labels, t)}
             </div>
             <p className="state__hint" style={{ marginTop: 6 }}>
               {t('platformLabels.labelsModule.reprintStaysDisabledUntil')}
@@ -2601,7 +2648,7 @@ export function LabelsModule() {
               kind: 'primary',
               capability: CAP.LABELS_REPRINT,
               disabled: (row) => Boolean(labelReprintDisabledReason(row, labels)),
-              disabledReason: (row) => labelReprintDisabledReason(row, labels) ?? 'Requires an active shipment label',
+              disabledReason: (row) => labelReprintDisabledReason(row, labels, t) ?? t('platformLabels.reprint.needsShipment'),
               onClick: (r) => openReprint([r]),
             },
           ]}
@@ -2613,7 +2660,7 @@ export function LabelsModule() {
               capability: CAP.LABELS_REPRINT,
               disabled: (rows) => rows.every((row) => !resolveLabelReprintTarget(row, labels)),
               disabledReason: (rows) => {
-                const firstBlocked = rows.map((row) => labelReprintDisabledReason(row, labels)).find(Boolean);
+                const firstBlocked = rows.map((row) => labelReprintDisabledReason(row, labels, t)).find(Boolean);
                 return firstBlocked ?? 'Select at least one job with an active shipment label';
               },
               onClick: openReprint,

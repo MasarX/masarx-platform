@@ -329,7 +329,7 @@ function OpenItemsMatchForm({
   return (
     <form onSubmit={handleSubmit}>
       <p className="state__hint">{t('bankRecon.match.intro')}</p>
-      <div className="card mono" style={{ fontSize: '11px', marginTop: '8px', padding: '10px' }}>
+      <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', marginTop: '8px', padding: '10px' }}>
         <SeamLine
           k={t('bankRecon.match.window')}
           v={`${fmtNumber(matchPolicy.window_days_before)} / ${fmtNumber(matchPolicy.window_days_after)}`}
@@ -1882,7 +1882,7 @@ export function BankReconModule() {
             <DetailRow
               k={t('bankRecon.fields.aging')}
               v={fill(t('bankRecon.account.agingValue'), {
-                age: waitingLabel(overdrawnSince!, now, t, fmtNumber) ?? '—',
+                age: waitingLabel(overdrawnSince!, now, fmtNumber) ?? '—',
                 hours: suspenseAgingSlaHours ?? '',
               })}
               danger={aging.tone === 'danger'}
@@ -1890,7 +1890,7 @@ export function BankReconModule() {
           ) : null}
         </div>
         <h4 className="eyebrow" style={{ marginTop: '14px' }}>{t('bankRecon.account.resolvedPolicy')}</h4>
-        <div className="card mono" style={{ fontSize: '11px', lineHeight: 1.6 }}>
+        <div className="card mono" style={{ direction: 'inherit', fontSize: '11px', lineHeight: 1.6 }}>
           <SeamLine
             k={t('bankRecon.match.window')}
             v={`${matchPolicy.window_days_before} / ${matchPolicy.window_days_after}`}
@@ -2029,7 +2029,7 @@ export function BankReconModule() {
             />
           </div>
           {reconciliationWorkflowBlockReason && !bankReconciliationPolicy.isLoading ? (
-            <p className="state__hint" style={{ padding: '0 16px 12px', margin: 0 }}>
+            <p className="state__hint" style={{ padding: '0 16px 12px', margin: 0, maxWidth: 'none' }}>
               {`${reconciliationWorkflowBlockReason} `}
               <a data-testid="bank-recon-policy-config-link" href={bankReconciliationPolicyHref}>
                 {t('bankRecon.actions.openPolicy')}
