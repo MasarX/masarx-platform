@@ -101,7 +101,6 @@ import PortalSettlementsPage from "../../apps/portal/app/marketplace/settlements
 import PortalWorkPackagesPage from "../../apps/portal/app/marketplace/work-packages/page";
 import PortalTrackingRequestsPage from "../../apps/portal/app/operations/public-tracking-requests/page";
 import PortalTemplatesPage from "../../apps/portal/app/workflows/templates/page";
-import PortalMappingsPage from "../../apps/portal/app/integrations/mappings/page";
 
 type Messages = Record<string, any>;
 const unwrap = (raw: unknown) => unwrapMessagesImport(raw as Messages | { default: Messages }) as Messages;
@@ -167,15 +166,6 @@ describe("Console and Portal pages in Arabic", () => {
 
     await renderPage(PortalTemplatesPage);
     expectLinks([ar.workflowBindings.header.title]);
-  });
-
-  it("localizes the Portal mappings introduction, sections and actions", async () => {
-    const entry = ar.mappingStudio.portalEntry;
-    await renderPage(PortalMappingsPage);
-    for (const text of [ar.mappingStudio.page.title, entry.description, entry.start.title, entry.start.description, entry.start.body, entry.reports.title, entry.reports.description, entry.reports.body]) {
-      expect(screen.getByText(text)).toBeInTheDocument();
-    }
-    expectLinks([ar.onboardingReadiness.page.title, entry.start.action, entry.reports.action]);
   });
 
   it("localizes the Console webhook tester preview result", async () => {

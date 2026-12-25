@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import {
   createUiClient,
   hasCapability,
@@ -71,6 +71,7 @@ import {
 } from "./data-rules";
 import { FileDrop } from "./file-drop";
 import { LeftOutCard } from "./left-out";
+import { useNames } from "./names";
 import { RecordPicker } from "./record-picker";
 import { RowProblems, type FieldKit } from "./row-problems";
 import { RunPanel } from "./run-panel";
@@ -186,26 +187,6 @@ function importTables(
       resolveImportEnabled(resource) &&
       hasCapability(can, resolveImportCapability(resource)),
   );
-}
-
-/** Column and table names in the person's language where there is one, else the server's own words. */
-function useNames() {
-  const arabic = useLocale().startsWith("ar");
-  const columns = useTranslations("ui.resourceDetail.fields");
-  return React.useMemo(() => {
-    const words = (key: string) => key.replace(/_/g, " ").trim();
-    return {
-      table: (resource: UiReadResource) =>
-        (arabic && resource.label_ar?.trim()) ||
-        resource.label?.trim() ||
-        words(resource.key),
-      column: (column: UiReadColumn) =>
-        (arabic && column.label_ar?.trim()) ||
-        (columns.has(column.key)
-          ? columns(column.key)
-          : column.label?.trim() || words(column.key)),
-    };
-  }, [arabic, columns]);
 }
 
 function Upload({

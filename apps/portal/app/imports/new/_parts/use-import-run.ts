@@ -182,6 +182,8 @@ export function useImportRun() {
   };
 
   const forget = () => {
+    // A new upload began before the address was read: do not reopen it as an old one.
+    opened.current = true;
     turn.current += 1;
     lock.current = false;
     putRunInAddress(null);

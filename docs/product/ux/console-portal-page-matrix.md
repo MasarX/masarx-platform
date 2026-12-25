@@ -89,8 +89,8 @@ Sources:
 | Public tracking requests | `/operations/public-tracking-requests` | loading, empty, error, denied, stale | Public tracking support-case queue for ops review. |
 | Workflow bindings | `/workflows/bindings` | loading, empty, error, denied, stale, submitted | Binding inventory, resolved scope provenance, clone override, reset, and studio deep-link workspace. |
 | Provider auth | `/integrations/provider-auth` | loading, empty, error, denied | Provider auth configuration surface. |
-| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Shared artifact-driven mapping studio for runtime mappings and governed drafts. |
-| Universal import | `/imports/new` | loading, error, denied, submitted, stale | Shared resource import workspace that preselects the current table, auto-stages CSV/XLSX dry-runs, and persists reusable profiles plus import reports. |
+| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
+| Universal import | `/imports/new` | loading, error, denied, submitted, stale | Senders and client admins upload shipments: choose a file, fix rows, create, download failed rows. Staff import any allowed table with a matching step, saved profiles, and import reports. The run id stays in the address (`run`), so a reload returns to the same upload. |
 | Integration plugins | `/integrations/plugins` | loading, empty, error, denied, stale | Tenant integration plugin catalog and lifecycle overview. |
 | Integration health | `/integrations/health` | loading, empty, error, denied | Integration health and component status. |
 | Webhook tester | `/integrations/webhook-tester` | loading, error, denied, submitted | Operator webhook request testing. |
@@ -146,9 +146,9 @@ Sources:
 | Shipment create command | `/commands/shipments.create` | loading, error, denied, submitted | Tenant shipment-create command surface. |
 | Label designer | `/labels/designer` | loading, empty, error, denied | Label designer parity surface. |
 | Help | `/help` | loading, empty, error | Static/help content with policy-aware shell. |
-| Mapping studio entrypoint | `/integrations/mappings` | loading, error, denied | Portal hub for starting new mapping drafts and reopening persisted operation reports. |
-| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Shared artifact-driven mapping studio for runtime mappings and governed drafts. |
-| Universal import | `/imports/new` | loading, error, denied, submitted, stale | Shared resource import workspace that preselects the current table, auto-stages CSV/XLSX dry-runs, and persists reusable profiles plus import reports. |
+| Mapping studio entrypoint | `/integrations/mappings` | loading, empty, error, denied | Portal list of saved connections (`mapping_config_directory`) with links to a new connection, past operation reports, and setup. |
+| Mapping studio | `/integrations/mappings/new` | loading, error, denied, submitted, stale | Portal steps (source, match fields, check, turn on) over the shared mapping studio contract, for runtime mappings and governed drafts. |
+| Universal import | `/imports/new` | loading, error, denied, submitted, stale | Senders and client admins upload shipments: choose a file, fix rows, create, download failed rows. Staff import any allowed table with a matching step, saved profiles, and import reports. The run id stays in the address (`run`), so a reload returns to the same upload. |
 | Access overview | `/access` | loading, empty, error, denied | Access and scope overview. |
 | Access policy | `/access-policy` | loading, empty, error, denied | Policy status and readable policy details. |
 | Access policy request | `/access-policy/request` | loading, empty, error, denied, submitted | Tenant-level policy request. |
