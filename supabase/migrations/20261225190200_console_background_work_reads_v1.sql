@@ -93,7 +93,7 @@ SET search_path TO 'public', 'pg_temp'
 AS $function$
   SELECT EXISTS (
     SELECT 1 FROM public.outbound_call_deliveries_v1(p_call_id) d(id) JOIN public.outbound_calls oc ON oc.id = d.id
-    WHERE oc.id <> p_call_id AND oc.status <> 'permanently_failed'
+    WHERE oc.id <> p_call_id AND oc.status NOT IN ('permanently_failed', 'skipped')
       AND NOT (oc.status = 'failed' AND oc.retry_count >= oc.max_retries));
 $function$;
 REVOKE ALL ON FUNCTION public.outbound_call_delivered_elsewhere_v1(uuid) FROM PUBLIC, anon, authenticated, service_role;

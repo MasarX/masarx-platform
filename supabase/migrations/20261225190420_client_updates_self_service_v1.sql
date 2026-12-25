@@ -334,10 +334,12 @@ DECLARE
   v_body JSONB;
   v_id UUID;
 BEGIN
-  -- The first delivery and its copies share one lock, so two of them cannot be sent again at the same time.
+  -- Every delivery of this event is locked, in one order, the way the staff retry does it, so the event is not sent twice.
   SELECT COALESCE(NULLIF(oc.context->>'retry_of', '')::uuid, oc.id) INTO v_first FROM public.outbound_calls oc
    WHERE oc.id = v_delivery AND oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.call_type = 'client_webhook';
-  PERFORM 1 FROM public.outbound_calls oc WHERE oc.id = v_first AND oc.target_type = 'client' AND oc.target_id = v_client.id FOR UPDATE;
+  PERFORM 1 FROM public.outbound_calls oc
+   WHERE v_first IS NOT NULL AND oc.id IN (SELECT d.id FROM public.outbound_call_deliveries_v1(v_delivery) d(id))
+   ORDER BY oc.id FOR UPDATE;
   SELECT * INTO v_call FROM public.outbound_calls oc
    WHERE oc.id = v_delivery AND oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.call_type = 'client_webhook' FOR UPDATE;
   IF v_call.id IS NULL THEN
@@ -346,10 +348,7 @@ BEGIN
   IF NOT (v_call.status = 'permanently_failed' OR (v_call.status = 'failed' AND v_call.retry_count >= v_call.max_retries)) THEN
     RAISE EXCEPTION 'client_updates:not_failed' USING ERRCODE = '23514';
   END IF;
-  IF EXISTS (SELECT 1 FROM public.outbound_calls oc
-     WHERE oc.target_type = 'client' AND oc.target_id = v_client.id AND oc.id <> v_call.id
-       AND (oc.id = v_first OR oc.context->>'retry_of' IN (v_first::text, v_call.id::text))
-       AND oc.status NOT IN ('permanently_failed', 'skipped') AND NOT (oc.status = 'failed' AND oc.retry_count >= oc.max_retries)) THEN
+  IF public.outbound_call_delivered_elsewhere_v1(v_call.id) THEN
     RAISE EXCEPTION 'client_updates:already_sent' USING ERRCODE = '23514';
   END IF;
 
