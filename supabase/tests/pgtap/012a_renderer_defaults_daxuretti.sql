@@ -64,6 +64,11 @@ SELECT public.bootstrap_tenant_onboarding_v1(
   'pgtap:renderer-defaults-tenant-fixture-bootstrap'
 );
 
+-- The organization inherits this setting; give it its own value to override.
+SELECT public.upsert_settings_value_v1(
+  'renderer_defaults', 'tenant', '2bee6f1b-7184-4e22-8f3e-0744efaed257', '{}'::jsonb, 1, 'pgtap tenant fixture'
+);
+
 WITH version_ins AS (
   UPDATE settings_versions
   SET value = '{"fallback_title":"Tenant Renderer","primary_color":"#0D3A74"}'::jsonb,

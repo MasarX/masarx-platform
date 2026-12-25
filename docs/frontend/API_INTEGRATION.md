@@ -129,8 +129,10 @@ tenant level. It covers the caller's own organization and needs `settings.read`.
 `api.organization_settings_reset_v1` removes it, so the platform default applies
 again. Settings that need approval still go through `request_settings_change_v1`.
 
-- New organizations inherit currency, time zone, phone country, joining rules and
-  message settings. They do not get a copy at onboarding.
+- New organizations, clients and senders inherit platform settings. Onboarding
+  stores only the access policy and what `saas_onboarding_policy` names in
+  `include_categories` or `category_value_overrides`. Read the value in force with
+  `resolve_settings` or `resolve_settings_row`, never from a tenant row in `settings`.
 - `tenant_default_timezone` owns the time zone. Triggers keep
   `organizations.timezone` equal to it.
 - `organization_sign_in_policy.allowed_email_domains` limits who can be invited as

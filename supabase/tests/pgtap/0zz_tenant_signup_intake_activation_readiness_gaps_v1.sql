@@ -436,16 +436,14 @@ BEGIN
 
   SELECT COUNT(*)::INTEGER
     INTO v_mobile_seeded_count
-    FROM public.settings s
-   WHERE s.scope_type = 'tenant'
-     AND s.scope_id = v_approved_org_id
-     AND s.category IN (
+    FROM unnest(ARRAY[
        'mobile_ingest_policy',
        'mobile_visibility_policy',
        'mobile_diagnostics_policy',
        'mobile_push_policy',
        'mobile_sync_policy'
-     );
+     ]) AS policy(category)
+   WHERE public.resolve_settings(policy.category, 'tenant', v_approved_org_id) IS NOT NULL;
 
   v_readiness := public.onboarding_readiness_snapshot_v1('tenant', v_approved_org_id);
 
@@ -667,7 +665,7 @@ FROM pg_temp.tenant_signup_intake_activation_readiness_result;
 SELECT ok(
   (payload->>'mobile_registered_count')::INTEGER > 0
   AND (payload->>'mobile_seeded_count')::INTEGER = (payload->>'mobile_registered_count')::INTEGER,
-  'explicit onboarding bootstrap materializes registered mobile policy defaults for the tenant'
+  'registered mobile policy defaults are in force for the tenant after onboarding'
 )
 FROM pg_temp.tenant_signup_intake_activation_readiness_result;
 

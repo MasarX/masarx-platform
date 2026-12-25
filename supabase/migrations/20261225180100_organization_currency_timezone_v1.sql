@@ -1,13 +1,13 @@
 -- Server functions use the currency and time zone of the organization.
 --   * They fell back to the fixed values SAR and Asia/Riyadh, or to the platform default, even when
---     the organization had set its own (20261225170000_organization_settings_v1.sql).
+--     the organization had set its own (20261225180000_organization_settings_v1.sql).
 --   * Only the value used when none is stored changes. Stored currencies and past bookings stay.
 --   * Signatures and grants of existing functions stay. JSON keys ending in _sar keep their name for
 --     released apps; the wallet now also returns the currency these amounts are in.
 
 BEGIN;
 
-SELECT pg_advisory_xact_lock(hashtext('20261225170100_organization_currency_timezone_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261225180100_organization_currency_timezone_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
