@@ -17,6 +17,7 @@ import {
 import { CopyFieldButton } from "@masarx/ui/client";
 import { fetchCommandRegistry } from "../../../../packages/ui/src/command-registry";
 import { resolveCommandHref } from "../../../../packages/ui/src/command-utils";
+import { normalizeAppHref } from "../../../../packages/ui/src/navigation-paths";
 import { buildContextHealthChecks } from "../../../../packages/ui/src/context-health";
 import { resolveShipmentReporting } from "../../../../packages/ui/src/dashboard-shipment-reporting";
 import {
@@ -93,6 +94,12 @@ export async function ConfiguredActions({ me, basePath }: Context) {
       {row.label}
     </Go>
   ));
+}
+
+/** Menu settings may still carry the "/portal" prefix from when both apps shared one host. */
+function menuHref(href: string | null | undefined, basePath: string) {
+  const safe = resolveSafeHref("", href ?? "");
+  return safe ? normalizeAppHref(safe, basePath) : basePath || "/";
 }
 
 const ON_PAGE = new Set(["shipments", "labels"]);
@@ -204,7 +211,7 @@ export async function ConfiguredWidgets({
               return (
                 <Go
                   key={item.id}
-                  href={resolveSafeHref("", item.href ?? "") ?? basePath}
+                  href={menuHref(item.href, basePath)}
                   end={
                     typeof count === "number" ? (
                       <bdi className="font-mono text-ui-muted">

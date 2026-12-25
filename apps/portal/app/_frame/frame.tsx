@@ -127,7 +127,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
         <button type="button" className={cn(barButton, "lg:hidden")} aria-label={t("menu.open")} disabled={!hydrated} aria-busy={!hydrated || undefined} onClick={() => setMenuOpen(true)} data-testid="portal-app-shell-mobile-open">
           <Icon name="menu" size={20} />
         </button>
-        <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action" aria-label={t("home", { app: appName })}>
+        <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action">
           <BrandMark />
           <bdi className={cn("truncate", place && "max-lg:hidden")}>{appName}</bdi>
           {place ? (
@@ -135,6 +135,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
               {place}
             </bdi>
           ) : null}
+          <span className="sr-only">{t("home")}</span>
         </Link>
         {place ? (
           <bdi className="min-w-0 truncate border-s border-ui-border ps-3 text-[13px] text-ui-muted max-lg:hidden" title={where ?? undefined} data-evidence-mask="context-identity">

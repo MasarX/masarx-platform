@@ -802,7 +802,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   return (
     <section
       data-testid={testId}
-      aria-label={label}
+      aria-label={phone || !rows.length ? label : undefined}
       aria-busy={loading || undefined}
       className="overflow-hidden rounded-2xl border border-ui-border bg-ui-surface text-sm text-ui-ink"
     >
