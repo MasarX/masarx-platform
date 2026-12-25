@@ -9,7 +9,8 @@ const { projects } = require('../../scripts/ci-hosted/signed-in-journeys.cjs');
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
-const copy = require('../../packages/config/messages/' + locale + '.json').ui.portalShipmentList;
+const copy = require('../../apps/portal/messages/areas/' + locale + '/shipments.json');
+const { status: statusWords } = require('../../apps/portal/messages/areas/' + locale + '/kit.json');
 const baseURL = origin(ports.portal);
 const allowedOrigins = new Set([baseURL, origin(ports.fixture)]);
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
@@ -53,33 +54,36 @@ for (const { name, use } of projects) {
           await expect(html).toHaveAttribute('dir', direction);
           await expect(html).toHaveAttribute('data-theme', use.colorScheme);
 
-          const list = page.getByRole('main').getByRole('list', { name: copy.listAria, exact: true });
-          const row = list.getByRole('listitem');
+          // A phone shows each shipment as one link. A wider screen shows a table, and a row opens its details first.
+          const phone = use.viewport.width < 768;
+          const list = page.getByTestId('portal-resource-table');
+          await expect(list).toHaveAttribute('data-state', 'ready');
+          const row = phone ? list.getByRole('listitem') : list.locator('tbody').getByRole('row');
           await expect(row).toHaveCount(1);
           await expect(row).toHaveCSS('direction', direction);
-          const tracking = row.locator('[data-column-key="tracking_number"]');
-          await expect(tracking.locator('bdi')).toBeVisible();
-          await expect(tracking.locator('bdi')).toHaveText(shipment.tracking_number);
-          await expect(tracking).toHaveAttribute('data-evidence-mask', 'record-id');
+          const tracking = row.locator('bdi[data-evidence-mask="record-id"]');
+          await expect(tracking).toBeVisible();
+          await expect(tracking).toHaveText(shipment.tracking_number);
           expect((await page.content()).includes(sibling.tracking_number)).toBe(false);
-          const badge = row.locator('[data-column-key="status"]');
-          await expect(badge.getByText(copy.statuses[status], { exact: true })).toBeVisible();
-          const delivery = row.locator('[data-column-key="promised_delivery_date"]');
+          await expect(row.getByText(statusWords[status], { exact: true })).toBeVisible();
           if (date) {
-            const formatted = new Intl.DateTimeFormat(locale, {
-              calendar: 'gregory', dateStyle: 'medium', timeZone: 'UTC',
+            // Arabic keeps Western digits and the Gregorian calendar.
+            const formatted = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : locale, {
+              weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
             }).format(new Date(date));
-            await expect(delivery.locator('bdi')).toBeVisible();
-            await expect(delivery.locator('bdi')).toHaveText(formatted);
-          } else {
-            await expect(delivery.getByText(copy.deliveryDateUnavailable, { exact: true })).toBeVisible();
+            await expect(row.getByText(formatted, { exact: true })).toBeVisible();
           }
-          const open = row.getByRole('link', {
-            name: copy.actions.openShipmentAria.replace('{reference}', shipment.tracking_number), exact: true,
-          });
-          await expect(open).toHaveText(copy.actions.openShipment);
-          await expect(open).toHaveAttribute('href', listPath + '?id=' + shipment.id);
-          await expect(tracking.getByRole('link')).toHaveAttribute('href', listPath + '?id=' + shipment.id);
+          const href = listPath + '?id=' + shipment.id;
+          if (phone) {
+            await expect(row.getByRole('link')).toHaveAttribute('href', href);
+          } else {
+            await row.getByRole('button', { name: shipment.tracking_number, exact: true }).click();
+            const panel = page.getByTestId('portal-resource-table-panel');
+            await expect(panel.getByRole('link', { name: copy.open, exact: true }))
+              .toHaveAttribute('href', href + '&open=' + shipment.id);
+            await list.getByRole('button', { name: shipment.tracking_number, exact: true }).click();
+            await expect(panel).toHaveCount(0);
+          }
 
           await row.scrollIntoViewIfNeeded();
           await expect(row).toBeInViewport({ ratio: 1 });
