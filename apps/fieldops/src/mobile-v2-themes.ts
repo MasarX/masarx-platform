@@ -1,8 +1,9 @@
 // Mobile V2 design tokens — ported from the Claude Design handoff bundle
 // (project/screens/_kit.jsx) to TypeScript for the FieldOps RN runtime.
 //
-// Three theme variants are exposed (light, dark, hivis). High visibility is the
-// driver default; light and dark use the green shared by every MasarX app. Theme selection is a USER PREFERENCE persisted in canonical
+// Three theme variants are exposed (light, dark, hivis). All token names match
+// the design source exactly so screen ports can copy/paste mappings without
+// translation. Theme selection is a USER PREFERENCE persisted in canonical
 // KV (per AGENTS.md Mobile Field Ops Policy Contract — display preferences
 // are not policy-governed); resolve via mobile-v2-theme-context.
 
@@ -49,7 +50,7 @@ export interface MobileV2Theme {
   readonly infoSoft: string;
   /** Map base color (faux SVG map; production map renderer ignores). */
   readonly mapBg: string;
-  /** Live route line and current stop; draw it over a black casing. */
+  /** Route polyline color. */
   readonly mapRoute: string;
   /** Chrome surface (drawer header, accent app bars). */
   readonly chrome: string;
@@ -60,61 +61,61 @@ export interface MobileV2Theme {
 export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>> = Object.freeze({
   light: Object.freeze({
     name: "Field Light",
-    bg: "#FDFCFA",
+    bg: "#EEF4F0",
     surface: "#FFFFFF",
-    surfaceAlt: "#F4F2EF",
-    border: "#E3E1DE",
-    borderStrong: "#D3D1CD",
-    ink: "#12171B",
-    inkSoft: "#3E4349",
-    muted: "#53595F",
-    mutedSoft: "#6B7177",
-    accent: "#006A38",
-    accentSoft: "#D0F6DF",
+    surfaceAlt: "#E6EDE8",
+    border: "#DBE5DE",
+    borderStrong: "#C6D4CB",
+    ink: "#0A1F16",
+    inkSoft: "#40564A",
+    muted: "#52665A",
+    mutedSoft: "#5E7266",
+    accent: "#0B6442",
+    accentSoft: "#C9F0DA",
     accentInk: "#FFFFFF",
-    success: "#00632F",
-    successSoft: "#D0F6DF",
+    success: "#0B6442",
+    successSoft: "#C9F0DA",
     successInk: "#FFFFFF",
-    warning: "#743300",
-    warningSoft: "#FFEFCD",
-    danger: "#B3261E",
-    dangerSoft: "#FFE8E3",
+    warning: "#8A4100",
+    warningSoft: "#FFE3C2",
+    danger: "#A82210",
+    dangerSoft: "#FFD9D2",
     dangerInk: "#FFFFFF",
-    info: "#00457D",
-    infoSoft: "#E2F5FF",
-    mapBg: "#ECE9E4",
-    mapRoute: "#F5D90A",
-    chrome: "#0E1217",
-    onChrome: "#FFFFFF",
+    info: "#145496",
+    infoSoft: "#DDECFA",
+    mapBg: "#0B3B2A",
+    mapRoute: "#FFD91A",
+    chrome: "#062418",
+    onChrome: "#EAFAF1",
   }),
   dark: Object.freeze({
     name: "Field Dark",
-    bg: "#0B0E11",
-    surface: "#111418",
-    surfaceAlt: "#1A1E23",
-    border: "#202429",
-    borderStrong: "#30353B",
-    ink: "#E2E5E8",
-    inkSoft: "#D0D4D8",
-    muted: "#A7ABB0",
-    mutedSoft: "#8B9097",
-    accent: "#42B079",
-    accentSoft: "#06321D",
-    accentInk: "#000000",
-    success: "#85E6B0",
-    successSoft: "#06321D",
-    successInk: "#000000",
-    warning: "#FFC266",
-    warningSoft: "#2E2008",
-    danger: "#FF6A61",
-    dangerSoft: "#33100D",
-    dangerInk: "#000000",
-    info: "#7CC4EE",
-    infoSoft: "#0C2433",
-    mapBg: "#0E1217",
-    mapRoute: "#F5D90A",
-    chrome: "#020305",
-    onChrome: "#FFFFFF",
+    bg: "#07160F",
+    surface: "#0E2219",
+    surfaceAlt: "#183125",
+    border: "#213D30",
+    borderStrong: "#305040",
+    ink: "#EAFAF1",
+    inkSoft: "#ACC9B9",
+    muted: "#8CAB9A",
+    mutedSoft: "#7C9D8B",
+    accent: "#6FDCA6",
+    accentSoft: "rgba(111,220,166,0.16)",
+    accentInk: "#06180F",
+    success: "#6FDCA6",
+    successSoft: "rgba(111,220,166,0.14)",
+    successInk: "#06180F",
+    warning: "#FFB066",
+    warningSoft: "rgba(255,176,102,0.14)",
+    danger: "#FF8A75",
+    dangerSoft: "rgba(255,138,117,0.14)",
+    dangerInk: "#06180F",
+    info: "#86C0FF",
+    infoSoft: "rgba(134,192,255,0.14)",
+    mapBg: "#092D20",
+    mapRoute: "#FFD91A",
+    chrome: "#040F0A",
+    onChrome: "#EAFAF1",
   }),
   hivis: Object.freeze({
     name: "Field Hi-Vis",

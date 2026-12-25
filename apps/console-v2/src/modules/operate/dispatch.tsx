@@ -22,19 +22,14 @@ import {
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent,
-  type DragEvent,
-  type FormEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
-import { Chip, type ChipKind } from '@/components/Chip';
+import { type ChipKind } from '@/components/Chip';
 import {
   ConflictProvider,
-  ConflictSlot,
   ConflictToast,
   LiveChip,
   NewRowsStrip,
@@ -42,29 +37,20 @@ import {
   StaleLabel,
   useWritePause,
 } from '@/components/LiveStatus';
-import { ScopePill } from '@/components/ScopePill';
-import { LadderViz } from '@/components/LadderViz';
 import { PageHeader } from '@/components/PageHeader';
 import { KPICard } from '@/components/KPICard';
 import { Icon } from '@/components/Icon';
 import { StateView } from '@/components/StateView';
 import { Dot } from '@/components/Dot';
-import { ReferencePicker, type ReferenceSource } from '@/components/ReferencePicker';
-import {
-  RouteStopMap,
-  type RouteStopMapGeocode,
-  type RouteStopMapTileProvider,
-} from '@/components/RouteStopMap';
+import { ReferencePicker } from '@/components/ReferencePicker';
+import { type RouteStopMapGeocode } from '@/components/RouteStopMap';
 import {
   OpsScannerPanel,
   type OpsScannerCandidate,
   type OpsScannerMatch,
   type OpsScannerNoMatch,
 } from '@/components/OpsScannerPanel';
-import {
-  openShipmentContextDrawer,
-  type Shipment,
-} from '@/modules/operate/shipments';
+import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
 import {
   useDashboardKpis,
   useCompleteResourceList,
@@ -84,1262 +70,106 @@ import {
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import {
-  HOUR_MINUTE,
-  NUMERIC_DATE_TIME,
-  englishT,
-  englishTCount,
-  fill,
-  fillNodes,
-  useFmtList,
-  useI18n,
-  type FmtList,
-  type Translate,
-} from '@/lib/i18n';
-import { assignmentLabel, policyScopeLabel, stopKindLabel } from '@/lib/decision-labels';
+import { HOUR_MINUTE, fill, useFmtList, useI18n } from '@/lib/i18n';
+import { assignmentLabel, stopKindLabel } from '@/lib/decision-labels';
+import { humanizeToken } from '@/lib/display-text';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useEditConflict, useHeldRows } from './live-rows';
 import {
-  getCommandRegistry,
-  getLookups,
-  lookupRow,
   ui_get_resource_v1,
   ui_list_resource_complete,
   type RouteRunAssignmentResponseParams,
   type RouteRunAssignTarget,
-  type RouteStopReassignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
-import { formatRunDisplayId } from '@/lib/run-display-id';
 
-// W14-1 (OPERATIONS schema-drift cascade closeout) — RouteRunRow + RouteStopRow
-// now mirror the canonical `public.route_runs` and `public.route_stops`
-// columns exactly (no FE-invented fields). Backend SSOT:
-//   • public.route_runs   · supabase/migrations/202601231130_route_runs_foundation_v1.sql:70-99
-//   • public.route_stops  · supabase/migrations/202601231130_route_runs_foundation_v1.sql:192-219
-//
-// Per __audit__/SCHEMA-DRIFT/OPERATIONS.md §2-§3, the FE previously aliased:
-//   - run_id (REMOVE; canonical PK is `id`)
-//   - driver / vehicle (RENAME → driver_user_id / vehicle_id; the latter are uuid FKs)
-//   - stops / completed (REMOVE; computed by counting route_stops)
-//   - sla / eta / partner / risk / risk_note / cod_total (REMOVE; fictional)
-//   - recipient_name / district / cod_amount (REMOVE; resolve via shipments / addresses)
-//   - sla_tone / status / conflict / tags (REMOVE; computed/fictional)
-//   - window_start / window_end (RENAME → planned_window_*_at)
-//
-// Display values that previously came from these aliases now derive via:
-//   - Driver display name → `drivers` resource lookup keyed by driver_user_id.
-//   - Vehicle plate display → `vehicles` resource lookup keyed by vehicle_id.
-//   - Partner status → `route_run_assignments.assignment_mode === 'partner_fleet'`
-//     (canonical assignment SSOT, already wired via runAssignQuery).
-//   - Stop counts → useMemo aggregation over route_stops (per route_run_id).
-//   - COD float → useMemo aggregation over shipments table joined by stop.shipment_id.
-//   - Risk / risk_note → derived from the active route_run_assignment_events
-//     ledger (cancelled / handoff transitions surface a tone) and not part of
-//     the run row contract anymore.
-export interface RouteRunRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string;
-  branch_id?: string | null;
-  driver_user_id?: string | null;
-  vehicle_id?: string | null;
-  status: string;
-  planned_date?: string | null;
-  planned_start_at?: string | null;
-  planned_end_at?: string | null;
-  started_at?: string | null;
-  ended_at?: string | null;
-  metadata?: Record<string, unknown>;
-  created_at?: string;
-  updated_at?: string;
-}
-
-interface RouteStopReadbackState {
-  state: string;
-  reason_code: string | null;
-  closed_at: string | null;
-}
-
-interface RouteStopParcelReadbackState extends RouteStopReadbackState {
-  id: string;
-  hold_id?: string | null;
-  hold_status?: string | null;
-}
-
-export interface RouteStopRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string;
-  route_run_id: string;
-  client_id?: string;
-  shipment_id: string;
-  stop_kind?: string;
-  sequence_order: number;
-  planned_window_start_at?: string | null;
-  planned_window_end_at?: string | null;
-  load_scan_count?: number | string | null;
-  load_scan_status?: string | null;
-  last_load_scanned_at?: string | null;
-  metadata?: Record<string, unknown> & {
-    closeout?: RouteStopReadbackState & { allowed_actions: readonly string[] };
-    parcel_states?: ReadonlyArray<RouteStopParcelReadbackState>;
-  };
-  created_at?: string;
-  updated_at?: string;
-}
-
-// OPERATIONS REAUDIT D4 (W9-4) — three new row contracts mirror the canonical
-// table shape exactly (no FE-invented fields). Backend SSOT:
-//   • public.route_run_assignments         · 202604061430:49
-//   • public.route_run_assignment_events   · 202604061430:173
-//   • public.route_stop_reassignment_events · 202604101715:274
-export interface RouteRunAssignmentRow extends Record<string, unknown> {
-  id: string;
-  route_run_id: string;
-  assignment_status: string;
-  assignment_mode: string;
-  driver_user_id: string | null;
-  vehicle_id: string | null;
-  partner: { partner_id?: string | null; partner_name?: string | null } | null;
-  assignment_version: number;
-  assigned_at: string;
-  responded_by_user_id?: string | null;
-  acknowledged_at?: string | null;
-  accepted_at?: string | null;
-  refused_at?: string | null;
-  refusal_reason?: string | null;
-  response_notes?: string | null;
-  response_metadata?: Record<string, unknown>;
-}
-interface RouteRunAssignmentEventRow extends Record<string, unknown> {
-  id: string;
-  route_run_id: string;
-  assignment_version: number;
-  event_type: string;
-  from_status: string | null;
-  to_status: string;
-  assignment_mode: string;
-  actor_user_id: string | null;
-  notes: string | null;
-  created_at: string;
-}
-interface ScanOutGateSnapshot {
-  runId: string;
-  status: 'clear' | 'blocked';
-  expected: number;
-  scanned: number;
-  discrepancies: string[];
-  checkedAt: string;
-  fingerprint: string;
-}
-
-interface DispatchRefreshSnapshot {
-  runs: RouteRunRow[];
-  stops: RouteStopRow[];
-  runDirectory: RouteRunDirectoryRow[];
-  runAssignments: RouteRunAssignmentRow[];
-  runAssignmentEvents: RouteRunAssignmentEventRow[];
-  routeStopTasks: RouteStopTaskRow[];
-  activeRouteStopTasks: RouteStopTaskRow[];
-}
-
-export function routeStopLoadScanStatus(
-  stop: Pick<RouteStopRow, 'load_scan_count' | 'load_scan_status' | 'last_load_scanned_at'>,
-  t: Translate = englishT,
-  tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
-): { label: string; tone: ChipKind; scannedAt: string | null } {
-  const count = Number(stop.load_scan_count ?? 0);
-  const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
-  // The caller formats the instant in the app locale.
-  const last = stop.last_load_scanned_at ?? null;
-
-  if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
-  }
-  if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
-  }
-  if (rawStatus.includes('unexpected')) {
-    return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
-  }
-  return { label: t('dispatch.loadScan.missing'), tone: 'neutral', scannedAt: null };
-}
-
-export function routeStopDeliveryOption(
-  stop: Pick<RouteStopRow, 'metadata'>,
-  t: (path: string, fallback?: string) => string,
-): { label: string; tone: ChipKind; instruction: string | null } | null {
-  const option = objectRecord(stop.metadata?.recipient_delivery_option);
-  if (option?.option === 'branch_pickup') {
-    return { label: t('deliveryOption.branchPickup', 'Branch pickup'), tone: 'warn', instruction: null };
-  }
-  if (option?.option !== 'safe_place') return null;
-  const place = nonBlankText(option.place) ?? 'other';
-  return {
-    label: t('deliveryOption.safePlace', 'Safe place: {place}').replace('{place}', t(`deliveryOption.place.${place}`, place)),
-    tone: 'info',
-    instruction: place === 'other' ? nonBlankText(option.instruction) ?? null : null,
-  };
-}
-
-function objectRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
-export function routeStopCloseoutActionMatches(row: Record<string, unknown>, stopId: string): boolean {
-  const actionData = objectRecord(row.action_data);
-  const metadata = objectRecord(row.metadata) ?? actionData;
-  const taskPayload = objectRecord(row.task_event_payload);
-  const deliveryCompletion =
-    objectRecord(row.delivery_completion) ??
-    objectRecord(row.route_stop_completion) ??
-    objectRecord(actionData?.delivery_completion) ??
-    objectRecord(actionData?.route_stop_completion) ??
-    objectRecord(metadata?.delivery_completion) ??
-    objectRecord(metadata?.route_stop_completion) ??
-    objectRecord(taskPayload?.delivery_completion) ??
-    objectRecord(taskPayload?.route_stop_completion) ??
-    objectRecord(taskPayload?.delivery_attempt);
-  const routeStopId =
-    String(row.route_stop_id ?? '').trim() ||
-    String(deliveryCompletion?.route_stop_id ?? '').trim() ||
-    String(actionData?.route_stop_id ?? '').trim() ||
-    String(taskPayload?.route_stop_id ?? '').trim();
-  return routeStopId === stopId && Boolean(deliveryCompletion);
-}
-
-function booleanValue(value: unknown): boolean | null {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase();
-    if (normalized === 'true') return true;
-    if (normalized === 'false') return false;
-  }
-  return null;
-}
-
-function numberValue(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-export function routeStopPodProofRequirements(
-  policyValue: unknown,
-  t: Translate = englishT,
-  tCount: ReturnType<typeof useI18n>['tCount'] = englishTCount,
-): {
-  photoRequired: boolean;
-  signatureRequired: boolean;
-  otpRequired: boolean;
-  identityRequired: boolean;
-  minArtifactCount: number;
-  label: string;
-} {
-  const policy = objectRecord(policyValue);
-  const requirements = objectRecord(objectRecord(policy?.requirements)?.completed);
-  const photoRequired = booleanValue(requirements?.photo_required ?? requirements?.photo) ?? false;
-  const signatureRequired = booleanValue(requirements?.signature_required ?? requirements?.signature) ?? false;
-  const otpRequired = booleanValue(requirements?.otp_required ?? requirements?.otp) ?? false;
-  const identityRequired = booleanValue(requirements?.identity_confirmation_required) ?? false;
-  const minArtifactCount = numberValue(requirements?.min_artifact_count);
-  const labels = [
-    photoRequired ? t('dispatch.pod.photo') : null,
-    signatureRequired ? t('dispatch.pod.signature') : null,
-    otpRequired ? t('dispatch.pod.otp') : null,
-    identityRequired ? t('dispatch.pod.identity') : null,
-    minArtifactCount > 0
-      ? tCount('dispatch.pod.artifactCount', minArtifactCount)
-      : null,
-  ].filter(Boolean);
-  return {
-    photoRequired,
-    signatureRequired,
-    otpRequired,
-    identityRequired,
-    minArtifactCount,
-    label: labels.length
-      ? fill(t('dispatch.pod.requires'), { list: labels.join(t('dispatch.listSeparator')) })
-      : t('dispatch.pod.none'),
-  };
-}
-
-interface RouteStopReassignEventRow extends Record<string, unknown> {
-  id: string;
-  route_stop_id: string;
-  shipment_id: string;
-  source_route_run_id: string;
-  target_route_run_id: string;
-  event_type: string;
-  actor_user_id: string | null;
-  notes: string | null;
-  created_at: string;
-}
-
-// W24 — Paired projection view `public.v_route_run_directory`
-// (supabase/migrations/202604302240_v_route_run_directory.sql). Read-only
-// canonical SSOT for the FE-shaped derived projections (run_display_id,
-// branch_label / branch_code / branch_type, driver_label, vehicle_label,
-// stop_count + cod_total derived counters, assignment_status /
-// assignment_mode / assignment_version / partner_name / is_partner_run
-// from the active route_run_assignments row). The base `RouteRunRow` row
-// interface keeps canonical SSOT columns; this directory enriches the
-// surface through `useResourceList<RouteRunDirectoryRow>('route_run_directory')`
-// so production cutover is a single getSupabaseClient() branch flip — the
-// in-memory aggregations below remain a graceful fallback when the
-// projection query has not resolved yet.
-export interface RouteRunDirectoryRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string | null;
-  branch_id?: string | null;
-  driver_user_id?: string | null;
-  vehicle_id?: string | null;
-  status?: string | null;
-  planned_date?: string | null;
-  planned_start_at?: string | null;
-  planned_end_at?: string | null;
-  started_at?: string | null;
-  ended_at?: string | null;
-  metadata?: Record<string, unknown> | null;
-  created_at?: string | null;
-  updated_at?: string | null;
-  run_display_id?: string | null;
-  branch_label?: string | null;
-  branch_code?: string | null;
-  branch_type?: string | null;
-  driver_label?: string | null;
-  vehicle_label?: string | null;
-  stop_count?: number;
-  cod_total?: number;
-  assignment_id?: string | null;
-  assignment_status?: string | null;
-  assignment_mode?: string | null;
-  assignment_version?: number | null;
-  assignment_assigned_at?: string | null;
-  assignment_driver_user_id?: string | null;
-  assignment_vehicle_id?: string | null;
-  partner_payload?: Record<string, unknown> | null;
-  partner_name?: string | null;
-  is_partner_run?: boolean;
-}
-
-export function dispatchRunDriverLabel(
-  directory: RouteRunDirectoryRow | undefined,
-  run: Pick<RouteRunRow, 'driver_user_id'> | undefined,
-  driverDisplayName: (id: string | null | undefined) => string,
-): string {
-  const directoryLabel = String(directory?.driver_label ?? '').trim();
-  if (directoryLabel) return directoryLabel;
-  return driverDisplayName(run?.driver_user_id ?? directory?.driver_user_id ?? directory?.assignment_driver_user_id ?? null);
-}
-
-function nonBlankText(value: unknown): string | undefined {
-  const text = String(value ?? '').trim();
-  return text || undefined;
-}
-
-const ALTERNATE_CAPACITY_ASSIGNMENT_MODE = 'alternate_capacity_pool';
-
-export interface RouteRunAlternateCapacityRequest {
-  demandClass?: string;
-  marketplaceRequestId: string;
-}
-
-export function routeRunAlternateCapacityRequest(
-  run: Pick<RouteRunRow, 'metadata'> | null | undefined,
-): RouteRunAlternateCapacityRequest | null {
-  const metadata = run?.metadata;
-  const alternateCapacity =
-    metadata && typeof metadata === 'object' ? metadata.alternate_capacity : null;
-  if (!alternateCapacity || typeof alternateCapacity !== 'object') return null;
-  const raw = alternateCapacity as Record<string, unknown>;
-  const marketplaceRequestId = nonBlankText(raw.marketplace_request_id);
-  if (!marketplaceRequestId) return null;
-  return {
-    marketplaceRequestId,
-    demandClass: nonBlankText(raw.demand_class),
-  };
-}
-
-export function routeRunAssignmentModeIsPartner(mode: unknown): boolean {
-  const normalized = nonBlankText(mode);
-  return normalized ? lookupRow('route_assignment_mode', normalized)?.metadata?.is_partner === true : false;
-}
-
-type RouteAssignmentResponseAction =
-  | 'route_runs.acknowledge_assignment'
-  | 'route_runs.accept_assignment'
-  | 'route_runs.refuse_assignment';
-
-interface CommandRegistryRow extends Record<string, unknown> {
-  key: string;
-  label?: string;
-}
-
-function commandLabel(key: string, fallback: string): string {
-  const registry = getCommandRegistry() as CommandRegistryRow[] | { commands?: CommandRegistryRow[] };
-  const rows = Array.isArray(registry) ? registry : Array.isArray(registry?.commands) ? registry.commands : [];
-  return rows.find((row) => row.key === key)?.label ?? fallback;
-}
-
-function routeAssignmentResponseActionLabel(action: RouteAssignmentResponseAction, t: Translate = englishT): string {
-  switch (action) {
-    case 'route_runs.acknowledge_assignment':
-      return commandLabel(action, t('dispatch.responseAction.acknowledge'));
-    case 'route_runs.accept_assignment':
-      return commandLabel(action, t('dispatch.responseAction.accept'));
-    case 'route_runs.refuse_assignment':
-      return commandLabel(action, t('dispatch.responseAction.refuse'));
-    default:
-      return action;
-  }
-}
-
-function routeAssignmentExpectedStatus(action: RouteAssignmentResponseAction): string {
-  switch (action) {
-    case 'route_runs.acknowledge_assignment':
-      return 'acknowledged';
-    case 'route_runs.accept_assignment':
-      return 'accepted';
-    case 'route_runs.refuse_assignment':
-      return 'refused';
-    default:
-      return 'assigned';
-  }
-}
-
-function routeAssignmentResponseActions(
-  status: string | null | undefined,
-): RouteAssignmentResponseAction[] {
-  const normalized = String(status ?? '').toLowerCase();
-  if (normalized === 'assigned') {
-    return ['route_runs.acknowledge_assignment', 'route_runs.refuse_assignment'];
-  }
-  if (normalized === 'acknowledged') {
-    return ['route_runs.accept_assignment', 'route_runs.refuse_assignment'];
-  }
-  return [];
-}
-
-export function routeRunAssignmentResponseIsVisibleInDispatch(
-  runId: string,
-  expectedStatus: string,
-  assignments: Array<Pick<RouteRunAssignmentRow, 'route_run_id' | 'assignment_status'>>,
-  events: Array<Pick<RouteRunAssignmentEventRow, 'route_run_id' | 'to_status' | 'event_type'>>,
-): boolean {
-  const normalized = expectedStatus.toLowerCase();
-  return assignments.some((assignment) =>
-    assignment.route_run_id === runId &&
-    String(assignment.assignment_status ?? '').toLowerCase() === normalized,
-  ) && events.some((event) =>
-    event.route_run_id === runId &&
-    (
-      String(event.to_status ?? '').toLowerCase() === normalized ||
-      String(event.event_type ?? '').toLowerCase() === normalized
-    ),
-  );
-}
-
-export function routeStopReassignOwnerTargetForRun(
-  run: Pick<RouteRunRow, 'driver_user_id' | 'vehicle_id'> | null | undefined,
-  assignment?: Pick<RouteRunAssignmentRow, 'assignment_mode' | 'driver_user_id' | 'vehicle_id' | 'partner'> | null,
-  directory?: Pick<
-    RouteRunDirectoryRow,
-    | 'assignment_mode'
-    | 'assignment_driver_user_id'
-    | 'assignment_vehicle_id'
-    | 'driver_user_id'
-    | 'vehicle_id'
-    | 'partner_payload'
-    | 'partner_name'
-  > | null,
-): RouteStopReassignTarget | null {
-  const partnerPayload =
-    assignment?.partner && typeof assignment.partner === 'object'
-      ? assignment.partner
-      : directory?.partner_payload && typeof directory.partner_payload === 'object'
-        ? directory.partner_payload
-        : null;
-  const assignmentMode = nonBlankText(assignment?.assignment_mode ?? directory?.assignment_mode);
-  const partnerByLookup = routeRunAssignmentModeIsPartner(assignmentMode);
-  const partnerId = nonBlankText(partnerPayload?.partner_id);
-  const partnerName = nonBlankText(partnerPayload?.partner_name ?? directory?.partner_name);
-  if (partnerByLookup || partnerId || partnerName) {
-    const partnerTarget: RouteStopReassignTarget = {};
-    if (partnerId) partnerTarget.partner_id = partnerId;
-    if (partnerName) partnerTarget.partner_name = partnerName;
-    return partnerTarget.partner_id || partnerTarget.partner_name ? partnerTarget : null;
-  }
-
-  const driverId = nonBlankText(
-    assignment?.driver_user_id ??
-      directory?.assignment_driver_user_id ??
-      run?.driver_user_id ??
-      directory?.driver_user_id,
-  );
-  if (!driverId) return null;
-  const driverTarget: RouteStopReassignTarget = { driver_user_id: driverId };
-  const vehicleId = nonBlankText(
-    assignment?.vehicle_id ??
-      directory?.assignment_vehicle_id ??
-      run?.vehicle_id ??
-      directory?.vehicle_id,
-  );
-  if (vehicleId) driverTarget.vehicle_id = vehicleId;
-  return driverTarget;
-}
-
-function routeStopReassignResultTargetRunId(result: unknown): string | null {
-  if (!result || typeof result !== 'object') return null;
-  const record = result as Record<string, unknown>;
-  const direct = nonBlankText(record.target_route_run_id);
-  if (direct) return direct;
-  const items = Array.isArray(record.items) ? record.items : [];
-  const first = items[0];
-  if (!first || typeof first !== 'object') return null;
-  return nonBlankText((first as Record<string, unknown>).target_route_run_id) ?? null;
-}
-
-// W14-1 — sibling resource row shapes used for FE-side projection joins. Keep
-// these `Record<string, unknown>`-extensions narrow: they only declare the
-// fields we read here, so they tolerate the canonical column expansion.
-export interface DriverLookupRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string | null;
-  name?: string;
-  driver_code?: string | null;
-  phone?: string | null;
-  user_email?: string | null;
-  status?: string | null;
-  vehicle_id?: string;
-}
-export interface VehicleLookupRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string | null;
-  plate?: string;
-  plate_number?: string | null;
-  code?: string;
-  status?: string | null;
-  vehicle_type_label?: string | null;
-  type_name?: string | null;
-}
-export interface ShipmentCodLookupRow extends Record<string, unknown> {
-  id: string;
-  tracking_number?: string | null;
-  status?: string | null;
-  service_type?: string | null;
-  destination_address_id?: string | null;
-  address_id?: string | null;
-  recipient_address_id?: string | null;
-  cod_amount?: number | null;
-  cod_currency?: string | null;
-}
-
-function shipmentAddressIdForDispatchMap(shipment: ShipmentCodLookupRow | undefined): string | null {
-  return (
-    nonBlankText(shipment?.destination_address_id) ??
-    nonBlankText(shipment?.address_id) ??
-    nonBlankText(shipment?.recipient_address_id) ??
-    null
-  );
-}
-
-export interface BasketLookupRow extends Record<string, unknown> {
-  id: string;
-  organization_id?: string | null;
-  basket_type?: string | null;
-  state?: string | null;
-  current_count?: number | string | null;
-  capacity_count?: number | string | null;
-  barcode?: string | null;
-  code?: string | null;
-  label?: string | null;
-}
-export interface BasketItemLookupRow extends Record<string, unknown> {
-  id: string;
-  basket_id: string;
-  shipment_id: string;
-  removed_at?: string | null;
-}
-export interface RouteStopTaskRow extends Record<string, unknown> {
-  id: string;
-  task_id?: string;
-  task_type?: string;
-  task_type_key?: string;
-  resource_type?: string;
-  resource_id?: string;
-  shipment_id?: string;
-  status?: string;
-  status_reason?: string | null;
-  created_at?: string | null;
-  metadata?: Record<string, unknown>;
-}
-
-export function isDriverAssignableToRouteRun(
-  driver: { organization_id?: string | null; status?: string | null },
-  run: { organization_id?: string | null } | null | undefined,
-  activeTenantId?: string | null,
-): boolean {
-  const targetOrgId = run?.organization_id ?? activeTenantId ?? null;
-  if (targetOrgId && driver.organization_id && driver.organization_id !== targetOrgId) return false;
-  const status = String(driver.status ?? 'active').trim().toLowerCase();
-  return status === 'active';
-}
-
-export function routeRunAssignTargetForDriver(
-  driver: { id: string; vehicle_id?: string | null },
-  activeTenantId?: string | null,
-): RouteRunAssignTarget {
-  const target: RouteRunAssignTarget = { driver_user_id: driver.id };
-  const organizationId = nonBlankText(activeTenantId);
-  const vehicleId = nonBlankText(driver.vehicle_id);
-  if (organizationId) target.organization_id = organizationId;
-  if (vehicleId) target.vehicle_id = vehicleId;
-  return target;
-}
-
-export function routeRunDispatchGateFingerprint(
-  run: Pick<RouteRunRow, 'id' | 'driver_user_id' | 'vehicle_id'>,
-  assignment: Pick<
-    RouteRunAssignmentRow,
-    'assignment_status' | 'assignment_version' | 'driver_user_id' | 'vehicle_id'
-  > | null | undefined,
-  stopFingerprint: string,
-): string {
-  return [
-    run.id,
-    run.driver_user_id ?? '',
-    run.vehicle_id ?? '',
-    stopFingerprint,
-    assignment?.assignment_status ?? '',
-    assignment?.assignment_version ?? '',
-    assignment?.driver_user_id ?? '',
-    assignment?.vehicle_id ?? '',
-  ].join('::');
-}
-
-export function routeRunStopFingerprint(
-  stops: Array<Pick<RouteStopRow, 'id' | 'sequence_order' | 'shipment_id'>>,
-): string {
-  return stops
-    .map((s) => `${s.id}:${s.sequence_order}:${s.shipment_id}`)
-    .sort()
-    .join('|');
-}
-
-function isRouteStopExecuteTask(task: RouteStopTaskRow): boolean {
-  return (task.task_type ?? task.task_type_key) === 'route_stop_execute' && task.resource_type === 'route_stop';
-}
-
-export function routeRunAssignmentIsVisibleInDispatch(
-  runId: string,
-  stopIds: string[],
-  assignments: Array<Pick<RouteRunAssignmentRow, 'route_run_id' | 'assignment_status'>>,
-  tasks: Array<Pick<RouteStopTaskRow, 'task_type' | 'task_type_key' | 'resource_type' | 'resource_id'>>,
-): boolean {
-  const hasActiveAssignment = assignments.some((assignment) =>
-    assignment.route_run_id === runId &&
-    !['cancelled', 'canceled', 'completed'].includes(String(assignment.assignment_status ?? '').toLowerCase()),
-  );
-  if (!hasActiveAssignment) return false;
-  if (stopIds.length === 0) return true;
-  const executableStopIds = new Set(
-    tasks
-      .filter((task) =>
-        (task.task_type ?? task.task_type_key) === 'route_stop_execute' &&
-        task.resource_type === 'route_stop' &&
-        typeof task.resource_id === 'string',
-      )
-      .map((task) => task.resource_id as string),
-  );
-  return stopIds.every((stopId) => executableStopIds.has(stopId));
-}
-
-export function fieldopsReassignRequestsForRun(
-  runId: string,
-  tasks: RouteStopTaskRow[],
-): RouteStopTaskRow[] {
-  return tasks
-    .filter((task) => {
-      const metadata = objectRecord(task.metadata) ?? {};
-      const taskType = task.task_type ?? task.task_type_key;
-      const status = String(task.status ?? '').toLowerCase();
-      if (taskType !== 'dispatch_exception_review') return false;
-      if (task.resource_type !== 'route_stop') return false;
-      if (status === 'completed' || status === 'canceled' || status === 'cancelled') return false;
-      if (
-        booleanValue(metadata.mobile_v2_reassign_request) !== true &&
-        nonBlankText(metadata.fieldops_reassignment_request_id) === undefined
-      ) return false;
-      return (
-        nonBlankText(metadata.source_route_run_id) === runId ||
-        nonBlankText(metadata.route_run_id) === runId
-      );
-    })
-    .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
-}
-
-export function routeRunAlternateCapacityIsVisibleInDispatch(
-  runId: string,
-  assignments: Array<
-    Pick<RouteRunAssignmentRow, 'route_run_id' | 'assignment_status' | 'assignment_mode' | 'partner'>
-  >,
-  directoryRows: Array<
-    Pick<RouteRunDirectoryRow, 'id' | 'assignment_mode' | 'partner_name' | 'is_partner_run' | 'partner_payload'>
-  >,
-): boolean {
-  const assignment = assignments.find((row) =>
-    row.route_run_id === runId &&
-    row.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE &&
-    !['cancelled', 'canceled', 'completed', 'refused'].includes(String(row.assignment_status ?? '').toLowerCase()),
-  );
-  if (!assignment) return false;
-  const assignmentPartner = assignment.partner && typeof assignment.partner === 'object'
-    ? assignment.partner as Record<string, unknown>
-    : null;
-  const directory = directoryRows.find((row) => row.id === runId);
-  const directoryPartner = directory?.partner_payload && typeof directory.partner_payload === 'object'
-    ? directory.partner_payload as Record<string, unknown>
-    : null;
-  return (
-    directory?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE &&
-    (directory.is_partner_run === true || routeRunAssignmentModeIsPartner(directory.assignment_mode)) &&
-    Boolean(
-      nonBlankText(directory.partner_name) ||
-        nonBlankText(directoryPartner?.partner_name) ||
-        nonBlankText(directoryPartner?.partner_id) ||
-        nonBlankText(assignmentPartner?.partner_name) ||
-        nonBlankText(assignmentPartner?.partner_id),
-    )
-  );
-}
-
-export function routeRunDepartureConfirmedAt(
-  run: Pick<RouteRunRow, 'metadata'> | null | undefined,
-): string | null {
-  const departure = run?.metadata?.route_departure;
-  if (!departure || typeof departure !== 'object' || Array.isArray(departure)) return null;
-  const confirmedAt = (departure as Record<string, unknown>).confirmed_at;
-  return typeof confirmedAt === 'string' && confirmedAt.trim() ? confirmedAt : null;
-}
-
-interface MapPolicyValue {
-  tile_provider?: RouteStopMapTileProvider;
-  default_viewport?: {
-    minLat: number;
-    maxLat: number;
-    minLng: number;
-    maxLng: number;
-  };
-}
-
-// W54-C closure — strict no-fallback chip resolution. The helpers no
-// longer swallow a missing canonical row with a neutral default; they
-// surface `(missing)` markers directly so consumers render `danger`-toned
-// chips and operators see the gap. Mirrors AGENTS.md §2 (ZERO HARDCODING)
-// + §4 (SSOT) and aligns with the `lookupRow`-based pattern across
-// W54-A/B/D/E surfaces.
-function statusLabel(category: string, value: unknown): string {
-  const r = lookupRow(category, String(value)) as { label?: string } | null;
-  return r?.label ?? `${category}/${String(value)} (missing)`;
-}
-function statusTone(category: string, value: unknown): string {
-  const r = lookupRow(category, String(value)) as { tone?: string } | null;
-  // Missing canonical row → 'danger' so the consumer chip surfaces the
-  // gap loudly; downstream chip rendering also injects the (missing)
-  // marker via statusLabel.
-  return r?.tone ?? 'danger';
-}
-
-function taskActionNextStatus(kind: string): string {
-  const row = lookupRow('task_action_kind', kind) as
-    | { next_status?: string; metadata?: { next_status?: string } }
-    | null;
-  return row?.next_status ?? row?.metadata?.next_status ?? '';
-}
-
-export interface LookupOptionWithMetadata {
-  value: string;
-  label: string;
-  metadata?: Record<string, unknown>;
-}
-
-function sortedLookupOptions(category: string): LookupOptionWithMetadata[] {
-  return getLookups(category)
-    .slice()
-    .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
-    .map((row) => ({ value: row.value, label: row.label, metadata: row.metadata }));
-}
-
-function defaultLookupValue(category: string): string {
-  const rows = getLookups(category)
-    .slice()
-    .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
-  return rows.find((row) => row.is_default)?.value ?? rows[0]?.value ?? '';
-}
-
-function parseBoxNumbers(raw: string): number[] | undefined {
-  const tokens = raw.split(/[,\s]+/).map((token) => token.trim()).filter(Boolean);
-  if (!tokens.length) return undefined;
-  return tokens.map((token) => {
-    const n = Number(token);
-    if (!Number.isInteger(n) || n <= 0) throw new Error('Delivered box numbers must be positive integers');
-    return n;
-  });
-}
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function cleanOptionalText(raw: string | null | undefined): string | null {
-  const value = String(raw ?? '').trim();
-  return value ? value : null;
-}
-
-export function sanitizeLast4(raw: string | null | undefined): string | null {
-  const value = String(raw ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
-  return value ? value.slice(-4) : null;
-}
-
-function parseOptionalUuid(raw: string | null | undefined, label: string): string | null {
-  const value = cleanOptionalText(raw);
-  if (!value) return null;
-  if (!UUID_PATTERN.test(value)) throw new Error(`${label} must be a valid UUID`);
-  return value.toLowerCase();
-}
-
-export function parseProofGeostamp(
-  latitudeRaw: string | null | undefined,
-  longitudeRaw: string | null | undefined,
-  accuracyRaw?: string | null,
-): Record<string, number> | null {
-  const latitudeText = cleanOptionalText(latitudeRaw);
-  const longitudeText = cleanOptionalText(longitudeRaw);
-  const accuracyText = cleanOptionalText(accuracyRaw);
-  if (!latitudeText && !longitudeText && !accuracyText) return null;
-  if (!latitudeText || !longitudeText) throw new Error('Proof geostamp requires both latitude and longitude');
-  const latitude = Number(latitudeText);
-  const longitude = Number(longitudeText);
-  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
-    throw new Error('Proof latitude must be between -90 and 90');
-  }
-  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-    throw new Error('Proof longitude must be between -180 and 180');
-  }
-  const geostamp: Record<string, number> = { latitude, longitude };
-  if (accuracyText) {
-    const accuracyM = Number(accuracyText);
-    if (!Number.isFinite(accuracyM) || accuracyM < 0) {
-      throw new Error('Proof accuracy must be a non-negative number');
-    }
-    geostamp.accuracy_m = accuracyM;
-  }
-  return geostamp;
-}
-
-function paymentDiscrepancyKind(outcome: string, variance: number): string {
-  if (outcome === 'refused') return 'refused';
-  if (variance > 0) return 'shortfall';
-  if (variance < 0) return 'over_collection';
-  return 'matched';
-}
-
-export function routeStopCodPreview(
-  expectedCod: number | null | undefined,
-  currency: string | null | undefined,
-  paymentOutcome?: string,
-  paymentAmount?: string,
-  receiptContext?: string,
-  t: Translate = englishT,
-): { label: string; tone: ChipKind; varianceAmount: number; discrepancyKind: string; hasDiscrepancy: boolean } {
-  const expected = Number(expectedCod ?? 0);
-  const iso = String(currency ?? '').trim() || 'COD'; // i18n-literal-ok: currency code placeholder
-  if (!Number.isFinite(expected) || expected <= 0) {
-    return {
-      label: t('dispatch.cod.none'),
-      tone: 'neutral',
-      varianceAmount: 0,
-      discrepancyKind: 'not_required',
-      hasDiscrepancy: false,
-    };
-  }
-  const outcome = cleanOptionalText(paymentOutcome);
-  const amountText = cleanOptionalText(paymentAmount);
-  const collected = outcome === 'collected' && amountText ? Number(amountText) : 0;
-  const varianceAmount = expected - (Number.isFinite(collected) ? collected : 0);
-  const discrepancyKind = outcome ? paymentDiscrepancyKind(outcome, varianceAmount) : 'pending';
-  const hasDiscrepancy = outcome === 'refused' || varianceAmount !== 0;
-  if (!outcome) {
-    return {
-      label: fill(t('dispatch.cod.selectOutcome'), { iso, amount: expected }),
-      tone: 'warn',
-      varianceAmount: expected,
-      discrepancyKind,
-      hasDiscrepancy: true,
-    };
-  }
-  if (outcome === 'refused') {
-    return {
-      label: fill(t('dispatch.cod.refused'), { iso, amount: expected }),
-      tone: 'danger',
-      varianceAmount: expected,
-      discrepancyKind,
-      hasDiscrepancy: true,
-    };
-  }
-  if (!amountText) {
-    return {
-      label: fill(t('dispatch.cod.enterAmount'), { iso, amount: expected }),
-      tone: 'warn',
-      varianceAmount: expected,
-      discrepancyKind,
-      hasDiscrepancy: true,
-    };
-  }
-  if (!cleanOptionalText(receiptContext)) {
-    return {
-      label: fill(t('dispatch.cod.addReceipt'), { iso, amount: expected }),
-      tone: 'warn',
-      varianceAmount,
-      discrepancyKind,
-      hasDiscrepancy: varianceAmount !== 0,
-    };
-  }
-  if (varianceAmount === 0) {
-    return {
-      label: fill(t('dispatch.cod.matched'), { iso, amount: expected }),
-      tone: 'good',
-      varianceAmount,
-      discrepancyKind,
-      hasDiscrepancy,
-    };
-  }
-  return {
-    label: fill(t(discrepancyKind === 'shortfall' ? 'dispatch.cod.shortfall' : 'dispatch.cod.overCollection'), {
-      iso,
-      amount: Math.abs(varianceAmount),
-    }),
-    tone: 'danger',
-    varianceAmount,
-    discrepancyKind,
-    hasDiscrepancy,
-  };
-}
-
-export interface RouteStopCloseoutPayloadArgs {
-  stopId: string;
-  shipmentId: string;
-  completionKind?: string;
-  failureReason?: string;
-  deliveredBoxNumbers?: string;
-  expectedCod?: number | null;
-  currency?: string | null;
-  paymentOutcome?: string;
-  paymentMethod?: string;
-  paymentAmount?: string;
-  receiptContext?: string;
-  notes?: string;
-  handoverMode?: string;
-  handoverModeRow?: LookupOptionWithMetadata | null;
-  recipientName?: string;
-  recipientClass?: string;
-  recipientIdentityKind?: string;
-  recipientIdentityLast4?: string;
-  otpLast4?: string;
-  signatureArtifactId?: string;
-  photoArtifactId?: string;
-  capturedAt?: string;
-  latitude?: string;
-  longitude?: string;
-  accuracyM?: string;
-}
-
-export function buildRouteStopCloseoutPayload(args: RouteStopCloseoutPayloadArgs): {
-  payload: Record<string, unknown>;
-  deliveryCompletion: Record<string, unknown>;
-  paymentCollection: Record<string, unknown> | null;
-} {
-  const completionKind = cleanOptionalText(args.completionKind);
-  const failureReason = cleanOptionalText(args.failureReason);
-  if (!completionKind && !failureReason) throw new Error('Completion kind or failure reason is required');
-  const delivered = parseBoxNumbers(args.deliveredBoxNumbers ?? '');
-  const amount = cleanOptionalText(args.paymentAmount) ? Number(args.paymentAmount) : null;
-  if (amount != null && (!Number.isFinite(amount) || amount <= 0)) {
-    throw new Error('Collected amount must be greater than zero');
-  }
-
-  const expectedCod = Number(args.expectedCod ?? 0);
-  if (!Number.isFinite(expectedCod) || expectedCod < 0) {
-    throw new Error('Expected COD must be a non-negative number');
-  }
-  const paymentOutcome = cleanOptionalText(args.paymentOutcome);
-  const paymentMethod = cleanOptionalText(args.paymentMethod);
-  const receiptContext = cleanOptionalText(args.receiptContext);
-  const hasExpectedCod = expectedCod > 0;
-  const hasPaymentInput = Boolean(paymentOutcome || paymentMethod || cleanOptionalText(args.paymentAmount) || receiptContext);
-  const isFailedAttempt = Boolean(failureReason);
-  if (!hasExpectedCod && hasPaymentInput) {
-    throw new Error('COD payment details are only allowed when this stop has expected COD');
-  }
-  if (!isFailedAttempt && hasExpectedCod && !paymentOutcome) {
-    throw new Error('Payment outcome is required for COD closeout');
-  }
-  if (!isFailedAttempt && paymentOutcome === 'collected') {
-    if (!paymentMethod) throw new Error('Payment method is required when COD is collected');
-    if (amount == null) throw new Error('Collected amount is required when COD is collected');
-    if (!receiptContext) throw new Error('Receipt context is required when COD is collected');
-  }
-  const varianceAmount = !isFailedAttempt && hasExpectedCod ? expectedCod - (paymentOutcome === 'collected' ? amount ?? 0 : 0) : 0;
-  const discrepancyKind = paymentOutcome ? paymentDiscrepancyKind(paymentOutcome, varianceAmount) : null;
-  const failedAttemptPaymentCollection = isFailedAttempt && hasExpectedCod
-    ? {
-        required: true,
-        outcome: 'refused',
-        method: null,
-        expected_amount: expectedCod,
-        collected_amount: 0,
-        variance_amount: expectedCod,
-        has_discrepancy: true,
-        discrepancy_kind: 'refused',
-        currency: args.currency ?? null,
-        receipt_context: receiptContext,
-      }
-    : null;
-  const paymentCollection = failedAttemptPaymentCollection ?? (!isFailedAttempt && hasExpectedCod
-    ? {
-        required: true,
-        outcome: paymentOutcome,
-        method: paymentOutcome === 'collected' ? paymentMethod : null,
-        expected_amount: expectedCod,
-        collected_amount: paymentOutcome === 'collected' ? amount ?? 0 : 0,
-        variance_amount: varianceAmount,
-        has_discrepancy: paymentOutcome === 'refused' || varianceAmount !== 0,
-        discrepancy_kind: discrepancyKind,
-        currency: args.currency ?? null,
-        receipt_context: receiptContext,
-      }
-    : null);
-
-  const handoverMode = cleanOptionalText(args.handoverMode);
-  const recipientName = cleanOptionalText(args.recipientName);
-  const recipientClass = cleanOptionalText(args.recipientClass);
-  const recipientIdentityKind = cleanOptionalText(args.recipientIdentityKind);
-  const recipientIdentityLast4 = sanitizeLast4(args.recipientIdentityLast4);
-  if ((recipientIdentityKind && !recipientIdentityLast4) || (!recipientIdentityKind && recipientIdentityLast4)) {
-    throw new Error('Recipient identity proof requires both identity type and last 4');
-  }
-  const otpLast4 = sanitizeLast4(args.otpLast4);
-  const signatureArtifactId = parseOptionalUuid(args.signatureArtifactId, 'Signature artifact ID');
-  const photoArtifactId = parseOptionalUuid(args.photoArtifactId, 'Photo artifact ID');
-  const requiresSignature = Boolean(args.handoverModeRow?.metadata?.requires_signature);
-  if (!isFailedAttempt && requiresSignature && !signatureArtifactId) {
-    throw new Error(`${args.handoverModeRow?.label ?? handoverMode ?? 'Selected handover mode'} requires a signature artifact ID`);
-  }
-  const artifactIds = [signatureArtifactId, photoArtifactId].filter(Boolean) as string[];
-  const capturedAt = cleanOptionalText(args.capturedAt);
-  const geostamp = parseProofGeostamp(args.latitude, args.longitude, args.accuracyM);
-  const completionNotes = cleanOptionalText(args.notes);
-
-  const deliveryProofDetails = {
-    ...(handoverMode ? { handover_mode: handoverMode } : {}),
-    ...(recipientName ? { recipient_name: recipientName } : {}),
-    ...(recipientClass ? { recipient_class: recipientClass } : {}),
-    ...(recipientIdentityKind && recipientIdentityLast4
-      ? {
-          recipient_identity_kind: recipientIdentityKind,
-          recipient_identity_last4: recipientIdentityLast4,
-        }
-      : {}),
-    ...(otpLast4 ? { otp_confirmed: true, otp_last4: otpLast4 } : {}),
-    ...(signatureArtifactId ? { signature_artifact_id: signatureArtifactId } : {}),
-    ...(photoArtifactId ? { photo_artifact_id: photoArtifactId } : {}),
-    ...(artifactIds.length ? { artifact_ids: artifactIds } : {}),
-    ...(capturedAt ? { captured_at: capturedAt } : {}),
-    ...(geostamp ? { geostamp } : {}),
-  };
-  const exceptionProofDetails = {
-    ...(artifactIds.length ? { artifact_ids: artifactIds } : {}),
-    ...(capturedAt ? { captured_at: capturedAt } : {}),
-    ...(geostamp ? { geostamp } : {}),
-  };
-  const proofDetails = isFailedAttempt ? exceptionProofDetails : deliveryProofDetails;
-  const pod = {
-    completion_kind: completionKind ?? (isFailedAttempt ? 'not_delivered' : undefined),
-    ...proofDetails,
-  };
-
-  const exceptionEvidence = isFailedAttempt
-    ? {
-        ...(completionNotes ? { notes: completionNotes } : {}),
-        ...(capturedAt ? { captured_at: capturedAt } : {}),
-        ...(geostamp ? { geostamp } : {}),
-        proof_artifact_count: artifactIds.length,
-      }
-    : null;
-  const deliveryAttempt = isFailedAttempt
-    ? {
-        outcome: 'not_delivered',
-        reason: failureReason,
-        dispatch_exception_reason: failureReason,
-        exception_reason: failureReason,
-        attempted_at: capturedAt || new Date().toISOString(),
-        ...(artifactIds.length ? { artifact_ids: artifactIds } : {}),
-        ...(exceptionEvidence ? { exception_evidence: exceptionEvidence } : {}),
-        route_stop_outcome: 'attempted',
-      }
-    : null;
-
-  const deliveryCompletion = {
-    completion_kind: completionKind ?? 'not_delivered',
-    ...(delivered ? { delivered_box_numbers: delivered } : {}),
-    ...(paymentCollection ? { payment_collection: paymentCollection } : {}),
-    ...(completionNotes ? { notes: completionNotes, completion_notes: completionNotes } : {}),
-    ...(failureReason ? { status_reason: failureReason, exception_reason: failureReason } : {}),
-    ...(deliveryAttempt ? { delivery_attempt: deliveryAttempt } : {}),
-    ...proofDetails,
-    pod,
-  };
-
-  const payload = {
-    route_stop_id: args.stopId,
-    shipment_id: args.shipmentId,
-    route_stop_completion: deliveryCompletion,
-    ...(isFailedAttempt ? {} : { delivery_completion: deliveryCompletion }),
-    completion_kind: completionKind ?? 'not_delivered',
-    ...(failureReason
-      ? {
-          status_reason: failureReason,
-          outcome_reason: failureReason,
-          exception_reason: failureReason,
-          delivery_attempt: deliveryAttempt,
-          exception_evidence: exceptionEvidence,
-          ...(hasExpectedCod ? { payment_outcome: 'refused' } : {}),
-        }
-      : {}),
-    ...(paymentCollection ? { payment_collection: paymentCollection } : {}),
-    ...proofDetails,
-    pod,
-  };
-  return { payload, deliveryCompletion, paymentCollection };
-}
-
-export function routeStopCloseoutDisabledReason(args: {
-  task: unknown | null | undefined;
-  departureConfirmedAt: string | null | undefined;
-  pending?: boolean;
-}, t: Translate = englishT): string | null {
-  if (!args.task) return t('dispatch.closeoutReason.notReady');
-  const status = String((args.task as Record<string, unknown>).status ?? '').trim().toLowerCase();
-  if (['completed', 'closed', 'resolved', 'done'].includes(status)) return t('dispatch.closeoutReason.alreadyClosed');
-  if (['cancelled', 'canceled', 'void', 'rejected'].includes(status)) return t('dispatch.closeoutReason.notActionable');
-  if (!args.departureConfirmedAt) return t('dispatch.closeoutReason.confirmDeparture');
-  if (args.pending) return t('dispatch.closeoutReason.saving');
-  return null;
-}
-
-// W14-1 — prefer the directory's projected `run_display_id`; fall back to the
-// same shared formatter the projection uses so the chip never changes shape.
-function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow | null | undefined): string {
-  const projected = typeof directory?.run_display_id === 'string' ? directory.run_display_id.trim() : '';
-  return projected || formatRunDisplayId(id);
-}
-
-// CLAIM-OPERATIONS-WIRING (Phase C1) — COD float limit reads from the
-// canonical `cod.float.max_per_driver` settings category (seed sv_160 /
-// sv_161; AGENTS.md ladder). NO fallback constants — when the resolver
-// cannot deliver a numeric value, the COD float card surfaces a loud
-// error StateView instead of substituting a literal limit.
-
-function shipmentShortLabel(id: string | null | undefined, t: Translate = englishT): string {
-  const suffix = String(id ?? '').slice(-6).toUpperCase();
-  return suffix ? fill(t('dispatch.shipmentShort'), { suffix }) : t('dispatch.shipmentBare');
-}
-
-function dispatchReadErrorMessage(reason: unknown, t: Translate = englishT): string {
-  return reason instanceof Error && reason.message
-    ? reason.message
-    : t('dispatch.readError');
-}
-
-function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate, fmtList: FmtList): string {
-  const message = reason instanceof Error ? reason.message : String(reason ?? '');
-  const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t, fmtList);
-  if (departureScanOutMessage) return departureScanOutMessage;
-  return reason instanceof Error && reason.message
-    ? reason.message
-    : fallback;
-}
-
-function dispatchDepartureScanOutErrorMessage(message: string, t: Translate, fmtList: FmtList): string | null {
-  const missing = dispatchBracketedValues(message, 'missing_route_stop_ids');
-  const duplicate = dispatchBracketedValues(message, 'duplicate_route_stop_ids');
-  const unexpected = dispatchBracketedValues(message, 'unexpected_barcodes');
-  if (!missing.length && !duplicate.length && !unexpected.length) return null;
-  const details = [
-    missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: fmtList(missing) }) : null,
-    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: fmtList(duplicate) }) : null,
-    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: fmtList(unexpected) }) : null,
-  ].filter(Boolean);
-  return fill(t('dispatch.departureBlocked.message'), { details: details.join(t('dispatch.departureBlocked.separator')) });
-}
-
-function dispatchBracketedValues(message: string, key: string): string[] {
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`${escapedKey}\\s*\\[([^\\]]*)\\]`).exec(message);
-  if (!match) return [];
-  return match[1]
-    .split(',')
-    .map((part) => part.trim().replace(/^["']|["']$/g, '').trim())
-    .filter(Boolean);
-}
-
-function dispatchText(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
-}
-
-function routeRunTenantActionDisabledReason(
-  run: Pick<RouteRunRow, 'organization_id'> | null | undefined,
-  activeTenantId: string | null | undefined,
-  t: Translate = englishT,
-): string | undefined {
-  const runOrgId = dispatchText(run?.organization_id);
-  const activeId = dispatchText(activeTenantId);
-  if (runOrgId && activeId && runOrgId !== activeId) {
-    return t('dispatch.tenant.run');
-  }
-  return undefined;
-}
-
-function routeStopTenantActionDisabledReason(
-  stop: Pick<RouteStopRow, 'organization_id'> | null | undefined,
-  run: Pick<RouteRunRow, 'organization_id'> | null | undefined,
-  activeTenantId: string | null | undefined,
-  t: Translate = englishT,
-): string | undefined {
-  const stopOrgId = dispatchText(run?.organization_id) ?? dispatchText(stop?.organization_id);
-  const activeId = dispatchText(activeTenantId);
-  if (stopOrgId && activeId && stopOrgId !== activeId) {
-    return t('dispatch.tenant.stop');
-  }
-  return undefined;
-}
+import {
+  ALTERNATE_CAPACITY_ASSIGNMENT_MODE,
+  type BasketItemLookupRow,
+  type BasketLookupRow,
+  dispatchMutationErrorMessage,
+  dispatchReadErrorMessage,
+  type DispatchRefreshSnapshot,
+  dispatchRunDriverLabel,
+  shipmentShortLabel,
+  type DispatchRunView,
+  type DispatchStopView,
+  dispatchText,
+  type DriverLookupRow,
+  isDriverAssignableToRouteRun,
+  isRouteStopExecuteTask,
+  type MapPolicyValue,
+  nonBlankText,
+  objectRecord,
+  routeAssignmentExpectedStatus,
+  type RouteAssignmentResponseAction,
+  routeAssignmentResponseActionLabel,
+  routeRunAlternateCapacityIsVisibleInDispatch,
+  routeRunAlternateCapacityRequest,
+  type RouteRunAssignmentEventRow,
+  routeRunAssignmentIsVisibleInDispatch,
+  routeRunAssignmentModeIsPartner,
+  routeRunAssignmentResponseIsVisibleInDispatch,
+  type RouteRunAssignmentRow,
+  routeRunAssignTargetForDriver,
+  routeRunDepartureConfirmedAt,
+  routeRunDirectoryDisplayId,
+  type RouteRunDirectoryRow,
+  routeRunDispatchGateFingerprint,
+  routeRunIsFinished,
+  type RouteRunRow,
+  routeRunStopFingerprint,
+  routeRunTenantActionDisabledReason,
+  routeStopCloseoutActionMatches,
+  routeStopCloseoutDisabledReason,
+  routeStopDeliveryOption,
+  routeStopIsLoaded,
+  routeStopLoadScanStatus,
+  routeStopPodProofRequirements,
+  type RouteStopReassignEventRow,
+  routeStopReassignOwnerTargetForRun,
+  routeStopReassignResultTargetRunId,
+  routeStopResult,
+  type RouteStopRow,
+  type RouteStopTaskRow,
+  routeStopTenantActionDisabledReason,
+  type ScanOutGateSnapshot,
+  shipmentAddressIdForDispatchMap,
+  type ShipmentCodLookupRow,
+  type ShipmentContactLookupRow,
+  statusLabel,
+  statusTone,
+  type VehicleLookupRow,
+} from './dispatch-model';
+import { openStopCloseoutModal } from './dispatch-stop-closeout';
+import { DispatchRunMap } from './dispatch-run-map';
+import { DispatchMovePanel } from './dispatch-move-panel';
+import { RunList } from './dispatch-runs-pane';
+import {
+  AssignmentRefusalForm,
+  RunAssignment,
+  RunDriverRequests,
+  RunLimits,
+  RunRulesAndHistory,
+} from './dispatch-run-side';
+import type { DispatchStopAction } from './dispatch-stop-actions';
+import { RunHeader, RunLoadBar, StopsEmpty, StopsTable } from './dispatch-stops-pane';
+import './dispatch.css';
+
+export * from './dispatch-model';
 
 const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 // Matches AppShell.tsx, shell.css, components.css and DESIGN.md phone breakpoint.
 const PHONE_QUERY = '(max-width: 720px)';
-export type DispatchPhonePane = 'runs' | 'map' | 'stop';
+export type DispatchPhonePane = 'runs' | 'stops' | 'map' | 'limits' | 'history';
 const DispatchPhoneBoard = lazy(() => import('./dispatch-phone-board'));
 const DispatchContextDrawer = lazy(() => import('./dispatch-context-drawer'));
 
 export function DispatchModule() {
   const fieldId = useId();
-  const { t, tCount, fmtCurrency, fmtNumber, fmtTime, fmtTimeRange } = useI18n();
+  const { t, tCount, fmtNumber, fmtTime } = useI18n();
   const { scope, user } = useIdentity();
   const fmtList = useFmtList();
   const queryClient = useQueryClient();
@@ -1539,24 +369,20 @@ export function DispatchModule() {
     typeof window !== 'undefined' ? (window.matchMedia?.(PHONE_QUERY).matches ?? false) : false,
   );
   const [phonePane, setPhonePane] = useState<DispatchPhonePane>('runs');
-  const [pickedStopId, setPickedStopId] = useState<string | null | undefined>(undefined);
-  const [phoneReassignOpen, setPhoneReassignOpen] = useState<boolean>(false);
-  const [dndOver, setDndOver] = useState<string | null>(null);
+  const [openStopId, setOpenStopId] = useState<string | null>(null);
   const [selectedStops, setSelectedStops] = useState<Set<string>>(new Set());
-  const [bulkMoveTargetRunId, setBulkMoveTargetRunId] = useState('');
+  const [moveTargetRunId, setMoveTargetRunId] = useState('');
+  // 'focus' when a button opened it, 'open' when it appeared because a stop was ticked.
+  const [movePanel, setMovePanel] = useState<null | 'open' | 'focus'>(null);
   const [scanOutGateByRunId, setScanOutGateByRunId] = useState<Record<string, ScanOutGateSnapshot>>({});
   const focusedRouteStopRef = useRef<string | null>(null);
-  // The picker drives both the bulk stop reassign flow AND the per-run driver
-  // assign flow (CLAIM-OPERATIONS-WIRING Phase C1).
-  const [picker, setPicker] = useState<null | { kind: 'bulk' } | { kind: 'assign-driver'; runId: string }>(null);
+  const [assignDriverRunId, setAssignDriverRunId] = useState<string | null>(null);
   const assignableDrivers = useMemo<DriverLookupRow[]>(() => {
-    const selectedRun = picker?.kind === 'assign-driver'
-      ? runs.find((run) => run.id === picker.runId)
-      : null;
+    const selectedRun = runs.find((run) => run.id === assignDriverRunId) ?? null;
     return drivers.filter((driver) =>
       isDriverAssignableToRouteRun(driver, selectedRun, scope.tenant?.id ?? null),
     );
-  }, [drivers, picker, runs, scope.tenant?.id]);
+  }, [assignDriverRunId, drivers, runs, scope.tenant?.id]);
 
   useEffect(() => {
     const query = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined;
@@ -1656,6 +482,17 @@ export function DispatchModule() {
     }
     return m;
   }, [stops]);
+  const stopProgressByRunId = useMemo(() => {
+    const m = new Map<string, { total: number; loaded: number; closed: number }>();
+    for (const stop of stops) {
+      const counts = m.get(stop.route_run_id) ?? { total: 0, loaded: 0, closed: 0 };
+      counts.total += 1;
+      if (routeStopIsLoaded(stop)) counts.loaded += 1;
+      if (routeStopResult(stop, routeStopTaskByStopId.get(stop.id))) counts.closed += 1;
+      m.set(stop.route_run_id, counts);
+    }
+    return m;
+  }, [stops, routeStopTaskByStopId]);
   const codTotalByRunId = useMemo<Map<string, number>>(() => {
     const m = new Map<string, number>();
     for (const s of stops) {
@@ -1697,15 +534,15 @@ export function DispatchModule() {
     (uid: string | null | undefined): string => {
       if (!uid) return '—';
       const d = driverByUserId.get(uid);
-      return d?.name ?? `Driver ${uid}`;
+      return d?.name ?? t('dispatch.driverFallback');
     },
-    [driverByUserId],
+    [driverByUserId, t],
   );
   const vehicleDisplayLabel = useCallback(
     (vid: string | null | undefined): string => {
       if (!vid) return '—';
       const v = vehicleById.get(vid);
-      return v?.plate_number ?? v?.plate ?? v?.code ?? fill(t('dispatch.vehicleFallback'), { id: vid });
+      return v?.plate_number ?? v?.plate ?? v?.code ?? t('dispatch.vehicleFallback');
     },
     [vehicleById, t],
   );
@@ -1748,9 +585,9 @@ export function DispatchModule() {
     if (!stop) return;
     focusedRouteStopRef.current = focus;
     setActiveRunId(stop.route_run_id);
-    setPickedStopId(stop.id);
-    setSelectedStops(new Set([stop.id]));
-    if (isPhone) setPhonePane('stop');
+    setOpenStopId(stop.id);
+    if (isPhone) setPhonePane('stops');
+    else setSelectedStops(new Set([stop.id]));
   }, [focusParam, isPhone, stops]);
 
   // No active run until both core reads are in, so no action or restriction shows early.
@@ -1821,6 +658,16 @@ export function DispatchModule() {
   const activeShipmentRowsQuery = useResourceRowsByIds<ShipmentCodLookupRow>('shipments', activeShipmentIds, {
     enabled: activeShipmentIds.length > 0,
   });
+  // Recipient and city come from the shipment directory; `shipments` rows only hold their ids.
+  const activeShipmentContactsQuery = useResourceRowsByIds<ShipmentContactLookupRow>(
+    'shipment_directory',
+    activeShipmentIds,
+    { enabled: activeShipmentIds.length > 0 },
+  );
+  const shipmentContactById = useMemo(
+    () => new Map((activeShipmentContactsQuery.data?.rows ?? []).map((row) => [row.id, row])),
+    [activeShipmentContactsQuery.data?.rows],
+  );
   const activeRouteStopTasksQuery = useResourceListsByFilters<RouteStopTaskRow>(
     'tasks',
     activeStopIds.map((stopId) => ({
@@ -1844,6 +691,7 @@ export function DispatchModule() {
     (stopReassignEventsQuery.isError ? stopReassignEventsQuery.error : null) ??
     (routeStopTasksQuery.isError ? routeStopTasksQuery.error : null) ??
     (activeShipmentRowsQuery.isError ? activeShipmentRowsQuery.error : null) ??
+    (activeShipmentContactsQuery.isError ? activeShipmentContactsQuery.error : null) ??
     (activeRouteStopTasksQuery.isError ? activeRouteStopTasksQuery.error : null);
   const activeShipmentCodById = useMemo(() => {
     const m = new Map(shipmentCodById);
@@ -1867,7 +715,7 @@ export function DispatchModule() {
         id: stop.id,
         kind: 'shipment',
         kindLabel: t('dispatch.scanner.kindShipment'),
-        label: ship?.tracking_number ?? String(stop.shipment_id).slice(0, 14),
+        label: ship?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t),
         description: fill(t('dispatch.scanner.stopDescription'), {
           seq: fmtNumber(stop.sequence_order),
           kind: stopKindLabel(stop.stop_kind, t),
@@ -1931,7 +779,7 @@ export function DispatchModule() {
         id: `driver:${assignedDriver.id}`,
         kind: 'driver',
         kindLabel: t('dispatch.scanner.kindDriver'),
-        label: assignedDriver.name ?? assignedDriver.id,
+        label: driverDisplayName(assignedDriver.id),
         description: runForDriver
           ? fill(t('dispatch.scanner.assignedTo'), { route: routeRunLabel(runForDriver.id) })
           : t('dispatch.scanner.driverProfile'),
@@ -2184,7 +1032,7 @@ export function DispatchModule() {
   const assertRouteStopLoadScanProjection = useCallback(async (stop: RouteStopRow) => {
     const row = await assertCanonicalReadback('route_stops', stop.id, 'Route stop') as RouteStopRow;
     const status = routeStopLoadScanStatus(row);
-    if (status.label === 'Missing') {
+    if (status.tone === 'neutral') {
       throw new Error('Route stop load-scan projection did not update');
     }
   }, [assertCanonicalReadback]);
@@ -2244,8 +1092,7 @@ export function DispatchModule() {
         });
         await refreshDispatchFromCanonical({ throwOnError: true });
         setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
-        setPickedStopId(undefined);
-        setPhoneReassignOpen(false);
+        setOpenStopId(null);
         pushToast(fill(t('dispatch.toast.reassignedOne'), { seq: stop.sequence_order, run: routeRunLabel(targetRunId) }), 'good');
       } catch {
         pushToast(t('dispatch.toast.reassignFailed'), 'danger');
@@ -2253,19 +1100,6 @@ export function DispatchModule() {
     },
     [assignmentByRunId, runDirectoryById, stops, reassignMutation, canWriteRoutes, refreshDispatchFromCanonical, t],
   );
-
-  function openBulkReassignPicker() {
-    if (selectedStops.size === 0) {
-      pushToast(t('dispatch.toast.selectStops'), 'info');
-      return;
-    }
-    const disabledReason = dispatchLifecycleDisabledReasonForSelectedStops(selectedStops);
-    if (disabledReason) {
-      pushToast(disabledReason, 'warn');
-      return;
-    }
-    setPicker({ kind: 'bulk' });
-  }
 
   async function handleBulkReassign(targetRunId: string) {
     const ids = Array.from(selectedStops);
@@ -2295,10 +1129,10 @@ export function DispatchModule() {
       });
       await refreshDispatchFromCanonical({ throwOnError: true });
       setActiveRunId(routeStopReassignResultTargetRunId(result) ?? targetRunId);
-      setPickedStopId(undefined);
-      setPhoneReassignOpen(false);
+      setOpenStopId(null);
       pushToast(tCount('dispatch.toast.reassignedMany', ids.length), 'good');
       setSelectedStops(new Set());
+      setMovePanel(null);
     } catch {
       pushToast(t('dispatch.toast.bulkFailed'), 'danger');
     }
@@ -2349,7 +1183,9 @@ export function DispatchModule() {
   const waitForRunAssignmentVisibleInDispatch = useCallback(async (runId: string, driverId: string) => {
     let lastSnapshot: DispatchRefreshSnapshot | null = null;
     const selectedDriver = drivers.find((driver) => driver.id === driverId) ?? null;
-    const expectedDriverLabel = String(selectedDriver?.name ?? driverDisplayName(driverId)).trim();
+    // Two unnamed drivers read the same on screen, so this check falls back to the id.
+    const nameOrId = (id: string | null | undefined) => driverByUserId.get(id ?? '')?.name ?? id ?? '';
+    const expectedDriverLabel = String(selectedDriver?.name ?? driverId).trim();
     const expectedVehicleId = nonBlankText(selectedDriver?.vehicle_id);
     for (let attempt = 0; attempt < 6; attempt += 1) {
       lastSnapshot = await refreshDispatchFromCanonical({ throwOnError: true });
@@ -2366,7 +1202,7 @@ export function DispatchModule() {
       const directoryRun = lastSnapshot.runDirectory.find((row) => row.id === runId);
       const refreshedRun = lastSnapshot.runs.find((run) => run.id === runId);
       const renderedRunRowDriverVisible =
-        dispatchRunDriverLabel(directoryRun, refreshedRun, driverDisplayName) === expectedDriverLabel;
+        dispatchRunDriverLabel(directoryRun, refreshedRun, nameOrId) === expectedDriverLabel;
       const assignedVehicleVisible = !expectedVehicleId || (
         lastSnapshot.runAssignments.some((assignment) =>
           assignment.route_run_id === runId &&
@@ -2395,7 +1231,7 @@ export function DispatchModule() {
     const latestStopCount = lastSnapshot?.stops.filter((stop) => stop.route_run_id === runId).length ?? 0;
     const stopHint = latestStopCount ? ' and a route-stop task row' : '';
     throw new Error(`Driver assignment read-back did not expose the selected driver and vehicle${stopHint} in Dispatch`);
-  }, [driverDisplayName, drivers, refreshDispatchFromCanonical]);
+  }, [driverByUserId, drivers, refreshDispatchFromCanonical]);
 
   const waitForAlternateCapacityVisibleInDispatch = useCallback(async (runId: string) => {
     let lastSnapshot: DispatchRefreshSnapshot | null = null;
@@ -2528,7 +1364,7 @@ export function DispatchModule() {
       pushToast(
         fill(t('dispatch.toast.driverAssigned'), {
           run: routeRunLabel(runId),
-          driver: selectedDriver?.name ?? driverId.slice(0, 8),
+          driver: driverDisplayName(driverId),
         }),
         'good',
       );
@@ -2810,7 +1646,7 @@ export function DispatchModule() {
       return;
     }
     openContextDrawer(
-      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? basket.id }),
+      fill(t('dispatch.context.basketTitle'), { label: basket.label ?? basket.code ?? t('dispatch.basketFallback') }),
       'basket',
       'baskets',
       basketId,
@@ -2826,7 +1662,7 @@ export function DispatchModule() {
       return;
     }
     openContextDrawer(
-      fill(t('dispatch.context.driverTitle'), { label: driver.name ?? driver.id }),
+      fill(t('dispatch.context.driverTitle'), { label: driverDisplayName(driver.id) }),
       'driver',
       'drivers',
       driverId,
@@ -2898,656 +1734,30 @@ export function DispatchModule() {
   }
 
   function openStopCloseout(stop: RouteStopRow, task: RouteStopTaskRow, expectedCod: number | null, currency: string | null) {
-    const stopTenantReason = dispatchLifecycleDisabledReasonForStop(stop);
-    if (stopTenantReason) {
-      pushToast(stopTenantReason, 'warn');
-      return;
-    }
-    let completionKind = defaultLookupValue('delivery_completion_kind');
-    let handoverMode = defaultLookupValue('delivery_handover_mode');
-    let deliveredBoxNumbers = '';
-    const hasExpectedCod = Number(expectedCod ?? 0) > 0;
-    let paymentOutcome = '';
-    let paymentMethod = hasExpectedCod ? defaultLookupValue('payment_collection_method') : '';
-    let paymentAmount = '';
-    let receiptContext = '';
-    let recipientName = '';
-    let recipientClass = '';
-    let recipientIdentityKind = '';
-    let recipientIdentityLast4 = '';
-    let otpLast4 = '';
-    let signatureArtifactId = '';
-    let photoArtifactId = '';
-    let signatureFile: File | null = null;
-    let photoFile: File | null = null;
-    let closeoutSubmitInFlight = false;
-    let signatureFileNameNode: HTMLSpanElement | null = null;
-    let photoFileNameNode: HTMLSpanElement | null = null;
-    let proofLatitude = '';
-    let proofLongitude = '';
-    let proofAccuracyM = '';
-    let notes = '';
-    let failureReason = '';
-    const closeoutDraft = { failureReason: '', notes: '' };
-    const completionOptions = sortedLookupOptions('delivery_completion_kind');
-    const failureReasonOptions = sortedLookupOptions('dispatch_exception_reason');
-    const handoverModeOptions = sortedLookupOptions('delivery_handover_mode');
-    const paymentOutcomeOptions = sortedLookupOptions('payment_collection_outcome');
-    const paymentMethodOptions = sortedLookupOptions('payment_collection_method');
-    let codPreviewNode: HTMLDivElement | null = null;
-    const updateCodPreview = () => {
-      if (!codPreviewNode) return;
-      const preview = routeStopCodPreview(expectedCod, currency, paymentOutcome, paymentAmount, receiptContext, t);
-      codPreviewNode.textContent = preview.label;
-      codPreviewNode.dataset.tone = preview.tone;
-    };
-    const proofFileFromTransfer = (files: FileList | File[]) =>
-      Array.from(files).find((file) => file.type.startsWith('image/') || file.type === 'application/pdf') ?? null;
-    const applyProofFile = (kind: 'signature' | 'photo', file: File | null) => {
-      if (kind === 'signature') {
-        signatureFile = file;
-        if (signatureFileNameNode) {
-          signatureFileNameNode.textContent = file
-            ? fill(t('dispatch.closeout.fileSelected'), { name: file.name })
-            : t('dispatch.closeout.signatureHint');
-          signatureFileNameNode.dataset.ready = file ? 'true' : 'false';
-        }
-        signatureArtifactId = '';
-        return;
-      }
-      photoFile = file;
-      photoArtifactId = '';
-      if (photoFileNameNode) {
-        photoFileNameNode.textContent = file
-          ? fill(t('dispatch.closeout.fileSelected'), { name: file.name })
-          : t('dispatch.closeout.photoHint');
-        photoFileNameNode.dataset.ready = file ? 'true' : 'false';
-      }
-    };
-    const pasteProofFile = (kind: 'signature' | 'photo', event: ClipboardEvent<HTMLDivElement>) => {
-      const file = proofFileFromTransfer(event.clipboardData.files);
-      if (!file) return;
-      event.preventDefault();
-      applyProofFile(kind, file);
-    };
-    const dropProofFile = (kind: 'signature' | 'photo', event: DragEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      const file = proofFileFromTransfer(event.dataTransfer.files);
-      if (!file) {
-        pushToast(t('dispatch.toast.dropProof'), 'warn');
-        return;
-      }
-      applyProofFile(kind, file);
-    };
-    setCloseoutBaseline(stopsData?.rows.find((row) => row.id === stop.id) ?? null);
-    modal.open({
-      title: fill(t('dispatch.closeout.title'), { seq: stop.sequence_order }),
-      onClose: () => setCloseoutBaseline(null),
-      body: (
-        <div data-testid="route-stop-closeout-modal">
-          <ConflictSlot />
-          <p className="state__hint" style={{ margin: '0 0 10px' }}>
-            {t('dispatch.closeout.intro')}
-          </p>
-          <p
-            className="state__hint"
-            data-testid="route-stop-pod-policy-requirements"
-            style={{ margin: '0 0 10px' }}
-          >
-            {podPolicyQuery.isLoading ? t('dispatch.pod.loading') : podProofRequirements.label}
-          </p>
-          <div className="field">
-            <label htmlFor={`${fieldId}-completion-kind`} className="field__label">{t('dispatch.closeout.completionKind')}</label>
-            <select
-              id={`${fieldId}-completion-kind`}
-              data-testid="route-stop-completion-kind"
-              defaultValue={completionKind}
-              onChange={(e) => {
-                completionKind = e.target.value;
-              }}
-            >
-              {completionOptions.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor={`${fieldId}-failure-reason`} className="field__label">{t('dispatch.closeout.failureReason')}</label>
-            <select
-              id={`${fieldId}-failure-reason`}
-              data-testid="route-stop-failure-reason"
-              defaultValue=""
-              onChange={(e) => {
-                failureReason = e.target.value;
-                closeoutDraft.failureReason = e.target.value;
-              }}
-            >
-              <option value="">{t('dispatch.closeout.noneCompleted')}</option>
-              {failureReasonOptions.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-            {failureReasonOptions.length ? (
-              <div className="inline-actions" style={{ marginTop: '6px' }}>
-                {failureReasonOptions.slice(0, 8).map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    data-testid={`route-stop-failure-reason-button-${option.value}`}
-                    onClick={(event) => {
-                      failureReason = option.value;
-                      closeoutDraft.failureReason = option.value;
-                      const select = document.querySelector('[data-testid="route-stop-failure-reason"]') as HTMLSelectElement | null;
-                      if (select) select.value = option.value;
-                      event.currentTarget.closest('[role="dialog"]')?.setAttribute('data-failure-reason', option.value);
-                      event.currentTarget
-                        .closest('.inline-actions')
-                        ?.querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"]')
-                        .forEach((button) => button.setAttribute('aria-pressed', 'false'));
-                      event.currentTarget.setAttribute('aria-pressed', 'true');
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          {handoverModeOptions.length ? (
-            <div className="field">
-              <label htmlFor={`${fieldId}-handover-mode`} className="field__label">{t('dispatch.closeout.handoverMode')}</label>
-              <select
-                id={`${fieldId}-handover-mode`}
-                data-testid="route-stop-handover-mode"
-                defaultValue={handoverMode}
-                onChange={(e) => {
-                  handoverMode = e.target.value;
-                }}
-              >
-                {handoverModeOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <StateView
-              kind="error"
-              title={t('dispatch.closeout.handoverMissingTitle')}
-              hint={t('dispatch.closeout.handoverMissingHint')}
-            />
-          )}
-          <div className="field">
-            <label htmlFor={`${fieldId}-delivered-boxes`} className="field__label">{t('dispatch.closeout.deliveredBoxes')}</label>
-            <input
-              id={`${fieldId}-delivered-boxes`}
-              data-testid="route-stop-delivered-boxes"
-              placeholder="1 2"
-              onChange={(e) => {
-                deliveredBoxNumbers = e.target.value;
-              }}
-            />
-          </div>
-          <div
-            className="state__hint"
-            data-testid="route-stop-cod-preview"
-            ref={(node) => {
-              codPreviewNode = node;
-              updateCodPreview();
-            }}
-            style={{ margin: '8px 0' }}
-          >
-            {routeStopCodPreview(expectedCod, currency, paymentOutcome, paymentAmount, receiptContext, t).label}
-          </div>
-          {hasExpectedCod ? (
-            <>
-              <div className="field">
-                <label htmlFor={`${fieldId}-payment-outcome`} className="field__label">{t('dispatch.closeout.paymentOutcome')}</label>
-                <select
-                  id={`${fieldId}-payment-outcome`}
-                  data-testid="route-stop-payment-outcome"
-                  defaultValue={paymentOutcome}
-                  onChange={(e) => {
-                    paymentOutcome = e.target.value;
-                    updateCodPreview();
-                  }}
-                >
-                  <option value="">{t('dispatch.closeout.selectOutcome')}</option>
-                  {paymentOutcomeOptions.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-payment-method`} className="field__label">{t('dispatch.closeout.paymentMethod')}</label>
-                <select
-                  id={`${fieldId}-payment-method`}
-                  data-testid="route-stop-payment-method"
-                  defaultValue={paymentMethod}
-                  onChange={(e) => {
-                    paymentMethod = e.target.value;
-                  }}
-                >
-                  {paymentMethodOptions.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-collected-amount`} className="field__label">{t('dispatch.closeout.collectedAmount')}</label>
-                <input
-                  id={`${fieldId}-collected-amount`}
-                  data-testid="route-stop-payment-amount"
-                  inputMode="decimal"
-                  pattern="^[0-9]+([.][0-9]{1,2})?$"
-                  defaultValue={paymentAmount}
-                  onChange={(e) => {
-                    paymentAmount = e.target.value;
-                    updateCodPreview();
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-receipt-context`} className="field__label">{t('dispatch.closeout.receiptContext')}</label>
-                <input
-                  id={`${fieldId}-receipt-context`}
-                  data-testid="route-stop-payment-receipt"
-                  placeholder={t('dispatch.closeout.receiptPlaceholder')}
-                  onChange={(e) => {
-                    receiptContext = e.target.value;
-                    updateCodPreview();
-                  }}
-                />
-              </div>
-            </>
-          ) : null}
-          <div className="field">
-            <label htmlFor={`${fieldId}-recipient-name`} className="field__label">{t('dispatch.closeout.recipientName')}</label>
-            <input
-              id={`${fieldId}-recipient-name`}
-              data-testid="route-stop-recipient-name"
-              placeholder={t('dispatch.closeout.recipientNamePlaceholder')}
-              onChange={(e) => {
-                recipientName = e.target.value;
-              }}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor={`${fieldId}-recipient-class`} className="field__label">{t('dispatch.closeout.recipientClass')}</label>
-            <input
-              id={`${fieldId}-recipient-class`}
-              data-testid="route-stop-recipient-class"
-              placeholder={t('dispatch.closeout.recipientClassPlaceholder')}
-              onChange={(e) => {
-                recipientClass = e.target.value;
-              }}
-            />
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
-            <div className="field">
-              <label htmlFor={`${fieldId}-identity-type`} className="field__label">{t('dispatch.closeout.identityType')}</label>
-              <input
-                id={`${fieldId}-identity-type`}
-                data-testid="route-stop-identity-kind"
-                placeholder={'national_id' /* i18n-literal-ok: identity kind token */}
-                onChange={(e) => {
-                  recipientIdentityKind = e.target.value;
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-identity-last4`} className="field__label">{t('dispatch.closeout.identityLast4')}</label>
-              <input
-                id={`${fieldId}-identity-last4`}
-                data-testid="route-stop-identity-last4"
-                inputMode="text"
-                maxLength={12}
-                placeholder="1234"
-                onChange={(e) => {
-                  recipientIdentityLast4 = e.target.value;
-                }}
-              />
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
-            <div className="field">
-              <label htmlFor={`${fieldId}-otp-last4`} className="field__label">{t('dispatch.closeout.otpLast4')}</label>
-              <input
-                id={`${fieldId}-otp-last4`}
-                data-testid="route-stop-otp-last4"
-                inputMode="text"
-                maxLength={12}
-                placeholder="4321"
-                onChange={(e) => {
-                  otpLast4 = e.target.value;
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-signature-proof`} className="field__label">{t('dispatch.closeout.signatureProof')}</label>
-              <div
-                data-testid="route-stop-signature-proof-dropzone"
-                role="button"
-                tabIndex={0}
-                onPaste={(event) => pasteProofFile('signature', event)}
-                onDrop={(event) => dropProofFile('signature', event)}
-                onDragOver={(event) => event.preventDefault()}
-                style={{
-                  display: 'grid',
-                  gap: 6,
-                  padding: '8px',
-                  border: '1px dashed var(--line)',
-                  borderRadius: 8,
-                  background: 'var(--paper-3)',
-                }}
-              >
-                <input
-                  id={`${fieldId}-signature-proof`}
-                  data-testid="route-stop-signature-file"
-                  type="file"
-                  accept="image/*,application/pdf"
-                  onChange={(e) => {
-                    applyProofFile('signature', e.target.files?.[0] ?? null);
-                  }}
-                />
-                <span
-                  className="field__hint"
-                  data-testid="route-stop-signature-file-name"
-                  data-ready="false"
-                  ref={(node) => {
-                    signatureFileNameNode = node;
-                  }}
-                >
-                  {t('dispatch.closeout.signatureHint')}
-                </span>
-              </div>
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor={`${fieldId}-photo-proof`} className="field__label">{t('dispatch.closeout.photoProof')}</label>
-            <div
-              data-testid="route-stop-photo-proof-dropzone"
-              role="button"
-              tabIndex={0}
-              onPaste={(event) => pasteProofFile('photo', event)}
-              onDrop={(event) => dropProofFile('photo', event)}
-              onDragOver={(event) => event.preventDefault()}
-              style={{
-                display: 'grid',
-                gap: 6,
-                padding: '8px',
-                border: '1px dashed var(--line)',
-                borderRadius: 8,
-                background: 'var(--paper-3)',
-              }}
-            >
-              <input
-                id={`${fieldId}-photo-proof`}
-                data-testid="route-stop-photo-file"
-                type="file"
-                accept="image/*,application/pdf"
-                onChange={(e) => {
-                  applyProofFile('photo', e.target.files?.[0] ?? null);
-                }}
-              />
-              <span
-                className="field__hint"
-                data-testid="route-stop-photo-file-name"
-                data-ready="false"
-                ref={(node) => {
-                  photoFileNameNode = node;
-                }}
-              >
-                {t('dispatch.closeout.photoHint')}
-              </span>
-            </div>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
-            <div className="field">
-              <label htmlFor={`${fieldId}-latitude`} className="field__label">{t('dispatch.closeout.latitude')}</label>
-              <input
-                id={`${fieldId}-latitude`}
-                data-testid="route-stop-proof-latitude"
-                type="number"
-                step="0.000001"
-                placeholder="24.7136"
-                onChange={(e) => {
-                  proofLatitude = e.target.value;
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-longitude`} className="field__label">{t('dispatch.closeout.longitude')}</label>
-              <input
-                id={`${fieldId}-longitude`}
-                data-testid="route-stop-proof-longitude"
-                type="number"
-                step="0.000001"
-                placeholder="46.6753"
-                onChange={(e) => {
-                  proofLongitude = e.target.value;
-                }}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor={`${fieldId}-accuracy`} className="field__label">{t('dispatch.closeout.accuracy')}</label>
-              <input
-                id={`${fieldId}-accuracy`}
-                data-testid="route-stop-proof-accuracy"
-                type="number"
-                min="0"
-                step="1"
-                placeholder="8"
-                onChange={(e) => {
-                  proofAccuracyM = e.target.value;
-                }}
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor={`${fieldId}-notes`} className="field__label">{t('dispatch.closeout.notes')}</label>
-            <textarea
-              id={`${fieldId}-notes`}
-              rows={3}
-              data-testid="route-stop-closeout-notes"
-              onChange={(e) => {
-                notes = e.target.value;
-                closeoutDraft.notes = e.target.value;
-              }}
-            />
-          </div>
-        </div>
-      ),
-      footer: (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-          <Button label={t('common.cancel')} kind="ghost" onClick={() => modal.close()} />
-          <Button
-            label={t('dispatch.closeout.viewProof')}
-            iconName="eye"
-            kind="ghost"
-            capability={CAP.SHIPMENTS_READ}
-            onClick={() => {
-              modal.close();
-              openShipmentContext(stop.shipment_id, 'evidence');
-            }}
-          />
-          <Button
-            label={t('dispatch.closeout.submit')}
-            iconName="check"
-            kind="primary"
-            capability={CAP.TASKS_COMPLETE}
-            disabled={transitionTaskMutation.isPending || !handoverModeOptions.length || podPolicyQuery.isLoading}
-            title={
-              !handoverModeOptions.length
-                ? t('dispatch.closeout.handoverLookupRequired')
-                : podPolicyQuery.isLoading
-                  ? t('dispatch.closeout.policyLoading')
-                  : undefined
-            }
-            onClick={async () => {
-              if (closeoutSubmitInFlight) {
-                pushToast(t('dispatch.toast.closeoutSaving'), 'warn');
-                return;
-              }
-              const stopTenantReason = dispatchLifecycleDisabledReasonForStop(stop);
-              if (stopTenantReason) {
-                pushToast(stopTenantReason, 'warn');
-                return;
-              }
-              const nextStatus = taskActionNextStatus('resolve');
-              if (!nextStatus) {
-                pushToast(t('dispatch.toast.nextStatusMissing'), 'danger');
-                return;
-              }
-              try {
-                const selectedFailureReason =
-                  cleanOptionalText((document.querySelector('[role="dialog"][data-failure-reason]') as HTMLElement | null)?.dataset.failureReason) ??
-                  cleanOptionalText(closeoutDraft.failureReason) ??
-                  cleanOptionalText((document.querySelector('[data-testid="route-stop-failure-reason"]') as HTMLSelectElement | null)?.value) ??
-                  cleanOptionalText(failureReason);
-                const closeoutNotes =
-                  closeoutDraft.notes ||
-                  ((document.querySelector('[data-testid="route-stop-closeout-notes"]') as HTMLTextAreaElement | null)?.value ?? notes);
-                const isFailedAttempt = Boolean(selectedFailureReason);
-                const isFullDelivery = !isFailedAttempt && completionKind === 'full';
-                if (isFullDelivery && podProofRequirements.photoRequired && !photoFile) {
-                  pushToast(t('dispatch.toast.photoRequired'), 'danger');
-                  return;
-                }
-                if (isFullDelivery && podProofRequirements.signatureRequired && !signatureFile) {
-                  pushToast(t('dispatch.toast.signatureRequired'), 'danger');
-                  return;
-                }
-                const handoverModeRow =
-                  handoverModeOptions.find((option) => option.value === handoverMode) ?? null;
-                const requiresHandoverSignature = Boolean(handoverModeRow?.metadata?.requires_signature);
-                if (!isFailedAttempt && requiresHandoverSignature && !signatureFile && !signatureArtifactId) {
-                  pushToast(
-                    fill(t('dispatch.toast.handoverSignature'), {
-                      mode: handoverModeRow?.label ?? handoverMode ?? t('dispatch.toast.selectedHandover'),
-                    }),
-                    'danger',
-                  );
-                  return;
-                }
-                if (
-                  isFullDelivery &&
-                  podProofRequirements.minArtifactCount > 0 &&
-                  [photoFile, signatureFile].filter(Boolean).length < podProofRequirements.minArtifactCount
-                ) {
-                  pushToast(
-                    tCount('dispatch.toast.artifactsRequired', podProofRequirements.minArtifactCount),
-                    'danger',
-                  );
-                  return;
-                }
-                if (isFailedAttempt && !failureReasonOptions.some((option) => option.value === selectedFailureReason)) {
-                  pushToast(t('dispatch.toast.invalidFailure'), 'danger');
-                  return;
-                }
-                const organizationId = activeRun?.organization_id ?? stop.organization_id ?? scope.tenant?.id ?? '';
-                if (!organizationId) throw new Error('Organization context is missing for proof upload');
-                closeoutSubmitInFlight = true;
-                if (signatureFile && !signatureArtifactId) {
-                  signatureArtifactId = await registerConsoleProofArtifact({
-                    file: signatureFile,
-                    artifactKind: 'signature',
-                    organizationId,
-                    taskId: task.id,
-                    routeStopId: stop.id,
-                    routeRunId: stop.route_run_id,
-                    shipmentId: stop.shipment_id,
-                  });
-                }
-                if (photoFile && !photoArtifactId) {
-                  photoArtifactId = await registerConsoleProofArtifact({
-                    file: photoFile,
-                    artifactKind: 'photo',
-                    organizationId,
-                    taskId: task.id,
-                    routeStopId: stop.id,
-                    routeRunId: stop.route_run_id,
-                    shipmentId: stop.shipment_id,
-                  });
-                }
-                const { payload } = buildRouteStopCloseoutPayload({
-                  stopId: stop.id,
-                  shipmentId: stop.shipment_id,
-                  completionKind: isFailedAttempt ? undefined : completionKind,
-                  failureReason: selectedFailureReason ?? undefined,
-                  deliveredBoxNumbers,
-                  expectedCod,
-                  currency,
-                  paymentOutcome,
-                  paymentMethod,
-                  paymentAmount,
-                  receiptContext,
-                  notes: closeoutNotes,
-                  handoverMode,
-                  handoverModeRow,
-                  recipientName,
-                  recipientClass,
-                  recipientIdentityKind,
-                  recipientIdentityLast4,
-                  otpLast4,
-                  signatureArtifactId,
-                  photoArtifactId,
-                  latitude: proofLatitude,
-                  longitude: proofLongitude,
-                  accuracyM: proofAccuracyM,
-                  capturedAt: new Date().toISOString(),
-                });
-                await transitionTaskMutation.mutateAsync({
-                  taskId: task.id,
-                  transition: {
-                    next_status: nextStatus,
-                    status_reason: selectedFailureReason ?? completionKind,
-                    idempotency_key: `console-v2-route-stop-closeout:${task.id}:${stop.id}:${selectedFailureReason ?? completionKind}`,
-                    payload,
-                  },
-                });
-                await assertRouteStopCloseoutReadback(stop, task);
-                setCloseoutBaseline(null);
-                await refreshDispatchFromCanonical({ throwOnError: true });
-                pushToast(fill(t('dispatch.toast.closeoutSaved'), { task: task.task_id ?? task.id, status: nextStatus }), 'good');
-                modal.close();
-              } catch {
-                pushToast(t('dispatch.toast.closeoutFailed'), 'danger');
-              } finally {
-                closeoutSubmitInFlight = false;
-              }
-            }}
-          />
-        </div>
-      ),
+    openStopCloseoutModal({
+      stop,
+      task,
+      expectedCod,
+      currency,
+      fieldId,
+      modal,
+      organizationId: activeRun?.organization_id ?? stop.organization_id ?? scope.tenant?.id ?? '',
+      podPolicyLoading: podPolicyQuery.isLoading,
+      podProofRequirements,
+      transitionTask: transitionTaskMutation,
+      disabledReasonForStop: dispatchLifecycleDisabledReasonForStop,
+      onBaselineChange: (open) =>
+        setCloseoutBaseline(open ? (stopsData?.rows.find((row) => row.id === stop.id) ?? null) : null),
+      onOpenProof: () => openShipmentContext(stop.shipment_id, 'evidence'),
+      onSaved: async () => {
+        await assertRouteStopCloseoutReadback(stop, task);
+        setCloseoutBaseline(null);
+        await refreshDispatchFromCanonical({ throwOnError: true });
+      },
+      t,
+      tCount,
     });
   }
-
-  const pills: ReactNode[] = [
-    // W56-C closure — `scopeType="tenant"` is the canonical resource-tier literal
-    // for dispatch (route runs scope at tenant via current_user_org_id()).
-    // `scopeId` is identity-derived. See shipments.tsx top-of-file ScopePill SSOT
-    // note. The dynamic policy-resolved pill below uses `routePolicy.resolved_from`.
-    <LiveChip key="live" live={live} />,
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-    activeRun ? (
-      <Chip key="run" size="xs" kind="info" label={<span className="mono">{routeRunLabel(activeRun.id)}</span>} />
-    ) : null,
-    activeRun ? (
-      <Chip
-        key="scan-out-gate"
-        size="xs"
-        kind={
-          departureGateStatus === 'clear'
-            ? 'good'
-            : departureGateStatus === 'blocked'
-              ? 'danger'
-              : 'warn'
-        }
-        label={departureGateLabel}
-      />
-    ) : null,
-  ].filter(Boolean) as ReactNode[];
 
   const selectedStopSourceRunIds = new Set(
     Array.from(selectedStops)
@@ -3555,35 +1765,202 @@ export function DispatchModule() {
       .filter((runId): runId is string => typeof runId === 'string' && Boolean(runId)),
   );
   const selectedStopsDisabledReason = dispatchLifecycleDisabledReasonForSelectedStops(selectedStops);
-  const bulkReassignTargetRuns = runs.filter((run) =>
+  const canTakeSelectedStops = (run: RouteRunRow) =>
     !selectedStopsDisabledReason &&
     !selectedStopSourceRunIds.has(run.id) &&
     !dispatchLifecycleDisabledReasonForRun(run) &&
-    Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id))),
-  );
-  const bulkPickerSource: Omit<ReferenceSource, 'kind'> = {
-    items: bulkReassignTargetRuns as unknown as Array<Record<string, unknown>>,
-    display: (r) => {
-      const row = r as unknown as RouteRunRow;
-      return `${routeRunLabel(row.id)} · ${driverDisplayName(row.driver_user_id ?? null)}`;
-    },
-    value: (r) => (r as unknown as RouteRunRow).id,
-    sub: (r) => {
-      const row = r as unknown as RouteRunRow;
-      const stopCount = stopsCountByRunId.get(row.id) ?? 0;
-      return fill(tCount('dispatch.runs.pickerSub', stopCount), { vehicle: vehicleDisplayLabel(row.vehicle_id ?? null) });
-    },
-    section: t('dispatch.runs.section'),
-  };
-  const resolvedBulkMoveTargetRunId = bulkReassignTargetRuns.some((run) => run.id === bulkMoveTargetRunId)
-    ? bulkMoveTargetRunId
-    : (bulkReassignTargetRuns[0]?.id ?? '');
+    Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id)));
 
-  function renderOpsScannerPanel() {
+  // Resolve through the `v_route_run_directory` projection when it is in, else from the canonical rows.
+  function toRunView(run: RouteRunRow): DispatchRunView {
+    const directory = runDirectoryById.get(run.id);
+    const partnerOwned = directory?.is_partner_run ?? isPartnerRun(run.id);
+    const stopCount = directory?.stop_count ?? stopsCountByRunId.get(run.id) ?? 0;
+    const departed = Boolean(routeRunDepartureConfirmedAt(run));
+    const counts = stopProgressByRunId.get(run.id);
+    const disabledReason = dispatchLifecycleDisabledReasonForRun(run);
+    const assignment = assignmentByRunId.get(run.id);
+    const request = routeRunAlternateCapacityRequest(run);
+    const capacityAssigned = assignment?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE;
+    const capacityBlockedByOwner =
+      assignment &&
+      !capacityAssigned &&
+      !['cancelled', 'canceled', 'completed', 'refused'].includes(
+        String(assignment.assignment_status ?? '').toLowerCase(),
+      );
+    return {
+      run,
+      label: routeRunLabel(run.id),
+      owner: partnerOwned
+        ? (directory?.partner_name ?? partnerNameForRun(run.id) ?? '—')
+        : dispatchRunDriverLabel(directory, run, driverDisplayName),
+      vehicle: partnerOwned
+        ? t('dispatch.partnerVehicle')
+        : (directory?.vehicle_label ?? vehicleDisplayLabel(run.vehicle_id ?? null)),
+      partnerOwned,
+      stopCount,
+      codTotal: codTotalByRunId.get(run.id) ?? 0,
+      departed,
+      // Only stops this user can read are counted, so a restricted run shows its stop count instead.
+      progress:
+        counts && counts.total > 0 && counts.total === stopCount && !routeRunIsFinished(run)
+          ? { kind: departed ? 'closed' : 'loaded', done: departed ? counts.closed : counts.loaded, total: stopCount }
+          : null,
+      statusLabel: statusLabel('route_run_status', run.status),
+      statusTone: statusTone('route_run_status', run.status) as ChipKind,
+      updated: heldRuns.updated.has(run.id),
+      disabledReason,
+      capacity: request && {
+        request,
+        assigned: capacityAssigned,
+        disabledReason: disabledReason ?? (capacityBlockedByOwner ? t('dispatch.runs.clearOwner') : undefined),
+      },
+      canMoveHere: canWriteRoutes && selectedStops.size > 0 && canTakeSelectedStops(run),
+    };
+  }
+
+  const runViews = heldRuns.visible.map(toRunView);
+  const activeRunView = activeRun ? { ...toRunView(activeRun), stopCount: activeRunVisibleStopCount } : undefined;
+  const moveTargets = runs.filter(canTakeSelectedStops).map(toRunView);
+  const resolvedMoveTargetRunId = moveTargets.some((view) => view.run.id === moveTargetRunId)
+    ? moveTargetRunId
+    : (moveTargets.find((view) => !routeRunIsFinished(view.run))?.run.id ?? '');
+
+  const stopViews = activeStops
+    .slice()
+    .sort((a, b) => a.sequence_order - b.sequence_order)
+    .map((stop): DispatchStopView => {
+      const shipment = activeShipmentCodById.get(stop.shipment_id);
+      const contact = shipmentContactById.get(stop.shipment_id);
+      const task = activeRouteStopTaskByStopId.get(stop.id) ?? null;
+      const disabledReason = dispatchLifecycleDisabledReasonForStop(stop);
+      return {
+        stop,
+        task,
+        shipmentLabel: shipment?.tracking_number ?? shipmentShortLabel(stop.shipment_id, t),
+        recipient: nonBlankText(contact?.recipient_label) ?? null,
+        city: nonBlankText(contact?.destination_city) ?? null,
+        cod: typeof shipment?.cod_amount === 'number' ? shipment.cod_amount : null,
+        currency: shipment?.cod_currency ?? tenantCurrencyIso,
+        loaded: routeStopIsLoaded(stop),
+        loadScan: routeStopLoadScanStatus(stop, t, tCount),
+        deliveryOption: routeStopDeliveryOption(stop, t),
+        result: routeStopResult(stop, task),
+        disabledReason,
+        closeDisabledReason:
+          disabledReason ??
+          routeStopCloseoutDisabledReason(
+            { task, departureConfirmedAt: activeDepartureConfirmedAt, pending: transitionTaskMutation.isPending },
+            t,
+          ) ??
+          undefined,
+      };
+    });
+
+  function openMovePanel(stopIds: Set<string>) {
+    const disabledReason = dispatchLifecycleDisabledReasonForSelectedStops(stopIds);
+    if (disabledReason) {
+      pushToast(disabledReason, 'warn');
+      return;
+    }
+    setSelectedStops(stopIds);
+    setMovePanel('focus');
+  }
+
+  function clearSelection() {
+    setSelectedStops(new Set());
+    setMovePanel(null);
+  }
+
+  function actionsForStop(view: DispatchStopView): DispatchStopAction[] {
+    const { stop, task, disabledReason, closeDisabledReason } = view;
+    return [
+      {
+        key: 'close',
+        label: t('dispatch.stops.closeStop'),
+        iconName: 'check',
+        capability: CAP.TASKS_COMPLETE,
+        disabled: Boolean(closeDisabledReason),
+        reason: closeDisabledReason,
+        run: () => {
+          if (!task || closeDisabledReason) return;
+          openStopCloseout(stop, task, view.cod, view.currency);
+        },
+      },
+      {
+        key: 'scan',
+        label: t('dispatch.stops.scanLoad'),
+        iconName: 'scan',
+        capability: CAP.TASKS_COMPLETE,
+        disabled: Boolean(activeDepartureConfirmedAt) || scanEventMutation.isPending || Boolean(disabledReason),
+        reason: disabledReason ?? (activeDepartureConfirmedAt ? t('dispatch.stops.departureConfirmed') : undefined),
+        run: () => {
+          if (disabledReason) {
+            pushToast(disabledReason, 'warn');
+            return;
+          }
+          recordLoadScan(stop).catch(() => pushToast(t('dispatch.toast.loadScanFailed'), 'danger'));
+        },
+      },
+      {
+        key: 'move',
+        label: t('dispatch.stops.moveToRun'),
+        iconName: 'shuffle',
+        capability: CAP.ROUTES_WRITE,
+        disabled: reassignMutation.isPending || Boolean(disabledReason),
+        reason: disabledReason,
+        // Moving from the row of an unselected stop is about that stop alone.
+        run: () => openMovePanel(selectedStops.has(stop.id) ? selectedStops : new Set([stop.id])),
+      },
+      {
+        key: 'shipment',
+        label: t('dispatch.stops.openShipment'),
+        iconName: 'package',
+        capability: CAP.SHIPMENTS_READ,
+        disabled: false,
+        run: () => openShipmentContext(stop.shipment_id),
+      },
+      {
+        key: 'evidence',
+        label: t('dispatch.stops.evidence'),
+        iconName: 'file',
+        capability: CAP.SHIPMENTS_READ,
+        disabled: false,
+        run: () => openShipmentContext(stop.shipment_id, 'evidence'),
+      },
+    ];
+  }
+
+  if (!canRead) {
     return (
+      <div className="page page--dispatch">
+        <PageHeader eyebrow="" titlePlain={t('dispatch.title')} />
+        <StateView
+          kind="denied"
+          capability={CAP.ROUTES_READ}
+          hint={t('dispatch.denied')}
+        />
+      </div>
+    );
+  }
+
+  if (dispatchCriticalReadError) {
+    return (
+      <div className="page page--dispatch">
+        <PageHeader eyebrow="" titlePlain={t('dispatch.title')} />
+        <StateView
+          kind="error"
+          title={t('dispatch.loadErrorTitle')}
+          hint={dispatchReadErrorMessage(dispatchCriticalReadError, t)}
+        />
+      </div>
+    );
+  }
+
+  const scanner = (
+    <div className={`dispatch-scan${activeDepartureConfirmedAt ? ' is-locked' : ''}`}>
       <OpsScannerPanel
         title={t('dispatch.scanner.panelTitle')}
-        contextLabel={t('dispatch.scanner.panelContext')}
         candidates={activeScannerCandidates}
         capability={CAP.TASKS_COMPLETE}
         actionDisabled={(match, actionableNoMatch) =>
@@ -3632,155 +2009,126 @@ export function DispatchModule() {
           }
         }}
       />
-    );
-  }
+    </div>
+  );
 
-  function renderInsightRailContent() {
-    if (!activeRun) {
-      return <StateView kind="empty" hint={t('dispatch.insight.selectRun')} />;
-    }
-    const codTotal = codTotalByRunId.get(activeRun.id) ?? 0;
-    const codScope = codFloatPolicy?.resolved_from;
-    return (
-      <>
-        <InsightCard
-          label={t('dispatch.insight.activeRun')}
-          value={routeRunLabel(activeRun.id)}
-          meta={`${
-            isPartnerRun(activeRun.id)
-              ? (partnerNameForRun(activeRun.id) ?? '—')
-              : driverDisplayName(activeRun.driver_user_id ?? null)
-          } · ${
-            isPartnerRun(activeRun.id)
-              ? t('dispatch.partnerVehicle')
-              : vehicleDisplayLabel(activeRun.vehicle_id ?? null)
-          }`}
-        />
-        <InsightCard
-          label={t('dispatch.insight.stops')}
-          value={fmtNumber(activeRunVisibleStopCount)}
-          meta={
-            activeRun.planned_start_at
-              ? fill(t('dispatch.runs.start'), {
-                time: fmtTime(activeRun.planned_start_at, HOUR_MINUTE),
-              })
-              : undefined
-          }
-        />
-        {codFloatLoading ? (
-          <StateView
-            kind="loading"
-            hint={t('dispatch.insight.codLoading')}
-          />
-        ) : codFloatLimit == null ? (
-          <StateView
-            kind="error"
-            title={t('dispatch.insight.codMissingTitle')}
-            hint={t('dispatch.insight.codMissingHint')}
-          />
-        ) : (
-          <InsightCard
-            label={t('dispatch.insight.codFloat')}
-            value={<bdi>{fmtCurrency(codTotal, tenantCurrencyIso ?? undefined)}</bdi>}
-            meta={fillNodes(
-              t(codScope ? 'dispatch.insight.codLimitScope' : 'dispatch.insight.codLimit'),
-              {
-                limit: <bdi>{fmtNumber(codFloatLimit)}</bdi>,
-                scope: codScope && <bdi>{policyScopeLabel(codScope, t)}</bdi>,
-              },
-            )}
-            tone={codTotal > codFloatLimit ? 'warn' : undefined}
-          />
-        )}
+  const gate = {
+    status: departureGateStatus,
+    label: departureGateLabel,
+    hint: departureGateHint,
+    tone: (['clear', 'confirmed'].includes(departureGateStatus)
+      ? 'good'
+      : departureGateStatus === 'blocked'
+        ? 'danger'
+        : 'warn') as ChipKind,
+  };
+  // The next step is the filled button: check the load, then confirm departure.
+  const checkLoadButton = (
+    <Button
+      label={reconcileScanOutLabel}
+      iconName="check"
+      kind={departureGateStatus === 'clear' || departureGateStatus === 'confirmed' ? undefined : 'primary'}
+      capability={CAP.ROUTES_WRITE}
+      disabled={scanOutReconciliationDisabled}
+      title={scanOutReconciliationDisabledReason}
+      pausedReasonId={writePause.reasonId}
+      onClick={handleReconcileScanOut}
+    />
+  );
+  const confirmDepartureButton = (
+    <Button
+      label={t('dispatch.actions.confirmDeparture')}
+      iconName="truck"
+      kind={departureGateStatus === 'clear' ? 'primary' : undefined}
+      capabilities={[CAP.ROUTES_WRITE, CAP.TASKS_COMPLETE]}
+      disabled={confirmDepartureDisabled}
+      title={activeRunLifecycleDisabledReason ?? departureGateHint}
+      pausedReasonId={writePause.reasonId}
+      onClick={handleConfirmDeparture}
+    />
+  );
+  const capacity = activeRunView?.capacity;
+  const capacityButton =
+    activeRun && capacity ? (
+      <Button
+        label={t(capacity.assigned ? 'dispatch.runs.capacityAssigned' : 'dispatch.runs.assignCapacity')}
+        iconName="shuffle"
+        kind="ghost"
+        size={isPhone ? undefined : 'sm'}
+        capability={CAP.ROUTES_WRITE}
+        disabled={runAssignMutation.isPending || capacity.assigned || Boolean(capacity.disabledReason)}
+        title={
+          capacity.disabledReason ??
+          fill(t('dispatch.runs.capacityRequest'), {
+            demand: capacity.request.demandClass ? humanizeToken(capacity.request.demandClass) : t('dispatch.runs.alternate'),
+          })
+        }
+        pausedReasonId={writePause.reasonId}
+        onClick={() => void handleAssignAlternateCapacity(activeRun.id)}
+      />
+    ) : null;
+  const openAssignDriver = () => {
+    if (activeRun) setAssignDriverRunId(activeRun.id);
+  };
 
-        {routePolicy ? (
-          <div className="insight-card">
-            <div className="insight-card__label">{t('dispatch.insight.policy')}</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Chip size="xs" kind="info" label={policyScopeLabel(routePolicy.resolved_from, t)} />
-              <span style={{ fontSize: '10.5px', color: 'var(--ink-3)' }}>{t('dispatch.insight.resolved')}</span>
-            </div>
-            <LadderViz resolution={routePolicy} />
-          </div>
-        ) : null}
+  const mapProps = { shipments, geocodes, tileProvider: mapTileProvider, bounds: mapDefaultViewport };
+  const orderedStops = stopViews.map((view) => view.stop);
+  const stopLimit = objectRecord(routePolicy?.value)?.default_capacity;
+  const runLimits = activeRunView ? (
+    <RunLimits
+      view={activeRunView}
+      stopLimit={typeof stopLimit === 'number' ? stopLimit : null}
+      cashLimit={codFloatLimit}
+      cashLimitLoading={codFloatLoading}
+      cashLimitScope={codFloatPolicy?.resolved_from}
+      currency={tenantCurrencyIso}
+    />
+  ) : null;
+  const runAssignment = activeRunView ? (
+    <RunAssignment
+      view={activeRunView}
+      assignment={activeRunAssignment}
+      canRespond={activeRunAssignmentCanRespond && !activeRunLifecycleDisabledReason}
+      respondDisabledReason={activeRunAssignmentResponseDisabledReason}
+      isResponding={runAssignmentResponseMutation.isPending}
+      onRespond={(action) => {
+        if (action === 'route_runs.refuse_assignment') {
+          openRouteAssignmentRefusal(activeRunView.run.id);
+          return;
+        }
+        void handleRouteAssignmentResponse(activeRunView.run.id, action);
+      }}
+    />
+  ) : null;
+  const driverRequests = activeRun ? (
+    <RunDriverRequests
+      runId={activeRun.id}
+      tasks={routeStopTasksQuery.data?.rows ?? []}
+      driverLabelForId={driverDisplayName}
+    />
+  ) : null;
+  const rulesAndHistory = activeRun ? (
+    <RunRulesAndHistory
+      runId={activeRun.id}
+      policy={routePolicy}
+      tenantId={scope.tenant?.id}
+      assignmentEvents={runAssignEventsQuery.data?.rows ?? []}
+      stopMoves={stopReassignEventsQuery.data?.rows ?? []}
+    />
+  ) : null;
 
-        {/* OPERATIONS REAUDIT D4 (W9-4) — assignment projection card.
-             Reads route_run_assignments registry seam for the active
-             run. Surfaces assigned status,
-             assignment_mode, version, partner JSONB. */}
-        <RouteAssignmentInsight
-          runId={activeRun.id}
-          rows={runAssignQuery.data?.rows ?? []}
-          driverLabelForId={driverDisplayName}
-          canRespond={activeRunAssignmentCanRespond && !activeRunLifecycleDisabledReason}
-          respondDisabledReason={activeRunAssignmentResponseDisabledReason}
-          isResponding={runAssignmentResponseMutation.isPending}
-          onRespond={(action) => {
-            if (action === 'route_runs.refuse_assignment') {
-              openRouteAssignmentRefusal(activeRun.id);
-              return;
-            }
-            void handleRouteAssignmentResponse(activeRun.id, action);
-          }}
-        />
-
-        {/* OPERATIONS REAUDIT D4 (W9-4) — append-only assignment
-             event ledger for the active run. Mirrors the governed
-             audit trail (assigned -> departed -> handed_off ->
-             cancelled). */}
-        <RouteAssignmentEventsInsight
-          runId={activeRun.id}
-          rows={runAssignEventsQuery.data?.rows ?? []}
-        />
-
-        {/* OPERATIONS REAUDIT D4 (W9-4) — append-only stop
-             reassignment audit ledger. Filters by source/target
-             run_id so the active run shows both incoming and
-             outgoing reassigns. */}
-        <StopReassignmentInsight
-          runId={activeRun.id}
-          rows={stopReassignEventsQuery.data?.rows ?? []}
-        />
-
-        <FieldopsReassignRequestsInsight
-          runId={activeRun.id}
-          tasks={routeStopTasksQuery.data?.rows ?? []}
-          driverLabelForId={driverDisplayName}
-        />
-      </>
-    );
-  }
-
-  if (!canRead) {
-    return (
-      <div className="page page--dispatch">
-        <PageHeader moduleKey="dispatch" />
-        <StateView
-          kind="denied"
-          capability={CAP.ROUTES_READ}
-          hint={t('dispatch.denied')}
-        />
-      </div>
-    );
-  }
-
-  if (dispatchCriticalReadError) {
-    return (
-      <div className="page page--dispatch">
-        <PageHeader moduleKey="dispatch" />
-        <StateView
-          kind="error"
-          title={t('dispatch.loadErrorTitle')}
-          hint={dispatchReadErrorMessage(dispatchCriticalReadError, t)}
-        />
-      </div>
-    );
-  }
-
-  const visibleKpis = (kpis ?? []).slice(0, 6);
+  const liveChip = <LiveChip live={live} />;
+  const header = (
+    <PageHeader eyebrow="" titlePlain={t('dispatch.title')} pills={[liveChip]} />
+  );
   const kpiCards = (
-    <div className="kpi-strip">
-      {visibleKpis.map((k) => (
+    <div
+      className="kpi-strip dispatch-kpis"
+      role="region"
+      aria-label={t('dispatch.phone.summary')}
+      tabIndex={isPhone ? 0 : undefined}
+    >
+      {(kpis ?? []).slice(0, 6).map((k) => (
         <KPICard
           key={k.key}
           label={k.label}
@@ -3792,19 +2140,16 @@ export function DispatchModule() {
       ))}
     </div>
   );
-  const bannerStyle = {
-    marginBlockStart: 'var(--s-2)',
-    paddingInline: isPhone ? 'var(--s-3)' : 'var(--s-4)',
-    maxWidth: '100%',
-  };
-  const gateHintBanner =
-    activeRun && departureGateStatus !== 'clear' ? (
-      <div className="state__hint" data-testid="departure-gate-hint" style={bannerStyle}>
-        {departureGateHint}
-      </div>
-    ) : null;
   const enrichmentWarningBanner = dispatchEnrichmentReadError ? (
-    <div className="state__hint" data-testid="dispatch-enrichment-read-warning" style={bannerStyle}>
+    <div
+      className="state__hint"
+      data-testid="dispatch-enrichment-read-warning"
+      style={{
+        paddingBlock: 'var(--s-1)',
+        paddingInline: isPhone ? 'var(--s-3)' : 'var(--s-4)',
+        maxWidth: '100%',
+      }}
+    >
       {t('dispatch.enrichmentWarning')}
     </div>
   ) : null;
@@ -3827,608 +2172,218 @@ export function DispatchModule() {
       }
     />
   );
+  const stopsEmpty = (
+    <StopsEmpty
+      hasRun={Boolean(activeRun)}
+      restrictedCount={activeStopsRestricted ? activeRunVisibleStopCount : null}
+    />
+  );
+  const runList = (
+    <RunList
+      views={runViews}
+      activeRunId={activeRunId}
+      emptyState={runsEmptyState}
+      refreshPending={dispatchRefreshPending}
+      movePending={reassignMutation.isPending}
+      pausedReasonId={writePause.reasonId}
+      onRefresh={() => void handleRefreshDispatch()}
+      onSelect={(runId) => {
+        setActiveRunId(runId);
+        setOpenStopId(null);
+        if (isPhone) {
+          clearSelection();
+          setPhonePane('stops');
+        }
+      }}
+      onMoveHere={(runId) => void handleBulkReassign(runId)}
+      onDropStop={isPhone ? undefined : (runId, stopId) => void onDropToRun(runId, stopId)}
+      rowTestId={isPhone ? (runId) => `dispatch-phone-run-${runId}` : undefined}
+    >
+      <StaleLabel live={live} />
+      <NewRowsStrip count={heldRuns.newCount} path="live.newRuns" onShow={heldRuns.show} />
+    </RunList>
+  );
+  const movePanelNode =
+    movePanel && selectedStops.size > 0 ? (
+      <DispatchMovePanel
+        count={selectedStops.size}
+        targets={moveTargets}
+        targetRunId={resolvedMoveTargetRunId}
+        onTargetChange={setMoveTargetRunId}
+        disabledReason={selectedStopsDisabledReason}
+        pending={reassignMutation.isPending}
+        currency={tenantCurrencyIso}
+        autoFocus={movePanel === 'focus'}
+        pausedReasonId={writePause.reasonId}
+        onSubmit={(runId) => void handleBulkReassign(runId)}
+        onClose={() => setMovePanel(null)}
+      />
+    ) : null;
 
   return (
     <div className="page page--dispatch">
-      <PageHeader
-        moduleKey="dispatch"
-        pills={pills}
-        actions={[
-          <Button
-            key="reconcile"
-            label={reconcileScanOutLabel}
-            iconName="scan"
-            kind="ghost"
-            capability={CAP.ROUTES_WRITE}
-            disabled={scanOutReconciliationDisabled}
-            title={scanOutReconciliationDisabledReason}
-            pausedReasonId={writePause.reasonId}
-            onClick={handleReconcileScanOut}
-          />,
-          <Button
-            key="confirm"
-            label={t('dispatch.actions.confirmDeparture')}
-            iconName="check"
-            kind="primary"
-            capabilities={[CAP.ROUTES_WRITE, CAP.TASKS_COMPLETE]}
-            disabled={confirmDepartureDisabled}
-            title={activeRunLifecycleDisabledReason ?? departureGateHint}
-            pausedReasonId={writePause.reasonId}
-            onClick={handleConfirmDeparture}
-          />,
-          writePause.reason,
-        ].filter(Boolean)}
-      />
+      {isPhone ? null : header}
       <StaleBanner live={live} />
-
-      {isPhone ? (
-        runsLoading || stopsLoading ? (
+      {runsLoading || stopsLoading ? (
+        <>
+          {isPhone ? header : kpiCards}
           <StateView kind="loading" />
-        ) : (
-          <Suspense fallback={<StateView kind="loading" />}>
-            <DispatchPhoneBoard
-              fieldId={fieldId}
-              runs={runs}
-              heldRuns={heldRuns}
-              stops={stops}
-              activeRun={activeRun}
-              activeRunId={activeRunId}
-              activeRunDirectory={activeRunDirectory}
-              activeStops={activeStops}
-              activeRunVisibleStopCount={activeRunVisibleStopCount}
-              activeStopsRestricted={activeStopsRestricted}
-              activeDepartureConfirmedAt={activeDepartureConfirmedAt}
-              activeShipmentCodById={activeShipmentCodById}
-              activeRouteStopTaskByStopId={activeRouteStopTaskByStopId}
-              shipments={shipments}
-              geocodes={geocodes}
-              mapTileProvider={mapTileProvider}
-              mapDefaultViewport={mapDefaultViewport}
-              runDirectoryById={runDirectoryById}
-              stopsCountByRunId={stopsCountByRunId}
-              assignmentByRunId={assignmentByRunId}
-              selectedStops={selectedStops}
-              selectedStopSourceRunIds={selectedStopSourceRunIds}
-              selectedStopsDisabledReason={selectedStopsDisabledReason}
-              bulkReassignTargetRuns={bulkReassignTargetRuns}
-              bulkMoveTargetRunId={bulkMoveTargetRunId}
-              resolvedBulkMoveTargetRunId={resolvedBulkMoveTargetRunId}
-              setBulkMoveTargetRunId={setBulkMoveTargetRunId}
-              phonePane={phonePane}
-              setPhonePane={setPhonePane}
-              pickedStopId={pickedStopId}
-              setPickedStopId={setPickedStopId}
-              phoneReassignOpen={phoneReassignOpen}
-              setPhoneReassignOpen={setPhoneReassignOpen}
-              setActiveRunId={setActiveRunId}
-              setSelectedStops={setSelectedStops}
-              toggleStopSelection={toggleStopSelection}
-              live={live}
-              writePauseReasonId={writePause.reasonId}
-              canWriteRoutes={canWriteRoutes}
-              dispatchRefreshPending={dispatchRefreshPending}
-              reassignPending={reassignMutation.isPending}
-              runAssignPending={runAssignMutation.isPending}
-              scanEventPending={scanEventMutation.isPending}
-              tenantCurrencyIso={tenantCurrencyIso}
-              departureGateStatus={departureGateStatus}
-              departureGateLabel={departureGateLabel}
-              visibleKpisCount={visibleKpis.length}
-              kpiCards={kpiCards}
-              gateHintBanner={gateHintBanner}
-              enrichmentWarningBanner={enrichmentWarningBanner}
-              runsEmptyState={runsEmptyState}
-              scannerPanel={renderOpsScannerPanel()}
-              insightRailContent={renderInsightRailContent()}
-              routeRunLabel={routeRunLabel}
-              vehicleDisplayLabel={vehicleDisplayLabel}
-              isPartnerRun={isPartnerRun}
-              partnerNameForRun={partnerNameForRun}
-              runDriverLabel={(run) => dispatchRunDriverLabel(runDirectoryById.get(run.id), run, driverDisplayName)}
-              statusLabel={statusLabel}
-              statusTone={statusTone}
-              alternateCapacityForRun={routeRunAlternateCapacityRequest}
-              hasReassignOwnerTarget={(run) =>
-                Boolean(routeStopReassignOwnerTargetForRun(run, assignmentByRunId.get(run.id), runDirectoryById.get(run.id)))
-              }
-              lifecycleDisabledReasonForRun={dispatchLifecycleDisabledReasonForRun}
-              lifecycleDisabledReasonForStop={dispatchLifecycleDisabledReasonForStop}
-              lifecycleDisabledReasonForSelectedStops={dispatchLifecycleDisabledReasonForSelectedStops}
-              stopLoadScanStatus={(stop) => routeStopLoadScanStatus(stop, t, tCount)}
-              stopDeliveryOption={(stop) => routeStopDeliveryOption(stop, t)}
-              stopCloseoutDisabledReason={(task) =>
-                routeStopCloseoutDisabledReason(
-                  {
-                    task,
-                    departureConfirmedAt: activeDepartureConfirmedAt,
-                    pending: transitionTaskMutation.isPending,
-                  },
-                  t,
-                )
-              }
-              onRefreshDispatch={handleRefreshDispatch}
-              onBulkReassign={handleBulkReassign}
-              onDropToRun={onDropToRun}
-              onOpenAssignDriver={(runId) => setPicker({ kind: 'assign-driver', runId })}
-              onAssignAlternateCapacity={handleAssignAlternateCapacity}
-              onOpenShipmentContext={openShipmentContext}
-              onOpenStopCloseout={openStopCloseout}
-              onRecordLoadScan={recordLoadScan}
-            />
-          </Suspense>
-        )
+        </>
+      ) : isPhone ? (
+        <Suspense fallback={<StateView kind="loading" />}>
+          <DispatchPhoneBoard
+            fieldId={fieldId}
+            pane={phonePane}
+            onPaneChange={(next) => {
+              setPhonePane(next);
+              if (next === 'runs') clearSelection();
+            }}
+            runView={activeRunView}
+            stopViews={stopViews}
+            openStopId={openStopId}
+            onOpenStop={setOpenStopId}
+            selected={selectedStops}
+            onToggleStop={toggleStopSelection}
+            onClearSelection={clearSelection}
+            actionsFor={actionsForStop}
+            gate={gate}
+            liveChip={liveChip}
+            listHeader={<>{header}{kpiCards}</>}
+            notices={enrichmentWarningBanner}
+            runList={runList}
+            scanner={scanner}
+            stopsEmpty={stopsEmpty}
+            map={(onSelect, selectedId) => (
+              <DispatchRunMap
+                {...mapProps}
+                stops={orderedStops}
+                selectedId={selectedId}
+                onSelect={onSelect}
+                width={360}
+                height={380}
+              />
+            )}
+            limits={<>{runLimits}{runAssignment}{driverRequests}</>}
+            history={rulesAndHistory}
+            movePanel={movePanelNode}
+            onMoveSelected={() => openMovePanel(selectedStops)}
+            moveDisabledReason={canWriteRoutes ? selectedStopsDisabledReason : t('dispatch.perm.routesWrite')}
+            movePending={reassignMutation.isPending}
+            assignPending={runAssignMutation.isPending}
+            onAssignDriver={openAssignDriver}
+            capacityButton={capacityButton}
+            checkLoadButton={checkLoadButton}
+            confirmDepartureButton={confirmDepartureButton}
+            pausedReason={writePause.reason}
+            pausedReasonId={writePause.reasonId}
+          />
+        </Suspense>
       ) : (
         <>
           {kpiCards}
-          {gateHintBanner}
           {enrichmentWarningBanner}
-          {runsLoading || stopsLoading ? (
-            <StateView kind="loading" />
-          ) : (
-            <div className="three-pane">
-          {/* Pane 1 — runs list */}
-          <div className="pane">
-            <div className="pane__header">
-              <span className="pane__title" id="dispatch-pane-runs-title">{fill(t('dispatch.runs.title'), { n: runs.length })}</span>
-              <div style={{ flex: 1 }} />
-              <button
-                className="icon-btn"
-                title={t('common.refresh')}
-                type="button"
-                aria-label={t('common.refresh')}
-                disabled={dispatchRefreshPending}
-                onClick={() => void handleRefreshDispatch()}
-              >
-                <Icon name="refresh" size={12} />
-              </button>
-            </div>
-            <StaleLabel live={live} />
-            <NewRowsStrip count={heldRuns.newCount} path="live.newRuns" onShow={heldRuns.show} />
-            <div className="pane__body" role="region" aria-labelledby="dispatch-pane-runs-title" tabIndex={0}>
-              {heldRuns.visible.length === 0 ? runsEmptyState : heldRuns.visible.map((r) => {
-                const tone = statusTone('route_run_status', r.status) as
-                  | 'good' | 'warn' | 'danger' | 'info' | 'neutral';
-                // W24 — Resolve through `v_route_run_directory` projection
-                // when available; fall back to in-memory aggregation +
-                // lookup helpers for partner/driver/vehicle/stops.
-                const directory = runDirectoryById.get(r.id);
-                const partnerOwned = directory?.is_partner_run ?? isPartnerRun(r.id);
-                const stopCount = directory?.stop_count ?? stopsCountByRunId.get(r.id) ?? 0;
-                const driverLabel = partnerOwned
-                  ? (directory?.partner_name ?? partnerNameForRun(r.id) ?? '—')
-                  : dispatchRunDriverLabel(directory, r, driverDisplayName);
-                const vehicleLabel = partnerOwned
-                  ? t('dispatch.partnerVehicle')
-                  : (directory?.vehicle_label ?? vehicleDisplayLabel(r.vehicle_id ?? null));
-                const cls = ['run-row'];
-                if (r.id === activeRunId) cls.push('is-active');
-                if (dndOver === r.id) cls.push('dnd-over');
-                const runUpdated = heldRuns.updated.has(r.id);
-                if (runUpdated) cls.push('is-updated');
-                const runLifecycleDisabledReason = dispatchLifecycleDisabledReasonForRun(r);
-                const activeAssignment = assignmentByRunId.get(r.id);
-                const alternateCapacity = routeRunAlternateCapacityRequest(r);
-                const alternateCapacityAlreadyAssigned =
-                  activeAssignment?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE;
-                const alternateCapacityBlockedByCurrentOwner =
-                  activeAssignment &&
-                  !alternateCapacityAlreadyAssigned &&
-                  !['cancelled', 'canceled', 'completed', 'refused'].includes(
-                    String(activeAssignment.assignment_status ?? '').toLowerCase(),
-                  );
-                const alternateCapacityDisabledReason =
-                  runLifecycleDisabledReason ??
-                  (alternateCapacityBlockedByCurrentOwner
-                    ? t('dispatch.runs.clearOwner')
-                    : undefined);
-                const canMoveSelectedHere =
-                  selectedStops.size > 0 &&
-                  !selectedStopsDisabledReason &&
-                  !selectedStopSourceRunIds.has(r.id) &&
-                  !runLifecycleDisabledReason &&
-                  Boolean(routeStopReassignOwnerTargetForRun(r, activeAssignment, directory));
-                return (
-                  <div
-                    key={r.id}
-                    className={cls.join(' ')}
-                    onClick={() => {
-                      if (canMoveSelectedHere) {
-                        void handleBulkReassign(r.id);
-                        return;
-                      }
-                      setActiveRunId(r.id);
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      setDndOver(r.id);
-                    }}
-                    onDragLeave={() => setDndOver((cur) => (cur === r.id ? null : cur))}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDndOver(null);
-                      const stopId = e.dataTransfer.getData('text/x-stop-id');
-                      if (stopId) void onDropToRun(r.id, stopId);
-                    }}
-                  >
-                    <div className="run-row__head">
-                      <span className="run-row__id mono">{routeRunLabel(r.id)}</span>
-                      <span className="run-row__driver">{driverLabel}</span>
-                      <div style={{ flex: 1 }} />
-                      {partnerOwned ? <Chip size="xs" kind="info" label={t('dispatch.partnerVehicle')} /> : null}
-                      {runUpdated ? <Chip size="xs" kind="info" label={t('live.updated')} /> : null}
-                      <Chip size="xs" kind={tone} label={statusLabel('route_run_status', r.status)} />
-                      {canMoveSelectedHere ? (
-                        <Button
-                          label={t('dispatch.runs.moveHere')}
-                          kind="ghost"
-                          size="sm"
-                          capability={CAP.ROUTES_WRITE}
-                          disabled={reassignMutation.isPending}
-                          onClick={(e?: React.MouseEvent) => {
-                            e?.stopPropagation?.();
-                            void handleBulkReassign(r.id);
-                          }}
-                        />
-                      ) : null}
-                      {/* CLAIM-OPERATIONS-WIRING (Phase C1) — operator can
-                          assign / reassign a driver per run through the
-                          assignment action path (was unwired). */}
-                      <Button
-                        label={t('dispatch.runs.assignDriver')}
-                        iconName="user"
-                        kind="ghost"
-                        size="sm"
-                        capability={CAP.ROUTES_WRITE}
-                        disabled={runAssignMutation.isPending || Boolean(runLifecycleDisabledReason)}
-                        title={runLifecycleDisabledReason}
-                        onClick={(e?: React.MouseEvent) => {
-                          e?.stopPropagation?.();
-                          if (runLifecycleDisabledReason) {
-                            pushToast(runLifecycleDisabledReason, 'warn');
-                            return;
-                          }
-                          setPicker({ kind: 'assign-driver', runId: r.id });
-                        }}
-                      />
-                      {alternateCapacity ? (
-                        <Button
-                          label={alternateCapacityAlreadyAssigned ? t('dispatch.runs.capacityAssigned') : t('dispatch.runs.assignCapacity')}
-                          iconName="shuffle"
-                          kind="ghost"
-                          size="sm"
-                          capability={CAP.ROUTES_WRITE}
-                          disabled={
-                            runAssignMutation.isPending ||
-                            alternateCapacityAlreadyAssigned ||
-                            Boolean(alternateCapacityDisabledReason)
-                          }
-                          title={
-                            alternateCapacityDisabledReason ??
-                            fill(t('dispatch.runs.capacityRequest'), {
-                              demand: alternateCapacity.demandClass ?? t('dispatch.runs.alternate'),
-                              id: alternateCapacity.marketplaceRequestId,
-                            })
-                          }
-                          onClick={(e?: React.MouseEvent) => {
-                            e?.stopPropagation?.();
-                            if (alternateCapacityDisabledReason) {
-                              pushToast(alternateCapacityDisabledReason, 'warn');
-                              return;
-                            }
-                            if (!alternateCapacityAlreadyAssigned) {
-                              void handleAssignAlternateCapacity(r.id);
-                            }
-                          }}
-                        />
-                      ) : null}
-                    </div>
-                    <div className="run-row__meta">
-                      <span><bdi>{vehicleLabel}</bdi></span>
-                      <span>{tCount('dispatch.runs.stopCount', stopCount)}</span>
-                      {r.planned_start_at ? (
-                        <span className="mono">
-                          {fill(t('dispatch.runs.start'), {
-                            time: fmtTime(r.planned_start_at, HOUR_MINUTE),
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <div className="three-pane dispatch-board">
+            <div className="pane">{runList}</div>
 
-          {/* Pane 2 — stop sequence with multi-select bulk reassign */}
-          <div className="pane">
-            <div className="pane__header">
-              <span className="pane__title" id="dispatch-pane-stops-title">{t('dispatch.stops.title')}</span>
-              <div style={{ flex: 1 }} />
-              <Button
-                label={selectedStops.size ? fill(t('dispatch.stops.reassignCount'), { n: selectedStops.size }) : t('dispatch.stops.reassignIdle')}
-                kind="ghost"
-                size="sm"
-                capability={CAP.ROUTES_WRITE}
-                disabled={
-                  selectedStops.size === 0 ||
-                  reassignMutation.isPending ||
-                  Boolean(selectedStopsDisabledReason)
-                }
-                title={selectedStopsDisabledReason}
-                onClick={openBulkReassignPicker}
-              />
-            </div>
-            <div className="pane__body" role="region" aria-labelledby="dispatch-pane-stops-title" tabIndex={0}>
-              {selectedStops.size > 0 ? (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(0, 1fr) auto',
-                    gap: '8px',
-                    alignItems: 'center',
-                    padding: '10px 14px',
-                    borderBottom: '1px solid var(--line)',
-                    background: 'var(--paper-2)',
-                  }}
-                >
-                  <label className="field">
-                    <span className="field__label">{t('dispatch.stops.targetOwner')}</span>
-                    <select
-                      value={resolvedBulkMoveTargetRunId}
-                      onChange={(event) => setBulkMoveTargetRunId(event.target.value)}
-                      disabled={reassignMutation.isPending || bulkReassignTargetRuns.length === 0}
-                    >
-                      {bulkReassignTargetRuns.length === 0 ? (
-                        <option value="">{t('dispatch.stops.noOwner')}</option>
-                      ) : null}
-                      {bulkReassignTargetRuns.map((run) => (
-                        <option key={run.id} value={run.id}>
-                          {`${routeRunLabel(run.id)} - ${
-                            dispatchRunDriverLabel(
-                              runDirectoryById.get(run.id),
-                              run,
-                              driverDisplayName,
-                            ) || t('dispatch.stops.unassigned')
-                          }`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--sm"
-                    disabled={
-                      reassignMutation.isPending ||
-                      !canWriteRoutes ||
-                      !resolvedBulkMoveTargetRunId ||
-                      Boolean(selectedStopsDisabledReason)
-                    }
-                    aria-disabled={
-                      reassignMutation.isPending ||
-                      !canWriteRoutes ||
-                      !resolvedBulkMoveTargetRunId ||
-                      Boolean(selectedStopsDisabledReason) ||
-                      undefined
-                    }
-                    title={
-                      !canWriteRoutes
-                        ? t('dispatch.perm.routesWrite')
-                        : selectedStopsDisabledReason
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      if (resolvedBulkMoveTargetRunId) void handleBulkReassign(resolvedBulkMoveTargetRunId);
-                    }}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (resolvedBulkMoveTargetRunId) void handleBulkReassign(resolvedBulkMoveTargetRunId);
-                    }}
-                  >
-                    {t('dispatch.stops.moveSelected')}
-                  </button>
-                </div>
-              ) : null}
-              {!activeRun ? (
-                <StateView kind="empty" hint={t('dispatch.stops.selectRun')} />
-              ) : !activeStops.length ? (
-                <div className="state__hint" style={{ padding: '20px', textAlign: 'center' }}>
-                  {activeStopsRestricted
-                    ? tCount('dispatch.stops.restricted', activeRunVisibleStopCount)
-                    : t('dispatch.stops.empty')}
-                </div>
-              ) : (
+            <div className="pane">
+              <h2 className="pane__title sr-only" id="dispatch-pane-stops-title">{t('dispatch.stops.title')}</h2>
+              {activeRunView ? (
                 <>
-                  <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }}>
-                    {renderOpsScannerPanel()}
-                  </div>
-                  <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }}>
-                    <RouteStopMap
-                      testId="dispatch-active-run-map"
-                      stops={activeStops}
-                      shipments={shipments}
-                      geocodes={geocodes}
-                      tileProvider={mapTileProvider}
-                      bounds={mapDefaultViewport}
-                      height={220}
-                      title={t('dispatch.map.title')}
-                      emptyLabel={t('dispatch.map.empty')}
-                    />
-                  </div>
-                  <div className="state__hint" style={{ padding: '8px 14px', fontSize: '10.5px', borderBottom: '1px solid var(--line)' }}>
-                    {t('dispatch.stops.tip')}
-                  </div>
-                  <div className="dt">
-                    <table className="dt__table" style={{ width: '100%' }}>
-                      <thead>
-                        <tr>
-                          <th>
-                            <span className="sr-only">{t('dispatch.stops.colSelect')}</span>
-                          </th>
-                          <th>#</th>
-                          <th>{t('dispatch.stops.colShipment')}</th>
-                          <th>{t('dispatch.stops.colKind')}</th>
-                          <th>{t('dispatch.stops.colWindow')}</th>
-                          <th className="cell-num">{t('dispatch.stops.colCod')}</th>
-                          <th>{t('dispatch.stops.colLoadScan')}</th>
-                          <th>{t('dispatch.stops.colCloseout')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {activeStops.slice(0, 40).map((s) => {
-                          const checked = selectedStops.has(s.id);
-                          const ship = activeShipmentCodById.get(s.shipment_id);
-                          const stopCod = typeof ship?.cod_amount === 'number' ? (ship.cod_amount as number) : null;
-                          const stopTask = activeRouteStopTaskByStopId.get(s.id) ?? null;
-                          const stopLifecycleDisabledReason = dispatchLifecycleDisabledReasonForStop(s);
-                          const shipmentLabel = ship?.tracking_number ?? String(s.shipment_id).slice(0, 14);
-                          const closeoutDisabledReason = stopLifecycleDisabledReason ?? routeStopCloseoutDisabledReason({
-                            task: stopTask,
-                            departureConfirmedAt: activeDepartureConfirmedAt,
-                            pending: transitionTaskMutation.isPending,
-                          }, t);
-                          const loadScan = routeStopLoadScanStatus(s, t, tCount);
-                          const deliveryOption = routeStopDeliveryOption(s, t);
-                          return (
-                            <tr
-                              key={s.id}
-                              className={`dnd-stop ${checked ? 'is-selected' : ''}`}
-                              draggable
-                              title={t('dispatch.stops.dragHint')}
-                              onDragStart={(e) => {
-                                e.dataTransfer.effectAllowed = 'move';
-                                e.dataTransfer.setData('text/x-stop-id', s.id);
-                                e.dataTransfer.setData('text/plain', `${s.shipment_id} stop #${s.sequence_order}`);
-                              }}
-                            >
-                              <td className="dt-checkbox">
-                                <input
-                                  type="checkbox"
-                                  aria-label={fill(t('dispatch.stops.selectStop'), { seq: s.sequence_order })}
-                                  checked={checked}
-                                  onChange={() => toggleStopSelection(s.id)}
-                                />
-                              </td>
-                              <td className="mono">{String(s.sequence_order)}</td>
-                              <td className="mono cell-id">
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <Button
-                                    label={shipmentLabel}
-                                    iconName="eye"
-                                    kind="ghost"
-                                    size="sm"
-                                    capability={CAP.SHIPMENTS_READ}
-                                    onClick={(e?: React.MouseEvent) => {
-                                      e?.stopPropagation?.();
-                                      openShipmentContext(s.shipment_id);
-                                    }}
-                                  />
-                                  <Button
-                                    label={t('dispatch.stops.evidence')}
-                                    iconName="file"
-                                    kind="ghost"
-                                    size="sm"
-                                    capability={CAP.SHIPMENTS_READ}
-                                    onClick={(e?: React.MouseEvent) => {
-                                      e?.stopPropagation?.();
-                                      openShipmentContext(s.shipment_id, 'evidence');
-                                    }}
-                                  />
-                                </div>
-                              </td>
-                              <td>
-                                {stopKindLabel(s.stop_kind, t)}
-                                {deliveryOption ? (
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginBlockStart: 4 }}>
-                                    <Chip size="xs" kind={deliveryOption.tone} label={deliveryOption.label} />
-                                    {deliveryOption.instruction ? (
-                                      <span className="state__hint"><bdi>{deliveryOption.instruction}</bdi></span>
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                              </td>
-                              <td className="mono">
-                                <bdi style={{ whiteSpace: 'nowrap' }}>
-                                  {fmtTimeRange(s.planned_window_start_at, s.planned_window_end_at)}
-                                </bdi>
-                              </td>
-                              <td className="cell-num mono">{stopCod != null ? fmtCurrency(stopCod) : '—'}</td>
-                              <td>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <Chip size="xs" kind={loadScan.tone} label={loadScan.label} />
-                                  {loadScan.scannedAt ? <span className="mono state__hint">{fmtTime(loadScan.scannedAt, HOUR_MINUTE)}</span> : null}
-                                  <Button
-                                    label={t('dispatch.stops.scanLoad')}
-                                    iconName="scan"
-                                    kind="ghost"
-                                    size="sm"
-                                    capability={CAP.TASKS_COMPLETE}
-                                    disabled={
-                                      Boolean(activeDepartureConfirmedAt) ||
-                                      scanEventMutation.isPending ||
-                                      Boolean(stopLifecycleDisabledReason)
-                                    }
-                                    title={
-                                      stopLifecycleDisabledReason ??
-                                      (activeDepartureConfirmedAt
-                                        ? t('dispatch.stops.departureConfirmed')
-                                        : undefined)
-                                    }
-                                    onClick={async (e?: React.MouseEvent) => {
-                                      e?.stopPropagation?.();
-                                      if (stopLifecycleDisabledReason) {
-                                        pushToast(stopLifecycleDisabledReason, 'warn');
-                                        return;
-                                      }
-                                      try {
-                                        await recordLoadScan(s);
-                                      } catch {
-                                        pushToast(t('dispatch.toast.loadScanFailed'), 'danger');
-                                      }
-                                    }}
-                                  />
-                                </div>
-                              </td>
-                              <td>
-                                <Button
-                                  label={t('dispatch.stops.closeStop')}
-                                  iconName="check"
-                                  kind="ghost"
-                                  size="sm"
-                                  capability={CAP.TASKS_COMPLETE}
-                                  disabled={Boolean(closeoutDisabledReason)}
-                                  title={closeoutDisabledReason ?? undefined}
-                                  onClick={(e?: React.MouseEvent) => {
-                                    e?.stopPropagation?.();
-                                    if (!stopTask || closeoutDisabledReason) return;
-                                    openStopCloseout(s, stopTask, stopCod, ship?.cod_currency ?? tenantCurrencyIso);
-                                  }}
-                                />
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <RunHeader
+                    view={activeRunView}
+                    gate={gate}
+                    selectedCount={selectedStops.size}
+                    moveDisabledReason={canWriteRoutes ? selectedStopsDisabledReason : t('dispatch.perm.routesWrite')}
+                    movePending={reassignMutation.isPending}
+                    movePanelOpen={Boolean(movePanelNode)}
+                    assignPending={runAssignMutation.isPending}
+                    onAssignDriver={openAssignDriver}
+                    onMoveStops={() => openMovePanel(selectedStops)}
+                    onClearSelection={clearSelection}
+                    capacityButton={capacityButton}
+                  />
+                  <RunLoadBar
+                    view={activeRunView}
+                    scanner={scanner}
+                    checkLoadButton={checkLoadButton}
+                    confirmDepartureButton={confirmDepartureButton}
+                    pausedReason={writePause.reason}
+                  />
                 </>
-              )}
+              ) : null}
+              <div className="pane__body" role="region" aria-labelledby="dispatch-pane-stops-title" tabIndex={0}>
+                {activeRunView && stopViews.length > 0 ? (
+                  <StopsTable
+                    views={stopViews}
+                    departed={activeRunView.departed}
+                    selected={selectedStops}
+                    actionsFor={actionsForStop}
+                    pausedReasonId={writePause.reasonId}
+                    onToggle={(stopId) => {
+                      if (!selectedStops.has(stopId) && !movePanel && canWriteRoutes) setMovePanel('open');
+                      toggleStopSelection(stopId);
+                    }}
+                    onOpenShipment={(view) => openShipmentContext(view.stop.shipment_id)}
+                  />
+                ) : (
+                  stopsEmpty
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Pane 3 — insight rail with LadderViz */}
-          <div className="pane">
-            <div className="pane__header">
-              <span className="pane__title" id="dispatch-pane-insights-title">{t('dispatch.insight.title')}</span>
-            </div>
-            <div className="pane__body" role="region" aria-labelledby="dispatch-pane-insights-title" tabIndex={0}>
-              {renderInsightRailContent()}
+            <div className="pane">
+              <h2 className="pane__title sr-only" id="dispatch-pane-insights-title">{t('dispatch.insight.title')}</h2>
+              {movePanelNode}
+              <div
+                className="pane__body dispatch-side"
+                role="region"
+                aria-labelledby="dispatch-pane-insights-title"
+                tabIndex={0}
+                hidden={Boolean(movePanelNode)}
+              >
+                {activeRun ? (
+                  <>
+                    <div className="dispatch-side__map">
+                      <DispatchRunMap {...mapProps} stops={orderedStops} width={320} height={176} />
+                      <Button
+                        className="dispatch-side__map-open"
+                        size="sm"
+                        iconName="map"
+                        label={t('dispatch.map.open')}
+                        onClick={() =>
+                          modal.open({
+                            title: `${t('dispatch.map.title')} · ${routeRunLabel(activeRun.id)}`,
+                            body: (
+                              <DispatchRunMap
+                                {...mapProps}
+                                stops={orderedStops}
+                                width={560}
+                                height={460}
+                                testId="dispatch-large-run-map"
+                              />
+                            ),
+                          })
+                        }
+                      />
+                    </div>
+                    {runLimits}
+                    {runAssignment}
+                    {driverRequests}
+                    <details className="dispatch-rules" data-testid="dispatch-rules-history">
+                      <summary>
+                        <Icon name="history" size={14} />
+                        <span>{t('dispatch.insight.rulesHistory')}</span>
+                        <Icon name="chevD" size={14} />
+                      </summary>
+                      {rulesAndHistory}
+                    </details>
+                  </>
+                ) : (
+                  <StateView kind="empty" hint={t('dispatch.insight.selectRun')} />
+                )}
+              </div>
             </div>
           </div>
-            </div>
-          )}
         </>
       )}
 
@@ -4449,322 +2404,28 @@ export function DispatchModule() {
       >
         {modal.node}
       </ConflictProvider>
-      {picker?.kind === 'bulk' ? (
-        <ReferencePicker
-          open
-          title={t('dispatch.insight.targetRun')}
-          source={{ kind: 'reference', ...bulkPickerSource }}
-          onClose={() => setPicker(null)}
-          onPick={(val) => {
-            setPicker(null);
-            if (typeof val === 'string') void handleBulkReassign(val);
-          }}
-        />
-      ) : null}
-      {picker?.kind === 'assign-driver' ? (
+      {assignDriverRunId ? (
         <ReferencePicker
           open
           title={t('dispatch.insight.assignDriver')}
           source={{
             kind: 'reference',
             items: assignableDrivers as unknown as Array<Record<string, unknown>>,
-            display: (d) => (d as { name: string }).name,
+            display: (d) => driverDisplayName((d as { id: string }).id),
             value: (d) => (d as { id: string }).id,
-            sub: (d) => (d as { id: string }).id,
+            sub: (d) => {
+              const driver = d as unknown as DriverLookupRow;
+              return driver.driver_code || driver.phone || '';
+            },
             section: t('dispatch.insight.driversSection'),
           }}
-          onClose={() => setPicker(null)}
+          onClose={() => setAssignDriverRunId(null)}
           onPick={(val) => {
-            const runId = picker.runId;
-            setPicker(null);
-            if (typeof val === 'string') void handleAssignDriver(runId, val);
+            setAssignDriverRunId(null);
+            if (typeof val === 'string') void handleAssignDriver(assignDriverRunId, val);
           }}
         />
       ) : null}
-    </div>
-  );
-}
-
-interface InsightCardProps { label: string; value: ReactNode; meta?: ReactNode; tone?: 'warn' | 'danger' }
-function InsightCard({ label, value, meta, tone }: InsightCardProps) {
-  const cls = ['insight-card', tone === 'warn' ? 'is-risk' : tone === 'danger' ? 'is-danger' : '']
-    .filter(Boolean)
-    .join(' ');
-  return (
-    <div className={cls}>
-      <div className="insight-card__label">{label}</div>
-      <div className="insight-card__value">{value}</div>
-      {meta ? <div className="insight-card__meta">{meta}</div> : null}
-    </div>
-  );
-}
-
-// OPERATIONS REAUDIT D4 (W9-4) — read-only insight cards for the three new
-// SSOT exposures. Each filters by the active run_id so the audit trail is
-// scoped to whatever run the operator is inspecting.
-
-function RouteAssignmentInsight({
-  runId,
-  rows,
-  driverLabelForId,
-  canRespond = false,
-  respondDisabledReason,
-  isResponding = false,
-  onRespond,
-}: {
-  runId: string;
-  rows: RouteRunAssignmentRow[];
-  driverLabelForId: (id: string | null | undefined) => string;
-  canRespond?: boolean;
-  respondDisabledReason?: string;
-  isResponding?: boolean;
-  onRespond?: (action: RouteAssignmentResponseAction) => void;
-}) {
-  const { t, fmtDateTime } = useI18n();
-  const match = rows.find((r) => r.route_run_id === runId);
-  if (!match) {
-    return (
-      <div className="insight-card" data-testid="route_run_assignments-card">
-        <div className="insight-card__label">
-          <span>{t('dispatch.assignment.title')}</span>
-        </div>
-        <div className="insight-card__value" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {t('dispatch.assignment.none')}
-        </div>
-      </div>
-    );
-  }
-  // W27 Cycle D — canonical `route_run_assignment_status` lookup-driven
-  // tone resolution. Replaces the inline ternary
-  // (completed → good / cancelled → danger / else → info). statusTone
-  // surfaces 'danger' when the canonical row is missing so operators see
-  // the gap loudly.
-  const tone = statusTone('route_run_assignment_status', match.assignment_status) as
-    | 'good' | 'warn' | 'danger' | 'info' | 'neutral';
-  const actions = routeAssignmentResponseActions(match.assignment_status);
-  const responseRows = [
-    match.acknowledged_at
-      ? fill(t('dispatch.assignment.acknowledged'), { time: fmtDateTime(match.acknowledged_at, NUMERIC_DATE_TIME) })
-      : null,
-    match.accepted_at ? fill(t('dispatch.assignment.accepted'), { time: fmtDateTime(match.accepted_at, NUMERIC_DATE_TIME) }) : null,
-    match.refused_at ? fill(t('dispatch.assignment.refused'), { time: fmtDateTime(match.refused_at, NUMERIC_DATE_TIME) }) : null,
-    match.refusal_reason ? fill(t('dispatch.assignment.reason'), { reason: match.refusal_reason }) : null,
-    match.response_notes ? fill(t('dispatch.assignment.notes'), { notes: match.response_notes }) : null,
-  ].filter((row): row is string => Boolean(row));
-  return (
-    <div className="insight-card" data-testid="route_run_assignments-card">
-      <div className="insight-card__label">
-        <span>{t('dispatch.assignment.title')}</span>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <Chip size="xs" kind={tone} label={assignmentLabel(match.assignment_status, t)} />
-          <Chip size="xs" label={assignmentLabel(match.assignment_mode, t)} />
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>{`v${match.assignment_version}`}</span>
-        </div>
-        {match.partner ? (
-          <div className="mono" style={{ color: 'var(--ink-3)' }}>
-            {fill(t('dispatch.assignment.partner'), {
-              name: match.partner.partner_name ?? (match.partner.partner_id ? t('dispatch.assignment.partnerFleet') : '—'),
-            })}
-          </div>
-        ) : null}
-        {match.driver_user_id ? (
-          <div className="mono" style={{ color: 'var(--ink-3)' }}>{fill(t('dispatch.assignment.driver'), { name: driverLabelForId(match.driver_user_id) })}</div>
-        ) : null}
-        {responseRows.length > 0 ? (
-          <div className="mono" style={{ color: 'var(--ink-3)' }}>
-            {responseRows.map((row) => <div key={row}>{row}</div>)}
-          </div>
-        ) : null}
-        {actions.length > 0 ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', paddingTop: '2px' }}>
-            {actions.map((action) => (
-              <Button
-                key={action}
-                size="sm"
-                kind={action === 'route_runs.refuse_assignment' ? 'danger' : action === 'route_runs.accept_assignment' ? 'primary' : 'ghost'}
-                label={routeAssignmentResponseActionLabel(action, t)}
-                disabled={!canRespond || isResponding}
-                title={!canRespond ? respondDisabledReason : undefined}
-                onClick={() => onRespond?.(action)}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="state__hint" style={{ fontSize: '11px' }}>
-            {t('dispatch.assignment.complete')}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function AssignmentRefusalForm({
-  onCancel,
-  onSubmit,
-}: {
-  onCancel: () => void;
-  onSubmit: (payload: RouteRunAssignmentResponseParams) => void;
-}) {
-  const { t } = useI18n();
-  const [reason, setReason] = useState('');
-  const [notes, setNotes] = useState('');
-  const trimmedReason = reason.trim();
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!trimmedReason) return;
-    onSubmit({
-      refusal_reason: trimmedReason,
-      response_notes: notes.trim() || undefined,
-    });
-  }
-  return (
-    <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '10px' }}>
-      <label className="field">
-        <span>{t('dispatch.assignment.refusalReason')}</span>
-        <textarea
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          rows={3}
-          placeholder={t('dispatch.assignment.refusalPlaceholder')}
-          required
-        />
-      </label>
-      <label className="field">
-        <span>{t('dispatch.assignment.responseNotes')}</span>
-        <textarea
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          rows={3}
-          placeholder={t('dispatch.assignment.notesPlaceholder')}
-        />
-      </label>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-        <Button type="button" kind="ghost" label={t('common.cancel')} onClick={onCancel} />
-        <Button type="submit" kind="danger" label={t('dispatch.assignment.recordRefusal')} disabled={!trimmedReason} />
-      </div>
-    </form>
-  );
-}
-
-function RouteAssignmentEventsInsight({
-  runId,
-  rows,
-}: {
-  runId: string;
-  rows: RouteRunAssignmentEventRow[];
-}) {
-  const { t } = useI18n();
-  const filteredAll = rows.filter((r) => r.route_run_id === runId);
-  const filtered = filteredAll.slice(-3);
-  return (
-    <div className="insight-card" data-testid="route_run_assignment_events-card">
-      <div className="insight-card__label">
-        <span>{t('dispatch.assignment.history')}</span>
-        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
-          {`${filtered.length}/${filteredAll.length}`}
-        </span>
-      </div>
-      {filtered.length === 0 ? (
-        <div className="insight-card__value" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {t('dispatch.assignment.noEvents')}
-        </div>
-      ) : (
-        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
-          {filtered.map((ev) => (
-            <li key={ev.id} style={{ color: 'var(--ink-3)' }}>
-              {`${assignmentLabel(ev.event_type, t)} · ${ev.from_status ? assignmentLabel(ev.from_status, t) : t('dispatch.assignment.start')}→${assignmentLabel(ev.to_status, t)} · v${ev.assignment_version}`}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function StopReassignmentInsight({
-  runId,
-  rows,
-}: {
-  runId: string;
-  rows: RouteStopReassignEventRow[];
-}) {
-  const { t } = useI18n();
-  const filtered = rows.filter(
-    (r) => r.source_route_run_id === runId || r.target_route_run_id === runId,
-  );
-  return (
-    <div className="insight-card" data-testid="route_stop_reassignment_events-card">
-      <div className="insight-card__label">
-        <span>{t('dispatch.assignment.reassignHistory')}</span>
-        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
-          {String(filtered.length)}
-        </span>
-      </div>
-      {filtered.length === 0 ? (
-        <div className="insight-card__value" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {t('dispatch.assignment.noReassigns')}
-        </div>
-      ) : (
-        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
-          {filtered.slice(-3).map((ev) => {
-            const dir = ev.source_route_run_id === runId ? t('dispatch.assignment.movedOut') : t('dispatch.assignment.movedIn');
-            return (
-              <li key={ev.id} style={{ color: 'var(--ink-3)' }}>
-                {`${dir} · ${assignmentLabel(ev.event_type, t)} · ${shipmentShortLabel(ev.shipment_id, t)}`}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function FieldopsReassignRequestsInsight({
-  runId,
-  tasks,
-  driverLabelForId,
-}: {
-  runId: string;
-  tasks: RouteStopTaskRow[];
-  driverLabelForId: (id: string | null | undefined) => string;
-}) {
-  const { t } = useI18n();
-  const requests = fieldopsReassignRequestsForRun(runId, tasks);
-  return (
-    <div className="insight-card" data-testid="fieldops-reassign-requests-card">
-      <div className="insight-card__label">
-        <span>{t('dispatch.assignment.mobileRequests')}</span>
-        <span style={{ marginInlineStart: '6px', fontSize: '10px', color: 'var(--ink-3)' }}>
-          {String(requests.length)}
-        </span>
-      </div>
-      {requests.length === 0 ? (
-        <div className="insight-card__value" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
-          {t('dispatch.assignment.noRequests')}
-        </div>
-      ) : (
-        <ul style={{ margin: 0, paddingInlineStart: '14px', fontSize: '11px' }}>
-          {requests.slice(0, 3).map((task) => {
-            const metadata = objectRecord(task.metadata) ?? {};
-            const targetDriverId = nonBlankText(metadata.target_driver_user_id);
-            const reason = nonBlankText(metadata.reason) ?? nonBlankText(metadata.exception_notes);
-            const tracking = nonBlankText(metadata.tracking_number);
-            return (
-              <li key={task.id} className="mono" style={{ color: 'var(--ink-3)' }}>
-                {[
-                  tracking ?? shipmentShortLabel(nonBlankText(metadata.shipment_id) ?? task.shipment_id ?? task.resource_id ?? task.id, t),
-                  targetDriverId ? fill(t('dispatch.assignment.toDriver'), { driver: driverLabelForId(targetDriverId) }) : null,
-                  reason ? fill(t('dispatch.assignment.reason'), { reason }) : null,
-                ].filter(Boolean).join(' - ')}
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </div>
   );
 }

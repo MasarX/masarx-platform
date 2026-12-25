@@ -17,19 +17,19 @@ afterEach(() => {
 });
 
 describe('DispatchModule in Arabic', () => {
-  it('renders the pane titles, stop table headers and header actions in Arabic', async () => {
+  it('renders the pane titles, stop table headers and run actions in Arabic', async () => {
     renderWithProviders(<DispatchModule />, { locale: 'ar', capabilities: ['all'] });
     await waitFor(() => expect(document.querySelector('.run-row.is-active')).not.toBeNull());
     const stopsPane = () => document.querySelector('#dispatch-pane-stops-title')!.closest('.pane')!;
     await waitFor(() => expect(stopsPane().querySelector('thead')).not.toBeNull());
 
-    expect(screen.getByText(ar.dispatch.stops.title)).toBeInTheDocument();
-    expect(screen.getByText(ar.dispatch.insight.title)).toBeInTheDocument();
-    expect(screen.queryByText('Stop sequence')).toBeNull();
+    expect(screen.getByRole('heading', { name: ar.dispatch.stops.title })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: ar.dispatch.insight.title })).toBeInTheDocument();
+    expect(screen.queryByText('Stops')).toBeNull();
 
     const chrome = [
       ...document.querySelectorAll(
-        '#dispatch-pane-runs-title, #dispatch-pane-stops-title, #dispatch-pane-insights-title, .page-header__actions, [data-testid="departure-gate-hint"]',
+        '#dispatch-pane-runs-title, #dispatch-pane-stops-title, #dispatch-pane-insights-title, .dispatch-run-head__actions, .dispatch-load-bar, [data-testid="departure-gate-hint"]',
       ),
       ...stopsPane().querySelectorAll('thead'),
     ];
@@ -38,7 +38,7 @@ describe('DispatchModule in Arabic', () => {
   });
 
   it('keeps the English strings the trunk tests assert', () => {
-    expect(englishT('dispatch.stops.title')).toBe('Stop sequence');
+    expect(englishT('dispatch.stops.title')).toBe('Stops');
     expect(englishT('dispatch.actions.confirmDeparture')).toBe('Confirm departure');
     expect(englishT('dispatch.stops.closeStop')).toBe('Close stop');
     expect(englishT('dispatch.toast.loadScanFailed')).toBe('Load scan could not be recorded. Try again.');

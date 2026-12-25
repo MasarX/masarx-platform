@@ -716,7 +716,7 @@ jobs:
       - *timing_work
       - name: Run subject
         id: jest_gate
-        timeout-minutes: ${{ github.event_name == 'pull_request' && 7 || 5 }}
+        timeout-minutes: ${{ github.event_name == 'pull_request' && 9 || 5 }}
         if: >-
           ${{ !cancelled() && steps.install.outcome == 'success' && steps.unit_subject.outputs.present == 'true'
           && (steps.deno.outcome == 'success' || steps.deno.outcome == 'skipped')

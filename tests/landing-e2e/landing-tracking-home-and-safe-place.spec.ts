@@ -4,6 +4,7 @@ import {
   mockTrackingEndpoint,
   patchRuntimeConfig,
   routePayload,
+  openTrackingChange,
 } from "./helpers";
 
 const SESSION_KEY = "masarx_tracking_session_v1";
@@ -27,10 +28,10 @@ const LOCALES = {
     consentRequired: "Agree to leaving the parcel without a signature first.",
     submit: "Send request",
     appliedBadge: "Applied",
-    appliedText: "The tenant policy allowed this change immediately, so the shipment was updated right away.",
+    appliedText: "Your delivery is updated.",
     appliedStatus: "Change applied. The shipment details below are already updated.",
     pendingBadge: "Sent for review",
-    pendingText: "The request is queued for operator review before any shipment update is applied.",
+    pendingText: "Nothing changes until the operations team approves it.",
     pendingStatus: "Request sent for review. The operations team will decide it shortly.",
   },
   ar: {
@@ -48,10 +49,10 @@ const LOCALES = {
     consentRequired: "وافق أولاً على ترك الشحنة دون توقيع.",
     submit: "أرسل الطلب",
     appliedBadge: "تم التطبيق",
-    appliedText: "سمحت سياسة الجهة بهذا التغيير مباشرة، لذلك تم تحديث الشحنة فورًا.",
+    appliedText: "تم تحديث التوصيل.",
     appliedStatus: "تم تطبيق التغيير. تفاصيل الشحنة بالأسفل محدثة بالفعل.",
     pendingBadge: "أُرسل للمراجعة",
-    pendingText: "تم وضع الطلب في قائمة مراجعة المشغلين قبل تطبيق أي تحديث على الشحنة.",
+    pendingText: "لن يتغير شيء حتى يوافق فريق العمليات.",
     pendingStatus: "تم إرسال الطلب للمراجعة. سيقوم فريق العمليات بحسمه قريبًا.",
   },
 } as const;
@@ -117,6 +118,7 @@ async function openOptionsCard(page: Page, lang: Lang, outcome: "applied" | "pen
   await expect(page.locator("html")).toHaveAttribute("dir", copy.dir);
   const card = page.locator("[data-track-option]");
   await expect(card).toBeVisible();
+  await openTrackingChange(page, "option");
   const group = card.getByRole("radiogroup", { name: copy.legend });
   await expect(group.getByRole("radio")).toHaveCount(3);
   const status = card.locator("[data-track-option-status]");

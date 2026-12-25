@@ -739,7 +739,8 @@
       "value": {
         "system": "System",
         "light": "Light",
-        "dark": "Dark"
+        "dark": "Dark",
+        "hivis": "High visibility"
       }
     },
     "confirmDialog": {

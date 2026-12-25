@@ -4,6 +4,7 @@ import {
   mockTrackingEndpoint,
   patchRuntimeConfig,
   routePayload,
+  openTrackingChange,
 } from "./helpers";
 
 const SESSION_KEY = "masarx_tracking_session_v1";
@@ -70,6 +71,7 @@ test.describe("landing tracking delivery options", () => {
       await expect(page.locator("html")).toHaveAttribute("lang", lang);
       const card = page.locator("[data-track-option]");
       await expect(card).toBeVisible();
+      await openTrackingChange(page, "option");
       const group = card.getByRole("radiogroup", { name: legend });
       await expect(group.getByRole("radio")).toHaveCount(3);
       await group.getByRole("radio", { name: branchPickup }).check();

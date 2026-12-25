@@ -6,6 +6,7 @@ import {
   mockTrackingEndpoint,
   patchRuntimeConfig,
   routePayload,
+  openTrackingChange,
 } from "./helpers";
 
 test.use({
@@ -291,12 +292,14 @@ test.describe("landing and tracking in-place language switch (#1824)", () => {
       await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
 
       // Trigger a request outcome banner and then select a reschedule date to verify both survive language switches.
+      await openTrackingChange(page, "reschedule");
       await page.locator("[data-track-date-select]").selectOption("2026-03-08");
       await page.locator('[data-track-reschedule-form] button[type="submit"]').click();
       await expect(page.locator("[data-track-request-banner]")).toBeVisible();
       await page.locator("[data-track-date-select]").selectOption("2026-03-09");
 
       // Mount both inline and expanded maps with a placed pin and map status before switching languages.
+      await openTrackingChange(page, "location");
       await page.locator("[data-track-map-locate]").filter({ visible: true }).click();
       await expect(page.locator("[data-track-map-value] bdi")).toHaveCount(2);
       await expect(page.locator("[data-track-map-status]")).toBeVisible();

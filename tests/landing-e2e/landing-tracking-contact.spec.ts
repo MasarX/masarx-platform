@@ -4,6 +4,7 @@ import {
   mockTrackingEndpoint,
   patchRuntimeConfig,
   routePayload,
+  openTrackingChange,
 } from "./helpers";
 
 // #412: a verified tracking session can message support, or send a masked in-app message to the
@@ -35,7 +36,7 @@ const LOCALES = [
     path: "/track/?motion=off",
     lang: "en",
     dir: "ltr",
-    title: "Need help?",
+    title: "Send a message",
     legend: "Who do you want to contact?",
     support: "Support team",
     courier: "Courier",
@@ -54,7 +55,7 @@ const LOCALES = [
     path: "/ar/track/?motion=off",
     lang: "ar",
     dir: "rtl",
-    title: "هل تحتاج إلى مساعدة؟",
+    title: "إرسال رسالة",
     legend: "بمن تريد التواصل؟",
     support: "فريق الدعم",
     courier: "المندوب",
@@ -108,6 +109,7 @@ test.describe("landing tracking contact", () => {
       await expect(page.locator("html")).toHaveAttribute("dir", locale.dir);
       const card = page.locator("[data-track-contact]");
       await expect(card).toBeVisible();
+      await openTrackingChange(page, "contact");
       await expect(card.getByRole("heading", { name: locale.title })).toBeVisible();
       const group = card.getByRole("radiogroup", { name: locale.legend });
       const support = group.getByRole("radio", { name: locale.support });
@@ -160,6 +162,7 @@ test.describe("landing tracking contact", () => {
       await page.goto(locale.path);
       const card = page.locator("[data-track-contact]");
       await expect(card).toBeVisible();
+      await openTrackingChange(page, "contact");
       const courier = card.getByRole("radio", { name: locale.courier });
       await courier.check();
       await card.getByRole("textbox", { name: locale.message }).fill(locale.courierText);
@@ -181,6 +184,7 @@ test.describe("landing tracking contact", () => {
     await page.goto("/track/?motion=off");
     const card = page.locator("[data-track-contact]");
     await expect(card).toBeVisible();
+    await openTrackingChange(page, "contact");
     await expect(card.getByRole("radio", { name: /Courier/ })).toBeDisabled();
     await expect(card).toContainText("Available while your shipment is out for delivery.");
   });

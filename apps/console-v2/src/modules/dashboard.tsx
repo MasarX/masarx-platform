@@ -8,6 +8,7 @@
 // status_grid · counter_board · scope_card · commands · planning_os.
 
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -41,8 +42,11 @@ import * as api from '@/lib/api';
 import { objectRecord } from '@/lib/data-source';
 import { asNonEmptyString } from '@/lib/data-source/shared';
 import { CAP, formatCapabilityRequirement, formatCapabilityTitle } from '@/lib/capabilities';
+import { serviceLabel } from './operate/recovery-labels';
 import { isShipmentRisk } from './operate/shipments';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { widgetSpans, type WidgetSize } from './dashboard-layout';
+import './dashboard.css';
 
 type WidgetKind =
   | 'kpi_strip'
@@ -53,8 +57,6 @@ type WidgetKind =
   | 'scope_card'
   | 'commands'
   | 'planning_os';
-
-type WidgetSize = 's' | 'm' | 'l' | 'xl';
 
 interface Widget {
   id: string;
@@ -164,7 +166,8 @@ function saveActive(id: string): void {
 export function DashboardModule() {
   const { scope } = useIdentity();
   const palette = usePalette();
-  const { t, tCount, fmtTime } = useI18n();
+  const queryClient = useQueryClient();
+  const { t, fmtTime } = useI18n();
   const viewLabel = (v: View) => t(`dashboard.views.${v.id}`, v.label ?? v.id);
 
   const [views, setViews] = useState<Record<string, View>>(() => loadViews());
@@ -180,9 +183,12 @@ export function DashboardModule() {
   useEffect(() => {
     const opt = REFRESH_OPTS.find((r) => r.id === refresh);
     if (!opt || !opt.ms) return undefined;
-    const id = window.setInterval(() => setFreshness(Date.now()), opt.ms);
+    // The time shown is the time the numbers were read again, not just a clock.
+    const id = window.setInterval(() => {
+      void queryClient.refetchQueries({ type: 'active' }).then(() => setFreshness(Date.now()));
+    }, opt.ms);
     return () => window.clearInterval(id);
-  }, [refresh]);
+  }, [refresh, queryClient]);
 
   function persistViews(next: Record<string, View>) {
     setViews(next);
@@ -195,27 +201,9 @@ export function DashboardModule() {
   }
 
   // ---------- Toolbar menus ----------
-  function openViewMenu() {
-    const items = [
-      ...Object.values(views).map((v) => ({
-        label: viewLabel(v),
-        key: v.id,
-        section: t('dashboard.menu.views'),
-        meta: tCount('dashboard.menu.widgetCount', v.widgets.length),
-        onPick: () => pickView(v.id),
-      })),
-      {
-        label: t('dashboard.menu.reset'),
-        key: '__reset__',
-        section: t('dashboard.menu.manage'),
-        onPick: () => {
-          const defaults = JSON.parse(JSON.stringify(DEFAULT_VIEWS)) as Record<string, View>;
-          persistViews(defaults);
-          pushToast(t('dashboard.menu.resetDone'), 'good');
-        },
-      },
-    ];
-    palette.open({ placeholder: t('dashboard.menu.switchView'), items, onPick: (it) => it.onPick?.() });
+  function resetViews() {
+    persistViews(JSON.parse(JSON.stringify(DEFAULT_VIEWS)) as Record<string, View>);
+    pushToast(t('dashboard.menu.resetDone'), 'good');
   }
   function openTimeRange() {
     palette.open({
@@ -309,7 +297,7 @@ export function DashboardModule() {
     });
   }
 
-  const inlineViews = Object.values(views).slice(0, 4);
+  const spans = widgetSpans(view.widgets.map((w) => w.size));
 
   const pills: ReactNode[] = [<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />];
 
@@ -318,40 +306,37 @@ export function DashboardModule() {
       <PageHeader
         moduleKey="dashboard"
         pills={pills}
-        actions={[
-          <Button
-            key="palette"
-            // The shortcut keeps its typing order in RTL (#2599).
-            label={<>{t('dashboard.toolbar.openPalette')}{' · '}<bdi dir="ltr">⌘K</bdi></>}
-            iconName="cmd"
-            kind="primary"
-            onClick={() => {
-              const trigger = document.getElementById('cmd-trigger');
-              if (trigger) (trigger as HTMLElement).click();
-            }}
-          />,
-        ]}
+        actions={
+          editMode
+            ? [
+                <Button key="reset" label={t('dashboard.menu.reset')} kind="ghost" onClick={resetViews} />,
+                <Button key="add" label={t('dashboard.toolbar.addWidget')} iconName="plus" onClick={openAddWidget} />,
+                <Button key="done" label={t('dashboard.toolbar.done')} iconName="check" kind="primary" onClick={() => setEditMode(false)} />,
+              ]
+            : [
+                <Button
+                  key="palette"
+                  // The shortcut keeps its typing order in RTL (#2599).
+                  label={<>{t('dashboard.toolbar.openPalette')}{' · '}<bdi dir="ltr">⌘K</bdi></>}
+                  iconName="cmd"
+                  kind="ghost"
+                  onClick={() => document.getElementById('cmd-trigger')?.click()}
+                />,
+                <Button key="edit" label={t('dashboard.toolbar.customize')} iconName="dashboard" onClick={() => setEditMode(true)} />,
+              ]
+        }
       />
 
-      <WorkCountsStrip />
+      <div className="dash-work"><WorkCountsStrip /></div>
 
       {/* Toolbar */}
       <div className="dash-toolbar">
-        <div className="dash-toolbar__group">
-          <button
-            className="btn btn--sm btn--ghost"
-            onClick={openViewMenu}
-            title={t('dashboard.toolbar.switchView')}
-            type="button"
-          >
-            <Icon name={view.icon || 'dashboard'} size={12} />
-            <span style={{ fontWeight: 600 }}>{viewLabel(view)}</span>
-            <span className="kbd" style={{ fontSize: '9px' }}>▾</span>
-          </button>
-          {inlineViews.map((v) => (
+        <div className="dash-toolbar__group dash-toolbar__tabs" role="group" aria-label={t('dashboard.toolbar.switchView')}>
+          {Object.values(views).map((v) => (
             <button
               key={v.id}
-              className={`dash-tab ${v.id === activeViewId ? 'is-active' : ''}`}
+              className={`dash-tab ${v.id === view.id ? 'is-active' : ''}`}
+              aria-pressed={v.id === view.id}
               onClick={() => pickView(v.id)}
               type="button"
             >
@@ -367,38 +352,25 @@ export function DashboardModule() {
           </button>
           <button className="btn btn--sm btn--ghost" type="button" onClick={openRefreshMenu} title={t('dashboard.toolbar.autoRefresh')}>
             <Icon name="refresh" size={12} />
-            <span>{t(`dashboard.refresh.${refresh}`, t('dashboard.refresh.off'))}</span>
+            <span>{t('dashboard.toolbar.refresh')} <bdi>{t(`dashboard.refresh.${refresh}`, t('dashboard.refresh.off'))}</bdi></span>
           </button>
-          <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', padding: '0 4px' }}>
+          <span className="mono dash-toolbar__asof">
             {fill(t('dashboard.toolbar.asOf'), {
               time: fmtTime(freshness),
             })}
           </span>
-          <button
-            className={`btn btn--sm ${editMode ? 'btn--primary' : 'btn--ghost'}`}
-            type="button"
-            onClick={() => setEditMode((v) => !v)}
-            title={t('dashboard.toolbar.toggleEdit')}
-          >
-            <Icon name="edit" size={12} />
-            <span>{editMode ? t('dashboard.toolbar.done') : t('common.edit')}</span>
-          </button>
-          <Button
-            label={t('dashboard.toolbar.addWidget')}
-            iconName="plus"
-            kind={editMode ? 'primary' : 'ghost'}
-            disabled={!editMode}
-            onClick={openAddWidget}
-          />
         </div>
       </div>
 
       {/* Grid */}
       <div className={`dash-grid ${editMode ? 'is-edit' : ''}`}>
-        {view.widgets.map((w) => (
+        {view.widgets.map((w, index) => (
           <WidgetCard
             key={w.id}
             widget={w}
+            span={spans[index]!}
+            isFirst={index === 0}
+            isLast={index === view.widgets.length - 1}
             editMode={editMode}
             onCycleSize={() => cycleWidgetSize(w.id)}
             onMoveUp={() => moveWidget(w.id, -1)}
@@ -493,7 +465,7 @@ export function WorkCountsStrip() {
   if (tiles.length === 0) {
     const first = pages.find((page) => page.routePath && page.routePath !== '/');
     return (
-      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ padding: '0 0 12px' }}>
+      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ maxWidth: '100%', padding: '12px 16px' }}>
         {t('dashboard.work.noCounts')}
         {first ? (
           <>
@@ -528,6 +500,10 @@ export function WorkCountsStrip() {
 
 interface WidgetCardProps {
   widget: Widget;
+  /** Columns this widget takes, so its row is full. */
+  span: { wide: number; narrow: number };
+  isFirst: boolean;
+  isLast: boolean;
   editMode: boolean;
   onCycleSize: () => void;
   onMoveUp: () => void;
@@ -540,6 +516,9 @@ interface WidgetCardProps {
 
 function WidgetCard({
   widget,
+  span,
+  isFirst,
+  isLast,
   editMode,
   onCycleSize,
   onMoveUp,
@@ -550,21 +529,43 @@ function WidgetCard({
 }: WidgetCardProps) {
   const { t } = useI18n();
   const title = widgetTitle(widget, t);
+  const go = useConsoleNavigator();
+  const all = widget.kind === 'queue' ? QUEUE_PAGES[String(widget.config?.resource ?? '')] : undefined;
+  const named = (action: string) => ({ title: t(`dashboard.widget.${action}`), 'aria-label': `${t(`dashboard.widget.${action}`)}: ${title}` });
   return (
-    <div className={`dash-widget dash-widget--${widget.size || 'm'}`} data-time={time}>
+    <div
+      className={`dash-widget dash-widget--${widget.size || 'm'}`}
+      ref={(node) => {
+        node?.style.setProperty('--dash-span', String(span.wide));
+        node?.style.setProperty('--dash-span-narrow', String(span.narrow));
+      }}
+      data-time={time}
+    >
       <div className="dash-widget__head">
-        <span className="eyebrow">{title}</span>
-        <div style={{ flex: 1 }} />
+        <h2 className="eyebrow dash-widget__title">{title}</h2>
         {editMode ? (
           <div className="dash-widget__edit-actions">
-            <button className="icon-btn" type="button" onClick={onCycleSize} title={t('dashboard.widget.resize')}>
+            <button className="icon-btn" type="button" onClick={onCycleSize} title={t('dashboard.widget.resize')} aria-label={`${(widget.size || 'm').toUpperCase()}. ${t('dashboard.widget.resize')}: ${title}`}>
               {(widget.size || 'm').toUpperCase()}
             </button>
-            <button className="icon-btn" type="button" onClick={onMoveUp} title={t('dashboard.widget.moveUp')}>↑</button>
-            <button className="icon-btn" type="button" onClick={onMoveDown} title={t('dashboard.widget.moveDown')}>↓</button>
-            <button className="icon-btn" type="button" onClick={onConfigure} title={t('dashboard.widget.configure')}>⚙</button>
-            <button className="icon-btn" type="button" onClick={onRemove} title={t('dashboard.widget.remove')}>×</button>
+            <button className="icon-btn" type="button" onClick={onMoveUp} disabled={isFirst} {...named('moveUp')}><Icon name="up" size={14} /></button>
+            <button className="icon-btn" type="button" onClick={onMoveDown} disabled={isLast} {...named('moveDown')}><Icon name="down" size={14} /></button>
+            <button className="icon-btn" type="button" onClick={onConfigure} {...named('configure')}><Icon name="settings" size={14} /></button>
+            <button className="icon-btn" type="button" onClick={onRemove} {...named('remove')}><Icon name="close" size={14} /></button>
           </div>
+        ) : all ? (
+          <a
+            className="dash-widget__all"
+            href={all}
+            aria-label={`${t('dashboard.widget.seeAll')}: ${title}`}
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+              event.preventDefault();
+              go(all);
+            }}
+          >
+            {t('dashboard.widget.seeAll')}
+          </a>
         ) : null}
       </div>
       <div className="dash-widget__body" tabIndex={0} role="region" aria-label={title}>
@@ -573,6 +574,14 @@ function WidgetCard({
     </div>
   );
 }
+
+/** The full page behind each queue widget. */
+const QUEUE_PAGES: Record<string, string> = {
+  tasks: '/workflows/review-queue',
+  shipments: '/operate/shipments',
+  settlement_batches: '/finance/settlements',
+  integration_plugins: '/integrations/catalog',
+};
 
 // Catalog key for a config token; dots would split the lookup path.
 const catalogToken = (value: string) => value.replace(/\./g, '_');
@@ -584,6 +593,8 @@ function widgetTitle(w: Widget, t: Translate): string {
       return t('dashboard.widget.kpi');
     case 'queue': {
       const resource = t(`dashboard.resource.${cfg.resource ?? ''}`, t('dashboard.widget.queue'));
+      const combined = t(`dashboard.queueTitle.${cfg.resource}_${cfg.filter ?? 'list'}`, '');
+      if (combined) return combined;
       const filterKey = cfg.filter ?? 'list';
       const filter = t(`dashboard.filter.${filterKey}`, humanizeKey(cfg.filter));
       return filter ? `${resource} · ${filter}` : resource;
@@ -674,6 +685,12 @@ function KpiStripWidget() {
   );
 }
 
+/** The kind of task as plain text. A kind the catalog does not know keeps its configured label. */
+function taskTypeLabel(value: unknown, t: Translate): string {
+  const configured = api.lookupRow('task_type', String(value ?? '')) as { label?: string } | null;
+  return catalogLabel(t, 'dashboard.taskType', value) ?? configured?.label ?? humanizeKey(value);
+}
+
 function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>[0]; limit: number }) {
   const { t } = useI18n();
   const go = useConsoleNavigator();
@@ -698,9 +715,16 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
                 '—',
             ),
         },
-        { key: 'task_type', label: t('dashboard.col.type'), lookup: 'task_type', sortable: false, filterable: false },
         { key: 'subject', label: t('dashboard.col.subject'), sortable: false, filterable: false },
+        {
+          key: 'task_type',
+          label: t('dashboard.col.type'),
+          sortable: false,
+          filterable: false,
+          render: (raw) => <span className="state__hint dash-nowrap">{taskTypeLabel(raw, t)}</span>,
+        },
         { key: 'status', label: t('dashboard.col.status'), lookup: 'task_status', sortable: false, filterable: false },
+        { key: 'sla_due_at', label: t('dashboard.col.due'), format: 'datetime', sortable: false, filterable: false },
       ]}
       rows={(data ?? []).slice(0, limit) as Array<Record<string, unknown>>}
       allowSelection={false}
@@ -713,7 +737,7 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
 }
 
 function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number }) {
-  const { t } = useI18n();
+  const { t, timeZone } = useI18n();
   const go = useConsoleNavigator();
   const query = useResourceList<Record<string, unknown>>('shipments');
   const state = widgetState(query);
@@ -723,12 +747,18 @@ function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number 
   // W13-2: derive at-risk via canonical isShipmentRisk() — `risk_flag` was a
   // fictional column on `public.shipments` and is not on the FE row interface.
   // Source of truth: status (failed_attempt) or stalled OFD past promised_delivery_date.
-  const filtered = filter === 'at_risk' ? rows.filter((r) => isShipmentRisk(r)) : rows;
+  const filtered = filter === 'at_risk' ? rows.filter((r) => isShipmentRisk(r, timeZone)) : rows;
   return (
       <DataTable
         columns={[
           { key: 'tracking_number', label: t('dashboard.col.tracking'), mono: true, sortable: false, filterable: false },
-          { key: 'service_type', label: t('dashboard.col.service'), lookup: 'service_type', sortable: false, filterable: false },
+          {
+            key: 'service_type',
+            label: t('dashboard.col.service'),
+            sortable: false,
+            filterable: false,
+            render: (raw) => <span className="state__hint dash-nowrap">{serviceLabel(raw, '-', t)}</span>,
+          },
           { key: 'destination_city', label: t('dashboard.col.destination'), sortable: false, filterable: false },
           { key: 'status', label: t('dashboard.col.status'), lookup: 'shipment_status', sortable: false, filterable: false },
         ]}
@@ -851,7 +881,7 @@ export function FeedTime({ at }: { at: unknown }) {
       className="activity-row__time"
       style={{
         color: 'var(--ink-3)',
-        fontSize: '10.5px',
+        fontSize: '11px',
         minWidth: '52px',
         fontVariantNumeric: 'tabular-nums',
       }}
@@ -927,7 +957,7 @@ function DecisionLogFeed({ limit }: { limit: number }) {
           <span style={{ fontSize: '11px', flex: '1 1 80px', minWidth: 0, overflowWrap: 'anywhere' }}>
             {decisionResourceName(d.resource_type, t, locale)}
           </span>
-          <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
             {decisionScopeLabel(d.resolved_from, t, locale)}
           </span>
         </button>
@@ -952,7 +982,7 @@ function AuditLogFeed({ limit }: { limit: number }) {
           <span style={{ fontSize: '11px', flex: 1 }}>
             {formatAuditSubject(a.table, t)} · <bdi>{formatAuditReference(a.pk, t)}</bdi>
           </span>
-          <span style={{ fontSize: '10px', color: 'var(--ink-3)' }}>
+          <span style={{ fontSize: '11px', color: 'var(--ink-3)' }}>
             <bdi>{a.actor === user.id && user.name ? user.name : t('dashboard.audit.operator')}</bdi>
           </span>
         </div>
@@ -1021,10 +1051,10 @@ function StatusGridWidget() {
           }}
         >
           <span className="mono" style={{ fontWeight: 600, fontSize: '11.5px' }}>{String(p.provider_id)}</span>
-          <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-3)', marginTop: '2px' }}>
-            {String(p.status)}
+          <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)', marginTop: '2px' }}>
+            {catalogLabel(t, 'dashboard.health', p.status) ?? humanizeKey(p.status)}
           </span>
-          <span className="mono" style={{ fontSize: '10.5px', marginTop: '4px' }}>
+          <span className="mono" style={{ fontSize: '11px', marginTop: '4px' }}>
             <span>{`${(Number(p.success_rate_24h ?? 0) * 100).toFixed(1)}%`}</span>
             <span style={{ marginInlineStart: '6px', color: 'var(--ink-3)' }}>{fill(t('dashboard.widget.latency'), { ms: String(p.avg_latency_ms ?? 0) })}</span>
           </span>
@@ -1050,7 +1080,7 @@ function RouteRunsCounters() {
       {Object.entries(counts).map(([k, v]) => (
         <div key={k} className="counter">
           <div className="counter__value">{v}</div>
-          <div className="counter__label">{humanizeKey(k)}</div>
+          <div className="counter__label">{catalogLabel(t, 'dashboard.runStatus', k) ?? humanizeKey(k)}</div>
         </div>
       ))}
     </div>
@@ -1104,7 +1134,7 @@ function ScopeCardWidget({ config }: { config: Record<string, unknown> }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
         <span className="mono" style={{ fontWeight: 600, fontSize: '12px' }}>{t(`dashboard.settingCategory.${catalogToken(cat)}`, humanizeKey(cat))}</span>
         <ScopePill scopeType={data.resolved_from} scopeId={data.resolved_from === 'global' ? 'global' : (scope.tenant?.id ?? '')} />
-        <span className="mono" style={{ fontSize: '10px', color: 'var(--ink-3)' }}>{settingsResolutionLabel(data.settings_resolution_id, t)}</span>
+        <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-3)' }}>{settingsResolutionLabel(data.settings_resolution_id, t)}</span>
       </div>
       <div
         style={{
@@ -1139,7 +1169,7 @@ function CommandsWidget({ config }: { config: Record<string, unknown> }) {
   );
   if (!registry.length) return <StateView kind="empty" hint={t('dashboard.widget.noCommands')} />;
   return (
-    <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+    <div className="dash-commands">
       {registry.slice(0, limit).map((c) => (
         <CommandRow key={c.key} cmd={c} />
       ))}
@@ -1207,6 +1237,7 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
   const executionLabel = formatCommandExecution(cmd.execution, cmd.target, t);
   const actionLabel = allowed ? executionLabel : formatCapabilityRequirement(cmd.capability, t);
   const routeTarget = commandRouteTarget(cmd);
+  const name = t(`dashboard.command.name.${cmd.key.replace('.', '_')}`, cmd.label);
   const openCommandSurface = () => {
     if (!allowed) {
       pushToast(formatCapabilityTitle(cmd.capability, t), 'warn');
@@ -1219,39 +1250,22 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
     const trigger = document.getElementById('cmd-trigger');
     if (trigger instanceof HTMLElement) {
       trigger.click();
-      pushToast(fill(t('dashboard.command.openPalette'), { name: cmd.label }), 'info');
+      pushToast(fill(t('dashboard.command.openPalette'), { name }), 'info');
       return;
     }
     pushToast(t('dashboard.command.paletteUnavailable'), 'warn');
   };
   return (
     <button
-      className="card"
+      className="card dash-command"
       type="button"
-      aria-busy={false}
       disabled={!allowed}
-      title={allowed ? undefined : actionLabel}
-      style={{
-        textAlign: 'start',
-        padding: '8px 10px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        cursor: allowed ? 'pointer' : 'not-allowed',
-        opacity: allowed ? 1 : 0.55,
-      }}
+      title={actionLabel}
       onClick={openCommandSurface}
     >
-      <Icon name="cmd" size={12} style={{ color: 'var(--accent)' }} />
-      <span style={{ flex: 1, fontWeight: 500, fontSize: '12px' }}>
-        {cmd.label}
-      </span>
-      <span
-        className="mono"
-        style={{ fontSize: '10px', color: 'var(--ink-3)', textAlign: 'end', lineHeight: 1.25 }}
-      >
-        {actionLabel}
-      </span>
+      <Icon name="cmd" size={14} style={{ color: 'var(--accent)' }} />
+      <span className="dash-command__label"><bdi>{name}</bdi></span>
+      {allowed ? null : <span className="dash-command__need">{actionLabel}</span>}
     </button>
   );
 }

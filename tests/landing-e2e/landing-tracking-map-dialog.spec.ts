@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload } from "./helpers";
+import { LANDING_TRACKING_ENDPOINT_MOCK, mockTrackingEndpoint, patchRuntimeConfig, routePayload, openTrackingChange } from "./helpers";
 
 // The expanded tracking map is a modal dialog (#495, WCAG 2.4.3): Tab and Shift+Tab stay
 // inside it, and Escape closes it from any control and returns focus to the trigger.
@@ -44,6 +44,7 @@ async function openResults(page: Page) {
   await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
   await page.locator('[data-track-verify-form] button[type="submit"]').click();
   await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+  await openTrackingChange(page, "location");
 }
 
 async function openDialogWithKeyboard(page: Page) {

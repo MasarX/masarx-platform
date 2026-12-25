@@ -111,8 +111,8 @@ describe("mobile-v2 themes — token contract", () => {
   });
 
   test("light and dark use the shared MasarX green", () => {
-    expect(MOBILE_V2_THEMES.light.accent).toBe("#006A38");
-    expect(MOBILE_V2_THEMES.dark.accent).toBe("#42B079");
+    expect(MOBILE_V2_THEMES.light.accent).toBe("#0B6442");
+    expect(MOBILE_V2_THEMES.dark.accent).toBe("#6FDCA6");
   });
 
   test("text and button colours meet 4.5:1 in every theme", () => {

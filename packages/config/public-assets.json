@@ -13,8 +13,8 @@
   "webFonts": {
     "preconnectApiOrigin": "https://fonts.googleapis.com",
     "preconnectStaticOrigin": "https://fonts.gstatic.com",
-    "consoleV2StylesheetUrl": "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap",
+    "consoleV2StylesheetUrl": "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@500;600;700&display=swap",
     "fieldopsWebStylesheetUrl": "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600;700&display=swap",
-    "reason": "Public Google Fonts CDN endpoints for live Console V2 and FieldOps React Native Web typography (Geist, Geist Mono, IBM Plex Sans Arabic); stripped in Console V2 seed builds and overridable via environment configuration."
+    "reason": "Public Google Fonts CDN endpoints for live Console V2 and FieldOps React Native Web typography (Geist, Geist Mono, IBM Plex Sans Arabic, Readex Pro); stripped in Console V2 seed builds and overridable via environment configuration."
   }
 }

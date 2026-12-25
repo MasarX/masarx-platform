@@ -360,6 +360,32 @@ describe('DataTable', () => {
     expect(counts.length).toBeGreaterThan(0);
   });
 
+  it('shows saved views as tabs with the rows each one holds', async () => {
+    const user = userEvent.setup();
+    const viewKey = 'datatable-view-tabs';
+    localStorage.setItem(
+      `demo-v2.view.${viewKey}`,
+      JSON.stringify({
+        activeViewId: 'default',
+        views: {
+          default: { name: 'Default' },
+          v_done: { name: 'Done', filters: { status: { op: 'eq', value: 'delivered' } } },
+        },
+      }),
+    );
+    renderWithProviders(<DataTable<Row> columns={COLS} rows={ROWS} viewKey={viewKey} />);
+
+    expect(screen.getByRole('button', { name: 'Default 3' })).toHaveAttribute('aria-pressed', 'true');
+    const done = screen.getByRole('button', { name: 'Done 1' });
+    expect(done).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(done);
+    expect(screen.getByRole('button', { name: 'Done 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('AWB-002')).toBeInTheDocument();
+    expect(screen.queryByText('AWB-001')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Default 3' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('toolbar columns badge reports visible/total column counts', () => {
     renderWithProviders(<DataTable<Row> columns={COLS} rows={ROWS} />);
     // `Columns · 3/3` in toolbar title attr — verify any column toggle is wired
