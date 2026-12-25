@@ -1,10 +1,10 @@
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
 import { PortalMappingsPage } from "./mappings-page";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
-  <PortalMappingsPage appBasePath={appBasePath} searchParams={searchParams} />
+export default portalPage<PageProps>((_context, { searchParams }) => (
+  <PortalMappingsPage searchParams={searchParams} />
 ));

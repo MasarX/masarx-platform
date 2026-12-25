@@ -1,25 +1,39 @@
-import dynamic from "next/dynamic";
-import { LoadingState } from "@masarx/ui/client";
-import { withPortalConfig } from "../../app-context";
-
-const ResourceImportPage = dynamic(
-  () => import("@masarx/ui/client").then((mod) => ({ default: mod.ResourceImportPage })),
-  { loading: () => <LoadingState variant="page" /> }
-);
+import { hasCapability, resolveCapabilitySet } from "@masarx/api";
+import { portalPage } from "../../_kit/portal-page";
+import { DataUpload } from "./_parts/data-upload";
+import { NotAllowed, ShipmentUpload } from "./_parts/shipment-upload";
 
 type PageProps = {
   searchParams: Record<string, string | string[] | undefined>;
 };
 
-const firstValue = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
+const firstValue = (value: string | string[] | undefined) =>
+  (Array.isArray(value) ? value[0] : value) ?? null;
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { searchParams }) => (
-  <ResourceImportPage
-    appBasePath={appBasePath}
-    initialResourceKey={firstValue(searchParams.resource) ?? null}
-    initialReturnTo={firstValue(searchParams.return_to) ?? null}
-    initialProfileName={firstValue(searchParams.profile) ?? null}
-    initialSheetName={firstValue(searchParams.sheet) ?? null}
-    testIdPrefix="portal-resource-import"
-  />
-));
+export default portalPage<PageProps>(({ me }, { searchParams }) => {
+  const can = resolveCapabilitySet(me?.capabilities ?? []);
+  const scope = String(me?.access_scope?.scope_type ?? "")
+    .trim()
+    .toLowerCase();
+  const resource = firstValue(searchParams.resource);
+  // Senders and client admins create shipments of their own; the server checks the same thing.
+  if (
+    (scope === "sender" || scope === "client") &&
+    !hasCapability(can, "shipments.write") &&
+    (!resource || resource === "shipments")
+  ) {
+    return hasCapability(can, "shipments.create") ? (
+      <ShipmentUpload />
+    ) : (
+      <NotAllowed />
+    );
+  }
+  return (
+    <DataUpload
+      resource={resource}
+      returnTo={firstValue(searchParams.return_to)}
+      profile={firstValue(searchParams.profile)}
+      sheet={firstValue(searchParams.sheet)}
+    />
+  );
+});

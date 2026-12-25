@@ -1,0 +1,33 @@
+"use client";
+
+import * as React from "react";
+
+export type PortalContext = {
+  basePath: string;
+  timeZone: string;
+  organization: { id: string; name: string | null } | null;
+  /** platform, client, sender, provider...; null when the whole organization is in view. */
+  scopeType: string | null;
+  scopeId: string | null;
+  capabilities: string[];
+};
+
+const Context = React.createContext<PortalContext | null>(null);
+
+export function PortalContextProvider({ value, children }: { value: PortalContext; children: React.ReactNode }) {
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+/** Who is signed in and where the Portal is mounted. `can` only decides what to show; the server decides access. */
+export function usePortal() {
+  const context = React.useContext(Context);
+  if (!context) throw new Error("usePortal needs a page made with portalPage");
+  return React.useMemo(
+    () => ({
+      ...context,
+      href: (path: string) => `${context.basePath}${path}` || "/",
+      can: (capability: string) => context.capabilities.includes("*") || context.capabilities.includes(capability),
+    }),
+    [context]
+  );
+}

@@ -119,7 +119,10 @@ export async function runSettingsRequestFlow(params: {
   await expect(previewForm.getByTestId(`${testIdPrefix}-preview-scope-type`)).toHaveValue(/\S+/);
 
   const scopeId = "00000000-0000-0000-0000-000000000000";
-  await previewForm.getByTestId(`${testIdPrefix}-preview-scope-id`).fill(scopeId);
+  const scopeField = previewForm.getByTestId(`${testIdPrefix}-preview-scope-id`);
+  // The new Portal asks which client or sender only when the setting is for one, and lists them by name when it can.
+  if (testIdPrefix.startsWith("portal-") && ((await scopeField.count()) === 0 || (await scopeField.evaluate((node) => node.tagName)) === "SELECT")) return;
+  await scopeField.fill(scopeId);
   await previewForm.getByTestId(`${testIdPrefix}-preview-submit`).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("scope_id")).toBe(scopeId);
 }

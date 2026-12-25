@@ -126,47 +126,47 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/` | `DashboardPage` | `auth.getSession`, `ui.context`, `ui.dashboardConfig`, `fetchCommandRegistry`, `ui.readRegistry`, `ui.dashboardMetrics`, `ui.listResource` | Y | Y | Y | Y | Same component as console. Returns null when no session. |
+| `/` | `Home` (`apps/portal/app/_home`) | `ui.resourceMetrics` and `ui.listResource` in the browser; `ui.dashboardConfig`, `fetchCommandRegistry`, `ui.readRegistry` streamed from the server | Y | Y | Y | Y | Counts load side by side; one failed read never blocks the page. |
 | `/access` | `AccessPage` | `ui.me` | Y | Y | Y | Y | Same component as console variant. |
 | `/access-policy` | `AccessPolicyPage` (local wrapper) | `ui.me`, `ui.accessPolicy` | Y | Y | Y | Y | Suspense fallback via local wrapper. |
 | `/access-policy/request` | `AccessPolicyRequestPage` | `ui.me`, `ui.accessPolicy`, `ui.requestAccessPolicyChange` (server action) | Y | Y | X | Y | No explicit empty state. |
 | `/commands` | `CommandCatalogPage` | `fetchCommandRegistry`, `ui.me` | Y | Y | Y | Y | Same component as console variant. |
-| `/help` | Inline component (no shared UI) | None | N/A | N/A | N/A | Y | Static page. Uses only `t()` for i18n. No data fetching, no error/loading/empty states. |
-| `/integrations/mappings` | `PortalMappingsPage` | None | N/A | N/A | N/A | Y | Portal mapping hub for starting new drafts and reopening persisted operation reports. Links to `/integrations/mappings/new` and the report resource index. |
+| `/help` | `Support` | `ui.listResource("customer_shipment_changes")` when signed in | Y | Y | Y | Y | Answers and open change requests. Works signed out. |
+| `/integrations/mappings` | `PortalMappingsPage` | `ui_list_resource_v1` (`mapping_config_directory`) | Y | Y | Y | Y | Portal list of saved connections. Links to `/integrations/mappings/new`, the report resource index, and setup. |
 
 ### Operations
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/operations/exceptions` | `RouteOperationsWorkspacePage` | `auth.getSession`, `ui.context`, `ui.readRegistry`, `fetchCommandRegistry`, `ui.dashboardMetrics` / `ui.listResource` | Y | Y | Y | Y | Same component as console. Warehouse intake holds, the B04 wrong-zone alias lane `wrong_zone_exceptions`, scan-review lanes, and UC114 NDR owner/SLA queues resolve here from the shared registry contract. |
-| `/operations/exceptions/[resource]` | `RouteOperationsWorkspacePage` | Same as above + `ResourcePage` delegation | Y | Y | Y | Y | Dynamic resource key. Includes `wrong_zone_exceptions`, `dispatch_exception_review`, `dispatch_exception_review_mine`, `unassigned_exceptions`, and `sla_deadline_alerts`; tenant resolution stays on this shared shell and submits canonical `resolution_action` selected from the `ndr_action` lookup category through `ui_execute_dispatch_exception_resolution_v1`. |
-| `/operations/shipment-amend-cancel` | `ShipmentAmendCancelPage` | `ui.rpc("shipment_amend_cancel_options_v1")`, `ui.rpc("shipment_amend_cancel_v1")` (server action) | Y | Y | Y | Y | Authenticated single-shipment amend/cancel workspace. Address defaults come from current shipment data or `shipment_operation_policy.address.default_country_code`. |
-| `/operations/pickups/requests` | `PickupRequestsPage` | `ui.me`, direct read of `public.pickup_requests`, `ui.rpc("create_pickup_request_v1")` (server action) | Y | Y | Y | Y | Custom hosted pickup request list/create page. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
-| `/operations/pickups/waves` | `PickupWavesPage` | `ui.me`, direct read of `public.pickup_waves`, `ui.rpc("create_pickup_wave_v1")`, `ui.rpc("assign_pickup_wave_v1")` (server actions) | Y | Y | Y | Y | Custom hosted pickup wave list/create/assign page. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
-| `/operations/pickups/failures` | `PickupFailuresPage` | `ui.me`, direct read of `public.pickup_failures` | Y | Y | Y | Y | Custom hosted pickup failure ledger. Uses direct public-view reads because `ui_list_resource_v1` cannot target views. |
-| `/operations/routes` | `RouteOperationsWorkspacePage` | Same as exceptions with `resourceSelector="all"` | Y | Y | Y | Y | Registry-driven operational workspace for shipment, route, zone, basket, warehouse intake, route planning, and device-governance resources, including `zones`, `zone_districts`, `baskets`, `basket_items`, `basket_transitions`, `warehouse_transfers`, `warehouse_transfer_items`, `handling_units`, `scan_events`, `route_plans`, the scoped manifest resources `routes` (UI registry over `public.route_runs_visible_v1`, with browser-safe `api.route_runs` also exposed) and `route_stops` (UI registry over `public.route_stops_visible_v1`, with browser-safe `api.route_stops` also exposed), `user_devices`, and shipment inventory when enabled. Route-plan planning uses the authenticated browser-safe RPCs `api.ui_build_delivery_wave_route_plan_v1(jsonb)`, `api.ui_solve_route_plan_v1(jsonb)`, and `api.ui_publish_route_plan_v1(jsonb)` on the same SSOT surface, while published execution-pack reads use `api.ui_route_plan_execution_pack_v1(uuid)`. Route-run ownership uses `api.ui_execute_route_run_assign_v1(...)`, the shared route action modal documents `assignment_mode` values for `internal_driver`, `partner_fleet`, and `alternate_capacity_pool`, selected-stop split reassignment uses `api.ui_execute_route_stop_reassign_v1(jsonb)` plus the `route_stops.reassign` registry action, shipment re-sort after address or route changes uses the dedicated `api.ui_execute_shipment_resort_v1(...)` mutation path, and warehouse transfer operators can dispatch or checkpoint visible manifests through `ui_execute_warehouse_transfer_dispatch_v1(...)` and `ui_execute_warehouse_transfer_checkpoint_v1(...)`. |
-| `/operations/routes/[resource]` | `RouteOperationsWorkspacePage` | Same as above + `ResourcePage` delegation | Y | Y | Y | Y | The shared route workspace gives tenant operators direct B04 delivery-zone and basket visibility through `zones`, `zone_districts`, `baskets`, `basket_items`, and `basket_transitions`. Shipment detail and bulk actions can re-sort one visible shipment through the `shipments.resort` command and `ui_execute_shipment_resort_v1` / `api.ui_execute_shipment_resort_v1` after corrected address or route metadata, invoke shipment cohort cancel/reschedule through `ui_execute_shipment_batch_operation_v1`, and requeue one visible shipment through `shipments.update_geocode`. `user_devices` detail actions route through `ui_execute_user_device_revoke_v1` for operator revocation. Route-plan detail can trigger due delivery-wave creation through `api.ui_build_delivery_wave_route_plan_v1(jsonb)`, optimize sequence through `ui_execute_route_plan_solve_v1`, and publish/read the execution pack through `ui_execute_route_plan_publish_v1` and `api.ui_route_plan_execution_pack_v1(uuid)` while keeping route runs as downstream projections only; the `routes` detail lane performs authoritative internal-driver, partner-fleet, or alternate-capacity assignment through `ui_execute_route_run_assign_v1`, keeps `reassignment_reason` mandatory for dispatch moves, the `route_stops` detail lane provides the canonical executor stop list through `public.route_stops_visible_v1` / `api.route_stops` plus the selected-stop `route_stops.reassign` action backed by `ui_execute_route_stop_reassign_v1` / `api.ui_execute_route_stop_reassign_v1`, and warehouse transfer detail exposes the `warehouse_transfers.dispatch`, `warehouse_transfers.scan_departure`, and `warehouse_transfers.scan_arrival` actions through `ui_execute_warehouse_transfer_dispatch_v1` and `ui_execute_warehouse_transfer_checkpoint_v1`, so Portal/Console operators can move the canonical transfer workflow from draft to in-transit to received without bypassing scan or task SSOT. |
+| `/operations/exceptions` | `ResourceScreen` | `ui.me`, `ui.readRegistry`, `ui.tableViews`, `fetchCommandRegistry`, `ui.listResource`, `ui.getResource`, `ui.relatedResources`, `ui.updateResource` | Y | Y | Y | Y | Opens the first exception kind the person may read, or the one named by `lane`. |
+| `/operations/exceptions/[resource]` | `ResourceScreen` | `ui.me`, `ui.readRegistry`, `ui.tableViews`, `fetchCommandRegistry`, `ui.listResource`, `ui.getResource`, `ui.relatedResources`, `ui.updateResource` | Y | Y | Y | Y | One exception kind, or one record when `id` is set. |
+| `/operations/shipment-amend-cancel` | `ChangeScreen` | `ui.rpc("shipment_amend_cancel_options_v1")`, `ui.rpc("shipment_amend_cancel_v1")` (server action) | Y | Y | Y | Y | Authenticated single-shipment amend/cancel workspace. Address defaults come from current shipment data or `shipment_operation_policy.address.default_country_code`. |
+| `/operations/pickups/requests` | `PickupsScreen` | `pickup_requests_list_v1`, `pickup_relationship_labels_v1`, `create_pickup_request_v1`, `create_pickup_wave_v1` | Y | Y | Y | Y | The server returns at most 100 rows for each read; the page says when a list is cut. |
+| `/operations/pickups/waves` | `PickupsScreen` | `pickup_waves_list_v1`, `pickup_relationship_labels_v1`, `assign_pickup_wave_v1` | Y | Y | Y | Y | Same screen, second tab. |
+| `/operations/pickups/failures` | `PickupsScreen` | `pickup_failures_list_v1`, `pickup_relationship_labels_v1`, `create_pickup_wave_v1` | Y | Y | Y | Y | Same screen, third tab. |
+| `/operations/routes` | `ResourceScreen` | `ui.me`, `ui.readRegistry`, `ui.tableViews`, `fetchCommandRegistry`, `ui.listResource`, `ui.getResource`, `ui.relatedResources`, `ui.updateResource` | Y | Y | Y | Y | Routes with tabs for plans and stops. Assignment uses `ui_execute_route_run_assign_v1` and `ui_execute_route_stop_reassign_v1`. |
+| `/operations/routes/[resource]` | `ResourceScreen` | `ui.me`, `ui.readRegistry`, `ui.tableViews`, `fetchCommandRegistry`, `ui.listResource`, `ui.getResource`, `ui.relatedResources`, `ui.updateResource` | Y | Y | Y | Y | Any registry list inside the routes area. |
 
 ### Marketplace
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/marketplace/requests` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_requests`. |
-| `/marketplace/requests/new` | `MarketplaceRequestCreatePage` | `ui.me`, `ui.marketplaceRequestKinds`, `ui.marketplaceCreateRequest`, `ui.marketplacePublishRequest` | Y | Y | X | Y | Request-kind schema-driven create flow. |
-| `/marketplace/requests/[id]` | `MarketplaceRequestWorkspacePage` | `ui.marketplaceRequestWorkspace`, `ui.marketplaceOfferLedger`, `ui.executeCommand` | Y | Y | Y | Y | Request detail with counter, award, and release actions. |
+| `/marketplace/requests` | `RequestList` | `ui.listResource("marketplace_requests")`, `ui.listResource("marketplace_offers")`, `ui.marketplaceRequestWorkspace`, `ui.marketplaceRequestRelease`, `ui.marketplaceCancelRequest` | Y | Y | Y | Y | Request list with side panel and bulk actions. |
+| `/marketplace/requests/new` | `RequestForm` | `ui.marketplaceRequestKindCatalog`, `ui.marketplaceVisibilityPolicy`, `ui.marketplaceCreateRequest`, `ui.marketplacePublishRequest` | Y | Y | Y | Y | Request-kind schema-driven create flow. |
+| `/marketplace/requests/[id]` | `RequestScreen` | `ui.marketplaceRequestWorkspace`, `ui.marketplaceAwardOffer`, `ui.marketplaceOfferCounter`, `ui.marketplacePublishRequest`, `ui.marketplaceRequestRelease`, `ui.marketplacePrivatePoolUpsert`, `ui.marketplaceCancelRequest`, `ui.marketplaceRequestReopen` | Y | Y | Y | Y | Compare, award and counter offers; post, close and reopen. |
 | `/marketplace/provider` | `MarketplaceProviderWorkboardPage` | `ui.marketplaceProviderWorkboard`, `ui.marketplaceOfferLedger`, `ui.executeCommand` | Y | Y | Y | Y | Provider-facing offer, award, and availability workspace. |
 | `/marketplace/private-pools` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_private_pools`. |
-| `/marketplace/network` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_participants`. Filtered curated-network browse surface. |
+| `/marketplace/network` | `NetworkList` | `ui.listResource("marketplace_participants")` | Y | Y | Y | Y | Partner list and panel. |
 | `/marketplace/contracts` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_contracts`. |
 | `/marketplace/contracts/[id]` | `MarketplaceContractRoomPage` | `ui.marketplaceContractRoom`, `ui.marketplaceSettlementWorkspace`, `ui.marketplaceDisputeWorkspace`, `ui.executeCommand` | Y | Y | Y | Y | Tenant contract room with work-package and dispute summary. |
 | `/marketplace/settlements` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_settlements`. |
-| `/marketplace/work-packages` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`marketplace_work_packages`. |
+| `/marketplace/work-packages` | `WorkPackageList` | `ui.listResource("marketplace_work_packages")` | Y | Y | Y | Y | Awarded work list and panel. |
 
 ### Resources
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/resources/[resource]` | `ResourcePage` (local wrapper) | Same as console ResourcePage RPCs | Y | Y | Y | Y | Full state coverage. When `resource=shipments`, the shipment-specific wrapper also adds the registry-backed `identifier` search entrypoint (shipment ID, tracking/order references, phone, and capability-gated correlation IDs) and renders a detail-footer timeline backed by `ui_get_shipment_timeline_v1`; trace drill-down stays gated by `audit_log.read`. |
+| `/resources/[resource]` | `ResourceScreen` | `ui.me`, `ui.readRegistry`, `ui.tableViews`, `fetchCommandRegistry`, `ui.listResource`, `ui.getResource`, `ui.relatedResources`, `ui.updateResource` | Y | Y | Y | Y | Every registry list and record through one screen. Lists search on the server only in fields the registry registers as filters. |
 
 ### Settings
 
@@ -178,7 +178,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/tracking` | `TrackingPage` | `ui.trackingRegistry` + delegates to `ResourcePage` when search active | Y | Y | Y | Y | No Suspense at page level. Error state for config load. Empty state when no search term entered. ResourcePage handles results. |
+| `/tracking` | `TrackShipments` | `ui.publicTrackingConfig`, `ui.trackingRegistry`; `ui.listResource`, `ui.getShipmentTimeline` after a search | Y | Y | Y | Y | One or more numbers, a card per shipment, and the numbers not found. |
 
 ### Observability (Portal-only)
 
@@ -194,7 +194,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 | `/workflows/queue` | `ManualReviewQueuePage` | `ui.me` + ResourcePage RPCs, `ui.resolveManualReviewTask` (server action) | Y | Y | Y | Y | Same component as console. |
 | `/workflows/queue/[task_id]` | `ManualReviewQueuePage` | `ui.me` + ResourcePage RPCs (`manual_review_tasks`), `ui.resolveManualReviewTask` (server action) | Y | Y | Y | Y | Detail view for a selected manual-review task. |
 | `/workflows/runs/[run_id]` | `WorkflowRunPage` | `ui.readRegistry`, `ui.me`, `ui.settingsPreview`, `ui.getResource("workflow_runs")`, `ui.listResource("workflow_run_steps")` | Y | Y | Y | Y | `includeTraceLink` -- trace link now enabled in portal variant. |
-| `/workflows/tasks` | `ManualReviewQueuePage` | Same as queue | Y | Y | Y | Y | `defaultAssignedToCurrentUser` enabled. |
+| `/workflows/tasks` | None: `apps/portal/next.config.js` redirects to `/workflows/queue?view=mine` | None | N/A | N/A | N/A | N/A | No page file. |
 | `/workflows/templates` | `ResourcePage` (local wrapper) | Same as ResourcePage RPCs | Y | Y | Y | Y | resourceKey=`workflow_templates`. Header actions for overlap explorer and new template. |
 | `/workflows/templates/[template_id]` | `WorkflowTemplateStudioPage` | Same as console variant (full template studio RPCs) | Y | Y | Y | Y | Same component as console. |
 | `/workflows/templates/new` | `WorkflowTemplateCreatePage` | `ui.me`, `ui.readRegistry`, `ui.listResource("workflow_templates")` | Y | Y | X | Y | No explicit empty state. |
@@ -210,7 +210,7 @@ All 75 routes now have loading coverage through local wrapper components or dire
 **Remaining minor gaps (by design):**
 - `/access-policy/request` (both apps) -- No explicit empty state (form is always shown)
 - `/workflows/templates/new` (both apps) -- No explicit empty state (create form is always rendered)
-- `/help` (portal only) -- Static page, no data fetching; loading/error/empty states are N/A
+- `/help` -- Answers and open requests
 - `/integrations/mappings` (portal only) -- Hub entrypoint with no direct data fetch; loading/error/empty states are N/A
 
 ### Console-only Routes (not in Portal)

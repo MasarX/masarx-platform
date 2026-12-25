@@ -1,32 +1,42 @@
 import path from "path";
 import { fileURLToPath } from "url";
 import type { Metadata } from "next";
+import { cookies, headers } from "next/headers";
 import {
+  createAppContext,
   createAppMetadata,
   createRootLayout,
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
+import { PortalFrame } from "./_frame/portal-frame";
+import { PortalGate } from "./_frame/gate";
+import { PATH_HEADER, titleKey } from "./_frame/titles";
 import "@masarx/ui/fonts";
 import "./globals.css";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const appBasePath = resolveAppBasePath(appDir);
+const app = { appKey: "portal", appBasePath: resolveAppBasePath(appDir), loadMessages } as const;
 
+/** Every page gets the title its menu item has. A page with a better one (a tracking number) exports its own. */
 export async function generateMetadata(): Promise<Metadata> {
-  return createAppMetadata({
-    appKey: "portal",
-    appBasePath,
-    loadMessages,
-  });
+  const [metadata, { t, appName }, requestHeaders, cookieStore] = await Promise.all([
+    createAppMetadata(app),
+    createAppContext(app),
+    headers(),
+    cookies(),
+  ]);
+  const signedIn = cookieStore.getAll().some(({ name }) => /^sb-.+-auth-token/.test(name));
+  const title = t(`portal.frame.titles.${titleKey(requestHeaders.get(PATH_HEADER) ?? "", signedIn)}`);
+  return { ...metadata, title: { default: `${title} · ${appName}`, template: `%s · ${appName}` } };
 }
 
 const RootLayout = createRootLayout({
-  appKey: "portal",
-  appBasePath,
-  loadMessages,
+  ...app,
   testIdPrefix: "portal",
   authMode: "optional",
+  frame: PortalFrame,
+  gate: PortalGate,
 });
 
 export default RootLayout;

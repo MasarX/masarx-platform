@@ -171,11 +171,12 @@ test.describe("portal manual review flows", () => {
       user,
     });
 
+    // The former tasks address opens the same page on the person's own reviews.
     await verifyManualReviewPage({
       page,
       basePath,
       routePath: "workflows/tasks",
-      testIdPrefix: "portal-manual-review-tasks",
+      testIdPrefix: "portal-manual-review-queue",
       authTestId: "portal-auth-required",
       user,
     });

@@ -100,6 +100,14 @@ export type AppViewContextWithConfig = AppContextWithConfig & {
   uiDefaults: ReturnType<typeof getUiDefaults>;
 };
 
+export type AppGate = React.ComponentType<React.ComponentProps<typeof AuthGate>>;
+
+/** An app's own frame around every page, signed in or not. Providers, telemetry and the gate stay in the root layout. */
+export type AppFrame = React.ComponentType<{
+  context: AppViewContextWithConfig;
+  children: React.ReactNode;
+}>;
+
 function isThenable<T = unknown>(value: unknown): value is Promise<T> {
   if (!value) return false;
   const type = typeof value;
@@ -131,6 +139,7 @@ export function createConfigGuardedPage<P = DefaultPageProps>({
   render,
   authMode = "optional",
   testIdPrefix,
+  gate: Gate = AuthGate,
 }: {
   loadContext: () => Promise<AppContext | AppViewContextWithConfig>;
   render: (
@@ -139,6 +148,7 @@ export function createConfigGuardedPage<P = DefaultPageProps>({
   ) => React.ReactNode | Promise<React.ReactNode>;
   authMode?: AppAuthMode;
   testIdPrefix?: string;
+  gate?: AppGate;
 }) {
   return async function ConfigGuardedPage(props: DynamicPageProps<P>) {
     const context = await loadContext();
@@ -154,7 +164,7 @@ export function createConfigGuardedPage<P = DefaultPageProps>({
         : "/auth/callback";
       if (!viewContext.hasSession) {
         return (
-          <AuthGate
+          <Gate
             appLabel={context.appName}
             contextError={viewContext.contextError}
             testIdPrefix={testIdPrefix ?? context.appKey}
@@ -164,7 +174,7 @@ export function createConfigGuardedPage<P = DefaultPageProps>({
             forceAuth={!viewContext.contextError}
           >
             <></>
-          </AuthGate>
+          </Gate>
         );
       }
     }
@@ -340,6 +350,8 @@ type RootLayoutParams = {
   loadMessages: LoadMessages;
   testIdPrefix?: string;
   authMode?: AppAuthMode;
+  frame?: AppFrame;
+  gate?: AppGate;
 };
 
 export function createRootLayout({
@@ -348,6 +360,8 @@ export function createRootLayout({
   loadMessages,
   testIdPrefix = appKey,
   authMode = "required",
+  frame: Frame,
+  gate: Gate = AuthGate,
 }: RootLayoutParams) {
   return async function RootLayout({
     children,
@@ -452,7 +466,7 @@ export function createRootLayout({
     const userLabel = viewContext.me?.user?.email ?? viewContext.me?.user?.id ?? null;
     const sessionUserId = viewContext.me?.user?.id ?? viewContext.sessionUserId ?? null;
     const page = (
-      <AuthGate
+      <Gate
         appLabel={viewContext.config.appName}
         contextError={viewContext.contextError}
         testIdPrefix={testIdPrefix}
@@ -478,7 +492,7 @@ export function createRootLayout({
         >
           {children}
         </ErrorBoundary>
-      </AuthGate>
+      </Gate>
     );
 
     return (
@@ -500,7 +514,9 @@ export function createRootLayout({
                     sections={viewContext.navigation.sections}
                     basePath={navBasePath}
                   >
-                    {viewContext.hasSession ? (
+                    {Frame ? (
+                      <Frame context={viewContext}>{page}</Frame>
+                    ) : viewContext.hasSession ? (
                       <AppShell
                         appName={viewContext.config.appName}
                         appKey={appKey}

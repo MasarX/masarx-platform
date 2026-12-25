@@ -7,8 +7,9 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceActionTargetWithSample,
   resolveActionTypeResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
-import { ensureBulkActionVisible, selectFirstTableRow } from "./utils/table-actions";
+import { ensureBulkActionVisible, selectFirstTableRow, expectNoOperatorActions } from "./utils/table-actions";
 import { assertNavigationPerformance } from "./utils/performance";
 
 const demoContext = loadDemoContext();
@@ -180,6 +181,11 @@ for (const config of appConfigs) {
               `[data-testid="${config.tableTestIdPrefix}-selection-bar"]`
             );
             await expect(selectionBar).toBeVisible();
+
+            if (!usesOperatorTable(config.app, target.resourceKey)) {
+              await expectNoOperatorActions(page, config.tableTestIdPrefix);
+              return;
+            }
 
             const action = await ensureBulkActionVisible({
               page,

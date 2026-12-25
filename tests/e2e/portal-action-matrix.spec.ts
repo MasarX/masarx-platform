@@ -6,10 +6,8 @@ import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import {
   collectAccessibleResourceKeys,
-  resolveExpectedActionStats,
 } from "./utils/action-matrix";
 import { runWithRuntimeErrors } from "./utils/runtime-errors";
-import { PORTAL_CUSTOMER_LIST_RESOURCES } from "./utils/core-resource";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -24,12 +22,6 @@ function enforceDemoContext(scopeLabel: string, users: Array<{ email: string }>)
   if (users.length === 0 && strict) {
     throw new Error(`No demo users available for ${scopeLabel}.`);
   }
-}
-
-async function parseCount(locator: import("@playwright/test").Locator) {
-  const text = (await locator.textContent()) ?? "";
-  const match = text.match(/(\d+)/);
-  return match ? Number(match[1]) : null;
 }
 
 test.describe("portal action stats matrix", () => {
@@ -124,60 +116,10 @@ test.describe("portal action stats matrix", () => {
                 return;
               }
 
-              const stats = resolveExpectedActionStats({
-                resourceKey,
-                readRegistry: context.readRegistry,
-                commandRegistry: context.commandRegistry,
-                capabilities: context.me?.capabilities ?? null,
-              });
-
-              const configuredBadge = page.locator(
-                '[data-testid="portal-resource-actions-configured"]'
-              );
-              const availableBadge = page.locator(
-                '[data-testid="portal-resource-actions-available"]'
-              );
-              const blockedBadge = page.locator(
-                '[data-testid="portal-resource-actions-blocked"]'
-              );
-              const emptyLabel = page.locator(
-                '[data-testid="portal-resource-actions-empty"]'
-              );
-
-              if (PORTAL_CUSTOMER_LIST_RESOURCES.has(resourceKey)) {
-                // The customer list never shows the operator action summary.
-                await expect(emptyLabel).toHaveCount(0);
-                await expect(configuredBadge).toHaveCount(0);
-                await expect(availableBadge).toHaveCount(0);
-                await expect(blockedBadge).toHaveCount(0);
-                return;
-              }
-
-              if (stats.total === 0) {
-                await expect(emptyLabel).toBeVisible();
-                await expect(configuredBadge).toHaveCount(0);
-                await expect(availableBadge).toHaveCount(0);
-                await expect(blockedBadge).toHaveCount(0);
-                return;
-              }
-
-              await expect(emptyLabel).toHaveCount(0);
-              await expect(configuredBadge).toBeVisible();
-              await expect(availableBadge).toBeVisible();
-
-              const configured = await parseCount(configuredBadge);
-              const available = await parseCount(availableBadge);
-
-              expect(configured).toBe(stats.total);
-              expect(available).toBe(stats.allowed);
-
-              if (stats.blocked > 0) {
-                await expect(blockedBadge).toBeVisible();
-                const blocked = await parseCount(blockedBadge);
-                expect(blocked).toBe(stats.blocked);
-              } else {
-                await expect(blockedBadge).toHaveCount(0);
-              }
+              // The page frame shows before the rows; wait for the read itself to finish without an error.
+              await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
+              // The list never counts actions at people; what they may do shows on a record and on ticked rows.
+              await expect(page.locator('[data-testid^="portal-resource-actions-"]')).toHaveCount(0);
             });
           }
         }

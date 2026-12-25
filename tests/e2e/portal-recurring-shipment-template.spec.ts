@@ -165,12 +165,6 @@ test.describe("portal recurring shipment template", () => {
       await expect(
         page.locator('[data-testid="portal-workflow-template-studio-triggers-ready"]')
       ).toBeVisible({ timeout: 60_000 });
-      await expect(
-        page.locator(
-          '[data-testid="portal-workflow-template-studio-triggers-schedules-shipment-guide"]'
-        )
-      ).toBeVisible({ timeout: 20_000 });
-
       await page
         .locator('[data-testid="portal-workflow-template-studio-triggers-schedules-new"]')
         .click({ timeout: 20_000 });
@@ -179,6 +173,8 @@ test.describe("portal recurring shipment template", () => {
         '[data-testid="portal-workflow-template-studio-triggers-schedules-editor-modal"]'
       );
       await expect(modal).toBeVisible({ timeout: 20_000 });
+      await expect(modal.getByTestId("portal-workflow-template-studio-triggers-schedules-shipment-guide")).toBeVisible({ timeout: 20_000 });
+      await modal.getByTestId("portal-workflow-template-studio-triggers-schedules-editor-context-patch-more").locator("summary").click();
 
       await modal.getByTestId("portal-workflow-template-studio-triggers-schedules-editor-notes").fill(note);
       await modal
@@ -205,7 +201,8 @@ test.describe("portal recurring shipment template", () => {
       triggerId = rowMatch?.[1] ?? null;
       expect(triggerId).toBeTruthy();
 
-      await scheduleRow.getByTestId(`portal-workflow-template-studio-triggers-schedules-run-${triggerId}`).click({ timeout: 20_000 });
+      await scheduleRow.getByRole("button").click({ timeout: 20_000 });
+      await page.getByTestId(`portal-workflow-template-studio-triggers-schedules-run-${triggerId}`).click({ timeout: 20_000 });
 
       await expect.poll(() => page.url(), { timeout: 60_000 }).toContain("/workflows/runs/");
       const url = new URL(page.url());

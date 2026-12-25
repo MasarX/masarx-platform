@@ -68,17 +68,17 @@
       }
     },
     "portal-tracking": {
-      "name": "Portal /tracking (apps/portal/app/tracking, packages/ui/src/tracking-page.tsx)",
+      "name": "Portal /tracking (apps/portal/app/tracking)",
       "records": {
         "keyboard-focus-order": { "status": "pass", "evidence": "ci: tests/ui/conformance-wcag22.test.tsx › portal-tracking keyboard-focus-order (labelled native controls, Tab order follows the DOM, no positive tabindex)" },
-        "focus-not-obscured": { "status": "pass", "evidence": "manual code review at aa89ab81a: AppShell keeps its header outside the overflow-y-auto content pane (packages/ui/src/app-shell.tsx), so focused page controls scroll inside the pane and nothing sticky covers them. No CI browser job serves the portal yet (#270)" },
-        "reflow-320": { "status": "pass", "evidence": "manual code review at aa89ab81a: the search form is flex-wrap with a 220px minimum field and wrapping buttons (packages/ui/src/tracking-search-form.tsx), which fits 320px less the page and form padding; the sidebar is a drawer below lg. No CI browser job serves the portal yet (#270)" },
-        "text-spacing": { "status": "pass", "evidence": "manual code review at aa89ab81a: the tracking page sets no fixed heights or overflow clipping on text containers (tracking-page.tsx, section.tsx, page-header.tsx, tracking-search-form.tsx). No CI browser job serves the portal yet (#270)" },
+        "focus-not-obscured": { "status": "pass", "evidence": "measured on 2026-12-25 with a local Portal in Arabic at 320 by 640: every control reached with Tab on /tracking with results sat uncovered at its centre. No CI browser job serves the portal yet (#270)" },
+        "reflow-320": { "status": "pass", "evidence": "measured on 2026-12-25 with a local Portal in Arabic at 320 by 640: /tracking with two results and a not-found notice had no sideways scroll and no element past the viewport edge. No CI browser job serves the portal yet (#270)" },
+        "text-spacing": { "status": "pass", "evidence": "measured on 2026-12-25 with a local Portal in Arabic at 320 by 640: with the 1.4.12 overrides no text inside /tracking was clipped and no sideways scroll appeared. No CI browser job serves the portal yet (#270)" },
         "accessible-authentication": { "status": "na", "evidence": "The page uses optional authentication and the lookup asks for no secret; sign-in is a separate screen (apps/portal/app/tracking/page.tsx authMode optional)" },
         "consistent-help": { "status": "pass", "evidence": "manual code review at aa89ab81a: the only help mechanism, the keyboard shortcuts help, comes from the shared AppShell on every portal page in the same place (packages/ui/src/app-shell.tsx)" },
-        "redundant-entry": { "status": "na", "evidence": "Single-field, single-step lookup; the query is kept in the URL and read back after search" },
+        "redundant-entry": { "status": "na", "evidence": "Single-field, single-step lookup; the numbers stay in the field and the URL, and the page repeats up to three above the results" },
         "status-messages": { "status": "pass", "evidence": "ci: tests/ui/conformance-wcag22.test.tsx › portal-tracking status-messages (query readback uses role=status, empty-search error uses role=alert and is linked by aria-describedby)" },
-        "reduced-motion": { "status": "pass", "evidence": "ci: tests/ui/conformance-wcag22.test.tsx › portal-tracking reduced-motion (no auto-running animate-* or width or transform transition without a motion-safe or motion-reduce guard on the page shell). The print progress widget in result tables has its own record" }
+        "reduced-motion": { "status": "pass", "evidence": "ci: tests/ui/conformance-wcag22.test.tsx › portal-tracking reduced-motion (no auto-running animate-* or width or transform transition without a motion-safe or motion-reduce guard on the page and its result cards)" }
       }
     },
     "print-progress-widget": {

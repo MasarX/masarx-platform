@@ -13,7 +13,11 @@ const createNextIntlPlugin = require("next-intl/plugin");
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 const monorepoRoot = path.resolve(__dirname, "../..");
 
+// The sign-in form takes the names of its methods from this setting; without one they follow the page language.
+const signInWords = require(`./messages/areas/${/^ar/i.test(process.env.NEXT_PUBLIC_LOCALE ?? "") ? "ar" : "en"}/signin.json`);
+
 const publicEnv = {
+  NEXT_PUBLIC_UI_AUTH_METHOD_LABELS: process.env.NEXT_PUBLIC_UI_AUTH_METHOD_LABELS || JSON.stringify(signInWords.methods),
   NEXT_PUBLIC_APP_NAME: process.env.NEXT_PUBLIC_APP_NAME,
   NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
   NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
@@ -40,6 +44,24 @@ const nextConfig = {
     "@masarx/config"
   ],
   env: publicEnv,
+  // Pages that became a view of another page. The query string always travels along.
+  async redirects() {
+    return [
+      { source: "/signin", destination: "/", permanent: false },
+      { source: "/commands/shipments.create", destination: "/resources/shipments/new", permanent: false },
+      // One label opened by id keeps its record page.
+      { source: "/resources/labels", missing: [{ type: "query", key: "id" }], destination: "/labels", permanent: false },
+      { source: "/onboarding/readiness", destination: "/settings/readiness", permanent: false },
+      ...[
+        { source: "/workflows/tasks", destination: "/workflows/queue", view: "mine" },
+        { source: "/operations/public-tracking-requests", destination: "/operations/customer-shipment-changes", view: "review" },
+      ].flatMap(({ source, destination, view }) => [
+        // A link that already names a view, a record or a result keeps it.
+        ...["view", "id", "request_outcome"].map((key) => ({ source, has: [{ type: "query", key }], destination, permanent: false })),
+        { source, destination: `${destination}?view=${view}`, permanent: false },
+      ]),
+    ];
+  },
   async headers() {
     return [
       ...(process.env.NEXT_OUTPUT_STANDALONE === "1" ? [{

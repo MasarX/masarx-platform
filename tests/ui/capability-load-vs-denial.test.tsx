@@ -20,7 +20,7 @@ import { WorkflowBindingsPage } from "../../packages/ui/src/workflow-bindings-pa
 import { WorkflowRunPage } from "../../packages/ui/src/workflow-run-page";
 import { WorkflowTemplateCreatePage } from "../../packages/ui/src/workflow-template-create-page";
 import { WorkflowTemplateStudioPage } from "../../packages/ui/src/workflow-template-studio-page";
-import OnboardingReadinessRouteError from "../../apps/portal/app/onboarding/readiness/error";
+import OnboardingReadinessRouteError from "../../apps/console/app/onboarding/readiness/error";
 import { renderWithIntl } from "./test-utils";
 
 // #2158: a failed ui_me read is a load failure (error state with a retry that re-reads ui_me),
@@ -373,11 +373,10 @@ describe("route-boundary gates", () => {
     ["ar", "أعد المحاولة"],
   ])("route error retry (%s)", (locale, tryAgain) => {
     it.each([
-      ["Portal onboarding readiness", "portal/app/onboarding/readiness"], ["Portal settings readiness", "portal/app/settings/readiness"],
+      // The Portal has one error page for all routes: see portal-frame.test.tsx.
       ["Console onboarding readiness", "console/app/onboarding/readiness"], ["Console organizations readiness", "console/app/organizations/readiness"],
       ["Console operate shipments", "console/app/operate/shipments"], ["Console automation marketplace", "console/app/automation/marketplace"],
       ["Console marketplace requests", "console/app/marketplace/requests"], ["Console resources (users)", "console/app/resources"],
-      ["Portal workflow run", "portal/app/workflows/runs/[run_id]"], ["Portal workflow template", "portal/app/workflows/templates/[template_id]"],
       ["Console workflow run", "console/app/workflows/runs/[run_id]"], ["Console workflow template", "console/app/workflows/templates/[template_id]"],
     ])("%s route error retry resets and refreshes, so the page reads me() again", (_name, route) => {
       const RouteError = require(`../../apps/${route}/error`).default as typeof OnboardingReadinessRouteError;

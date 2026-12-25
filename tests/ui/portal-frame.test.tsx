@@ -1,0 +1,110 @@
+import * as React from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
+import type { UiNavigationSection, UiReadRegistry } from "@masarx/api";
+import ar from "../../apps/portal/messages/areas/ar/frame.json";
+import en from "../../apps/portal/messages/areas/en/frame.json";
+import { Frame, type FrameProps } from "../../apps/portal/app/_frame/frame";
+import { PageError } from "../../apps/portal/app/_frame/page-error";
+import { ToastHost } from "../../packages/ui/src/use-toast";
+
+let mockRegistry: UiReadRegistry = { resources: [], scopes: null };
+const mockRefresh = jest.fn();
+jest.mock("next/navigation", () => ({ usePathname: () => "/tracking", useRouter: () => ({ push: jest.fn(), refresh: mockRefresh }) }));
+jest.mock("../../packages/ui/src/read-registry-client", () => ({ useReadRegistry: () => ({ data: mockRegistry, isError: false }) }));
+
+const sections: UiNavigationSection[] = [
+  { id: "home", label: "Home", items: [{ id: "portal-home", label: "Home", href: "/portal" }] },
+  { id: "shipments", label: "Shipments", items: [
+    { id: "portal-tracking", label: "Track", href: "/portal/tracking", capability: "shipments.read" },
+    { id: "portal-labels", label: "Labels", href: "/portal/resources/labels", capability: "labels.read" },
+  ] },
+];
+const props: FrameProps = {
+  appName: "Portal",
+  basePath: "",
+  sections,
+  capabilities: ["shipments.read"],
+  organizationId: "org-1",
+  account: {
+    id: "user-1", email: "sender@example.test", organization: "Najd Delivery",
+    scopeType: "sender", scopeId: "scope-1", scopeName: "Najd Store",
+    signOut: { href: "/auth/sign-out", requestId: "req-1" }, requestAccess: null,
+    details: [{ key: "userId", value: "user-1" }],
+  },
+  skipLink: null,
+  children: <h1>Track</h1>,
+};
+
+const show = (node: React.ReactNode, locale: "en" | "ar" = "en") =>
+  render(
+    <NextIntlClientProvider locale={locale} messages={{ portal: { frame: locale === "ar" ? ar : en } }}>
+      <ToastHost>{node}</ToastHost>
+    </NextIntlClientProvider>
+  );
+
+beforeEach(() => {
+  window.localStorage.clear();
+  mockRegistry = { resources: [], scopes: null };
+});
+
+test("the menu marks the open page and leaves out pages the person cannot open", () => {
+  show(<Frame {...props} />);
+  const menu = screen.getByTestId("navigation-list");
+  expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["Home", "Track"]);
+  expect(within(menu).getByRole("link", { name: "Track" })).toHaveAttribute("aria-current", "page");
+});
+
+test("the icon menu keeps the names for screen readers and is remembered per person", async () => {
+  const { unmount } = show(<Frame {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: en.menu.collapse }));
+  expect(screen.getByTestId("portal-app-shell-sidebar")).toHaveAttribute("data-collapsed", "true");
+  expect(within(screen.getByTestId("navigation-list")).getByRole("link", { name: "Track" })).toBeInTheDocument();
+  unmount();
+
+  const again = show(<Frame {...props} />);
+  await waitFor(() => expect(screen.getByTestId("portal-app-shell-sidebar")).toHaveAttribute("data-collapsed", "true"));
+  again.unmount();
+
+  show(<Frame {...props} account={{ ...props.account, id: "user-2" }} />);
+  expect(screen.getByTestId("portal-app-shell-sidebar")).toHaveAttribute("data-collapsed", "false");
+});
+
+test("on a phone the menu button opens the menu and choosing a page closes it", async () => {
+  show(<Frame {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: en.menu.open }));
+  const drawer = screen.getByRole("dialog", { name: "Portal" });
+  const link = within(drawer).getByRole("link", { name: "Track" });
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("the account menu says who, where and what in plain words, keeps ids in details and signs out", async () => {
+  mockRegistry = { resources: [], scopes: [
+    { scope_type: "sender", scope_id: "scope-1", scope_label: "Najd Store", href: "/scope/1" },
+    { scope_type: "client", scope_id: "client-1", scope_label: "Najd Retail", href: "/scope/2" },
+  ] } as UiReadRegistry;
+  show(<Frame {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "sender@example.test, account" }));
+  const menu = screen.getByTestId("portal-app-shell-account-menu");
+  expect(within(menu).getByTestId("ui-context-strip-signed-in")).toHaveTextContent("sender@example.test");
+  expect(within(menu).getByTestId("ui-context-strip-org")).toHaveTextContent("Najd Delivery");
+  expect(within(menu).getByTestId("ui-context-strip-scope").textContent).toMatch(/Najd Store. \(sender\)/);
+  expect(within(menu).getByTestId("ui-context-strip-details")).not.toHaveAttribute("open");
+  expect(within(menu).getByRole("combobox", { name: en.account.switch })).toHaveValue("sender::scope-1");
+  expect(within(menu).getByTestId("ui-context-strip-sign-out")).toHaveAttribute("href", "/auth/sign-out?request_id=req-1");
+});
+
+test("a failed page offers another try; a refused one does not", () => {
+  const reset = jest.fn();
+  const { unmount } = show(<PageError error={new Error("boom")} reset={reset} />, "ar");
+  fireEvent.click(screen.getByRole("button", { name: ar.states.retry }));
+  expect(reset).toHaveBeenCalled();
+  expect(mockRefresh).toHaveBeenCalled();
+  unmount();
+
+  show(<PageError error={Object.assign(new Error("permission denied"), { code: "42501" })} reset={reset} />);
+  expect(screen.getByTestId("portal-no-access")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+});

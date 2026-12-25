@@ -1,18 +1,8 @@
-import { RouteOperationsWorkspacePage } from "../../_components/route-operations-workspace-page";
-import { withPortalConfig } from "../../app-context";
+import { portalPage } from "../../_kit/portal-page";
+import { listOptions } from "../../resources/_parts/areas";
+import { ResourceScreen } from "../../resources/_parts/resource-screen";
+import type { SearchParams } from "../../resources/_parts/resource-spec";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams }) => (
-    <RouteOperationsWorkspacePage
-      appBasePath={appBasePath}
-      appKey={appKey}
-      searchParams={searchParams}
-      sectionId="operations"
-      testIdPrefix="portal-route-operations"
-    />
-  )
-);
+export default portalPage<{ searchParams: SearchParams }>((context, { searchParams }) => (
+  <ResourceScreen context={context} resourceKey="routes" searchParams={searchParams} options={listOptions(context, "routes", "/operations/routes")} />
+));

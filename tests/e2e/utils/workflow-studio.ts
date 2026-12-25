@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { assertE2EMutationsAllowed } from "./mutations";
+import { waitForPortalList } from "./portal-list";
 import { appendMutationManifestEntry } from "./mutation-manifest";
 import enMessages from "../../../packages/config/messages/en.json";
 import arMessages from "../../../packages/config/messages/ar.json";
@@ -69,6 +70,19 @@ async function collectWorkflowTemplateIdsFromList(page: Page, limit: number) {
     if (!id) continue;
     if (ids.includes(id)) continue;
     ids.push(id);
+  }
+  if (ids.length || total) return ids;
+
+  // The Portal list opens a row in a side panel and puts its id in the address.
+  const rows = page.locator("table tbody tr button[aria-expanded]");
+  const count = Math.min(await rows.count(), Math.max(0, limit));
+  for (let index = 0; index < count; index += 1) {
+    await rows.nth(index).click();
+    await page.waitForURL((url) => {
+      const open = url.searchParams.get("open");
+      return Boolean(open) && !ids.includes(open!);
+    });
+    ids.push(new URL(page.url()).searchParams.get("open")!);
   }
   return ids;
 }
@@ -165,6 +179,7 @@ export async function openWorkflowTemplateStudioWithDisconnect(params: {
     )
   ).toBeVisible({ timeout: 60_000 });
 
+  if (testIdPrefix === "portal") await waitForPortalList(page, "portal-workflow-templates-table");
   const ids = await collectWorkflowTemplateIdsFromList(
     page,
     Math.max(3, Math.min(maxCandidates ?? 20, 50))
@@ -257,7 +272,9 @@ export async function createWorkflowTemplateDraftViaUi(params: {
     page.locator(`[data-testid="${studioTestIdPrefix}-ready"]`)
   ).toBeVisible({ timeout: 120_000 });
 
-  await expect(page.getByRole("heading", { name: workflowName })).toBeVisible({
+  // The Portal shows a snake_case name as words.
+  const heading = new RegExp(`^${workflowName.replace(/_/g, "[_ ]")}$`, "i");
+  await expect(page.getByRole("heading", { name: heading })).toBeVisible({
     timeout: 60_000,
   });
 
