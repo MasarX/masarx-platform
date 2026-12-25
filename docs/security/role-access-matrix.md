@@ -32,6 +32,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Tasks added by hand | `create_manual_task_v1`, `ui_get_manual_task_options_v1` and the browser entry of `unassign_task_v1` need `tasks.write` in the caller's own tenant. Only task types the task type catalog marks `manual_create` are allowed, with no linked record, client or sender, and an assignee must belong to the tenant. `create_task_v1` stays out of the browser schema. They refuse `anon`, drivers, client and sender users and another tenant. | [Manual task pgTAP][manual-tasks] |
 | Stop handover requests | `ui_route_stop_handover_requests_v1` returns the open requests of one run: stop, tracking number, who asks, target driver, reason and time. It needs `routes.write` in the tenant of the run, or platform scope. It refuses `anon`, drivers, client and sender users and another tenant. | [Handover request pgTAP][stop-handover] |
 | Driver withdrawals | A driver's request becomes a finance task. `ui_list_driver_withdrawals_v1` needs `finance.read`. `decide_driver_withdrawal_v1` and `adjust_driver_wallet_v1` need `finance.write` and refuse the caller's own request or wallet. A request can be marked paid only after approval, and the general task functions cannot close it. They refuse `anon`, drivers, client and sender users and another tenant. | [Driver withdrawal pgTAP][driver-withdrawals] |
+| Driver earnings | Off until an organization saves rules. The rules are the setting `driver_earnings_policy`, tenant scope only, and saving it needs `finance.write`. `ui_driver_earnings_v1` and `ui_driver_wallet_breakdown_v1` need `finance.read`; `ui_retry_driver_earnings_v1` needs `finance.write`. Only a scheduled job pays, from work the server recorded and to the driver on the server's record. They refuse `anon`, drivers, client and sender users and another tenant. No API role can touch the work table. | [Driver earnings pgTAP][driver-earnings] |
 | Driver papers | `ui_list_driver_kyc_v1` needs `fleet.read` and returns no file path. `ui_get_driver_kyc_file_v1` and `review_driver_kyc_v1` need `fleet.write`; nobody reviews their own papers. `ui-resource-download` calls the file function as the caller before it signs a short-lived link. They refuse `anon`, drivers, client and sender users and another tenant. The driver reads the outcome through the existing onboarding readback. | [Driver paper review pgTAP][driver-papers] |
 
 ## Operational data and privileged callers
@@ -109,6 +110,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [definer-guide]: ../../supabase/tests/pgtap/definer-execute-allowlist.md
 [delivery]: ../../DELIVERY.md#security
 [direct-grants]: ../../supabase/tests/pgtap/0zc_direct_query_contract_grants.sql
+[driver-earnings]: ../../supabase/tests/pgtap/0zz_driver_earnings_v1.sql
 [driver-papers]: ../../supabase/tests/pgtap/0zz_driver_kyc_review_v1.sql
 [stop-handover]: ../../supabase/tests/pgtap/0zz_fieldops_mobile_v2_reassign_dispatch_bridge.sql
 [driver-withdrawals]: ../../supabase/tests/pgtap/0zz_driver_wallet_withdrawals_v1.sql
