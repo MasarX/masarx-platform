@@ -3,13 +3,13 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient } from "@masarx/api";
+import { createUiClient, type UiCommandDefinition } from "@masarx/api";
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger, formatUiError } from "@masarx/ui/client";
 import Link from "next/link";
 import { ActionButton, ActionLink, buttonClasses, Chip, Facts, Icon, Notice, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row, type WorkbenchView } from "../../_kit/client";
 import { LinkTabs, type LinkTab } from "./link-tabs";
-import { BulkDialog, hasActions, ResourceActions } from "./resource-actions";
+import { BulkDialog, ResourceActions, useBulk } from "./resource-actions";
 import { isStatusKey, record, statusTone, text, type ResourceSpec } from "./spec";
 import { useProfile } from "./use-profile";
 
@@ -57,7 +57,12 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
   const { can, href } = usePortal();
   const importHref = head.noImport ? null : spec.importHref;
   const { profile, fields } = useProfile(spec);
-  const [picked, setPicked] = React.useState<Row[] | null>(null);
+  const [picked, setPicked] = React.useState<{ rows: Row[]; command: UiCommandDefinition | null } | null>(null);
+  const { direct, others } = useBulk(spec);
+  const bulk = [
+    ...direct.map((command) => ({ label: command.label, icon: "check" as const, run: (rows: Row[]) => setPicked({ rows, command }) })),
+    ...(others ? [{ label: t("actions"), icon: "more" as const, run: (rows: Row[]) => setPicked({ rows, command: null }) }] : []),
+  ];
   const id = (row: Row) => String(row[spec.idKey] ?? "");
   const open = (row: Row) => `${head.path}${head.path.includes("?") ? "&" : "?"}id=${encodeURIComponent(id(row))}`;
   const own: WorkbenchView<Row>[] = profile.views ?? (spec.views.length ? [{ key: "all", label: t("views.all") }] : []);
@@ -107,7 +112,7 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
         groups={profile.groups}
         columns={profile.columns}
         href={open}
-        bulk={hasActions(spec) || spec.key === "route_stops" ? [{ label: t("actions"), icon: "check", run: setPicked }] : undefined}
+        bulk={bulk.length ? bulk : undefined}
         panel={(row) => (
           <>
             <ResourceActions spec={spec} rows={[row]} nameOf={profile.title} testIdPrefix="portal-resource-panel-actions" lead={!head.main} />
@@ -129,7 +134,7 @@ export function ResourceList({ spec, head }: { spec: ResourceSpec; head: ListHea
         empty={head.empty}
         testId="portal-resource-table"
       />
-      {picked ? <BulkDialog spec={spec} rows={picked} nameOf={profile.title} onClose={() => setPicked(null)} /> : null}
+      {picked ? <BulkDialog spec={spec} {...picked} nameOf={profile.title} onClose={() => setPicked(null)} /> : null}
     </Screen>
   );
 }

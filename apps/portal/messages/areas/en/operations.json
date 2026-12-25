@@ -436,7 +436,7 @@
     "reschedule": "Reschedule",
     "hold_at_branch": "Hold at the branch",
     "return_to_sender": "Return to sender",
-    "cancel": "Cancel",
+    "cancel": "Cancel the shipment",
     "sealed": "Sealed",
     "bag": "Bag",
     "cage": "Cage",
@@ -494,7 +494,7 @@
   "placeholders": {
     "resolution_action": "Choose",
     "barcode": "Scan or type",
-    "requested_zone_id": "Empty keeps the current zone"
+    "requested_zone_id": "The zone it is in now"
   },
   "commands": {
     "dispatch_exception_review": {
@@ -527,7 +527,10 @@
     "unassigned_exceptions": {
       "claim": {
         "label": "Take it",
-        "done": "{count, plural, one {It is yours now.} other {# are yours now.}}"
+        "done": "{count, plural, one {It is yours now.} other {# are yours now.}}",
+        "title": "Take this exception?",
+        "titleMany": "Take {count} exceptions?",
+        "text": "You become the owner, so nobody else works on it."
       }
     },
     "mis_sort_exceptions": {
@@ -615,10 +618,10 @@
     "warehouse_transfers": {
       "dispatch": {
         "label": "Send",
-        "text": "The branch is asked to load it. Scan it when it leaves.",
+        "text": "The branch is asked to pack it. It leaves when it is scanned out.",
         "title": "Send this transfer?",
         "titleMany": "Send {count} transfers?",
-        "done": "{count, plural, one {Transfer released. Scan it when it leaves.} other {# transfers released.}}"
+        "done": "{count, plural, one {Sent for packing.} other {# transfers sent for packing.}}"
       },
       "scan_departure": {
         "label": "Scan out",
@@ -761,7 +764,7 @@
     "route": "Route {code}",
     "transfer": "Transfer {code}",
     "recipient": "Recipient {code}",
-    "unit": "Unit {code}",
+    "unit": "Cage {code}",
     "vehicle": "Vehicle {code}"
   },
   "run": {
@@ -783,6 +786,7 @@
     "numberNeeded": "Enter a whole number.",
     "listed": "{count, plural, one {# shipment on the list} other {# shipments on the list}}",
     "scanned": "{count, plural, one {# box scanned. Last one:} other {# boxes scanned. Last one:}}",
-    "nothingForAll": "Nothing here can be done for all of these at once. Choose records that are at the same step."
+    "nothingForAll": "Nothing here can be done for all of these at once. Choose records that are at the same step.",
+    "packedWait": "Packed. You can scan it out in about a minute."
   }
 }

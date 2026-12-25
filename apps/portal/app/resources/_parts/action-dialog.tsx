@@ -225,8 +225,8 @@ function RunInput({ id, field, value, error, hint, disabled, onChange }: { id: s
           <Notice tone="danger" role="alert" actions={<ActionButton size="sm" onClick={() => void choices.refetch()}>{t("tryAgain")}</ActionButton>}>{t("run.choicesFailed")}</Notice>
         ) : null}
         <div className="grid gap-2 sm:grid-cols-2">
-          {choices.data?.map((choice) => (
-            <Choice key={choice.value} name={id} value={choice.value} label={word(choice)} checked={choice.value === value} onChange={() => onChange(choice.value)} />
+          {choices.data?.map((choice, index) => (
+            <Choice autoFocus={!index} key={choice.value} name={id} value={choice.value} label={word(choice)} checked={choice.value === value} onChange={() => onChange(choice.value)} />
           ))}
         </div>
         {error ? <p id={`${id}-note`} role="alert" className="mt-1.5 text-[13px] text-ui-danger">{error}</p> : null}

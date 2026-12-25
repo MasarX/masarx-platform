@@ -3,6 +3,8 @@ import { suggestRun } from "../../apps/portal/app/operations/pickups/_parts/new-
 import { mergeRows } from "../../apps/portal/app/operations/pickups/_parts/use-pickups";
 import { firstExceptionList, listOptions } from "../../apps/portal/app/resources/_parts/areas";
 import { assignmentCall, canAssign, pickupOwned } from "../../apps/portal/app/resources/_parts/assign-dialog";
+import { outcomeOf, runEach, runFields, runPayload, runsHere, takesMany } from "../../apps/portal/app/resources/_parts/run-action";
+import { transferStep } from "../../apps/portal/app/resources/_parts/use-transfer-step";
 import { changedFields, orderColumns, possibleCommands, searchKeys, titleKey } from "../../apps/portal/app/resources/_parts/spec";
 import { fromZonedInput, toZonedInput } from "../../apps/portal/app/resources/_parts/zoned";
 import { safeReturn, splitNumbers, transferProblem } from "../../apps/portal/app/resources/warehouse_transfers/new/_parts/new-transfer";
@@ -36,6 +38,51 @@ describe("registry list helpers", () => {
   test("extra conditions of a view join the filter tree", () => {
     const rule = { type: "rule", key: "driver_user_id", op: "is_null" } as never;
     expect(JSON.stringify(buildListFilters({ ...EMPTY_LIST_STATE, extra: [rule] } as never))).toContain("is_null");
+  });
+});
+
+describe("actions on many records", () => {
+  const command = (key: string, fields: object[] = [], params = {}) => ({ key, label: key, execution: { type: "rpc", rpc: "do_it", params, input_schema: { fields } } }) as never;
+
+  test("each record is one call with the fixed and the typed answers, empty ones left out", () => {
+    expect(runPayload(command("a.b", [], { response_status: "refused" }), "routes", "r1", { why: " ill ", note: " " })).toEqual({
+      p_action_key: "a.b", p_resource_key: "routes", p_selection_ids: ["r1"], p_selection_id: "r1", p_selection_count: 1, p_params: { response_status: "refused", why: "ill" },
+    });
+  });
+
+  test("answers keep the order of the records and one failure does not stop the rest", async () => {
+    const progress: number[] = [];
+    const run = async (id: number) => (await new Promise((done) => setTimeout(done, id === 1 ? 20 : 1)), id === 2 ? "failed" : `ok ${id}`);
+    expect(await runEach([1, 2, 3], run, (done) => progress.push(done), 2)).toEqual(["ok 1", "failed", "ok 3"]);
+    expect(progress).toEqual([1, 2, 3]);
+  });
+
+  test("a refusal the server puts in its answer is not reported as done", () => {
+    expect(outcomeOf({ status: "completed", items: [{ status: "applied" }] })).toBe("done");
+    expect(outcomeOf({ status: "blocked", items: [{ status: "blocked" }] })).toBe("blocked");
+    expect(outcomeOf({ status: "pending_review", items: [{ status: "pending_review" }] })).toBe("waiting");
+    expect(outcomeOf({ status: "route_departure_blocked" })).toBe("notScanned");
+    expect(outcomeOf({ status: "claim_conflict", results: [{ status: "conflict" }] })).toBe("taken");
+  });
+
+  test("system numbers are never asked for, and scans take one record", () => {
+    const scan = command("routes.scan_load", [{ key: "barcode", required: true }, { key: "ops_session_id" }, { key: "device_id" }]);
+    expect(runFields(scan)).toEqual([{ key: "barcode", required: true, category: undefined, kind: "scan" }]);
+    expect([runsHere(scan), takesMany(scan)]).toEqual([true, false]);
+    expect(runsHere(command("shipments.print_labels"))).toBe(false);
+  });
+
+  test("a planned transfer is sent, packed, then scanned out", () => {
+    expect(transferStep([])).toBe("send");
+    expect(transferStep([{ completed_at: null }])).toBe("pack");
+    expect(transferStep([{ completed_at: "2026-12-25T06:00:00Z" }])).toBe("soon");
+    expect(transferStep([{ completed_at: "2026-12-25T06:00:00Z" }, { completed_at: null }])).toBe("leave");
+  });
+
+  test("a transfer is counted once", () => {
+    const count = [{ key: "warehouse_transfers.reconcile_destination" }];
+    expect(possibleCommands(count, [{ status: "received", received_shipment_count: 0 }])).toHaveLength(1);
+    expect(possibleCommands(count, [{ status: "received", received_shipment_count: 3, missing_shipment_count: 1 }])).toHaveLength(0);
   });
 });
 

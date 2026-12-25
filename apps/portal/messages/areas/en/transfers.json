@@ -58,5 +58,10 @@
       "shipments": "Add at least one shipment.",
       "order": "Arrival must be after departure."
     }
+  },
+  "step": {
+    "packed": "Mark as packed",
+    "packedTitle": "Is everything packed?",
+    "packedText": "The transfer is ready to leave. Scan it out at the door."
   }
 }

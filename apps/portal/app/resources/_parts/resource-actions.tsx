@@ -7,12 +7,13 @@ import { useLocale, useTranslations } from "next-intl";
 import type { UiCommandDefinition } from "@masarx/api";
 import { Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { ResourceBulkActions } from "../../../../../packages/ui/src/resource-bulk-actions";
-import { ActionButton } from "../../_kit";
+import { ActionButton, Notice } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
 import { ActionDialog, useRunAction } from "./action-dialog";
 import { AssignDialog, canAssign } from "./assign-dialog";
 import { runsHere, takesMany } from "./run-action";
-import { possibleCommands, record, type ResourceSpec } from "./spec";
+import { useTransferStep } from "./use-transfer-step";
+import { alwaysPossible, possibleCommands, record, type ResourceSpec } from "./spec";
 
 const CLAIM = "unassigned_exceptions.claim";
 
@@ -91,7 +92,8 @@ export function ResourceActions({ spec, rows, nameOf, testIdPrefix, lead = true,
   const { toast } = useToast();
   const claimNow = useRunAction("unassigned_exceptions", spec.idKey, refresh);
   const unowned = rows.length > 0 && rows.every((row) => !row.assigned_to);
-  const { own, shared, claim } = React.useMemo(() => {
+  const transfer = useTransferStep(spec.key, rows);
+  const { own: possible, shared, claim } = React.useMemo(() => {
     const allowed = possibleCommands(spec.commands, rows).map((command) => wordCommand(command, t, locale));
     const mine = (command: UiCommandDefinition) => runsHere(command) && (!command.capability || can(command.capability));
     return {
@@ -100,11 +102,15 @@ export function ResourceActions({ spec, rows, nameOf, testIdPrefix, lead = true,
       claim: [spec.claim, ...spec.commands].filter((command) => command?.key === CLAIM && mine(command)).map((command) => wordCommand(command!, t, locale))[0],
     };
   }, [can, locale, rows, spec.claim, spec.commands, t]);
+  const own = possible.filter(({ key }) =>
+    !(key.endsWith("transfers.dispatch") && (transfer.waiting || (transfer.step && transfer.step !== "send"))) &&
+    !(key.endsWith(".scan_departure") && (transfer.waiting || (transfer.step && transfer.step !== "leave")))
+  );
   const taken = Boolean(rows[0]?.driver_user_id || record(record(rows[0]?.route_assignment).partner).partner_name);
   const assign = canAssign(spec.key, rows, can);
   const rest = shared.length > 0 || Boolean(spec.resource.download);
   const take = claim && unowned ? claim : null;
-  if (!own.length && !rest && !assign && !take) {
+  if (!own.length && !rest && !assign && !take && !transfer.packed && transfer.step !== "soon") {
     // Ticked rows can be at different steps, and then nothing fits all of them.
     return rows.length > 1 ? <p className="text-ui-muted">{t("run.nothingForAll")}</p> : null;
   }
@@ -137,6 +143,8 @@ export function ResourceActions({ spec, rows, nameOf, testIdPrefix, lead = true,
           {command.label}
         </ActionButton>
       ))}
+      {transfer.step === "soon" ? <Notice role="status" icon="clock" className="w-full">{t("run.packedWait")}</Notice> : null}
+      {transfer.packed ? <ActionButton kind={lead ? "main" : "line"} onClick={() => setAsking(transfer.packed)}>{transfer.packed.label}</ActionButton> : null}
       {take ? (
         <ActionButton kind={lead && !own.length ? "main" : "line"} busy={claiming} onClick={() => void start(take)} data-action-key={take.key} data-testid={`${testIdPrefix}-claim-bulk-actions-action-${take.key}`}>{take.label}</ActionButton>
       ) : null}
@@ -158,7 +166,7 @@ export function ResourceActions({ spec, rows, nameOf, testIdPrefix, lead = true,
       ) : null}
       {assigning ? <AssignDialog resourceKey={spec.key} rows={rows} onClose={() => setAssigning(false)} onDone={refresh} /> : null}
       {asking ? (
-        <ActionDialog command={asking} resourceKey={spec.key} idKey={spec.idKey} rows={rows} nameOf={nameOf} testId={prefix} onDone={refresh} onClose={(ran) => {
+        <ActionDialog command={asking} resourceKey={asking.key === "tasks.complete" ? "tasks" : spec.key} idKey={asking.key === "tasks.complete" ? "id" : spec.idKey} rows={asking.key === "tasks.complete" ? [transfer.task!] : rows} nameOf={nameOf} testId={prefix} onDone={refresh} onClose={(ran) => {
           setAsking(null);
           if (ran) after?.();
         }} />
@@ -167,9 +175,39 @@ export function ResourceActions({ spec, rows, nameOf, testIdPrefix, lead = true,
   );
 }
 
-/** Actions for the rows ticked in the list. */
-export function BulkDialog({ spec, rows, nameOf, onClose }: { spec: ResourceSpec; rows: Row[]; nameOf: (row: Row) => string; onClose: () => void }) {
+/** Actions that fit any ticked row get their own button; the others are behind Actions, where only what fits is offered. */
+export function useBulk(spec: ResourceSpec) {
   const t = useTranslations("portal.operations");
+  const locale = useLocale();
+  const { can } = usePortal();
+  return React.useMemo(() => {
+    const commands = [...spec.commands, ...(spec.claim ? [spec.claim] : [])];
+    const isDirect = (command: UiCommandDefinition) => runsHere(command) && takesMany(command) && alwaysPossible(command.key);
+    return {
+      direct: commands.filter((command) => isDirect(command) && (!command.capability || can(command.capability))).map((command) => wordCommand(command, t, locale)),
+      others: commands.some((command) => !isDirect(command)) || Boolean(spec.resource.download) || spec.key === "route_stops",
+    };
+  }, [can, locale, spec, t]);
+}
+
+/** Actions for the rows ticked in the list. */
+export function BulkDialog({ spec, rows, command, nameOf, onClose }: { spec: ResourceSpec; rows: Row[]; command: UiCommandDefinition | null; nameOf: (row: Row) => string; onClose: () => void }) {
+  const t = useTranslations("portal.operations");
+  const refresh = useRefresh();
+  if (command) {
+    return (
+      <ActionDialog
+        command={command}
+        resourceKey={command.key === CLAIM ? "unassigned_exceptions" : spec.key}
+        idKey={spec.idKey}
+        rows={rows}
+        nameOf={nameOf}
+        testId="portal-resource-table-bulk-actions"
+        onClose={onClose}
+        onDone={refresh}
+      />
+    );
+  }
   return (
     <Modal open onOpenChange={(open: boolean) => (open ? undefined : onClose())}>
       <ModalContent aria-describedby={undefined} className="text-sm text-ui-ink">

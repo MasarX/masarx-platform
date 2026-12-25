@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import type { UiSort } from "@masarx/api";
 import { Chip, type Tone } from "../../_kit";
 import { useFormat, type Row, type WorkbenchColumn, type WorkbenchFilter, type WorkbenchView } from "../../_kit/client";
-import { isolate, isStatusKey, joinFacts, orderColumns, record, searchKeys, startsHidden, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
+import { isCounted, isolate, isStatusKey, joinFacts, orderColumns, record, searchKeys, startsHidden, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
 import { OneLine, useFields } from "./use-fields";
 
 type Status = { label: string; tone: Tone };
@@ -209,7 +209,7 @@ export function useProfile(spec: ResourceSpec) {
         chip(status),
         // Nothing has arrived while it is planned or on the way, so a zero there would read as a loss.
         ...["received_shipment_count", "damaged_shipment_count", "missing_shipment_count", "unmanifested_shipment_count"].map((key, index) =>
-          col(key, { label: index ? fields.label({ key }) : transfers("received"), align: "end", mono: true, hidden: index > 0, value: (row) => (row.status === "reconciled" ? format.number(row[key]) : "") })),
+          col(key, { label: index ? fields.label({ key }) : transfers("received"), align: "end", mono: true, hidden: index > 0, value: (row) => (isCounted(row) ? format.number(row[key]) : "") })),
         col("planned_dispatch_at", { label: transfers("leaves") }),
         col("planned_receive_at", { label: transfers("arrives") }),
       ]),

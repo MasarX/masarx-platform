@@ -60,12 +60,16 @@ export function searchKeys(filters: { key: string }[]): string[] {
   return filters.map((filter) => filter.key).filter((key) => TEXT_KEY.test(key) && !isObjectKey(key));
 }
 
+/** A count that found something missing waits for a supervisor, and the transfer stays "received" until then. */
+export const isCounted = (row: Record<string, unknown>) =>
+  row.status === "reconciled" || ["received", "damaged", "missing", "unmanifested"].some((kind) => Number(row[`${kind}_shipment_count`]) > 0);
+
 /** The states in which an action can work, so a record offers only what is possible now. Actions not listed are always offered. */
 const POSSIBLE: Record<string, (row: Record<string, unknown>) => boolean> = {
   "warehouse_transfers.dispatch": (row) => row.status === "draft",
   "warehouse_transfers.scan_departure": (row) => row.status === "draft",
   "warehouse_transfers.scan_arrival": (row) => row.status === "in_transit",
-  "warehouse_transfers.reconcile_destination": (row) => row.status === "received",
+  "warehouse_transfers.reconcile_destination": (row) => row.status === "received" && !isCounted(row),
   "route_plans.solve_sequence": (row) => ["created", "submitted", "solved"].includes(String(row.status)),
   "route_plans.publish": (row) => ["frozen", "published"].includes(String(row.status)),
   "route_runs.acknowledge_assignment": (row) => record(row.route_assignment).assignment_status === "assigned",
@@ -75,6 +79,9 @@ const POSSIBLE: Record<string, (row: Record<string, unknown>) => boolean> = {
   "routes.confirm_departure": (row) => row.status === "planned" || row.status === "in_progress",
   "user_devices.revoke": (row) => !row.revoked_at,
 };
+
+/** True when an action does not depend on how far a record has come. */
+export const alwaysPossible = (key: string) => !(key in POSSIBLE);
 
 export function possibleCommands<C extends { key: string }>(commands: C[], rows: Record<string, unknown>[]): C[] {
   return commands.filter((command) => rows.every((row) => POSSIBLE[command.key]?.(row) ?? true));
