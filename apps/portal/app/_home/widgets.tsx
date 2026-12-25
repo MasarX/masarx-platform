@@ -255,7 +255,7 @@ export async function AccountDetails({ me, navigation, locale, t }: Context) {
     ) : null;
   const line = (value: string, button: React.ReactNode) => (
     <span className="inline-flex max-w-full items-center gap-1">
-      <span className="min-w-0 break-words">{value}</span>
+      <bdi className="min-w-0 break-words">{value}</bdi>
       {button}
     </span>
   );

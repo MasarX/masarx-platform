@@ -44,12 +44,14 @@ for (const resource of ["recipients", "shipments"]) {
       await expect(state).toBeVisible();
       const stateId = await state.getAttribute("data-testid");
       expect(stateId, `Portal ${resource} landed at ${stateId}`).toBe("portal-resource-ready");
-      await expect(page.getByTestId("portal-resource-ready")).toBeVisible();
+      await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
     });
 
-    await test.step("Check there are zero Import buttons", async () => {
-      const buttons = page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true });
-      await expect(buttons).toHaveCount(0);
+    await test.step("Check there is no way into an import", async () => {
+      await expect(page.getByRole("main").locator('a[href*="/imports"]')).toHaveCount(0);
+      for (const role of ["button", "link"] as const) {
+        await expect(page.getByRole("main").getByRole(role, { name: /^(Import|Upload|استيراد|رفع)/, includeHidden: true })).toHaveCount(0);
+      }
     });
   });
 }

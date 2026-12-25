@@ -159,15 +159,17 @@ test.describe("portal customer shipment changes", () => {
       waitUntil: "domcontentloaded",
       timeout: 60_000,
     });
+    // The old address opens the same page with the review view chosen.
+    await expect(page).toHaveURL(/\/operations\/customer-shipment-changes\?view=review$/);
     const reviewTableBody = page.locator("tbody").first();
     await expect(
       page.locator('[data-testid="portal-customer-shipment-changes-ready"]').first(),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Needs review", exact: true })).toHaveAttribute("aria-pressed", "true");
     // Wait for the list itself, so an unfinished load cannot pass as "not there".
-    await expect(page.getByTestId("portal-public-tracking-requests-table")).not.toHaveAttribute("aria-busy", "true");
-    await expect(page.getByTestId("portal-public-tracking-requests-ready")).not.toContainText(primaryAddress);
-    await expect(page.getByTestId("portal-public-tracking-requests-ready")).not.toContainText(secondaryAddress);
+    await expect(page.getByTestId("portal-customer-shipment-changes-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
+    await expect(page.getByTestId("portal-customer-shipment-changes-ready")).not.toContainText(primaryAddress);
+    await expect(page.getByTestId("portal-customer-shipment-changes-ready")).not.toContainText(secondaryAddress);
 
     await page.getByRole("button", { name: "Applied", exact: true }).click();
     await expect(reviewTableBody).toContainText(primaryAddress);

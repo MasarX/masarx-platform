@@ -746,14 +746,15 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     </div>
   );
 
+  const phase = error && !rows.length ? "error" : loading ? "loading" : rows.length ? "ready" : "empty";
   let body: React.ReactNode;
-  if (error && !rows.length) {
+  if (phase === "error") {
     body = (
       <Blank action={retry ? <ActionButton icon="refresh" onClick={retry}>{t("retry")}</ActionButton> : null}>
         <p role="alert">{formatUiError(error, t("failed"))}</p>
       </Blank>
     );
-  } else if (loading) {
+  } else if (phase === "loading") {
     body = (
       <div role="status" aria-label={t("loading")} className="divide-y divide-ui-border/60">
         {Array.from({ length: 6 }, (_, index) => (
@@ -763,7 +764,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         ))}
       </div>
     );
-  } else if (!rows.length) {
+  } else if (phase === "empty") {
     body = narrowed ? (
       <Blank action={<ActionButton onClick={reset}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank>
     ) : (
@@ -802,6 +803,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   return (
     <section
       data-testid={testId}
+      data-state={phase}
       aria-label={phone || !rows.length ? label : undefined}
       aria-busy={loading || undefined}
       className="overflow-hidden rounded-2xl border border-ui-border bg-ui-surface text-sm text-ui-ink"

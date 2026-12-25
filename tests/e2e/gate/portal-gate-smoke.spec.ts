@@ -93,6 +93,8 @@ test.describe("@gate portal smoke", () => {
       password: demoContext.password,
     });
 
+    // The page frame shows before the rows; the read itself must finish without an error.
+    await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
     await waitForAppShellHydrated(page, "portal");
     await assertNoAppErrorReload(page);
   });

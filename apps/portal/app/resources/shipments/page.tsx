@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { hasCapability, resolveCapabilitySet } from "@masarx/ui";
 import { ActionLink, Blank, Card, PageHead, Screen } from "../../_kit";
 import { portalPage } from "../../_kit/portal-page";
 import {
@@ -48,10 +49,20 @@ async function Contents({ id }: { id: string }) {
 
 export default portalPage<PageProps>(
   async ({ me, locale, safeBasePath, t: translate }, { searchParams }) => {
-    const id = one(searchParams.id);
-    if (!id || one(searchParams.detail_open) === "0") return <ShipmentList />;
-
     const t = (key: string) => translate(`portal.shipment.${key}`);
+    const id = one(searchParams.id);
+    if (!id || one(searchParams.detail_open) === "0") {
+      if (hasCapability(resolveCapabilitySet(me?.capabilities ?? []), "shipments.read")) return <ShipmentList />;
+      return (
+        <Screen data-testid="portal-resource-blocked">
+          <PageHead title={translate("portal.shipments.title")} />
+          <Card>
+            <Blank>{t("problem.denied")}</Blank>
+          </Card>
+        </Screen>
+      );
+    }
+
     const list = `${safeBasePath ?? ""}/resources/shipments`;
     const query = new URLSearchParams(
       Object.entries(searchParams).flatMap(([key, value]) =>
