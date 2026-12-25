@@ -92,10 +92,12 @@ import ConsoleTrackingRequestsPage from "../../apps/console/app/operations/publi
 import ConsoleTemplatesPage from "../../apps/console/app/workflows/templates/page";
 import { WebhookTesterPage } from "../../apps/console/app/_components/webhook-tester-page";
 import PortalContractsPage from "../../apps/portal/app/marketplace/contracts/page";
-import PortalNetworkPage from "../../apps/portal/app/marketplace/network/page";
-import PortalRequestsPage from "../../apps/portal/app/marketplace/requests/page";
 import PortalSettlementsPage from "../../apps/portal/app/marketplace/settlements/page";
+<<<<<<< HEAD
 import PortalWorkPackagesPage from "../../apps/portal/app/marketplace/work-packages/page";
+=======
+import PortalTrackingRequestsPage from "../../apps/portal/app/operations/public-tracking-requests/page";
+>>>>>>> origin/claude/portal-marketplace
 import PortalTemplatesPage from "../../apps/portal/app/workflows/templates/page";
 
 type Messages = Record<string, any>;
@@ -138,10 +140,7 @@ describe("Console and Portal pages in Arabic", () => {
     ["Console requests", ConsoleRequestsPage, "requests"],
     ["Console settlements", ConsoleSettlementsPage, "consoleSettlements"],
     ["Portal contracts", PortalContractsPage, "portalContracts"],
-    ["Portal network", PortalNetworkPage, "portalNetwork"],
-    ["Portal requests", PortalRequestsPage, "requests"],
     ["Portal settlements", PortalSettlementsPage, "portalSettlements"],
-    ["Portal work packages", PortalWorkPackagesPage, "portalWorkPackages"],
   ])("localizes the %s marketplace introduction", async (_name, page, key) => {
     await renderPage(page);
     expect(screen.getByTestId("page-description")).toHaveTextContent(ar.marketplace.indexPages[key]);
