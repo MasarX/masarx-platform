@@ -82,7 +82,6 @@ import {
   type OutboxStore,
   type OutboxSyncResult,
 } from "@masarx/mobile-core";
-import { createSqliteKeyValueStore, createSqliteOutboxStore } from "@masarx/mobile-core/sqlite";
 import { syncCompletionOutbox, rememberCompletionReadback, latestCompletionReadback, verifyCompletionReadback, rememberIncidentReadback, forgetUnqueuedIncident, listIncidentReadbacks, incidentReadbackMatches, incidentReadbackDisplayState, activateCompletionReadbackScope, invalidateCompletionReadbacks, completionReadbackScopeVersion, completionReadbackScopeMatches, writeCompletionScopedValue, forgetUnqueuedCompletion, clearCompletionReadbacks, resolveVerifiedCompletionScope, completionScopeFromMe, rememberAcceptedReturnScan, rememberPendingReturnScan, listReturnScans, returnScanForQueue, forgetUnqueuedReturnScan, type CompletionReadbackRecord, type IncidentReadbackRecord } from "./src/mobile-completion-readback-storage";
 import { submittedCompletionExpectation } from "./src/mobile-normalized-readback";
 import { formatWalletRequestError, walletForm, walletStorageKey, walletScopeOrganization, readWalletDraft, readWalletSummary, readWalletReceipt } from "./src/mobile-wallet";
@@ -292,6 +291,13 @@ import {
 } from "./src/mobile-shell-header";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./src/mobile-jwt";
 import { createWebKeyValueStore, createWebOutboxStore } from "./src/mobile-web-store";
+import {
+  assertSessionUser,
+  createNativeKeyValueStore,
+  createNativeOutboxStore,
+  prepareNativeStores,
+  saveNativeStoreOwner,
+} from "./src/mobile-native-store";
 import {
   buildRouteLoadAction,
   parseRouteLoadManifest,
@@ -1557,34 +1563,48 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     queryFn: () => uiClient.context("mobile"),
     enabled: Boolean(auth.session),
   });
-  const webOrganizationId = readContextId(buildPolicyContextFromMe(ctxQuery.data?.me), "organization_id");
-  const webUserId = auth.session?.user?.id ?? null;
-  const webScopeKey = webUserId && webOrganizationId && ctxQuery.data?.me.user?.id === webUserId
-    ? JSON.stringify([webUserId, webOrganizationId]) : null;
-  const currentWebScope = React.useRef(webScopeKey);
-  currentWebScope.current = webScopeKey;
-  const [boundWebScope, setBoundWebScope] = React.useState<string | null>(null);
+  const offlineOrganizationId = readContextId(buildPolicyContextFromMe(ctxQuery.data?.me), "organization_id");
+  const offlineUserId = auth.session?.user?.id ?? null;
+  const offlineScopeKey = offlineUserId && offlineOrganizationId && ctxQuery.data?.me.user?.id === offlineUserId
+    ? JSON.stringify([offlineUserId, offlineOrganizationId]) : null;
+  const currentOfflineScope = React.useRef(offlineScopeKey);
+  currentOfflineScope.current = offlineScopeKey;
+  const [boundOfflineScope, setBoundOfflineScope] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (Platform.OS !== "web" || boundWebScope === webScopeKey) return;
+    if (boundOfflineScope === offlineScopeKey) return;
     let cancelled = false;
     const predicate = (query: { queryKey: readonly unknown[] }) => !(query.queryKey[0] === "ui" && query.queryKey[1] === "context");
-    void queryClient.cancelQueries({ predicate }).then(() => {
+    void queryClient.cancelQueries({ predicate }).then(async () => {
+      if (Platform.OS !== "web" && offlineUserId && offlineOrganizationId && offlineScopeKey) {
+        // Without the saved owner only background location waits for the next start.
+        await saveNativeStoreOwner(storage, { userId: offlineUserId, organizationId: offlineOrganizationId })
+          .catch((error) => logDebugFailure("failed to save the offline storage owner", error));
+      }
       if (cancelled) return;
       queryClient.removeQueries({ predicate });
-      setBoundWebScope(webScopeKey);
+      setBoundOfflineScope(offlineScopeKey);
     });
     return () => { cancelled = true; };
-  }, [boundWebScope, webScopeKey, queryClient]);
-  const webStoreScope = React.useMemo(() => webScopeKey && webUserId && webOrganizationId ? {
-    userId: webUserId,
-    organizationId: webOrganizationId,
+  }, [boundOfflineScope, offlineScopeKey, offlineUserId, offlineOrganizationId, queryClient, storage]);
+  const offlineStoreScope = React.useMemo(() => offlineScopeKey && offlineUserId && offlineOrganizationId ? {
+    userId: offlineUserId,
+    organizationId: offlineOrganizationId,
     assertCurrent: async () => {
-      const { data, error } = await client.auth.getSession();
-      if (error || data.session?.user.id !== webUserId || currentWebScope.current !== webScopeKey) {
+      await assertSessionUser(client, offlineUserId);
+      if (currentOfflineScope.current !== offlineScopeKey) {
         throw new Error("Offline storage identity changed; reconnect before continuing.");
       }
     },
-  } : null, [webScopeKey, webUserId, webOrganizationId, client]);
+  } : null, [offlineScopeKey, offlineUserId, offlineOrganizationId, client]);
+
+  // Native rows from app versions without owners are settled at start, before anyone can sign in.
+  const prepareStores = React.useCallback(
+    () => prepareNativeStores(publicConfig.supabaseUrl), [publicConfig.supabaseUrl]
+  );
+  React.useEffect(() => {
+    if (Platform.OS === "web") return;
+    void prepareNativeStores(publicConfig.supabaseUrl, { beforeSignIn: true }).catch((error) => logDebugFailure("failed to prepare offline storage", error));
+  }, [publicConfig.supabaseUrl]);
 
   useStopBackgroundLocationOnSessionLoss({
     ready: auth.ready,
@@ -1594,41 +1614,41 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const outboxStore = React.useMemo<OutboxStore>(
     () =>
       Platform.OS === "web"
-        ? createWebOutboxStore(webStoreScope)
-        : createSqliteOutboxStore({ databaseName: "fieldops.db", tableName: "outbox" }),
-    [Platform.OS === "web" ? webStoreScope : null]
+        ? createWebOutboxStore(offlineStoreScope)
+        : createNativeOutboxStore(offlineStoreScope, prepareStores),
+    [offlineStoreScope, prepareStores]
   );
   const outbox = React.useMemo(() => createOutbox(outboxStore), [outboxStore]);
   const cacheStore = React.useMemo<KeyValueStore>(
     () =>
       Platform.OS === "web"
-        ? createWebKeyValueStore(webStoreScope)
-        : createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" }),
-    [Platform.OS === "web" ? webStoreScope : null]
+        ? createWebKeyValueStore(offlineStoreScope)
+        : createNativeKeyValueStore(offlineStoreScope, prepareStores),
+    [offlineStoreScope, prepareStores]
   );
 
   const outboxInitQuery = useQuery({
-    queryKey: ["outbox", "init", webScopeKey],
+    queryKey: ["outbox", "init", offlineScopeKey],
     queryFn: async () => {
       await outbox.init();
       return true;
     },
     staleTime: Infinity,
-    enabled: Platform.OS !== "web" || Boolean(webScopeKey && boundWebScope === webScopeKey),
+    enabled: Boolean(offlineScopeKey && boundOfflineScope === offlineScopeKey),
   });
 
   const cacheInitQuery = useQuery({
-    queryKey: ["kv", "init", webScopeKey],
+    queryKey: ["kv", "init", offlineScopeKey],
     queryFn: async () => {
       await cacheStore.init();
       return true;
     },
     staleTime: Infinity,
-    enabled: Platform.OS !== "web" || Boolean(webScopeKey && boundWebScope === webScopeKey),
+    enabled: Boolean(offlineScopeKey && boundOfflineScope === offlineScopeKey),
   });
 
   const outboxCountQuery = useQuery({
-    queryKey: ["outbox", "count", webScopeKey],
+    queryKey: ["outbox", "count", offlineScopeKey],
     queryFn: () => outbox.countPending(),
     enabled: outboxInitQuery.isSuccess,
   });
@@ -1644,10 +1664,8 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const syncMutation = useMutation({
     mutationFn: () =>
       syncCompletionOutbox(outbox, async (rpc, args, transport) => {
-        if (Platform.OS === "web") {
-          if (!webStoreScope) throw new Error("Authenticated offline storage is not ready.");
-          await webStoreScope.assertCurrent();
-        }
+        if (!offlineStoreScope) throw new Error("Authenticated offline storage is not ready.");
+        await offlineStoreScope.assertCurrent();
         return executor(rpc, args, transport);
       }, cacheStore, () => resolveVerifiedCompletionScope(client), {
         executeEntry: executeOutboxEntry,
@@ -1743,7 +1761,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
 
   const authorizedThemeScope = Boolean(
     auth.session && ctxQuery.data?.me?.user?.id === auth.session.user.id &&
-    fieldOpsV2Authorized && (Platform.OS !== "web" || (webScopeKey && boundWebScope === webScopeKey)),
+    fieldOpsV2Authorized && offlineScopeKey && boundOfflineScope === offlineScopeKey,
   );
   const devicePolicyQuery = useQuery({
     queryKey: ["policy", "device_policy", stableStringify(mobileShellPolicyContext)],
@@ -1838,9 +1856,9 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         );
       }
 
-      if (Platform.OS === "web" && (!webScopeKey || boundWebScope !== webScopeKey)) {
-        return <View style={styles.container}><Text style={!webScopeKey ? styles.error : styles.subtitle}>
-          {!webScopeKey ? strings.session.organizationUnavailable : strings.session.resolvingOfflineStorage}
+      if (!offlineScopeKey || boundOfflineScope !== offlineScopeKey) {
+        return <View style={styles.container}><Text style={!offlineScopeKey ? styles.error : styles.subtitle}>
+          {!offlineScopeKey ? strings.session.organizationUnavailable : strings.session.resolvingOfflineStorage}
         </Text></View>;
       }
 
@@ -1854,6 +1872,10 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
             </Pressable>
           </View>
         );
+      }
+
+      if (Platform.OS !== "web" && (outboxInitQuery.isPending || cacheInitQuery.isPending)) {
+        return <View style={styles.container}><Text style={styles.subtitle}>{strings.session.resolvingOfflineStorage}</Text></View>;
       }
 
       if (!ctxQuery.data) {
@@ -1891,7 +1913,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         >
         {/* #974: V2 on mounts the V2 driver shell, as before the 5aff6f7c4 consolidation dropped it. */}
         <MobileV2NativeShell
-          key={Platform.OS === "web" ? webScopeKey : undefined}
+          key={offlineScopeKey}
           supabase={client}
           activeRole={normalizeMobileV2Role(ctxQuery.data.me.user?.user_type) ?? undefined}
           outbox={outbox}
@@ -1985,10 +2007,10 @@ type BootstrapAuthedProps = {
   uiClient: ReturnType<typeof createMobileUiClient>;
   executor: ReturnType<typeof createSupabaseExecutor>;
   network: ReturnType<typeof useNetworkState>;
-  outboxStore: ReturnType<typeof createSqliteOutboxStore>;
+  outboxStore: OutboxStore;
   outbox: ReturnType<typeof createOutbox>;
   outboxInitSuccess: boolean;
-  cacheStore: ReturnType<typeof createSqliteKeyValueStore>;
+  cacheStore: KeyValueStore;
   cacheInitSuccess: boolean;
   outboxCount: number;
   lastSyncSuccessAt: string | null;
@@ -3016,10 +3038,12 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     return createCacheKey({
       v: 1,
       type: "ui_get_resource_v1",
+      actor: sessionUserId,
+      organization: readContextId(policyContext, "organization_id"),
       resource: detailResource,
       id: selectedResourceId,
     });
-  }, [detailResource, selectedResourceId]);
+  }, [detailResource, policyContext, selectedResourceId, sessionUserId]);
 
   const detailQuery = useQuery({
     queryKey: ["ui", "detail", detailResource, selectedResourceId],
@@ -6730,7 +6754,7 @@ function OutboxScreen({
   strings: FieldOpsStrings;
   locale: MobileLocaleMode;
   syncAccessibility: ReturnType<typeof mobileSyncAccessibility>;
-  outboxStore: ReturnType<typeof createSqliteOutboxStore>;
+  outboxStore: OutboxStore;
   outboxCount: number;
   syncing: boolean;
   diagnosticsEnabled: boolean;
@@ -8240,7 +8264,7 @@ function MoreScreen({
   outboxCount: number;
   syncing: boolean;
   syncPolicyEnabled: boolean;
-  outboxStore: ReturnType<typeof createSqliteOutboxStore>;
+  outboxStore: OutboxStore;
   userEmail: string | null;
   accessScopeSummary: string;
   moduleLabels: string[];
@@ -8871,8 +8895,8 @@ function DiagnosticsScreen({
   toggleValue: boolean | null;
   defaultOn: boolean;
   policyRow: unknown;
-  cacheStore: ReturnType<typeof createSqliteKeyValueStore>;
-  outboxStore: ReturnType<typeof createSqliteOutboxStore>;
+  cacheStore: KeyValueStore;
+  outboxStore: OutboxStore;
   storage: MobileStorageAdapter;
   onToggle: (next: boolean) => Promise<void>;
   onClearLocal: () => Promise<void>;

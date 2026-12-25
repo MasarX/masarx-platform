@@ -71,6 +71,8 @@ export type OutboxStore = {
   remove: (id: string, expected?: OutboxEntryVersion) => Promise<void>;
   clear: (params?: { status?: OutboxEntryStatus[] }) => Promise<number>;
   recoverStaleInFlight?: (params: { olderThanMs: number }) => Promise<number>;
+  /** Rejects once the signed-in user is no longer the owner of this store. Checked before each send. */
+  assertCurrent?: () => Promise<void>;
 };
 
 export const DEFAULT_OUTBOX_BACKOFF_MS = {
@@ -798,7 +800,18 @@ export function createOutbox(store: OutboxStore) {
       dead: 0,
     };
 
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
+      try {
+        await store.assertCurrent?.();
+      } catch (error) {
+        // Someone else may be signed in now. Put the unsent work back for its owner and stop.
+        if (store.claimPending) {
+          for (const unsent of entries.slice(index)) {
+            await store.update(unsent.id, { status: "queued", updated_at: createOutboxNow() }).catch(() => undefined);
+          }
+        }
+        throw error;
+      }
       result.attempted += 1;
       if (!store.claimPending) {
         await store.update(entry.id, {
