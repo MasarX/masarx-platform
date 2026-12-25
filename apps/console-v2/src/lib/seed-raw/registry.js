@@ -3995,7 +3995,9 @@ export const settings_category_registry = [
   { category: 'pod.required_evidence', domain: 'Operations', scopes: ['global', 'tenant', 'client', 'sender', 'resource'], approval_required: false, schema_id: 'pod_evidence.v1' },
   { category: 'route.allow_partial_publish', domain: 'Operations', scopes: ['global', 'tenant'], approval_required: true, schema_id: 'route_partial.v1' },
   { category: 'route.solver.timeout_seconds', domain: 'Operations', scopes: ['global', 'tenant'], approval_required: false, schema_id: 'solver_timeout.v1' },
-  { category: 'webhook_ingest_policy', domain: 'Integrations', scopes: ['global', 'tenant', 'client', 'sender'], approval_required: true, schema_id: 'webhook_ingest_policy.v1' },
+  { category: 'webhook_ingest_policy', domain: 'Integrations', scopes: ['global', 'tenant', 'client', 'sender', 'source'], approval_required: true, schema_id: 'webhook_ingest_policy.v1' },
+  { category: 'domain_event_policy', domain: 'Integrations', scopes: ['global', 'tenant'], approval_required: false, schema_id: 'domain_event_policy.v1' },
+  { category: 'client_webhook_policy', domain: 'Integrations', scopes: ['global', 'tenant', 'client', 'sender', 'source'], approval_required: false, schema_id: 'client_webhook_policy.v1' },
   // W26 Cycle B closure — provider_credential_policy.expiring_days_threshold
   // governs the days-until-expiry chip warn/danger thresholds on the
   // integrations/credentials.tsx surface. Replaces inline `30` literal in

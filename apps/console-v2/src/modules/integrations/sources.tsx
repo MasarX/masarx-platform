@@ -62,6 +62,7 @@ import { IntakeTabs } from './IntakeTabs';
 import { humanizeReceiverOutcome } from './_webhook-tester/receiver';
 import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
+import { SourceIntakePolicy } from './SourceIntakePolicy';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
@@ -1323,6 +1324,21 @@ export function SourcesModule() {
           </p>
           <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.routing')}</h4>
           <KvGrid rows={section(['mapping_config_id', 'sender_id', 'rule_count'])} />
+          <div style={{ padding: '8px 14px 0' }}>
+            <Button
+              label={t('integrationRules.intake.action')}
+              iconName="settings"
+              kind="ghost"
+              disabled={isArchivedSource(row)}
+              onClick={() => {
+                drawer.close();
+                modal.open({
+                  title: fill(t('integrationRules.intake.title'), { name: row.name }),
+                  body: <SourceIntakePolicy sourceId={row.id} onDone={modal.close} />,
+                });
+              }}
+            />
+          </div>
           <h4 className="eyebrow" style={{ marginTop: 14 }}>{t('intakeScreens.sources.activity')}</h4>
           <KvGrid rows={section(['health', 'event_count_24h', 'error_count_24h', 'last_event_at', 'last_event_status'])} />
         </div>

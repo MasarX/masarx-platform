@@ -29,6 +29,8 @@ import { prettyOperatorJson } from '@/lib/operator-redaction';
 import { CodeValue, NamedCode } from './_cells';
 import { isFailedEvent } from './_event-status';
 import { eventName, resourceName, statusName } from './_names';
+import { InsightsTabs } from './_tabs';
+import { EventRules } from './_event-rules';
 
 // SCHEMA-DRIFT NOTE (W16-2 closure — see __audit__/SCHEMA-DRIFT/INSIGHTS.md §7):
 // FE shape now in lockstep with canonical `public.domain_events`
@@ -127,6 +129,7 @@ export function DomainEventsModule() {
   const drawer = useDrawer();
   const search = useInsightsSearch();
   const updateSearch = useUpdateSearch();
+  const [tab, setTab] = useState('stream');
   const [range, setRange] = useState<RangeKey>(search.range ?? 'all');
   useEffect(() => {
     if (search.range) setRange(search.range);
@@ -142,6 +145,11 @@ export function DomainEventsModule() {
     const list = data?.rows ?? [];
     return clampByRange(list, 'created_at', range);
   }, [data, range]);
+
+  const knownEvents = useMemo(
+    () => [...new Set((data?.rows ?? []).map((row) => row.event_type).filter((code): code is string => Boolean(code)))].sort(),
+    [data],
+  );
 
   const onRangeChange = (next: RangeKey) => {
     setRange(next);
@@ -293,36 +301,48 @@ export function DomainEventsModule() {
         actions={[]}
       />
 
-      {isError ? (
-        <StateView
-          kind="error"
-          hint={t('insightsEvents.domain.loadError')}
-          onRetry={() => void refetch()}
-        />
-      ) : isLoading || !data ? (
-        <StateView kind="loading" hint={t('insightsEvents.domain.loading')} />
-      ) : (
-        <>
-          <div className="view-bar">
-            <RangeChips
-              value={range}
-              onChange={onRangeChange}
-              label={t('insightsEvents.common.timeRange')}
-            />
-            <div className="view-bar__spacer" />
-          </div>
-          <DataTable<DomainEventRow>
-            columns={columns}
-            rows={rows}
-            viewKey="domain_events"
-            entityKind="domain_event"
-            onRowClick={openRow}
-            rowActions={rowActions}
-            getRowClass={(row) => (isFailedEvent(row) ? 'is-risk' : undefined)}
-            emptyText={t('insightsEvents.domain.emptyHint')}
+      <InsightsTabs
+        tabs={[
+          { key: 'stream', label: t('integrationRules.events.stream') },
+          { key: 'rules', label: t('integrationRules.events.rules') },
+        ]}
+        value={tab}
+        onChange={setTab}
+        label={t('integrationRules.events.tabs')}
+      >
+        {tab === 'rules' ? (
+          <EventRules known={knownEvents} />
+        ) : isError ? (
+          <StateView
+            kind="error"
+            hint={t('insightsEvents.domain.loadError')}
+            onRetry={() => void refetch()}
           />
-        </>
-      )}
+        ) : isLoading || !data ? (
+          <StateView kind="loading" hint={t('insightsEvents.domain.loading')} />
+        ) : (
+          <>
+            <div className="view-bar">
+              <RangeChips
+                value={range}
+                onChange={onRangeChange}
+                label={t('insightsEvents.common.timeRange')}
+              />
+              <div className="view-bar__spacer" />
+            </div>
+            <DataTable<DomainEventRow>
+              columns={columns}
+              rows={rows}
+              viewKey="domain_events"
+              entityKind="domain_event"
+              onRowClick={openRow}
+              rowActions={rowActions}
+              getRowClass={(row) => (isFailedEvent(row) ? 'is-risk' : undefined)}
+              emptyText={t('insightsEvents.domain.emptyHint')}
+            />
+          </>
+        )}
+      </InsightsTabs>
 
       {drawer.node}
     </div>

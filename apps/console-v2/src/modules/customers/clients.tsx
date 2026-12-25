@@ -39,6 +39,7 @@ import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useI18n, useT,
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { contractState, useFmtDate } from './customer-dates';
 import { ViewTabs } from './view-tabs';
+import { ClientStatusUpdates } from './ClientStatusUpdates';
 
 // Phase G1 schema-drift fix: dropped fictional `code` column. Canonical key is
 // `slug` (public.clients has no `code`). All references below were migrated to
@@ -446,8 +447,23 @@ export function ClientsModule() {
             <Button label={t('customers.link.settlements')} iconName="wallet" kind="ghost" onClick={() => go(`/finance/settlements?client=${r.id}`)} />
             <Button label={t('customers.link.disputes')} iconName="alert" kind="ghost" onClick={() => go(`/finance/disputes?client=${r.id}`)} />
             <Button label={t('customers.link.ledger')} iconName="file" kind="ghost" onClick={() => go(`/finance/ledger?client=${r.id}`)} />
+            <Button label={t('integrationRules.client.action')} iconName="refresh" kind="ghost" onClick={() => openStatusUpdates(r)} />
           </div>
         </div>
+      ),
+    });
+  }
+
+  function openStatusUpdates(r: ClientRow) {
+    drawer.close();
+    modal.open({
+      title: fill(t('integrationRules.client.title'), { name: r.name }),
+      body: (
+        <ClientStatusUpdates
+          clientId={r.id}
+          onDone={modal.close}
+          onOpenHistory={() => go('/insights/decisions?category=webhook_routing')}
+        />
       ),
     });
   }
@@ -827,6 +843,7 @@ export function ClientsModule() {
               { label: t('clients.action.viewSettlements'), icon: 'wallet', onClick: (r) => go(`/finance/settlements?client=${r.id}`) },
               { label: t('clients.action.viewDisputes'), icon: 'alert', onClick: (r) => go(`/finance/disputes?client=${r.id}`) },
               { label: t('clients.action.viewLedger'), icon: 'file', onClick: (r) => go(`/finance/ledger?client=${r.id}`) },
+              { label: t('integrationRules.client.action'), icon: 'refresh', onClick: openStatusUpdates },
               {
                 label: t('customers.action.reactivate'),
                 icon: 'refresh',
