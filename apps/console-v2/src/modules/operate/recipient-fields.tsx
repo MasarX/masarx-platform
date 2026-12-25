@@ -4,7 +4,7 @@ import { Button } from '@/components/Button';
 import { getLookups } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useT } from '@/lib/i18n';
-import { normalizePhoneForMatch } from '@/lib/phone';
+import { normalizePhoneForMatch, phonePlaceholder } from '@/lib/phone';
 import { useResolveSettings } from '@/lib/queries';
 import './shipment-create.css';
 
@@ -252,7 +252,7 @@ export function RecipientContactFields({
         <input
           {...control(RECIPIENT_FIELD.phone, true)}
           type="tel"
-          placeholder={prefix ? `${prefix}5XXXXXXXX` : '+E.164'}
+          placeholder={phonePlaceholder(prefix)}
           value={draft.phone_number}
           onChange={(event) => onChange('phone_number', event.target.value)}
         />
