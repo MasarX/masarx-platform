@@ -990,6 +990,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.ui_create_workflow_template_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_create_workflow_template_v1(text,text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_dashboard_config_v1()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.ui_dashboard_period_figures_v1(integer,uuid)', '{authenticated}', 'reviewed: tenant or platform scope; each group checks shipments.read, tasks.read or the route run read rule', 'postgres'),
   ('public.ui_delete_resource_v1(text,text)', '{authenticated}', 'audit-static: caller checks and resource allow-list; owner is subject to RLS', 'ui_rpc_executor'),
   ('public.ui_delete_webhook_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.ui_delete_workflow_run_trigger_v1(uuid,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

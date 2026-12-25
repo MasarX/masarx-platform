@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { mapLayout, useMapSize } from './map-layout';
+import { fitToPlot, projector } from './map-projection';
 import { MapLibreBackdrop } from './MapLibreBackdrop';
 import { useT } from '@/lib/i18n';
 import { OpenStreetMapAttribution, type MapBounds } from './OpenStreetMapTileLayer';
@@ -124,15 +125,6 @@ function panBounds(bounds: MapBounds, deltaX: number, deltaY: number, width: num
   });
 }
 
-function project(point: GeoPoint, bounds: MapBounds, width: number, height: number): { x: number; y: number } {
-  const lngSpan = bounds.maxLng - bounds.minLng || 1;
-  const latSpan = bounds.maxLat - bounds.minLat || 1;
-  return {
-    x: ((point.lng - bounds.minLng) / lngSpan) * width,
-    y: height - ((point.lat - bounds.minLat) / latSpan) * height,
-  };
-}
-
 function markerClass(tone: GeoPointTone | undefined, selected: boolean): string {
   return [
     'geo-point-map__marker',
@@ -172,7 +164,10 @@ export function GeoPointMap({
     setViewBounds(effectiveBounds ? clampBounds(effectiveBounds) : null);
   }, [effectiveBounds]);
 
-  const activeBounds = viewBounds ?? effectiveBounds;
+  const activeBounds = useMemo(() => {
+    const view = viewBounds ?? effectiveBounds;
+    return view ? fitToPlot(view, width, plotHeight) : null;
+  }, [viewBounds, effectiveBounds, width, plotHeight]);
 
   const handleZoom = useCallback((factor: number) => {
     setViewBounds((current) => {
@@ -234,8 +229,9 @@ export function GeoPointMap({
   };
 
   const layout = mapLayout(width, plotHeight);
-  const markers = activeBounds ? plottedPoints.map((point) => {
-    const position = project(point, activeBounds, width, plotHeight);
+  const project = activeBounds ? projector(activeBounds, width, plotHeight) : null;
+  const markers = project ? plottedPoints.map((point) => {
+    const position = project(point.lat, point.lng);
     const { x, y } = position;
     const badgeWidth = point.badge ? Math.max(32, point.badge.length * 8 + 12) : 0;
     const badge = point.badge && x >= 0 && x <= width && y >= 0 && y <= plotHeight
