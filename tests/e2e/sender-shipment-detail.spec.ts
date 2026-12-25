@@ -132,7 +132,7 @@ test("Portal sender reads the shipment timeline and retrieves proof", async ({ c
       dir: html.getAttribute("dir", { timeout: 1_000 }),
       authRequired: page.getByTestId("portal-auth-required").isVisible(),
       loading: page.getByTestId("route-loading-page").isVisible(),
-      routeError: page.getByTestId("route-error-page").isVisible(),
+      routeError: page.getByTestId("portal-page-error").isVisible(),
       resourceReady: page.getByTestId("portal-resource-ready").isVisible(),
       resourceBlocked: page.getByTestId("portal-resource-blocked").isVisible(),
       resourceError: page.getByTestId("portal-resource-error").isVisible(),

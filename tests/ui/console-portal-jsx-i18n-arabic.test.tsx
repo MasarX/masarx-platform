@@ -50,7 +50,6 @@ jest.mock("../../apps/portal/app/app-context", () => ({
       renderPage({ appKey: "portal", appBasePath: "/portal" }, { params: await props.params, searchParams: await props.searchParams }),
 }));
 jest.mock("../../apps/console/app/_components/resource-page", () => ({ ResourcePage: (p: ShellProps) => mockShell(p) }));
-jest.mock("../../apps/portal/app/_components/resource-page", () => ({ ResourcePage: (p: ShellProps) => mockShell(p) }));
 jest.mock("../../apps/console/app/_components/customer-shipment-changes-page", () => ({
   CustomerShipmentChangesPage: (p: ShellProps) => mockShell(p),
 }));

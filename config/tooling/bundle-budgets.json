@@ -329,11 +329,6 @@
           "currentBytes": 1655772
         },
         {
-          "route": "/commands/shipments.create",
-          "maxBytes": 1828854,
-          "currentBytes": 1662594
-        },
-        {
           "route": "/help",
           "maxBytes": 1817658,
           "currentBytes": 1652416
@@ -414,11 +409,6 @@
           "currentBytes": 1810700
         },
         {
-          "route": "/onboarding/readiness",
-          "maxBytes": 1817658,
-          "currentBytes": 1652416
-        },
-        {
           "route": "/operations/customer-shipment-changes",
           "maxBytes": 2084980,
           "currentBytes": 1895436
@@ -447,11 +437,6 @@
           "route": "/operations/pickups/waves",
           "maxBytes": 1820627,
           "currentBytes": 1655115
-        },
-        {
-          "route": "/operations/public-tracking-requests",
-          "maxBytes": 2084980,
-          "currentBytes": 1895436
         },
         {
           "route": "/operations/routes",
@@ -504,11 +489,6 @@
           "currentBytes": 1661638
         },
         {
-          "route": "/signin",
-          "maxBytes": 1817658,
-          "currentBytes": 1652416
-        },
-        {
           "route": "/tracking",
           "maxBytes": 2082169,
           "currentBytes": 1892880
@@ -537,11 +517,6 @@
           "route": "/workflows/runs/[run_id]",
           "maxBytes": 2029793,
           "currentBytes": 1845266
-        },
-        {
-          "route": "/workflows/tasks",
-          "maxBytes": 2083610,
-          "currentBytes": 1894190
         },
         {
           "route": "/workflows/templates",

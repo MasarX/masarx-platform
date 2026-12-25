@@ -128,7 +128,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
         <button type="button" className={cn(barButton, "lg:hidden")} aria-label={t("menu.open")} disabled={!hydrated} aria-busy={!hydrated || undefined} onClick={() => setMenuOpen(true)} data-testid="portal-app-shell-mobile-open">
           <Icon name="menu" size={20} />
         </button>
-        <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action">
+        <Link href="/" className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-lg px-1 text-[15px] font-semibold text-ui-ink no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent">
           <BrandMark />
           <bdi className={cn("truncate", place && "max-lg:hidden")}>{appName}</bdi>
           {place ? (
@@ -150,7 +150,7 @@ function FrameBody({ appName, basePath, sections, capabilities, organizationId, 
           onPointerEnter={() => void loadSearch()}
           onFocus={() => void loadSearch()}
           disabled={!hydrated}
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[var(--ui-radius-control)] text-[13px] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action lg:h-[34px] lg:w-80 lg:justify-start lg:border lg:border-ui-border lg:bg-ui-highlight lg:px-3 lg:text-ui-muted"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-[var(--ui-radius-control)] text-[13px] text-ui-ink hover:bg-ui-highlight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent lg:h-[34px] lg:w-80 lg:justify-start lg:border lg:border-ui-border lg:bg-ui-highlight lg:px-3 lg:text-ui-muted"
           data-testid="portal-navigation-command-palette"
         >
           <Icon name="search" className="max-lg:h-5 max-lg:w-5" />

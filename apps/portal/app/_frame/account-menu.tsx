@@ -65,7 +65,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
       <DrawerTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-action"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
           aria-label={email ? t("open", { user: email }) : t("title")}
           data-testid="portal-app-shell-account-open"
         >

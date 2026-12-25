@@ -13,6 +13,7 @@ export function OwnerPicker({
   resource,
   id,
   label,
+  optional,
   placeholder,
   value,
   onChange,
@@ -24,6 +25,7 @@ export function OwnerPicker({
   resource: "senders" | "clients";
   id: string;
   label: string;
+  optional?: string;
   placeholder: string;
   value: Owner;
   onChange: (owner: Owner) => void;
@@ -96,6 +98,14 @@ export function OwnerPicker({
     <div className="flex min-w-0 flex-col gap-1.5" id={id} data-testid={testId}>
       <span id={`${id}-label`} className="font-medium">
         {label}
+        {optional ? (
+          <>
+            {" "}
+            <span className="ms-0.5 font-normal text-ui-subtle">
+              {optional}
+            </span>
+          </>
+        ) : null}
       </span>
       <Combobox
         mode="single"

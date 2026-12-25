@@ -1,7 +1,7 @@
 import { createUiServerClient } from "@masarx/api/server";
 import { getUiDefaults } from "@masarx/config";
 import { fireEvent, screen } from "@testing-library/react";
-import ProviderRouteError from "../../apps/portal/app/marketplace/provider/error";
+import { RouteErrorPage as ProviderRouteError } from "../../packages/ui/src/route-error-page";
 import { MarketplaceProviderWorkboardPage } from "../../packages/ui/src/marketplace-provider-workboard-page";
 import { formatDateTimeRange } from "../../packages/ui/src/pickup-operations-utils";
 import { renderWithIntl } from "./test-utils";
