@@ -30,6 +30,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
   ('fieldops_outbox_device_eligible_v1',
    'Requires tenant scope, the caller''s own active device and an active driver or rider role (20261225107900_fieldops_dead_outbox_entry_record_v1.sql:53).'),
+  ('route_run_actor_can_read_v1',
+   'Requires tenant scope in the route''s organization and routes.write, or routes.read as the assigned driver (202607140300_route_run_assignment_lifecycle_foundation_v1.sql).'),
   ('organization_profile_assert_writer_v1',
    'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
   ('fieldops_loader_scope_v1',
@@ -104,7 +106,7 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (774))
+WITH expected(baseline) AS (VALUES (768))
 SELECT ok(
   observed = baseline,
   CASE
