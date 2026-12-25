@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isRetriableNetworkError, isRetriableSupabaseError } from "./retry";
+import { isRetriableNetworkError, isRetriableSupabaseError, isTokenTooNewError } from "./retry";
 
 type RpcArgs = Record<string, unknown> | undefined;
 
@@ -27,6 +27,7 @@ export async function readUiSettingValue(rpc: ReturnType<typeof createRpc>, cate
 }
 
 const DEFAULT_RPC_RETRIES = 2;
+const TOKEN_TOO_NEW_RETRIES = 2;
 const DEFAULT_RPC_MIN_DELAY_MS = 150;
 const DEFAULT_RPC_MAX_DELAY_MS = 1200;
 
@@ -63,7 +64,12 @@ export function createRpc(client: SupabaseClient) {
 
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       try {
-        const { data, error } = await client.rpc(fn, args);
+        let { data, error } = await client.rpc(fn, args);
+        // Refused before it ran, so writes, which are otherwise never repeated, repeat too.
+        for (let refusal = 0; refusal < TOKEN_TOO_NEW_RETRIES && isTokenTooNewError(error); refusal += 1) {
+          await sleep(resolveRetryDelayMs(refusal));
+          ({ data, error } = await client.rpc(fn, args));
+        }
         if (error) {
           if (attempt < retries && isRetriableSupabaseError(error)) {
             await sleep(resolveRetryDelayMs(attempt));
