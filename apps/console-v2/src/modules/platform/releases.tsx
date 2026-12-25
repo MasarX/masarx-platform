@@ -12,13 +12,8 @@ import { getLookups, lookupRow, type ReleaseChange, type ReleaseRow } from '@/li
 import { CAP } from '@/lib/capabilities';
 import { fill, useI18n } from '@/lib/i18n';
 import { useCapability, useIdentity } from '@/lib/identity';
-import {
-  useMarkReleasesSeen,
-  useReleases,
-  useResourceList,
-  useSaveRelease,
-  useSetReleaseStatus,
-} from '@/lib/queries';
+import { useResourceList } from '@/lib/queries';
+import { useMarkReleasesSeen, useReleases, useSaveRelease, useSetReleaseStatus } from './release-queries';
 import { ToolTabPanel, ToolTabs } from './tool-tabs';
 
 const PAGE_SIZE = 20;
