@@ -50,6 +50,9 @@ import type { RoutePlanRebalanceInput } from '@/lib/api';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
+import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { humanizeToken } from '@/lib/display-text';
+import { compactReferenceToken } from './shipment-display';
 import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
 import { CAP } from '@/lib/capabilities';
 import { openShipmentContextDrawer, type Shipment } from '@/modules/operate/shipments';
@@ -403,18 +406,12 @@ function routePlanBulkTenantLifecycleDisabledReason(
     : undefined;
 }
 
-function compactRoutePlanShipmentId(shipmentId: string): string {
-  const value = shipmentId.trim();
-  if (value.length <= 18) return value;
-  return `${value.slice(0, 10)}...${value.slice(-6)}`;
-}
-
 function routePlanShipmentReferenceLabel(
   shipmentId: string,
   trackingNumber?: string | null,
   t: Translate = englishT,
 ): string {
-  return stringOrNull(trackingNumber) ?? fill(t('routePlans.shipmentRef'), { id: compactRoutePlanShipmentId(shipmentId) });
+  return stringOrNull(trackingNumber) ?? compactReferenceToken(shipmentId, t('routePlans.shipmentRef'), t);
 }
 
 function routePlanShipmentContextFallback(
@@ -482,28 +479,42 @@ function normalizeCandidateRow(row: RoutePlanCandidateRow): RoutePlanCandidateRo
 }
 
 function routePlanCandidateLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
-  return (
-    stringOrNull(candidate.tracking_number) ??
-    stringOrNull(candidate.shipment_id) ??
-    stringOrNull(candidate.id) ??
-    t('routePlans.candidate.unlabeled')
-  );
+  const shipmentId = stringOrNull(candidate.shipment_id) ?? stringOrNull(candidate.id);
+  return shipmentId
+    ? routePlanShipmentReferenceLabel(shipmentId, candidate.tracking_number, t)
+    : t('routePlans.candidate.unlabeled');
 }
 
-function routePlanCandidateSubLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
+function routePlanCandidateSubLabel(
+  candidate: RoutePlanCandidateRow,
+  zoneNameById: Map<string, string>,
+  t: Translate = englishT,
+): string {
+  const service = stringOrNull(candidate.service_level);
+  const zoneId = stringOrNull(candidate.zone_id);
+  const zoneName = zoneId ? zoneNameById.get(zoneId) : null;
   const parts = [
-    stringOrNull(candidate.service_level),
-    stringOrNull(candidate.zone_id) ? fill(t('routePlans.candidate.zone'), { zone: String(candidate.zone_id) }) : null,
+    service ? (lookupRow('service_type', service)?.label ?? humanizeToken(service)) : null,
+    zoneId
+      ? zoneName
+        ? fill(t('routePlans.candidate.zone'), { zone: zoneName })
+        : t('routePlans.candidate.zoneUnnamed')
+      : null,
   ].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(' · ') : t('routePlans.candidate.detailsPending');
 }
 
-function routePlanCandidateWindowLabel(candidate: RoutePlanCandidateRow, t: Translate = englishT): string {
+function routePlanCandidateWindowLabel(
+  candidate: RoutePlanCandidateRow,
+  fmtTimeRange: ReturnType<typeof useI18n>['fmtTimeRange'],
+  t: Translate = englishT,
+): string {
   const start = stringOrNull(candidate.promised_window_start_at);
   const end = stringOrNull(candidate.promised_window_end_at);
-  if (start && end) return `${start} -> ${end}`;
-  return start ?? end ?? t('routePlans.candidate.windowPending');
+  return start || end ? fmtTimeRange(start, end) : t('routePlans.candidate.windowPending');
 }
+
+const PROMISE_DATE: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
 
 function routePlanStopShipmentTrackingNumber(stop: unknown): string | null {
   const row = recordOrNull(stop);
@@ -914,8 +925,8 @@ function RoutePlanDrawerFooter({
     },
     publish: {
       run: async () => {
-        const res = await publishMutation.mutateAsync(planId);
-        pushToast(fill(t('routePlans.toast.publishedDash'), { hash: res.execution_pack_hash ?? '-' }), 'good');
+        await publishMutation.mutateAsync(planId);
+        pushToast(fill(t('routePlans.toast.publishedDash'), { plan: snapshot.planDisplay }), 'good');
       },
       failed: t('routePlans.toast.publishFailed'),
     },
@@ -1089,7 +1100,7 @@ export function RoutePlansModule() {
 
   function openNewPlanModal(focus?: RoutePlanDeepLinkFocus) {
     function NewPlanForm() {
-      const today = new Date().toISOString().slice(0, 10);
+      const { t, fmtDateTime, fmtTimeRange, timeZone } = useI18n();
       const focusShipmentId = stringOrNull(focus?.shipmentId);
       const focusShipmentQuery = useResourceRowsByIds<Shipment>(
         'shipments',
@@ -1107,6 +1118,15 @@ export function RoutePlansModule() {
         'wave_catalog',
         { sort: { key: 'sort_order', dir: 'asc' } },
       );
+      const zonesQuery = useResourceList<{ id: string; name?: string | null; code?: string | null }>('zones');
+      const zoneNameById = useMemo(() => {
+        const names = new Map<string, string>();
+        for (const zone of zonesQuery.data?.rows ?? []) {
+          const name = stringOrNull(zone.name) ?? stringOrNull(zone.code);
+          if (name) names.set(zone.id, name);
+        }
+        return names;
+      }, [zonesQuery.data]);
       const formWavePresets: WaveCatalogRow[] = useMemo(
         () => (formWaveCatalogData?.rows ?? []).filter((w) => w.active !== false),
         [formWaveCatalogData],
@@ -1115,7 +1135,7 @@ export function RoutePlansModule() {
       // CLAIM-OPERATIONS-WIRING (Phase C1) — default waveId picks the first
       // active row from the canonical wave_catalog (no literal default).
       const [waveId, setWaveId] = useState<string>(() => formWavePresets[0]?.id ?? '');
-      const [date, setDate] = useState<string>(today);
+      const [date, setDate] = useState<string>(() => dateInputValueInZone(new Date(), timeZone));
       const [pickerOpen, setPickerOpen] = useState<null | 'hub' | 'wave'>(null);
       const [focusDateApplied, setFocusDateApplied] = useState(false);
       const [focusCandidateApplied, setFocusCandidateApplied] = useState(false);
@@ -1320,15 +1340,8 @@ export function RoutePlansModule() {
       }
 
       function hubSubLabel(hubRow: HubRow): string {
-        const branchId = stringOrNull(hubRow.id);
-        const branchToken = branchId
-          ? fill(t('routePlans.form.branchToken'), { id: branchId.slice(0, 8) })
-          : t('routePlans.form.branchPending');
-        return fill(t('routePlans.form.hubSub'), {
-          city: hubRow.city ?? t('routePlans.form.cityPending'),
-          branch: branchToken,
-          cutoff: String(hubRow.cutoff_time),
-        });
+        const city = hubRow.city ?? t('routePlans.form.cityPending');
+        return hubRow.cutoff_time ? fill(t('routePlans.form.hubSub'), { city, cutoff: hubRow.cutoff_time }) : city;
       }
 
       const hubsForPicker = [...hubs].sort((a, b) => {
@@ -1350,6 +1363,11 @@ export function RoutePlansModule() {
         items: formWavePresets as unknown as Array<Record<string, unknown>>,
         display: (w) => (w as unknown as { label: string }).label,
         value: (w) => (w as unknown as { id: string }).id,
+        // Always text: the picker shows the row's id when this is undefined.
+        sub: (w) => {
+          const { window_start: start, window_end: end } = w as unknown as WaveCatalogRow;
+          return [start, end].filter(Boolean).join('–');
+        },
         section: t('routePlans.form.wavesSection'),
       };
 
@@ -1361,7 +1379,7 @@ export function RoutePlansModule() {
           {focusShipmentId ? (
             <div className="card" style={{ marginBottom: '12px', display: 'grid', gap: '6px' }}>
               <Chip size="xs" kind="info" label={t('routePlans.form.handoff')} />
-              <div className="mono"><bdi>{focusShipment?.tracking_number ?? focusShipmentId}</bdi></div>
+              <div className="mono"><bdi>{routePlanShipmentReferenceLabel(focusShipmentId, focusShipment?.tracking_number, t)}</bdi></div>
               <div className="state__hint">
                 {t('routePlans.form.handoffHint')}
               </div>
@@ -1417,7 +1435,7 @@ export function RoutePlansModule() {
                   kind="error"
                   title={t('routePlans.form.focusedTitle')}
                   hint={fill(t('routePlans.form.focusedHint'), {
-                    tracking: focusShipment?.tracking_number ?? focusShipmentId ?? '',
+                    tracking: focusShipment?.tracking_number ?? '',
                     missing: focusedCandidateMissing.join(t('routePlans.listSeparator')),
                   })}
                 />
@@ -1510,7 +1528,6 @@ export function RoutePlansModule() {
                               label={referenceLabel}
                               capability={CAP.SHIPMENTS_READ}
                               ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: candidateLabel })}
-                              title={shipmentId}
                               onClick={() => {
                                 openRoutePlanShipmentContext(
                                   shipmentId,
@@ -1522,11 +1539,15 @@ export function RoutePlansModule() {
                                 );
                               }}
                             />
-                            <div className="state__hint"><bdi>{routePlanCandidateSubLabel(candidate, t)}</bdi></div>
+                            <div className="state__hint"><bdi>{routePlanCandidateSubLabel(candidate, zoneNameById, t)}</bdi></div>
                           </td>
                           <td>
-                            <div className="mono">{candidate.promised_delivery_date ?? t('routePlans.candidate.datePending')}</div>
-                            <div className="state__hint">{routePlanCandidateWindowLabel(candidate, t)}</div>
+                            <div>
+                              {candidate.promised_delivery_date
+                                ? fmtDateTime(calendarDateInstant(candidate.promised_delivery_date), PROMISE_DATE)
+                                : t('routePlans.candidate.datePending')}
+                            </div>
+                            <div className="state__hint">{routePlanCandidateWindowLabel(candidate, fmtTimeRange, t)}</div>
                           </td>
                           <td>
                             <Chip size="xs" kind="good" label={fill(t('routePlans.candidate.eligible'), { seq: candidate.sequence_order ?? '-' })} />
@@ -1553,7 +1574,7 @@ export function RoutePlansModule() {
               disabled={!hubId || !waveId || !date || selectedStops.length === 0 || wavePresetsEmpty || createMutation.isPending}
               onClick={async () => {
                 try {
-                  const res = await createMutation.mutateAsync({
+                  await createMutation.mutateAsync({
                     ...(candidateOrganizationId ? { organization_id: candidateOrganizationId } : {}),
                     branch_id: hubId,
                     planned_date: date,
@@ -1571,7 +1592,13 @@ export function RoutePlansModule() {
                     },
                   });
                   modal.close();
-                  pushToast(fill(t('routePlans.toast.planCreated'), { plan: res.plan_id }), 'good');
+                  pushToast(fill(t('routePlans.toast.planCreated'), {
+                    plan: fill(t('routePlans.planName'), {
+                      wave: wave?.label ?? t('routePlans.unassignedWave'),
+                      hub: hub?.name ?? t('routePlans.unassignedHub'),
+                      date: fmtDateTime(calendarDateInstant(date), PROMISE_DATE),
+                    }),
+                  }), 'good');
                 } catch {
                   pushToast(t('routePlans.toast.createFailed'), 'danger');
                 }
@@ -1757,7 +1784,7 @@ export function RoutePlansModule() {
           const status = dir?.status ?? r.status;
           const stops = dir?.stop_count ?? r.stops;
           const runs = dir?.run_count ?? r.runs;
-          return fill(tCount('routePlans.rebalance.planSub', runs ?? 0), { status, stops: tCount('dispatch.runs.stopCount', stops ?? 0) });
+          return fill(tCount('routePlans.rebalance.planSub', runs ?? 0), { status: routePlanStatusLabel(status, t), stops: tCount('dispatch.runs.stopCount', stops ?? 0) });
         },
         section: t('routePlans.rebalance.plansSection'),
       };
@@ -1801,7 +1828,7 @@ export function RoutePlansModule() {
                         <td className="dt-checkbox">
                           <input
                             type="checkbox"
-                            aria-label={fill(t('routePlans.rebalance.selectStop'), { id: s.shipment_id })}
+                            aria-label={fill(t('routePlans.rebalance.selectStop'), { id: referenceLabel })}
                             checked={checked}
                             onChange={() => toggle(s.id)}
                           />
@@ -1814,8 +1841,7 @@ export function RoutePlansModule() {
                             iconName="eye"
                             label={referenceLabel}
                             capability={CAP.SHIPMENTS_READ}
-                            ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: s.shipment_id })}
-                            title={s.shipment_id}
+                            ariaLabel={fill(t('routePlans.form.openShipmentContextFor'), { label: referenceLabel })}
                             onClick={() => {
                               openRoutePlanShipmentContext(
                                 s.shipment_id,
@@ -1829,15 +1855,14 @@ export function RoutePlansModule() {
                             // W27 Cycle D — canonical `stop_sla_tone` lookup-driven
                             // tone resolution. Replaces the inline ternary
                             // (`at-risk` → warn / else → good) and the silent
-                            // `|| '—'` fallback. Missing canonical row OR empty
-                            // projection renders a danger-toned chip with
-                            // `(missing)` marker so the operator sees the gap.
+                            // `|| '—'` fallback. An empty projection reads "Not set";
+                            // a value without a row keeps a danger-toned chip.
                             if (!s.sla_tone) {
                               return (
                                 <Chip
                                   size="xs"
-                                  kind="danger"
-                                  label={fill(t('routePlans.rebalance.missingMarker'), { token: 'stop_sla_tone/(empty)' })}
+                                  kind="neutral"
+                                  label={t('routePlans.rebalance.slaNotSet')}
                                 />
                               );
                             }
@@ -1849,7 +1874,7 @@ export function RoutePlansModule() {
                                 <Chip
                                   size="xs"
                                   kind="danger"
-                                  label={fill(t('routePlans.rebalance.missingMarker'), { token: `stop_sla_tone/${s.sla_tone}` })}
+                                  label={humanizeToken(s.sla_tone)}
                                 />
                               );
                             }
@@ -2203,8 +2228,8 @@ export function RoutePlansModule() {
               onClick: async (r) => {
                 await runIfRoutePlanLifecycleAllowed(r, async () => {
                   try {
-                    const res = await publishMutation.mutateAsync(r.id);
-                    pushToast(fill(t('routePlans.toast.publishedDot'), { hash: res.execution_pack_hash ?? '—' }), 'good');
+                    await publishMutation.mutateAsync(r.id);
+                    pushToast(fill(t('routePlans.toast.publishedDot'), { plan: r.plan_id }), 'good');
                   } catch {
                     pushToast(t('routePlans.toast.publishFailed'), 'danger');
                   }

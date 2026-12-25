@@ -66,7 +66,8 @@ import {
   refreshShipmentOperationReadModels,
 } from '@/lib/queries';
 import { useCapability, useIdentity } from '@/lib/identity';
-import { englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
+import { dateInputValueInZone, isCalendarDate } from '@/lib/date-input';
+import { DISPLAY_TIME_ZONE, englishT, englishTCount, fill, useFmtList, useI18n, useT, useTCount, type FmtList, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useHeldRows } from './live-rows';
@@ -854,6 +855,7 @@ export function resolveShipmentTaskTarget(row: Record<string, unknown>): string 
  */
 export function isShipmentRisk(
   s: { status?: string; promised_delivery_date?: string } & Record<string, unknown>,
+  timeZone: string = DISPLAY_TIME_ZONE,
 ): boolean {
   // W71-Operate (Cycle F-R-11) closure — risk derivation resolves through
   // canonical `shipment_status` metadata flags (`is_at_risk_eligible` /
@@ -867,6 +869,10 @@ export function isShipmentRisk(
   if (statusMeta.is_at_risk_eligible === true) return true;
   if (statusMeta.requires_promised_check === true && s.promised_delivery_date) {
     // OFD past promised date is at-risk.
+    if (isCalendarDate(s.promised_delivery_date)) {
+      // A bare date is late once its whole day has passed where the operator works.
+      return s.promised_delivery_date < dateInputValueInZone(new Date(), timeZone);
+    }
     const promised = new Date(s.promised_delivery_date).getTime();
     if (!Number.isNaN(promised) && promised < Date.now()) return true;
   }
@@ -1379,7 +1385,7 @@ export function ShipmentDrawerFooter({
 }
 
 export function ShipmentsModule() {
-  const { t, tCount, fmtList, fmtNumber } = useI18n();
+  const { t, tCount, fmtList, fmtNumber, timeZone } = useI18n();
   const { scope, currentTenantId } = useIdentity();
   const queryClient = useQueryClient();
   const go = useConsoleNavigator();
@@ -2403,7 +2409,7 @@ export function ShipmentsModule() {
           ]}
           onRowClick={openShipmentDrawer}
           getRowClass={(r) =>
-            [isShipmentRisk(r) ? 'is-risk' : '', heldShipments.updated.has(r.id) ? 'is-updated' : ''].filter(Boolean).join(' ') ||
+            [isShipmentRisk(r, timeZone) ? 'is-risk' : '', heldShipments.updated.has(r.id) ? 'is-updated' : ''].filter(Boolean).join(' ') ||
             undefined
           }
           rowDeepLink={(r) => `/operate/shipments?focus=${encodeURIComponent(r.id)}`}
@@ -2680,7 +2686,7 @@ export function ShipmentContextPanel({
   initialTab = 'timeline',
   directoryOverride = null,
 }: ShipmentContextPanelProps) {
-  const { t, fmtCurrency, fmtDateTime } = useI18n();
+  const { t, fmtCurrency, fmtDateTime, timeZone } = useI18n();
   const canWrite = useCapability(CAP.SHIPMENTS_WRITE);
   const amend = useShipmentAmendCancel();
   const shipmentQuery = useResource<Shipment>('shipments', shipmentId);
@@ -2928,7 +2934,7 @@ export function ShipmentContextPanel({
           shipmentId={shipment.id}
           facts={factRows}
           details={detailRows}
-          atRisk={isShipmentRisk(shipment)}
+          atRisk={isShipmentRisk(shipment, timeZone)}
           openTaskCount={directory?.active_task_count ?? 0}
           onEdit={onEdit}
           onOpenTasks={() => openSection('tasks')}

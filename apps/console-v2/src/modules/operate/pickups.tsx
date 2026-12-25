@@ -51,6 +51,10 @@ import * as api from '@/lib/api';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
+import { calendarDateInstant, dateInputValueInZone } from '@/lib/date-input';
+import { isInternalId, nameOrWord } from '@/lib/display-text';
+import { formatRunDisplayId } from '@/lib/run-display-id';
+import { compactReferenceToken } from './shipment-display';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { createPickupWaveStrict, type CreatePickupWaveResult } from './pickup-commands';
@@ -162,18 +166,18 @@ interface PartyLookupRow extends Record<string, unknown> {
   display_name?: string | null;
 }
 
-/** Names for ids. A row the reader cannot resolve keeps the id it came with. */
-function usePartyLabel(resource: 'clients' | 'senders'): (id: unknown) => string {
+/** Names for ids. An internal id the reader cannot resolve reads as `unnamed`; other text is already a name. */
+function usePartyLabel(resource: 'clients' | 'senders', unnamed: string): (id: unknown) => string {
   const rows = useCompleteResourceList<PartyLookupRow>(resource).data?.rows;
   return useMemo(() => {
-    const byId = new Map((rows ?? []).map((row) => [row.id, String(row.display_name ?? row.name ?? row.id).trim()]));
-    return (id) => byId.get(String(id ?? '')) ?? String(id ?? '');
-  }, [rows]);
+    const byId = new Map((rows ?? []).map((row) => [row.id, String(row.display_name ?? row.name ?? unnamed).trim()]));
+    return (id) => byId.get(String(id ?? '')) ?? nameOrWord(id, unnamed);
+  }, [rows, unnamed]);
 }
 
-/** The number people quote. Older rows and pickups without one fall back to the id. */
-function pickupReference(row: { shipment_id: string; tracking_number?: string | null }): string {
-  return row.tracking_number || row.shipment_id;
+/** The number people quote. Pickups without one show a short reference, never the full id. */
+function pickupReference(row: { shipment_id: string; tracking_number?: string | null }, t: Translate): string {
+  return row.tracking_number || (isInternalId(row.shipment_id) ? compactReferenceToken(row.shipment_id, t('pickups.columns.request'), t) : row.shipment_id);
 }
 
 export function PickupsModule() {
@@ -390,8 +394,8 @@ function RequestsTab({
   const [waveReadback, setWaveReadback] = useState<PickupWaveReadback | null>(null);
   const phone = usePhoneRows();
   const { fmtDateTime } = useI18n();
-  const clientLabel = usePartyLabel('clients');
-  const senderLabel = usePartyLabel('senders');
+  const clientLabel = usePartyLabel('clients', t('pickups.columns.unnamedClient'));
+  const senderLabel = usePartyLabel('senders', t('pickups.columns.unnamedSender'));
   const columns: Array<DataTableColumn<PickupRequestRow>> = useMemo(
     () => [
       // W17-3: column keys aligned to canonical pickup_requests_list_v1 columns.
@@ -401,11 +405,11 @@ function RequestsTab({
         mono: true,
         sortable: true,
         filterable: true,
-        searchText: pickupReference,
+        searchText: (row) => pickupReference(row, t),
         render: (_raw, row) => phone ? (
           <PhoneRow
             title={<bdi>{senderLabel(row.sender_id) || clientLabel(row.client_id)}</bdi>}
-            sub={<><bdi className="mono">{pickupReference(row)}</bdi> · {tCount('pickups.boxCount', row.box_count ?? 0)}</>}
+            sub={<><bdi className="mono">{pickupReference(row, t)}</bdi> · {tCount('pickups.boxCount', row.box_count ?? 0)}</>}
             side={
               <>
                 <LookupChip category="pickup_request_status" value={row.status} />
@@ -415,7 +419,7 @@ function RequestsTab({
               </>
             }
           />
-        ) : <bdi>{pickupReference(row)}</bdi>,
+        ) : <bdi>{pickupReference(row, t)}</bdi>,
       },
       {
         key: 'sender_id',
@@ -474,7 +478,7 @@ function RequestsTab({
 
   function openReschedulePickup(r: PickupRequestRow) {
     modal.open({
-      title: fill(t('pickups.requests.rescheduleTitle'), { id: pickupReference(r) }),
+      title: fill(t('pickups.requests.rescheduleTitle'), { id: pickupReference(r, t) }),
       body: (
         <ReschedulePickupBody
           request={r}
@@ -497,7 +501,7 @@ function RequestsTab({
     await onChanged();
     setWaveReadback({
       title: t('pickups.waveStatus'),
-      waveId: res.wave_id,
+      waveId: waveReferenceLabel(res.wave_id, t),
       shipmentCount,
       rpc: 'create_pickup_wave_v1',
       source,
@@ -672,7 +676,7 @@ function AddToWaveBody({
               );
               await onDone({
                 title: t('pickups.waveStatus'),
-                waveId: res.wave_id,
+                waveId: waveReferenceLabel(res.wave_id, t),
                 shipmentCount: shipmentIds.length,
                 rpc: 'create_pickup_wave_v1',
                 source: pickedWave === '__new__' ? 'request_create_wave' : 'request_add_to_existing_wave',
@@ -693,8 +697,12 @@ function AddToWaveBody({
 // `wave_id` was a synthesized FE-only display string; the canonical SSOT is
 // `route_run_id` (uuid). This helper preserves the operator-facing chip text
 // without re-introducing the dropped column.
+function waveReferenceLabel(id: string, t: Translate): string {
+  return fill(t('pickups.waves.label'), { id: formatRunDisplayId(id) });
+}
+
 function waveDisplayLabel(w: PickupWaveRow, t: Translate = englishT): string {
-  return fill(t('pickups.waves.label'), { id: w.route_run_id ? `${w.route_run_id.slice(0, 8)}…` : w.id });
+  return waveReferenceLabel(w.route_run_id || w.id, t);
 }
 
 function branchLabelMap(rows: BranchLookupRow[]): Map<string, string> {
@@ -717,12 +725,12 @@ function waveBranchLabel(w: PickupWaveRow, branchLabelById?: Map<string, string>
   if (projected) return projected;
   const branchId = String(w.branch_id ?? '').trim();
   if (!branchId) return t('pickups.waves.unassignedHub');
-  return branchLabelById?.get(branchId) ?? branchLabelById?.get(branchId.toUpperCase()) ?? branchLabelById?.get(branchId.toLowerCase()) ?? fill(t('pickups.waves.branchFallback'), { id: branchId });
+  return branchLabelById?.get(branchId) ?? branchLabelById?.get(branchId.toUpperCase()) ?? branchLabelById?.get(branchId.toLowerCase()) ?? nameOrWord(branchId, t('pickups.waves.unnamedHub'));
 }
 
 function waveDriverLabel(w: PickupWaveRow, driverLabelById?: Map<string, string>, t: Translate = englishT): string {
   if (!w.driver_user_id) return t('pickups.waves.unassigned');
-  return w.driver_label || driverLabelById?.get(w.driver_user_id) || fill(t('pickups.waves.driverFallback'), { id: w.driver_user_id });
+  return w.driver_label || driverLabelById?.get(w.driver_user_id) || nameOrWord(w.driver_user_id, t('pickups.waves.unnamedDriver'));
 }
 
 function ReschedulePickupBody({
@@ -742,7 +750,7 @@ function ReschedulePickupBody({
   // strictly from canonical `pickup_policy`. Replaces inline `[+1, +2, +3]`
   // day-offset literals. Surfaces a fail-loud StateView when the policy
   // row is missing (no neutral default — operators see the gap).
-  const t = useT();
+  const { t, timeZone, fmtDateTime } = useI18n();
   const pickupPolicy = useResolveSettings('pickup_policy', undefined);
   const policyValue = pickupPolicy.data?.value as
     | {
@@ -752,12 +760,12 @@ function ReschedulePickupBody({
       }
     | undefined;
   const offsets = policyValue?.default_reschedule_offsets;
-  const today = new Date();
-  const dateOpts = (offsets ?? []).map((sec) => new Date(today.getTime() + sec * 1000));
+  const now = Date.now();
+  const dateOpts = (offsets ?? []).map((sec) => dateInputValueInZone(new Date(now + sec * 1000), timeZone));
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [windowStart, setWindowStart] = useState<string | null>(null);
   const [windowEnd, setWindowEnd] = useState<string | null>(null);
-  const effectivePickedDate = pickedDate ?? (dateOpts[0]?.toISOString().slice(0, 10) ?? '');
+  const effectivePickedDate = pickedDate ?? (dateOpts[0] ?? '');
   const effectiveWindowStart = windowStart ?? (policyValue?.default_window_start ?? '');
   const effectiveWindowEnd = windowEnd ?? (policyValue?.default_window_end ?? '');
 
@@ -783,10 +791,9 @@ function ReschedulePickupBody({
       <div className="field" style={{ marginTop: '12px' }}>
         <label htmlFor={`${fieldId}-new-date`} className="field__label">{t('pickups.reschedule.newDate')}</label>
         <select id={`${fieldId}-new-date`} value={effectivePickedDate} onChange={(e) => setPickedDate(e.target.value)}>
-          {dateOpts.map((d) => {
-            const iso = d.toISOString().slice(0, 10);
-            return <option key={iso} value={iso}>{iso}</option>;
-          })}
+          {dateOpts.map((date) => (
+            <option key={date} value={date}>{fmtDateTime(calendarDateInstant(date), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</option>
+          ))}
         </select>
       </div>
       <div style={{ display: 'flex', gap: '8px' }}>
@@ -895,15 +902,14 @@ function WavesTab({
         mono: true,
         sortable: true,
         filterable: true,
-        ...(phone ? {
-          render: (_raw: unknown, row: PickupWaveRow) => (
+        searchText: (row: PickupWaveRow) => formatRunDisplayId(row.route_run_id || row.id),
+        render: (_raw: unknown, row: PickupWaveRow) => phone ? (
             <PhoneRow
               title={<bdi>{row.branch_label}</bdi>}
               sub={<><bdi>{row.driver_label}</bdi> · {tCount('pickups.boxCount', row.total_box_count ?? 0)}</>}
               side={<LookupChip category="pickup_wave_status" value={row.status} />}
             />
-          ),
-        } : {}),
+          ) : <bdi>{formatRunDisplayId(row.route_run_id || row.id)}</bdi>,
       },
       { key: 'branch_label', label: t('pickups.columns.hub'), sortable: true, filterable: true },
       { key: 'driver_label', label: t('pickups.columns.driver'), sortable: true, filterable: true },
@@ -957,9 +963,9 @@ function WavesTab({
         await onChanged();
         setAssignmentReadback({
           title: t('pickups.waves.assignmentStatus'),
-          waveId: result.wave_id,
+          waveId: waveReferenceLabel(result.wave_id, t),
           waveCount: 1,
-          driverLabel: driverLabelById.get(driverId) ?? driverId,
+          driverLabel: driverLabelById.get(driverId) ?? t('pickups.toast.selectedDriver'),
           rpc: 'assign_pickup_wave_v1',
           source: 'wave_assign_driver',
           result: t('pickups.waves.confirmed'),
@@ -982,7 +988,7 @@ function WavesTab({
           title: t('pickups.waves.assignmentStatus'),
           waveId: tCount('pickups.waves.count', okCount),
           waveCount: okCount,
-          driverLabel: driverLabelById.get(driverId) ?? driverId,
+          driverLabel: driverLabelById.get(driverId) ?? t('pickups.toast.selectedDriver'),
           rpc: 'assign_pickup_wave_v1',
           source: 'wave_bulk_assign_driver',
           result: t('pickups.waves.confirmed'),
@@ -1007,7 +1013,7 @@ function WavesTab({
           <h4 className="eyebrow">{t('pickups.waves.summary')}</h4>
           <div className="card">
             <Kv k={t('pickups.columns.wave')} v={<span className="mono">{waveDisplayLabel(w, t)}</span>} />
-            <Kv k={t('pickups.waves.routeRun')} v={<span className="mono">{w.route_run_id ?? '—'}</span>} />
+            <Kv k={t('pickups.waves.routeRun')} v={<bdi className="mono">{formatRunDisplayId(w.route_run_id) || '—'}</bdi>} />
             <Kv k={t('pickups.columns.hub')} v={<bdi>{hubLabel}</bdi>} />
             <Kv k={t('pickups.columns.driver')} v={w.driver_user_id ? <bdi>{driverLabel}</bdi> : <span className="state__hint">{t('pickups.waves.unassigned')}</span>} />
             <Kv k={t('pickups.columns.requests')} v={String(w.pickup_stop_count)} />
@@ -1123,14 +1129,14 @@ function FailuresTab({
         mono: true,
         sortable: true,
         filterable: true,
-        searchText: pickupReference,
+        searchText: (row) => pickupReference(row, t),
         render: (_raw, row) => phone ? (
           <PhoneRow
-            title={<bdi className="mono">{pickupReference(row)}</bdi>}
+            title={<bdi className="mono">{pickupReference(row, t)}</bdi>}
             sub={<bdi>{fmtDateTime(row.failed_at)}</bdi>}
             side={<LookupChip category="pickup_failure_reason" value={row.failure_reason} />}
           />
-        ) : <bdi>{pickupReference(row)}</bdi>,
+        ) : <bdi>{pickupReference(row, t)}</bdi>,
       },
       { key: 'failure_reason', label: t('pickups.columns.reason'), sortable: true, filterable: true, lookup: 'pickup_failure_reason' },
       { key: 'failed_at', label: t('pickups.columns.failedAt'), format: 'datetime', sortable: true },
@@ -1150,7 +1156,7 @@ function FailuresTab({
   ) {
     await onChanged();
     setRetryReadback({
-      waveId: res.wave_id,
+      waveId: waveReferenceLabel(res.wave_id, t),
       shipmentCount,
       rpc: 'create_pickup_wave_v1',
       source,

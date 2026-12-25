@@ -242,11 +242,11 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     );
     linkedStops = activeStops.filter((stop) => shipmentIdsInBasket.has(stop.shipment_id));
     rows = [
-      { key: 'label', label: t('dispatch.kv.basket'), value: basket.label ?? basket.code ?? basket.id },
+      { key: 'label', label: t('dispatch.kv.basket'), value: basket.label ?? basket.code ?? t('dispatch.basketFallback') },
       {
         key: 'code',
         label: t('dispatch.kv.code'),
-        value: basket.code ?? basket.barcode ?? basket.id,
+        value: basket.code ?? basket.barcode ?? '—',
         mono: true,
       },
       {
@@ -281,7 +281,7 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     linkedStops = runForDriver ? stops.filter((stop) => stop.route_run_id === runForDriver.id) : [];
     routeRunId = runForDriver?.id;
     rows = [
-      { key: 'name', label: t('dispatch.kv.driver'), value: driver.name ?? driver.id },
+      { key: 'name', label: t('dispatch.kv.driver'), value: driver.name ?? driverDisplayName(driver.id) },
       {
         key: 'driver_code',
         label: t('dispatch.kv.driverCode'),

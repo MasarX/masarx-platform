@@ -737,7 +737,7 @@ function TasksQueueBody({ filter, limit }: { filter: Parameters<typeof useTasks>
 }
 
 function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number }) {
-  const { t } = useI18n();
+  const { t, timeZone } = useI18n();
   const go = useConsoleNavigator();
   const query = useResourceList<Record<string, unknown>>('shipments');
   const state = widgetState(query);
@@ -747,7 +747,7 @@ function ShipmentsQueueBody({ filter, limit }: { filter?: string; limit: number 
   // W13-2: derive at-risk via canonical isShipmentRisk() — `risk_flag` was a
   // fictional column on `public.shipments` and is not on the FE row interface.
   // Source of truth: status (failed_attempt) or stalled OFD past promised_delivery_date.
-  const filtered = filter === 'at_risk' ? rows.filter((r) => isShipmentRisk(r)) : rows;
+  const filtered = filter === 'at_risk' ? rows.filter((r) => isShipmentRisk(r, timeZone)) : rows;
   return (
       <DataTable
         columns={[

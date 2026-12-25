@@ -108,6 +108,7 @@ const messages: CatalogShape<typeof English> = {
       applied: 'مطبّق',
       recorded: 'مسجّل',
       updated: 'محدّث',
+      teamMember: 'أحد أعضاء الفريق',
     },
     detail: {
       taskId: 'معرّف المهمة',
@@ -194,7 +195,7 @@ const messages: CatalogShape<typeof English> = {
     },
     snapshot: {
       noShipment: 'لا توجد شحنة مرتبطة.',
-      notFound: 'لم يُعثر على الشحنة {id}.',
+      notFound: 'لم يُعثر على هذه الشحنة.',
       tracking: 'التتبع',
       status: 'الحالة',
       service: 'الخدمة',
@@ -241,6 +242,8 @@ const messages: CatalogShape<typeof English> = {
     },
     columns: {
       request: 'الطلب',
+      unnamedSender: 'مرسل بلا اسم',
+      unnamedClient: 'عميل بلا اسم',
       sender: 'الاستلام من',
       client: 'العميل',
       expected: 'الموعد المتوقع',
@@ -347,9 +350,9 @@ const messages: CatalogShape<typeof English> = {
     waves: {
       label: 'موجة · {id}',
       unassignedHub: 'مركز غير مُسند',
-      branchFallback: 'الفرع {id}',
+      unnamedHub: 'مركز بلا اسم',
       unassigned: 'غير مُسند',
-      driverFallback: 'السائق {id}',
+      unnamedDriver: 'سائق بلا اسم',
       summary: 'ملخص الموجة',
       routeRun: 'تشغيل المسار',
       reviewHint: 'راجع محطات موجة الاستلام والسائق المُسند وحالة المسار قبل الإرسال.',

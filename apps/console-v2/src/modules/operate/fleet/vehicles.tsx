@@ -75,6 +75,7 @@ import {
   ui_list_resource_complete,
 } from '@/lib/api';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { dateInputValueInZone } from '@/lib/date-input';
 import { englishT, englishTCount, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 
@@ -1452,7 +1453,7 @@ function AssignmentsTab({
           items: drivers as unknown as Array<Record<string, unknown>>,
           display: (r) => {
             const d = r as DriverRow;
-            return d.user_full_name ?? d.name ?? d.user_id ?? d.id;
+            return d.user_full_name ?? d.name ?? t('dispatch.driverFallback');
           },
           value: (r) => {
             const d = r as DriverRow;
@@ -1500,7 +1501,8 @@ function MaintenanceTab({
   // FLEET REAUDIT D2 (W9-4) — wire the two orphan hooks consumed here. Both
   // gate on `fleet.write` server-side per Phase B2 migrations
   // (202604280035 complete / 202604280040 cancel).
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
+  const maintenanceDay = (iso: string) => fmtDateTime(iso, { month: 'short', day: 'numeric', year: 'numeric' });
   const completeMutation = useCompleteMaintenance();
   const cancelMutation = useCancelMaintenance();
   const [backendReadbackRows, setBackendReadbackRows] = useState<MaintWindowRow[]>([]);
@@ -1716,7 +1718,7 @@ function MaintenanceTab({
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 12px' }}
               >
                 <span className="mono" style={{ fontSize: '11px', flex: 1 }}>
-                  {`${titleCase(m.scheduled_kind)} · ${m.planned_start.slice(0, 10)} → ${m.planned_end.slice(0, 10)} · ${m.status}`}
+                  {`${lookupRow('vehicle_maintenance_kind', m.scheduled_kind)?.label ?? titleCase(m.scheduled_kind)} · ${maintenanceDay(m.planned_start)} → ${maintenanceDay(m.planned_end)} · ${lookupRow('maintenance_window_status', m.status)?.label ?? titleCase(m.status)}`}
                 </span>
                 <Button
                   label={t('fleetVehicles.maint.markComplete')}
@@ -1767,7 +1769,7 @@ function ScheduleMaintenanceForm({
   // W54-C — defaults resolved strictly from canonical
   // `vehicle_maintenance_default_window` settings policy. Replaces inline
   // `+86_400_000` / `'08:00'` / `'10:00'` literals.
-  const t = useT();
+  const { t, timeZone } = useI18n();
   const maintWindowPolicy = useResolveSettings('vehicle_maintenance_default_window', undefined);
   const maintWindowValue = maintWindowPolicy.data?.value as
     | { default_offset_hours?: number; default_window_start?: string; default_window_end?: string }
@@ -1791,7 +1793,7 @@ function ScheduleMaintenanceForm({
   const defaultDate = offsetHours != null
     ? new Date(today.getTime() + offsetHours * 3_600_000)
     : today;
-  const [date, setDate] = useState(defaultDate.toISOString().slice(0, 10));
+  const [date, setDate] = useState(dateInputValueInZone(defaultDate, timeZone));
   const [start, setStart] = useState(defaultWindowStart);
   const [end, setEnd] = useState(defaultWindowEnd);
   // Once the policy resolves, sync state with the canonical defaults if the
@@ -1803,12 +1805,12 @@ function ScheduleMaintenanceForm({
       seededRef.current = true;
       if (maintWindowValue.default_offset_hours != null) {
         const d = new Date(Date.now() + maintWindowValue.default_offset_hours * 3_600_000);
-        setDate(d.toISOString().slice(0, 10));
+        setDate(dateInputValueInZone(d, timeZone));
       }
       if (defaultWindowStart) setStart(defaultWindowStart);
       if (defaultWindowEnd) setEnd(defaultWindowEnd);
     }
-  }, [defaultWindowEnd, defaultWindowStart, maintWindowValue]);
+  }, [defaultWindowEnd, defaultWindowStart, maintWindowValue, timeZone]);
   // W54-C — kind options resolved from canonical
   // `vehicle_maintenance_kind` lookup. First row (rank-ordered,
   // `is_default: true`) is the FE default.

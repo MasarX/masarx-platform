@@ -289,7 +289,8 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup wave status');
-    expect(readback).toHaveTextContent('pwv_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-TEST');
+    expect(readback).not.toHaveTextContent('pwv_test');
     expect(readback).toHaveTextContent('Create wave from selected requests');
     expect(readback).toHaveTextContent('Pickup orchestration');
     expect(readback).toHaveTextContent('Wave created');
@@ -490,7 +491,8 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup assignment status');
-    expect(readback).toHaveTextContent('pwv_test');
+    expect(readback).toHaveTextContent('wave · RUN-PWV-TEST');
+    expect(readback).not.toHaveTextContent('pwv_test');
     expect(readback).toHaveTextContent('Khalid Al-Otaibi');
     expect(readback).toHaveTextContent('Assign driver');
     expect(readback).toHaveTextContent('Fleet assignment');

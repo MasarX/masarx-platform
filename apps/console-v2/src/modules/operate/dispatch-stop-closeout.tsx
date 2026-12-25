@@ -7,7 +7,9 @@ import { pushToast } from '@/components/toastStore';
 import type { UseModalHandle } from '@/hooks/useOverlay';
 import { CAP } from '@/lib/capabilities';
 import { fill, type Translate, type useI18n } from '@/lib/i18n';
+import { humanizeToken } from '@/lib/display-text';
 import { registerConsoleProofArtifact } from '@/lib/proof-artifacts';
+import { lookupRow } from '@/lib/api';
 import type { useTransitionTask } from '@/lib/queries';
 import {
   buildRouteStopCloseoutPayload,
@@ -668,7 +670,10 @@ export function openStopCloseoutModal({
                 },
               });
               await onSaved();
-              pushToast(fill(t('dispatch.toast.closeoutSaved'), { task: task.task_id ?? task.id, status: nextStatus }), 'good');
+              pushToast(fill(t('dispatch.toast.closeoutSaved'), {
+                seq: stop.sequence_order,
+                status: lookupRow('task_status', nextStatus)?.label ?? humanizeToken(nextStatus),
+              }), 'good');
               modal.close();
             } catch {
               pushToast(t('dispatch.toast.closeoutFailed'), 'danger');
