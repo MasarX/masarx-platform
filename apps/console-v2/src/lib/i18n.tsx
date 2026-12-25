@@ -170,7 +170,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const setLocale = useCallback((next: Locale) => {
     requested.current = next;
     const apply = () => {
-      if (requested.current === next) startTransition(() => setLocaleState(next));
+      if (requested.current !== next) return;
+      // Data adapters read the stored locale while the new language renders.
+      localStorage.setItem('console-v2.locale', next);
+      startTransition(() => setLocaleState(next));
     };
     if (getConsoleCatalog(next)) {
       apply();

@@ -55,7 +55,7 @@
 // precisely typed; the runtime `seed` reference is permissive (`any`) so
 // existing call sites continue to compile unchanged.
 import { seed as seedNamespace, SEED_MODE_ENABLED } from './seed-loader';
-import { fill, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
+import { fill, getConsoleCatalog, readConsoleLocale, translateAdapterMessage } from './i18n-catalog';
 import { getSupabaseClient } from './supabase';
 import { hostedInviteRedirect } from './hosted-redirect';
 import { formatRunDisplayId } from './run-display-id';
@@ -430,7 +430,33 @@ export function getSettingsCategories(): unknown {
   });
   return seed.settings_category_registry ?? [];
 }
+const lookupArabicRows = new WeakMap<LookupOptionRow[], LookupOptionRow[]>();
+
+/**
+ * The rows with Arabic labels while the console is in Arabic. The lookup reads return one label,
+ * in English: an Arabic label set on the row (`metadata.label_ar`) wins, then the catalog's.
+ * A label neither knows, such as one an admin renamed, stays as stored.
+ */
+function localizedLookups(category: string, rows: LookupOptionRow[]): LookupOptionRow[] {
+  const catalog = readConsoleLocale() === 'ar' ? getConsoleCatalog('ar') : undefined;
+  if (!catalog) return rows;
+  const cached = lookupArabicRows.get(rows);
+  if (cached) return cached;
+  const labels = objectRecord(catalog.lookupLabel);
+  const localized = rows.map((row) => {
+    const key = String(row.label ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const label = [row.metadata?.label_ar, labels[`${category}__${key}`], labels[key]]
+      .find((value) => typeof value === 'string' && value.trim());
+    return label ? { ...row, label: String(label) } : row;
+  });
+  lookupArabicRows.set(rows, localized);
+  return localized;
+}
+
 export function getLookups(category: string): LookupOptionRow[] {
+  return localizedLookups(category, storedLookups(category));
+}
+function storedLookups(category: string): LookupOptionRow[] {
   const seedRows = (seed.lookups?.[category] ?? []) as LookupOptionRow[];
   const liveRows = liveMetadataCache.lookups[category];
   if (liveRows && liveRows.length > 0) return liveRows;
@@ -445,7 +471,7 @@ export async function getLookupsLive(category: string): Promise<LookupOptionRow[
   if (shouldFailClosedLiveMetadata()) return [];
   const rows = (await loadLiveLookupRows(category)) ?? [];
   liveMetadataCache.lookups[category] = rows;
-  return rows;
+  return localizedLookups(category, rows);
 }
 export function lookupRow(category: string, value: string): LookupOptionRow | null {
   const normalized = String(value ?? '');
