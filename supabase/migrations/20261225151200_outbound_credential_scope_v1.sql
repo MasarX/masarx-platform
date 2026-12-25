@@ -312,7 +312,7 @@ BEGIN
       v_credentials := public.get_provider_auth_credentials(v_auth_config_id);
 
       IF v_credentials IS NULL THEN
-        
+
         RAISE EXCEPTION 'get_job_call_spec: credentials_missing (auth_config_id=% job_id=%)', v_auth_config_id, p_job_id
           USING DETAIL = CASE WHEN EXISTS (
             SELECT 1 FROM public.provider_auth_configs pac

@@ -18,7 +18,7 @@ DECLARE
   v_input JSONB := COALESCE(p_input, '{}'::jsonb);
   v_token TEXT := NULLIF(btrim(COALESCE(v_input->>'session_token', '')), '');
   v_ip_hash TEXT := NULLIF(btrim(COALESCE(v_input->>'ip_hash', '')), '');
-  v_request_type TEXT := 
+  v_request_type TEXT :=
   CASE WHEN v_input->>'request_type' = 'delivery_option' THEN 'delivery_option'
        ELSE public.public_tracking_request_type_key_v1(v_input->>'request_type') END;
   v_payload JSONB := COALESCE(v_input->'payload', '{}'::jsonb);
