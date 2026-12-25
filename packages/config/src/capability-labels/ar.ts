@@ -229,6 +229,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   },
   requests: {
     read: "سجل الطلبات",
+    write: "إلغاء الطلبات وإعادة محاولتها",
   },
   tenant_signup_requests: {
     read: "طلبات تسجيل المستأجرين",

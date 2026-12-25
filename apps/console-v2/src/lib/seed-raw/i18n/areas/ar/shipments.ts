@@ -591,8 +591,6 @@ const messages: CatalogShape<typeof English> = {
       setupIncomplete: 'لم يُضبط مزوّد الخدمة أو قالب الرسالة لهذه القناة.',
       messageQueuedForDelivery: 'أُضيفت الرسالة إلى قائمة الإرسال عبر {channel}.',
       messageCouldNotBeQueued: 'تعذرت إضافة الرسالة إلى قائمة الإرسال. حاول مرة أخرى.',
-      template: 'القالب',
-      noCommsAttemptsRecorded: 'لم تُرسل أي رسائل بعد.',
     },
     labels: {
       labelStatusRefreshed: 'حُدّثت حالة الملصق',

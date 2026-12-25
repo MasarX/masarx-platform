@@ -179,6 +179,7 @@ export const CAP = Object.freeze({
   WORKFLOWS_READ: 'workflows.read',
   WORKFLOWS_WRITE: 'workflows.write',
   REQUESTS_READ: 'requests.read',
+  REQUESTS_WRITE: 'requests.write',
   SUPPORT_READ: 'support.read',
   SUPPORT_WRITE: 'support.write',
   MANUAL_REVIEW_RESOLVE: 'manual_review.resolve',

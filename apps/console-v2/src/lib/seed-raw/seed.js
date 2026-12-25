@@ -178,6 +178,7 @@ export * from './rbac.js';
 // platform-flags.js / platform-alerts.js).
 export * from './imports.js';
 export * from './requests-jobs.js';
+export * from './background-work.js';
 
 // Identity / scope context
 //

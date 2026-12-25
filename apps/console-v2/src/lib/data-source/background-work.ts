@@ -1,0 +1,225 @@
+// background-work.ts: messages, events, label jobs, driver app refusals and queues, and the actions that restart them.
+import { liveRpc, normalizeLiveListResult, seed, sleep, type ListResult } from '../data-source';
+
+/** The server lists the newest 1,000 rows, 100 at a time. */
+export const WORK_PAGE_SIZE = 100;
+export const WORK_MAX_PAGES = 10;
+
+interface WorkRow extends Record<string, unknown> {
+  id: string;
+  /** Sent to platform staff only. */
+  organization_name?: string | null;
+  shipment_id?: string | null;
+  tracking_number?: string | null;
+  status?: string | null;
+  reason_code?: string | null;
+  attempts?: number | null;
+  created_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface MessageRow extends WorkRow {
+  channel?: string | null;
+  template?: string | null;
+  recipient?: string | null;
+  sent_again?: boolean;
+  can_send_again?: boolean;
+}
+
+export type EventDirection = 'sent' | 'received';
+
+export interface EventRow extends WorkRow {
+  direction: EventDirection;
+  name?: string | null;
+  event_type?: string | null;
+  shipment_status?: string | null;
+  response_code?: number | null;
+  latency_ms?: number | null;
+  can_retry?: boolean;
+}
+
+export interface StoppedLabelRow extends WorkRow {
+  label_type?: string | null;
+  error_reason?: string | null;
+  updated_at?: string | null;
+  can_retry?: boolean;
+}
+
+export interface DriverRefusalRow extends WorkRow {
+  driver_id?: string | null;
+  driver_name?: string | null;
+  action_kind?: string | null;
+  route_run_id?: string | null;
+  queued_at?: string | null;
+  failed_at?: string | null;
+  driver_informed?: boolean;
+}
+
+export interface QueueRow extends Record<string, unknown> {
+  key: string;
+  waiting: number;
+  oldest_waiting_at: string | null;
+  failed: number;
+  set_aside: number;
+}
+
+export interface JobRow extends Record<string, unknown> {
+  id: string;
+  schedule?: string | null;
+  interval_seconds?: number | null;
+  last_run_at?: string | null;
+  last_duration_ms?: number | null;
+  status: string;
+}
+
+export interface BackgroundWork {
+  scope: 'platform' | 'organization';
+  checked_at: string;
+  queues: QueueRow[];
+  /** Null for an organization: jobs run for everyone, so only platform staff see them. */
+  jobs: JobRow[] | null;
+}
+
+/** Each list, with its server read and its demo rows. */
+const LISTS = {
+  messages: { rpc: 'ui_list_messages_v1', seed: 'background_messages' },
+  events: { rpc: 'ui_list_webhook_deliveries_v1', seed: 'background_events' },
+  labels: { rpc: 'ui_list_stopped_labels_v1', seed: 'background_stopped_labels' },
+  driverRefusals: { rpc: 'ui_list_driver_app_refusals_v1', seed: 'background_driver_refusals' },
+} as const;
+
+export type WorkList = keyof typeof LISTS;
+
+export interface WorkFilter {
+  view?: 'all' | 'failed';
+  direction?: EventDirection;
+  shipment_id?: string;
+}
+
+const demo = seed as unknown as Record<string, WorkRow[]>;
+
+export async function listWork<T extends WorkRow>(
+  list: WorkList,
+  filter: WorkFilter,
+  page: number,
+): Promise<ListResult<T>> {
+  const offset = page * WORK_PAGE_SIZE;
+  const live = await liveRpc(LISTS[list].rpc, { p_args: { ...filter, limit: WORK_PAGE_SIZE, offset } });
+  if (live) return normalizeLiveListResult<T>(live.data, page, WORK_PAGE_SIZE);
+
+  await sleep(80);
+  const rows = demo[LISTS[list].seed].filter(
+    (row) =>
+      (filter.view !== 'failed' || row.status === 'failed' || row.status === 'bounce') &&
+      (!filter.direction || row.direction === filter.direction) &&
+      (!filter.shipment_id || row.shipment_id === filter.shipment_id),
+  );
+  return {
+    rows: rows.slice(offset, offset + WORK_PAGE_SIZE).map((row) => ({ ...row })) as T[],
+    total: rows.length,
+  };
+}
+
+export async function readBackgroundWork(): Promise<BackgroundWork> {
+  const live = await liveRpc<BackgroundWork>('ui_background_work_v1');
+  if (!live) {
+    await sleep(80);
+    return (seed as unknown as { background_work: BackgroundWork }).background_work;
+  }
+  if (!live.data || !Array.isArray(live.data.queues))
+    throw new Error('ui_background_work_v1 returned no queues');
+  return live.data;
+}
+
+export type WorkActionResult = { ok: true; status: string } | { ok: false; code: string };
+
+/** Runs one action. A refusal the server explains comes back as its code; anything else is thrown. */
+async function runAction(
+  rpc: string,
+  args: Record<string, string>,
+  demoAction: () => WorkActionResult,
+): Promise<WorkActionResult> {
+  const live = await liveRpc<{ ok?: boolean; status?: string; error?: { code?: string } }>(rpc, {
+    p_args: args,
+  });
+  if (!live) {
+    await sleep(80);
+    return demoAction();
+  }
+  if (live.data?.ok === true && live.data.status) return { ok: true, status: live.data.status };
+  if (live.data?.ok === false && live.data.error?.code) return { ok: false, code: live.data.error.code };
+  throw new Error(`${rpc} returned no outcome`);
+}
+
+function demoChange(list: string, id: string, refusal: string, change: Partial<WorkRow>, status: string) {
+  return (): WorkActionResult => {
+    const row = demo[list].find((entry) => entry.id === id);
+    if (!row) return { ok: false, code: refusal };
+    Object.assign(row, change);
+    return { ok: true, status };
+  };
+}
+
+export const sendMessageAgain = (id: string) =>
+  runAction(
+    'ui_send_message_again_v1',
+    { message_id: id },
+    demoChange(
+      'background_messages',
+      id,
+      'message_not_failed',
+      { sent_again: true, can_send_again: false },
+      'queued',
+    ),
+  );
+
+export const retryEvent = (id: string) =>
+  runAction(
+    'ui_retry_webhook_delivery_v1',
+    { delivery_id: id },
+    demoChange(
+      'background_events',
+      id,
+      'delivery_not_failed',
+      { status: 'waiting', reason_code: null, can_retry: false },
+      'waiting',
+    ),
+  );
+
+export const retryLabel = (id: string) =>
+  runAction('ui_requeue_label_job_v1', { label_job_id: id }, () => {
+    const at = demo.background_stopped_labels.findIndex((row) => row.id === id);
+    if (at < 0) return { ok: false, code: 'label_not_stopped' };
+    demo.background_stopped_labels.splice(at, 1);
+    return { ok: true, status: 'waiting' };
+  });
+
+/** The server stores this in place of a problem when a person cancels a request. */
+export const CANCELLED_BY_PERSON = 'cancelled_by_person';
+
+export const cancelRequest = (id: string, reason: string) =>
+  runAction(
+    'ui_cancel_request_v1',
+    { request_id: id, ...(reason.trim() ? { reason: reason.trim() } : {}) },
+    demoChange(
+      'requests',
+      id,
+      'request_not_waiting',
+      { status: 'skipped', error_reason: CANCELLED_BY_PERSON },
+      'cancelled',
+    ),
+  );
+
+export const retryRequest = (id: string) =>
+  runAction(
+    'ui_retry_request_v1',
+    { request_id: id },
+    demoChange('requests', id, 'request_not_failed', { status: 'pending', error_reason: null }, 'waiting'),
+  );
+
+/** Settings and access changes are decided on their own screens; the server refuses to cancel them here. */
+export function isDecidedElsewhere(eventType: unknown): boolean {
+  return /^(settings_change|capability_grant|user_role|users?[._]|role[._]|session)/.test(
+    String(eventType ?? ''),
+  );
+}

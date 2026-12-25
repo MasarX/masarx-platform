@@ -589,8 +589,6 @@ const messages = {
       setupIncomplete: 'A provider or message template is missing for this channel.',
       messageQueuedForDelivery: 'Message queued via {channel}.',
       messageCouldNotBeQueued: 'Message could not be queued. Try again.',
-      template: 'Template',
-      noCommsAttemptsRecorded: 'No messages sent yet.',
     },
     labels: {
       labelStatusRefreshed: 'Label status refreshed',
