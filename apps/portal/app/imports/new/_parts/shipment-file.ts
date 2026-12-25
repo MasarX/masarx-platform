@@ -84,7 +84,8 @@ export function cellValue(row: FileRow | undefined, fix: Record<string, string> 
   return fix?.[key] ?? text(row?.[matched[key] ?? ""]);
 }
 
-export type Issue = { code: string; field: string | null };
+/** `field` is one of SHIPMENT_FIELDS here, or the target itself for other tables. */
+export type Issue = { code: string; field: string | null; message?: string | null };
 
 const asDigits = (value: string) =>
   value.replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
@@ -165,16 +166,16 @@ export function fieldOfTarget(target: string | null | undefined): string | null 
   return SHIPMENT_FIELDS.find((field) => field.target === name || field.also.includes(name))?.key ?? null;
 }
 
-const issueOf = (diagnostic: Pick<MappingDiagnostic, "code" | "fieldPath">): Issue => {
+const shipmentIssue = (diagnostic: MappingDiagnostic): Issue => {
   const code = text(diagnostic.code) || "unknown";
   return { code, field: CODE_FIELDS[code] ?? fieldOfTarget(diagnostic.fieldPath) };
 };
 
 /**
- * Rows the server refused, by file row. The server names each row only for the first 25 and for its shipment checks,
- * so later rows are found with the same checks here; `unnamed` counts what is still not pinned to a row.
+ * Rows the server refused, by file row. The server lists rows only up to the 25th and names some later ones in its
+ * messages, so the rest are found with the same checks here; `unnamed` counts what is still not pinned to a row.
  */
-export function rowIssues(dryRun: ResourceImportDryRunSummary, own: Map<number, Issue[]>): { rows: Map<number, Issue[]>; unnamed: number } {
+export function rowIssues(dryRun: ResourceImportDryRunSummary, own: Map<number, Issue[]>, issueOf: (diagnostic: MappingDiagnostic) => Issue = shipmentIssue): { rows: Map<number, Issue[]>; unnamed: number } {
   const blocked = dryRun.blocked_count ?? 0;
   const rows = new Map<number, Issue[]>();
   if (!blocked) return { rows, unnamed: 0 };
@@ -191,7 +192,7 @@ export function rowIssues(dryRun: ResourceImportDryRunSummary, own: Map<number, 
     all.forEach((entry) => add(row.row_number, issueOf(entry)));
   }
   for (const entry of dryRun.blocking_diagnostics ?? []) {
-    const number = Number(/^Row (\d+)\b/.exec(entry.message ?? "")?.[1]);
+    const number = Number(/\brow (\d+)\b/i.exec(entry.message ?? "")?.[1]);
     if (number > lastShown) add(number, issueOf(entry));
   }
   for (const [number, issues] of own) {

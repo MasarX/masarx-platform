@@ -3,38 +3,42 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { ActionButton, Chip, Field, fieldClasses } from "../../../_kit";
-import { cellValue, checkValue, shipmentField, type FileRow, type Fixes, type Issue } from "./shipment-file";
+import type { Issue } from "./shipment-file";
 import { useUploadWords } from "./words";
 
 const STEP = 50;
-const INPUTS: Record<string, React.InputHTMLAttributes<HTMLInputElement>> = {
-  recipient_phone: { inputMode: "tel", dir: "ltr", className: `${fieldClasses} rtl:text-end` },
-  recipient_email: { inputMode: "email", dir: "ltr", className: `${fieldClasses} rtl:text-end` },
-  cod_amount: { inputMode: "decimal" },
-  box_count: { inputMode: "numeric" },
-};
 
-export type Service = { value: string; label: string };
+export type Choice = { value: string; label: string };
+
+/** How one table's fields are named, read, checked and typed. */
+export type FieldKit = {
+  label: (field: string) => string;
+  hint?: (field: string) => string | undefined;
+  /** What the file says, or the correction when `now`. */
+  value: (row: number, field: string, now?: boolean) => string;
+  /** A second line to recognise the row by. */
+  who: (row: number) => string;
+  check: (field: string, value: string) => string | null;
+  required?: (field: string) => boolean;
+  choices?: (field: string) => Choice[] | null;
+  input?: (field: string) => React.InputHTMLAttributes<HTMLInputElement>;
+  /** A control of its own, for a value that is another record. */
+  control?: (field: string, props: { id: string; value: string; onChange: (value: string) => void }) => React.ReactElement<Record<string, unknown>> | null;
+};
 
 /** Rows that need a correction, each fixed in place. Saving one opens the next. */
 export function RowProblems({
-  rows,
   problems,
   isFixed,
   numberOf,
-  matched,
-  fixes,
-  services,
+  kit,
   disabled,
   onFix,
 }: {
-  rows: FileRow[];
   problems: Map<number, Issue[]>;
   isFixed: (row: number) => boolean;
   numberOf: (row: number) => number;
-  matched: Record<string, string>;
-  fixes: Fixes;
-  services: Service[];
+  kit: FieldKit;
   disabled: boolean;
   onFix: (row: number, values: Record<string, string>) => void;
 }) {
@@ -49,27 +53,16 @@ export function RowProblems({
     <>
       <ul className="divide-y divide-ui-border border-y border-ui-border" data-testid="portal-resource-import-problems">
         {all.slice(0, limit).map(([row, issues]) => {
-          const who = cellValue(rows[row - 1], fixes[row], matched, "recipient_name") || cellValue(rows[row - 1], fixes[row], matched, "reference");
           const label = t("rows.row", { row: numberOf(row) });
+          const who = kit.who(row);
           return (
             <li key={row} className="py-2.5">
               <div className="flex items-center gap-3">
                 <span className="w-16 shrink-0 text-ui-subtle">{label}</span>
                 <div className="min-w-0 flex-1">
-                  {issues.map((issue) => {
-                    const value = issue.field ? cellValue(rows[row - 1], undefined, matched, issue.field) : "";
-                    return (
-                      <p key={`${issue.code}-${issue.field}`} className="break-words">
-                        {words.problem(issue.code)}
-                        {value ? (
-                          <>
-                            {": "}
-                            <bdi>{value.slice(0, 80)}</bdi>
-                          </>
-                        ) : null}
-                      </p>
-                    );
-                  })}
+                  {issues.map((issue) => (
+                    <ProblemText key={`${issue.code}-${issue.field}`} issue={issue} kit={kit} value={issue.field ? kit.value(row, issue.field) : ""} words={words.problem} />
+                  ))}
                   {who ? (
                     <p className="truncate text-[13px] text-ui-subtle">
                       <bdi>{who}</bdi>
@@ -96,8 +89,8 @@ export function RowProblems({
                   name={label}
                   fields={[...new Set(issues.map((issue) => issue.field as string))]}
                   issues={issues}
-                  value={(key) => cellValue(rows[row - 1], fixes[row], matched, key)}
-                  services={services}
+                  value={(field) => kit.value(row, field, true)}
+                  kit={kit}
                   onCancel={() => setOpen(null)}
                   onSave={(values) => {
                     onFix(row, values);
@@ -119,55 +112,78 @@ export function RowProblems({
   );
 }
 
-function FixForm({ name, fields, issues, value, services, onSave, onCancel }: { name: string; fields: string[]; issues: Issue[]; value: (key: string) => string; services: Service[]; onSave: (values: Record<string, string>) => void; onCancel: () => void }) {
+/** Problems that already name their field are shown alone; others say which field first. */
+function ProblemText({ issue, value, kit, words }: { issue: Issue; value: string; kit: FieldKit; words: (code: string, fallback?: string | null) => string }) {
+  const t = useTranslations("portal.import");
+  const generic = issue.field && t.has(`problems.any.${issue.code}`);
+  return (
+    <p className="break-words">
+      {generic ? t(`problems.any.${issue.code}`, { field: kit.label(issue.field as string) }) : words(issue.code, issue.message)}
+      {value ? (
+        <>
+          {": "}
+          <bdi>{value.slice(0, 80)}</bdi>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
+function FixForm({ name, fields, issues, value, kit, onSave, onCancel }: { name: string; fields: string[]; issues: Issue[]; value: (field: string) => string; kit: FieldKit; onSave: (values: Record<string, string>) => void; onCancel: () => void }) {
   const t = useTranslations("portal.import");
   const words = useUploadWords();
   const id = React.useId();
-  const [draft, setDraft] = React.useState(() => Object.fromEntries(fields.map((key) => [key, value(key)])));
+  const [draft, setDraft] = React.useState(() => Object.fromEntries(fields.map((field) => [field, value(field)])));
   const [tried, setTried] = React.useState(false);
   const form = React.useRef<HTMLFormElement>(null);
-  const serviceNames = services.flatMap((service) => [service.value, service.label]);
 
   React.useEffect(() => {
     form.current?.querySelector<HTMLElement>("input, select")?.focus();
   }, []);
 
-  const wrong = (key: string): string | null => {
-    const now = (draft[key] ?? "").trim();
+  const wrong = (field: string): string | null => {
+    const now = (draft[field] ?? "").trim();
     // A value only the server can judge must at least change.
-    return checkValue(key, now, serviceNames) ?? (now === value(key) ? issues.find((issue) => issue.field === key)?.code ?? null : null);
+    return kit.check(field, now) ?? (now === value(field) ? (issues.find((issue) => issue.field === field)?.code ?? null) : null);
   };
+  const say = (field: string, code: string) =>
+    t.has(`problems.any.${code}`) ? t(`problems.any.${code}`, { field: kit.label(field) }) : words.problem(code, issues.find((issue) => issue.code === code)?.message);
 
   return (
     <form
       ref={form}
+      noValidate
       aria-label={name}
       className="mt-3 flex flex-col gap-3 rounded-xl bg-ui-highlight p-3"
       onSubmit={(event) => {
         event.preventDefault();
         setTried(true);
         if (fields.some(wrong)) return;
-        onSave(Object.fromEntries(fields.map((key) => [key, (draft[key] ?? "").trim()])));
+        onSave(Object.fromEntries(fields.map((field) => [field, (draft[field] ?? "").trim()])));
       }}
     >
       <div className="grid gap-3 md:grid-cols-2">
-        {fields.map((key) => {
-          const code = tried ? wrong(key) : null;
-          const set = (next: string) => setDraft((current) => ({ ...current, [key]: next }));
+        {fields.map((field, index) => {
+          const code = tried ? wrong(field) : null;
+          const set = (next: string) => setDraft((current) => ({ ...current, [field]: next }));
+          const inputId = `${id}-${index}`;
+          const choices = kit.choices?.(field) ?? null;
+          const own = kit.control?.(field, { id: inputId, value: draft[field] ?? "", onChange: set });
           return (
-            <Field key={key} label={t(`fields.${key}`)} htmlFor={`${id}-${key}`} error={code ? words.problem(code) : undefined} hint={t.has(`hints.${key}`) ? t(`hints.${key}`) : undefined}>
-              {key === "service_type" && services.length ? (
-                <select className={fieldClasses} value={services.some((service) => service.value === draft[key]) ? draft[key] : ""} onChange={(event) => set(event.target.value)}>
-                  <option value="">{t("rows.usual")}</option>
-                  {services.map((service) => (
-                    <option key={service.value} value={service.value}>
-                      {service.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input className={fieldClasses} autoComplete="off" value={draft[key] ?? ""} onChange={(event) => set(event.target.value)} required={shipmentField(key).required} {...INPUTS[key]} />
-              )}
+            <Field key={field} label={kit.label(field)} htmlFor={inputId} error={code ? say(field, code) : undefined} hint={kit.hint?.(field)}>
+              {own ??
+                (choices ? (
+                  <select className={fieldClasses} value={choices.some((choice) => choice.value === draft[field]) ? draft[field] : ""} onChange={(event) => set(event.target.value)}>
+                    <option value="">{t("rows.usual")}</option>
+                    {choices.map((choice) => (
+                      <option key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input className={fieldClasses} autoComplete="off" value={draft[field] ?? ""} onChange={(event) => set(event.target.value)} aria-required={kit.required?.(field) || undefined} {...kit.input?.(field)} />
+                ))}
             </Field>
           );
         })}

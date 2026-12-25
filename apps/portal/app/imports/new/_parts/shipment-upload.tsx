@@ -3,46 +3,28 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient, type ResourceImportDryRunSummary, type ResourceImportRun } from "@masarx/api";
+import { createUiClient } from "@masarx/api";
 import { ActionButton, Card, Chip, Field, fieldClasses, Notice, PageHead, Screen } from "../../../_kit";
 import { usePortal } from "../../../_kit/client";
 import { FileDrop } from "./file-drop";
-import { readWholeFile, type ReadFile } from "./read-file";
-import { RowProblems, type Service } from "./row-problems";
+import { LeftOutCard } from "./left-out";
+import { RowProblems, type Choice, type FieldKit } from "./row-problems";
 import { RunPanel } from "./run-panel";
 import {
-  buildFile,
-  cellValue,
-  checkRows,
-  checkValue,
-  lostZero,
-  matchHeadings,
-  missingFields,
-  rowIssues,
-  saveCsv,
-  SHIPMENT_FIELDS,
-  toRowOverrides,
-  toRules,
-  type FileRow,
-  type Fixes,
+  cellValue, checkRows, checkValue, lostZero, matchHeadings, missingFields, shipmentField, SHIPMENT_FIELDS, toRowOverrides, toRules,
 } from "./shipment-file";
 import { saveTemplate } from "./template";
-import { putRunInAddress, useImportRun } from "./use-import-run";
+import { useUpload, type Sheet } from "./use-upload";
 import { useUploadWords } from "./words";
 
-const NO_OWN = new Map();
-const words2 = (value: unknown) => String(value ?? "");
+type Matched = Record<string, string>;
 
-/** What the server is asked to check: a file, how its columns are read, and corrections. `numbers` keeps each row's place in the first file. */
-type Sheet = { file: File; name: string; read: ReadFile; rows: FileRow[]; numbers: number[]; matched: Record<string, string>; fixes: Fixes };
-type Checked = { dryRun: ResourceImportDryRunSummary; fixes: Fixes };
-type LeftOut = { number: number; row: FileRow; why: string }[];
-
-/** A prepared upload read back after a reload has the same facts as the check that made it. */
-function fromRun(run: ResourceImportRun): ResourceImportDryRunSummary {
-  const summary = (run.summary && typeof run.summary === "object" ? run.summary : {}) as ResourceImportDryRunSummary;
-  return { ...summary, ...run, run_id: run.id } as ResourceImportDryRunSummary;
-}
+const INPUTS: Record<string, React.InputHTMLAttributes<HTMLInputElement>> = {
+  recipient_phone: { inputMode: "tel", dir: "ltr", className: `${fieldClasses} rtl:text-end` },
+  recipient_email: { inputMode: "email", dir: "ltr", className: `${fieldClasses} rtl:text-end` },
+  cod_amount: { inputMode: "decimal" },
+  box_count: { inputMode: "numeric" },
+};
 
 /** Upload a file of shipments: choose, fix, create, result. For senders and client admins. */
 export function ShipmentUpload() {
@@ -50,7 +32,6 @@ export function ShipmentUpload() {
   const words = useUploadWords();
   const { href, scopeType } = usePortal();
   const ui = React.useMemo(() => createUiClient(), []);
-  const state = useImportRun();
   const choosesSender = scopeType === "client";
   const senders = useQuery({
     queryKey: ["portal-import-senders"],
@@ -58,233 +39,94 @@ export function ShipmentUpload() {
     queryFn: () => ui.listResource("senders", { status: "active" }, 200, 0, { key: "name", direction: "asc" }),
   });
   const serviceQuery = useQuery({ queryKey: ["portal-import-services"], queryFn: () => ui.listLookupValues("service_type") });
-  const services = React.useMemo<Service[]>(() => (serviceQuery.data ?? []).map(({ value, label }) => ({ value, label: label || value })), [serviceQuery.data]);
-  const serviceNames = React.useMemo(() => services.flatMap((service) => [service.value, service.label]), [services]);
+  const services: Choice[] = (serviceQuery.data ?? []).map(({ value, label }) => ({ value, label: t.has(`services.${value}`) ? t(`services.${value}`) : label || value }));
+  const serviceNames = (serviceQuery.data ?? []).flatMap(({ value, label }) => [value, label]);
 
-  const [sender, setSender] = React.useState("");
-  const [sheet, setSheet] = React.useState<Sheet | null>(null);
-  const [checked, setChecked] = React.useState<Checked | null>(null);
-  const [leftOut, setLeftOut] = React.useState<LeftOut>([]);
+  const [picked, setPicked] = React.useState("");
   const [columns, setColumns] = React.useState(false);
-  const [busy, setBusy] = React.useState<"read" | "check" | "create" | null>(null);
-  const [error, setError] = React.useState<unknown>(null);
-  const turn = React.useRef(0);
-  const reading = React.useRef<AbortController | null>(null);
   const heading = React.useRef<HTMLHeadingElement>(null);
+  const senderRows = (senders.data?.items ?? []) as { id?: string; name?: string }[];
+  const senderId = picked || (senderRows.length === 1 ? String(senderRows[0]?.id ?? "") : "");
+  const sender = React.useRef(senderId);
+  sender.current = senderId;
 
-  const senderRows = React.useMemo(() => (senders.data?.items ?? []) as { id?: string; name?: string; brand_name?: string }[], [senders.data]);
-  const senderId = sender || (senderRows.length === 1 ? words2(senderRows[0]?.id) : "");
-  const senderName = senderRows.find((row) => row.id === senderId)?.name;
-
-  React.useEffect(
-    () => () => {
-      turn.current += 1;
-      reading.current?.abort();
-    },
-    []
-  );
-
-  /** One check on the server. Nothing is created by it. */
-  const check = async (next: Sheet, forSender: string, during: "check" | "create" = "check"): Promise<ResourceImportDryRunSummary | null> => {
-    const mine = ++turn.current;
-    setBusy(during);
-    setError(null);
-    setSheet(next);
-    try {
-      const form = new FormData();
-      form.set("file", next.file);
-      form.set("resource_key", "shipments");
-      form.set("sheet_name", next.read.selectedSheet);
-      form.set("write_mode", "create");
-      form.set("rule_source", "manual");
-      form.set("rules", JSON.stringify(toRules(next.matched)));
-      form.set("row_overrides", JSON.stringify(toRowOverrides(next.fixes)));
-      form.set("scope_context", JSON.stringify(choosesSender ? { sender: forSender } : {}));
-      const { dry_run: dryRun } = await ui.resourceImports.prepare(form);
-      if (mine !== turn.current) return null;
-      if (!dryRun?.run_id) throw new Error("import check not confirmed");
-      setChecked({ dryRun, fixes: next.fixes });
-      setColumns(false);
-      putRunInAddress(dryRun.run_id);
-      return dryRun;
-    } catch (caught) {
-      if (mine === turn.current) {
-        setChecked(null);
-        setError(caught);
-      }
-      return null;
-    } finally {
-      if (mine === turn.current) setBusy(null);
-    }
-  };
+  const upload = useUpload<Matched>({
+    request: (sheet) => ({
+      resource_key: "shipments",
+      write_mode: "create",
+      rule_source: "manual",
+      rules: toRules(sheet.plan),
+      row_overrides: toRowOverrides(sheet.fixes),
+      scope_context: choosesSender ? { sender: sender.current } : {},
+    }),
+    own: (sheet, fixes) => checkRows(sheet.rows, sheet.plan, fixes, serviceNames),
+    check: (field, value) => checkValue(field, value, serviceNames),
+  });
+  const { run, sheet, dryRun, busy, working, problems, badRows, ready, canCreate, error } = upload;
 
   const choose = async (file: File, sheetName: string | null = null) => {
-    reading.current?.abort();
-    const mine = new AbortController();
-    reading.current = mine;
-    turn.current += 1;
-    state.forget();
-    setBusy("read");
-    setError(null);
-    setChecked(null);
-    setLeftOut([]);
-    setSheet(null);
-    try {
-      const read = await readWholeFile(file, sheetName, mine.signal);
-      if (mine.signal.aborted) return;
-      if (!read.all.length) throw new Error("no data rows");
-      const matched = matchHeadings(read.headers);
-      const next: Sheet = { file, name: file.name, read, rows: read.all, numbers: read.all.map((_, index) => index + 1), matched, fixes: {} };
-      if (missingFields(matched).length) {
-        setSheet(next);
-        setColumns(true);
-        setBusy(null);
-      } else {
-        await check(next, senderId);
-      }
-    } catch (caught) {
-      if (mine.signal.aborted) return;
-      setError(caught);
-      setBusy(null);
-    }
-  };
-
-  const restart = () => {
-    turn.current += 1;
-    reading.current?.abort();
-    state.forget();
-    setSheet(null);
-    setChecked(null);
-    setLeftOut([]);
-    setError(null);
     setColumns(false);
-    setBusy(null);
+    const next = await upload.read(file, sheetName, (read) => matchHeadings(read.headers));
+    if (!next) return;
+    if (missingFields(next.plan).length) setColumns(true);
+    else await upload.check(next);
+  };
+  const restart = () => {
+    setColumns(false);
+    upload.clear();
   };
 
-  const reopened = !checked && !sheet && state.run && state.status === "prepared" ? fromRun(state.run) : null;
-  const dryRun = checked?.dryRun ?? reopened;
-  const own = React.useMemo(() => (sheet && checked ? checkRows(sheet.rows, sheet.matched, checked.fixes, serviceNames) : NO_OWN), [checked, serviceNames, sheet]);
-  const problems = React.useMemo(() => (dryRun ? rowIssues(dryRun, own) : { rows: new Map(), unnamed: 0 }), [dryRun, own]);
-
-  /** Every reported problem of the row was changed since the check, to a value that passes here. */
-  const isFixed = (row: number, fixes = sheet?.fixes ?? {}) =>
-    (problems.rows.get(row) ?? []).every((issue: { field: string | null }) => {
-      const value = issue.field ? fixes[row]?.[issue.field] : undefined;
-      return value !== undefined && value !== checked?.fixes[row]?.[issue.field as string] && !checkValue(issue.field as string, value, serviceNames);
-    });
-  const badRows = [...problems.rows.keys()].filter((row) => !isFixed(row));
-  const fixedCount = problems.rows.size - badRows.length;
-
-  const applyFixes = (fixes: Fixes) => {
-    if (!sheet) return;
-    const next = { ...sheet, fixes };
-    setSheet(next);
-    if (problems.unnamed === 0 && [...problems.rows.keys()].every((row) => isFixed(row, fixes))) void check(next, senderId);
-  };
-
-  const zeroRows = sheet
-    ? badRows.filter((row) => problems.rows.get(row).some((issue: { field: string }) => issue.field === "recipient_phone") && lostZero(cellValue(sheet.rows[row - 1], sheet.fixes[row], sheet.matched, "recipient_phone")))
-    : [];
-
-  const create = async () => {
-    if (!dryRun?.run_id || busy || state.busy) return;
-    let runId = dryRun.run_id;
-    if (sheet && problems.rows.size) {
-      const keep = sheet.rows.map((_, index) => index + 1).filter((row) => !badRows.includes(row));
-      const dropped = badRows.map((row) => ({
-        number: sheet.numbers[row - 1] as number,
-        row: sheet.rows[row - 1] as FileRow,
-        why: problems.rows.get(row).map((issue: { code: string }) => words.problem(issue.code)).join(" · "),
-      }));
-      const rows = keep.map((row) => sheet.rows[row - 1] as FileRow);
-      const next: Sheet = badRows.length
-        ? {
-            ...sheet,
-            file: buildFile(sheet.read.headers, rows, sheet.name),
-            read: { ...sheet.read, format: "csv", selectedSheet: "Sheet1", workbookSheets: ["Sheet1"] },
-            rows,
-            numbers: keep.map((row) => sheet.numbers[row - 1] as number),
-            fixes: Object.fromEntries(keep.flatMap((row, index) => (sheet.fixes[row] ? [[index + 1, sheet.fixes[row]]] : []))) as Fixes,
-          }
-        : sheet;
-      const again = await check(next, senderId, "create");
-      if (!again?.run_id) return;
-      if (dropped.length) setLeftOut((current) => [...current, ...dropped]);
-      // The smaller file can still be refused, for example a reference used a moment ago: show it, create nothing.
-      if ((again.blocked_count ?? 0) > 0 || !again.will_create) return;
-      runId = again.run_id;
-    }
-    await state.start(runId);
-  };
-
-  const ready = dryRun ? (dryRun.will_create ?? 0) + fixedCount : 0;
-  const total = dryRun?.total_rows ?? 0;
-  const showRun = state.run && state.status !== "prepared";
-  const working = busy !== null || state.busy !== null;
-  const canCreate = ready > 0 && problems.unnamed === 0 && (sheet ? true : problems.rows.size === 0);
-
+  const checkedRun = upload.checked?.dryRun.run_id;
   React.useEffect(() => {
-    if (checked) heading.current?.focus({ preventScroll: true });
-  }, [checked]);
+    if (checkedRun) heading.current?.focus({ preventScroll: true });
+  }, [checkedRun]);
 
-  const busyText = busy === "read" ? t("busy.reading") : busy ? t("busy.checking", { count: sheet?.rows.length ?? 0 }) : state.opening ? t("busy.opening") : null;
-  const leftOutCard = leftOut.length ? (
-    <Card
-      title={t("rows.leftOut", { count: leftOut.length })}
-      actions={
-        <ActionButton
-          size="sm"
-          icon="download"
-          onClick={() => {
-            const headings = sheet?.read.headers ?? Object.keys(leftOut[0]?.row ?? {});
-            saveCsv(`${(sheet?.name ?? "upload").replace(/\.\w+$/, "")}-${t("run.fileSuffix")}.csv`, [
-              [...headings, t("run.why")],
-              ...leftOut.map((entry) => [...headings.map((key) => entry.row[key]), entry.why]),
-            ]);
-          }}
-        >
-          {t("run.download")}
-        </ActionButton>
-      }
-    >
-      <p className="text-ui-subtle">{t("rows.leftOutNext")}</p>
-    </Card>
-  ) : null;
+  const read = (row: number, field: string, now?: boolean) => cellValue(sheet?.rows[row - 1], now ? sheet?.fixes[row] : undefined, sheet?.plan ?? {}, field);
+  const kit: FieldKit = {
+    label: (field) => t(`fields.${field}`),
+    hint: (field) => (t.has(`hints.${field}`) ? t(`hints.${field}`) : undefined),
+    value: read,
+    who: (row) => read(row, "recipient_name", true) || read(row, "reference", true),
+    check: (field, value) => checkValue(field, value, serviceNames),
+    required: (field) => Boolean(shipmentField(field).required),
+    choices: (field) => (field === "service_type" && services.length ? services : null),
+    input: (field) => INPUTS[field] ?? {},
+  };
+  const noZero = badRows.filter((row) => problems.rows.get(row)?.some((issue) => issue.field === "recipient_phone") && lostZero(read(row, "recipient_phone", true)));
+  const addZeros = () => {
+    if (!sheet) return;
+    const fixes = { ...sheet.fixes };
+    noZero.forEach((row) => {
+      fixes[row] = { ...fixes[row], recipient_phone: `0${read(row, "recipient_phone", true)}` };
+    });
+    upload.fix(fixes);
+  };
+
+  const total = dryRun?.total_rows ?? 0;
+  const senderName = senderRows.find((row) => row.id === senderId)?.name;
+  const busyText = busy === "read" ? t("busy.reading") : busy ? t("busy.checking", { count: sheet?.rows.length ?? 0 }) : run.opening ? t("busy.opening") : null;
+  const leftOut = (
+    <LeftOutCard
+      rows={upload.leftOut}
+      headings={sheet?.read.headers ?? []}
+      name={sheet?.name ?? "upload"}
+      why={(entry) => entry.issues.map((issue) => words.problem(issue.code, issue.message)).join(" · ")}
+    />
+  );
 
   return (
     <Screen narrow data-testid="portal-resource-import-ready">
       <PageHead title={t("title")} back={{ href: href("/resources/shipments"), label: t("backToShipments") }} />
       <p role="status" className="sr-only">
-        {busyText ?? (dryRun && !showRun ? t("rows.ready", { ready, total }) : "")}
+        {busyText ?? (dryRun && !upload.showRun ? t("rows.ready", { ready, total }) : "")}
       </p>
 
-      {showRun ? (
-        <RunPanel
-          state={state}
-          shipments
-          open={{ href: href("/resources/shipments"), label: t("openShipments") }}
-          onAgain={restart}
-          testId="portal-resource-import-run"
-        >
-          {leftOutCard}
+      {upload.showRun ? (
+        <RunPanel state={run} shipments open={{ href: href("/resources/shipments"), label: t("openShipments") }} onAgain={restart} testId="portal-resource-import-run">
+          {leftOut}
         </RunPanel>
-      ) : state.openError ? (
-        <Notice
-          tone="danger"
-          role="alert"
-          actions={
-            <>
-              <ActionButton size="sm" onClick={() => void state.reopen()}>
-                {t("retry")}
-              </ActionButton>
-              <ActionButton size="sm" onClick={restart}>
-                {t("run.again")}
-              </ActionButton>
-            </>
-          }
-        >
-          {words.error(state.openError)}
-        </Notice>
+      ) : run.openError ? (
+        <OpenFailed message={words.error(run.openError)} onRetry={() => void run.reopen()} onNew={restart} />
       ) : (
         <>
           {choosesSender ? (
@@ -293,15 +135,17 @@ export function ShipmentUpload() {
                 <select
                   className={fieldClasses}
                   value={senderId}
-                  disabled={working || senders.isPending || Boolean(reopened)}
+                  disabled={working || senders.isPending || upload.reopened}
                   onChange={(event) => {
-                    setSender(event.target.value);
-                    setChecked(null);
-                    if (sheet && event.target.value && !missingFields(sheet.matched).length) void check(sheet, event.target.value);
+                    sender.current = event.target.value;
+                    setPicked(event.target.value);
+                    if (sheet && event.target.value && !missingFields(sheet.plan).length) void upload.check(sheet);
                   }}
                   data-testid="portal-resource-import-scope-sender"
                 >
-                  <option value="">{senders.isPending ? t("loading") : t("senderChoose")}</option>
+                  <option value="" disabled={Boolean(sheet)}>
+                    {senders.isPending ? t("loading") : t("senderChoose")}
+                  </option>
                   {senderRows.map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.name}
@@ -317,19 +161,19 @@ export function ShipmentUpload() {
             </Card>
           ) : null}
 
-          {error || state.error ? (
+          {error || run.error ? (
             <Notice
               tone="danger"
               role="alert"
               actions={
-                sheet && !checked && !columns ? (
-                  <ActionButton size="sm" busy={working} onClick={() => void check(sheet, senderId)}>
+                sheet && !dryRun && !columns ? (
+                  <ActionButton size="sm" busy={working} onClick={() => void upload.check(sheet)}>
                     {t("retry")}
                   </ActionButton>
                 ) : null
               }
             >
-              {words.error(error ?? state.error?.error)}
+              {words.error(error ?? run.error?.error)}
             </Notice>
           ) : null}
 
@@ -337,8 +181,10 @@ export function ShipmentUpload() {
             <Columns
               sheet={sheet}
               busy={working}
-              onBack={checked ? () => setColumns(false) : undefined}
-              onSave={(matched) => void check({ ...sheet, matched }, senderId)}
+              onBack={dryRun ? () => setColumns(false) : undefined}
+              onSave={async (plan) => {
+                if (await upload.check({ ...sheet, plan })) setColumns(false);
+              }}
             />
           ) : dryRun && busy !== "read" ? (
             <Card data-testid="portal-resource-import-review" aria-busy={working || undefined}>
@@ -364,60 +210,46 @@ export function ShipmentUpload() {
                     </ActionButton>
                   ) : null}
                 </div>
-                {sheet && sheet.read.workbookSheets.length > 1 ? <SheetPicker sheet={sheet} disabled={working} onPick={(name) => void choose(sheet.file, name)} /> : null}
+                {sheet ? <SheetPicker names={sheet.read.workbookSheets} value={sheet.read.selectedSheet} disabled={working} onPick={(name) => void choose(sheet.file, name)} /> : null}
                 {dryRun.will_skip ? <p>{t("rows.skip", { count: dryRun.will_skip })}</p> : null}
 
-                {zeroRows.length ? (
+                {noZero.length ? (
                   <Notice
                     tone="warning"
                     icon="phone"
                     actions={
-                      <ActionButton
-                        size="sm"
-                        disabled={working}
-                        onClick={() => {
-                          const fixes = { ...(sheet as Sheet).fixes };
-                          zeroRows.forEach((row) => {
-                            const phone = cellValue(sheet?.rows[row - 1], fixes[row], (sheet as Sheet).matched, "recipient_phone");
-                            fixes[row] = { ...fixes[row], recipient_phone: `0${phone}` };
-                          });
-                          applyFixes(fixes);
-                        }}
-                      >
+                      <ActionButton size="sm" disabled={working} onClick={addZeros}>
                         {t("rows.zeroFix")}
                       </ActionButton>
                     }
                   >
-                    {t("rows.zero", { count: zeroRows.length })}
+                    {t("rows.zero", { count: noZero.length })}
                   </Notice>
                 ) : null}
 
                 {problems.rows.size && sheet ? (
                   <RowProblems
-                    rows={sheet.rows}
                     problems={problems.rows}
-                    isFixed={(row) => isFixed(row)}
+                    isFixed={(row) => upload.isFixed(row)}
                     numberOf={(row) => sheet.numbers[row - 1] ?? row}
-                    matched={sheet.matched}
-                    fixes={sheet.fixes}
-                    services={services}
+                    kit={kit}
                     disabled={working}
-                    onFix={(row, values) => applyFixes({ ...sheet.fixes, [row]: { ...sheet.fixes[row], ...values } })}
+                    onFix={(row, values) => upload.fix({ ...sheet.fixes, [row]: { ...sheet.fixes[row], ...values } })}
                   />
                 ) : null}
                 {problems.unnamed ? <p className="text-ui-danger">{t("rows.unnamed", { count: problems.unnamed })}</p> : null}
-                {(dryRun.blocked_count ?? 0) > 0 && !sheet ? <p>{t("rows.chooseAgain")}</p> : null}
+                {(dryRun.blocked_count ?? 0) > 0 && !sheet ? <p>{t("rows.chooseAgain", { count: dryRun.blocked_count ?? 0 })}</p> : null}
                 {badRows.length && canCreate ? <p className="text-ui-subtle">{t("rows.leaveOut", { count: badRows.length })}</p> : null}
-                {!ready && !badRows.length ? <p>{t("rows.nothing")}</p> : null}
+                {!ready && !dryRun.blocked_count ? <p>{t("rows.nothing")}</p> : null}
 
                 <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
                   {canCreate ? (
-                    <ActionButton kind="main" busy={busy === "create" || state.busy === "start"} disabled={working} onClick={() => void create()} data-testid="portal-resource-import-approve-import">
+                    <ActionButton kind="main" busy={busy === "create" || run.busy === "start"} disabled={working} onClick={() => void upload.create()} data-testid="portal-resource-import-approve-import">
                       {t("create", { count: ready })}
                     </ActionButton>
                   ) : null}
-                  {fixedCount && badRows.length ? (
-                    <ActionButton busy={busy === "check"} disabled={working} onClick={() => void check(sheet as Sheet, senderId)} data-testid="portal-resource-import-rebuild-review">
+                  {upload.fixedCount && badRows.length && sheet ? (
+                    <ActionButton busy={busy === "check"} disabled={working} onClick={() => void upload.check(sheet)} data-testid="portal-resource-import-rebuild-review">
                       {t("rows.checkAgain")}
                     </ActionButton>
                   ) : null}
@@ -437,28 +269,49 @@ export function ShipmentUpload() {
                 onFile={(file) => void choose(file)}
                 testId="portal-resource-import-file-input"
               />
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <ActionButton size="sm" icon="download" onClick={() => void saveTemplate(`${t("templateName")}.xlsx`).catch(setError)}>
-                  {t("template")}
-                </ActionButton>
-              </div>
+              <ActionButton className="mt-3 max-md:w-full" size="sm" icon="download" onClick={() => void saveTemplate(`${t("templateName")}.xlsx`).catch(upload.setError)}>
+                {t("template")}
+              </ActionButton>
             </Card>
           )}
 
-          {leftOutCard}
-          {!dryRun && !columns && !busy ? <FileGuide /> : null}
+          {leftOut}
+          {!dryRun && !columns && !busy && !run.opening ? <FileGuide /> : null}
         </>
       )}
     </Screen>
   );
 }
 
-function SheetPicker({ sheet, disabled, onPick }: { sheet: Sheet; disabled: boolean; onPick: (name: string) => void }) {
+export function OpenFailed({ message, onRetry, onNew }: { message: string; onRetry: () => void; onNew: () => void }) {
   const t = useTranslations("portal.import");
   return (
+    <Notice
+      tone="danger"
+      role="alert"
+      actions={
+        <>
+          <ActionButton size="sm" onClick={onRetry}>
+            {t("retry")}
+          </ActionButton>
+          <ActionButton size="sm" onClick={onNew}>
+            {t("run.again")}
+          </ActionButton>
+        </>
+      }
+    >
+      {message}
+    </Notice>
+  );
+}
+
+export function SheetPicker({ names, value, disabled, onPick }: { names: string[]; value: string; disabled: boolean; onPick: (name: string) => void }) {
+  const t = useTranslations("portal.import");
+  if (names.length < 2) return null;
+  return (
     <Field label={t("sheet")} htmlFor="import-sheet" className="max-w-xs">
-      <select className={fieldClasses} value={sheet.read.selectedSheet} disabled={disabled} onChange={(event) => onPick(event.target.value)} data-testid="portal-resource-import-sheet-select">
-        {sheet.read.workbookSheets.map((name) => (
+      <select className={fieldClasses} value={value} disabled={disabled} onChange={(event) => onPick(event.target.value)} data-testid="portal-resource-import-sheet-select">
+        {names.map((name) => (
           <option key={name} value={name}>
             {name}
           </option>
@@ -468,10 +321,10 @@ function SheetPicker({ sheet, disabled, onPick }: { sheet: Sheet; disabled: bool
   );
 }
 
-/** Which column of the file is what. Shown by itself only when something needed was not recognised. */
-function Columns({ sheet, busy, onBack, onSave }: { sheet: Sheet; busy: boolean; onBack?: () => void; onSave: (matched: Record<string, string>) => void }) {
+/** Which column of the file is what. Opens by itself only when something needed was not recognised. */
+function Columns({ sheet, busy, onBack, onSave }: { sheet: Sheet<Matched>; busy: boolean; onBack?: () => void; onSave: (matched: Matched) => void }) {
   const t = useTranslations("portal.import");
-  const [matched, setMatched] = React.useState(sheet.matched);
+  const [matched, setMatched] = React.useState(sheet.plan);
   const missing = missingFields(matched);
   const example = (key: string) => sheet.rows.map((row) => String(row[matched[key] ?? ""] ?? "").trim()).find(Boolean) ?? "";
   return (
@@ -483,23 +336,21 @@ function Columns({ sheet, busy, onBack, onSave }: { sheet: Sheet; busy: boolean;
       <ul className="divide-y divide-ui-border border-y border-ui-border">
         {SHIPMENT_FIELDS.map((field) => (
           <li key={field.key} className="grid items-center gap-x-3 gap-y-1.5 py-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)]">
-            <label htmlFor={`import-column-${field.key}`} className="font-medium">
-              {t(`fields.${field.key}`)}
-              {field.required && !matched[field.key] ? (
-                <Chip tone="warning" className="ms-2">
-                  {t("columns.needed")}
-                </Chip>
-              ) : null}
-            </label>
+            <span className="flex flex-wrap items-center gap-2">
+              <label htmlFor={`import-column-${field.key}`} className="font-medium">
+                {t(`fields.${field.key}`)}
+              </label>
+              {field.required && !matched[field.key] ? <Chip tone="warning">{t("columns.needed")}</Chip> : null}
+            </span>
             <select
               id={`import-column-${field.key}`}
               className={fieldClasses}
               value={matched[field.key] ?? ""}
               onChange={(event) => {
-                const heading = event.target.value;
+                const name = event.target.value;
                 setMatched((current) => {
-                  const next = Object.fromEntries(Object.entries(current).filter(([key, value]) => key !== field.key && value !== heading));
-                  return heading ? { ...next, [field.key]: heading } : next;
+                  const rest = Object.fromEntries(Object.entries(current).filter(([key, value]) => key !== field.key && value !== name));
+                  return name ? { ...rest, [field.key]: name } : rest;
                 });
               }}
             >
@@ -537,12 +388,12 @@ function FileGuide() {
       <dl className="divide-y divide-ui-border">
         {SHIPMENT_FIELDS.map((field) => (
           <div key={field.key} className="flex flex-wrap gap-x-3 gap-y-0.5 py-2">
-            <dt className="w-48 shrink-0 break-all font-mono text-[13px]">
+            <dt className="w-44 shrink-0 break-all font-mono text-[13px] leading-5">
               <bdi>{field.key}</bdi>
             </dt>
             <dd className="min-w-0 flex-1 basis-40">
               {t(`fields.${field.key}`)}
-              {field.required ? <span className="ms-2 font-medium text-ui-ink">{t("guide.needed")}</span> : null}
+              {field.required ? <span className="ms-2 font-medium">{t("guide.needed")}</span> : null}
               {t.has(`hints.${field.key}`) ? <span className="block text-[13px] text-ui-subtle">{t(`hints.${field.key}`)}</span> : null}
             </dd>
           </div>
