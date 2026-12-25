@@ -44,7 +44,7 @@ import {
 } from '@/components/TimelineLog';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
-import { usePhoneRows } from '../use-phone-rows';
+import { usePhone } from '@/lib/usePhone';
 import { ApplicationDocuments, ApplicationSummary, ApplicationWait, applicationDocumentLabel } from './application-summary';
 import { applicationDocuments, applicationWaitDays } from './application-figures';
 import './fleet.css';
@@ -371,7 +371,7 @@ type QueueRow = DriverApplicationRow & { missing_docs: number; waiting_days: num
 
 export function DriverApplicationsModule() {
   const t = useT();
-  const phone = usePhoneRows();
+  const phone = usePhone();
   const [figure, setFigure] = useState<ApplicationFigure>('total');
   const { isPlatformUser } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
@@ -522,6 +522,7 @@ export function DriverApplicationsModule() {
     () => [
       {
         key: 'full_name',
+        phone: 'row',
         label: t('fleetApplications.columns.applicant'),
         sortable: true,
         filterable: true,

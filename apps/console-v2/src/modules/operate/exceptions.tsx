@@ -379,6 +379,7 @@ export function ExceptionsModule() {
       // operator the policy-resolved next action so they don't have to guess.
       {
         key: 'recommended',
+        phone: 'more',
         label: t('exceptions.columns.recommended'),
         sortable: false,
         filterable: false,
