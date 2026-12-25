@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/render';
 import { Chip } from './Chip';
-import { DataTable } from './DataTable';
+import { DataTable, phoneSlots } from './DataTable';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(resolve(here, '../styles/components.css'), 'utf8')
@@ -21,6 +21,91 @@ function rule(source: string, selector: string) {
   expect(index, selector).toBeGreaterThanOrEqual(0);
   return blocks[index + 1];
 }
+
+function stubPhone() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 720px)',
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
+describe('DataTable two-line phone rows', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const columns = [
+    { key: 'tracking_number', label: 'Tracking', mono: true },
+    { key: 'client', label: 'Client' },
+    { key: 'boxes', label: 'Boxes', type: 'number' as const },
+    { key: 'recipient', label: 'Recipient' },
+    { key: 'cod', label: 'COD', type: 'number' as const, format: 'currency' as const },
+    { key: 'status', label: 'Status' },
+    { key: 'city', label: 'City' },
+  ];
+  const rows = [
+    {
+      id: 'row-1',
+      tracking_number: 'SHP-9381200',
+      client: 'Example',
+      boxes: 2,
+      recipient: 'Test',
+      cod: 5,
+      status: 'Pending',
+      city: 'Riyadh',
+    },
+  ];
+
+  it('places columns by order and lets a column choose its own place', () => {
+    expect(Object.fromEntries(phoneSlots(columns))).toEqual({
+      tracking_number: 'name',
+      client: 'detail',
+      boxes: 'more',
+      recipient: 'detail',
+      cod: 'detail',
+      status: 'status',
+      city: 'more',
+    });
+    const own = phoneSlots([...columns.slice(0, 6), { ...columns[6]!, phone: 'detail' as const }]);
+    expect([own.get('city'), own.get('cod')]).toEqual(['detail', 'more']);
+  });
+
+  it('keeps the table roles, the row actions and the open action', async () => {
+    stubPhone();
+    const open = vi.fn();
+    const { container, getAllByRole, getByRole } = renderWithProviders(
+      <DataTable columns={columns} rows={rows} onRowClick={open} />,
+    );
+    expect(container.querySelector('.dt')).toHaveClass('dt--rows');
+    expect(getByRole('table')).toHaveAttribute('role', 'table');
+    const row = getAllByRole('row')[1]!;
+    expect(row).toHaveAttribute('role', 'row');
+    expect(row.querySelector('[data-phone="name"]')).toHaveTextContent('SHP-9381200');
+    expect(row.querySelector('[data-phone="status"]')).toHaveTextContent('Pending');
+    expect(row.querySelector('.dt-row-actions button')).toBeInTheDocument();
+    row.click();
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'row-1' }));
+  });
+
+  it('stays out of the way when a column draws the whole row', () => {
+    stubPhone();
+    const { container } = renderWithProviders(
+      <DataTable
+        columns={[{ ...columns[0]!, phone: 'row' }, ...columns.slice(1)]}
+        rows={rows}
+        onRowClick={() => {}}
+      />,
+    );
+    expect(container.querySelector('.dt')).not.toHaveClass('dt--rows');
+  });
+
+  it('leaves a table whose rows do not open as a scrolling table', () => {
+    stubPhone();
+    const { container } = renderWithProviders(<DataTable columns={columns} rows={rows} />);
+    expect(container.querySelector('.dt')).not.toHaveClass('dt--rows');
+    expect(container.querySelector('[data-phone]')).toBeNull();
+  });
+});
 
 describe('DataTable phone layout', () => {
   it.each(['en', 'ar'] as const)('renders IDs in the keyboard scroll area in %s', (locale) => {

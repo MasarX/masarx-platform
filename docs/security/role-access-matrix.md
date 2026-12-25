@@ -15,6 +15,8 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Tenant roles and capabilities | `ops_admin` has shipment read and label reprint at tenant scope. `client_admin` has shipment read at client scope and lacks manual-review read, warehouse scan and label reprint capabilities. The FieldOps assigned driver needs the active role and assignment for stop detail. A supervisor can use the tested supervisory path with its scope checks. | [Capability policies][capabilities] and [FieldOps active role checks][fieldops-role] |
 | Platform scope | A platform-scoped identity can read shipments and shipment actions across the organizations in the fixture. Individual operations still apply their capability or role checks. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Client scope | The signed-in client sees its shipments, recipients and shipment actions. Another client's shipments and recipients are excluded, including those in the same tenant. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
+| Shipment create, Portal roles | `sender_user` and `client_admin` hold `shipments.create`. It adds a shipment in the caller's own client or sender scope with recipient, address and cash on delivery. Another sender, another client, another tenant, an inactive sender and a tenant-scoped holder are denied. It gives no edit, amend, cancel, status change or delete. Recipient details entered for a sender are kept separate from other senders' entries for the same phone number. | [Portal sender create pgTAP][portal-create] |
+| Shipment file import, Portal roles | `shipments.create` also accepts a file of shipments. Client and sender come from the session. Columns for status, tracking number, owner and record ids are ignored, and rows only add shipments. A caller reaches only the runs it prepared; another person's run, saved tenant mappings and every other import resource are denied. | [Portal import pgTAP][portal-import] |
 | Sender scope | The signed-in sender sees its shipments and their linked recipients, origin and destination addresses and shipment actions. The fixture excludes another sender's linked rows. | [Scope matrix pgTAP][scope-matrix] and [shipment RLS integration][shipment-rls] |
 | Shipment recipient | `shipment_set_recipient_v1` needs `shipments.write` and the caller's shipment scope, plus `recipients.write` to create a recipient. It refuses `anon`, recipients of another tenant or client, recipients a sender cannot see, and shipments locked for amendment. | [Shipment recipient pgTAP][shipment-recipient] |
 | Pickup window | `pickup_request_reschedule_v1` needs `shipments.write` in the tenant of the request, as creating a pickup request does. It refuses `anon`, client and sender users, another tenant, requests that are no longer open, and requests in a wave that has started. | [Pickup reschedule pgTAP][pickup-reschedule] |
@@ -24,6 +26,7 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Boundary | Allowed and denied on the server | Repository evidence |
 | --- | --- | --- |
 | Manual review | An authenticated tenant sees its own `manual_review_tasks`. The scope test also checks client, sender and platform fixture rows. Resolving a task requires `manual_review.resolve`. The RPC rejects the tested client and allows the tested operations user. | [Tenant isolation][manual-rls], [scope matrix pgTAP][scope-matrix] and [resolve capability][manual-resolve] |
+| Customer change requests | A signed-in `sender_user` with `customer_shipment_changes.request` can open an amend request and read request status only for shipments of its own sender. Another sender in the same tenant and another tenant get the same not-found answer. Client, tenant and platform callers, and `anon`, are denied. The request is a customer change review case that a tenant operator with `manual_review.resolve` decides; the sender cannot decide it, and submitting never writes the shipment. The sender read omits the recipient's input and review reason on recipient requests. | [Sender change request pgTAP][sender-change-request] |
 | Workflows | Authenticated users see workflow runs for their organization. The RLS test denies the second organization's runs. Separate capability checks cover workflow writes. | [Operational RLS integration][ops-rls] and [capability policies][capabilities] |
 | Webhooks | Authenticated reads of inbox entries and sources follow organization scope. The inbox directory denies `anon` SELECT. Receiver intake authorizes the signed request before processing it. | [Operational RLS integration][ops-rls], [sensitive configuration reads][sensitive-rls], [inbox directory grants][inbox-view] and [receiver entry point][receiver-auth] |
 | Labels | Authenticated row visibility follows the shipment's organization. The bundle test denies unrelated sender data. `authenticated` lacks EXECUTE on the renderer invocation helper and `service_role` has it. The renderer's dedicated role has the tested job operations. | [Operational RLS integration][ops-rls], [sender bundle scope][label-sender] and [renderer role grants][renderer-scope] |
@@ -77,6 +80,8 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
 [pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
+[portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql
+[portal-import]: ../../supabase/tests/pgtap/0zz_portal_shipment_import_permission.sql
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
 [public-ci]: ../../.github/workflows/public-ci.yml
 [public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql
@@ -85,6 +90,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [renderer-scope]: ../../supabase/tests/pgtap/0zz_label_renderer_scope.sql
 [renderer-storage]: ../../tests/unit/edge/label-renderer-storage-scope.test.js
 [scope-matrix]: ../../supabase/tests/pgtap/0zb_rls_access_scope_matrix.sql
+[sender-change-request]: ../../supabase/tests/pgtap/0zz_shipment_change_request_sender_v1.sql
 [sensitive-rls]: ../../tests/integration/rls-sensitive-configs.test.js
 [shipment-acl]: ../../supabase/tests/pgtap/rls_shipments.sql
 [shipment-recipient]: ../../supabase/tests/pgtap/0zz_shipment_set_recipient_v1.sql

@@ -212,6 +212,7 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'access_policy.approve',
   'access_policy.request',
   'addresses.write',           // surface uses addresses.read; writes flow via shipments.write
+  'shipments.create',          // Portal senders and client admins; console staff use shipments.write
   'agreements.read',           // see ALIAS_MAP for `service_offerings.read`
   'agreements.write',          // canonical for service_offerings + branches surfaces
   // Surfaced by the Next.js Console. Console V2 hosts no automation marketplace module.

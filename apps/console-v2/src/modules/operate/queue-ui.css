@@ -220,6 +220,24 @@
   }
 }
 
+/* At 400% zoom (320px) the figures stack, so none is out of view sideways. */
+@media (max-width: 340px) {
+  .kpi-strip.figure-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
+  }
+  .figure-strip .kpi {
+    justify-content: space-between;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+  .figure-strip .kpi__label {
+    white-space: normal;
+  }
+}
+
 .phone-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
