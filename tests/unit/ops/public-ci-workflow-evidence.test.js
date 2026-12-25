@@ -803,4 +803,18 @@ describe('public CI workflow contract', () => {
     const job = readWorkflow(path.basename(sample.workflow)).jobs['console-v2-worker'];
     expect(job['timeout-minutes']).toBe(Math.max(3, Math.ceil(sample.jobs['console-v2-worker'].p95_minutes * 1.5)));
   });
+
+  test('loads the database result from the files that ci-gate checks out', () => {
+    const { with: checkout } = workflow.jobs['ci-gate'].steps.find(step => step.id === 'database-policy');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-checkout-'));
+    try {
+      for (const file of checkout['sparse-checkout'].trim().split('\n')) {
+        fs.cpSync(file, path.join(root, file), { recursive: true });
+      }
+      const load = spawnSync(process.execPath, ['-e', "require('./scripts/ci-hosted/database-result.cjs')"], { cwd: root, encoding: 'utf8' });
+      expect(load).toMatchObject({ status: 0, stderr: '' });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
