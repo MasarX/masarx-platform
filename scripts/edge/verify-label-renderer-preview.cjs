@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { TRANSIENT_PULL_ERROR } = require('../ops/ci/cloud-pool-db-local.js');
-const { resolveEdgeRuntimeCacheImage, runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('./runtime-image-contract.cjs');
+const { resolvePreviewRuntimeImage, runtimePlatform, runtimePlatformDigest, verifiedManifest } = require('./runtime-image-contract.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const gateway = path.join(__dirname, 'fixtures/label-renderer-preview');
@@ -153,7 +153,7 @@ async function main(command, directory) {
     }
 
     stage = 'runtime_image';
-    const image = resolveEdgeRuntimeCacheImage(root, { SUPABASE_CLI_VERSION: '2.116.0' }, fs);
+    const image = resolvePreviewRuntimeImage(root, fs);
     const digest = image.split('@')[1];
     if (command) {
       if (command === '--cache-key') {
