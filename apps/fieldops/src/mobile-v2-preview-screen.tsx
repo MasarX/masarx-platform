@@ -427,6 +427,10 @@ import {
   getMobileV2TaskFilterFieldLabel,
   getMobileV2TaskFilterOptionLabel,
   getMobileV2TaskGroupLabel,
+  formatMobileV2ListCount,
+  formatMobileV2ListSubtitle,
+  getMobileV2GroupHint,
+  getMobileV2TaskSortHint,
   getMobileV2TaskSortLabel,
   getMobileV2TaskViewName,
   projectMobileV2PickupMap,
@@ -1320,17 +1324,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     + (routeCodOnly ? 1 : 0)
     + (routeFragileOnly ? 1 : 0)
     + (routeReattemptOnly ? 1 : 0);
-  // Design ScrTasks subtitle (flow-tasks.jsx:492): "<rows> of <tasks>
-  // for <role> · <sort>" — rows is the live filtered count, tasks the
-  // full queue, sort the active saved-view sort.
   const tasksSubtitle = React.useMemo<string>(() => {
     const all = tasksRpcState.kind === "ready" ? tasksRpcState.tasks : [];
-    return strings.header.tasksSub
-      .replace("{visible}", () => formatMobileV2Number(tasksViewResult.rows.length, ctx.locale))
-      .replace("{total}", () => formatMobileV2Number(all.length, ctx.locale))
-      .replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
-      .replace("{sort}", () => getMobileV2TaskSortLabel(tasksSortKey, strings).toLowerCase());
-  }, [tasksRpcState, tasksViewResult, activeRole, localeCode, tasksSortKey, strings, ctx.locale]);
+    return formatMobileV2ListSubtitle({
+      visible: tasksViewResult.rows.length,
+      total: all.length,
+      noun: "taskCount",
+      sort: getMobileV2TaskSortHint(tasksSortKey, strings),
+      strings,
+      locale: ctx.locale,
+    });
+  }, [tasksRpcState, tasksViewResult, tasksSortKey, strings, ctx.locale]);
   const [sortationInductedBoost, setSortationInductedBoost] = React.useState<number>(0);
   // Wave number resolved via mobile_sortation_policy in production;
   // exposed here so the subtitle can render "Cross-dock induction · Wave N".
@@ -4987,18 +4991,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                                                         // onTitlePress below open the Saved Views sheet.
                                                                         : getMobileV2TaskViewName(tasksActiveView.id, tasksActiveView.name, strings)
         }
-        // F8/F10 app-bar title affordances — Tasks / Route render the
-        // saved-view EMOJI glyph INLINE with the name (no icon-disk box),
-        // and the whole title is a pressable that opens the Saved Views
-        // sheet. Mirrors design ScrTasks "⚡ Smart inbox ⌄" / ScrRoute
-        // "🛣 My route ⌄".
-        titleEmoji={
-          activeTabId === "mobile-tasks"
-            ? tasksActiveView.emoji
-            : activeTabId === "mobile-route"
-              ? routeActiveView.emoji
-              : undefined
-        }
+        // Tasks and Route: the whole title opens the Saved views sheet.
         titleDropdown={
           activeTabId === "mobile-tasks" || activeTabId === "mobile-route"
         }
@@ -5021,7 +5014,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               // "<visible stops> of <total stops> · <sort label>". The
               // visible count + sort label are now LIVE — they reflect
               // the active saved view's filter + sort (F8/F9).
-              (routeRpc.data === undefined ? "" : strings.header.routeSub.replace("{visible}", () => headerNumber(routeViewResult.rows.length)).replace("{total}", () => headerNumber(routeTotalStops)).replace("{sort}", () => getMobileV2RouteSortLabel(routeSortKey, strings).toLowerCase()))
+              (routeRpc.data === undefined ? "" : formatMobileV2ListSubtitle({
+                visible: routeViewResult.rows.length,
+                total: routeTotalStops,
+                noun: "stopCount",
+                sort: getMobileV2RouteSortLabel(routeSortKey, strings).toLowerCase(),
+                strings,
+                locale: ctx.locale,
+              }))
             : activeTabId === "mobile-map"
               ? // E2: map subtitle is resolver-driven (route id +
                 // pending count from projectMobileV2RouteMap). Distance
@@ -7568,10 +7568,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? strings.route.filtersCount.replace("{count}", () => formatMobileV2Number(tasksFilterCount, ctx.locale)) : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
-            groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}
+            groupLabel={getMobileV2TaskGroupLabel(tasksGroupKey, strings)}
             sortLabel={getMobileV2TaskSortLabel(tasksSortKey, strings)}
             onTaskPress={(task) => {
               if (task.type === "pickup" || task.action === "pickup" || task.task_id.startsWith("pickup:")) {
@@ -8030,10 +8030,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           name: getMobileV2TaskViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: formatFieldOpsTemplate(strings.savedViewsSheet.viewSummary, {
-            group: getMobileV2TaskGroupLabel(v.group, strings).toLowerCase(),
-            sort: getMobileV2TaskSortLabel(v.sort, strings).toLowerCase(),
-          }, ctx.locale),
+          count: tasksRpcState.kind === "ready"
+            ? formatMobileV2Number(applyMobileV2TaskFilters(tasksRpcState.tasks, v.filters).length, ctx.locale)
+            : undefined,
+          summary: strings.savedViewsSheet.viewSummary
+            .replace("{group}", () => getMobileV2GroupHint(v.group, getMobileV2TaskGroupLabel(v.group, strings), strings))
+            .replace("{sort}", () => getMobileV2TaskSortHint(v.sort, strings)),
         }))}
         activeId={tasksActiveViewId}
         onPick={(id) => {
@@ -8062,6 +8064,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }))}
         filters={tasksFilters}
         activeCount={tasksFilterCount}
+        resultLabel={formatMobileV2ListCount("taskCount", tasksViewResult.rows.length, strings, ctx.locale)}
         onChange={setTasksFilters}
         onApply={() => setTasksSheet(null)}
       />
@@ -8100,10 +8103,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           name: getMobileV2RouteViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: formatFieldOpsTemplate(strings.savedViewsSheet.viewSummary, {
-            group: getMobileV2RouteGroupLabel(v.group, strings).toLowerCase(),
-            sort: getMobileV2RouteSortLabel(v.sort, strings).toLowerCase(),
-          }, ctx.locale),
+          summary: strings.savedViewsSheet.viewSummary
+            .replace("{group}", () => getMobileV2GroupHint(v.group, getMobileV2RouteGroupLabel(v.group, strings), strings))
+            .replace("{sort}", () => getMobileV2RouteSortLabel(v.sort, strings).toLowerCase()),
         }))}
         activeId={routeActiveViewId}
         canDelete={(id) => isMobileV2CustomRouteView({ id })}
@@ -8152,6 +8154,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           reattempt: routeReattemptOnly ? true : undefined,
         }}
         activeCount={routeFilterCount}
+        resultLabel={formatMobileV2ListCount("stopCount", routeViewResult.rows.length, strings, ctx.locale)}
         onChange={(next) => {
           const status = next.status;
           setRouteStatusFilter(Array.isArray(status) ? status : []);

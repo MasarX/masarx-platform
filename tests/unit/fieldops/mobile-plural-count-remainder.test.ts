@@ -47,12 +47,9 @@ const FAMILIES: readonly Family[] = [
   ["header", "returnsReturned", COUNT,
     ["0 مرتجعات", "مرتجعة واحدة", "مرتجعتان", "3 مرتجعات", "11 مرتجعة", "100 مرتجعة"],
     ["1 returned", "2 returned"]],
-  ["shell", "pendingOffline", COUNT,
-    ["0 معلّقات · غير متصل", "معلّقة واحدة · غير متصل", "معلّقتان · غير متصل", "3 معلّقات · غير متصل", "11 معلّقة · غير متصل", "100 معلّقة · غير متصل"],
-    ["1 pending · offline", "2 pending · offline"]],
-  ["shell", "pendingSync", COUNT,
-    ["0 معلّقات · مزامنة", "معلّقة واحدة · مزامنة", "معلّقتان · مزامنة", "3 معلّقات · مزامنة", "11 معلّقة · مزامنة", "100 معلّقة · مزامنة"],
-    ["1 pending · sync", "2 pending · sync"]],
+  ["shell", "savedChanges", COUNT,
+    ["0 تغييرات محفوظة", "تغيير واحد محفوظ", "تغييران محفوظان", "3 تغييرات محفوظة", "11 تغييرًا محفوظًا", "100 تغيير محفوظ"],
+    ["1 change saved", "2 changes saved"]],
   ["shell", "tabPending", (count) => ({ label: "Tab", count: String(count) }),
     ["Tab، 0 معلّقات", "Tab، معلّقة واحدة", "Tab، معلّقتان", "Tab، 3 معلّقات", "Tab، 11 معلّقة", "Tab، 100 معلّقة"],
     ["Tab, 1 pending", "Tab, 2 pending"]],
@@ -100,8 +97,7 @@ const FAMILIES: readonly Family[] = [
 
 // Each caller picks its family's form from the count it shows.
 const CALLERS: ReadonlyArray<readonly [string, string]> = [
-  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count)'],
-  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count)'],
+  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "savedChanges", locale ?? "en", count)'],
   ["src/mobile-v2-shell.tsx", 'selectFieldOpsPluralForm(shellStrings, "tabPending", ctx.locale, badgeCount)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "pickupsSub", ctx.locale, expected)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "returnsFailed", ctx.locale, liveReturns.failed.length)'],
@@ -178,16 +174,16 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       resolveSyncBannerState({ online: false, syncing: false, queueCount: count }, strings.shell, locale).label;
     const arabic = [1, 2, 3, 11, 100].map((count) => offline(count, "ar-SA", AR_STRINGS));
     expect(arabic).toEqual([
-      "معلّقة واحدة · غير متصل",
-      "معلّقتان · غير متصل",
-      "٣ معلّقات · غير متصل",
-      "١١ معلّقة · غير متصل",
-      "١٠٠ معلّقة · غير متصل",
+      "غير متصل، تغيير واحد محفوظ",
+      "غير متصل، تغييران محفوظان",
+      "غير متصل، ٣ تغييرات محفوظة",
+      "غير متصل، ١١ تغييرًا محفوظًا",
+      "غير متصل، ١٠٠ تغيير محفوظ",
     ]);
     for (const label of arabic) expect(label).not.toMatch(/[0-9]/);
     expect(resolveSyncBannerState({ online: true, syncing: false, queueCount: 2 }, AR_STRINGS.shell, "ar-SA").label)
-      .toBe("معلّقتان · مزامنة");
-    expect([1, 2].map((count) => offline(count, "en-SA", EN_STRINGS))).toEqual(["1 pending · offline", "2 pending · offline"]);
+      .toBe("لم تُرسل بعد، تغييران محفوظان");
+    expect([1, 2].map((count) => offline(count, "en-SA", EN_STRINGS))).toEqual(["Offline, 1 change saved", "Offline, 2 changes saved"]);
   });
 
   test.each(CALLERS)("%s: %s picks the form from its count", (file, call) => {

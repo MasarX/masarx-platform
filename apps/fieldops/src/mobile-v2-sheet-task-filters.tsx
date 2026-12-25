@@ -1,12 +1,5 @@
-// Mobile V2 Filters sheet — pixel-faithful port of design source
-// flow-tasks.jsx SheetTaskFilters / flow-route.jsx SheetFilters. One
-// section per filter field: enum fields render a wrap of toggle chips,
-// bool fields render a label + switch. Apply (primary) + Clear
-// (secondary) live in the FxSheet footer band.
-//
-// Audit F9: the Tasks "Filters" chip + Route "Filters" chip were
-// toast-only stubs. They now open this sheet, and the selections
-// actually filter the list.
+// Mobile V2 Filters sheet for Tasks and Route: choice pills per field, then the
+// on/off filters in one card. Choices apply live; the button closes the sheet.
 
 import * as React from "react";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
@@ -15,23 +8,29 @@ import { createFieldOpsText } from "./mobile-v2-text";
 import {
   formatFieldOpsTemplate,
   getStrings,
-  resolveDirectionForLocale,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
 } from "./i18n";
-import { FxButton, FxChip, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { FxButton, FxChipButton, FxListCard, FxListRow, FxRow, FxSectionHead, FxSwitchTrack } from "./mobile-v2-primitives";
+import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
+  MOBILE_V2_TYPE_SIZES,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
+
+const BOOL_FIELD_LOOK: Readonly<Record<string, { readonly icon: MobileV2IconName; readonly tone: FxChipTone }>> = {
+  cod: { icon: "cash", tone: "accent" },
+  fragile: { icon: "package", tone: "info" },
+  reattempt: { icon: "refresh", tone: "warning" },
+};
 
 export interface MobileV2FilterEnumOption {
   readonly value: string;
@@ -59,6 +58,8 @@ export interface MobileV2TaskFiltersSheetProps {
   readonly fields: ReadonlyArray<MobileV2FilterFieldSpec>;
   readonly filters: MobileV2FilterState;
   readonly activeCount: number;
+  /** What the filters leave, such as "4 tasks"; named in the subtitle and the button. */
+  readonly resultLabel?: string;
   readonly onChange: (next: MobileV2FilterState) => void;
   /** Apply CTA — host closes the sheet (the filter state is already live). */
   readonly onApply: () => void;
@@ -74,8 +75,13 @@ export function MobileV2TaskFiltersSheet(
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).taskFiltersSheet;
-  const writingDirection = resolveDirectionForLocale(locale);
   const activeCountLabel = formatMobileV2Number(props.activeCount, displayLocale);
+
+  const activeSubtitle = formatFieldOpsTemplate(
+    selectFieldOpsPluralForm(copy, "activeSubtitle", displayLocale, props.activeCount),
+    { count: activeCountLabel },
+    displayLocale,
+  );
 
   const toggleEnum = (key: string, value: string): void => {
     const cur = filters[key];
@@ -102,16 +108,15 @@ export function MobileV2TaskFiltersSheet(
       visible={props.visible}
       onClose={props.onClose}
       title={props.title ?? copy.defaultTitle}
-      subtitle={formatFieldOpsTemplate(
-        selectFieldOpsPluralForm(copy, "activeSubtitle", displayLocale, props.activeCount),
-        { count: activeCountLabel },
-        displayLocale,
-      )}
+      subtitle={props.resultLabel === undefined
+        ? activeSubtitle
+        : copy.subtitleWithResult.replace("{active}", () => activeSubtitle).replace("{result}", () => props.resultLabel ?? "")}
       style={props.style}
       secondary={
         <FxButton
           theme={theme}
-          variant="ghost"
+          variant="soft"
+          size="lg"
           full
           onPress={() => props.onChange({})}
           accessibilityLabel={copy.clearAllA11y}
@@ -123,129 +128,68 @@ export function MobileV2TaskFiltersSheet(
         <FxButton
           theme={theme}
           variant="primary"
+          size="lg"
           full
           icon="check"
           onPress={props.onApply}
           accessibilityLabel={copy.applyA11y}
         >
-          {copy.applyCta}
+          {props.resultLabel === undefined ? copy.applyCta : copy.showCta.replace("{result}", () => props.resultLabel ?? "")}
         </FxButton>
       }
     >
-      <View style={{ marginHorizontal: -MOBILE_V2_SPACING["3xl"] }}>
-        {props.fields.map((field) => (
-          <View
-            key={field.key}
-            style={{
-              paddingTop: MOBILE_V2_SPACING.lg,
-              paddingBottom: MOBILE_V2_SPACING["3xl"],
-              paddingHorizontal: 16,
-              borderBottomWidth: 1,
-              borderBottomColor: theme.border,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 11,
-                color: theme.muted,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                letterSpacing: 0.6,
-                textTransform: "uppercase",
-                marginBottom: MOBILE_V2_SPACING.lg,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {field.label}
-            </Text>
-            {field.kind === "enum" ? (
-              <FxRow gap={MOBILE_V2_SPACING.md} wrap>
-                {(field.options ?? []).map((o) => {
-                  const cur = filters[field.key];
-                  const on = Array.isArray(cur) && cur.includes(o.value);
-                  return (
-                    <Pressable
-                      key={o.value}
-                      onPress={() => toggleEnum(field.key, o.value)}
-                      accessibilityRole="button"
-                      accessibilityLabel={formatFieldOpsTemplate(
-                        copy.optionA11y,
-                        { field: field.label, option: o.label },
-                        displayLocale,
-                      )}
-                      accessibilityState={{ selected: on }}
-                    >
-                      <FxChip
-                        theme={theme}
-                        tone={on ? "accent" : "neutral"}
-                        dense
-                        icon={on ? "check" : undefined}
-                      >
-                        {o.label}
-                      </FxChip>
-                    </Pressable>
-                  );
-                })}
-                {(field.options ?? []).length === 0 ? (
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {copy.noOptions}
-                  </Text>
-                ) : null}
-              </FxRow>
-            ) : (
-              <FxRow justify="space-between" align="center">
-                <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                  <FxIcon name="cash" size={16} color={theme.muted} />
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {field.label}
-                  </Text>
-                </FxRow>
-                {/* Switch — design SheetTaskFilters bool toggle (44×26 track). */}
+      <View style={{ rowGap: MOBILE_V2_SPACING["4xl"] }}>
+        {props.fields.filter((field) => field.kind === "enum").map((field) => (
+          <View key={field.key} style={{ rowGap: MOBILE_V2_SPACING.lg }}>
+            <FxSectionHead theme={theme} label={field.label} style={{ paddingVertical: 0 }} />
+            <FxRow gap={MOBILE_V2_SPACING.lg} wrap>
+              {(field.options ?? []).map((o) => {
+                const cur = filters[field.key];
+                return (
+                  <FxChipButton
+                    key={o.value}
+                    theme={theme}
+                    label={o.label}
+                    active={Array.isArray(cur) && cur.includes(o.value)}
+                    selectable
+                    onPress={() => toggleEnum(field.key, o.value)}
+                    accessibilityLabel={formatFieldOpsTemplate(copy.optionA11y, { field: field.label, option: o.label }, displayLocale)}
+                  />
+                );
+              })}
+              {(field.options ?? []).length === 0 ? (
+                <Text style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}>
+                  {copy.noOptions}
+                </Text>
+              ) : null}
+            </FxRow>
+          </View>
+        ))}
+        {props.fields.some((field) => field.kind === "bool") ? (
+          <FxListCard theme={theme}>
+            {props.fields.filter((field) => field.kind === "bool").map((field) => {
+              const on = filters[field.key] === true;
+              const look = BOOL_FIELD_LOOK[field.key];
+              return (
                 <Pressable
+                  key={field.key}
                   onPress={() => toggleBool(field.key)}
                   accessibilityRole="switch"
                   accessibilityLabel={field.label}
-                  accessibilityState={{ checked: filters[field.key] === true }}
-                  style={{
-                    width: 44,
-                    height: 26,
-                    borderRadius: 13,
-                    backgroundColor:
-                      filters[field.key] === true ? theme.accent : theme.surfaceAlt,
-                    justifyContent: "center",
-                  }}
+                  accessibilityState={{ checked: on }}
                 >
-                  <View
-                    style={{
-                      position: "absolute",
-                      top: 3,
-                      left: filters[field.key] === true ? 21 : 3,
-                      width: 20,
-                      height: 20,
-                      borderRadius: 10,
-                      backgroundColor: "#FFFFFF",
-                    }}
+                  <FxListRow
+                    theme={theme}
+                    icon={look?.icon ?? "filter"}
+                    tone={look?.tone}
+                    title={field.label}
+                    right={<FxSwitchTrack theme={theme} on={on} />}
                   />
                 </Pressable>
-              </FxRow>
-            )}
-          </View>
-        ))}
+              );
+            })}
+          </FxListCard>
+        ) : null}
       </View>
     </MobileV2BottomSheet>
   );

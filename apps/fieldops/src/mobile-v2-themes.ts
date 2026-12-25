@@ -184,10 +184,8 @@ export const MOBILE_V2_FONT_MONO =
 export const MOBILE_V2_TYPE_SIZES = Object.freeze({
   appBarTitle: 17,
   appBarSubtitle: 12,
-  /** Bottom-sheet header title — design `FxSheet` (app-shell.jsx:294) uses 15, not the 17 app-bar size. */
-  sheetTitle: 15,
-  /** Bottom-sheet header subtitle — design `FxSheet` (app-shell.jsx:295) uses 11. */
-  sheetSubtitle: 11,
+  sheetTitle: 17,
+  sheetSubtitle: 13,
   sectionHead: 11,
   body: 13,
   bodyStrong: 14,

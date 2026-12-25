@@ -267,9 +267,8 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     test("the Saved Views title button's name is the visible title, then the subtitle, then the action", () => {
       // Catalog values, as the Route screen builds them for its default saved view.
       const title = getMobileV2RouteViewName("route", "route", strings);
-      const sub = strings.header.routeSub
-        .replace("{visible}", () => "3")
-        .replace("{total}", () => "5")
+      const sub = strings.header.listSub
+        .replace("{count}", () => "5")
         .replace("{sort}", () => getMobileV2RouteSortLabel("sequence", strings).toLowerCase());
       expect(title).not.toBe("route");
       const bar = appBarTree(locale, { title, sub, onMenu: () => undefined, onTitlePress: () => undefined });

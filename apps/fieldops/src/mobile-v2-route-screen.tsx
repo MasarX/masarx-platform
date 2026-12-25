@@ -12,7 +12,6 @@ import {
   Pressable,
   ScrollView,
   Text as NativeText,
-  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
@@ -20,14 +19,16 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
-import { FxButton, FxChip, FxChipButton, FxRow, FxStatusDot } from "./mobile-v2-primitives";
+import { FxButton, FxChip, FxChipButton, FxGroupHead, FxListCard, FxRow, FxSearchBar } from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
+import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
 import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
 import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
+  MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
@@ -141,15 +142,15 @@ type TaskViewStrings = FieldOpsStrings["taskViews"];
 
 // The status chip reuses the route status labels the group headers use.
 const STATUS_META: Readonly<
-  Record<MobileV2RouteStopStatus, { readonly labelKey: keyof TaskViewStrings; readonly tone: FxChipTone }>
+  Record<MobileV2RouteStopStatus, { readonly labelKey: keyof TaskViewStrings; readonly tone: FxChipTone; readonly icon?: MobileV2IconName }>
 > = Object.freeze({
   pending: Object.freeze({ labelKey: "statusPending", tone: "neutral" }),
   // Design canvas ScrRoute: the active stop chip reads "In progress", not "Current".
-  current: Object.freeze({ labelKey: "statusCurrent", tone: "accent" }),
-  done: Object.freeze({ labelKey: "statusDone", tone: "success" }),
-  failed: Object.freeze({ labelKey: "statusFailed", tone: "danger" }),
+  current: Object.freeze({ labelKey: "statusCurrent", tone: "info" }),
+  done: Object.freeze({ labelKey: "statusDone", tone: "success", icon: "check" }),
+  failed: Object.freeze({ labelKey: "statusFailed", tone: "danger", icon: "x" }),
   partial: Object.freeze({ labelKey: "statusPartial", tone: "warning" }),
-  sla: Object.freeze({ labelKey: "statusSla", tone: "warning" }),
+  sla: Object.freeze({ labelKey: "statusSla", tone: "danger", icon: "alert" }),
 });
 
 function StopRow(props: {
@@ -164,8 +165,8 @@ function StopRow(props: {
   const codCurrency = stop.codCurrency ?? null;
   const isCurrent = stop.status === "current";
   const isDone = stop.status === "done";
+  const isLate = stop.status === "sla" || stop.status === "failed";
   const statusMeta = STATUS_META[stop.status];
-  const statusDotKind = stop.status === "partial" ? "sla" : stop.status;
   return (
     <Pressable
       onPress={props.onPress}
@@ -176,38 +177,34 @@ function StopRow(props: {
         props.locale,
       )}
       style={{
-        backgroundColor: isCurrent ? t.accentSoft : t.surface,
-        paddingHorizontal: 16,
-        paddingVertical: compact ? 8 : 14,
+        minHeight: compact ? 48 : 56,
+        backgroundColor: isCurrent ? t.accentSoft : undefined,
+        paddingStart: 11,
+        paddingEnd: MOBILE_V2_SPACING["3xl"],
+        paddingVertical: compact ? MOBILE_V2_SPACING.lg : MOBILE_V2_SPACING["2xl"],
         borderStartWidth: 3,
-        borderStartColor: isCurrent ? t.accent : "transparent",
+        borderStartColor: isCurrent ? t.accent : isLate ? t.danger : "transparent",
+        justifyContent: "center",
       }}
     >
       <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
-        <View style={{ width: 32, alignItems: "center" }}>
-          <Text
-            style={{
-              fontSize: compact ? 14 : 18,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-              fontFamily: MOBILE_V2_FONT_MONO,
-              color: isDone ? t.muted : t.ink,
-              textDecorationLine: isDone ? "line-through" : "none",
-              lineHeight: compact ? 14 : 18,
-            }}
-          >
-            {formatMobileV2Number(stop.seq, props.locale, { minimumIntegerDigits: 2 })}
-          </Text>
-          {!compact ? (
-            <View style={{ marginTop: MOBILE_V2_SPACING["4xl"] }}>
-              <FxStatusDot theme={t} kind={statusDotKind} />
-            </View>
-          ) : null}
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <FxRow justify="space-between" align="center">
+        <Text
+          style={{
+            minWidth: 22,
+            textAlign: "center",
+            fontSize: compact ? 15 : 17,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+            fontFamily: MOBILE_V2_FONT_MONO,
+            color: isDone ? t.mutedSoft : t.ink,
+          }}
+        >
+          {formatMobileV2Number(stop.seq, props.locale, { minimumIntegerDigits: 2 })}
+        </Text>
+        <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
+          <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
             <Text
               style={{
-                fontSize: compact ? 13 : 14,
+                fontSize: 15,
                 fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                 color: t.ink,
                 fontFamily: MOBILE_V2_FONT_SANS,
@@ -220,10 +217,10 @@ function StopRow(props: {
             </Text>
             <Text
               style={{
-                fontSize: 11,
-                color: t.muted,
+                fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                color: t.ink,
                 fontFamily: MOBILE_V2_FONT_MONO,
-                marginLeft: MOBILE_V2_SPACING.lg,
               }}
             >
               {stop.sla}
@@ -231,35 +228,33 @@ function StopRow(props: {
           </FxRow>
           {!compact ? (
             <Text
-              style={{
-                fontSize: 12,
-                color: t.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                marginTop: MOBILE_V2_SPACING.xs,
-              }}
+              style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}
               numberOfLines={1}
             >
               {stop.address}
             </Text>
           ) : null}
           {!compact ? (
-            <FxRow gap={MOBILE_V2_SPACING.sm} wrap style={{ marginTop: MOBILE_V2_SPACING.md }}>
-              <FxChip theme={t} tone={statusMeta.tone} dense>
-                {strings.taskViews[statusMeta.labelKey]}
-              </FxChip>
+            <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ marginTop: MOBILE_V2_SPACING.xs }}>
+              {/* A stop still to do is the plain case, so it carries no status chip. */}
+              {stop.status !== "pending" ? (
+                <FxChip theme={t} tone={statusMeta.tone} icon={statusMeta.icon}>
+                  {strings.taskViews[statusMeta.labelKey]}
+                </FxChip>
+              ) : null}
               {stop.cod > 0 ? (
-                <FxChip theme={t} tone={codCurrency === null ? "warning" : "accent"} icon="cash" dense mono>
+                <FxChip theme={t} tone={isDone ? "neutral" : codCurrency === null ? "warning" : "accent"} icon="cash" mono>
                   {codCurrency === null ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
                     : formatMobileV2CurrencyCompact(stop.cod, codCurrency, { grouped: false, locale: props.locale, exact: true })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
-                <FxChip theme={t} tone="info" icon="package" dense>
+                <FxChip theme={t} icon="package">
                   {strings.route.fragile}
                 </FxChip>
               ) : null}
               {stop.attempts > 1 ? (
-                <FxChip theme={t} tone="warning" icon="refresh" dense mono>
+                <FxChip theme={t}>
                   {strings.route.attempt.replace("{count}", formatMobileV2Number(stop.attempts, props.locale))}
                 </FxChip>
               ) : null}
@@ -272,13 +267,13 @@ function StopRow(props: {
             </Text>
           ) : null}
         </View>
-        <FxIcon name="chevron-right" size={18} color={t.muted} />
+        <FxIcon name="chevron-right" size={16} color={t.muted} />
       </FxRow>
     </Pressable>
   );
 }
 
-/** Edge-to-edge stacked stop rows over a 1px border divider — design `StopRows`. */
+/** One card of stop rows. */
 function StopRows(props: {
   readonly theme: MobileV2Theme;
   readonly stops: ReadonlyArray<MobileV2RouteStop>;
@@ -288,7 +283,7 @@ function StopRows(props: {
   readonly onSelectStop?: (id: string) => void;
 }): React.ReactElement {
   return (
-    <View style={{ backgroundColor: props.theme.border, rowGap: 1 }}>
+    <FxListCard theme={props.theme}>
       {props.stops.map((s) => (
         <StopRow
           key={s.id}
@@ -300,7 +295,7 @@ function StopRows(props: {
           onPress={() => props.onSelectStop?.(s.id)}
         />
       ))}
-    </View>
+    </FxListCard>
   );
 }
 
@@ -327,13 +322,12 @@ function RouteManifestStrip(props: {
         .replace("{scanOut}", summary.scanOutLabel)
         .replace("{departure}", summary.departureLabel)}
       style={{
-        marginTop: MOBILE_V2_SPACING.md,
-        padding: MOBILE_V2_SPACING.lg,
+        padding: MOBILE_V2_SPACING["3xl"],
         borderWidth: 1,
-        borderColor: theme.border,
-        borderRadius: 12,
+        borderColor: theme.borderStrong,
+        borderRadius: MOBILE_V2_RADII.card,
         backgroundColor: theme.surface,
-        rowGap: MOBILE_V2_SPACING.md,
+        rowGap: MOBILE_V2_SPACING.xl,
       }}
     >
       <FxRow align="center" gap={MOBILE_V2_SPACING.md}>
@@ -343,8 +337,8 @@ function RouteManifestStrip(props: {
           style={{
             flex: 1,
             color: theme.ink,
-            fontSize: 12,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+            fontSize: 15,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
             fontFamily: MOBILE_V2_FONT_SANS,
           }}
         >
@@ -352,17 +346,16 @@ function RouteManifestStrip(props: {
         </Text>
       </FxRow>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: MOBILE_V2_SPACING.sm }}>
-        <FxChip theme={theme} tone="neutral" icon="shield" dense>
+        <FxChip theme={theme} tone="neutral" icon="shield">
           {summary.assignmentLabel}
         </FxChip>
-        <FxChip theme={theme} tone={scanTone} icon="scan" dense>
+        <FxChip theme={theme} tone={scanTone} icon="scan">
           {summary.scanOutLabel}
         </FxChip>
         <FxChip
           theme={theme}
           tone={departureTone}
           icon={summary.departed ? "check" : "navigate"}
-          dense
         >
           {summary.departureLabel}
         </FxChip>
@@ -407,91 +400,24 @@ export function MobileV2RouteScreen(
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
-        {/* Search + filter chip strip (sticky-style; consumer wraps in sticky if
-            needed). The in-body title row (active-view picker + map icon + "X of
-            Y · sort" subtitle) is stripped — the gallery / host ScreenShell now
-            renders the title via FxAppBar. Note: `activeView.emoji`, the map
-            chevron, and the open-map icon used to live in this title row; the
-            host can re-surface them via the AppBar `right` prop or by wiring
-            `onOpenViews` / `onOpenMap` from outside the screen. */}
-        <View
-          style={{
-            backgroundColor: theme.bg,
-            paddingHorizontal: 16,
-            paddingTop: 14,
-            paddingBottom: 8,
-            borderBottomColor: theme.border,
-            borderBottomWidth: 1,
-          }}
-        >
-          {/* Search bar — a real editable TextInput bound to searchValue
-              (design FxSearchBar flow-network.jsx:16-27). U2 fix: was a
-              static Text placeholder that could not be typed into. The
-              TextInput's own paddingVertical preserves the prior 9px
-              search-bar height so the visual baseline is unchanged. */}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              backgroundColor: theme.surfaceAlt,
-              borderColor: theme.border,
-              borderWidth: 1,
-              borderRadius: 12,
-              paddingLeft: 12,
-              columnGap: MOBILE_V2_SPACING.md,
-              overflow: "hidden",
-            }}
-          >
-            <FxIcon name="search" size={16} color={theme.muted} />
-            <TextInput
-              value={props.searchValue}
-              onChangeText={props.onSearchChange}
-              placeholder={s.searchPlaceholder}
-              placeholderTextColor={theme.muted}
-              autoCorrect={false}
-              returnKeyType="search"
-              clearButtonMode="while-editing"
-              accessibilityLabel={s.searchLabel}
-              style={{
-                flex: 1,
-                fontSize: 13,
-                paddingVertical: 9,
-                color: theme.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            />
-            {/* Design FxSearchBar (flow-network.jsx:16-25) renders the scan
-                affordance as a solid accent-filled pill: theme.accent
-                background, accentInk text, borderRadius 8, padded. */}
-            <Pressable
-              onPress={props.onOpenScan}
-              accessibilityRole="button"
-              accessibilityLabel={strings.detail.scanParcel}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                columnGap: MOBILE_V2_SPACING.md,
-                backgroundColor: theme.accent,
-                height: 32,
-                borderRadius: 8,
-                paddingHorizontal: MOBILE_V2_SPACING.xl,
-              }}
-            >
-              <FxIcon name="scan" size={14} color={theme.accentInk} stroke={2.4} />
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.accentInk,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {strings.detail.scanParcel}
-              </Text>
-            </Pressable>
-          </View>
+      <ScrollView
+        contentContainerStyle={{
+          padding: MOBILE_V2_SPACING["4xl"],
+          paddingTop: MOBILE_V2_SPACING["3xl"],
+          paddingBottom: MOBILE_V2_SPACING["6xl"],
+          rowGap: MOBILE_V2_SPACING["2xl"],
+        }}
+      >
+          <FxSearchBar
+            theme={theme}
+            value={props.searchValue}
+            onChangeText={props.onSearchChange}
+            placeholder={s.searchPlaceholder}
+            accessibilityLabel={s.searchLabel}
+            scanLabel={strings.tasksScreen.scan}
+            scanAccessibilityLabel={strings.detail.scanParcel}
+            onScan={props.onOpenScan}
+          />
 
           {props.manifestSummary ? (
             <RouteManifestStrip
@@ -507,15 +433,12 @@ export function MobileV2RouteScreen(
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              columnGap: MOBILE_V2_SPACING.md,
-              paddingVertical: MOBILE_V2_SPACING.sm,
-            }}
-            style={{ marginTop: MOBILE_V2_SPACING.sm }}
+            contentContainerStyle={{ columnGap: MOBILE_V2_SPACING.lg, paddingHorizontal: MOBILE_V2_SPACING["4xl"] }}
+            style={{ marginHorizontal: -MOBILE_V2_SPACING["4xl"], flexGrow: 0 }}
           >
             <FxChipButton
               theme={theme}
-              icon="filter"
+              icon="sliders"
               label={filterCount > 0 ? s.filtersCount.replace("{count}", formatMobileV2Number(filterCount, props.locale)) : strings.tasksScreen.filters}
               active={filterCount > 0}
               onPress={props.onOpenFilters}
@@ -523,15 +446,15 @@ export function MobileV2RouteScreen(
             />
             <FxChipButton
               theme={theme}
-              icon="list"
-              label={s.groupChip.replace("{label}", props.groupLabel)}
+              icon="layers"
+              label={props.groupLabel}
               onPress={props.onOpenGroup}
               accessibilityLabel={s.groupBy}
             />
             <FxChipButton
               theme={theme}
               icon="chevron-down"
-              label={strings.tasksScreen.sortChip.replace("{label}", props.sortLabel)}
+              label={props.sortLabel}
               onPress={props.onOpenSort}
               accessibilityLabel={s.sortBy}
             />
@@ -553,7 +476,6 @@ export function MobileV2RouteScreen(
               />
             ) : null}
           </ScrollView>
-        </View>
 
         {/* Empty state OR stacked stop rows */}
         {rows.length === 0 ? (
@@ -584,7 +506,7 @@ export function MobileV2RouteScreen(
             </StatusText>
             <Text
               style={{
-                fontSize: 12,
+                fontSize: MOBILE_V2_TYPE_SIZES.body,
                 color: theme.muted,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 textAlign: "center",
@@ -606,40 +528,14 @@ export function MobileV2RouteScreen(
             </FxButton>
           </View>
         ) : groups !== undefined && groups.length > 0 ? (
-          // Grouped sections — design flow-route.jsx:54-65: per-group
-          // uppercase label + count chip + chevron, then the group's
-          // stop rows. Mirrors the working Tasks precomputedGroups path.
-          <View>
+          <View style={{ rowGap: MOBILE_V2_SPACING["4xl"] }}>
             {groups.map((group) => (
-              <View key={group.key}>
-                <FxRow
-                  justify="space-between"
-                  align="center"
-                  style={{
-                    paddingTop: 14,
-                    paddingBottom: MOBILE_V2_SPACING.md,
-                    paddingHorizontal: 16,
-                  }}
-                >
-                  <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                        letterSpacing: 0.8,
-                        textTransform: "uppercase",
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {group.label}
-                    </Text>
-                    <FxChip theme={theme} dense mono>
-                      {formatMobileV2Number(group.rows.length, props.locale)}
-                    </FxChip>
-                  </FxRow>
-                  <FxIcon name="chevron-down" size={16} color={theme.muted} />
-                </FxRow>
+              <View key={group.key} style={{ rowGap: MOBILE_V2_SPACING.lg }}>
+                <FxGroupHead
+                  theme={theme}
+                  label={group.label}
+                  count={formatMobileV2Number(group.rows.length, props.locale)}
+                />
                 <StopRows
                   theme={theme}
                   stops={group.rows}

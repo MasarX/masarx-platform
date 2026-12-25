@@ -175,8 +175,7 @@ describe.each(TODAY_LOCALES)("shell and map in %s", (locale, strings, d) => {
 
   test("the sync banner shows the queued count in the label and the chip", () => {
     renderIn(locale, React.createElement(SyncBanner, { online: false, syncing: false, queueCount: 47 }));
-    expect(shown()).toContain(strings.shell.pendingOfflineMany.replace("{count}", d.parcels));
-    expect(shown()).toContain(strings.shell.queuedRequests.replace("{count}", d.parcels));
+    expect(shown()).toContain(strings.shell.savedChangesMany.replace("{count}", d.parcels));
   });
 
   test("the tab badge and the tab label show the pending count", () => {

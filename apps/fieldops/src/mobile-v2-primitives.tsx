@@ -11,6 +11,7 @@ import {
   type PressableProps,
   StyleSheet,
   Text as NativeText,
+  TextInput,
   type TextProps,
   View,
   type StyleProp,
@@ -165,7 +166,7 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     ? {
         background: props.theme.surfaceAlt,
         foreground: props.theme.muted,
-        border: props.theme.border,
+        border: props.theme.borderStrong,
       }
     : baseColors;
 
@@ -174,13 +175,16 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     borderColor: colors.border,
     borderWidth:
       variant === "ghost" ||
+      variant === "soft" ||
       variant === "outline-accent" ||
       variant === "outline-danger" ||
       isVisuallyDisabled
         ? 1
         : 0,
     borderRadius: geom.borderRadius,
-    height: geom.height,
+    // A long or translated label wraps and grows the button instead of being cut.
+    minHeight: geom.height,
+    paddingVertical: MOBILE_V2_SPACING.sm,
     paddingHorizontal: geom.paddingHorizontal,
     flexDirection: "row",
     alignItems: "center",
@@ -194,6 +198,8 @@ export function FxButton(props: FxButtonProps): React.ReactElement {
     fontSize: geom.fontSize,
     fontFamily: props.mono === true ? MOBILE_V2_FONT_MONO : MOBILE_V2_FONT_SANS,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+    flexShrink: 1,
+    textAlign: "center",
   };
 
   const content = (
@@ -443,9 +449,11 @@ export function FxChip(props: FxChipProps): React.ReactElement {
 
 export interface FxChipButtonProps {
   readonly theme: MobileV2Theme;
-  readonly icon: MobileV2IconName;
+  readonly icon?: MobileV2IconName;
   readonly label: string;
   readonly active?: boolean;
+  /** Announce `active` as the selected state of a choice, not only by colour. */
+  readonly selectable?: boolean;
   readonly tone?: "accent" | "neutral";
   readonly onPress?: () => void;
   readonly accessibilityLabel: string;
@@ -455,31 +463,34 @@ export function FxChipButton(props: FxChipButtonProps): React.ReactElement {
   const t = props.theme;
   const isActive = props.active === true;
   const isAccent = props.tone === "accent";
-  const bg = isActive ? t.accent : isAccent ? t.accentSoft : t.surface;
-  const fg = isActive ? t.accentInk : isAccent ? t.accent : t.ink;
-  const bd = isActive ? "transparent" : isAccent ? "transparent" : t.border;
+  const on = isActive || isAccent;
+  const bg = on ? t.accentSoft : t.surface;
+  const fg = on ? t.accent : t.ink;
+  const bd = on ? t.accent : t.borderStrong;
   return (
     <Pressable
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={props.selectable === true ? { selected: isActive } : undefined}
       style={{
         flexDirection: "row",
         alignItems: "center",
-        columnGap: MOBILE_V2_SPACING.md,
-        paddingHorizontal: 11,
-        paddingVertical: 7,
+        columnGap: MOBILE_V2_SPACING.lg,
+        minHeight: MIN_TOUCH_TARGET_PX,
+        paddingHorizontal: 13,
         borderRadius: 999,
         backgroundColor: bg,
         borderColor: bd,
         borderWidth: 1,
       }}
     >
-      <FxIcon name={props.icon} size={13} color={fg} />
+      {props.icon !== undefined ? <FxIcon name={props.icon} size={16} color={fg} /> : null}
       <Text
+        numberOfLines={1}
         style={{
           color: fg,
-          fontSize: 12,
+          fontSize: MOBILE_V2_TYPE_SIZES.body,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
           fontFamily: MOBILE_V2_FONT_SANS,
         }}
@@ -509,12 +520,12 @@ export function FxField(props: FxFieldProps): React.ReactElement {
     <View style={{ rowGap: 6 }}>
       <Text
         style={{
-          fontSize: 11,
+          fontSize: MOBILE_V2_TYPE_SIZES.label,
           color: t.muted,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          letterSpacing: 0.6,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+          letterSpacing: 0.8,
           textTransform: "uppercase",
-          fontFamily: MOBILE_V2_FONT_SANS,
+          fontFamily: MOBILE_V2_FONT_MONO,
         }}
       >
         {props.label}
@@ -628,24 +639,27 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
             style={{
               flexBasis: "30%",
               flexGrow: 1,
-              paddingVertical: 12,
+              minHeight: 54,
+              justifyContent: "center",
               alignItems: "center",
               backgroundColor: t.surface,
-              borderColor: t.border,
+              borderColor: t.borderStrong,
               borderWidth: 1,
-              borderRadius: 10,
+              borderRadius: MOBILE_V2_RADII.button,
             }}
           >
-            <Text
-              style={{
-                fontSize: 18,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                fontFamily: MOBILE_V2_FONT_MONO,
-                color: t.ink,
-              }}
-            >
-              {k === "del" ? "⌫" : k}
-            </Text>
+            {k === "del" ? <FxIcon name="backspace" size={22} color={t.ink} /> : (
+              <Text
+                style={{
+                  fontSize: 22,
+                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                  fontFamily: MOBILE_V2_FONT_MONO,
+                  color: t.ink,
+                }}
+              >
+                {k}
+              </Text>
+            )}
           </Pressable>
         ))}
       </View>
@@ -908,7 +922,7 @@ export function FxSectionHead(props: FxSectionHeadProps): React.ReactElement {
     fontWeight: style.fontWeight,
     letterSpacing: style.letterSpacing,
     textTransform: style.textTransform,
-    fontFamily: MOBILE_V2_FONT_SANS,
+    fontFamily: MOBILE_V2_FONT_MONO,
   };
   return (
     <View
@@ -986,6 +1000,249 @@ export function FxStickyAction(props: FxStickyActionProps): React.ReactElement {
     <View style={[containerStyle, props.style]}>
       {props.children}
       {props.sub !== undefined ? <Text style={subStyle}>{props.sub}</Text> : null}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// FxIconTile / FxListCard / FxListRow — one bordered card whose rows share
+// hairline dividers, so a list never reads as a stack of equal cards.
+// ---------------------------------------------------------------------------
+
+export function FxIconTile(props: {
+  readonly theme: MobileV2Theme;
+  readonly icon?: MobileV2IconName;
+  /** Short mono text, such as a stop number, in place of the icon. */
+  readonly text?: string;
+  readonly tone?: FxChipTone;
+}): React.ReactElement {
+  const tone = props.tone ?? "neutral";
+  const colors = resolveFxChipColors(props.theme, tone);
+  const fg = tone === "neutral" ? props.theme.ink : colors.foreground;
+  return (
+    <View
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: MOBILE_V2_RADII.tile,
+        backgroundColor: colors.background,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {props.text !== undefined ? (
+        <Text style={{ color: fg, fontSize: 17, fontFamily: MOBILE_V2_FONT_MONO, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }}>
+          {props.text}
+        </Text>
+      ) : props.icon !== undefined ? (
+        <FxIcon name={props.icon} size={20} color={fg} />
+      ) : null}
+    </View>
+  );
+}
+
+export function FxListCard(props: {
+  readonly theme: MobileV2Theme;
+  readonly style?: StyleProp<ViewStyle>;
+  readonly children?: React.ReactNode;
+}): React.ReactElement {
+  const rows = React.Children.toArray(props.children);
+  return (
+    <FxCard theme={props.theme} padding={0} style={[{ overflow: "hidden" }, props.style]}>
+      {rows.map((row, index) => (
+        <View
+          key={React.isValidElement(row) && row.key !== null ? row.key : index}
+          style={index === 0 ? undefined : { borderTopWidth: 1, borderTopColor: props.theme.border }}
+        >
+          {row}
+        </View>
+      ))}
+    </FxCard>
+  );
+}
+
+export interface FxListRowProps {
+  readonly theme: MobileV2Theme;
+  readonly icon?: MobileV2IconName;
+  readonly tone?: FxChipTone;
+  /** Replaces the icon tile. */
+  readonly lead?: React.ReactNode;
+  readonly title: string;
+  readonly titleTone?: "ink" | "danger";
+  readonly titleMono?: boolean;
+  readonly sub?: string;
+  /** Extra content under the subtitle, such as chips. */
+  readonly children?: React.ReactNode;
+  readonly right?: React.ReactNode;
+  readonly chevron?: boolean;
+  readonly selected?: boolean;
+  readonly disabled?: boolean;
+  readonly onPress?: () => void;
+  readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
+  readonly testID?: string;
+}
+
+export function FxListRow(props: FxListRowProps): React.ReactElement {
+  const t = props.theme;
+  const rowStyle: ViewStyle = {
+    minHeight: 56,
+    paddingVertical: MOBILE_V2_SPACING["2xl"],
+    paddingHorizontal: MOBILE_V2_SPACING["3xl"],
+    flexDirection: "row",
+    alignItems: "center",
+    columnGap: MOBILE_V2_SPACING["2xl"],
+    backgroundColor: props.selected === true ? t.accentSoft : undefined,
+  };
+  const content = (
+    <>
+      {props.lead ?? (props.icon !== undefined ? <FxIconTile theme={t} icon={props.icon} tone={props.tone} /> : null)}
+      <View style={{ flex: 1, minWidth: 0, rowGap: 2 }}>
+        <Text
+          style={{
+            color: props.titleTone === "danger" ? t.danger : t.ink,
+            fontSize: 15,
+            fontFamily: props.titleMono === true ? MOBILE_V2_FONT_MONO : MOBILE_V2_FONT_SANS,
+            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+          }}
+        >
+          {props.title}
+        </Text>
+        {props.sub !== undefined && props.sub !== "" ? (
+          <Text style={{ color: t.muted, fontSize: MOBILE_V2_TYPE_SIZES.body, fontFamily: MOBILE_V2_FONT_SANS }}>
+            {props.sub}
+          </Text>
+        ) : null}
+        {props.children}
+      </View>
+      {props.right}
+      {props.selected === true ? <FxIcon name="check" size={18} color={t.accent} /> : null}
+      {props.chevron === true ? <FxIcon name="chevron-right" size={16} color={t.muted} /> : null}
+    </>
+  );
+  if (props.onPress === undefined) return <View testID={props.testID} style={rowStyle}>{content}</View>;
+  return (
+    <Pressable
+      testID={props.testID}
+      onPress={props.onPress}
+      disabled={props.disabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel ?? [props.title, props.sub].filter(Boolean).join(", ")}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{ disabled: props.disabled === true, ...(props.selected === undefined ? {} : { selected: props.selected }) }}
+      style={rowStyle}
+    >
+      {content}
+    </Pressable>
+  );
+}
+
+/** Search field with the scan button inside its end edge, as on Tasks, Route and Find a shipment. */
+export function FxSearchBar(props: {
+  readonly theme: MobileV2Theme;
+  readonly value: string;
+  readonly onChangeText?: (next: string) => void;
+  readonly onSubmit?: () => void;
+  readonly placeholder: string;
+  readonly accessibilityLabel: string;
+  readonly scanLabel: string;
+  readonly scanAccessibilityLabel: string;
+  readonly onScan?: () => void;
+}): React.ReactElement {
+  const t = props.theme;
+  return (
+    <View
+      style={{
+        minHeight: 50,
+        flexDirection: "row",
+        alignItems: "center",
+        columnGap: MOBILE_V2_SPACING.lg,
+        paddingStart: 13,
+        paddingEnd: 3,
+        backgroundColor: t.surface,
+        borderColor: t.borderStrong,
+        borderWidth: 1,
+        borderRadius: MOBILE_V2_RADII.button,
+      }}
+    >
+      <FxIcon name="search" size={18} color={t.muted} />
+      <TextInput
+        value={props.value}
+        onChangeText={props.onChangeText}
+        onSubmitEditing={props.onSubmit}
+        placeholder={props.placeholder}
+        placeholderTextColor={t.muted}
+        autoCorrect={false}
+        returnKeyType="search"
+        clearButtonMode="while-editing"
+        accessibilityLabel={props.accessibilityLabel}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          minHeight: MIN_TOUCH_TARGET_PX,
+          color: t.ink,
+          fontFamily: MOBILE_V2_FONT_SANS,
+          fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+        }}
+      />
+      {props.onScan !== undefined ? (
+        <FxButton theme={t} size="sm" icon="scan" onPress={props.onScan} accessibilityLabel={props.scanAccessibilityLabel}>
+          {props.scanLabel}
+        </FxButton>
+      ) : null}
+    </View>
+  );
+}
+
+/** Heading over a list group: optional icon and label in the group's tone, then its count. */
+export function FxGroupHead(props: {
+  readonly theme: MobileV2Theme;
+  readonly label: string;
+  readonly count: string;
+  readonly icon?: MobileV2IconName;
+  readonly tone?: FxChipTone;
+}): React.ReactElement {
+  const tone = props.tone ?? "neutral";
+  const color = tone === "neutral" ? props.theme.muted : resolveFxChipColors(props.theme, tone).foreground;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", columnGap: MOBILE_V2_SPACING.md }}>
+      {props.icon !== undefined ? <FxIcon name={props.icon} size={16} color={color} /> : null}
+      <Text
+        style={{
+          flex: 1,
+          color,
+          fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
+          fontFamily: MOBILE_V2_FONT_MONO,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+          letterSpacing: 0.8,
+          textTransform: "uppercase",
+        }}
+      >
+        {props.label}
+      </Text>
+      <FxChip theme={props.theme} tone={tone} mono>{props.count}</FxChip>
+    </View>
+  );
+}
+
+/** The track and knob of a switch. The row around it carries the switch role and the tap. */
+export function FxSwitchTrack(props: { readonly theme: MobileV2Theme; readonly on: boolean }): React.ReactElement {
+  const t = props.theme;
+  return (
+    <View
+      style={{
+        width: 48,
+        height: 28,
+        borderRadius: 14,
+        padding: 3,
+        backgroundColor: props.on ? t.accent : t.surfaceAlt,
+        borderWidth: 1,
+        borderColor: props.on ? t.accent : t.mutedSoft,
+        alignItems: props.on ? "flex-end" : "flex-start",
+        justifyContent: "center",
+      }}
+    >
+      <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: props.on ? t.accentInk : t.muted }} />
     </View>
   );
 }

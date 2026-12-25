@@ -79,7 +79,7 @@ describe("FieldOps delivery path catalog", () => {
     expect(EN_STRINGS.stop.verifiedLocation).toBe("Verified location");
     expect(EN_STRINGS.stop.startDelivery).toBe("Start delivery");
     expect(EN_STRINGS.pickupDetail.scanParcelBarcode).toBe("Scan parcel barcode");
-    expect(EN_STRINGS.taskViews.groupNone).toBe("No grouping");
+    expect(EN_STRINGS.taskViews.groupNone).toBe("No groups");
     expect(EN_STRINGS.tasksScreen.allClearTitle).toBe("All clear");
     expect(EN_STRINGS.loaderScan.tapToScan).toBe("Tap to scan");
     expect(EN_STRINGS.damageHold.quarantineCta).toBe("Quarantine · notify supervisor");

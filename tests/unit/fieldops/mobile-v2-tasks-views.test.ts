@@ -277,10 +277,10 @@ describe("applyMobileV2RouteView", () => {
 describe("label helpers", () => {
   test("task sort + group labels resolve known keys", () => {
     expect(getMobileV2TaskSortLabel("smart")).toMatch(/smart/i);
-    expect(getMobileV2TaskGroupLabel("none")).toBe("No grouping");
+    expect(getMobileV2TaskGroupLabel("none")).toBe("No groups");
   });
   test("route sort + group labels resolve known keys", () => {
-    expect(getMobileV2RouteSortLabel("sequence")).toBe("Route sequence");
+    expect(getMobileV2RouteSortLabel("sequence")).toBe("Route order");
     expect(getMobileV2RouteGroupLabel("status")).toBe("Status");
   });
   test("filter field set carries the design's filterable fields", () => {
