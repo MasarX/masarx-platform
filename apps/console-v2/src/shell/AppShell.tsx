@@ -306,6 +306,9 @@ export function AppShell({
     setFlyoutGroup(null);
     setFlyoutAnchor(null);
   }, [cancelFlyoutClose, setFlyoutPersistent]);
+  const handleRailFocusLeave = useCallback(() => {
+    if (!flyoutPersistentRef.current) handleFlyoutItemPick();
+  }, [handleFlyoutItemPick]);
 
   useEffect(() => {
     cancelFlyoutClose();
@@ -493,6 +496,7 @@ export function AppShell({
           pinned={navShown}
           onTogglePin={toggleNav}
           onHoverGroup={handleHoverGroup}
+          onFocusLeave={handleRailFocusLeave}
           onOpenGroup={handleOpenGroup}
         />
 

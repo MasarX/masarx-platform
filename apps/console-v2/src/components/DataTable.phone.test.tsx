@@ -87,6 +87,14 @@ describe('DataTable two-line phone rows', () => {
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'row-1' }));
   });
 
+  it('stays out of the way when a column draws the whole row', () => {
+    stubPhone();
+    const { container } = renderWithProviders(
+      <DataTable columns={[{ ...columns[0]!, phone: 'row' }, ...columns.slice(1)]} rows={rows} onRowClick={() => {}} />,
+    );
+    expect(container.querySelector('.dt')).not.toHaveClass('dt--rows');
+  });
+
   it('leaves a table whose rows do not open as a scrolling table', () => {
     stubPhone();
     const { container } = renderWithProviders(<DataTable columns={columns} rows={rows} />);

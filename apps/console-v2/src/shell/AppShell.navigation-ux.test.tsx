@@ -324,6 +324,17 @@ describe('AppShell navigation permission UX', () => {
     expect(screen.getByText('Dispatch')).toBeInTheDocument();
   });
 
+  it('closes the flyout at once when keyboard focus moves from the rail into the page', async () => {
+    renderWithProviders(<AppShell />, { capabilities: ['all'] });
+    const buttons = await screen.findAllByRole('button');
+    const operateButton = screen.getByRole('button', { name: 'Operate' });
+    act(() => operateButton.focus());
+    expect(await screen.findByText('Route plans')).toBeInTheDocument();
+    const outside = buttons.find((button) => !button.closest('#primary-nav'))!;
+    act(() => outside.focus());
+    expect(screen.queryByText('Route plans')).not.toBeInTheDocument();
+  });
+
   it('#2306 clears a pending flyout close timer when the shell unmounts', async () => {
     const view = renderWithProviders(<AppShell />, {
       capabilities: ['all'],

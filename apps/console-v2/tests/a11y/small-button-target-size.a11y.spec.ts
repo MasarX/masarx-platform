@@ -46,7 +46,7 @@ test('target size: .btn--sm meets 24x24px at desktop and phone widths without ch
       expect(box.fontSize, `${variant.id} .btn--sm font-size`).toBe('11.5px');
     }
 
-    const defaultButtons = page.locator('.dash-toolbar .btn:not(.btn--sm)');
+    const defaultButtons = page.locator('.page-header__actions .btn:not(.btn--sm)');
     await expect(defaultButtons.first()).toBeVisible();
     const defaultBoxes = await defaultButtons.evaluateAll((nodes) =>
       nodes.map((node) => {

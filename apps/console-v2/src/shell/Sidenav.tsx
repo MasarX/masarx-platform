@@ -3,7 +3,7 @@
 //   collapsed → 76px rail of domain icons with their names; hovering an icon opens a flyout
 //               panel beside it (rendered by SidenavFlyout, mounted by AppShell).
 // Pin state is owned by AppShell and persisted to localStorage there.
-import { useCallback, type CSSProperties, type MouseEvent } from 'react';
+import { useCallback, type CSSProperties, type FocusEvent, type MouseEvent } from 'react';
 import { useLocation } from '@tanstack/react-router';
 import { Icon } from '@/components/Icon';
 import { useI18n } from '@/lib/i18n';
@@ -32,6 +32,8 @@ export interface SidenavProps {
    * shell can render a flyout for that group. AppShell owns the flyout DOM.
    */
   onHoverGroup?: (group: NavSection | null, anchorRect: DOMRect | null) => void;
+  /** In collapsed mode, keyboard focus moved from a domain icon to something other than its flyout. */
+  onFocusLeave?: () => void;
   /** In collapsed mode, clicking a domain icon pins that domain flyout open. */
   onOpenGroup?: (group: NavSection, anchorRect: DOMRect) => void;
 }
@@ -84,7 +86,7 @@ function NavItemLink({
   );
 }
 
-export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: SidenavProps) {
+export function Sidenav({ pinned, onTogglePin, onHoverGroup, onFocusLeave, onOpenGroup }: SidenavProps) {
   const location = useLocation();
   const identity = useIdentity();
   const navigation = loadNavigation();
@@ -103,6 +105,16 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
     if (pinned) return;
     onHoverGroup?.(null, null);
   }, [pinned, onHoverGroup]);
+
+  // Once focus is in the page, the panel must not stay over the focused control for the close delay.
+  const handleGroupBlur = useCallback(
+    (e: FocusEvent<HTMLButtonElement>) => {
+      const next = e.relatedTarget;
+      if (next && !next.closest('.sidenav-flyout')) onFocusLeave?.();
+      else handleGroupLeave();
+    },
+    [handleGroupLeave, onFocusLeave]
+  );
 
   return (
     <nav id="primary-nav" className="sidenav" role="navigation" aria-label={t('shell.sidenav.label')}>
@@ -150,7 +162,7 @@ export function Sidenav({ pinned, onTogglePin, onHoverGroup, onOpenGroup }: Side
               onMouseEnter={(e) => handleGroupHover(group, e.currentTarget)}
               onFocus={(e) => handleGroupHover(group, e.currentTarget)}
               onMouseLeave={handleGroupLeave}
-              onBlur={handleGroupLeave}
+              onBlur={handleGroupBlur}
               onClick={(e) => {
                 if (pinned) return;
                 onOpenGroup?.(group, e.currentTarget.getBoundingClientRect());
