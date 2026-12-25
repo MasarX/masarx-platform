@@ -58,7 +58,7 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     const user = userEvent.setup();
     const respondSpy = vi.spyOn(apiMod, 'marketplace_award_respond_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_awards.write'],
     });
 
     // Switch to Awards tab first.
@@ -135,7 +135,7 @@ describe('MarketplaceModule · Phase C2 mutation wiring', () => {
     const user = userEvent.setup();
     const respondSpy = vi.spyOn(apiMod, 'marketplace_award_respond_v1');
     renderWithProviders(<MarketplaceModule />, {
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_awards.write'],
     });
 
     // Wait for the tab bar to render (contracts tab is initially hidden until

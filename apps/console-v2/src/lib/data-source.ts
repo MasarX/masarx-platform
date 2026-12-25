@@ -5660,7 +5660,7 @@ const buildSeedResourceMap = (): ResourceMap => ({
   // the participant drawer / reputation drawer consume the full graph instead
   // of the flat single-row shape that earlier audits flagged on
   // MarketplaceParticipantRow. Capability gate stays `marketplace.read` for
-  // SELECT and `marketplace.write` for review actions; production swap is a
+  // SELECT and `marketplace_participants.write` for review actions; production swap is a
   // single getSupabaseClient() branch flip in `ui_list_resource_v1`.
   marketplace_participant_profiles: seed.marketplace_participant_profiles,
   marketplace_participant_memberships: seed.marketplace_participant_memberships,

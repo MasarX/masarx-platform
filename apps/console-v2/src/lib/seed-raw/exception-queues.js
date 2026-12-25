@@ -21,6 +21,7 @@ export const mis_sort_exceptions = [
   misSort({
     id: 'mse_001',
     shipment_id: 'shp_9381200',
+    tracking_number: 'SHP-9381200',
     shipment_client_id: 'cl_exampleparcel_ksa',
     basket_item_id: 'bsi_001',
     basket_id: 'bsk_ruh_north_001',
@@ -33,6 +34,7 @@ export const mis_sort_exceptions = [
   misSort({
     id: 'mse_002',
     shipment_id: 'shp_9381204',
+    tracking_number: 'SHP-9381204',
     shipment_client_id: 'cl_exampleparcel_ksa',
     basket_item_id: 'bsi_005',
     basket_id: 'bsk_ruh_south_001',
@@ -45,6 +47,7 @@ export const mis_sort_exceptions = [
   misSort({
     id: 'mse_003',
     shipment_id: 'shp_9381202',
+    tracking_number: 'SHP-9381202',
     shipment_client_id: 'cl_exampleoutlet',
     basket_item_id: 'bsi_003',
     basket_id: 'bsk_ruh_north_001',

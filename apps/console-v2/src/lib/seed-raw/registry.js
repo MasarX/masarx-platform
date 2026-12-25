@@ -226,6 +226,7 @@ export const ui_read_registry = {
     capability_read: 'baskets.read',
     capability_write: 'baskets.write',
     columns: [
+      { key: 'tracking_number', label: 'Tracking number', mono: true, filterable: true },
       { key: 'shipment_id', label: 'Shipment', mono: true },
       { key: 'exception_reason', label: 'Problem', filterable: true },
       { key: 'detected_at', label: 'Found', format: 'datetime' },
@@ -237,6 +238,7 @@ export const ui_read_registry = {
     capability_read: 'baskets.read',
     capability_write: 'baskets.write',
     columns: [
+      { key: 'tracking_number', label: 'Tracking number', mono: true, filterable: true },
       { key: 'shipment_id', label: 'Shipment', mono: true },
       { key: 'exception_reason', label: 'Problem', filterable: true },
       { key: 'detected_at', label: 'Found', format: 'datetime' },
@@ -1639,8 +1641,7 @@ export const ui_read_registry = {
   //   • marketplace_requests / marketplace_request_items
   //   • marketplace_availability_windows
   //   • marketplace_reputation_snapshots / marketplace_events
-  // RLS / capability gating: marketplace.read for SELECT, marketplace.write
-  // for award/cancel/activate/refresh-reputation actions.
+  // Capability gating: marketplace.read opens the page; each write asks for the capability its function checks.
   // W18-3 — `lane`/`price`/`currency` registry columns dropped from the
   // canonical projection. Canonical `public.marketplace_offers` carries
   // them inside `terms` jsonb (lane) and `pricing` jsonb (price/currency).
@@ -1651,7 +1652,7 @@ export const ui_read_registry = {
     relation: 'marketplace_offers',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_offers.write',
     columns: [
       { key: 'id', label: 'Offer #', mono: true, sortable: true },
       { key: 'participant_id', label: 'Bidder', mono: true, sortable: true, filterable: true },
@@ -1664,7 +1665,7 @@ export const ui_read_registry = {
     relation: 'marketplace_awards',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_awards.write',
     columns: [
       { key: 'id', label: 'Award #', mono: true, sortable: true },
       { key: 'offer_id', label: 'Offer', mono: true, sortable: true, filterable: true },
@@ -1688,7 +1689,7 @@ export const ui_read_registry = {
     relation: 'marketplace_contracts',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_contracts.write',
     columns: [
       { key: 'contract_no', label: 'Contract #', mono: true, sortable: true, filterable: true },
       { key: 'participant_id', label: 'Participant', mono: true, sortable: true, filterable: true },
@@ -1702,7 +1703,7 @@ export const ui_read_registry = {
     relation: 'marketplace_requests',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_requests.write',
     columns: [
       { key: 'id', label: 'Request #', mono: true, sortable: true },
       { key: 'request_kind', label: 'Kind', sortable: true, filterable: true, lookup: 'marketplace_request_kind' },
@@ -1766,7 +1767,7 @@ export const ui_read_registry = {
     relation: 'marketplace_participant_profiles',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_participants.write',
     columns: [
       { key: 'id', label: 'Profile', mono: true, sortable: true },
       { key: 'display_name', label: 'Name', sortable: true, filterable: true },
@@ -1795,7 +1796,7 @@ export const ui_read_registry = {
     relation: 'marketplace_participant_capabilities',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_participants.write',
     columns: [
       { key: 'participant_profile_id', label: 'Profile', mono: true, sortable: true, filterable: true },
       { key: 'capability_key', label: 'Capability', mono: true, sortable: true, filterable: true },
@@ -1806,7 +1807,7 @@ export const ui_read_registry = {
     relation: 'marketplace_verification_records',
     id_column: 'id',
     capability_read: 'marketplace.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_participants.write',
     columns: [
       { key: 'participant_profile_id', label: 'Profile', mono: true, sortable: true, filterable: true },
       { key: 'document_type_key', label: 'Document', mono: true, sortable: true, filterable: true },
@@ -2995,7 +2996,7 @@ export const ui_read_registry = {
     relation: 'marketplace_participant_requests',
     id_column: 'id',
     capability_read: 'fleet.read',
-    capability_write: 'marketplace.write',
+    capability_write: 'marketplace_participant_requests.review',
     columns: [
       { key: 'requested_at', label: 'When', format: 'datetime' },
       { key: 'status', label: 'Status', filterable: true },
@@ -3829,7 +3830,7 @@ export const ui_command_registry = [
   { key: 'warehouse_transfers.scan_departure', label: 'Scan departure', section: 'Warehouse', execution: 'rpc', target: 'ui_execute_warehouse_transfer_checkpoint_v1', capability: 'warehouse.write' },
   { key: 'warehouse_transfers.scan_arrival', label: 'Scan arrival', section: 'Warehouse', execution: 'rpc', target: 'ui_execute_warehouse_transfer_checkpoint_v1', capability: 'warehouse.write' },
   { key: 'warehouse_transfers.reconcile_destination', label: 'Reconcile transfer', section: 'Warehouse', execution: 'rpc', target: 'ui_execute_warehouse_transfer_reconcile_v1', capability: 'warehouse.write' },
-  { key: 'settings.request_change', label: 'Request settings change', section: 'Platform', execution: 'rpc', target: 'request_settings_change_v1', capability: 'settings.write' },
+  { key: 'settings.request_change', label: 'Request settings change', section: 'Platform', execution: 'rpc', target: 'request_settings_change_v1', capability: 'settings.request' },
   { key: 'tasks.transition', label: 'Transition task', section: 'Tasks', execution: 'rpc', target: 'transition_task_v1', capability: 'tasks.write', route_targets: { console: { path: '/workflows/review-queue' } } },
   { key: 'user_devices.revoke', label: 'Revoke device', section: 'Mobile', execution: 'rpc', target: 'ui_execute_user_device_revoke_v1', capability: 'user_devices.write' },
   // Webhook source operator commands.
@@ -3932,13 +3933,13 @@ export const ui_command_registry = [
   // (offers / awards / contracts / requests / reputation). Canonical RPCs are
   // not yet registered in api.ts; runCommand acts as a generic dispatcher so
   // the demo demonstrates flow without inventing backend RPC names.
-  { key: 'marketplace.award_offer', label: 'Award offer', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.cancel_award', label: 'Cancel award', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.activate_contract', label: 'Activate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.renegotiate_contract', label: 'Renegotiate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.terminate_contract', label: 'Terminate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.create_request', label: 'New marketplace request', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
-  { key: 'marketplace.refresh_reputation', label: 'Refresh reputation snapshots', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace.write' },
+  { key: 'marketplace.award_offer', label: 'Award offer', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_awards.write' },
+  { key: 'marketplace.cancel_award', label: 'Cancel award', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_awards.write' },
+  { key: 'marketplace.activate_contract', label: 'Activate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_awards.write' },
+  { key: 'marketplace.renegotiate_contract', label: 'Renegotiate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_awards.write' },
+  { key: 'marketplace.terminate_contract', label: 'Terminate contract', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_awards.write' },
+  { key: 'marketplace.create_request', label: 'New marketplace request', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_requests.write' },
+  { key: 'marketplace.refresh_reputation', label: 'Refresh reputation snapshots', section: 'Marketplace', execution: 'rpc', target: 'runCommand', capability: 'marketplace_participants.write' },
   // CLAIM-INSIGHTS-API-GW (Wave 3, Phase C) — operator commands for the API
   // gateway observability surface (Datadog APM / Honeycomb / Postman parity).
   // Canonical RPCs not yet registered in api.ts; runCommand acts as a generic
@@ -4143,10 +4144,7 @@ export const capabilities = [
   // CLAIM-NETWORK-MARKETPLACE — explicit marketplace capability gate (mirrors
   // the RLS policy on public.marketplace_offers / marketplace_awards /
   // marketplace_contracts / marketplace_requests / reputation_snapshots).
-  // marketplace.read existed pre-Wave-2 (consumed by /network/partners);
-  // marketplace.write is added here so award/cancel/activate/renegotiate/
-  // terminate/refresh-reputation actions can be policy-gated.
-  'marketplace.read', 'marketplace.write',
+  'marketplace.read',
   // The server checks these on each marketplace function.
   'marketplace_requests.read', 'marketplace_requests.write',
   'marketplace_offers.read', 'marketplace_offers.write',

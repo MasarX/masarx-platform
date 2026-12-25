@@ -2907,7 +2907,7 @@ export const bulk_transition_tasks_v1 = (args: BulkTransitionTasksArgs) =>
 //   • zone_create_v1, zone_district_add_v1, zone_district_remove_v1
 //
 // Capability split (canonical SSOT):
-//   zones.write, marketplace.write, branches.write.
+//   zones.write, branches.write.
 
 // NETWORK — zones lifecycle (canonical Phase B4)
 export interface SuspendZoneArgs extends Record<string, unknown> {

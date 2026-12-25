@@ -109,7 +109,6 @@ export const CAP = Object.freeze({
   ZONES_READ: 'zones.read',
   ZONES_WRITE: 'zones.write',
   MARKETPLACE_READ: 'marketplace.read',
-  MARKETPLACE_WRITE: 'marketplace.write',
   MARKETPLACE_REQUESTS_READ: 'marketplace_requests.read',
   MARKETPLACE_REQUESTS_WRITE: 'marketplace_requests.write',
   MARKETPLACE_OFFERS_READ: 'marketplace_offers.read',

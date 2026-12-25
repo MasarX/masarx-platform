@@ -20,7 +20,7 @@ import {
 import { NUMERIC_DATE_TIME, fill, useI18n } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
 import { localizedLookupLabel } from '@/lib/lookup-label';
-import { useCompleteResourceList, useResourceRowsByIds } from '@/lib/queries';
+import { useCompleteResourceList } from '@/lib/queries';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { ExceptionQueueTabs } from './exception-queue-tabs';
 import { compactReferenceToken } from './shipment-display';
@@ -29,6 +29,8 @@ import './sort-exceptions.css';
 interface MisSortRow extends Record<string, unknown> {
   id: string;
   shipment_id: string;
+  /** Empty when this user may not read the shipment. */
+  tracking_number?: string | null;
   basket_id: string;
   exception_reason: string;
   actual_zone_id: string | null;
@@ -49,9 +51,6 @@ interface NamedRow extends Record<string, unknown> {
   name?: string;
   is_active?: boolean;
 }
-
-// The queue has only shipment ids. Past this many rows the rest show a short reference instead of one read each.
-const NAMED_SHIPMENTS = 200;
 
 /** Names for the ids the queue carries. */
 function useSortNames() {
@@ -132,20 +131,12 @@ function firstDifference(row: MisSortRow, names: SortNames) {
 export function SortExceptions({ queue }: { queue: SortQueue }) {
   const { t, fmtDateTime } = useI18n();
   const canRead = useCapability(CAP.BASKETS_READ);
-  const canReadShipments = useCapability(CAP.SHIPMENTS_READ);
   const drawer = useDrawer();
   const names = useSortNames();
   const query = useCompleteResourceList<MisSortRow>(queue, undefined, { enabled: canRead });
   const rows = query.data?.rows ?? [];
-  const shipments = useResourceRowsByIds<{ id: string; tracking_number?: string }>(
-    'shipments',
-    rows.slice(0, NAMED_SHIPMENTS).map((row) => row.shipment_id),
-    { enabled: canRead && canReadShipments },
-  );
-  const trackingById = new Map((shipments.data?.rows ?? []).map((row) => [row.id, row.tracking_number]));
   const shipmentName = (row: MisSortRow) =>
-    trackingById.get(row.shipment_id) ||
-    compactReferenceToken(row.shipment_id, t('exceptionQueues.sort.shipment'), t);
+    row.tracking_number || compactReferenceToken(row.shipment_id, t('exceptionQueues.sort.shipment'), t);
 
   const openRow = (row: MisSortRow) =>
     drawer.open({

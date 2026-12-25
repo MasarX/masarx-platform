@@ -128,7 +128,7 @@ export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
           label={t(
             enabled ? 'trackingMap.actions.disableClustering' : 'trackingMap.actions.enableClustering',
           )}
-          capability={CAP.SETTINGS_WRITE}
+          anyCapabilities={[CAP.SETTINGS_WRITE, CAP.SYSTEM_WRITE]}
           disabled={proposeSettings.isPending}
           onClick={() => void toggleClustering()}
         />
