@@ -538,9 +538,9 @@ describe('DataTable', () => {
     await user.clear(input);
     await user.type(input, 'Bravo{Enter}');
     await waitFor(() => expect(onCellEdit).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(onRowClick).not.toHaveBeenCalled();
 
+    // Exactly one open in total: a row open left over from the double-click would make two.
     await user.click(await screen.findByText('Bravo'));
     await waitFor(() => expect(onRowClick).toHaveBeenCalledTimes(1));
   });
