@@ -23,6 +23,12 @@ function rule(source: string, selector: string) {
 }
 
 describe('DataTable phone layout', () => {
+  it('keeps the group heading a table cell, so its colspan covers the row', () => {
+    // display: flex on the cell dropped the colspan, which stretched the checkbox column and hid the data on phones.
+    expect(rule(css, '.dt__table tbody tr.dt-group-row td')).not.toContain('display:');
+    expect(rule(css, '.dt-group-cell')).toContain('display: flex');
+  });
+
   it.each(['en', 'ar'] as const)('renders IDs in the keyboard scroll area in %s', (locale) => {
     const { container, getByText } = renderWithProviders(
       <DataTable
