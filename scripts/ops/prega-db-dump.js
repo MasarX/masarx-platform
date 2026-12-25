@@ -5,6 +5,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadEnv } = require('../utils/load-env');
 const { buildDbConnectionCandidates } = require('../utils/pg-candidates');
+const { libpqConnectionUrl } = require('../utils/pg-tls');
 
 function die(msg, code = 1) {
   console.error(`[prega-db-dump] ${msg}`);
@@ -49,8 +50,31 @@ function printUsage() {
   console.log('  --help, -h                    Show usage');
 }
 
-function rewriteSslmodeForPgDump(dbUrl) {
-  return String(dbUrl || '').replace(/sslmode=no-verify/gi, 'sslmode=require');
+const PG_ENV_BY_PARAM = {
+  hostaddr: 'PGHOSTADDR',
+  sslmode: 'PGSSLMODE',
+  sslrootcert: 'PGSSLROOTCERT',
+  sslcert: 'PGSSLCERT',
+  sslkey: 'PGSSLKEY',
+  options: 'PGOPTIONS',
+  connect_timeout: 'PGCONNECT_TIMEOUT',
+};
+
+// Other users can read a process's arguments, so the connection travels in the environment.
+function buildPgDumpEnv(dsn) {
+  const url = new URL(libpqConnectionUrl(dsn));
+  const env = {
+    PGHOST: decodeURIComponent(url.hostname).replace(/^\[(.+)\]$/, '$1'),
+    PGPORT: url.port || '5432',
+    PGUSER: decodeURIComponent(url.username),
+    PGPASSWORD: decodeURIComponent(url.password),
+    PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
+  };
+  for (const [param, name] of Object.entries(PG_ENV_BY_PARAM)) {
+    const value = url.searchParams.get(param);
+    if (value) env[name] = value;
+  }
+  return env;
 }
 
 function isRetryableDumpFailure(message) {
@@ -105,16 +129,11 @@ async function buildCandidatesFromEnv(env = process.env) {
   ].filter((entry) => entry.dsn);
 
   const candidates = await buildDbConnectionCandidates(raw);
-  return candidates.map((entry) => ({
-    name: entry.name,
-    dsn: rewriteSslmodeForPgDump(entry.dsn),
-  }));
+  return candidates.map((entry) => ({ name: entry.name, dsn: entry.dsn }));
 }
 
-function buildPgDumpArgs({ dbUrl = '', targetFile = '', mode = 'schema', lockWaitTimeout = '' }) {
+function buildPgDumpArgs({ targetFile = '', mode = 'schema', lockWaitTimeout = '' }) {
   const pgArgs = [
-    '--dbname',
-    dbUrl,
     '--file',
     targetFile,
     '--no-owner',
@@ -136,7 +155,6 @@ function runPgDump(args = {}, dbUrl = '') {
   const mode = args.schema ? 'schema' : 'data';
   fs.mkdirSync(path.dirname(targetFile), { recursive: true });
   const pgArgs = buildPgDumpArgs({
-    dbUrl,
     targetFile,
     mode,
     lockWaitTimeout: args.lockWaitTimeout,
@@ -145,7 +163,7 @@ function runPgDump(args = {}, dbUrl = '') {
   const result = spawnSync('pg_dump', pgArgs, {
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
-    env: process.env,
+    env: { ...process.env, ...buildPgDumpEnv(dbUrl) },
   });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   if (output) process.stdout.write(output);
@@ -158,46 +176,24 @@ function runPgDump(args = {}, dbUrl = '') {
   return { ok: true };
 }
 
-function buildSupabaseDumpArgs({ dbUrl = '', targetFile = '', mode = 'schema' }) {
-  const cliArgs = [
-    path.join('scripts', 'ops', 'supabase-cli.js'),
-    'dump',
-    '--db-url',
-    dbUrl,
-    '--file',
-    targetFile,
+// `--env NAME` without a value makes docker read it from its own environment.
+function buildDockerPgDumpArgs({ hostMount, image, pgArgs, pgEnv }) {
+  const caMount = pgEnv.PGSSLROOTCERT && pgEnv.PGSSLROOTCERT !== 'system'
+    ? ['-v', `${pgEnv.PGSSLROOTCERT}:/database-ca.crt:ro`, '--env', 'PGSSLROOTCERT=/database-ca.crt']
+    : [];
+  return [
+    'run',
+    '--rm',
+    '-v',
+    `${hostMount}:/workspace`,
+    ...Object.keys(pgEnv)
+      .filter((name) => !(caMount.length && name === 'PGSSLROOTCERT'))
+      .flatMap((name) => ['--env', name]),
+    ...caMount,
+    image,
+    'pg_dump',
+    ...pgArgs,
   ];
-  if (mode === 'schema') {
-    cliArgs.push('--schema', 'public');
-  } else {
-    cliArgs.push('--data-only');
-  }
-  return cliArgs;
-}
-
-function runSupabaseDump(args = {}, dbUrl = '') {
-  const targetFile = String(args.file || '').trim();
-  const mode = args.schema ? 'schema' : 'data';
-  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-  const cliArgs = buildSupabaseDumpArgs({
-    dbUrl,
-    targetFile,
-    mode,
-  });
-  const result = spawnSync(process.execPath, cliArgs, {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf8',
-    env: process.env,
-  });
-  const output = `${result.stdout || ''}${result.stderr || ''}`;
-  if (output) process.stdout.write(output);
-  if (result.error) {
-    return { ok: false, message: result.error.message, output };
-  }
-  if (typeof result.status === 'number' && result.status !== 0) {
-    return { ok: false, message: `supabase db dump exited with status ${result.status}`, output };
-  }
-  return { ok: true };
 }
 
 function runDockerPgDump(args = {}, dbUrl = '') {
@@ -215,25 +211,17 @@ function runDockerPgDump(args = {}, dbUrl = '') {
   fs.mkdirSync(path.dirname(targetAbs), { recursive: true });
 
   const pgArgs = buildPgDumpArgs({
-    dbUrl,
     targetFile: containerFile,
     mode,
     lockWaitTimeout: args.lockWaitTimeout,
   });
 
-  const dockerArgs = [
-    'run',
-    '--rm',
-    '-v',
-    `${hostMount}:/workspace`,
-    image,
-    'pg_dump',
-    ...pgArgs,
-  ];
+  const pgEnv = buildPgDumpEnv(dbUrl);
+  const dockerArgs = buildDockerPgDumpArgs({ hostMount, image, pgArgs, pgEnv });
 
   const result = spawnSync('docker', dockerArgs, {
     stdio: 'inherit',
-    env: process.env,
+    env: { ...process.env, ...pgEnv },
   });
   if (result.error) {
     return { ok: false, message: `docker pg_dump failed to start: ${result.error.message}` };
@@ -266,27 +254,10 @@ async function main() {
       console.log(`[prega-db-dump] Wrote ${args.file}`);
       return;
     }
-    if (isPgDumpMissingFailure(outcome.message)) {
+    if (isPgDumpMissingFailure(outcome.message)
+      || isServerVersionMismatchFailure(outcome.output || outcome.message)) {
       console.warn(
-        '[prega-db-dump] Local pg_dump is unavailable; retrying with supabase db dump fallback...',
-      );
-      const supabaseOutcome = runSupabaseDump(args, candidate.dsn);
-      if (supabaseOutcome.ok) {
-        console.log(`[prega-db-dump] Wrote ${args.file}`);
-        return;
-      }
-      errors.push(`${candidate.name} (supabase fallback): ${supabaseOutcome.message}`);
-      if (!isRetryableDumpFailure(supabaseOutcome.message)) {
-        break;
-      }
-      console.warn(
-        `[prega-db-dump] Retryable supabase fallback failure on ${candidate.name}; trying next candidate...`,
-      );
-      continue;
-    }
-    if (isServerVersionMismatchFailure(outcome.output || outcome.message)) {
-      console.warn(
-        '[prega-db-dump] Local pg_dump/server version mismatch detected; retrying with containerized pg_dump...',
+        '[prega-db-dump] Local pg_dump is missing or has another version; retrying with containerized pg_dump...',
       );
       const dockerOutcome = runDockerPgDump(args, candidate.dsn);
       if (dockerOutcome.ok) {
@@ -317,12 +288,14 @@ if (require.main === module) {
 }
 
 module.exports = {
-  buildSupabaseDumpArgs,
+  buildDockerPgDumpArgs,
   buildPgDumpArgs,
+  buildPgDumpEnv,
   buildCandidatesFromEnv,
   ensureArgsValid,
   isPgDumpMissingFailure,
   isServerVersionMismatchFailure,
   parseArgs,
-  rewriteSslmodeForPgDump,
+  runDockerPgDump,
+  runPgDump,
 };
