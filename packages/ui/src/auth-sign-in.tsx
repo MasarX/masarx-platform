@@ -191,9 +191,8 @@ export function AuthSignIn({
       const value = typed(`input[name="${name}"]`);
       if (value) form.setValue(name, value);
     }
-    // Only the first commit can hold such text.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // A later run reads back what the form already holds.
+  }, [form, resolvedMethods]);
 
   React.useEffect(() => {
     isMountedRef.current = true;
