@@ -115,7 +115,7 @@ export type WorkbenchProps<R extends Row> = {
   /** Where a row goes when there is no panel, and always on a phone. */
   href?: (row: R) => string;
   /** Actions on ticked rows. Pass an empty list to allow ticking for export only. */
-  bulk?: { label: string; icon: IconName; run: (rows: R[]) => void }[];
+  bulk?: { /** The registry action this button does, when it does one. */ actionKey?: string; label: string; icon: IconName; run: (rows: R[]) => void }[];
   empty?: React.ReactNode;
   emptyAction?: React.ReactNode;
   /** Server lists: told about each page that arrives, to look up names or counts for just those rows. */
@@ -898,7 +898,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         <div data-testid={`${testId}-selection-bar`} className="flex flex-wrap items-center gap-1 bg-ui-accent px-3 py-1.5 text-ui-accent-ink">
           <b role="status" className="me-auto font-semibold">{t("selected", { count: picked.length })}</b>
           {bulk.map((action) => (
-            <button key={action.label} type="button" onClick={() => action.run(picked)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 font-medium hover:underline md:min-h-[34px]">
+            <button key={action.label} type="button" data-action-key={action.actionKey} onClick={() => action.run(picked)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 font-medium hover:underline md:min-h-[34px]">
               <Icon name={action.icon} size={15} />
               {action.label}
             </button>

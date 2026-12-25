@@ -138,7 +138,7 @@ export function LabelList({ show }: { show: LabelShow }) {
           ready && canDownload
             ? [
                 { label: t("print"), icon: "tag", run: (rows) => void get(rows, "print") },
-                { label: t("download"), icon: "download", run: (rows) => void get(rows, "download") },
+                { actionKey: "labels.download.labels", label: t("download"), icon: "download", run: (rows) => void get(rows, "download") },
               ]
             : []
         }
