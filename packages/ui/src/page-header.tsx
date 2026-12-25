@@ -27,7 +27,7 @@ export function PageHeader({
         ) : null}
         <h1
           className={[
-            "text-2xl font-semibold tracking-tight text-ui-ink",
+            "font-display text-2xl font-semibold tracking-tight text-ui-ink rtl:tracking-normal",
             eyebrowNodes.length > 0 ? "mt-1" : "",
           ]
             .filter(Boolean)

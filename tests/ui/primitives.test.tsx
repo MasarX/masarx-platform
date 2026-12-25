@@ -27,14 +27,14 @@ test("button loading spinner only spins when motion is allowed", () => {
     "disabled:cursor-not-allowed",
     "disabled:opacity-50",
     "disabled:shadow-none",
-    "disabled:hover:bg-ui-accent"
+    "disabled:hover:bg-ui-action"
   );
 });
 
 test.each([
   [
     "solid",
-    ["disabled:cursor-not-allowed", "disabled:opacity-50", "disabled:shadow-none", "disabled:hover:bg-ui-accent"],
+    ["disabled:cursor-not-allowed", "disabled:opacity-50", "disabled:shadow-none", "disabled:hover:bg-ui-action"],
   ],
   [
     "soft",
@@ -67,7 +67,7 @@ test("button asChild keeps link hover classes without disabling enabled links", 
     </Button>
   );
   const link = screen.getByRole("link", { name: "Open shipments" });
-  expect(link).toHaveClass("hover:bg-ui-accent-hover", "disabled:opacity-50");
+  expect(link).toHaveClass("hover:bg-ui-action-hover", "disabled:opacity-50");
   expect(link).not.toHaveAttribute("disabled");
 });
 
