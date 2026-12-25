@@ -3896,6 +3896,7 @@ export const settings_category_registry = [
 // Capability catalog (subset that matters for the demo)
 export const capabilities = [
   'shipments.read', 'shipments.write',
+  'customer_shipment_changes.request',
   'routes.read', 'routes.write',
   'route_plans.read', 'route_plans.write',
   'baskets.read', 'baskets.write',
