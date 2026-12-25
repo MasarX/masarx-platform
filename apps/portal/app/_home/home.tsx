@@ -112,6 +112,16 @@ export function Home({
                   {t("labels")}
                 </Go>
               ) : null}
+              {can("recipients.read") ? (
+                <Go href={href("/resources/recipients")} icon="users">
+                  {t("recipients")}
+                </Go>
+              ) : null}
+              {can("cod.read") && !isStaff(scopeType) ? (
+                <Go href={href("/resources/cod_entries")} icon="cash">
+                  {t("cashList")}
+                </Go>
+              ) : null}
               {actions}
               <Go href={href("/help")} icon="message">
                 {t("help")}

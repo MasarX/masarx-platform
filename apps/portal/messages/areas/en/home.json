@@ -52,5 +52,7 @@
   "role": "Role",
   "organization": "Organization",
   "access": "You see",
-  "setup": "Settings"
+  "setup": "Settings",
+  "recipients": "Recipients",
+  "cashList": "Cash on delivery"
 }

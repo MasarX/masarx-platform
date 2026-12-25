@@ -143,5 +143,29 @@
     "keep": "Keep editing",
     "discard": "Discard",
     "reused": "Filled in from this sender's last pickup. Change it if it is somewhere else."
+  },
+  "move": {
+    "open": "Change time",
+    "title": "Change the pickup time:",
+    "start": "From",
+    "end": "To",
+    "chooseStart": "Choose when the pickup can start.",
+    "chooseEnd": "Choose a time after the start.",
+    "reason": "Reason",
+    "enterReason": "Write why the time changes.",
+    "cancel": "Cancel",
+    "save": "Save new time",
+    "done": "Pickup time changed",
+    "failed": "The pickup time could not be changed. Try again.",
+    "errors": {
+      "pickup_request_not_found": "This pickup is no longer there. Refresh the list.",
+      "pickup_status_not_allowed": "This pickup can no longer be moved. Refresh the list to see its state.",
+      "pickup_wave_started": "The driver has already started this run, so the time cannot change.",
+      "window_outside_wave": "The new time does not fit the run this pickup is on. Choose a time inside the run.",
+      "window_in_past": "This time has passed. Choose a later one.",
+      "window_end_before_start": "Choose a time after the start.",
+      "reason_required": "Write why the time changes.",
+      "idempotency_key_conflict": "This change was already sent with other details. Refresh the list to see the pickup."
+    }
   }
 }
