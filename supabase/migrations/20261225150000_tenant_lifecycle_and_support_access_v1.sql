@@ -467,11 +467,12 @@ REVOKE ALL ON FUNCTION request_guard.support_session_allows_v1(text, text) FROM 
 GRANT EXECUTE ON FUNCTION request_guard.support_session_allows_v1(text, text) TO authenticated;
 
 -- Files are written without a function call, so the same rule applies to them here.
-CREATE POLICY support_view_only_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated
+-- ui_rpc_executor has no rights on storage. It is named so that every policy covers both roles.
+CREATE POLICY support_view_only_insert ON storage.objects AS RESTRICTIVE FOR INSERT TO authenticated, ui_rpc_executor
   WITH CHECK ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
-CREATE POLICY support_view_only_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
+CREATE POLICY support_view_only_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated, ui_rpc_executor
   USING ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
-CREATE POLICY support_view_only_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated
+CREATE POLICY support_view_only_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated, ui_rpc_executor
   USING ((SELECT request_guard.support_session_allows_v1('POST', '/storage')));
 
 CREATE OR REPLACE FUNCTION request_guard.enforce_privileged_session_v1()
@@ -943,9 +944,9 @@ $function$;
 REVOKE ALL ON FUNCTION public.tenant_files_to_erase_v1() FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.tenant_files_to_erase_v1() TO authenticated;
 
-CREATE POLICY tenant_erase_select ON storage.objects FOR SELECT TO authenticated
+CREATE POLICY tenant_erase_select ON storage.objects FOR SELECT TO authenticated, ui_rpc_executor
   USING ((SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
-CREATE POLICY tenant_erase_delete ON storage.objects FOR DELETE TO authenticated
+CREATE POLICY tenant_erase_delete ON storage.objects FOR DELETE TO authenticated, ui_rpc_executor
   USING ((SELECT public.tenant_files_to_erase_v1()) @> jsonb_build_array(jsonb_build_object('bucket', bucket_id, 'name', name)));
 
 -- The Storage API reads a file before it deletes it. These two rules limit reading to the caller's own
