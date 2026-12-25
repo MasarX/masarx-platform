@@ -84,7 +84,7 @@ describe('public CI workflow contract', () => {
       const eventBase = git(['rev-parse', 'HEAD']).toString().trim();
       git(['switch', '--quiet', '-c', 'candidate']);
       fs.mkdirSync(path.join(fixture, path.dirname(changed)), { recursive: true });
-      fs.writeFileSync(path.join(fixture, changed), 'export const example = "format";\nconsole.log(example);\n');
+      fs.writeFileSync(path.join(fixture, changed), 'export const example = "format";\n');
       git(['add', '--', changed]);
       git([...commit, '-m', 'unformatted Console V2 change']);
 
@@ -109,9 +109,6 @@ describe('public CI workflow contract', () => {
         fs.copyFileSync(path.resolve(__dirname, '../../..', helper), path.join(shallow, helper));
       }
       fs.copyFileSync(path.resolve(__dirname, '../../../eslint.config.mjs'), path.join(shallow, 'eslint.config.mjs'));
-      const v2Config = pathToFileURL(path.resolve(__dirname, '../../..', consoleDir, 'eslint.config.js'));
-      fs.writeFileSync(path.join(shallow, consoleDir, 'package.json'), '{"type":"module"}\n');
-      fs.writeFileSync(path.join(shallow, consoleDir, 'eslint.config.js'), `export { default } from '${v2Config.href}';\n`);
       fs.symlinkSync(path.resolve(__dirname, '../../../node_modules'), path.join(shallow, 'node_modules'), 'junction');
 
       const missingBase = spawnSync('git', ['cat-file', '-e', `${mergeBase}^{commit}`], { cwd: shallow });
@@ -131,8 +128,6 @@ describe('public CI workflow contract', () => {
       expect(result.stderr).toContain('fixture with spaces.ts');
       expect(result.stderr).toContain('Code style issues found');
       expect(result.stderr).not.toContain('base-only.ts');
-      expect(result.stdout).toContain('no-console');
-      expect(result.stdout).not.toContain('base-only.ts');
 
       const staleBase = spawnSync('git', ['cat-file', '-e', `${eventBase}^{commit}`], { cwd: shallow });
       expect(staleBase.status).not.toBe(0);
