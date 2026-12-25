@@ -16,6 +16,8 @@ import { fromZonedInput, toZonedInput } from "./zoned";
 export function useEditable(spec: ResourceSpec) {
   const { capabilities } = usePortal();
   return React.useMemo(() => {
+    // Every relation in the api schema is a read-only view, and the server refuses an update to it.
+    if (String((spec.resource as { relation?: string }).relation ?? "").startsWith("api.")) return new Map() as ReturnType<typeof buildEditConfigByKey>;
     const set = resolveCapabilitySet(capabilities);
     const write = spec.resource.capability_write ?? spec.resource.capability_read ?? null;
     return buildEditConfigByKey(spec.columns, hasCapability(set, write), set);
