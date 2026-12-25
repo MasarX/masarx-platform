@@ -1855,16 +1855,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       : { kind: "loading", label: strings.liveReads.profileLoading };
   const walletAmount = (amount: number) =>
     formatMobileV2CurrencyCompact(amount, "SAR", { locale: ctx.locale, exact: true });
-  const ledgerAmount = (amount: number, currency: string | null) =>
-    formatMobileV2CurrencyCompact(amount, currency, { locale: ctx.locale, currencyDisplay: "code" });
-  const liveCodLedgerExpectedLabel = liveCodLedgerMixed
-    ? liveCodLedgerTotals.map((t) => ledgerAmount(t.expected, t.currency)).join(" · ")
-    : ledgerAmount(liveCodLedgerExpected, liveCodLedgerCurrency);
   const ledgerCurrencyUnrecorded = ledgerHasOnlyUnrecordedStops ||
     (liveHasUnrecordedCash && !liveCodLedgerMixed && liveCodLedgerCurrency === null);
   const liveCodLedgerSubtitle = ledgerCurrencyUnrecorded
     ? strings.eor.cashUnassigned
-    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, liveCodLedgerExpectedLabel, ctx.locale);
+    : formatMobileV2CodLedgerSubtitle(liveCodLedgerStops.length, ctx.locale);
   const canOpenTab = (tabId: string): boolean => visibleRoutingItems.some((item) => item.id === tabId);
 
   // ---------------------------------------------------------------------

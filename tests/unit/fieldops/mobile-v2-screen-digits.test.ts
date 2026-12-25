@@ -227,10 +227,10 @@ test("the proof-of-delivery scan gate follows a switch from ar-SA to ar-AE", () 
 });
 
 const SCREENS: ReadonlyArray<readonly [string, (locale: string) => React.ReactElement]> = [
-  ["more (outbox age)", (locale) => React.createElement(MobileV2MoreScreen, {
+  ["more (changes to send)", (locale) => React.createElement(MobileV2MoreScreen, {
     theme, locale, timeZone: null, activeThemeKey: "light", availableThemeKeys: ["light"], onSelectTheme: noop,
-    activeRole: "driver", availableRoles: ["driver"], onSelectRole: noop, capabilities: ["scan"], online: true,
-    outbox: [{ ...MOBILE_V2_PREVIEW_MORE_OUTBOX[0]!, ageMin: 47 }],
+    activeRole: "driver", availableRoles: ["driver"], onSelectRole: noop, online: true,
+    outbox: Array.from({ length: 47 }, (_, i) => ({ ...MOBILE_V2_PREVIEW_MORE_OUTBOX[0]!, id: `o-${i}` })),
     userName: MOBILE_V2_PREVIEW_USER.name, userBadge: "DRV", onOpenIncident: noop,
   })],
   ["loader scan (recent scans)", (locale) => React.createElement(MobileV2LoaderScanScreen, {

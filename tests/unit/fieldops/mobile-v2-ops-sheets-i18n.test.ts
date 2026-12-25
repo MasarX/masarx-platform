@@ -242,7 +242,17 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
       expect(texts).toContain(p45);
       expect(joined).toContain(expectedHr);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.startBreakCta, { minutes: expectedMin }, locale),
+        formatFieldOpsTemplate(
+          copy.startBreakCta,
+          {
+            duration: formatFieldOpsTemplate(
+              selectFieldOpsPluralForm(copy, "length", locale, 30),
+              { minutes: expectedMin },
+              locale,
+            ),
+          },
+          locale,
+        ),
       );
       expect(texts).toContain(
         formatFieldOpsTemplate(
@@ -289,7 +299,7 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.endBreakCta);
       expect(texts).toContain(copy.dispatchSeesInfo);
       const duration = formatFieldOpsTemplate(
-        selectFieldOpsPluralForm(copy, "durationMin", locale, 30),
+        selectFieldOpsPluralForm(copy, "length", locale, 30),
         { minutes: expectedMin },
         locale,
       );

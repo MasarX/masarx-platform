@@ -62,8 +62,12 @@ const FAMILIES: readonly Family[] = [
   ["loaderScan", "stickyActions", COUNT,
     ["0 إجراءات مفعّلة", "إجراء واحد مفعّل", "إجراءان مفعّلان", "3 إجراءات مفعّلة", "11 إجراءً مفعّلًا", "100 إجراء مفعّل"],
     ["1 action enabled", "2 actions enabled"]],
-  ["more", "outboxFailed", COUNT, FAILED, ["1 failed", "2 failed"]],
-  ["header", "outboxActive", COUNT, ACTIVE, ["1 active", "2 active"]],
+  ["more", "outboxFailed", COUNT,
+    ["0 تغييرات لم تُرسل", "تغيير واحد لم يُرسل", "تغييران لم يُرسلا", "3 تغييرات لم تُرسل", "11 تغييرًا لم يُرسل", "100 تغيير لم يُرسل"],
+    ["1 not sent", "2 not sent"]],
+  ["header", "outboxActive", COUNT,
+    ["0 للإرسال", "تغيير واحد للإرسال", "تغييران للإرسال", "3 تغييرات للإرسال", "11 تغييرًا للإرسال", "100 تغيير للإرسال"],
+    ["1 to send", "2 to send"]],
   ["taskFiltersSheet", "activeSubtitle", COUNT, ACTIVE, ["1 active", "2 active"]],
   ["receiveSheet", "missingChip", COUNT,
     ["0 ناقصات", "ناقصة واحدة", "ناقصتان", "3 ناقصات", "11 ناقصة", "100 ناقصة"],
@@ -79,8 +83,8 @@ const FAMILIES: readonly Family[] = [
     ["4 قيد الانتظار · 1/0 طرود", "4 قيد الانتظار · 1/1 طرد", "4 قيد الانتظار · 1/2 طردان", "4 قيد الانتظار · 1/3 طرود", "4 قيد الانتظار · 1/11 طردًا", "4 قيد الانتظار · 1/100 طرد"],
     ["4 pending · 1/1 parcel", "4 pending · 1/2 parcels"]],
   ["header", "vehiclePhotosStep", (count) => ({ captured: "1", total: String(count) }),
-    ["1/0 زوايا", "1/1 زاوية", "1/2 زاويتان", "1/3 زوايا", "1/11 زاوية", "1/100 زاوية"],
-    ["1/1 angle", "1/2 angles"]],
+    ["تم 1 من 0", "تم 1 من 1", "تم 1 من 2", "تم 1 من 3", "تم 1 من 11", "تم 1 من 100"],
+    ["1 of 1 taken", "1 of 2 taken"]],
   ["incident", "evidenceAttachedCount", (count) => ({ count: "1", max: String(count) }),
     ["تم إرفاق 1 من 0 صور", "تم إرفاق 1 من صورة واحدة", "تم إرفاق 1 من صورتين", "تم إرفاق 1 من 3 صور", "تم إرفاق 1 من 11 صورة", "تم إرفاق 1 من 100 صورة"],
     ["1 of 1 photo attached", "1 of 2 photos attached"]],
@@ -153,9 +157,9 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       strings.header.returnsSub
         .replace("{failed}", render(strings, "header", "returnsFailed", locale, failed))
         .replace("{returned}", render(strings, "header", "returnsReturned", locale, returned));
-    expect(returns(AR_STRINGS, "ar", 2, 11)).toBe("فاشلتان · 11 مرتجعة");
-    expect(returns(AR_STRINGS, "ar", 1, 3)).toBe("فاشلة واحدة · 3 مرتجعات");
-    expect(returns(EN_STRINGS, "en", 1, 2)).toBe("1 failed · 2 returned");
+    expect(returns(AR_STRINGS, "ar", 2, 11)).toBe("فاشلتان، 11 مرتجعة");
+    expect(returns(AR_STRINGS, "ar", 1, 3)).toBe("فاشلة واحدة، 3 مرتجعات");
+    expect(returns(EN_STRINGS, "en", 1, 2)).toBe("1 failed, 2 returned");
 
     const today = (strings: FieldOpsStrings, locale: string, pending: number, failed: number) =>
       strings.today.pendingFailed

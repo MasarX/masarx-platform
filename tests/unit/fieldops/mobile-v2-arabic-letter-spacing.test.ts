@@ -72,17 +72,17 @@ describe("FieldOps Arabic letter spacing (#1200)", () => {
     );
   }
 
-  test("the Arabic COD ledger renders Collected, Expected and Variance with zero letter spacing", () => {
+  test("the Arabic COD ledger renders Collected, Expected and Left with zero letter spacing", () => {
     const view = renderLedger("ar-SA");
-    for (const label of Object.values(AR_STRINGS.codLedger)) {
+    for (const label of [AR_STRINGS.codLedger.collected, AR_STRINGS.codLedger.expected, AR_STRINGS.codLedger.left]) {
       for (const el of view.getAllByText(label)) expect(el.style.letterSpacing).toMatch(/^0(px)?$/);
     }
   });
 
-  test("the English COD ledger keeps the 0.6 heading tracking", () => {
+  test("the English COD ledger keeps the 0.7 label tracking", () => {
     const view = renderLedger("en-SA");
-    for (const label of Object.values(EN_STRINGS.codLedger)) {
-      for (const el of view.getAllByText(label)) expect(el.style.letterSpacing).toBe("0.6px");
+    for (const label of [EN_STRINGS.codLedger.collected, EN_STRINGS.codLedger.expected, EN_STRINGS.codLedger.left]) {
+      for (const el of view.getAllByText(label)) expect(el.style.letterSpacing).toBe("0.7px");
     }
   });
 

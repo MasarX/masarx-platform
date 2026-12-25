@@ -255,8 +255,8 @@ describe("#2069: Cash Drop hero direct numeric keypad input", () => {
   });
 });
 
-describe("#2069: prominent Reset to expected above ±10/±50/±100 quick-adjust chips", () => {
-  test("places Reset to expected before the ±10/±50/±100 chips and omits ±1 chips", () => {
+describe("#2069: Set to expected and the ±10/±50/±100 quick-adjust chips", () => {
+  test("the ±10/±50/±100 chips stand under Type total, before Set to expected, and ±1 chips are omitted", () => {
     render(
       React.createElement(
         MobileV2CashDropScreen,
@@ -264,6 +264,7 @@ describe("#2069: prominent Reset to expected above ±10/±50/±100 quick-adjust 
       ),
     );
 
+    fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.cashDrop.typeTotal }));
     const resetButton = screen.getByRole("button", { name: EN_STRINGS.cashDrop.resetToExpected });
     expect(resetButton.textContent).toBe(EN_STRINGS.cashDrop.resetToExpected);
 
@@ -274,8 +275,8 @@ describe("#2069: prominent Reset to expected above ±10/±50/±100 quick-adjust 
       });
       expect(chip.textContent).toBe(`\u2068${delta}\u2069`);
       expect(
-        resetButton.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        resetButton.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_PRECEDING,
+      ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     }
 
     expect(screen.queryByRole("button", { name: "Adjust counted by \u2068-1\u2069" })).toBeNull();
@@ -318,6 +319,7 @@ describe("#2069: prominent Reset to expected above ±10/±50/±100 quick-adjust 
     expect(input.value).toBe("1240");
 
     // Tap -50 chip -> 1190
+    fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.cashDrop.typeTotal }));
     fireEvent.click(screen.getByRole("button", { name: "Adjust counted by \u2068-50\u2069" }));
     expect(onCountedChange).toHaveBeenLastCalledWith(1190);
     expect(input.value).toBe("1190");

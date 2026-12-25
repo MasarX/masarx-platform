@@ -325,7 +325,8 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         userBadge: "TEST-01",
       }),
     );
-    expect(screen.getByText("صندوق الصادر · \u2068٢\u2069 في الانتظار · فاشلة واحدة")).toBeTruthy();
+    expect(screen.getByText("\u2068٣\u2069 تغييرات للإرسال")).toBeTruthy();
+    expect(screen.getByText("تغيير واحد لم يُرسل")).toBeTruthy();
     cleanup();
 
     render(

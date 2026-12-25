@@ -281,7 +281,6 @@ export function formatMobileV2CurrencyCompact(
 /** Format the COD ledger subtitle with CLDR cardinal plural forms and the full display locale. */
 export function formatMobileV2CodLedgerSubtitle(
   stopCount: number,
-  expectedAmountLabel: string,
   locale?: string,
 ): string {
   const displayLocale = locale ?? "en";
@@ -292,9 +291,7 @@ export function formatMobileV2CodLedgerSubtitle(
     displayLocale,
     stopCount,
   );
-  return template
-    .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
-    .replace("{amount}", () => expectedAmountLabel);
+  return template.replace("{count}", () => formatMobileV2Number(stopCount, displayLocale));
 }
 
 /** A COD amount in one currency. */

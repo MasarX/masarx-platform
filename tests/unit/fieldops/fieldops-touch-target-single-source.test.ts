@@ -51,14 +51,6 @@ const NOT_TAP_TARGETS: readonly string[] = [
 
 // Literal 44s caught above that size a box which is not the tap target.
 const EXEMPT: Readonly<Record<string, { count: number; reason: string }>> = {
-  "mobile-v2-more-screen.tsx": {
-    count: 2,
-    reason: "initials avatar in the identity card; it is not pressable",
-  },
-  "mobile-v2-role-select-screen.tsx": {
-    count: 2,
-    reason: "icon tile inside the role card, which is the tap target",
-  },
   "mobile-v2-sheet-task-filters.tsx": {
     count: 1,
     reason: "track width of the 44x26 design switch, not a floor",

@@ -272,7 +272,6 @@ test.each([
       try {
         await openScreen("More");
         await screen.findByText(shiftText);
-        await screen.findByText(zonedDateText);
 
         await openScreen("COD Ledger");
         await screen.findByText(handoffText);

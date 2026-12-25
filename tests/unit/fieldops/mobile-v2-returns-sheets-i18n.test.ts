@@ -185,9 +185,9 @@ describe("MobileV2ReturnsScreen localization (#302, #1112)", () => {
   };
 
   test.each([
-    ["en-SA", EN_STRINGS.returnsScreen, "ltr", false, false, "3", "4", "1,250"],
-    ["ar-SA", AR_STRINGS.returnsScreen, "rtl", true, false, "٣", "٤", "١٬٢٥٠"],
-    ["ar-AE", AR_STRINGS.returnsScreen, "rtl", true, true, "3", "4", "1,250"],
+    ["en-SA", EN_STRINGS.returnsScreen, "ltr", false, false, "2", "3", "1,250"],
+    ["ar-SA", AR_STRINGS.returnsScreen, "rtl", true, false, "٢", "٣", "١٬٢٥٠"],
+    ["ar-AE", AR_STRINGS.returnsScreen, "rtl", true, true, "2", "3", "1,250"],
   ] as const)(
     "renders populated returns screen with localized copy, digits, currency, and direction in %s",
     (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedStops, expectedParcels, expectedCodDigits) => {
@@ -332,9 +332,9 @@ describe("MobileV2ReturnsScreen localization (#302, #1112)", () => {
     );
 
     const enText = document.body.textContent ?? "";
-    expect(enText).toContain("RTO-9988 · 1 parcel");
-    expect(enText).toContain("Decision DEC-1122 · stop STP-5566");
-    expect(enText).toContain("Cash drop · 450 SAR");
+    expect(enText).toContain("RTO-9988, 1 parcel");
+    expect(enText).toContain("Record DEC-1122, stop STP-5566");
+    expect(enText).toContain("Hand over cash, 450 SAR");
     expect(enText).not.toMatch(/[\u2068\u2069]/);
   });
 });
