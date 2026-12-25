@@ -436,6 +436,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.create_warehouse_transfer_manifest_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.current_user_client_id()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.current_user_org_id()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.current_user_reads_all_artifacts_v1()', '{authenticated}', 'reviewed: answers only whether the caller is organization or platform staff, for the artifact row policies', 'postgres'),
   ('public.current_user_role_key()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.current_user_scope_id()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.current_user_scope_type()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
