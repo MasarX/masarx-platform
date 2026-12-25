@@ -106,6 +106,7 @@ const ROUTES = [
   ['platform-auth-email', '/platform/auth-email'],
   ['platform-release-proof', '/platform/release-proof'],
   ['platform-commands', '/platform/commands'],
+  ['platform-records', '/platform/records'],
   // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — alerts management surface.
   ['platform-alerts', '/platform/alerts'],
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook

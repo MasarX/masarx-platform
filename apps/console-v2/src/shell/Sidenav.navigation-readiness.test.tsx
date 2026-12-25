@@ -80,6 +80,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'Auth email policy', routePath: '/platform/auth-email', iconName: 'lock' },
   { label: 'Release proof', routePath: '/platform/release-proof', iconName: 'shield' },
   { label: 'Commands', routePath: '/platform/commands', iconName: 'cmd' },
+  { label: 'All records', routePath: '/platform/records', iconName: 'database' },
   { label: 'Alerts', routePath: '/platform/alerts', iconName: 'bell' },
   { label: 'Feature flags', routePath: '/platform/feature-flags', iconName: 'flag' },
 ] as const;
@@ -143,6 +144,7 @@ const PLATFORM_CLICK_TARGETS = [
   { label: 'Auth email policy', routePath: '/platform/auth-email' },
   { label: 'Release proof', routePath: '/platform/release-proof' },
   { label: 'Commands', routePath: '/platform/commands' },
+  { label: 'All records', routePath: '/platform/records' },
   { label: 'Alerts', routePath: '/platform/alerts' },
   { label: 'Feature flags', routePath: '/platform/feature-flags' },
 ] as const;

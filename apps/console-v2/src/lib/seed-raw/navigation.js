@@ -209,6 +209,7 @@ export const navigation = {
         { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.write' },
         { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read' },
         { key: 'commands', label: 'Commands', icon: 'cmd', route: '/platform/commands', capability: 'audit_log.read' },
+        { key: 'records', label: 'All records', icon: 'database', route: '/platform/records', capability: 'settings.read' },
         // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — Datadog/PagerDuty/Sentry
         // parity alerts management surface. Mirrors public.alert_rules +
         // public.alert_triggers + public.ops_alerts. Read-gated by

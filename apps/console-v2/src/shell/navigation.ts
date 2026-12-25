@@ -129,6 +129,7 @@ export const ROUTE_ICONS = {
   '/platform/auth-email': 'lock',
   '/platform/release-proof': 'shield',
   '/platform/commands': 'cmd',
+  '/platform/records': 'database',
   '/platform/alerts': 'bell',
   '/platform/feature-flags': 'flag',
   '/support/cases': 'message',

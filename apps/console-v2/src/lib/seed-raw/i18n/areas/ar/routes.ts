@@ -89,6 +89,7 @@ const messages: CatalogShape<typeof English> = {
       '/platform/auth-email': 'سياسة بريد المصادقة',
       '/platform/release-proof': 'إثبات الإصدار',
       '/platform/commands': 'الأوامر',
+      '/platform/records': 'كل السجلات',
       '/platform/alerts': 'التنبيهات',
       '/platform/feature-flags': 'أعلام الميزات',
       '/support/cases': 'حالات الدعم',

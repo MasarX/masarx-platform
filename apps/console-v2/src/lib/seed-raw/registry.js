@@ -2947,9 +2947,9 @@ export const ui_read_registry = {
     columns: [
       { key: 'vehicle_id', label: 'Vehicle', mono: true, filterable: true },
       { key: 'doc_type', label: 'Type', sortable: true, filterable: true, lookup: 'vehicle_document_kind' },
-      { key: 'issuer', label: 'Issuer', sortable: true, filterable: true },
-      { key: 'expires_at', label: 'Expires', format: 'date', sortable: true },
-      { key: 'status', label: 'Status', sortable: true, filterable: true, lookup: 'vehicle_document_status' },
+      { key: 'issuer', label: 'Issuer', sortable: true, filterable: true, edit_mode: 'inline' },
+      { key: 'expires_at', label: 'Expires', format: 'date', sortable: true, edit_mode: 'inline', edit_type: 'date' },
+      { key: 'status', label: 'Status', sortable: true, filterable: true, lookup: 'vehicle_document_status', edit_mode: 'inline' },
     ],
   },
   vehicle_maintenance_windows: {
