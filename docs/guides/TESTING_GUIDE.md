@@ -141,6 +141,8 @@ The [CI workflow](../../.github/workflows/public-ci.yml) calls
 [Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
 [full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
 A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
+Stored signed builds last seven days. When all of them have expired, run `fieldops-android-ci.yml` on `main` by hand:
+it then accepts the merged pull request's `ci-gate`, because the full suite cannot pass without a stored build.
 Both jobs install the root workspace Detox and Jest dependencies through the
 [shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
 
@@ -554,6 +556,27 @@ Each Portal cancellation case runs once with fresh fixtures and zero retries.
 Failure artifacts retain the tested commit, screenshots and a redacted
 Playwright action trace for one day. The trace omits network and
 credential-bearing fields.
+
+The [whole-delivery journey](../../tests/journey-e2e/shipment-journey.spec.ts)
+follows one shipment through every app. A sender creates it in the Portal, a
+customer sees it as pending, an operator plans the route and assigns a driver
+in Console V2, the driver delivers with a photo and a signature, and the
+customer opens the proof. Labels come from each app's own message files, so a
+wording change does not break it. It runs in Arabic on the `fieldops` leg and
+in English on the `console` leg.
+
+To run it on your machine, start a disposable backend that also serves
+`public-shipment-tracking`, with `PUBLIC_EDGE_LOCAL_QA_ENABLED=1` and
+`PUBLIC_EDGE_LOCAL_CORS_ALLOW_ORIGINS` set to the landing address in
+[apps.ts](../../tests/journey-e2e/apps.ts). Build the Portal in the language
+you want, Console V2 with `VITE_USE_SEED=false`, and the FieldOps web export.
+Run the [fixture](../../scripts/ci-hosted/delivery-journey-fixture.cjs), then
+run Playwright with the [journey configuration](../../playwright.journey.config.ts).
+The two `Follow one shipment` steps in the workflow show every setting.
+
+Two steps still use the fixture because the apps do not offer them: it grants
+the sender permission to create shipments, and the test attaches the recipient,
+whose phone number tracking asks for.
 
 The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back

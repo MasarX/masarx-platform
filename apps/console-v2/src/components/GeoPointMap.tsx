@@ -24,6 +24,8 @@ interface GeoPointMapProps {
   height?: number;
   title?: string;
   emptyLabel?: string;
+  /** Joins the points in the order given with the route line. It shows stop order, not the road driven. */
+  route?: boolean;
   tileUrlTemplate?: string | null;
   allowedTileHosts?: string[] | null;
   tileUsageTier?: string | null;
@@ -149,6 +151,7 @@ export function GeoPointMap({
   height = 300,
   title = 'Geographic coverage map',
   emptyLabel = 'No geocoded points to plot yet.',
+  route = false,
   tileUrlTemplate,
   allowedTileHosts,
   tileUsageTier,
@@ -240,6 +243,7 @@ export function GeoPointMap({
       : null;
     return { point, x, y, badge, badgeWidth };
   }) : [];
+  const routePoints = markers.map(({ x, y }) => `${x},${y}`).join(' ');
 
   return (
     <div className="geo-point-map" data-testid="geo-point-map" style={{ minHeight: height }}>
@@ -275,6 +279,12 @@ export function GeoPointMap({
                 role="application"
                 aria-label={title}
               >
+                {route && markers.length > 1 ? (
+                  <g aria-hidden="true">
+                    <polyline className="map-route-casing" points={routePoints} />
+                    <polyline className="map-route" points={routePoints} />
+                  </g>
+                ) : null}
                 {markers.map(({ point, x, y, badge }) =>
                   badge && (x !== badge.x || y !== badge.y) ? (
                     <line key={point.id} x1={x} y1={y} x2={badge.x} y2={badge.y} stroke="var(--ink-2)" />
@@ -313,7 +323,7 @@ export function GeoPointMap({
                                 width={badgeWidth}
                                 height={24}
                                 rx={12}
-                                fill={selected ? 'var(--ink)' : 'var(--paper)'}
+                                fill={selected ? 'var(--route)' : 'var(--paper)'}
                                 stroke="currentColor"
                                 strokeWidth={2}
                               />

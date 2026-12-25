@@ -106,12 +106,12 @@ describe("mobile-v2 themes — token contract", () => {
     expect(hivis.accent).toBe("#F5D90A");
   });
 
-  test("light theme uses purple accent (matches design source)", () => {
-    expect(MOBILE_V2_THEMES.light.accent).toBe("#6D28D9");
+  test("light theme uses the shared MasarX green accent", () => {
+    expect(MOBILE_V2_THEMES.light.accent).toBe("#0B6442");
   });
 
-  test("dark theme uses softer purple accent (#A78BFA)", () => {
-    expect(MOBILE_V2_THEMES.dark.accent).toBe("#A78BFA");
+  test("dark theme uses the shared mint accent", () => {
+    expect(MOBILE_V2_THEMES.dark.accent).toBe("#6FDCA6");
   });
 
   test("getMobileV2Theme returns the same reference each call (frozen)", () => {

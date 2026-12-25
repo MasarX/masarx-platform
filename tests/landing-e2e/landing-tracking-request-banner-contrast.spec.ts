@@ -59,7 +59,7 @@ for (const theme of THEMES) {
         const read = (el: Element) => getComputedStyle(el);
         return {
           page: read(document.body).backgroundColor,
-          banner: read(banner).backgroundImage,
+          banner: read(banner).backgroundColor,
           badgeBg: read(badge).backgroundColor,
           badgeText: read(badge).color,
           text: read(text).color,
@@ -68,7 +68,7 @@ for (const theme of THEMES) {
 
       const pageBg = over(colors(styles.page)[0], [255, 255, 255, 1]);
       const stops = colors(styles.banner).map((stop) => over(stop, pageBg));
-      expect(stops.length, `${tone} banner gradient stops: ${styles.banner}`).toBeGreaterThanOrEqual(2);
+      expect(stops.length, `${tone} banner fill: ${styles.banner}`).toBe(1);
       const [textColor] = colors(styles.text);
       const [badgeText] = colors(styles.badgeText);
       for (const stop of stops) {

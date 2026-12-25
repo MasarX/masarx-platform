@@ -4,20 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" data-i18n-meta="track_meta_description" content="Track your shipment, verify securely, and send reschedule or location-change requests to the MasarX operations team." />
+    <meta name="description" data-i18n-meta="track_meta_description" content="See when your parcel arrives, change the day or address, and message the delivery team." />
 
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="MasarX" />
-    <meta property="og:title" data-i18n-meta="track_meta_title" content="MasarX - Public shipment tracking" />
-    <meta property="og:description" data-i18n-meta="track_meta_description" content="Track your shipment, verify securely, and send reschedule or location-change requests to the MasarX operations team." />
+    <meta property="og:site_name" data-i18n-meta="brand_name" content="MasarX" />
+    <meta property="og:title" data-i18n-meta="track_meta_title" content="MasarX - Track your parcel" />
+    <meta property="og:description" data-i18n-meta="track_meta_description" content="See when your parcel arrives, change the day or address, and message the delivery team." />
     <meta property="og:image" content="../brand/masarx-mark-a.svg" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" data-i18n-meta="track_meta_title" content="MasarX - Public shipment tracking" />
-    <meta name="twitter:description" data-i18n-meta="track_meta_description" content="Track your shipment, verify securely, and send reschedule or location-change requests to the MasarX operations team." />
+    <meta name="twitter:title" data-i18n-meta="track_meta_title" content="MasarX - Track your parcel" />
+    <meta name="twitter:description" data-i18n-meta="track_meta_description" content="See when your parcel arrives, change the day or address, and message the delivery team." />
     <meta name="twitter:image" content="../brand/masarx-mark-a.svg" />
 
-    <title data-i18n="track_meta_title">MasarX - Public shipment tracking</title>
+    <title data-i18n="track_meta_title">MasarX - Track your parcel</title>
     <link rel="icon" href="../brand/masarx-favicon.svg" />
     <script>
       document.documentElement.classList.add('js');
@@ -28,525 +28,468 @@
     <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
 
     <header class="header">
-      <div class="container">
-        <div class="header-row">
-          <a class="brand" href="/" data-home-href aria-label="MasarX">
-            <img class="brand-mark" src="../brand/masarx-mark-a.svg" alt="" fetchpriority="high" />
-            <span class="brand-name">MasarX</span>
-          </a>
+      <div class="container header-row">
+        <a class="brand" href="/" data-home-href data-i18n-aria="brand_name" aria-label="MasarX">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg>
+          <span class="brand-name" data-i18n="brand_name">MasarX</span>
+        </a>
 
-          <button class="btn btn-ghost nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu" data-i18n-aria="nav_menu_aria">
+        <nav class="nav" id="nav-primary" aria-label="Primary" data-i18n-aria="nav_primary_aria">
+          <a href="/" data-home-href data-i18n="track_nav_home">Home</a>
+          <a href="/track/" data-track-href aria-current="page" data-i18n="nav_track">Track shipment</a>
+          <a href="#lookup" data-track-requests-link data-i18n="track_nav_lookup">Lookup</a>
+          <a href="#faq" data-i18n="nav_faq">Questions</a>
+        </nav>
+
+        <div class="header-actions">
+          <button class="btn btn-ghost" type="button" data-lang-toggle>AR</button>
+          <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-primary" aria-label="Menu" data-i18n-aria="nav_menu_aria">
             <span class="nav-toggle-icon" aria-hidden="true"></span>
           </button>
-
-          <nav class="nav" id="nav-primary" aria-label="Primary" data-i18n-aria="nav_primary_aria">
-            <a href="/" data-home-href data-i18n="track_nav_home">Home</a>
-            <a href="/track/" data-track-href aria-current="true" data-i18n="nav_track">Track shipment</a>
-            <a href="#lookup" data-i18n="track_nav_lookup">Lookup</a>
-            <a href="#lookup" data-track-requests-link data-i18n="track_nav_lookup">Lookup</a>
-            <a href="#faq" data-i18n="nav_faq">FAQ</a>
-          </nav>
-
-          <div class="header-actions">
-            <button class="btn btn-ghost btn-theme" type="button" data-theme-toggle>Dark</button>
-            <button class="btn btn-ghost" type="button" data-motion-toggle hidden>Pause motion</button>
-            <button class="btn btn-ghost" type="button" data-lang-toggle>AR</button>
-            <a class="btn btn-secondary" href="/" data-home-href data-i18n="track_nav_home">Home</a>
-            <a class="btn btn-primary" href="#lookup" data-track-reset data-i18n="track_cta_primary">Track now</a>
-          </div>
         </div>
       </div>
     </header>
 
-    <main id="main" data-public-tracking-page>
-      <section class="track-hero" data-reveal>
-        <div class="container track-hero-grid">
-          <div class="track-copy">
-            <div class="eyebrow" data-i18n="track_eyebrow">Public shipment tracking</div>
-            <h1 data-i18n="track_title">Find your shipment without exposing private details</h1>
-            <p class="track-lead" data-i18n="track_subtitle">
-              Enter your tracking or order reference, verify with the last 3 digits of the receiver mobile number, and review the latest shipment timeline.
-            </p>
-            <div class="badge-row" role="group" aria-label="Tracking highlights" data-i18n-aria="track_badge_row_aria">
-              <span class="badge" data-i18n="track_badge_masked">Masked customer data</span>
-              <span class="badge" data-i18n="track_badge_verified">Last-3 mobile verification</span>
-              <span class="badge" data-i18n="track_badge_requests">Reschedule and location requests</span>
-            </div>
-          </div>
-
-          <aside class="card card-pad track-overview" data-tilt>
-            <div class="track-overview-top">
-              <strong data-i18n="track_overview_title">What you can do here</strong>
-              <span class="track-overview-pill" data-i18n="track_overview_pill">Public</span>
-            </div>
-            <ul class="list track-overview-list">
-              <li><span class="check"></span><span data-i18n="track_overview_item_1">Track the latest shipment status and timeline</span></li>
-              <li><span class="check"></span><span data-i18n="track_overview_item_2">View masked recipient and address details only</span></li>
-              <li><span class="check"></span><span data-i18n="track_overview_item_3">Choose from available reschedule dates</span></li>
-              <li><span class="check"></span><span data-i18n="track_overview_item_4">Submit a location-change request for ops review</span></li>
-            </ul>
-          </aside>
+    <main id="main" data-public-tracking-page data-track-view="lookup">
+      <div class="track-band">
+        <svg class="track-streets" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <g class="track-streets-minor"><path d="M-20 110H1620M-20 250H1620M-20 390H1620M-20 530H1620M-20 670H1620M-20 810H1620M120-20V920M300-20V920M470-20V920M640-20V920M960-20V920M1130-20V920M1300-20V920M1470-20V920"/></g>
+          <g class="track-streets-major"><path d="M-20 320C360 300 520 620 820 600S1300 260 1620 300M800-20V920M200 920L700-20"/></g>
+          <g class="track-streets-route"><path class="is-casing" d="M1060 940V520H1300V370H1660"/><path class="is-line" d="M1060 940V520H1300V370H1660"/><path class="is-flow" d="M1060 940V520H1300V370H1660"/></g>
+        </svg>
+        <div class="container">
+          <h1 data-i18n="track_title">Where is your parcel?</h1>
         </div>
-      </section>
+      </div>
 
-      <section class="section track-shell" id="lookup">
-        <div class="container track-layout">
+      <div class="container track-shell" id="lookup">
+        <section class="card card-pad track-step" data-track-stage="lookup">
+          <h2 tabindex="-1" data-i18n="track_lookup_title">Find your shipment</h2>
+          <p class="track-step-note" data-i18n="track_lookup_subtitle">Use the number from your message or your order.</p>
+          <form class="track-form" data-track-lookup-form novalidate>
+            <label class="field">
+              <span data-i18n="track_lookup_label">Tracking or order reference</span>
+              <input
+                type="search"
+                name="reference"
+                data-i18n-placeholder="track_lookup_placeholder"
+                placeholder="TRK-2026-0001"
+                autocomplete="off"
+                required
+              />
+            </label>
+            <div class="track-turnstile" data-turnstile></div>
+            <button class="btn btn-primary" type="submit" data-i18n="track_lookup_submit">Continue</button>
+            <p class="form-status" id="track-lookup-status" data-track-lookup-status aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="card card-pad track-step" data-track-stage="verify" hidden>
+          <h2 tabindex="-1" data-i18n="track_verify_title">Check that it is yours</h2>
+          <p class="track-step-note" data-i18n="track_verify_subtitle">Enter the last 3 digits of the recipient’s mobile number.</p>
+          <form class="track-form" data-track-verify-form novalidate>
+            <label class="field">
+              <span data-i18n="track_verify_label">Last 3 mobile digits</span>
+              <input
+                type="text"
+                name="phone_last3"
+                inputmode="numeric"
+                maxlength="3"
+                minlength="3"
+                pattern="[0-9]{3}"
+                data-i18n-placeholder="track_verify_placeholder"
+                placeholder="123"
+                required
+              />
+            </label>
+            <div class="track-form-actions">
+              <button class="btn btn-secondary" type="button" data-track-back data-i18n="track_verify_back">Back</button>
+              <button class="btn btn-primary" type="submit" data-i18n="track_verify_submit">Open tracking</button>
+            </div>
+            <p class="form-status" id="track-verify-status" data-track-verify-status aria-live="polite"></p>
+          </form>
+        </section>
+
+        <section class="track-results" data-track-stage="results" hidden>
+          <button class="track-reset" type="button" data-track-reset data-i18n="track_cta_reset">Track another shipment</button>
           <div class="track-main">
-            <article class="card card-pad track-step" data-track-stage="lookup">
-              <div class="track-step-head">
-                <span class="track-step-index">01</span>
-                <div>
-                  <h2 tabindex="-1" data-i18n="track_lookup_title">Find your shipment</h2>
-                  <p class="lead" data-i18n="track_lookup_subtitle">Enter your tracking number or business reference to continue.</p>
-                </div>
+            <article class="card card-pad track-summary" data-track-summary>
+              <div class="track-summary-head">
+                <h2 tabindex="-1" data-track-shipment-reference>TRK-2026-0001</h2>
+                <span class="track-status-pill" data-track-shipment-status>In transit</span>
               </div>
-              <form class="track-form" data-track-lookup-form novalidate>
+              <dl class="track-arrive">
+                <dt data-i18n="track_summary_eta">Expected</dt>
+                <dd data-track-shipment-promise>2026-03-07</dd>
+              </dl>
+              <ol class="track-steps" data-track-steps hidden>
+                <li data-i18n="track_status_value_picked_up">Picked up</li>
+                <li data-i18n="track_status_value_in_transit">In transit</li>
+                <li data-i18n="track_status_value_out_for_delivery">Out for delivery</li>
+                <li data-i18n="track_status_value_delivered">Delivered</li>
+              </ol>
+            </article>
+
+            <article class="card card-pad track-courier-card" data-track-courier aria-labelledby="track-courier-title" hidden>
+              <div class="track-panel-head">
+                <h3 id="track-courier-title" data-i18n="track_courier_title">Your courier is on the way</h3>
+                <span class="track-lock" data-track-courier-lock>Approximate</span>
+              </div>
+              <div class="track-summary-grid" data-track-courier-facts>
+                <dl class="track-definition">
+                  <dt data-i18n="track_courier_eta">Estimated arrival</dt>
+                  <dd class="num" aria-live="polite" aria-atomic="true" data-track-courier-eta></dd>
+                </dl>
+                <dl class="track-definition">
+                  <dt data-i18n="track_courier_stops">Stops before yours</dt>
+                  <dd class="num" data-track-courier-stops></dd>
+                </dl>
+                <dl class="track-definition">
+                  <dt data-i18n="track_courier_updated">Last update</dt>
+                  <dd data-track-courier-updated></dd>
+                </dl>
+              </div>
+              <div class="track-courier-map" data-track-courier-map-wrap hidden>
+                <div class="track-map-picker track-courier-map-frame" role="img" data-track-courier-map-frame>
+                  <div class="track-courier-map-canvas" data-track-courier-map></div>
+                  <span class="track-courier-area-label" data-i18n="track_courier_area_label">Courier is in this area</span>
+                </div>
+                <span class="track-courier-attrib" data-track-courier-attrib></span>
+              </div>
+              <div class="track-courier-notice" data-track-courier-notice hidden>
+                <strong data-track-courier-notice-title></strong>
+                <p data-track-courier-notice-text></p>
+              </div>
+              <div class="track-form-actions" data-track-courier-actions>
+                <button class="btn btn-secondary" type="button" data-track-courier-retry data-i18n="track_courier_retry" hidden>Try again</button>
+                <button class="btn btn-primary" type="button" data-track-courier-reverify data-i18n="track_courier_reverify" hidden>Verify again</button>
+              </div>
+              <div class="track-map-meta" data-track-courier-meta hidden>
+                <span data-track-courier-meta-text></span>
+                <span class="track-map-status track-courier-status" role="status" data-track-courier-status><span class="track-courier-dot" aria-hidden="true"></span><span data-track-courier-status-text></span></span>
+              </div>
+              <p class="track-courier-privacy" data-track-courier-privacy hidden><span class="check" aria-hidden="true"></span><span data-i18n="track_courier_privacy">We never show the courier’s exact position, name, route or other deliveries.</span></p>
+              <p class="form-status" data-track-courier-form-status></p>
+            </article>
+
+            <article class="card card-pad track-pod" data-track-proof aria-labelledby="track-pod-title" hidden>
+              <div class="track-panel-head">
+                <h3 id="track-pod-title" data-i18n="track_pod_title">Proof of delivery</h3>
+                <span class="track-lock" data-track-proof-lock>Protected</span>
+              </div>
+              <div class="pod-grid" data-track-proof-grid></div>
+              <div class="track-courier-notice" data-track-proof-notice hidden>
+                <strong data-track-proof-notice-title></strong>
+                <p data-track-proof-notice-text></p>
+              </div>
+              <p class="pod-meta" data-track-proof-meta hidden></p>
+              <p class="pod-meta" data-track-proof-partial data-i18n="track_pod_partial_note" hidden>Proof for the remaining boxes appears after they are delivered.</p>
+              <div class="track-form-actions">
+                <button class="btn btn-secondary" type="button" data-track-proof-reload data-i18n="track_pod_reload" hidden>Reload proof</button>
+                <button class="btn btn-primary" type="button" data-track-proof-reverify data-i18n="track_courier_reverify" hidden>Verify again</button>
+              </div>
+              <p class="form-status" data-track-proof-status></p>
+            </article>
+            <p class="track-pod-plain" data-track-proof-plain data-i18n="track_pod_unavailable" hidden>Proof is not available for this delivery. Contact the sender if you need help.</p>
+            <article class="card card-pad track-feedback" data-track-feedback aria-labelledby="track-feedback-title" hidden>
+              <div class="track-panel-head">
+                <h3 id="track-feedback-title" tabindex="-1" data-track-feedback-title data-i18n="track_feedback_title">Rate your delivery</h3>
+              </div>
+              <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3); only its fields hide after sending. -->
+              <form class="track-feedback-body" data-track-feedback-body novalidate>
+              <div class="track-form" data-track-feedback-form hidden>
+                <fieldset class="track-feedback-stars" role="radiogroup" aria-labelledby="track-feedback-legend" data-track-feedback-stars>
+                  <legend id="track-feedback-legend" data-i18n="track_feedback_legend">How was your delivery?</legend>
+                </fieldset>
+                <p class="track-feedback-choice" aria-hidden="true" data-track-feedback-choice hidden></p>
                 <label class="field">
-                  <span data-i18n="track_lookup_label">Tracking or order reference</span>
-                  <input
-                    type="search"
-                    name="reference"
-                    data-i18n-placeholder="track_lookup_placeholder"
-                    placeholder="TRK-2026-0001"
-                    autocomplete="off"
-                    required
-                  />
+                  <span data-i18n="track_feedback_comment_label">Comment (optional)</span>
+                  <textarea name="comment" rows="4" maxlength="1000" aria-describedby="track-feedback-counter" data-i18n-placeholder="track_feedback_comment_placeholder" placeholder="Tell us what went well or what we can improve." data-track-feedback-comment></textarea>
                 </label>
-                <div class="track-turnstile" data-turnstile></div>
-                <button class="btn btn-primary" type="submit" data-i18n="track_lookup_submit">Continue</button>
-                <p class="form-status" id="track-lookup-status" data-track-lookup-status aria-live="polite"></p>
+                <p class="track-option-counter" id="track-feedback-counter" data-track-feedback-counter></p>
+                <button class="btn btn-primary" type="submit" data-track-feedback-submit data-i18n="track_feedback_submit">Send feedback</button>
+              </div>
+              <div class="track-feedback-done" data-track-feedback-done hidden>
+                <dl class="track-definition">
+                  <dt data-i18n="track_feedback_done_rating">Rating</dt>
+                  <dd class="track-feedback-done-rating"><span class="track-feedback-glyphs" aria-hidden="true" data-track-feedback-done-glyphs></span><span data-track-feedback-done-rating></span></dd>
+                </dl>
+                <dl class="track-definition" data-track-feedback-done-comment-row hidden>
+                  <dt data-i18n="track_feedback_done_comment">Comment</dt>
+                  <dd class="track-feedback-done-comment" data-track-feedback-done-comment></dd>
+                </dl>
+                <dl class="track-definition" data-track-feedback-done-time-row hidden>
+                  <dt data-i18n="track_feedback_done_submitted">Sent</dt>
+                  <dd data-track-feedback-done-time></dd>
+                </dl>
+              </div>
+              <div class="track-feedback-live" role="status" data-track-feedback-live>
+                <div class="track-courier-notice" data-track-feedback-notice hidden>
+                  <strong data-track-feedback-notice-title></strong>
+                  <p data-track-feedback-notice-text></p>
+                </div>
+                <p class="form-status" id="track-feedback-status" data-track-feedback-status></p>
+              </div>
               </form>
             </article>
 
-            <article class="card card-pad track-step" data-track-stage="verify" hidden>
-              <div class="track-step-head">
-                <span class="track-step-index">02</span>
-                <div>
-                  <h2 tabindex="-1" data-i18n="track_verify_title">Verify the recipient mobile</h2>
-                  <p class="lead" data-i18n="track_verify_subtitle">Use the last 3 digits of the receiver mobile number to open the shipment view.</p>
-                </div>
+            <div class="track-request-banner" data-track-request-banner hidden>
+              <span class="track-request-banner-badge" data-track-request-banner-badge></span>
+              <p class="track-request-banner-text" data-track-request-banner-text></p>
+              <p class="track-request-banner-text" data-track-request-banner-case hidden></p>
+            </div>
+
+            <section class="card track-actions" id="actions" aria-labelledby="track-actions-title">
+              <div class="track-actions-head">
+                <h2 id="track-actions-title" data-i18n="track_actions_title">Change your delivery</h2>
+                <p data-i18n="track_actions_subtitle">Some changes apply at once. Others are checked first.</p>
               </div>
-              <form class="track-form" data-track-verify-form novalidate>
-                <label class="field">
-                  <span data-i18n="track_verify_label">Last 3 mobile digits</span>
-                  <input
-                    type="text"
-                    name="phone_last3"
-                    inputmode="numeric"
-                    maxlength="3"
-                    minlength="3"
-                    pattern="[0-9]{3}"
-                    data-i18n-placeholder="track_verify_placeholder"
-                    placeholder="123"
-                    required
-                  />
-                </label>
-                <div class="track-form-actions">
-                  <button class="btn btn-secondary" type="button" data-track-back data-i18n="track_verify_back">Back</button>
-                  <button class="btn btn-primary" type="submit" data-i18n="track_verify_submit">Open tracking</button>
-                </div>
-                <p class="form-status" id="track-verify-status" data-track-verify-status aria-live="polite"></p>
-              </form>
-            </article>
-
-            <section class="track-results" data-track-stage="results" hidden>
-              <article class="card card-pad track-summary">
-                <div class="track-summary-head">
-                  <div>
-                    <p class="eyebrow" data-i18n="track_summary_eyebrow">Verified shipment</p>
-                    <h2 tabindex="-1" data-track-shipment-reference>TRK-2026-0001</h2>
-                  </div>
-                  <span class="track-status-pill" data-track-shipment-status>In transit</span>
-                </div>
-                <div class="track-summary-grid">
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_tracking">Tracking number</dt>
-                    <dd data-track-shipment-tracking>TRK-2026-0001</dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_client_ref">Client reference</dt>
-                    <dd data-track-shipment-client-ref>ORD-10088</dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_carrier_ref">Carrier reference</dt>
-                    <dd data-track-shipment-carrier-ref>CR-77421</dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_service">Service</dt>
-                    <dd data-track-shipment-service>Delivery</dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_eta">Promised window</dt>
-                    <dd data-track-shipment-promise>2026-03-07</dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_summary_created">Created</dt>
-                    <dd data-track-shipment-created>2026-03-06</dd>
-                  </dl>
-                </div>
-                <div class="track-summary-actions">
-                  <button class="btn btn-secondary" type="button" data-track-reset data-i18n="track_cta_reset">Track another shipment</button>
-                </div>
-              </article>
-
-              <article class="card card-pad track-courier-card" data-track-courier aria-labelledby="track-courier-title" hidden>
-                <div class="track-panel-head">
-                  <h3 id="track-courier-title" data-i18n="track_courier_title">Your courier is on the way</h3>
-                  <span class="track-lock" data-track-courier-lock>Approximate</span>
-                </div>
-                <div class="track-summary-grid" data-track-courier-facts>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_courier_eta">Estimated arrival</dt>
-                    <dd class="num" aria-live="polite" aria-atomic="true" data-track-courier-eta></dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_courier_stops">Stops before yours</dt>
-                    <dd class="num" data-track-courier-stops></dd>
-                  </dl>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_courier_updated">Last update</dt>
-                    <dd data-track-courier-updated></dd>
-                  </dl>
-                </div>
-                <div class="track-courier-map" data-track-courier-map-wrap hidden>
-                  <div class="track-map-picker track-courier-map-frame" role="img" data-track-courier-map-frame>
-                    <div class="track-courier-map-canvas" data-track-courier-map></div>
-                    <span class="track-courier-area-label" data-i18n="track_courier_area_label">Courier is in this area</span>
-                  </div>
-                  <span class="track-courier-attrib" data-track-courier-attrib></span>
-                </div>
-                <div class="track-courier-notice" data-track-courier-notice hidden>
-                  <strong data-track-courier-notice-title></strong>
-                  <p data-track-courier-notice-text></p>
-                </div>
-                <div class="track-form-actions" data-track-courier-actions>
-                  <button class="btn btn-secondary" type="button" data-track-courier-retry data-i18n="track_courier_retry" hidden>Try again</button>
-                  <button class="btn btn-primary" type="button" data-track-courier-reverify data-i18n="track_courier_reverify" hidden>Verify again</button>
-                </div>
-                <div class="track-map-meta" data-track-courier-meta hidden>
-                  <span data-track-courier-meta-text></span>
-                  <span class="track-map-status track-courier-status" role="status" data-track-courier-status><span class="track-courier-dot" aria-hidden="true"></span><span data-track-courier-status-text></span></span>
-                </div>
-                <p class="track-courier-privacy" data-track-courier-privacy hidden><span class="check" aria-hidden="true"></span><span data-i18n="track_courier_privacy">We never show the courier’s exact position, name, route or other deliveries.</span></p>
-                <p class="form-status" data-track-courier-form-status></p>
-              </article>
-
-              <article class="card card-pad track-pod" data-track-proof aria-labelledby="track-pod-title" hidden>
-                <div class="track-panel-head">
-                  <h3 id="track-pod-title" data-i18n="track_pod_title">Proof of delivery</h3>
-                  <span class="track-lock" data-track-proof-lock>Protected</span>
-                </div>
-                <div class="pod-grid" data-track-proof-grid></div>
-                <div class="track-courier-notice" data-track-proof-notice hidden>
-                  <strong data-track-proof-notice-title></strong>
-                  <p data-track-proof-notice-text></p>
-                </div>
-                <p class="pod-meta" data-track-proof-meta hidden></p>
-                <p class="pod-meta" data-track-proof-partial data-i18n="track_pod_partial_note" hidden>Proof for the remaining boxes appears after they are delivered.</p>
-                <div class="track-form-actions">
-                  <button class="btn btn-secondary" type="button" data-track-proof-reload data-i18n="track_pod_reload" hidden>Reload proof</button>
-                  <button class="btn btn-primary" type="button" data-track-proof-reverify data-i18n="track_courier_reverify" hidden>Verify again</button>
-                </div>
-                <p class="form-status" data-track-proof-status></p>
-              </article>
-              <p class="track-pod-plain" data-track-proof-plain data-i18n="track_pod_unavailable" hidden>Proof is not available for this delivery. Contact the sender if you need help.</p>
-              <article class="card card-pad track-feedback" data-track-feedback aria-labelledby="track-feedback-title" hidden>
-                <div class="track-panel-head">
-                  <h3 id="track-feedback-title" tabindex="-1" data-track-feedback-title data-i18n="track_feedback_title">Rate your delivery</h3>
-                  <span class="track-lock" data-i18n="track_feedback_pill">One rating</span>
-                </div>
-                <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3); only its fields hide after sending. -->
-                <form class="track-feedback-body" data-track-feedback-body novalidate>
-                <div class="track-form" data-track-feedback-form hidden>
-                  <fieldset class="track-feedback-stars" role="radiogroup" aria-labelledby="track-feedback-legend" data-track-feedback-stars>
-                    <legend id="track-feedback-legend" data-i18n="track_feedback_legend">How was your delivery?</legend>
-                  </fieldset>
-                  <p class="track-feedback-choice" aria-hidden="true" data-track-feedback-choice hidden></p>
-                  <label class="field">
-                    <span data-i18n="track_feedback_comment_label">Comment (optional)</span>
-                    <textarea name="comment" rows="4" maxlength="1000" aria-describedby="track-feedback-counter" data-i18n-placeholder="track_feedback_comment_placeholder" placeholder="Tell us what went well or what we can improve." data-track-feedback-comment></textarea>
-                  </label>
-                  <p class="track-option-counter" id="track-feedback-counter" data-track-feedback-counter></p>
-                  <button class="btn btn-primary" type="submit" data-track-feedback-submit data-i18n="track_feedback_submit">Send feedback</button>
-                </div>
-                <div class="track-feedback-done" data-track-feedback-done hidden>
-                  <dl class="track-definition">
-                    <dt data-i18n="track_feedback_done_rating">Rating</dt>
-                    <dd class="track-feedback-done-rating"><span class="track-feedback-glyphs" aria-hidden="true" data-track-feedback-done-glyphs></span><span data-track-feedback-done-rating></span></dd>
-                  </dl>
-                  <dl class="track-definition" data-track-feedback-done-comment-row hidden>
-                    <dt data-i18n="track_feedback_done_comment">Comment</dt>
-                    <dd class="track-feedback-done-comment" data-track-feedback-done-comment></dd>
-                  </dl>
-                  <dl class="track-definition" data-track-feedback-done-time-row hidden>
-                    <dt data-i18n="track_feedback_done_submitted">Sent</dt>
-                    <dd data-track-feedback-done-time></dd>
-                  </dl>
-                </div>
-                <div class="track-feedback-live" role="status" data-track-feedback-live>
-                  <div class="track-courier-notice" data-track-feedback-notice hidden>
-                    <strong data-track-feedback-notice-title></strong>
-                    <p data-track-feedback-notice-text></p>
-                  </div>
-                  <p class="form-status" id="track-feedback-status" data-track-feedback-status></p>
-                </div>
-                </form>
-              </article>
-              <article class="card card-pad track-contact" data-track-contact aria-labelledby="track-contact-title" hidden>
-                <div class="track-panel-head">
-                  <h3 id="track-contact-title" tabindex="-1" data-track-contact-title data-i18n="track_contact_title">Need help?</h3>
-                  <span class="track-lock" data-i18n="track_contact_pill">Private</span>
-                </div>
-                <p class="track-contact-intro" data-i18n="track_contact_intro">Send a message about this shipment. Your phone number stays private.</p>
-                <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3). -->
-                <form class="track-contact-body" data-track-contact-form novalidate>
-                  <fieldset class="choices" role="radiogroup" aria-labelledby="track-contact-legend" data-track-contact-targets>
-                    <legend id="track-contact-legend" data-i18n="track_contact_legend">Who do you want to contact?</legend>
-                    <label class="choice">
-                      <input type="radio" name="target" value="support" data-track-contact-target="support">
-                      <span><span data-i18n="track_contact_support_label">Support team</span><small data-track-contact-support-hint></small></span>
+              <details class="track-change" name="track-change" data-track-change="reschedule">
+                <summary>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>
+                  <h3 data-i18n="track_reschedule_title">Another day</h3>
+                </summary>
+                <div class="track-change-body">
+                  <form class="track-form" data-track-reschedule-form novalidate>
+                    <label class="field">
+                      <span data-i18n="track_reschedule_label">Available dates</span>
+                      <select name="requested_date" data-track-date-select required>
+                        <option value="" data-i18n="track_reschedule_placeholder">Select a date</option>
+                      </select>
                     </label>
-                    <label class="choice">
-                      <input type="radio" name="target" value="courier" data-track-contact-target="courier">
-                      <span><span data-i18n="track_contact_courier_label">Courier</span><small data-track-contact-courier-hint></small></span>
+                    <label class="field">
+                      <span data-i18n="track_reschedule_notes_label">Notes for operations</span>
+                      <textarea name="notes" rows="4" data-i18n-placeholder="track_reschedule_notes_placeholder" placeholder="Need delivery on a different day."></textarea>
                     </label>
-                  </fieldset>
-                  <label class="field" data-track-contact-subject-field>
-                    <span data-i18n="track_contact_subject_label">Subject (optional)</span>
-                    <input type="text" name="subject" maxlength="200" autocomplete="off" data-track-contact-subject>
-                  </label>
-                  <label class="field">
-                    <span data-i18n="track_contact_message_label">Message</span>
-                    <textarea name="message" rows="4" maxlength="1000" aria-describedby="track-contact-counter" data-i18n-placeholder="track_contact_message_placeholder" placeholder="Write your message." data-track-contact-message></textarea>
-                  </label>
-                  <p class="track-option-counter" id="track-contact-counter" data-track-contact-counter></p>
-                  <button class="btn btn-primary" type="submit" data-track-contact-submit data-i18n="track_contact_submit_support">Send to support</button>
-                  <div class="track-contact-live" role="status" data-track-contact-live>
-                    <div class="track-courier-notice" data-track-contact-notice hidden>
-                      <strong data-track-contact-notice-title></strong>
-                      <p data-track-contact-notice-text></p>
-                    </div>
-                    <p class="form-status" id="track-contact-status" data-track-contact-status></p>
-                  </div>
-                </form>
-              </article>
-              <div class="track-request-banner" data-track-request-banner hidden>
-                <span class="track-request-banner-badge" data-track-request-banner-badge></span>
-                <p class="track-request-banner-text" data-track-request-banner-text></p>
-                <p class="track-request-banner-text" data-track-request-banner-case hidden></p>
-              </div>
-
-              <div class="track-card-grid">
-                <article class="card card-pad">
-                  <div class="track-panel-head">
-                    <h3 data-i18n="track_masked_title">Masked shipment details</h3>
-                    <span class="track-lock" data-i18n="track_masked_pill">Protected</span>
-                  </div>
-                  <div class="track-mask-grid">
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_name">Recipient</dt>
-                      <dd data-track-recipient-name>J******</dd>
-                    </dl>
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_phone">Mobile</dt>
-                      <dd data-track-recipient-phone>******123</dd>
-                    </dl>
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_email">Email</dt>
-                      <dd data-track-recipient-email>j***@e******.com</dd>
-                    </dl>
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_city">City</dt>
-                      <dd data-track-address-city>Riyadh</dd>
-                    </dl>
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_district">District</dt>
-                      <dd data-track-address-district>Al Olaya</dd>
-                    </dl>
-                    <dl class="track-definition">
-                      <dt data-i18n="track_masked_short_address">Short national address</dt>
-                      <dd data-track-address-short>******1234</dd>
-                    </dl>
-                  </div>
-                </article>
-
-                <article class="card card-pad">
-                  <div class="track-panel-head">
-                    <h3 data-i18n="track_timeline_title">Shipment timeline</h3>
-                    <span class="track-lock" data-i18n="track_timeline_pill">Latest updates</span>
-                  </div>
-                  <ol class="track-timeline" data-track-timeline></ol>
-                </article>
-              </div>
-
-              <section class="track-actions" id="actions">
-                <div class="track-actions-head">
-                  <div>
-                    <h2 data-i18n="track_actions_title">Request help from operations</h2>
-                    <p class="lead" data-i18n="track_actions_subtitle">Depending on the tenant policy, shipment changes are applied instantly or routed to operations for review.</p>
-                  </div>
+                    <button class="btn btn-primary" type="submit" data-i18n="track_reschedule_submit">Send reschedule request</button>
+                    <p class="form-status" id="track-reschedule-status" data-track-reschedule-status aria-live="polite"></p>
+                  </form>
                 </div>
-                <div class="track-action-grid">
-                  <article class="card card-pad track-action-card">
-                    <div class="track-panel-head">
-                      <h3 data-i18n="track_reschedule_title">Request a new delivery date</h3>
-                      <span class="track-lock" data-i18n="track_reschedule_pill">Available dates only</span>
-                    </div>
-                    <form class="track-form" data-track-reschedule-form novalidate>
-                      <label class="field">
-                        <span data-i18n="track_reschedule_label">Available dates</span>
-                        <select name="requested_date" data-track-date-select required>
-                          <option value="" data-i18n="track_reschedule_placeholder">Select a date</option>
-                        </select>
-                      </label>
-                      <label class="field">
-                        <span data-i18n="track_reschedule_notes_label">Notes for operations</span>
-                        <textarea name="notes" rows="4" data-i18n-placeholder="track_reschedule_notes_placeholder" placeholder="Need delivery on a different day."></textarea>
-                      </label>
-                      <button class="btn btn-primary" type="submit" data-i18n="track_reschedule_submit">Send reschedule request</button>
-                      <p class="form-status" id="track-reschedule-status" data-track-reschedule-status aria-live="polite"></p>
-                    </form>
-                  </article>
-
-                  <article class="card card-pad track-action-card">
-                    <div class="track-panel-head">
-                      <h3 data-i18n="track_location_title">Request a location change</h3>
-                      <span class="track-lock" data-i18n="track_location_pill">Pin + short address required</span>
-                    </div>
-                    <form class="track-form" data-track-location-form novalidate>
-                      <label class="field">
-                        <span data-i18n="track_location_address_label">Updated address details</span>
-                        <textarea name="address_text" rows="4" data-i18n-placeholder="track_location_address_placeholder" placeholder="Building, street, district, city" required></textarea>
-                      </label>
-                      <label class="field">
-                        <span data-i18n="track_location_short_address_label">Short national address</span>
-                        <input type="text" name="short_national_address" data-i18n-placeholder="track_location_short_address_placeholder" placeholder="RAHA1234" required />
-                      </label>
-                      <label class="field">
-                        <span data-i18n="track_location_landmark_label">Landmark</span>
-                        <input type="text" name="landmark" data-i18n-placeholder="track_location_landmark_placeholder" placeholder="Near the red tower" />
-                      </label>
-                      <label class="field">
-                        <span data-i18n="track_location_drop_point_label">Drop-point details</span>
-                        <textarea name="drop_point" rows="3" data-i18n-placeholder="track_location_drop_point_placeholder" placeholder="Reception, gate, loading bay, or other handoff point"></textarea>
-                      </label>
-                      <div class="field">
-                        <span data-i18n="track_location_map_label">Approximate map pin</span>
-                        <div class="track-map-toolbar">
-                          <p class="track-map-hint" id="track-map-hint" data-i18n="track_location_map_hint">Tap to place the pin, drag to move the map, zoom in for precision, or use your current location.</p>
-                          <div class="track-map-actions">
-                            <button class="btn" type="button" data-track-map-center data-i18n="track_location_map_center">Place pin at center</button>
-                            <button class="btn" type="button" data-track-map-locate data-i18n="track_location_map_locate">Use my location</button>
-                            <button class="btn" type="button" data-track-map-clear data-i18n="track_location_map_clear" disabled>Clear pin</button>
-                          </div>
-                        </div>
-                        <div class="track-map-shell">
-                          <div
-                            class="track-map-picker"
-                            data-track-map-picker
-                            tabindex="0"
-                            aria-label="Shipment location map"
-                            data-i18n-aria="track_location_map_aria"
-                            aria-describedby="track-map-hint"
-                          ></div>
-                          <button class="track-map-confirm" type="button" data-track-map-confirm data-i18n="track_location_map_confirm" disabled hidden>Confirm location</button>
-                          <button class="track-map-toggle" type="button" data-track-map-expand data-i18n="track_location_map_expand">Maximize map</button>
-                        </div>
-                        <div class="track-map-meta">
-                          <span data-track-map-value data-i18n="track_location_map_empty">Place a pin to help the ops team review the new location.</span>
-                          <span class="track-map-status" data-track-map-status aria-live="polite" hidden></span>
+              </details>
+              <details class="track-change" name="track-change" data-track-change="location">
+                <summary>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6 7-11.5a7 7 0 0 0-14 0C5 15 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5"/></svg>
+                  <h3 data-i18n="track_location_title">Another address</h3>
+                </summary>
+                <div class="track-change-body">
+                  <form class="track-form" data-track-location-form novalidate>
+                    <label class="field">
+                      <span data-i18n="track_location_address_label">Updated address details</span>
+                      <textarea name="address_text" rows="4" data-i18n-placeholder="track_location_address_placeholder" placeholder="Building, street, district, city" required></textarea>
+                    </label>
+                    <label class="field">
+                      <span data-i18n="track_location_short_address_label">Short national address</span>
+                      <input type="text" name="short_national_address" data-i18n-placeholder="track_location_short_address_placeholder" placeholder="RAHA1234" required />
+                    </label>
+                    <label class="field">
+                      <span data-i18n="track_location_landmark_label">Landmark</span>
+                      <input type="text" name="landmark" data-i18n-placeholder="track_location_landmark_placeholder" placeholder="Near the red tower" />
+                    </label>
+                    <label class="field">
+                      <span data-i18n="track_location_drop_point_label">Drop-point details</span>
+                      <textarea name="drop_point" rows="3" data-i18n-placeholder="track_location_drop_point_placeholder" placeholder="Reception, gate, loading bay, or other handoff point"></textarea>
+                    </label>
+                    <div class="field">
+                      <span data-i18n="track_location_map_label">Map pin</span>
+                      <div class="track-map-toolbar">
+                        <p class="track-map-hint" id="track-map-hint" data-i18n="track_location_map_hint">Tap to place the pin, drag to move the map, zoom in for precision, or use your current location.</p>
+                        <div class="track-map-actions">
+                          <button class="btn" type="button" data-track-map-center data-i18n="track_location_map_center">Place pin at center</button>
+                          <button class="btn" type="button" data-track-map-locate data-i18n="track_location_map_locate">Use my location</button>
+                          <button class="btn" type="button" data-track-map-clear data-i18n="track_location_map_clear" disabled>Clear pin</button>
                         </div>
                       </div>
+                      <div class="track-map-shell">
+                        <div
+                          class="track-map-picker"
+                          data-track-map-picker
+                          tabindex="0"
+                          aria-label="Shipment location map"
+                          data-i18n-aria="track_location_map_aria"
+                          aria-describedby="track-map-hint"
+                        ></div>
+                        <button class="track-map-confirm" type="button" data-track-map-confirm data-i18n="track_location_map_confirm" disabled hidden>Confirm location</button>
+                        <button class="track-map-toggle" type="button" data-track-map-expand data-i18n="track_location_map_expand">Maximize map</button>
+                      </div>
+                      <div class="track-map-meta">
+                        <span data-track-map-value data-i18n="track_location_map_empty">Place a pin to help the ops team review the new location.</span>
+                        <span class="track-map-status" data-track-map-status aria-live="polite" hidden></span>
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span data-i18n="track_location_notes_label">Notes for operations</span>
+                      <textarea name="notes" rows="4" data-i18n-placeholder="track_location_notes_placeholder" placeholder="Landmark, gate, or arrival instructions"></textarea>
+                    </label>
+                    <button class="btn btn-primary" type="submit" data-i18n="track_location_submit">Send location request</button>
+                    <p class="form-status" id="track-location-status" data-track-location-status aria-live="polite"></p>
+                  </form>
+                </div>
+              </details>
+              <details class="track-change track-option-card" name="track-change" data-track-option aria-labelledby="track-option-title" hidden>
+                <summary>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+                  <h3 id="track-option-title" data-i18n="track_option_title">Pickup or safe place</h3>
+                </summary>
+                <div class="track-change-body">
+                  <div class="track-option-loading" data-track-option-loading hidden>
+                    <span class="track-courier-skel"></span>
+                    <span class="track-courier-skel"></span>
+                    <p class="form-status" data-i18n="track_option_loading">Finding pickup branches…</p>
+                  </div>
+                  <div class="track-courier-notice" data-track-option-notice hidden>
+                    <strong data-track-option-notice-title></strong>
+                    <p data-track-option-notice-text></p>
+                  </div>
+                  <form class="track-form" data-track-option-form novalidate hidden>
+                    <fieldset class="choices options" role="radiogroup" aria-labelledby="track-option-legend" data-track-option-choices>
+                      <legend id="track-option-legend" data-i18n="track_option_legend">How should we deliver?</legend>
+                    </fieldset>
+                    <div class="track-option-branch" data-track-option-branch hidden>
                       <label class="field">
-                        <span data-i18n="track_location_notes_label">Notes for operations</span>
-                        <textarea name="notes" rows="4" data-i18n-placeholder="track_location_notes_placeholder" placeholder="Landmark, gate, or arrival instructions"></textarea>
+                        <span data-i18n="track_option_branch_label">Branch, nearest first</span>
+                        <select name="branch_id" data-track-option-branch-select required></select>
                       </label>
-                      <button class="btn btn-primary" type="submit" data-i18n="track_location_submit">Send location request</button>
-                      <p class="form-status" id="track-location-status" data-track-location-status aria-live="polite"></p>
-                    </form>
-                  </article>
-
-                  <article class="card card-pad track-action-card track-option-card" data-track-option aria-labelledby="track-option-title" hidden>
-                    <div class="track-panel-head">
-                      <h3 id="track-option-title" data-i18n="track_option_title">Change how you receive it</h3>
-                      <span class="track-lock" data-i18n="track_option_pill">One request</span>
+                      <div class="track-definition track-option-detail" data-track-option-branch-detail></div>
                     </div>
-                    <div class="track-option-loading" data-track-option-loading hidden>
-                      <span class="track-courier-skel"></span>
-                      <span class="track-courier-skel"></span>
-                      <p class="form-status" data-i18n="track_option_loading">Finding pickup branches…</p>
-                    </div>
-                    <div class="track-courier-notice" data-track-option-notice hidden>
-                      <strong data-track-option-notice-title></strong>
-                      <p data-track-option-notice-text></p>
-                    </div>
-                    <form class="track-form" data-track-option-form novalidate hidden>
-                      <fieldset class="choices options" role="radiogroup" aria-labelledby="track-option-legend" data-track-option-choices>
-                        <legend id="track-option-legend" data-i18n="track_option_legend">How should we deliver?</legend>
+                    <div class="track-option-place" data-track-option-place hidden>
+                      <fieldset class="choices nested" role="radiogroup" aria-labelledby="track-option-place-legend" data-track-option-places>
+                        <legend id="track-option-place-legend" data-i18n="track_option_place_legend">Where should we leave it?</legend>
                       </fieldset>
-                      <div class="track-option-branch" data-track-option-branch hidden>
+                      <div data-track-option-other hidden>
                         <label class="field">
-                          <span data-i18n="track_option_branch_label">Branch, nearest first</span>
-                          <select name="branch_id" data-track-option-branch-select required></select>
+                          <span data-i18n="track_option_other_label">Describe the place</span>
+                          <input type="text" name="instruction" maxlength="120" pattern=".*\S.*" required aria-describedby="track-option-counter" data-track-option-instruction>
                         </label>
-                        <div class="track-definition track-option-detail" data-track-option-branch-detail></div>
+                        <p class="track-option-counter" id="track-option-counter" data-track-option-counter></p>
                       </div>
-                      <div class="track-option-place" data-track-option-place hidden>
-                        <fieldset class="choices nested" role="radiogroup" aria-labelledby="track-option-place-legend" data-track-option-places>
-                          <legend id="track-option-place-legend" data-i18n="track_option_place_legend">Where should we leave it?</legend>
-                        </fieldset>
-                        <div data-track-option-other hidden>
-                          <label class="field">
-                            <span data-i18n="track_option_other_label">Describe the place</span>
-                            <input type="text" name="instruction" maxlength="120" pattern=".*\S.*" required aria-describedby="track-option-counter" data-track-option-instruction>
-                          </label>
-                          <p class="track-option-counter" id="track-option-counter" data-track-option-counter></p>
-                        </div>
-                        <label class="track-option-consent">
-                          <input type="checkbox" data-track-option-consent>
-                          <span data-track-option-consent-text></span>
-                        </label>
-                      </div>
-                      <button class="btn btn-primary" type="submit" data-track-option-submit data-i18n="track_option_submit">Send request</button>
-                      <p class="form-status" id="track-option-status" data-track-option-status aria-live="polite"></p>
-                    </form>
-                  </article>
+                      <label class="track-option-consent">
+                        <input type="checkbox" data-track-option-consent>
+                        <span data-track-option-consent-text></span>
+                      </label>
+                    </div>
+                    <button class="btn btn-primary" type="submit" data-track-option-submit data-i18n="track_option_submit">Send request</button>
+                    <p class="form-status" id="track-option-status" data-track-option-status aria-live="polite"></p>
+                  </form>
                 </div>
-              </section>
+              </details>
+              <details class="track-change track-contact" data-track-contact aria-labelledby="track-contact-title" name="track-change" hidden>
+                <summary>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg>
+                  <h3 id="track-contact-title" tabindex="-1" data-track-contact-title data-i18n="track_contact_title">Send a message</h3>
+                </summary>
+                <div class="track-change-body">
+                  <p class="track-contact-intro" data-i18n="track_contact_intro">Your phone number stays private.</p>
+                  <!-- The form stays shown and holds the card's one status region (WCAG 4.1.3). -->
+                  <form class="track-contact-body" data-track-contact-form novalidate>
+                    <fieldset class="choices" role="radiogroup" aria-labelledby="track-contact-legend" data-track-contact-targets>
+                      <legend id="track-contact-legend" data-i18n="track_contact_legend">Who do you want to contact?</legend>
+                      <label class="choice">
+                        <input type="radio" name="target" value="support" data-track-contact-target="support">
+                        <span><span data-i18n="track_contact_support_label">Support team</span><small data-track-contact-support-hint></small></span>
+                      </label>
+                      <label class="choice">
+                        <input type="radio" name="target" value="courier" data-track-contact-target="courier">
+                        <span><span data-i18n="track_contact_courier_label">Courier</span><small data-track-contact-courier-hint></small></span>
+                      </label>
+                    </fieldset>
+                    <label class="field" data-track-contact-subject-field>
+                      <span data-i18n="track_contact_subject_label">Subject (optional)</span>
+                      <input type="text" name="subject" maxlength="200" autocomplete="off" data-track-contact-subject>
+                    </label>
+                    <label class="field">
+                      <span data-i18n="track_contact_message_label">Message</span>
+                      <textarea name="message" rows="4" maxlength="1000" aria-describedby="track-contact-counter" data-i18n-placeholder="track_contact_message_placeholder" placeholder="Write your message." data-track-contact-message></textarea>
+                    </label>
+                    <p class="track-option-counter" id="track-contact-counter" data-track-contact-counter></p>
+                    <button class="btn btn-primary" type="submit" data-track-contact-submit data-i18n="track_contact_submit_support">Send to support</button>
+                    <div class="track-contact-live" role="status" data-track-contact-live>
+                      <div class="track-courier-notice" data-track-contact-notice hidden>
+                        <strong data-track-contact-notice-title></strong>
+                        <p data-track-contact-notice-text></p>
+                      </div>
+                      <p class="form-status" id="track-contact-status" data-track-contact-status></p>
+                    </div>
+                  </form>
+                </div>
+              </details>
             </section>
           </div>
 
           <aside class="track-side">
-            <article class="card card-pad">
-              <h3 data-i18n="track_help_title">Security first</h3>
-              <ul class="list track-help-list">
-                <li><span class="check"></span><span data-i18n="track_help_item_1">No full phone number or full delivery line is exposed on the public page.</span></li>
-                <li><span class="check"></span><span data-i18n="track_help_item_2">Verification uses the last 3 mobile digits before results are shown.</span></li>
-                <li><span class="check"></span><span data-i18n="track_help_item_3">Reschedule and location changes are requests, not direct shipment edits.</span></li>
-                <li><span class="check"></span><span data-i18n="track_help_item_4">The courier’s area appears only when they are close, and only approximately.</span></li>
-              </ul>
-            </article>
-
-            <article class="card card-pad" id="faq">
-              <h3 data-i18n="track_faq_title">Tracking FAQ</h3>
-              <div class="faq">
-                <details>
-                  <summary data-i18n="track_faq_q1">Why do I need the last 3 mobile digits?</summary>
-                  <div class="faq-body"><p data-i18n="track_faq_a1">This extra step keeps public tracking useful without exposing private shipment details to anyone who only has a reference number.</p></div>
-                </details>
-                <details>
-                  <summary data-i18n="track_faq_q2">Will my request change the shipment immediately?</summary>
-                  <div class="faq-body"><p data-i18n="track_faq_a2">No. Reschedule and location updates are routed to the operations team for review before any shipment change is applied.</p></div>
-                </details>
-                <details>
-                  <summary data-i18n="track_faq_q3">What if I cannot verify the shipment?</summary>
-                  <div class="faq-body"><p data-i18n="track_faq_a3">Double-check the reference and the last 3 digits of the receiver mobile number. If it still fails, contact the delivery team directly.</p></div>
-                </details>
-              </div>
-            </article>
+            <section class="card card-pad">
+              <h2 class="track-side-title" data-i18n="track_timeline_title">Updates</h2>
+              <ol class="track-timeline" data-track-timeline></ol>
+            </section>
+            <section class="card card-pad">
+              <h2 class="track-side-title" data-i18n="track_masked_title">Shipment details</h2>
+              <dl class="track-facts">
+                <div>
+                  <dt data-i18n="track_summary_tracking">Tracking number</dt>
+                  <dd data-track-shipment-tracking>TRK-2026-0001</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_summary_client_ref">Client reference</dt>
+                  <dd data-track-shipment-client-ref>ORD-10088</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_summary_carrier_ref">Carrier reference</dt>
+                  <dd data-track-shipment-carrier-ref>CR-77421</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_summary_service">Service</dt>
+                  <dd data-track-shipment-service>Delivery</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_summary_created">Created</dt>
+                  <dd data-track-shipment-created>2026-03-06</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_name">Recipient</dt>
+                  <dd data-track-recipient-name>J******</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_phone">Mobile</dt>
+                  <dd data-track-recipient-phone>******123</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_email">Email</dt>
+                  <dd data-track-recipient-email>j***@e******.com</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_city">City</dt>
+                  <dd data-track-address-city>Riyadh</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_district">District</dt>
+                  <dd data-track-address-district>Al Olaya</dd>
+                </div>
+                <div>
+                  <dt data-i18n="track_masked_short_address">Short national address</dt>
+                  <dd data-track-address-short>******1234</dd>
+                </div>
+              </dl>
+            </section>
           </aside>
-        </div>
-      </section>
+        </section>
+
+        <section class="track-questions" id="faq">
+          <h2 data-i18n="track_faq_title">Questions</h2>
+          <div class="faq">
+            <details>
+              <summary data-i18n="track_faq_q1">Why do I need the last 3 mobile digits?</summary>
+              <p data-i18n="track_faq_a1">They keep your shipment private. Someone who only has the number cannot open it, and phone numbers and addresses stay partly hidden.</p>
+            </details>
+            <details>
+              <summary data-i18n="track_faq_q2">Will my request change the shipment immediately?</summary>
+              <p data-i18n="track_faq_a2">It depends on the sender’s rules. Some changes apply at once, others are checked by the operations team first.</p>
+            </details>
+            <details>
+              <summary data-i18n="track_faq_q3">What if I cannot verify the shipment?</summary>
+              <p data-i18n="track_faq_a3">Check the number and the last 3 digits of the recipient’s mobile. If it still fails, contact the sender.</p>
+            </details>
+          </div>
+        </section>
+      </div>
     </main>
 
     <div class="track-map-overlay" data-track-map-overlay hidden>
@@ -554,7 +497,7 @@
         <div class="track-map-modal-head">
           <div>
             <h3 id="track-map-modal-title" data-i18n="track_location_map_modal_title">Choose the pin location</h3>
-            <p class="lead track-map-modal-copy" data-i18n="track_location_map_modal_subtitle">Tap or drag on the larger picker, then close it when the pin is in the right place.</p>
+            <p class="lead track-map-modal-copy" data-i18n="track_location_map_modal_subtitle">Drag to move the map, zoom in or out, tap to place the pin, then click outside the window or use the same corner control to minimize it.</p>
           </div>
         </div>
         <div class="track-map-shell track-map-shell-expanded">
@@ -593,31 +536,22 @@
         </div>
       </div>
     </div>
+
     <footer class="footer">
       <div class="container">
-        <div class="footer-grid">
-          <div>
-            <strong>MasarX</strong>
-            <p class="footer-tagline" data-i18n="footer_tagline">Zero-friction integration for last-mile delivery operations.</p>
+        <div class="footer-row">
+          <span class="brand"><svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11"/><path d="M10 29V13l10 10 10-10v16"/><circle cx="30" cy="29" r="4.6"/></svg><strong data-i18n="brand_name">MasarX</strong></span>
+          <div class="footer-links">
+            <a href="/" data-home-href data-i18n="track_nav_home">Home</a>
+            <a href="#" data-runtime-href="docsUrl" data-i18n="footer_docs">Docs</a>
+            <a href="#faq" data-i18n="nav_faq">Questions</a>
           </div>
-          <div class="footer-links-grid">
-            <div class="footer-col">
-              <strong data-i18n="footer_product">Product</strong>
-              <a href="/" data-home-href data-i18n="track_nav_home">Home</a>
-              <a href="/track/" data-track-href data-i18n="nav_track">Track shipment</a>
-              <a href="#lookup" data-track-requests-link data-i18n="track_nav_lookup">Lookup</a>
-            </div>
-            <div class="footer-col">
-              <strong data-i18n="footer_company">Company</strong>
-              <a href="#" data-runtime-href="docsUrl" data-i18n="footer_docs">Docs</a>
-              <a href="#faq" data-i18n="nav_faq">FAQ</a>
-            </div>
+          <div class="footer-prefs">
+            <button class="btn btn-ghost" type="button" data-theme-toggle>Dark</button>
+            <button class="btn btn-ghost" type="button" data-motion-toggle hidden>Pause motion</button>
           </div>
         </div>
-        <div class="footer-bottom">
-          <span data-i18n="footer_copyright">MasarX. All rights reserved.</span>
-          <span data-i18n="footer_built_with">Built for operations teams.</span>
-        </div>
+        <p class="footer-bottom"><span data-i18n="footer_copyright">MasarX. All rights reserved.</span></p>
       </div>
     </footer>
 

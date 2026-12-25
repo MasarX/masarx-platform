@@ -526,7 +526,7 @@ test('fixture-detox caches verified deterministic fixture APKs and fails closed 
   expect(fixtureJob.env.FIELDOPS_FIXTURE_EMULATOR_SUPABASE_URL).toBe('http://127.0.0.1:54321');
   const restore = writesSteps.find(step => step.id === 'fixture_apks_cache');
   const verify = writesSteps.find(step => step.id === 'fixture_apks');
-  const setupJava = writesSteps.find(step => step.uses?.startsWith('actions/setup-java@'));
+  const setupJava = writesSteps.find(step => step.name === "Use the runner's preinstalled JDK 17");
   const gradleCache = writesSteps.find(step => step.id === 'gradle_cache');
   const buildApks = writesSteps.find(step => step.id === 'build_apks');
   const save = writesSteps.find(step => step.name === 'Save verified fixture APKs cache');

@@ -23,7 +23,7 @@ import { readLegacyRecord, resolveLegacyConsoleLocation } from '@/lib/legacy-rou
 import { usePalette, type OpenPaletteOptions } from '@/hooks/useOverlay';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { useIdentity } from '@/lib/identity';
-import { useT } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import {
   DEFAULT_NOTIFICATIONS,
@@ -33,6 +33,8 @@ import {
 import {
   canAccessNavItem,
   loadNavigation,
+  navGroupLabel,
+  navItemLabel,
   navItemAccessLabel,
   type NavSection,
 } from './navigation';
@@ -130,7 +132,7 @@ export function AppShell({
   const commandPaletteOpenRef = useRef(false);
   const commandPaletteSessionRef = useRef(0);
   const identity = useIdentity();
-  const t = useT();
+  const { t, locale } = useI18n();
   const { hasCapability, isAuthenticated, isAuthLoading } = identity;
 
   const [flyoutGroup, setFlyoutGroup] = useState<NavSection | null>(null);
@@ -326,21 +328,19 @@ export function AppShell({
       group.items.map((item) => {
         const allowed = canAccessNavItem(item, identity);
         return {
-          label: item.label,
+          label: navItemLabel(item, locale, t),
           key: item.routePath,
           meta: allowed ? t('shell.palette.openModule') : navItemAccessLabel(item, t),
-          section: group.label,
+          section: navGroupLabel(group, locale, t),
           disabled: !allowed,
           value: { routePath: item.routePath } satisfies ShellPaletteValue,
         } satisfies ShellPaletteItem;
       }),
     );
-    const navRouteItems: ShellCommandRouteItem[] = navItems
-      .map((item) => ({
-        label: item.label,
-        routePath: (item.value as ShellPaletteValue).routePath,
-      }))
-      .filter((item): item is ShellCommandRouteItem => typeof item.routePath === 'string');
+    // Commands find their page by the snapshot's English label, in every language.
+    const navRouteItems: ShellCommandRouteItem[] = navGroups.flatMap((group) =>
+      group.items.map((item) => ({ label: item.label, routePath: item.routePath })),
+    );
     const registryRows = api.getCommandRegistry() as unknown;
     const commandRows = (Array.isArray(registryRows) ? registryRows : [])
       .map((row: unknown) => (row && typeof row === 'object' ? (row as ShellCommandRegistryRow) : null))
@@ -393,7 +393,7 @@ export function AppShell({
         onToast?.(t('shell.palette.needsRecord'), 'info');
       },
     };
-  }, [hasCapability, identity, onToast, router, t]);
+  }, [hasCapability, identity, locale, onToast, router, t]);
 
   const openCommandPalette = useCallback(() => {
     if (onOpenCommandPalette) {

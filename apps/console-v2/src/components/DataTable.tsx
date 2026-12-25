@@ -4,7 +4,7 @@
 // `exportSelectionCsv`).
 //
 // Behavior parity targets (what makes this Notion-class):
-//   1. Single-row toolbar: view chip + tab strip + search + icon actions
+//   1. Single-row toolbar: saved views as tabs with counts + search + icon actions
 //      (filter / sort / group / columns / density / export / save) +
 //      filtered-count.
 //   2. Multi-view stash in localStorage (key `demo-v2.view.{viewKey}`),
@@ -733,7 +733,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const searchTextColumns = cols0.some((c) => c.searchText) ? latestColumnByKey : null;
 
   const applyFilters = useCallback(
-    (input: T[]): T[] => {
+    (input: T[], active: typeof filters = filters, query: string = searchQuery): T[] => {
       // Lower-cased substring match on the raw cell, or on the column's shown
       // label (`searchText`, read from the latest column so it follows the locale).
       const cellMatches = (row: T, key: string, needle: string): boolean => {
@@ -742,7 +742,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         return Boolean(shown) && String(shown).toLowerCase().includes(needle);
       };
       let out = input;
-      for (const [k, f] of Object.entries(filters)) {
+      for (const [k, f] of Object.entries(active)) {
         if (!f || f.value == null || f.value === '') continue;
         const v = f.value;
         out = out.filter((r) => {
@@ -763,8 +763,8 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           return true;
         });
       }
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
+      if (query) {
+        const q = query.toLowerCase();
         const keys =
           searchKeys ||
           columns.filter((c) => !c.lookup).map((c) => c.key);
@@ -797,6 +797,18 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
   const processed = useMemo<T[]>(
     () => applySort(applyFilters(rows)),
     [applySort, applyFilters, rows]
+  );
+
+  // Rows each saved view shows before search. Memoized: the toolbar renders again on every scroll.
+  const viewCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(getViews()).map(([id, v]) => [
+          id,
+          applyFilters(rows, id === activeViewId ? filters : v.filters ?? {}, '').length,
+        ])
+      ),
+    [getViews, applyFilters, rows, activeViewId, filters]
   );
 
   const displayReferenceForRow = useCallback(
@@ -1434,8 +1446,9 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
 
   const filterCount = Object.keys(filters).length;
   const views = getViews();
-  const view = getActiveView();
-  const inlineViews = Object.entries(views).slice(0, 4);
+  // The first four views, plus the active one when it comes later in the list.
+  const viewTabs = Object.entries(views).filter(([id], i) => i < 4 || id === activeViewId);
+
 
   function renderToolbar(): ReactNode {
     const ibtn = (
@@ -1443,6 +1456,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
       title: string,
       active: boolean,
       onClick: () => void,
+      name: string,
       badge?: number | string | null
     ) => (
       <button
@@ -1453,39 +1467,40 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
         onClick={onClick}
       >
         <span>
-          <Icon name={iconName} size={13} />
+          <Icon name={iconName} size={14} />
         </span>
+        {/* Shown when the toolbar is wide; the full name is always the accessible name. */}
+        <span className="dt-tb-icon__name" aria-hidden="true">{name}</span>
         {badge ? <span className="dt-tb-icon__badge mono">{String(badge)}</span> : null}
       </button>
     );
 
     return (
       <div className="dt-toolbar">
-        <button
-          type="button"
-          className="dt-tb-view"
-          onClick={openViewMenu}
-          title={t('shell.table.switchViews')}
-        >
-          <span className="mono" style={{ fontWeight: 600 }}>
-            {viewName(activeViewId, view)}
-          </span>
-          <span className="dt-tb-view__count">· {Object.keys(views).length}</span>
-          <span style={{ fontSize: '8px', opacity: 0.6 }}>▾</span>
-        </button>
-        {inlineViews.map(([id, v]) =>
-          id === activeViewId ? null : (
+        {viewTabs.map(([id, v]) => {
+          const active = id === activeViewId;
+          return (
             <button
               key={id}
               type="button"
-              className="dt-tb-view-tab"
-              onClick={() => applyView(id)}
-              title={fill(t('shell.table.switchTo'), { name: viewName(id, v) })}
+              className={`dt-tb-view-tab ${active ? 'is-active' : ''}`.trim()}
+              aria-pressed={active}
+              onClick={active ? undefined : () => applyView(id)}
+              title={active ? undefined : fill(t('shell.table.switchTo'), { name: viewName(id, v) })}
             >
-              {viewName(id, v)}
+              {viewName(id, v)} <span className="dt-tb-view__count">{viewCounts[id] ?? ''}</span>
             </button>
-          )
-        )}
+          );
+        })}
+        <button
+          type="button"
+          className="dt-tb-icon dt-tb-views"
+          onClick={openViewMenu}
+          title={t('shell.table.switchViews')}
+          aria-label={t('shell.table.switchViews')}
+        >
+          <Icon name="chevD" size={14} />
+        </button>
         <div className="dt-tb-search">
           <span>
             <Icon name="search" size={12} />
@@ -1503,35 +1518,40 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           filterCount ? tCount('shell.table.filters', filterCount) : t('shell.table.filter'),
           filterCount > 0,
           openFilterMenu,
+          t('shell.table.filter'),
           filterCount || null
         )}
         {ibtn(
-          'list',
+          'sort',
           sort ? fill(t('shell.table.sortActive'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
           !!sort,
-          openSortMenu
+          openSortMenu,
+          t('shell.table.sort')
         )}
         {ibtn(
           'layers',
           groupBy ? fill(t('shell.table.groupBy'), { label: columnLabel(groupBy) }) : t('shell.table.group'),
           !!groupBy,
-          openGroupMenu
+          openGroupMenu,
+          t('shell.table.group')
         )}
         {ibtn(
-          'grid',
+          'columns',
           fill(t('shell.table.columnsCount'), { shown: visibleColumns().length, total: columns.length }),
           false,
-          openColumnsMenu
+          openColumnsMenu,
+          t('shell.table.columns')
         )}
         {ibtn(
-          'settings',
+          'density',
           fill(t('shell.table.densityActive'), { density: density ? t(`shell.density.${density}`, density) : t('shell.density.inheritShort') }),
           !!density,
-          openDensityMenu
+          openDensityMenu,
+          t('shell.table.density')
         )}
         <span className="dt-tb-divider" />
-        {ibtn('download', t('shell.table.exportCsv'), false, exportCsv)}
-        {ibtn('refresh', t('shell.table.saveView'), false, saveCurrentToView)}
+        {ibtn('download', t('shell.table.exportCsv'), false, exportCsv, t('shell.table.export'))}
+        {ibtn('save', t('shell.table.saveView'), false, saveCurrentToView, t('shell.table.save'))}
         <span className="dt-tb-count mono">
           {processed.length}/{rows.length}
         </span>

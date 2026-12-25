@@ -39,11 +39,11 @@ jobs:
       matrix:
         shard:
           - name: fieldops
-            timeout: 14
+            timeout: 17
           - name: portal
             timeout: 13
           - name: console
-            timeout: 15
+            timeout: 19
     env:
       CI_INVITE_CALLBACK_ORIGIN: http://127.0.0.1:3001
     steps:
@@ -88,7 +88,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           printf 'Tested commit: %s\n' "$GITHUB_SHA"
-          node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller
+          node scripts/ci-hosted/disposable-backend.cjs start --download-signer label-designer-assets label-renderer api-caller public-shipment-tracking
       - name: Install lockfile-selected Chromium
         id: chromium
         uses: ./.github/actions/ci-chromium
@@ -107,7 +107,8 @@ jobs:
           node scripts/ci-hosted/fieldops-fixture.cjs attestation off
           node scripts/ci-hosted/fieldops-fixture.cjs onboard
       - name: Export the FieldOps web app
-        if: matrix.shard.name == 'fieldops'
+        id: fieldops_export
+        if: matrix.shard.name != 'portal'
         env:
           EXPO_NO_DOTENV: '1'
           EXPO_NO_TELEMETRY: '1'
@@ -342,6 +343,51 @@ jobs:
           unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY
           npm exec --offline --yes=false --workspace @masarx/console-v2 -- vite build --logLevel error
           node node_modules/@playwright/test/cli.js test -c scripts/ci-hosted/playwright.console-live.config.cjs
+      - name: Build the Arabic Portal and Console V2 for the delivery journey
+        id: journey_build
+        if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.backend.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        env:
+          NEXT_PUBLIC_AUTH_METHODS: password
+          NEXT_PUBLIC_LOCALE: ar
+          NEXT_TELEMETRY_DISABLED: '1'
+          VITE_USE_SEED: 'false'
+          VITE_SENTRY_DSN: ''
+        run: |
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY"
+          export NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          export VITE_SUPABASE_URL="$SUPABASE_URL" VITE_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          unset DATABASE_URL DATABASE_URL_DIRECT SUPABASE_URL SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY
+          npm exec --offline --yes=false --workspace @masarx/console-v2 -- vite build --logLevel error
+          npm run build --workspace @masarx/portal
+      # A Portal build has one language, so each language runs on the leg that already builds most of its apps.
+      - name: Follow one shipment from sender to customer in Arabic
+        id: delivery_journey_ar
+        if: ${{ matrix.shard.name == 'fieldops' && !cancelled() && steps.fieldops_export.outcome == 'success' && steps.journey_build.outcome == 'success' }}
+        env:
+          JOURNEY_LOCALE: ar
+          FORCE_COLOR: '0'
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: &delivery_journey |
+          set -a
+          source "$RUNNER_TEMP/disposable-backend/connection.env"
+          set +a
+          printf '::add-mask::%s\n' "$SUPABASE_ANON_KEY" "$SUPABASE_SERVICE_ROLE_KEY" "$DATABASE_URL" "$DATABASE_URL_DIRECT"
+          export JOURNEY_FIXTURE_FILE="$RUNNER_TEMP/disposable-backend/delivery-journey.json"
+          export JOURNEY_FIELDOPS_DIR="$RUNNER_TEMP/disposable-backend/fieldops-web"
+          export JOURNEY_LANDING_DIR="$RUNNER_TEMP/disposable-backend/landing"
+          export PLAYWRIGHT_TEST_OUTPUT_DIR="$RUNNER_TEMP/delivery-journey-results"
+          node scripts/ci-hosted/delivery-journey-fixture.cjs
+          unset SUPABASE_SERVICE_ROLE_KEY DATABASE_URL_DIRECT
+          node node_modules/@playwright/test/cli.js test -c playwright.journey.config.ts
+      - name: Follow one shipment from sender to customer in English
+        id: delivery_journey_en
+        if: ${{ matrix.shard.name == 'console' && !cancelled() && steps.fieldops_export.outcome == 'success' && steps.shipment_build.outcome == 'success' && steps.console_readiness.outcome == 'success' }}
+        env:
+          JOURNEY_LOCALE: en
+          FORCE_COLOR: '0'
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: *delivery_journey
       - name: Dispose of the backend and generated data
         if: ${{ always() && steps.backend.outcome != 'skipped' }}
         run: node scripts/ci-hosted/disposable-backend.cjs stop
@@ -411,4 +457,18 @@ jobs:
           include-hidden-files: false
       - name: Require successful upload
         if: always() && steps.upload_console_v2_readiness.outcome == 'failure'
+        run: exit 1
+      - name: Upload delivery journey failure screenshots
+        if: ${{ !cancelled() && (steps.delivery_journey_ar.outcome == 'failure' || steps.delivery_journey_en.outcome == 'failure') }}
+        id: upload_delivery_journey
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: delivery-journey-${{ matrix.shard.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delivery-journey-results/*/*.png
+          if-no-files-found: warn
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_delivery_journey.outcome == 'failure'
         run: exit 1

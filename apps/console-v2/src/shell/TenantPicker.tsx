@@ -20,7 +20,6 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useIdentity } from '@/lib/identity';
 import { useCompleteResourceList } from '@/lib/queries';
-import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
 import { fill, useT } from '@/lib/i18n';
 
@@ -38,13 +37,15 @@ export interface OrganizationRow extends Record<string, unknown> {
 export interface TenantPickerProps {
   /** Optional className to compose with parent topbar layout. */
   className?: string;
+  /** The client, or the access level when no client is chosen, shown after the organization. */
+  subLabel?: string;
 }
 
 /**
  * Platform-only tenant switcher. Returns `null` for non-platform users so the
  * topbar layout is unaffected for tenant/portal sessions.
  */
-export function TenantPicker({ className }: TenantPickerProps) {
+export function TenantPicker({ className, subLabel }: TenantPickerProps) {
   const { isPlatformUser, scope, switchScope } = useIdentity();
   const [open, setOpen] = useState(false);
   const t = useT();
@@ -101,6 +102,7 @@ export function TenantPicker({ className }: TenantPickerProps) {
 
   const activeId = scope?.tenant?.id ?? null;
   const activeLabel = scope?.tenant?.label ?? '—';
+  const reach = subLabel ?? t('shell.tenantPicker.platform');
   const orgs = useMemo(() => orgsQuery.data?.rows ?? [], [orgsQuery.data?.rows]);
   const filteredOrgs = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -115,24 +117,20 @@ export function TenantPicker({ className }: TenantPickerProps) {
 
   return (
     <div className={wrapperClass} data-testid="tenant-picker">
-      <Chip
-        label={t('shell.tenantPicker.platform')}
-        kind="info"
-        size="xs"
-        className="tenant-picker__badge"
-        title={t('shell.tenantPicker.platformTitle')}
-      />
       <button
         ref={btnRef}
         type="button"
         className="tenant-picker__trigger"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={fill(t('shell.tenantPicker.triggerLabel'), { name: activeLabel })}
+        aria-label={fill(t('shell.tenantPicker.triggerLabel'), { name: `${activeLabel} · ${reach}` })}
+        title={t('shell.tenantPicker.platformTitle')}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="building" size={12} />
         <span className="tenant-picker__name">{activeLabel}</span>
+        <span className="scope-sep" aria-hidden="true">·</span>
+        <span className="scope-pill__sub">{reach}</span>
         <span className="tenant-picker__caret" aria-hidden="true">
           ▾
         </span>

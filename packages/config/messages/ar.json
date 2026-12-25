@@ -706,7 +706,8 @@
       "value": {
         "system": "النظام",
         "light": "فاتح",
-        "dark": "داكن"
+        "dark": "داكن",
+        "hivis": "وضوح عالٍ"
       }
     },
     "confirmDialog": {

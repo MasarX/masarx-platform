@@ -1606,7 +1606,7 @@ button.activity-row:hover { background: var(--paper-2); }
   z-index: 5;
 }
 .wf-rq-bulkbar .btn { color: var(--ink-inv); }
-.wf-rq-bulkbar .btn--primary { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.wf-rq-bulkbar .btn--primary { background: var(--action); color: var(--action-ink); border-color: var(--action); }
 .wf-rq-bulkbar .btn--ghost { background: transparent; color: var(--chrome-ink); border-color: var(--chrome-line); }
 .wf-rq-bulkbar .btn--ghost:hover { background: oklch(from var(--paper) l c h / 0.08); }
 
