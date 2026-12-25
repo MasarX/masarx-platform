@@ -18,7 +18,7 @@ ALTER TABLE public.provider_auth_configs
 COMMENT ON COLUMN public.provider_auth_configs.owner_organization_id IS
   'Organization that bound this credential to a provider of another organization (the platform). NULL: the organization of the provider.';
 CREATE INDEX IF NOT EXISTS provider_auth_configs_owner_organization_idx
-  ON public.provider_auth_configs (owner_organization_id) WHERE owner_organization_id IS NOT NULL;
+  ON public.provider_auth_configs (owner_organization_id);
 
 -- The binding decision that created a credential names its Vault secret and its organization.
 UPDATE public.provider_auth_configs pac
