@@ -827,10 +827,10 @@ jobs:
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           apply_status=1
-          export NO_COLOR=1
           if [[ "$DEPLOY_ENV" == dev ]]; then
             bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"
           fi
+          export NO_COLOR=1
           "$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
           apply_status=0

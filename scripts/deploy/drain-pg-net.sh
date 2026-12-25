@@ -65,6 +65,7 @@ if [[ "$mode" == check ]]; then
   exit 0
 fi
 
+export NO_COLOR=1
 held="$(mktemp -d)"
 restore() {
   local files=("$held"/*.sql)
