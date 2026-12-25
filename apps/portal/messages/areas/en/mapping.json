@@ -1,1 +1,169 @@
-{}
+{
+  "title": "Integrations",
+  "newTitle": "New connection",
+  "past": "Past connections",
+  "backToList": "Back to integrations",
+  "back": "Back",
+  "next": "Continue",
+  "change": "Change",
+  "retry": "Try again",
+  "loading": "Loading",
+  "optional": "Optional",
+  "technical": "Technical details",
+  "report": "Full report",
+  "comma": ", ",
+  "steps": {
+    "label": "Steps of a new connection",
+    "source": "Source",
+    "match": "Match fields",
+    "check": "Check",
+    "save": "Turn on"
+  },
+  "busy": {
+    "file": "Reading the file",
+    "read": "Reading the source",
+    "check": "Checking",
+    "save": "Saving"
+  },
+  "artifacts": {
+    "tabular_import": "Excel or CSV file",
+    "webhook_inbound": "Receive data from another system",
+    "api_outbound": "Send data to another system",
+    "integration_plugin": "Reusable integration"
+  },
+  "types": {
+    "csv": "CSV file",
+    "xlsx": "Excel file",
+    "json": "Sample data (JSON)",
+    "curl": "cURL command",
+    "openapi": "OpenAPI document"
+  },
+  "source": {
+    "what": "Type",
+    "type": "What you have",
+    "file": "File",
+    "creates": "Creates",
+    "choose": "Choose a list",
+    "direction": "Direction",
+    "in": "Data comes in",
+    "out": "Data goes out",
+    "runs": "Then runs",
+    "nothing": "Nothing",
+    "noWorkflows": "The workflows did not load. You can continue without one.",
+    "another": "Choose another file"
+  },
+  "paste": {
+    "json": "Paste a sample of the data",
+    "curl": "Paste the cURL command",
+    "openapi": "Paste the OpenAPI document (JSON)"
+  },
+  "advanced": {
+    "title": "Advanced",
+    "request": "Request settings (JSON)",
+    "fields": "Fields you can fill (JSON)",
+    "workflow": "Workflow settings (JSON)"
+  },
+  "match": {
+    "yours": "In your source",
+    "example": "Example",
+    "goesTo": "Goes to",
+    "goesToFor": "Where {name} goes",
+    "result": "Result",
+    "look": "{count, plural, one {Check one field: {fields}.} other {Check # fields: {fields}.}}",
+    "notUsed": "Not used",
+    "typeTarget": "Another field name",
+    "chooseSource": "Choose where it comes from",
+    "typeSource": "Type the place in the data",
+    "more": "{count, plural, one {and # other place if empty} other {and # other places if empty}}",
+    "results": {
+      "matched": "Matched",
+      "check": "Check",
+      "twice": "Used twice",
+      "unfinished": "Not finished",
+      "unused": "Not used"
+    },
+    "remove": "Remove {name}",
+    "nothing": "Nothing to match yet. Go back and add your source, or add a field.",
+    "check": "Check the connection",
+    "add": "Add a field"
+  },
+  "check": {
+    "good": "Everything is ready",
+    "fix": "{count, plural, one {# thing to fix} other {# things to fix}}",
+    "warnings": "{count, plural, one {# thing to know} other {# things to know}}",
+    "changes": "{count, plural, one {# value will be converted} other {# values will be converted}}",
+    "change": "from {from} to {to}",
+    "back": "Back to matching",
+    "saved": "What will be saved"
+  },
+  "kinds": {
+    "string": "text",
+    "number": "number",
+    "integer": "whole number",
+    "boolean": "yes or no",
+    "array": "list",
+    "object": "group of values",
+    "null": "empty"
+  },
+  "problems": {
+    "target_field_required": "A line has no field to fill",
+    "schema_type_mismatch": "The value is of the wrong kind",
+    "required_field_unmapped": "This field is required but nothing fills it",
+    "spreadsheet_columns_missing": "No columns were found in the file",
+    "secret_like_value_detected": "The sample looks like it holds a password or key. Remove it.",
+    "outbound_operation_required": "Say what to send: add the request settings",
+    "credential_validation_unavailable": "The sign-in details could not be checked. Try again later.",
+    "egress_policy_unavailable": "The list of allowed addresses did not load. Try again later.",
+    "egress_domain_not_allowlisted": "This address is not on your allowed list. Ask your administrator to add it.",
+    "egress_domain_denied": "Sending to this address is blocked",
+    "egress_requires_https": "The address must start with https://",
+    "egress_private_network_blocked": "Private network addresses are not allowed",
+    "egress_invalid_url": "The address is not right",
+    "egress_url_required": "The address to send to is missing",
+    "header_not_allowlisted": "This header is not allowed",
+    "workflow_template_name_required": "The new workflow needs a name",
+    "workflow_template_id_required": "Choose which workflow to run"
+  },
+  "save": {
+    "how": "What happens now",
+    "direct": "Turn it on right away",
+    "draft": "Save a draft for approval",
+    "onNow": "Turn on",
+    "draftNow": "Save draft",
+    "name": "Integration name",
+    "notes": "Notes",
+    "on": "The connection is on",
+    "drafted": "The draft is saved and waits for approval",
+    "refused": "It was not saved. Look at what needs fixing.",
+    "see": "See what to fix",
+    "notAllowed": "Your account can prepare a connection but not save it. Ask your administrator for access."
+  },
+  "errors": {
+    "json": "One of the JSON boxes is not complete. Check its brackets and quotes.",
+    "other": "That did not work. Nothing was saved and what you typed is still here.",
+    "said": "What the system said",
+    "lists": "The lists did not load, so you cannot choose what to create."
+  },
+  "list": {
+    "setup": "Setup",
+    "all": "All",
+    "used": "In use",
+    "unused": "Not used",
+    "name": "Name",
+    "unnamed": "{kind} (no name)",
+    "fields": "Fields",
+    "state": "Status",
+    "updated": "Last change",
+    "usedBy": "Used by",
+    "uses": "{count, plural, one {# connection} other {# connections}}",
+    "id": "ID",
+    "key": "Key",
+    "version": "Version",
+    "empty": "No connections yet.",
+    "noList": "Your account cannot see the saved connections. You can still add a new one.",
+    "notAllowed": "Your account cannot see the integrations. Ask your administrator for access."
+  },
+  "targets": {
+    "shipments_create": "New shipments"
+  }
+}

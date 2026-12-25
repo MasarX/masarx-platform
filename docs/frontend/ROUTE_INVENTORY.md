@@ -131,8 +131,13 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 | `/access-policy` | `AccessPolicyPage` (local wrapper) | `ui.me`, `ui.accessPolicy` | Y | Y | Y | Y | Suspense fallback via local wrapper. |
 | `/access-policy/request` | `AccessPolicyRequestPage` | `ui.me`, `ui.accessPolicy`, `ui.requestAccessPolicyChange` (server action) | Y | Y | X | Y | No explicit empty state. |
 | `/commands` | `CommandCatalogPage` | `fetchCommandRegistry`, `ui.me` | Y | Y | Y | Y | Same component as console variant. |
+<<<<<<< HEAD
 | `/help` | `Support` | `ui.listResource("customer_shipment_changes")` when signed in | Y | Y | Y | Y | Answers and open change requests. Works signed out. |
 | `/integrations/mappings` | `PortalMappingsPage` | None | N/A | N/A | N/A | Y | Portal mapping hub for starting new drafts and reopening persisted operation reports. Links to `/integrations/mappings/new` and the report resource index. |
+=======
+| `/help` | Inline component (no shared UI) | None | N/A | N/A | N/A | Y | Static page. Uses only `t()` for i18n. No data fetching, no error/loading/empty states. |
+| `/integrations/mappings` | `PortalMappingsPage` | `ui_list_resource_v1` (`mapping_config_directory`) | Y | Y | Y | Y | Portal list of saved connections. Links to `/integrations/mappings/new`, the report resource index, and setup. |
+>>>>>>> origin/claude/portal-import
 
 ### Operations
 
@@ -210,7 +215,11 @@ All 75 routes now have loading coverage through local wrapper components or dire
 **Remaining minor gaps (by design):**
 - `/access-policy/request` (both apps) -- No explicit empty state (form is always shown)
 - `/workflows/templates/new` (both apps) -- No explicit empty state (create form is always rendered)
+<<<<<<< HEAD
 - `/integrations/mappings` (portal only) -- Hub entrypoint with no direct data fetch; loading/error/empty states are N/A
+=======
+- `/help` (portal only) -- Static page, no data fetching; loading/error/empty states are N/A
+>>>>>>> origin/claude/portal-import
 
 ### Console-only Routes (not in Portal)
 
