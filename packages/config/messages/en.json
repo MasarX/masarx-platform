@@ -1446,6 +1446,20 @@
       "commandCenter": {
         "viewOnly": "Your role can view records here but cannot start actions.",
         "viewOnlyOpen": "Open {page}",
+        "work": {
+          "pickups": "Pickups due today",
+          "late": "Late routes",
+          "unassigned": "Unassigned shipments",
+          "exceptions": "Open exceptions",
+          "settlements": "Settlements awaiting review",
+          "cod": "COD to reconcile",
+          "timeUnavailable": "Times are unavailable because the organization’s time zone could not be loaded.",
+          "unavailable": "Some counts could not be loaded. Refresh to try again.",
+          "empty": "No items need attention.",
+          "back": "Back to dashboard",
+          "previous": "Previous",
+          "next": "Next"
+        },
         "noWorkCounts": "There are no counts to show for your role yet.",
         "myDay": {
           "title": "My Day",
@@ -3283,6 +3297,7 @@
       },
       "blocked": {
         "status": "Not available while the shipment is {status}.",
+        "routeFrozen": "The delivery route is final.",
         "statusNext": "Follow the latest update in View details, or contact support if you still need this change.",
         "detailNext": "Check the shipment history below or contact support if you still need this change.",
         "cancelWindow": "The time to cancel this shipment has passed.",
@@ -4526,14 +4541,11 @@
     },
     "shipmentAmendCancel": {
       "sectionTitle": "Amend / cancel",
-      "sectionDescription": "The shipment change policy decides which changes are allowed before dispatch.",
+      "sectionDescription": "Make any changes or cancel before the delivery route is finalized.",
       "tracking": "Tracking",
       "currentStatus": "Current status",
       "unknown": "Unknown",
-      "lockSource": "Lock source",
-      "lockSources": {
-        "shipment_operation_policy": "Shipment change policy"
-      },
+      "blockedRouteFrozen": "The delivery route is final. You can no longer change or cancel this shipment.",
       "modifyShipment": "Modify shipment",
       "serviceType": "Service type",
       "serviceLevel": "Service level",

@@ -104,6 +104,8 @@ const messages: CatalogShape<typeof English> = {
       workflow_avg_run_seconds: 'متوسط زمن التشغيل',
     },
     areaFilter: 'المجال',
+    asOf: 'بيانات {date}',
+    periodFigures: 'عمليات التوصيل',
     target: {
       atLeast: 'الهدف: {value} أو أكثر',
       atMost: 'الهدف: {value} أو أقل',

@@ -27,27 +27,23 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
       ? rows.getByText(reference, { exact: true })
       : list.getByText("No shipments yet.", { exact: true });
 
-    try {
-      await assertSenderScope();
-      const target = new URL(route, page.url()).href;
-      await page.goto(target, { waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(target);
-      await assertSenderScope();
-      await expect(ready).toBeVisible();
-      await expect(content).toBeVisible();
-      await expect(rows).toHaveCount(reference ? 1 : 0);
-      if (excludedReference) {
-        await expect(ready.getByText(excludedReference, { exact: true })).toHaveCount(0);
-      }
-      const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
-      await expect(blocker.filter({ visible: true })).toHaveCount(0);
-      // This sender may create shipments, so both ways to add one are offered, and never the operator's import.
-      await expect(ready.locator('a[href="/resources/shipments/new"]')).toBeVisible();
-      await expect(ready.locator('a[href="/imports/new"]')).toBeVisible();
-      await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
-    } catch {
-      throw new Error("ROUTE_ASSERTION_FAILED/portal-shipments-" + state);
+    await assertSenderScope();
+    const target = new URL(route, page.url()).href;
+    await page.goto(target, { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(target);
+    await assertSenderScope();
+    await expect(ready).toBeVisible();
+    await expect(content).toBeVisible();
+    await expect(rows).toHaveCount(reference ? 1 : 0);
+    if (excludedReference) {
+      await expect(ready.getByText(excludedReference, { exact: true })).toHaveCount(0);
     }
+    const blocker = page.getByTestId(/^(portal-(auth-required|context-unavailable|resource-(blocked|error))|route-(loading|error)-page)$/);
+    await expect(blocker.filter({ visible: true })).toHaveCount(0);
+    // This sender may create shipments, so both ways to add one are offered, and never the operator's import.
+    await expect(ready.locator('a[href="/resources/shipments/new"]')).toBeVisible();
+    await expect(ready.locator('a[href="/imports/new"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
 
     if (state !== "other-rows") {
       await captureRouteEvidence(page, content, { role: "sender_user", route, ledgerState: state, servedSha });

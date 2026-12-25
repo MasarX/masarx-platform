@@ -15,8 +15,8 @@ test('installs the root lockfile with scripts disabled before preparing deploy e
   const prepare = steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install).toMatchObject({
     if: prepare.if,
-    'working-directory': '${{ github.workspace }}',
-    run: expect.stringContaining('npm ci --ignore-scripts --no-audit --no-fund &&'),
+    uses: './.github/actions/ci-workspace-dependencies',
+    with: { fresh: 'true' },
   });
   expect(deploy.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(prepare));

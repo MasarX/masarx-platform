@@ -192,7 +192,7 @@ function Result({ row, latest, consoleHref }: { row: FoundRow; latest: boolean; 
   const card = `${testId}-one-match`;
   const reference = String(row.client_reference_number ?? "");
   const ended = ENDED.has(String(row.status ?? ""));
-  const day = format.day(row.promised_delivery_date);
+  const due = format.window(row.promised_window_start_at, row.promised_window_end_at) || format.day(row.promised_delivery_date);
   const timeline = useQuery({
     queryKey: ["portal-track", "timeline", id],
     enabled: latest && Boolean(id),
@@ -234,10 +234,10 @@ function Result({ row, latest, consoleHref }: { row: FoundRow; latest: boolean; 
             <dd>{updateWords} <bdi className="text-ui-muted">{format.dateTime(update.time)}</bdi></dd>
           </div>
         ) : null}
-        {day ? (
+        {due ? (
           <div data-testid={`${card}-delivery`}>
             <dt className="text-[13px] text-ui-subtle">{t("due")}</dt>
-            <dd><bdi>{day}</bdi></dd>
+            <dd><bdi>{due}</bdi></dd>
           </div>
         ) : null}
       </dl>

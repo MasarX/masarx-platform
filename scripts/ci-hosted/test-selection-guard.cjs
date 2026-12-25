@@ -5,6 +5,14 @@ const { prLayout, verifyShardPartition, verifyPartitions } = require('./shard-co
 function checkCommand(command) {
   // Include npm-forwarded, shell-quoted, kebab-case and attached short options.
   const args = command.replace(/['"\\]/g, '').split(/[\s;|&]+/);
+  for (const [index, arg] of args.entries()) {
+    const option = /^--(retry(?:\.count)?|retries|repeats?|repeat-?each)(?:=(.*))?$/i.exec(arg);
+    const short = /^-R(?:=?(.+))?$/.exec(arg); // Detox runner retries
+    if (!option && !short) continue;
+    const expected = /^repeat-?each$/i.test(option?.[1]) ? '1' : '0';
+    const value = option?.[2] ?? short?.[1] ?? args[index + 1];
+    if (value !== expected) throw new Error('Unauthorized test attempt option');
+  }
   if (args.some(arg => /^(?:-[tg]|--(?:grep(?:-?invert)?|test-?name-?pattern|only|allow-?only|pass-?with-?no-?tests|only-?failures|last-failed|only-?changed|changed-?since|find-?related-?tests|test-?path-?patterns?|filter|no-forbid-only|(?:test-?|hook-?|global-?|teardown-?)?timeout)(?:=|$))/i.test(arg))) {
     throw new Error('Unauthorized test selection option');
   }
@@ -56,9 +64,25 @@ function checkSource(file, source, { conditional = false, config = false, review
   }
 }
 
+// Jest 29 shares this slot across every jest object in an environment. Guard
+// writes at registration and in hooks, including imported or chained calls.
+function guardJestRetries(target) {
+  const key = Symbol.for('RETRY_TIMES');
+  const check = count => assert(count === 0, 'Jest retry count must be zero');
+  if (key in target) check(target[key]);
+  Object.defineProperty(target, key, { get: () => 0, set: check });
+}
+
+function retriedJestCases(report) {
+  return report.testResults?.some(suite => suite.assertionResults?.some(test =>
+    ['passed', 'failed'].includes(test.status) && test.invocations !== undefined && test.invocations !== 1));
+}
+
 function checkResults(report, skipped) {
-  return skipped || report.numPendingTests || report.numTodoTests || report.numPendingTestSuites
-    ? ['UNAUTHORIZED_SKIPS'] : [];
+  const reasons = [];
+  if (skipped || report.numPendingTests || report.numTodoTests || report.numPendingTestSuites) reasons.push('UNAUTHORIZED_SKIPS');
+  if (retriedJestCases(report)) reasons.push('RETRIED_TEST_IDS');
+  return reasons;
 }
 
 // A shard is a partition, never part of the identity. A repeated ID on a different
@@ -120,7 +144,7 @@ function verifyPrPartitions(context, selector, unit, ui) {
   }
 }
 
-module.exports = { checkCommand, checkSource, checkResults, checkCollection, checkAssignments, caseKey, verifyPrPartitions };
+module.exports = { guardJestRetries, retriedJestCases, checkCommand, checkSource, checkResults, checkCollection, checkAssignments, caseKey, verifyPrPartitions };
 
 if (require.main === module) {
   assert.deepEqual(process.argv.slice(2), ['--verify-pr']);

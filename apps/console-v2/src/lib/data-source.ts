@@ -7660,6 +7660,7 @@ export async function ui_execute_shipment_update_geocode_v1(
   return ui_execute_shipment_update_geocode_v1(shipmentId, params);
 }
 
+export const previewCommsChannel = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.previewCommsChannel);
 export const enqueue_comms_attempt_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.enqueue_comms_attempt_v1);
 export async function ui_execute_shipment_batch_operation_v1(
   ids: string[],
@@ -9845,7 +9846,13 @@ export interface RunPluginTestResult extends Record<string, unknown> {
   plugin_version_id?: string;
   validation_run_id?: string;
   duration_ms: number;
-  steps: Array<Record<string, unknown>>;
+  steps: Array<{
+    name: string;
+    ok: boolean;
+    ms: number;
+    failure_class?: string | null;
+    [key: string]: unknown;
+  }>;
   correlation_id?: string;
   settings_resolution_id?: string;
 }

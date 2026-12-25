@@ -48,9 +48,9 @@
 
   /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --dur-fast: 100ms;
-  --dur-base: 160ms;
-  --dur-drawer: 220ms;
+  --dur-fast: var(--ui-dur-fast);
+  --dur-base: var(--ui-dur-base);
+  --dur-drawer: var(--ui-dur-drawer);
 
   /* z-stack */
   --z-rail: 30;

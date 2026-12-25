@@ -102,6 +102,8 @@ const messages = {
       workflow_avg_run_seconds: 'Avg run time',
     },
     areaFilter: 'Area',
+    asOf: 'As of {date}',
+    periodFigures: 'Deliveries',
     target: {
       atLeast: 'Target: {value} or more',
       atMost: 'Target: {value} or less',

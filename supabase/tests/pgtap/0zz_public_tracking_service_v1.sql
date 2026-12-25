@@ -4,7 +4,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(88);
+SELECT plan(90);
 
 SELECT ok(to_regclass('public.public_tracking_access_events') IS NOT NULL, 'public_tracking_access_events table exists');
 SELECT ok((SELECT rowsecurity FROM pg_tables WHERE schemaname='public' AND tablename='public_tracking_access_events'), 'RLS enabled on public_tracking_access_events');
@@ -179,6 +179,8 @@ DECLARE
   v_reject_result JSONB;
   v_session_token TEXT;
   v_review_session_token TEXT;
+  v_internal_message UUID := gen_random_uuid();
+  v_session_after_note JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
 
@@ -617,6 +619,31 @@ BEGIN
       AND oc.context->>'support_case_id' = v_request->>'support_case_id'
       AND oc.body->>'stage' = 'applied'
   ), 'auto-applied request enqueues requester applied notification');
+
+  -- An operator-only note on the request's case stays out of the customer payload.
+  INSERT INTO public.support_messages (id, support_case_id, organization_id, direction, channel, actor_system, body)
+  VALUES (v_internal_message, (v_request->>'support_case_id')::uuid, v_org, 'internal', 'internal', 'pgtap', 'PGTAP-INTERNAL-NOTE-MARKER');
+  INSERT INTO public.support_case_events (
+    support_case_id, organization_id, event_type, from_status, to_status, actor_system, payload, case_version
+  )
+  SELECT sc.id, sc.organization_id, 'support_case.message_sent', sc.status, sc.status, 'pgtap',
+         jsonb_build_object('support_message_id', v_internal_message, 'direction', 'internal', 'channel', 'internal', 'has_body', true),
+         COALESCE((SELECT max(e.case_version) FROM public.support_case_events e WHERE e.support_case_id = sc.id), 0) + 1
+    FROM public.support_cases sc
+   WHERE sc.id = (v_request->>'support_case_id')::uuid;
+
+  SELECT public.public_tracking_session_v1(jsonb_build_object(
+    'session_token', v_session_token,
+    'ip_hash', 'hash-session-internal-note'
+  ))
+  INTO v_session_after_note;
+
+  RETURN NEXT ok(COALESCE((v_session_after_note->>'ok')::BOOLEAN, FALSE), 'session RPC rehydrates after an operator-only note on the request case');
+  RETURN NEXT ok(
+    position('PGTAP-INTERNAL-NOTE-MARKER' IN v_session_after_note::text) = 0
+    AND position(v_internal_message::text IN v_session_after_note::text) = 0,
+    'public tracking session payload omits the operator-only note body and id'
+  );
 
   PERFORM public.upsert_settings_value_v1(
     'public_tracking_policy',

@@ -21,6 +21,8 @@ function withRunnerFixture(verify) {
     ));
     const loadEnv = JSON.stringify(require.resolve('../../../scripts/utils/load-env'));
     write('scripts/utils/load-env.js', `module.exports = require(${loadEnv});`);
+    const printSetup = JSON.stringify(require.resolve('../../../scripts/ci-hosted/shipment-print.cjs'));
+    write('scripts/ci-hosted/shipment-print.cjs', `module.exports = require(${printSetup});`);
     write('config/edge/functions.json', fs.readFileSync(
       path.resolve(__dirname, '../../../config/edge/functions.json'),
     ));
@@ -87,6 +89,33 @@ test('integration runner preserves caller flags through the runner and child env
       .map((line) => JSON.parse(line.slice('probe:'.length)));
     const expected = ['false', 'true', 'file', '0'];
     expect(childValues).toEqual([expected, expected]);
+  });
+});
+
+test('shipment print cannot reach readiness or fixtures through file selection or ambient toggles', () => {
+  withRunnerFixture(({ write, run }) => {
+    const { suite } = require('../../../scripts/ci-hosted/shipment-print.cjs');
+    write(suite, "const enabled = process.env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true';");
+    write('flags.env', 'RUN_SHIPMENTS_PRINT_BENCHMARK_TEST=true\n');
+    write('scripts/tests/bootstrap/seed-integration-fixtures.js', "console.log('fixtures:started');");
+    for (const [argv, env] of [
+      [['--runTestsByPath', suite], { ENV_FILE: 'flags.env' }],
+      [['--runTestsByPath', suite], { RUN_SHIPMENTS_PRINT_BENCHMARK_TEST: 'false' }],
+      [['--runTestsByPath', suite, dbSpec], { RUN_SHIPMENTS_PRINT_BENCHMARK_TEST: 'true' }],
+      [[], { RUN_SHIPMENTS_PRINT_BENCHMARK_TEST: 'true' }],
+    ]) {
+      const failed = run(argv, env);
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain('Setup failure: Shipment print');
+      expect(failed.stdout).not.toMatch(/^(jest|fixtures|edge-probe):/m);
+    }
+    const ordinary = run(['--runTestsByPath', dbSpec, suite], {
+      RUN_SHIPMENTS_PRINT_BENCHMARK_TEST: 'false', INTEGRATION_AUTO_ENABLE_TEST_TOGGLES: '0',
+    });
+    expect(ordinary.status).toBe(0);
+    expect(ordinary.stdout).toContain('edge-probe:GET');
+    expect(ordinary.stdout).toContain('fixtures:started');
+    expect(ordinary.stdout).toContain('jest:');
   });
 });
 

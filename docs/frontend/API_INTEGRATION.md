@@ -36,6 +36,34 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+## Dispatcher work queues
+
+Call `api.ui_dispatch_queue_v1` as an authenticated tenant user. Capture one
+ISO timestamp with an offset for `p_as_of` and reuse it and the same queue
+arguments across the count and pages. Rows reflect current data on each call.
+
+- `pickups_due_today` requires `shipments.read` and the organization's IANA
+  `p_time_zone`. The requested start must fall from local midnight inclusive
+  to the next local midnight exclusive. Eligible statuses are `pending`,
+  `pickup_requested`, `scheduled`, `pickup_scheduled` and `assigned`.
+- `late_routes` requires `routes.read` and uses route manifest visibility.
+  An unfinished route is late if planned and unstarted past its planned start,
+  or in progress past its planned end. Equality at the cutoff is on time.
+
+```ts
+const args = { p_queue: "pickups_due_today", p_as_of: asOf, p_time_zone: tenantZone };
+const count = await ui.rpc("ui_dispatch_queue_v1", args);
+const page = await ui.rpc("ui_dispatch_queue_v1", { ...args, p_limit: 25, p_offset: 25 });
+const routes = await ui.rpc("ui_dispatch_queue_v1", { p_queue: "late_routes", p_as_of: asOf });
+```
+
+The result is `{ total, items }`. The exact total precedes pagination. The
+default limit of zero returns an empty array. Request 1–100 rows with a
+zero-based offset (default zero). Items have `id` (shipment or route run),
+`tracking_number` (null for routes), `status` and `due_at` (requested start,
+planned start or planned end), ordered by `due_at` then `id` ascending.
+Treat denial or invalid input as an error, never a zero count.
+
 ## COD reconciliation count
 
 Call `api.ui_cod_to_reconcile_count_v1()` with the signed-in session. It returns
@@ -44,6 +72,33 @@ The count and the list both apply the `cod_entries` registry's `cod.read`
 capability, caller scope and row-level policies. Open the corresponding list with
 `p_resource: "cod_entries"` and `p_filters: { "needs_reconciliation": true }`
 through `api.ui_list_resource_v1`.
+
+## Dashboard work queues
+
+Console, Portal and Console V2 use [one queue reader](../../packages/ui/src/dashboard-work.ts).
+The first four allowed queues replace general list totals. Each requires a
+visible destination and a readable registry entry for the current scope.
+A denied, unavailable or malformed read leaves other counts usable. Only a
+successful empty result shows zero.
+
+Links carry the queue name and page offset. The time-sensitive queues also
+carry the same UTC cutoff on each page. Each visit checks access again and
+resolves the organization’s time zone from the signed-in context. Links
+cannot specify a tenant, time zone or database filter. Rows can change
+between requests. Only the delivery day and pickup day filters require a
+zone before reading. Other lists resolve it when a row has a timestamp.
+If the zone is missing or invalid, the list keeps its references and
+shows a notice in place of times. Counts independent of the day still work.
+
+- Unassigned shipments use delivery candidates for the organization’s day.
+  Open exceptions use the dispatch review list’s base filter.
+- Pickups due today and late routes require tenant scope and the
+  [dispatch queue RPC](#dispatcher-work-queues) from #2653. Pickup requests
+  require shipment access and the pickup destination, including pickup read
+  access in Console V2. Route runs retain the caller’s manifest visibility.
+  Each list uses the page’s exact total, reference and due time directly.
+- Settlements awaiting review are locked batches. COD uses the reconciliation
+  subset above. A platform tenant lens requires an organization filter.
 
 ## Console V2 settings
 

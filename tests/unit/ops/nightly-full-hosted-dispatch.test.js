@@ -91,6 +91,7 @@ test('hosted nightly builds the Next apps before browser tests and preserves the
     '    cat "$NIGHTLY_JOB/browser-install" > pwa-browser-install ;;',
     '  console-v2-backend.json)',
     '    [[ "$E2E_CONSOLE_LIVE" == 1 && "$VITE_USE_SEED" == false ]] || exit 18',
+    '    [[ -z "${DATABASE_URL+x}${DATABASE_URL_DIRECT+x}${SUPABASE_SERVICE_ROLE_KEY+x}${WEBHOOK_DB_JWT+x}" ]] || exit 18',
     '    cat "$E2E_CONSOLE_AUTH_MANIFEST" > console-manifest-used ;;',
     '  console-v2-visual.json)',
     '    echo "unexpected visual invocation without specs" >&2',

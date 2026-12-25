@@ -293,18 +293,7 @@ function readCatalogValueMap(
   return null;
 }
 
-function resolveCatalogEnumLabel(
-  value: unknown,
-  meta: ResourceFormatMeta | undefined,
-  localeKey: string,
-  allowAllCategories: boolean
-): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed || UUID_PATTERN.test(trimmed)) return null;
-  const token = normalizeEnumToken(trimmed);
-  if (!token) return null;
-
+function resolveCatalogCategories(meta?: ResourceFormatMeta) {
   const options = meta?.formatOptions ?? null;
   const explicitCategory =
     typeof options?.lookup_category === "string"
@@ -317,10 +306,19 @@ function resolveCatalogEnumLabel(
   if (categories.length === 0) {
     categories = resolveCategoriesForKey(meta?.fieldKey);
   }
-  if (categories.length === 0 && allowAllCategories) {
-    categories = [...ALL_CATALOG_ENUM_CATEGORIES];
-  }
-  if (categories.length === 0) return null;
+  return categories;
+}
+
+function resolveCatalogEnumLabel(
+  value: unknown,
+  categories: readonly string[],
+  localeKey: string
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || UUID_PATTERN.test(trimmed)) return null;
+  const token = normalizeEnumToken(trimmed);
+  if (!token) return null;
 
   for (const category of categories) {
     const map = readCatalogValueMap(localeKey, category);
@@ -388,7 +386,14 @@ function resolveLocalizedLookupLabel(
   meta: ResourceFormatMeta | undefined,
   localeKey: string
 ) {
-  return resolveLookupLabel(value, options, localeKey) ?? resolveCatalogEnumLabel(value, meta, localeKey, true);
+  const label = resolveLookupLabel(value, options, localeKey);
+  if (label !== null) return label;
+  const categories = resolveCatalogCategories(meta);
+  return resolveCatalogEnumLabel(
+    value,
+    categories.length ? categories : ALL_CATALOG_ENUM_CATEGORIES,
+    localeKey
+  );
 }
 
 /** The localized lookup label, else (Arabic) the row's default label. */
@@ -437,18 +442,29 @@ function formatLookupValue(
   return formatLookupFallbackValue(value) || "-";
 }
 
-function formatCatalogEnumFieldValue(
+function formatResourceLabel(
   value: unknown,
   meta: ResourceFormatMeta | undefined,
-  activeLocale: string,
-  localeKey: string
+  renderType: string | null | undefined
 ): string | null {
-  if (value === null || value === undefined) return null;
+  const options = meta?.formatOptions;
+  if (hasLookupFormatting(renderType, options)) {
+    const locale = resolveActiveLocale(meta?.locale);
+    return formatLookupValue(value, options, meta, locale, resolveLocaleKey(locale));
+  }
+  if (renderType && NON_ENUM_RENDER_TYPES.has(renderType)) return null;
+  if (typeof value !== "string" && !Array.isArray(value)) return null;
+
+  // Plain cells need neither the public locale configuration nor token normalization.
+  const categories = resolveCatalogCategories(meta);
+  if (!categories.length) return null;
+  const activeLocale = resolveActiveLocale(meta?.locale);
+  const localeKey = resolveLocaleKey(activeLocale);
   if (Array.isArray(value)) {
     let matched = false;
     const labels = value
       .map((entry) => {
-        const translated = resolveCatalogEnumLabel(entry, meta, localeKey, false);
+        const translated = resolveCatalogEnumLabel(entry, categories, localeKey);
         if (translated) {
           matched = true;
           return translated;
@@ -458,7 +474,7 @@ function formatCatalogEnumFieldValue(
       .filter(Boolean);
     return matched && labels.length > 0 ? formatList(labels, activeLocale) : null;
   }
-  return resolveCatalogEnumLabel(value, meta, localeKey, false);
+  return resolveCatalogEnumLabel(value, categories, localeKey);
 }
 
 function parseDate(value: unknown) {
@@ -613,24 +629,10 @@ export function formatResourceValue(
   const renderType = (
     meta?.renderType?.trim() || inferFieldRenderType(meta?.fieldKey)
   )?.toLowerCase();
+  const label = formatResourceLabel(value, meta, renderType);
+  if (label !== null) return label;
+
   const options = meta?.formatOptions ?? null;
-  const activeLocale = resolveActiveLocale(meta?.locale);
-  const localeKey = resolveLocaleKey(activeLocale);
-
-  if (hasLookupFormatting(renderType, options)) {
-    return formatLookupValue(value, options, meta, activeLocale, localeKey);
-  }
-
-  if (!renderType || !NON_ENUM_RENDER_TYPES.has(renderType)) {
-    const catalogLabel = formatCatalogEnumFieldValue(
-      value,
-      meta,
-      activeLocale,
-      localeKey
-    );
-    if (catalogLabel) return catalogLabel;
-  }
-
   if (renderType === "id") {
     if (value === null || value === undefined) return "-";
     const text = String(value);
@@ -642,20 +644,20 @@ export function formatResourceValue(
   }
 
   if (renderType === "date") {
-    return formatDateValue(value, options, activeLocale, false, meta?.timeZone) ?? "-";
+    return formatDateValue(value, options, resolveActiveLocale(meta?.locale), false, meta?.timeZone) ?? "-";
   }
   if (renderType === "datetime" || renderType === "timestamp") {
-    return formatDateValue(value, options, activeLocale, true, meta?.timeZone) ?? "-";
+    return formatDateValue(value, options, resolveActiveLocale(meta?.locale), true, meta?.timeZone) ?? "-";
   }
   if (renderType === "number") {
-    return formatNumberValue(value, options, activeLocale) ?? "-";
+    return formatNumberValue(value, options, resolveActiveLocale(meta?.locale)) ?? "-";
   }
   if (renderType === "currency") {
     return formatNumberValue(value, {
       style: "currency",
       currency: typeof options?.currency === "string" ? options.currency : "USD",
       ...options,
-    }, activeLocale) ?? "-";
+    }, resolveActiveLocale(meta?.locale)) ?? "-";
   }
   if (renderType === "boolean") {
     if (typeof value === "boolean") return value ? "true" : "false";
@@ -679,21 +681,9 @@ export function formatResourceSearchValue(
   meta?: ResourceFormatMeta
 ): string {
   const renderType = meta?.renderType?.toLowerCase();
-  const options = meta?.formatOptions ?? null;
-  const activeLocale = resolveActiveLocale(meta?.locale);
-  const localeKey = resolveLocaleKey(activeLocale);
-  if (hasLookupFormatting(renderType, options)) {
-    return formatLookupValue(value, options, meta, activeLocale, localeKey);
-  }
-  if (!renderType || !NON_ENUM_RENDER_TYPES.has(renderType)) {
-    const catalogLabel = formatCatalogEnumFieldValue(
-      value,
-      meta,
-      activeLocale,
-      localeKey
-    );
-    if (catalogLabel) return catalogLabel;
-  }
+  const label = formatResourceLabel(value, meta, renderType);
+  if (label !== null) return label;
+
   if (renderType === "id" || renderType === "uuid") {
     return value === null || value === undefined ? "" : String(value);
   }

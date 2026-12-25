@@ -243,6 +243,10 @@ async function checkDatabaseLog(temp) {
     [`ALTER USER "example user" VALID UNTIL 'infinity' PASSWORD E'${sample('escape')}\\'more';`, `ALTER USER "example user" VALID UNTIL 'infinity' PASSWORD ${redacted};`],
     [`SELECT vault.create_secret(${quote(sample('vault'))}, 'example');`, `SELECT vault.create_secret(${redacted}, ${redacted});`],
     [`SELECT vault.update_secret(gen_random_uuid(), new_secret => ${quote(sample('update'))});`, 'SELECT vault.update_secret(gen_random_uuid(), new_secret => [REDACTED]);'],
+    [`SELECT example(password => ${quote(sample("a'b", "c'd"))}, mode => 2);`, 'SELECT example(password => [REDACTED], mode => 2);'],
+    ["SELECT 'text', '';", "SELECT 'text', '';"],
+    [`EXECUTE ${quote(`SELECT crypt(${quote(sample("a'b"))})`)};`, `EXECUTE ${redacted};`],
+    [`SELECT ${quote("ordinary 'quoted' text")};`, "SELECT 'ordinary ''quoted'' text';"],
     [`SELECT crypt(${quote(sample('crypt', 'x, y (z)'))}, gen_salt('bf'));`, `SELECT crypt(${redacted}, gen_salt(${redacted}));`],
     [`SELECT pgp_sym_encrypt(convert_from(data, 'UTF8'), $$${sample('cipher')}$$);`, `SELECT pgp_sym_encrypt(convert_from(data, ${redacted}), ${redacted});`],
     ...['request.jwt.claims', 'app.claims', 'app.jwt', 'app.token', 'app.secret', 'app.password'].map(setting => [
@@ -1060,11 +1064,12 @@ async function main() {
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer]])).length, 0);
   assert.equal(checkInstallPolicy(new Map([['scripts/ci-hosted/tasks.cjs', installer.replaceAll("'--ignore-scripts', ", '')]])).length > 0, true);
   let attempts = 0; const delays = [];
-  assert.equal(await retry('synthetic reset', async () => { if (++attempts < 3) throw new Error('ECONNRESET'); return 'ok'; }, async ms => delays.push(ms)), 'ok');
+  assert.equal(await retry('synthetic reset', async () => { if (++attempts < 3) throw new Error('ECONNRESET'); return 'ok'; }, async ms => delays.push(ms),
+    { attempts: 3, retryable: error => error.message === 'ECONNRESET' }), 'ok');
   assert.equal(attempts, 3); assert.deepEqual(delays, [5000, 15000]);
   attempts = 0;
   await assert.rejects(retry('synthetic registry', async () => { attempts++; throw new Error('429 toomanyrequests'); }, async () => {}), /429 toomanyrequests/);
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 1);
   const received = []; const reader = lines(line => received.push(line));
   reader.push('first\r\npass'); reader.push('word=synthetic\nlast'); reader.end();
   assert.deepEqual(received, ['first', 'password=synthetic', 'last']);
@@ -1118,6 +1123,7 @@ async function main() {
   assert.equal(testEnv.ENV_FILE, os.devNull);
   assert.equal(testEnv.ENV_FILE_OVERRIDE, '0');
   assert.equal(testEnv.PGTAP_ONLY_FILES, 'one.sql');
+  assert.equal(testEnv.PGTAP_STATEMENT_TIMEOUT_MS, '60000');
   assert.equal(testEnv.DB_LOCAL_PROJECT_ID, 'synthetic');
   assert.equal(testEnv.DATABASE_URL, databaseUrl);
   assert.equal(testEnv.DB_LOCAL_DB_PORT, String(dbPort));

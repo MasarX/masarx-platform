@@ -2,7 +2,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 
-SELECT plan(243);
+SELECT plan(248);
 
 CREATE FUNCTION pg_temp.policy_scope_id(p_category TEXT, p_context JSONB) RETURNS UUID
 LANGUAGE sql SECURITY DEFINER SET search_path TO public, pg_temp AS $test$
@@ -245,6 +245,36 @@ BEGIN
     RETURN NEXT is(pg_temp.policy_query_error(v_sql_role, format(v_endpoint.query, v_other)),
       NULL::text, format('%s accepts the service scope', v_endpoint.name));
   END LOOP;
+
+  -- Exercise both the typed compatibility call and the JSON envelope used by Dispatch.
+  PERFORM set_config('request.jwt.claim.role', 'anon', TRUE);
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE);
+  PERFORM set_config('request.jwt.claims', '{"role":"anon"}', TRUE);
+  RETURN NEXT is(pg_temp.policy_query_error('anon', format(
+    'SELECT * FROM api.resolve_tabular_import_policy_v1(%L::jsonb)', v_own)),
+    '42501: permission denied for function resolve_tabular_import_policy_v1',
+    'Anonymous callers cannot use the generated import policy API');
+  RETURN NEXT is(pg_temp.policy_query_error('anon', format(
+    'SELECT api.resolve_ndr_branch_next_action_v1(%L::uuid, NULL, NULL)', v_org)),
+    '42501: permission denied for function resolve_ndr_branch_next_action_v1',
+    'Anonymous callers cannot use the typed branch recommendation');
+  RETURN NEXT is(pg_temp.policy_query_error('anon', format(
+    'SELECT api.resolve_ndr_branch_next_action_v2(%L::jsonb)', v_own)),
+    '42501: permission denied for function resolve_ndr_branch_next_action_v2',
+    'Anonymous callers cannot use the JSON branch recommendation');
+
+  PERFORM set_config('request.jwt.claim.sub', v_actor::text, TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
+  PERFORM set_config('request.jwt.claims', v_authenticated_claims, TRUE);
+  SET LOCAL ROLE authenticated;
+  RETURN NEXT is(api.resolve_ndr_branch_next_action_v1(v_org, NULL, NULL,
+    p_allowed_ndr_actions => '["hold_at_branch"]'::jsonb), 'customer_pickup',
+    'The typed call returns the pickup action for the caller organization');
+  RETURN NEXT is(api.resolve_ndr_branch_next_action_v2(
+    p_args => v_own || '{"allowed_ndr_actions":["hold_at_branch"]}'::jsonb),
+    '{"ok":true,"action":"customer_pickup"}'::jsonb,
+    'Dispatch receives the pickup action in the JSON envelope');
+  RESET ROLE;
 
   FOR v_endpoint IN
     SELECT * FROM (VALUES ('api'), ('public')) AS schemas(schema_name)

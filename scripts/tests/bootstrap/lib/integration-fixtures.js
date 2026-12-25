@@ -2063,9 +2063,16 @@ function parseCliArgs(argv = process.argv.slice(2)) {
 }
 
 async function runCli(options = {}) {
-  loadEnv();
+  let env = options.env || process.env;
+  if (env.PRINT_STAGE || env.RUN_SHIPMENTS_PRINT_BENCHMARK_TEST === 'true') {
+    env = require('../../../ci-hosted/shipment-print.cjs').checkedEnvironment(
+      env, ['--runTestsByPath', env.PRINT_SUITE], 'fixtures',
+    );
+  } else {
+    loadEnv();
+  }
   const args = parseCliArgs(options.argv || process.argv.slice(2));
-  const summary = await ensureIntegrationFixtures({ env: options.env || process.env });
+  const summary = await ensureIntegrationFixtures({ env });
   if (args.asJson) {
     console.log(JSON.stringify(summary, null, 2));
     return;

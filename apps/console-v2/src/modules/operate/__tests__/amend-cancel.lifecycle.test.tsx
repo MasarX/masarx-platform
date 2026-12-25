@@ -135,6 +135,10 @@ describe('AmendCancelModule · review queue lifecycle (OPERATIONS reaudit D2)', 
   });
 
   it('Pre-flight policy reads shipment_operation_policy via resolveSettings', async () => {
+    RESOLVE_SETTINGS_SPY.mockResolvedValueOnce({
+      value: { amend_lock_after: 'route_freeze', delete: { window_hours: 12 } },
+      resolved_from: 'global', ladder_path: [], settings_resolution_id: 'synthetic', override_of: null,
+    });
     renderWithProviders(<AmendCancelModule />, { capabilities: ['all'] });
     const user = userEvent.setup();
     await waitFor(() => {
@@ -152,7 +156,8 @@ describe('AmendCancelModule · review queue lifecycle (OPERATIONS reaudit D2)', 
       expect(node).not.toBeNull();
       return node as HTMLElement;
     });
-    expect(panel).toHaveTextContent('Changes allowed until');
+    expect(panel).toHaveTextContent(/Changes allowed until\s*The delivery route is final/);
+    expect(panel).toHaveTextContent('12 hours');
     expect(panel).not.toHaveTextContent('route_freeze');
   });
 
@@ -192,6 +197,15 @@ describe('AmendCancelModule · review queue lifecycle (OPERATIONS reaudit D2)', 
     expect(panel).not.toHaveTextContent('Not confirmed');
     expect(panel).not.toHaveTextContent('Checking');
     LIST_SPY.mockRestore();
+  });
+
+  it('says the delivery route is final when the server refuses for that reason', async () => {
+    AMEND_SPY.mockRejectedValueOnce(new Error('shipment_route_frozen'));
+    renderWithProviders(<AmendCancelModule />, { capabilities: ['all'] });
+    await openFirstRowDrawer();
+    const panel = document.querySelector('.amend-panel') as HTMLElement;
+    await waitFor(() => expect(panel).toHaveTextContent('The delivery route is final. You can no longer change or cancel this shipment.'));
+    expect(panel).not.toHaveTextContent('shipment_route_frozen');
   });
 
   it('"Check again" checks once more and shows the new answer in the panel', async () => {

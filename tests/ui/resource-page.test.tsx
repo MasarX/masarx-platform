@@ -403,15 +403,60 @@ describe("Providers inventory health composition", () => {
     return listResource;
   }
 
+  // Reject unrelated names before the role query checks visibility. Only
+  // partition its returned elements so hidden matches never enter the result.
+  function namedElements(role: "row" | "button", patterns: RegExp[]) {
+    const names = new Map<Element, string>();
+    const elements = screen.getAllByRole(role, {
+      name: (name, element) => {
+        if (!patterns.some((pattern) => pattern.test(name))) return false;
+        names.set(element, name);
+        return true;
+      },
+    });
+    return patterns.map((pattern) =>
+      elements.filter((element) => pattern.test(names.get(element)!))
+    );
+  }
+
+  it("keeps visible duplicate rows in order even when their health is wrong", () => {
+    renderWithIntl(
+      <table>
+        <tbody>
+          <tr><td>Unobserved provider</td><td>unknown</td></tr>
+          <tr aria-hidden="true"><td>Unobserved provider</td><td>down</td></tr>
+          <tr><td>Other provider</td><td>unknown</td></tr>
+          <tr><td>Unobserved provider</td><td>healthy</td></tr>
+          <tr aria-label="Intervention provider"><td>Alias</td></tr>
+        </tbody>
+      </table>
+    );
+    const patterns = [/Unobserved provider/, /Intervention provider/];
+    const matches = namedElements("row", patterns);
+    patterns.forEach((name, index) => {
+      const expected = screen.getAllByRole("row", { name });
+      expect(matches[index]).toHaveLength(expected.length);
+      expected.forEach((row, position) => {
+        expect(matches[index][position]).toBe(row);
+      });
+    });
+    expect(matches[0]).toHaveLength(2);
+    expect(within(matches[0][0]).getByText("unknown")).toBeInTheDocument();
+    expect(within(matches[0][1]).getByText("healthy")).toBeInTheDocument();
+  });
+
   it("keeps inventory rows and their raw health states with the full authorized total", async () => {
     const listResource = await renderProviders();
     expect(listResource).toHaveBeenCalledWith("providers", {}, 25, 0, null);
     expect(screen.getAllByText("Showing 1-25 of 125").length).toBeGreaterThan(0);
-    for (const [name, status] of [
+    const expectedRows = [
       ["Unobserved provider", "unknown"],
       ["Intervention provider", "intervention_required"],
-    ]) {
-      const rows = screen.getAllByRole("row", { name: new RegExp(name) });
+    ] as const;
+    const rowsByName = namedElements("row", expectedRows.map(([name]) => new RegExp(name)));
+    for (const [index, [name, status]] of expectedRows.entries()) {
+      const rows = rowsByName[index];
+      expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
         expect(within(row).getAllByText(name).length).toBeGreaterThan(0);
         expect(within(row).getByText(status)).toBeInTheDocument();
@@ -434,10 +479,12 @@ describe("Providers inventory health composition", () => {
     const selector = screen.getByTestId("provider-inventory-table-group-add");
     expect(within(selector).getByRole("option", { name: /health/i })).toHaveValue("health_status");
     fireEvent.change(selector, { target: { value: "health_status" } });
-    for (const [status, count, share] of counts) {
-      const toggles = screen.getAllByRole("button", {
-        name: new RegExp(`^Collapse group: .* = ${status}$`),
-      });
+    const buttonsByStatus = namedElements(
+      "button",
+      counts.map(([status]) => new RegExp(`^Collapse group: .* = ${status}$`))
+    );
+    for (const [index, [status, count, share]] of counts.entries()) {
+      const toggles = buttonsByStatus[index];
       expect(toggles.length).toBeGreaterThan(0);
       for (const toggle of toggles) {
         const row = toggle.closest("tr");

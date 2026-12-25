@@ -103,15 +103,11 @@ export function ShipmentDetail({
     `/resources/shipments/change?id=${encodeURIComponent(id)}`,
   );
 
-  const range = (start: unknown, end: unknown) =>
-    format.time(start) && format.time(end)
-      ? `${format.day(start)}${t("comma")}${format.time(start)} – ${format.time(end)}`
-      : "";
   const promised =
-    range(shipment.promised_window_start_at, shipment.promised_window_end_at) ||
+    format.window(shipment.promised_window_start_at, shipment.promised_window_end_at) ||
     format.day(shipment.promised_delivery_date);
   const expected =
-    range(
+    format.window(
       shipment.estimated_window_start_at,
       shipment.estimated_window_end_at,
     ) || format.day(shipment.estimated_delivery_date);

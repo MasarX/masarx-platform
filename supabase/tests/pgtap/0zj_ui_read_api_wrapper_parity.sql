@@ -11,7 +11,7 @@ CREATE TEMP TABLE pg_temp.ui_read_wrapper_specs (
   function_name TEXT PRIMARY KEY,
   arg_types TEXT[] NOT NULL,
   identity_args TEXT NOT NULL,
-  expected_call TEXT NOT NULL
+  expected_call TEXT
 );
 
 INSERT INTO pg_temp.ui_read_wrapper_specs (function_name, arg_types, identity_args, expected_call)
@@ -26,7 +26,8 @@ VALUES
     'ui_list_resource_v1',
     ARRAY['text', 'jsonb', 'integer', 'integer', 'jsonb'],
     'text, jsonb, integer, integer, jsonb',
-    'SELECT public.ui_list_resource_v1($1, $2, $3, $4, $5);'
+    -- This wrapper has a parsed SQL body, so its delegate is bound by OID, not by text.
+    NULL
   ),
   (
     'ui_get_resource_v1',
@@ -119,7 +120,14 @@ BEGIN
 
     RETURN NEXT ok(
       v_api_def LIKE '%SET search_path TO ''public'', ''extensions'', ''pg_temp''%'
-      AND v_api_def LIKE '%' || v_spec.expected_call || '%',
+      AND CASE WHEN v_spec.expected_call IS NOT NULL THEN v_api_def LIKE '%' || v_spec.expected_call || '%'
+        ELSE EXISTS (
+          SELECT 1 FROM pg_proc p
+            JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+              AND d.refclassid = 'pg_proc'::regclass
+              AND d.refobjid = to_regprocedure(v_public_signature)
+           WHERE p.oid = to_regprocedure(v_api_signature) AND p.prosqlbody IS NOT NULL)
+      END,
       format('%s delegates to %s through the browser-safe public/extensions/pg_temp search_path', v_api_signature, v_public_signature)
     );
   END LOOP;

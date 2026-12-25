@@ -42,14 +42,16 @@ function bounded(value, ceiling, label) {
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function retry(label, action, wait = sleep, { attempts = 3, retryable = () => true, quiet = false } = {}) {
+async function retry(label, action, wait = sleep, { attempts = 2, retryable = () => false, quiet = false } = {}) {
+  bounded(attempts, 3, 'retry attempts');
   for (let attempt = 1; ; attempt++) {
     try { return await action(attempt); }
     catch (error) {
       if (!quiet) console.error(`${label}: attempt ${attempt}/${attempts} failed: ${sanitize(error.message)}`);
-      if (attempt === attempts || !retryable(error)) throw error;
+      const classification = attempt < attempts && retryable(error);
+      if (!classification) throw error;
       const delay = 5000 * 3 ** (attempt - 1);
-      if (!quiet) console.log(`${label}: retrying after ${delay}ms`);
+      if (!quiet) console.log(`${label}: retrying (${classification}) after ${delay}ms`);
       await wait(delay);
     }
   }

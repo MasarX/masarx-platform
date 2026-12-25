@@ -874,6 +874,12 @@ button.activity-row:hover { background: var(--paper-2); }
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.dashboard-work .counter__label {
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink-2);
+}
 .counter__label {
   font-family: var(--font-mono);
   font-size: 9.5px;

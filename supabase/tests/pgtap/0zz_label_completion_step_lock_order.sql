@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(4);
+SELECT plan(12);
 
 CREATE TEMP TABLE label_completion_lock_fixture (
   job_id uuid PRIMARY KEY,
@@ -115,6 +115,75 @@ SELECT ok(
   NOT has_function_privilege('anon', 'public.complete_label_jobs(jsonb)', 'EXECUTE')
     AND NOT has_function_privilege('authenticated', 'public.complete_label_jobs(jsonb)', 'EXECUTE'),
   'Batch label completion remains restricted from public application roles'
+);
+-- The legacy completion above still holds both step locks. Re-lease the
+-- synthetic rows and keep a frozen copy of the renderer's mixed result.
+UPDATE public.label_jobs
+SET status = 'in_progress', attempts = 1, last_attempt_at = now(),
+    lease_expires_at = now() + interval '1 hour'
+WHERE id IN (SELECT job_id FROM pg_temp.label_completion_lock_fixture);
+
+CREATE TEMP TABLE label_completion_request ON COMMIT DROP AS
+SELECT jsonb_build_object('leased_results_v1', jsonb_agg(jsonb_build_object(
+  'job_id', id,
+  'status', CASE WHEN position_in_batch = 1 THEN 'succeeded' ELSE 'failed' END,
+  'file_url', CASE WHEN position_in_batch = 1 THEN 'synthetic/label.pdf' END,
+  'renderer_metadata', jsonb_build_object('barcode', id::text),
+  'error_reason', CASE WHEN position_in_batch = 2 THEN 'synthetic_mixed_failure' END,
+  'expected_lease', jsonb_build_object(
+    'attempts', attempts, 'last_attempt_at', last_attempt_at, 'lease_expires_at', lease_expires_at
+  )
+) ORDER BY id)) AS payload
+FROM (
+  SELECT j.*, row_number() OVER (ORDER BY j.id) AS position_in_batch
+  FROM public.label_jobs j JOIN pg_temp.label_completion_lock_fixture f ON f.job_id = j.id
+) jobs;
+
+UPDATE public.label_jobs SET attempts = attempts + 1
+WHERE id = (SELECT job_id FROM pg_temp.label_completion_lock_fixture ORDER BY job_id DESC LIMIT 1);
+SELECT throws_ok(
+  $$ SELECT public.complete_label_jobs(payload) FROM pg_temp.label_completion_request $$,
+  'P0001', 'Label job lease is no longer current', 'A replacement lease rejects the entire mixed batch'
+);
+SELECT is(
+  (SELECT count(*) FROM public.label_jobs j JOIN pg_temp.label_completion_lock_fixture f ON f.job_id = j.id
+   WHERE j.status = 'in_progress' AND j.label_id IS NULL),
+  2::bigint, 'A stale second job rolls back the earlier success'
+);
+
+UPDATE public.label_jobs SET attempts = 1, lease_expires_at = now() - interval '1 second'
+WHERE id = (SELECT job_id FROM pg_temp.label_completion_lock_fixture ORDER BY job_id DESC LIMIT 1);
+SELECT throws_ok(
+  $$ SELECT public.complete_label_jobs(jsonb_set(payload,
+       '{leased_results_v1,1,expected_lease,lease_expires_at}', to_jsonb(now() - interval '1 second')))
+     FROM pg_temp.label_completion_request $$,
+  'P0001', 'Label job lease is no longer current', 'Even a matching lease must still be live'
+);
+UPDATE public.label_jobs SET lease_expires_at = now() + interval '1 hour'
+WHERE id IN (SELECT job_id FROM pg_temp.label_completion_lock_fixture);
+SELECT throws_ok(
+  $$ SELECT public.complete_label_jobs(payload #- '{leased_results_v1,0,expected_lease}')
+     FROM pg_temp.label_completion_request $$,
+  'P0001', 'Label job lease is no longer current', 'A missing guard cannot select legacy behavior'
+);
+SELECT lives_ok(
+  $$ SELECT public.complete_label_jobs(payload) FROM pg_temp.label_completion_request $$,
+  'The original mixed result applies with matching leases'
+);
+SELECT throws_ok(
+  $$ SELECT public.complete_label_jobs(payload) FROM pg_temp.label_completion_request $$,
+  'P0001', 'Label job lease is no longer current', 'A lost acknowledgement cannot replay a saved batch'
+);
+SELECT throws_ok(
+  $$ SELECT public.complete_label_jobs(payload #- '{leased_results_v1,0}')
+     FROM pg_temp.label_completion_request $$,
+  'P0001', 'Label job lease is no longer current', 'A rescheduled failure alone cannot be applied twice'
+);
+SELECT is(
+  (SELECT array_agg(j.status::text ORDER BY j.id) FROM public.label_jobs j
+   JOIN pg_temp.label_completion_lock_fixture f ON f.job_id = j.id
+   WHERE j.attempts = 1 AND (j.output_file_url = 'synthetic/label.pdf' OR j.error_reason = 'synthetic_mixed_failure')),
+  ARRAY['succeeded', 'pending'], 'Both render outcomes and the original attempt counts survive replay'
 );
 SELECT * FROM finish();
 ROLLBACK;

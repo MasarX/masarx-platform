@@ -45,10 +45,18 @@ const shipmentsNavigation = {
 };
 // Core screens beyond Shipments and the home dashboard. Each sweep role reaches one state per screen, and
 // `region` names the visible element that shows it (`phone` where the phone layout differs). `pickups.read`
-// belongs to no sweep role, so Console V2 Pickups shows the permission-denied state.
+// and `access_policy.read` belong to no sweep role, so Console V2 Pickups and Access show the permission-denied
+// state. The finance viewer has neither `shipments.read` nor `route_plans.read`, so it captures the denied
+// Amend/cancel and Route plans screens beside the dispatcher's empty ones.
 const coreScreens = {
   console: [
     { screen: 'dispatch', path: '/operations/routes', role: 'dispatcher', region: '[data-testid="console-route-operations-ready"]' },
+    { screen: 'queue', path: '/workflows/queue', role: 'dispatcher', region: '[data-testid="console-manual-review-queue-blocked"]' },
+    { screen: 'tasks', path: '/workflows/tasks', role: 'dispatcher', region: '[data-testid="console-manual-review-tasks-blocked"]' },
+    { screen: 'pickup-failures-empty', path: '/operations/pickups/failures', role: 'dispatcher',
+      region: '[data-testid="console-pickup-failures-ready"]', marker: '[role="status"][data-state="empty"]' },
+    { screen: 'inbox-empty', path: '/operations/exceptions', role: 'finance_viewer',
+      region: '[data-testid="console-exception-inbox-ready"]', marker: '[data-testid="console-exception-inbox-empty"] > p:first-child' },
   ],
   'console-v2': [
     { screen: 'home', path: '/', role: 'dispatcher', region: '.state--empty' },
@@ -57,7 +65,18 @@ const coreScreens = {
     { screen: 'pickups', path: '/operate/pickups', role: 'dispatcher', region: '.state--denied' },
     { screen: 'exceptions', path: '/operate/exceptions', role: 'dispatcher', region: '.state--empty' },
     { screen: 'tracking', path: '/operate/tracking-map', role: 'dispatcher', region: '.tracking-map-layout' },
+    { screen: 'amend', path: '/operate/amend-cancel', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'plans', path: '/operate/route-plans', role: 'dispatcher', region: '.state--empty' },
+    { screen: 'access', path: '/platform/access', role: 'dispatcher', region: '.state--denied' },
+    { screen: 'review-queue-denied', path: '/workflows/review-queue', role: 'dispatcher',
+      scope: '.page.wf-rq', region: '.state--denied' },
+    { screen: 'runs-denied', path: '/workflows/runs', role: 'dispatcher',
+      scope: '.page:has(> .state--denied)', region: '.state--denied' },
+    { screen: 'templates-denied', path: '/workflows/templates', role: 'dispatcher',
+      scope: '.page.wf-studio', region: '.state--denied' },
     { screen: 'cod', path: '/finance/cod', role: 'finance_viewer', region: '.state--empty' },
+    { screen: 'amend-denied', path: '/operate/amend-cancel', role: 'finance_viewer', region: '.state--denied' },
+    { screen: 'plans-denied', path: '/operate/route-plans', role: 'finance_viewer', region: '.state--denied' },
   ],
   portal: [
     { screen: 'create', path: '/resources/shipments/new', role: 'sender_user', region: '[data-testid="portal-shipment-manual-create-ready"]' },
@@ -73,6 +92,21 @@ const screenSettings = {
     zoom_padding: { lat: 0.01, lng: 0.01 },
   },
   cod_policy: { handover_sla_hours: 48, variance_tolerance_sar: 0, handover: { window_hours: 48, variance_threshold_sar: 0 } },
+  route_plan_thresholds: { fail_count_warn: 2 },
+};
+// The Next.js Console workflow queue and task screens read manual review tasks, which the dispatcher cannot read.
+const screenRegistry = {
+  resources: [...registry.resources, {
+    key: 'manual_review_tasks', relation: 'manual_review_tasks', capability_read: 'manual_review.read',
+    label: 'Manual review tasks', label_ar: 'مهام المراجعة اليدوية', id_column: 'id',
+    columns: [{ key: 'id', label: 'Reference', label_ar: 'المرجع' }],
+  }],
+};
+const journeyRegistry = {
+  resources: [{
+    key: 'route_plans', relation: 'route_plans', label: 'Route plans',
+    capability_read: 'route_plans.read', id_column: 'id', columns: [],
+  }],
 };
 const journeyNavigation = [
   { id: 'operations', label: 'Operations', items: [
@@ -122,18 +156,18 @@ function createFixture(credentials = {}) {
     const { identity, state, pending, shipment } = entry;
     const senderJourney = state === 'journey' && identity.user.user_type === 'sender_user';
     const operatorJourney = state === 'journey' && identity.user.user_type === 'ops_admin';
+    const activeRegistry = senderJourney ? senderRegistry : operatorJourney ? operatorRegistry
+      : state === 'journey' ? journeyRegistry : screenStates.has(state) ? screenRegistry : registry;
     switch (rpc) {
       case 'ui_me_v1': return reply(200, identity);
-      case 'ui_navigation_v1': return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
-        ? journeyNavigation : [shipmentsNavigation] });
+      case 'ui_navigation_v1':
+        // The only preview lane is Shipments. A viewer without that read has no configured inbox lanes.
+        if (state === 'inbox-empty' && !identity.capabilities.includes(readCapability)) return reply(200, { sections: [] });
+        return reply(200, { sections: state === 'journey' && !senderJourney && !operatorJourney
+          ? journeyNavigation : [shipmentsNavigation] });
       case 'ui_read_registry_v1':
         if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
-        if (senderJourney) return reply(200, senderRegistry);
-        if (operatorJourney) return reply(200, operatorRegistry);
-        return reply(200, state === 'journey' ? { resources: [{
-          key: 'route_plans', relation: 'route_plans', label: 'Route plans',
-          capability_read: 'route_plans.read', id_column: 'id', columns: [],
-        }] } : registry);
+        return reply(200, activeRegistry);
       case 'ui_command_registry_v1': return reply(200, { commands: [] });
       case 'ui_resource_metrics_v1': return reply(200, { total: 0, columns: {} });
       case 'list_lookup_values_catalog_json_v1':
@@ -157,6 +191,10 @@ function createFixture(credentials = {}) {
         if (state === 'journey') return reply(200, { metrics: [{ resource: 'route_plans', total: 0 }] });
         // The signed-in preview sweep captures the loaded dashboard with zero shipment counts.
         if (state === 'dashboard') return reply(200, { metrics: [{ resource: 'shipments', total: 0 }] });
+        break;
+      case 'pickup_failures_list_v1':
+        // The scoped failures RPC returns an array. Only populated results need relationship labels.
+        if (screenStates.has(state) && identity.user.user_type === 'dispatcher') return reply(200, []);
         break;
       case 'pickup_requests_list_v1':
       case 'pickup_waves_list_v1':
@@ -188,14 +226,16 @@ function createFixture(credentials = {}) {
       }
       case 'ui_list_resource_v1': {
         const { p_resource: resource, p_filters: filters } = await readBody(request);
+        const definition = activeRegistry.resources.find(({ key }) => key === resource);
+        const required = definition?.capability_read ?? (resource === 'shipments' ? readCapability : null);
+        if (required && !identity.capabilities.includes(required)) {
+          return reply(403, { code: '42501', message: `Missing required capability: ${required}` });
+        }
         if (operatorJourney && resource === 'service_offering_directory') {
           return reply(200, { ...emptyList, items: [serviceOffering], total: 1 });
         }
         if (!shipmentLists.includes(resource)) return reply(200, emptyList);
         if (state === 'error') return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
-        if (!identity.capabilities.includes(readCapability)) {
-          return reply(403, { code: '42501', message: 'Missing required capability: shipments.read' });
-        }
         if (operatorJourney) {
           const focus = filters?.tracking_number;
           return reply(200, !focus || focus === shipment.tracking_number

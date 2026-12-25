@@ -64,13 +64,14 @@ interface TaskRow extends Record<string, unknown> {
   reference?: string | null;        // SSOT: api.tasks_controls_v1.reference
   task_id?: string;
   task_type: string;                // SSOT: tasks.task_type_id (FK to task_types); registry projection NOT yet exposing task_type_key (deferred — paired registry projection task)
-  subject?: string;                 // SSOT: REMOVE — not a column; resolve via metadata.subject
+  subject?: string;                 // SSOT: api.tasks_controls_v1.subject
+  dispatch_exception_reason?: string | null; // SSOT: api.tasks_controls_v1.dispatch_exception_reason
   attempt_count?: number;           // SSOT: REMOVE — projection (compute via task_events)
   sla_due_at: string;               // SSOT: tasks.sla_due_at (W14-3 rename applied)
   status: string;                   // SSOT: tasks.status
   shipment_id?: string;             // SSOT: tasks.resource_id (when resource_type='shipment') — RENAME deferred W7
-  allowed_actions?: string[];       // SSOT: REMOVE — projection (computed via task_type_catalog.allowed_actions or ndr_policy)
-  evidence_required?: boolean;      // SSOT: REMOVE — projection (computed via task_type policy)
+  allowed_actions?: string[];       // SSOT: api.tasks_controls_v1.allowed_actions
+  evidence_required?: boolean;      // SSOT: api.tasks_controls_v1.evidence_required
   metadata?: Record<string, unknown> | null; // SSOT: tasks.metadata jsonb (carries dispatch_exception_reason)
 }
 
@@ -281,14 +282,14 @@ function ndrActionLabel(action: string, t: Translate = englishT): string {
 // W54-C closure — subject-substring inference removed. The previous
 // inline switch hardcoded a brittle keyword → reason mapping that would
 // silently misroute when the operator/portal subject text drifted. We
-// now read the canonical `metadata.dispatch_exception_reason` directly,
+// now read the canonical `dispatch_exception_reason` directly,
 // and the chip tone resolves via the canonical `ndr_branch_next_action`
 // lookup_values metadata.tone (NO inline ternary).
 function RecommendedChip({ task }: { task: TaskRow }) {
   const t = useT();
   const { scope } = useIdentity();
   const meta = (task.metadata ?? {}) as { dispatch_exception_reason?: string };
-  const reason = meta.dispatch_exception_reason ?? null;
+  const reason = task.dispatch_exception_reason ?? meta.dispatch_exception_reason ?? null;
   const orgId = scope.tenant?.id ?? null;
   const { data, isLoading } = useNdrBranchNextAction(
     {

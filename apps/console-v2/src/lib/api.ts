@@ -513,20 +513,9 @@ export interface BasketUpdateResult extends Record<string, unknown> {
 export const basket_update_v1 = (args: BasketUpdateArgs): Promise<BasketUpdateResult> =>
   ds.basket_update_v1(args) as Promise<BasketUpdateResult>;
 
-// W13-5 — operator-initiated comms attempt enqueue (closes OPERATIONS D3 §3,
-// CommsTab "Send now" was orphan-toast). Wraps the canonical seam
-// `public.enqueue_comms_attempt_v1(p_args jsonb)` with envelope
-// `{ shipment_id, channel, template_id?, recipient_override? }` returning
-// `{ ok, comms_attempt_id, correlation_id, settings_resolution_id }`. Policy
-// gate is `communication_policy.allow_operator_initiated_send`; the canonical
-// queue is `public.comms_attempts` with `comms_orchestrator_apply_v1` as the
-// existing system-driven path.
-export const enqueue_comms_attempt_v1 = (args: {
-  shipment_id: string;
-  channel: string;
-  template_id?: string;
-  recipient_override?: Record<string, unknown>;
-}) => ds.enqueue_comms_attempt_v1(args);
+export const previewCommsChannel = (shipmentId: string) => ds.previewCommsChannel(shipmentId);
+export const enqueue_comms_attempt_v1 = (args: Parameters<typeof ds.enqueue_comms_attempt_v1>[0]) =>
+  ds.enqueue_comms_attempt_v1(args);
 
 // ---------- Route plans / runs ----------
 //
@@ -3285,6 +3274,7 @@ export const api = {
   ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1,
   ui_update_basket_state_v1, basket_create_v1, basket_update_v1,
   // W13-5 — operator-initiated comms attempt enqueue.
+  previewCommsChannel,
   enqueue_comms_attempt_v1,
   ui_create_route_plan_v1, ui_solve_route_plan_v1, ui_freeze_route_plan_v1,
   ui_publish_route_plan_v1, ui_route_plan_execution_pack_v1, ui_apply_route_plan_v1, ui_rebalance_route_plan_v1,

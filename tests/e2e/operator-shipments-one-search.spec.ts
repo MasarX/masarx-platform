@@ -146,9 +146,44 @@ test("Console Shipments keeps one search field and finds a shipment beyond the f
       await expect(page).toHaveURL(
         (url) => url.searchParams.get("identifier") === tracking,
       );
+      const result = rows.filter({
+        has: page.getByText(tracking, { exact: true }),
+      });
+      await expect(result).toHaveCount(1);
+
+      checkpoint = "full";
+      await table.getByRole("button", { name: /^Properties\b/ }).click();
+      const mode = table.getByLabel(/Open records in/i);
+      await mode.selectOption("full");
+      await expect(mode).toHaveValue("full");
+      await result.locator('a[href*="detail_layout=full"]').click();
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === route &&
+          url.searchParams.get("identifier") === tracking &&
+          Boolean(url.searchParams.get("id")) &&
+          url.searchParams.get("detail_layout") === "full" &&
+          !url.searchParams.has("detail_open"),
+      );
+      const detail = page.getByTestId(`${prefix}-detail`);
+      await expect(detail).toContainText(tracking);
+
+      checkpoint = "peek";
+      const peek = new URL(page.url());
+      peek.searchParams.delete("detail_layout");
+      await page
+        .getByRole("button", { name: "Open side peek", exact: true })
+        .click();
+      await expect(page).toHaveURL(peek.href);
+      const panel = info.project.name.startsWith("desktop")
+        ? page.getByTestId(`${prefix}-detail-panel-container`)
+        : page.getByRole("dialog");
+      await expect(panel.getByTestId(`${prefix}-detail`)).toContainText(
+        tracking,
+      );
       await expect(
-        rows.filter({ has: page.getByText(tracking, { exact: true }) }),
-      ).toHaveCount(1);
+        panel.getByRole("button", { name: "Open full page", exact: true }),
+      ).toBeVisible();
     } catch {
       throw new Error("ROUTE_ASSERTION_FAILED/console-shipments-" + checkpoint);
     }

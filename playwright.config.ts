@@ -33,7 +33,7 @@ const webServerTimeoutMs =
 const testTimeoutRaw = Number.parseInt(process.env.E2E_TEST_TIMEOUT_MS ?? "", 10);
 const testTimeoutMs =
   Number.isFinite(testTimeoutRaw) && testTimeoutRaw > 0
-    ? testTimeoutRaw
+    ? Math.min(testTimeoutRaw, 120_000)
     : 60_000;
 const expectTimeoutRaw = Number.parseInt(process.env.E2E_EXPECT_TIMEOUT_MS ?? "", 10);
 const expectTimeoutMs =

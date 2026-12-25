@@ -32,6 +32,13 @@ export function useFormat() {
       day: (value: unknown) => format(value, { weekday: "short", day: "numeric", month: "short" }),
       time: (value: unknown) => format(value, { hour: "numeric", minute: "2-digit", hour12: true }),
       dateTime: (value: unknown) => format(value, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }),
+      /** A promised window, such as "Sun, Dec 20, 2:00 – 6:00 PM". Empty when either end is missing. */
+      window: (start: unknown, end: unknown) => {
+        const from = new Date(start ? String(start) : NaN);
+        const to = new Date(end ? String(end) : NaN);
+        if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return "";
+        return new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone }).formatRange(from, to);
+      },
       number: (value: unknown) => {
         const amount = Number(value);
         return value === null || value === undefined || value === "" || !Number.isFinite(amount) ? "" : new Intl.NumberFormat(locale).format(amount);

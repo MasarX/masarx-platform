@@ -5,16 +5,16 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const { fork } = require('node:child_process');
-const { setTimeout: delay } = require('node:timers/promises');
 const { targetFile, git } = require('./target-policy.cjs');
 const { sanitize, environmentSecrets, ClassifiedFailure } = require('./diagnostics.cjs');
-const { PAUSE_CRON_LAUNCHES, waitForCronPause } = require('./cron-pause.cjs');
-const { run, stage, writeReport } = require('./process.cjs');
+const { PAUSE_CRON_LAUNCHES, pollUntil, waitForCronPause } = require('./cron-pause.cjs');
+const { run, retry, stage, writeReport } = require('./process.cjs');
 const { captureDatabaseLog, captureIntegrationEdge, captureWindowLogs, captureFailedSuiteLogs, integrationServices, observeIntegrationEdgeLifecycle, collectStackDiagnostics,
   isHostedPgtap, needsHostedDatabaseInit } = require('./stack-diagnostics.cjs');
 const { shardFiles, shardEnvironment, shardResults, hostedBatches, pgtapDeadline } = require('./pgtap.cjs');
 const { integrationEdgeEnvironment, integrationFunctionConfig, integrationShardFiles, integrationCoverage,
   exceptionFile, restoreIntegrationDatabase, runIntegration, hostedQaShard, runHostedQa } = require('./integration.cjs');
+const shipmentPrint = require('./shipment-print.cjs');
 const { isJwtSignedWithSecret } = require('../ops/workspace/edge-db-jwt.js');
 const { rollbackDir, containerDir, rollbackBatches, runRollbackSuite } = require('./rollback.cjs');
 const { isReplayRequested, buildReplayBinding, writeManifest, verifyReplayArtifact, exportReplayVolume, restoreReplayVolume,
@@ -59,27 +59,52 @@ async function hostedStackPorts(probe = canBindPort, withMail = false, signal) {
     'port exhaustion',
   );
 }
-async function installHostedCli(checked, env, temp, bin, signal = AbortSignal.timeout(120000)) {
+function hostedCliAsset() {
   const asset = buildSupabaseCliAsset({ version: '2.116.0', platform: 'linux', arch: 'amd64' });
   if (!/^[a-f0-9]{64}$/.test(asset.sha256 || '')) throw new Error('PIN_NEEDED: Supabase CLI archive checksum');
+  return asset;
+}
+
+async function verifiedCliArchive(archivePath, signal = AbortSignal.timeout(120000), asset = hostedCliAsset()) {
+  const cached = fs.existsSync(archivePath);
   let archive;
-  try {
-    const response = await fetch(asset.download_url, { signal });
-    if (!response.ok) {
-      throw new ClassifiedFailure('Supabase CLI public asset download failed', `HTTP ${response.status}`);
+  if (cached) {
+    archive = fs.readFileSync(archivePath);
+  } else {
+    try {
+      const response = await fetch(asset.download_url, { signal });
+      if (!response.ok) {
+        throw new ClassifiedFailure(`Supabase CLI download failed: HTTP ${response.status}`, `HTTP ${response.status}`);
+      }
+      archive = Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      signal.throwIfAborted();
+      throw error;
     }
-    archive = Buffer.from(await response.arrayBuffer());
-  } catch (error) {
-    if (signal.aborted) throw signal.reason;
-    throw error;
   }
   if (crypto.createHash('sha256').update(archive).digest('hex') !== asset.sha256) {
     throw new ClassifiedFailure('Supabase CLI checksum mismatch', 'checksum mismatch');
   }
-  const archivePath = path.join(temp, 'cli.tar.gz');
-  fs.writeFileSync(archivePath, archive, { mode: 0o600 });
-  await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
+  if (!cached) fs.writeFileSync(archivePath, archive, { mode: 0o600, flag: 'wx' });
   return asset.sha256;
+}
+
+function prepareCliArchive(archivePath, wait) {
+  return retry('Supabase CLI archive', () => verifiedCliArchive(archivePath), wait, {
+    retryable: error => {
+      if (error.name === 'TimeoutError') return 'timeout';
+      if (/^HTTP 5\d\d$/.test(error.classification)) return error.classification;
+      const code = error.cause?.code;
+      return ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code) && code;
+    },
+  });
+}
+
+async function installHostedCli(checked, env, temp, bin, signal) {
+  const archivePath = env.SUPABASE_CLI_ARCHIVE || path.join(temp, 'cli.tar.gz');
+  const digest = await verifiedCliArchive(archivePath, signal);
+  await checked('tar', ['-xzf', archivePath, '-C', bin, 'supabase'], env);
+  return digest;
 }
 function writeHostedStackConfig(workdir, project, { shadowPort, apiPort, dbPort }, major, auth, seed = false) {
   const sb = path.join(workdir, 'supabase');
@@ -94,16 +119,12 @@ function writeHostedStackConfig(workdir, project, { shadowPort, apiPort, dbPort 
   fs.writeFileSync(path.join(sb, 'config.toml'), config, { mode: 0o600 });
   return config;
 }
-async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait = delay) {
+async function disableHostedAutovacuum(databaseUrl, dbPort, admin, db, wait) {
   assertDisposableLoopbackTarget(databaseUrl, dbPort, 'Autovacuum setup');
   const reloaded = await admin("ALTER SYSTEM SET autovacuum = 'off'", 'SELECT pg_reload_conf()');
   if (reloaded.trim() !== 't') throw new Error('Could not reload autovacuum configuration for the disposable CI database');
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const result = await db.query('SHOW autovacuum');
-    if (result.rows[0]?.autovacuum === 'off') return 'off';
-    if (attempt < 19) await wait(250);
-  }
-  throw new Error('Disposable CI database did not report autovacuum=off before migration replay');
+  return pollUntil(async () => (await db.query('SHOW autovacuum')).rows[0]?.autovacuum === 'off' && 'off',
+    'Disposable CI database did not report autovacuum=off before migration replay', wait);
 }
 
 // Worker clones can spend seconds pre-zeroing each new WAL segment on a slow disk; the shard's database is discarded with its job.
@@ -132,11 +153,8 @@ async function reloadHostedCloneLogging(admin, command, level) {
   if ((await admin(command, 'SELECT pg_reload_conf()')).trim() !== 't') {
     throw new Error('Could not reload Postgres clone logging');
   }
-  for (let attempt = 0; attempt < 20; attempt++) {
-    if ((await admin('SHOW log_min_messages')).trim() === level) return;
-    if (attempt < 19) await delay(250);
-  }
-  throw new Error(`Postgres clone logging did not reach ${level}`);
+  await pollUntil(async () => (await admin('SHOW log_min_messages')).trim() === level,
+    `Postgres clone logging did not reach ${level}`);
 }
 
 // A backend can exit on its own between the scan and its signal, so count what is left instead of trusting each signal.
@@ -580,6 +598,7 @@ function shouldTestRollbacks(env, command, useDatabaseInit) {
   return !env.PGTAP_SHARD && command !== 'performance' && (useDatabaseInit || env.GITHUB_ACTIONS !== 'true');
 }
 async function qualify(diagnostic) {
+  const print = shipmentPrint.requested(process.argv.slice(2), process.env);
   let pins = hostedServicePins();
   const pinState = imagePreflight(completePins(pins) ? '' : mainSwitch(), process.env.GITHUB_EVENT_NAME, new Date(), process.env.GITHUB_REF, pins);
   diagnostic.imagePolicy = { mode: pinState.qualificationOnly ? 'qualification-only' : 'digest-pinned', decision: 'not_started', allowed: 0, denied: 0, denials: [] };
@@ -589,7 +608,7 @@ async function qualify(diagnostic) {
   }
   const shard = process.env.PGTAP_SHARD;
   const nightlyNetwork = process.env.NIGHTLY_DOCKER_NETWORK;
-  const performance = process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
+  const performance = print || process.argv[2] === 'performance' || process.env.LOAD_PERFORMANCE_REQUESTED === 'true';
   if (performance && (shard || nightlyNetwork || process.env.GITHUB_ACTIONS !== 'true' ||
       process.env.RUNNER_ENVIRONMENT !== 'github-hosted' || process.platform !== 'linux')) {
     throw new Error('Performance requires its own disposable GitHub-hosted job');
@@ -599,7 +618,7 @@ async function qualify(diagnostic) {
   if (withEdge && pinState.qualificationOnly) throw new Error('Disposable integration requires the digest-pinned Docker guard');
   const useDatabaseInit = !pinState.qualificationOnly && (performance || needsHostedDatabaseInit(process.env));
   const testRollbacks = !pinState.qualificationOnly && shouldTestRollbacks(process.env, process.argv[2], useDatabaseInit);
-  const integrationPartition = disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
+  const integrationPartition = print ? 'shipment-print' : disposableShard ? shard : (performance && testRollbacks ? 'build' : undefined);
   const replayRequested = isReplayRequested(process.env);
   const publishReplay = replayRequested && useDatabaseInit && testRollbacks && process.env.GITHUB_JOB === 'database-replay-build';
   const restoreReplay = replayRequested && disposableShard;
@@ -797,6 +816,12 @@ async function qualify(diagnostic) {
         throw new Error('Local integration stack reported a SUPABASE_SERVICE_ROLE_KEY with the wrong signing key');
       }
     }
+    const printEnv = print && shipmentPrint.benchmarkEnvironment({ ...env,
+      PRINT_JEST_REPORT: integrationJestReport,
+      TEST_FIXTURE_MUTATION_MODE: 'local' });
+    if (print && !isJwtSignedWithSecret(status.ANON_KEY, edge.jwtSecret)) {
+      throw new Error('Disposable anonymous key does not belong to this stack');
+    }
     diagnostic.stage = 'database-connect';
     const { Client } = require('pg');
     const withDatabase = async action => {
@@ -926,6 +951,15 @@ async function qualify(diagnostic) {
       withDatabase(db => db.query(fs.readFileSync(path.join(__dirname, 'partition-lookback.sql'), 'utf8'))));
     const snapshotForIntegration = () => timed('integration-database-snapshot', () =>
       snapshotIntegrationDatabase({ checked, env, admin: cloneAdmin, dockerRoot, project, summary }));
+    const configureLocalRenderer = async () => {
+      // Only the disposable stack administrator can persist custom database settings.
+      await stackAdmin(`DO $fixture$
+        BEGIN
+          EXECUTE format('ALTER DATABASE %I SET app.local_label_renderer_url = %L', current_database(),
+            concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':${apiPort}/functions/v1/label-renderer'));
+        END
+      $fixture$`);
+    };
     let integrationOid;
     if (shard) {
       // Use the migration login so new leaves have the same owner as the RLS helper.
@@ -942,15 +976,7 @@ async function qualify(diagnostic) {
         if (restoreReplay) await timed('database-replay-service-bootstrap', () =>
           verifyReplayServiceBootstrap(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY));
       }
-      if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) {
-        // Only the disposable stack administrator can persist custom database settings.
-        await stackAdmin(`DO $fixture$
-          BEGIN
-            EXECUTE format('ALTER DATABASE %I SET app.local_label_renderer_url = %L', current_database(),
-              concat('http', '://', concat_ws('.', 127, 0, 0, 1), ':${apiPort}/functions/v1/label-renderer'));
-          END
-        $fixture$`);
-      }
+      if (selected.includes('0zz_label_renderer_url_policy_v1.sql')) await configureLocalRenderer();
       local.writePsqlWrapper(bin, databasePin.runtimeId, { rootless: Boolean(nightlyNetwork) });
       const testEnv = shardEnvironment(env, local.loadBackendLocalPgtapEnv(), project, dbPort, selected);
       diskFloor(dockerRoot);
@@ -998,7 +1024,7 @@ async function qualify(diagnostic) {
         await startStack('integration-stack-start', lane.exclude.filter(service => !Object.hasOwn(integrationImages, service)));
         const restarted = await stackStatus();
         if (restarted.DB_URL !== env.DATABASE_URL || restarted.API_URL !== env.SUPABASE_URL ||
-            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
+            restarted.SERVICE_ROLE_KEY !== env.SUPABASE_SERVICE_ROLE_KEY || (print && restarted.ANON_KEY !== status.ANON_KEY)) {
           throw new Error('Disposable performance stack changed connection binding');
         }
         if (integrationPartition) {
@@ -1006,8 +1032,10 @@ async function qualify(diagnostic) {
           // The replay export stops PostgreSQL. Snapshot the restarted database before k6 writes fixtures.
           integrationOid = await snapshotForIntegration();
         }
-        diagnostic.stage = 'performance';
-        await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
+        if (!print) {
+          diagnostic.stage = 'performance';
+          await timed('performance', () => checked(process.execPath, ['scripts/ci-hosted/load-performance.cjs'], env, 10 * 60_000));
+        }
         if (!summary.ok) throw new Error('Backend lint failed during performance qualification');
       }
     }
@@ -1022,6 +1050,7 @@ async function qualify(diagnostic) {
       };
       const integrationAdmin = (...commands) => stackAdminFor('postgres', Math.min(15000, remaining()), ...commands);
       await timed('integration-database-activate', () => activateIntegrationDatabase(cloneAdmin, integrationOid));
+      if (print) await configureLocalRenderer();
       if (!shard) await prepareTestPartitions();
       await integrationAdmin("NOTIFY pgrst, 'reload schema'");
       // Run smoke against the replayed inventory before enabling background jobs.
@@ -1033,11 +1062,11 @@ async function qualify(diagnostic) {
         return { ...settings, origin: 'pristine-migrated-snapshot' };
       });
       await timed(`integration:${integrationPartition}`, async () => {
-        const chosen = integrationShardFiles(integrationPartition);
+        const chosen = print ? [shipmentPrint.suite] : integrationShardFiles(integrationPartition);
         const files = await runIntegration(chosen, { ...env, LABEL_RENDER_FAILURE_FILE: labelRenderFailureFile },
-          checked, remaining, integrationJestReport);
+          checked, remaining, integrationJestReport, printEnv);
         summary.integrationFiles = files;
-        const entries = JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
+        const entries = print ? [] : JSON.parse(fs.readFileSync(exceptionFile, 'utf8')).filter(entry => chosen.includes(entry.file));
         const verdict = integrationCoverage([{ shard: integrationPartition, integration: 'passed', integrationFiles: files }], chosen, entries);
         if (!verdict.ok) throw new Error(verdict.errors.join('\n'));
         summary.integrationKnownFailures = verdict.knownFailures;
@@ -1124,6 +1153,7 @@ function saveFailure(diagnostic, error, secrets) {
 }
 async function main() {
   const [command, role] = process.argv.slice(2);
+  if (command === 'cli-archive') return prepareCliArchive(process.env.SUPABASE_CLI_ARCHIVE);
   if (command === 'image-cache-key' || command === 'image-cache-warm') {
     const pins = hostedServicePins();
     if (!completePins(pins)) throw new Error('PIN_NEEDED: hosted service image digest set incomplete');
@@ -1141,4 +1171,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch(error => { console.error(sanitize(error.message)); process.exitCode = 1; });
-module.exports = { shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotHostedDatabase, snapshotIntegrationDatabase, pgtapDeadline };
+module.exports = { hostedCliAsset, verifiedCliArchive, prepareCliArchive, shouldTestRollbacks, hostedImageCacheInventory, bucketSections, migrationInventory, imagePreflight, completePins, mainSwitch, imageGuard, verifyHostedDatabaseInit, migrationProgress, diskFloor, backendLint, waitForCronPause, disableHostedWalInitZero, configureHostedDatabase, hostedStackPorts, installHostedCli, writeHostedStackConfig, disableHostedAutovacuum, isDisposableHostedCi, prepareHostedTmpfsVolume, cleanupHostedTmpfsDir, configureHostedEphemeralTuning, hostedWorkerCount, hostedWorkerLimit, cloneHostedDatabases, timeHostedCloneCommand, hostedTemplateAdmin, dropHostedDatabases, withHostedCloneIsolation, withHostedCloneServices, snapshotHostedDatabase, snapshotIntegrationDatabase, pgtapDeadline };

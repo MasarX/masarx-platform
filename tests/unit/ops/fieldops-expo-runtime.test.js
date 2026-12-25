@@ -319,18 +319,20 @@ describe('FieldOps app-local Expo config-plugin peer resolution', () => {
   });
 
   test('FieldOps browser config serves FIELDOPS_WEB_EXPORT_DIR statically for standard FieldOps E2E too', () => {
-    const keys = ['FIELDOPS_PWA_SMOKE', 'FIELDOPS_WEB_EXPORT_DIR', 'FIELDOPS_BASE_URL'];
+    const keys = ['FIELDOPS_PWA_SMOKE', 'FIELDOPS_WEB_EXPORT_DIR', 'FIELDOPS_BASE_URL', 'FIELDOPS_E2E_TEST_TIMEOUT_MS'];
     const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
     const exportDir = path.resolve('dist/fieldops-web-fixture');
     try {
       process.env.FIELDOPS_PWA_SMOKE = '0';
       process.env.FIELDOPS_WEB_EXPORT_DIR = exportDir;
+      process.env.FIELDOPS_E2E_TEST_TIMEOUT_MS = '130000';
       delete process.env.FIELDOPS_BASE_URL;
       jest.doMock('@playwright/test', () => ({ defineConfig: (config) => config, devices: {} }));
       jest.doMock('node:path', () => ({ ...path, __esModule: true, default: path }));
       let config;
       jest.isolateModules(() => { config = require('../../../playwright.fieldops.config.ts').default; });
       expect(config.projects.map((project) => project.name)).toEqual(['fieldops']);
+      expect(config.timeout).toBe(120_000);
       expect(config.webServer.command).toContain('scripts/frontend/serve-landing.js --skip-build');
       expect(config.webServer.command).toContain(JSON.stringify(exportDir));
       expect(config.webServer.env.LANDING_HOST).toBe('127.0.0.1');

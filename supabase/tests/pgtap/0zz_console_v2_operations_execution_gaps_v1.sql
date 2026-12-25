@@ -8,7 +8,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(35);
+SELECT plan(39);
 
 SELECT ok(
   NOT has_function_privilege(
@@ -285,6 +285,16 @@ BEGIN
     true
   );
   EXECUTE 'SET LOCAL ROLE authenticated';
+
+  RETURN NEXT is(api.compute_cod_payment_collection_summary_v1(v_org)->>'stop_count', '0',
+    'The operator can read the organization summary before any collections');
+  RETURN NEXT throws_ok(format('SELECT api.compute_cod_payment_collection_summary_v1(%L::uuid)', v_other_org),
+    '42501', 'compute_cod_payment_collection_summary_v1 cannot read COD summary outside caller organization',
+    'The operator cannot read COD summaries outside the caller organization');
+  RETURN NEXT is(api.route_run_scan_out_reconciliation_v1(v_route)->>'expected_stop_count', '2',
+    'The operator can reconcile the two stops through the Dispatch API');
+  RETURN NEXT throws_ok('SELECT api.route_run_scan_out_reconciliation_v1(gen_random_uuid())',
+    '42501', NULL, 'The Dispatch API denies an invisible route');
 
   BEGIN
     v_result := public.zone_update_v1(jsonb_build_object(

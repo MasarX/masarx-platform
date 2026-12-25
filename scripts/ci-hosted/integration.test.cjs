@@ -280,3 +280,18 @@ test('counts suite-level teardown failures from the single cloud wrapper attempt
   report.wasInterrupted = true;
   await assert.rejects(invoke, failure);
 });
+
+test('integration rejects retried Jest assertions even when all results pass', async t => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-attempts-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const raw = path.join(folder, 'result.json');
+  const file = 'tests/integration/one.test.js';
+  const invoke = invocations => runIntegration([file], {}, async () => {
+    fs.writeFileSync(raw, JSON.stringify({ fileWalls: { [path.resolve(file)]: wall },
+      wasInterrupted: false, numFailedTestSuites: 0, success: true, testResults: [{
+        name: path.resolve(file), status: 'passed', assertionResults: [{ status: 'passed', invocations }],
+      }] }));
+  }, () => 1234, raw);
+  assert.deepEqual(await invoke(1), [{ file, passed: 1, skipped: 0, failed: 0, ...wall }]);
+  await assert.rejects(invoke(2), /Jest attempt/);
+});

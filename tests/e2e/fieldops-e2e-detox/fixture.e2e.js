@@ -344,7 +344,8 @@ async function relaunchPreservingAppData(expectedTheme, stage, prefix, beforeLau
     await beforeLaunch();
   }
   stage(`${prefix}-relaunch-app`, undefined, undefined, expectedTheme);
-  await device.launchApp({ newInstance: true, delete: false });
+  // The app was stopped before the policy callback. Avoid a second termination by Detox.
+  await device.launchApp({ newInstance: false, delete: false });
   stage(`${prefix}-signed-in`, 'toBeVisible', undefined, expectedTheme);
   await visible(more);
   const shellId = shellThemeId(expectedTheme);

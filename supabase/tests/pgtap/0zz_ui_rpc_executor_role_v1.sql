@@ -91,13 +91,39 @@ actual AS (
   UNION ALL (SELECT * FROM actual EXCEPT SELECT * FROM expected))
 SELECT is((SELECT count(*) FROM difference),0::bigint,'explicit ACLs equal the registry/dependency privilege plan exactly');
 
-WITH planned_reads AS MATERIALIZED (
-  SELECT object_id FROM pg_temp.executor_initial_privilege_plan
-  WHERE object_kind='relation' AND privilege='SELECT'
-)
-SELECT ok(bool_and(EXISTS(SELECT 1 FROM planned_reads p
-    WHERE p.object_id=to_regclass(resource->>'read_relation'))
-    AND has_table_privilege('ui_rpc_executor',to_regclass(resource->>'read_relation'),'SELECT')),
+-- A planned column never authorizes a table grant, an extra column (even
+-- through PUBLIC), a grant option or a write. Compare effective privileges
+-- for the whole relation so an omitted or dropped planned column also fails.
+CREATE FUNCTION pg_temp.executor_column_read_matches(p_relation oid)
+RETURNS boolean LANGUAGE sql STABLE AS $check$
+  SELECT NOT has_table_privilege('ui_rpc_executor',p_relation,
+      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+    AND NOT has_any_column_privilege('ui_rpc_executor',p_relation,
+      'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+    AND ARRAY(
+      SELECT a.attname::text FROM pg_attribute a
+      WHERE a.attrelid=p_relation AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege('ui_rpc_executor',p_relation,a.attnum,'SELECT')
+      ORDER BY 1
+    ) = ARRAY(
+      SELECT p.column_name FROM pg_temp.executor_initial_privilege_plan p
+      WHERE p.object_kind='relation' AND p.object_id=p_relation AND p.privilege='SELECT'
+      ORDER BY 1
+    );
+$check$;
+
+CREATE TEMP VIEW executor_planned_reads AS
+SELECT object_id, CASE WHEN bool_or(column_name IS NOT NULL)
+  THEN pg_temp.executor_column_read_matches(object_id)
+  ELSE has_table_privilege('ui_rpc_executor',object_id,'SELECT') END AS matches
+FROM pg_temp.executor_initial_privilege_plan
+WHERE object_kind='relation' AND privilege='SELECT'
+GROUP BY object_id;
+
+SELECT is((SELECT count(*) FROM pg_temp.executor_planned_reads WHERE matches IS NOT TRUE),
+  0::bigint,'every planned relation has its exact effective read scope, including dependencies');
+SELECT ok(bool_and(EXISTS(SELECT 1 FROM pg_temp.executor_planned_reads p
+    WHERE p.object_id=to_regclass(resource->>'read_relation') AND p.matches)),
   'every canonical read relation has its planned executor SELECT grant')
 FROM jsonb_array_elements(public.resolve_settings_merged(
   'ui_read_registry',public.get_root_scope_type_key_v1(),NULL)->'resources') resource
@@ -122,7 +148,7 @@ RETURNS boolean LANGUAGE sql STABLE AS $guard$
       WHERE p.object_kind='relation' AND p.object_id=p_relation AND p.privilege='INSERT'))
     OR (has_table_privilege('ui_rpc_executor',p_relation,'SELECT') AND NOT p_default_select AND NOT EXISTS(
       SELECT 1 FROM pg_temp.executor_initial_privilege_plan p
-      WHERE p.object_kind='relation' AND p.object_id=p_relation AND p.privilege='SELECT'))
+      WHERE p.object_kind='relation' AND p.object_id=p_relation AND p.privilege='SELECT' AND p.column_name IS NULL))
     OR (p_extension AND (has_table_privilege('ui_rpc_executor',p_relation,'INSERT,UPDATE,MAINTAIN')
       OR has_any_column_privilege('ui_rpc_executor',p_relation,'INSERT,UPDATE,REFERENCES')
       OR (has_table_privilege('ui_rpc_executor',p_relation,'DELETE') AND NOT EXISTS (
@@ -177,6 +203,30 @@ SELECT is((SELECT count(*) FROM pg_class c WHERE c.relkind='S'
         AND sequence_dep.refclassid='pg_class'::regclass AND sequence_dep.deptype IN ('a','i')))
   AND CASE WHEN c.relkind='S' THEN has_sequence_privilege('ui_rpc_executor',c.oid,'USAGE,UPDATE') ELSE FALSE END),0::bigint,
   'extension sequences expose no effective executor nextval or setval privileges');
+
+CREATE TEMP TABLE executor_column_fixture(rating integer, comment text);
+INSERT INTO pg_temp.executor_initial_privilege_plan(object_kind,object_id,privilege,column_name)
+VALUES ('relation','pg_temp.executor_column_fixture'::regclass,'SELECT','rating');
+SELECT ok(NOT pg_temp.executor_column_read_matches('pg_temp.executor_column_fixture'::regclass),
+  'a planned but unreadable column fails the effective check');
+GRANT SELECT (rating) ON pg_temp.executor_column_fixture TO ui_rpc_executor;
+SELECT ok(pg_temp.executor_column_read_matches('pg_temp.executor_column_fixture'::regclass),
+  'one exact read on a second relation satisfies the same column contract');
+GRANT SELECT (comment) ON pg_temp.executor_column_fixture TO PUBLIC;
+SELECT ok(NOT pg_temp.executor_column_read_matches('pg_temp.executor_column_fixture'::regclass),
+  'an extra PUBLIC column read violates the column contract');
+REVOKE SELECT (comment) ON pg_temp.executor_column_fixture FROM PUBLIC;
+GRANT UPDATE (rating) ON pg_temp.executor_column_fixture TO PUBLIC;
+SELECT ok(NOT pg_temp.executor_column_read_matches('pg_temp.executor_column_fixture'::regclass),
+  'a PUBLIC column write violates the column contract');
+REVOKE UPDATE (rating) ON pg_temp.executor_column_fixture FROM PUBLIC;
+GRANT SELECT ON pg_temp.executor_column_fixture TO PUBLIC;
+SELECT ok(NOT pg_temp.executor_column_read_matches('pg_temp.executor_column_fixture'::regclass)
+  AND pg_temp.executor_relation_privilege_violation('pg_temp.executor_column_fixture'::regclass,FALSE,FALSE),
+  'a planned column does not authorize a PUBLIC table read');
+DELETE FROM pg_temp.executor_initial_privilege_plan
+WHERE object_kind='relation' AND object_id='pg_temp.executor_column_fixture'::regclass;
+DROP TABLE pg_temp.executor_column_fixture;
 
 -- Real ACL changes on an owned relation exercise the same predicate with reviewed extension SELECT context.
 GRANT SELECT ON executor_extension_acl_fixture TO PUBLIC;

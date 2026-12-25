@@ -135,6 +135,26 @@ describe.each(locales)('$name shipment amend and cancel', ({ locale, catalog, me
   const backToShipments = text(catalog.ui.shipmentCreate, 'backToShipments');
   const render = (ui: React.ReactElement) => renderWithIntl(ui, messages ? { locale, messages } : { locale });
 
+  test('explains route freeze both on display and when it occurs during submission', () => inLocale(locale, async () => {
+    const reason = 'shipment_route_frozen';
+    const frozen = { allowed: false, reason };
+    const view = render(<ShipmentAmendCancelForm action={jest.fn()} shipmentId={shipmentId}
+      options={{ operations: { modify: frozen, cancel: frozen }, policy: { modify_allowed_fields: ['service_type'] } }}
+      currentValues={{ status: 'pending' }} testIdPrefix="amend" />);
+    expect(screen.getByTestId('amend-modify-submit')).toBeDisabled();
+    expect(screen.getByTestId('amend-cancel-submit')).toBeDisabled();
+    expect(screen.getByTestId('amend-cancel-form')).not.toHaveTextContent(text(sac, 'allowedStatuses'));
+    expect(screen.getAllByText(text(sac, 'blockedRouteFrozen'))).toHaveLength(2);
+    expect(view.container.textContent).not.toContain(reason);
+    if (locale === 'ar') expectNoEnglish(view.container);
+    view.unmount();
+
+    mockRpc({ data: { ok: false, error: { code: reason }, lock_state: frozen } });
+    await expect(submitWith({ operation: 'cancel' })).resolves.toEqual({
+      status: 'error', message: text(sac, 'blockedRouteFrozen'),
+    });
+  }));
+
   test('missing shipment notice comes from the catalog', () => inLocale(locale, async () => {
     const view = render(await ShipmentAmendCancelPage(pageProps({})));
     for (const key of ['pageTitle', 'pageDescriptionMissingShipment', 'shipmentIdRequired', 'shipmentIdRequiredDetail']) {

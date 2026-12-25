@@ -16,6 +16,6 @@ module.exports = {
   globalSetup: "detox/runners/jest/globalSetup",
   globalTeardown: "detox/runners/jest/globalTeardown",
   verbose: true,
-  testTimeout: 180_000,
+  testTimeout: 120_000,
   maxWorkers: 1,
 };

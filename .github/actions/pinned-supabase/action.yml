@@ -1,0 +1,32 @@
+name: Pinned Supabase CLI
+description: Verify the pinned Linux archive before extraction or cache publication
+inputs:
+  save:
+    description: Populate the archive cache from the main warmer
+    default: 'false'
+  deploy:
+    description: Extract into the deployment tools directory
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read archive pin
+      id: pin
+      shell: bash
+      run: |
+        digest=$(node -p "require('./scripts/ci-hosted/backend.cjs').hostedCliAsset().sha256")
+        echo "key=supabase-cli-$digest" >> "$GITHUB_OUTPUT"
+        echo "SUPABASE_CLI_ARCHIVE=$RUNNER_TEMP/supabase.tar.gz" >> "$GITHUB_ENV"
+    - name: Verify Supabase CLI archive
+      uses: ./.github/actions/ci-verified-cache
+      with:
+        path: ${{ runner.temp }}/supabase.tar.gz
+        key: ${{ steps.pin.outputs.key }}
+        run: node scripts/ci-hosted/backend.cjs cli-archive
+        warm: ${{ inputs.save }}
+    - name: Extract deployment CLI
+      if: inputs.deploy == 'true'
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/deploy-tools"
+        tar -xzf "$SUPABASE_CLI_ARCHIVE" -C "$RUNNER_TEMP/deploy-tools" supabase
