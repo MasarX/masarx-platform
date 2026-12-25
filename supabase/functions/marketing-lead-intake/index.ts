@@ -181,7 +181,7 @@ const invokeRpcWithAuthFallback = async (
 };
 
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
-  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "content-type": "application/json" } });
+  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
 const mapRpcErrorToStatus = (code: string): number => {
   switch (code) {

@@ -29,7 +29,7 @@ const uuidRegex =
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;

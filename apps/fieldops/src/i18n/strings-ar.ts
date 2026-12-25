@@ -3398,6 +3398,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     applicationSentTitle: "تم إرسال الطلب",
     existingApplicationMatched: "تمت مطابقة طلب قائم",
     newApplicationCreated: "تم إنشاء طلب جديد",
+    applicationReceived: "استلمنا طلبك. إذا سبق أن تقدّمت بطلب، فنحن نحتفظ بطلبك السابق.",
     requestLabel: "رقم الطلب",
     applicationStatusLabel: "حالة الطلب",
     statusPending: "قيد المراجعة",

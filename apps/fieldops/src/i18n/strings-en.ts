@@ -3377,6 +3377,7 @@ export const EN_STRINGS = {
     applicationSentTitle: "Application sent",
     existingApplicationMatched: "Existing application matched",
     newApplicationCreated: "New application created",
+    applicationReceived: "We received your application. If you applied before, we keep your earlier application.",
     requestLabel: "Request",
     applicationStatusLabel: "Application status",
     statusPending: "Pending",

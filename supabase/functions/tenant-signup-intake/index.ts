@@ -56,7 +56,7 @@ const LOCAL_TENANT_SIGNUP_IP_HASH_SALT = "local-tenant-signup";
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -309,12 +309,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
+  // A match may be somebody else's request: answer like a new one, with the reference of this attempt.
+  const matchedExisting = Boolean(rpcBody.deduped);
+  if (matchedExisting) {
+    queueStatus = autoApprove && autoApproveResult?.ok === true ? "approved" : "pending";
+  }
+
   return json(
     200,
     {
       ok: true,
       status: queueStatus,
-      request_id: requestId || null,
+      request_id: (matchedExisting ? asString(rpcBody.attempt_id) || crypto.randomUUID() : requestId) || null,
       queue_status: queueStatus,
       auto_approve: autoApprove,
       auto_approve_applied: autoApprove && autoApproveResult?.ok === true,
