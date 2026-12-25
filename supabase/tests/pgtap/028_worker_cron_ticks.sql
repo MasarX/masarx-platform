@@ -80,7 +80,6 @@ INSERT INTO cron_start_plan (job_name, schedule) VALUES
   ('partition_archive_old', '0 1 1 * *'),
   ('partition_create_next', '0 0 * * 1'),
   ('public_tracking_live_cells_cleanup', '* * * * *'),
-  ('public_tracking_retention_cleanup', '7-59/15 * * * *'),
   ('workflow_engine_tick', '*/1 * * * *'),
   ('workflow_run_triggers_worker_tick', '*/1 * * * *'),
   ('workflow_schedule_triggers_worker_tick', '*/1 * * * *');

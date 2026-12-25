@@ -380,6 +380,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.check_label_render_slo_and_log(uuid)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.check_throttle(text)', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.ci_observability_summary()', '{anon,authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.cleanup_expired_geocodes(integer)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.cleanup_expired_webhook_nonce_dedupe(integer)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.client_create_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.client_reactivate_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
