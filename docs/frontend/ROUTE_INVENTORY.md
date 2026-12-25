@@ -126,7 +126,7 @@ During the soak, the Next.js Console host can issue temporary redirects using th
 
 | Route Path | Component | RPCs Called | Loading | Error | Empty | Success | Notes |
 |---|---|---|---|---|---|---|---|
-| `/` | `DashboardPage` | `auth.getSession`, `ui.context`, `ui.dashboardConfig`, `fetchCommandRegistry`, `ui.readRegistry`, `ui.dashboardMetrics`, `ui.listResource` | Y | Y | Y | Y | Same component as console. Returns null when no session. |
+| `/` | `Home` (`apps/portal/app/_home`) | `ui.resourceMetrics` and `ui.listResource` in the browser; `ui.dashboardConfig`, `fetchCommandRegistry`, `ui.readRegistry` streamed from the server | Y | Y | Y | Y | Counts load side by side; one failed read never blocks the page. |
 | `/access` | `AccessPage` | `ui.me` | Y | Y | Y | Y | Same component as console variant. |
 | `/access-policy` | `AccessPolicyPage` (local wrapper) | `ui.me`, `ui.accessPolicy` | Y | Y | Y | Y | Suspense fallback via local wrapper. |
 | `/access-policy/request` | `AccessPolicyRequestPage` | `ui.me`, `ui.accessPolicy`, `ui.requestAccessPolicyChange` (server action) | Y | Y | X | Y | No explicit empty state. |

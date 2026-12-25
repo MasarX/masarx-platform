@@ -1,8 +1,19 @@
 import { cache } from "react";
 import { createUiServerClient } from "@masarx/api/server";
-import { normalizeNavigation, type UiDashboardConfig, type UiMe, type UiNavigation } from "@masarx/api";
+import {
+  normalizeNavigation,
+  type UiDashboardConfig,
+  type UiMe,
+  type UiNavigation,
+} from "@masarx/api";
 import { getUiDefaults } from "@masarx/config";
-import { createUiTranslator, hasCapability, localizeNavigation, resolveCapabilitySet, Section } from "@masarx/ui";
+import {
+  createUiTranslator,
+  hasCapability,
+  localizeNavigation,
+  resolveCapabilitySet,
+  Section,
+} from "@masarx/ui";
 import { CopyFieldButton } from "@masarx/ui/client";
 import { fetchCommandRegistry } from "../../../../packages/ui/src/command-registry";
 import { resolveCommandHref } from "../../../../packages/ui/src/command-utils";
@@ -22,11 +33,19 @@ import { Card, Chip, Facts, Notice } from "../_kit";
 import { Go } from "./home";
 import { isStaff } from "./work";
 
-type Context = { me: UiMe | null; navigation: UiNavigation; basePath: string; locale: string; t: (key: string, values?: Record<string, string | number>) => string };
+type Context = {
+  me: UiMe | null;
+  navigation: UiNavigation;
+  basePath: string;
+  locale: string;
+  t: (key: string, values?: Record<string, string | number>) => string;
+};
 
 const limit = (value: unknown, fallback: number, max: number) => {
   const parsed = Number(value ?? fallback);
-  return Number.isFinite(parsed) ? Math.min(Math.max(Math.floor(parsed), 1), max) : fallback;
+  return Number.isFinite(parsed)
+    ? Math.min(Math.max(Math.floor(parsed), 1), max)
+    : fallback;
 };
 
 /** What the organization set up for this page. Read once per request; every part copes with a part that failed. */
@@ -37,7 +56,9 @@ const readSetup = cache(async () => {
     ui.readRegistry().catch(() => null),
     fetchCommandRegistry(ui),
   ]);
-  const raw = (config && typeof config === "object" ? config : {}) as UiDashboardConfig;
+  const raw = (
+    config && typeof config === "object" ? config : {}
+  ) as UiDashboardConfig;
   const defaults = getUiDefaults().dashboard;
   return {
     registry,
@@ -58,62 +79,118 @@ export async function ConfiguredActions({ me, basePath }: Context) {
   const rows = commands
     .flatMap((command) => {
       const href = resolveCommandHref(command, basePath, "portal");
-      const allowed = hasCapability(capabilities, command.capability ?? null) && commandResourceReadAllowed(command, registry, capabilities);
+      const allowed =
+        hasCapability(capabilities, command.capability ?? null) &&
+        commandResourceReadAllowed(command, registry, capabilities);
       // The page already opens the list itself; a command that only leads there would promise more than it does.
-      return href && allowed && !href.endsWith("/resources/shipments") ? [{ key: command.key, label: command.label ?? command.key, href }] : [];
+      return href && allowed && !href.endsWith("/resources/shipments")
+        ? [{ key: command.key, label: command.label ?? command.key, href }]
+        : [];
     })
     .slice(0, maxActions);
-  return rows.map((row) => <Go key={row.key} href={row.href} icon="edit">{row.label}</Go>);
+  return rows.map((row) => (
+    <Go key={row.key} href={row.href} icon="edit">
+      {row.label}
+    </Go>
+  ));
 }
 
 const ON_PAGE = new Set(["shipments", "labels"]);
 
 /** The organization's own report and the lists its menu puts first, with their totals. */
-export async function ConfiguredWidgets({ me, navigation, basePath, locale, t }: Context) {
+export async function ConfiguredWidgets({
+  me,
+  navigation,
+  basePath,
+  locale,
+  t,
+}: Context) {
   const setup = await readSetup();
   const ui = createUiServerClient();
   const capabilities = resolveCapabilitySet(me?.capabilities ?? []);
   // Senders and clients have a short menu of their own; repeating it here would only add noise.
-  const lists = !isStaff(me?.access_scope?.scope_type ?? null) ? [] : selectDashboardSections(
-    buildDashboardSections(localizeNavigation(normalizeNavigation(navigation), locale).sections, {
-      capabilities,
-      maxItemsPerSection: Number.POSITIVE_INFINITY,
-      maxSections: Number.POSITIVE_INFINITY,
-    }),
-    {
-      includeItem: (item) =>
-        Boolean(item.resourceKey) &&
-        !ON_PAGE.has(item.resourceKey ?? "") &&
-        !item.disabledReason &&
-        Boolean(item.href && resolveSafeHref("", item.href)) &&
-        resolveDashboardResourceReadState(item.resourceKey, setup.registry, capabilities).readAllowed,
-      maxItemsPerSection: setup.maxItems,
-      maxSections: setup.maxSections,
-    }
-  )
-    .flatMap((section) => section.items)
-    .slice(0, setup.maxMetrics);
+  const lists = !isStaff(me?.access_scope?.scope_type ?? null)
+    ? []
+    : selectDashboardSections(
+        buildDashboardSections(
+          localizeNavigation(normalizeNavigation(navigation), locale).sections,
+          {
+            capabilities,
+            maxItemsPerSection: Number.POSITIVE_INFINITY,
+            maxSections: Number.POSITIVE_INFINITY,
+          },
+        ),
+        {
+          includeItem: (item) =>
+            Boolean(item.resourceKey) &&
+            !ON_PAGE.has(item.resourceKey ?? "") &&
+            !item.disabledReason &&
+            Boolean(item.href && resolveSafeHref("", item.href)) &&
+            resolveDashboardResourceReadState(
+              item.resourceKey,
+              setup.registry,
+              capabilities,
+            ).readAllowed,
+          maxItemsPerSection: setup.maxItems,
+          maxSections: setup.maxSections,
+        },
+      )
+        .flatMap((section) => section.items)
+        .slice(0, setup.maxMetrics);
   const [counts, report] = await Promise.all([
-    fetchResourceMetrics(ui, lists.map((item) => item.resourceKey ?? "")),
-    resolveShipmentReporting(setup.reporting, "portal", setup.registry, capabilities, ui.resourceMetrics),
+    fetchResourceMetrics(
+      ui,
+      lists.map((item) => item.resourceKey ?? ""),
+    ),
+    resolveShipmentReporting(
+      setup.reporting,
+      "portal",
+      setup.registry,
+      capabilities,
+      ui.resourceMetrics,
+    ),
   ]);
-  const number = new Intl.NumberFormat(locale.startsWith("ar") ? "ar-SA-u-nu-latn" : locale);
+  const number = new Intl.NumberFormat(
+    locale.startsWith("ar") ? "ar-SA-u-nu-latn" : locale,
+  );
   const shared = createUiTranslator("ui.dashboard.reporting", { locale });
   return (
     <>
-      {setup.failed ? <Notice role="alert" tone="warning">{t("setupFailed")}</Notice> : null}
+      {setup.failed ? (
+        <Notice role="alert" tone="warning">
+          {t("setupFailed")}
+        </Notice>
+      ) : null}
       {report ? (
-        <Card title={t("report")} id="shipment-reporting" data-testid="portal-dashboard-shipment-reporting">
-          {report.unavailable ? <p role="status" className="mb-2 text-[13px] text-ui-subtle">{t("reportPartial")}</p> : null}
+        <Card
+          title={t("report")}
+          id="shipment-reporting"
+          data-testid="portal-dashboard-shipment-reporting"
+        >
+          {report.unavailable ? (
+            <p role="status" className="mb-2 text-[13px] text-ui-subtle">
+              {t("reportPartial")}
+            </p>
+          ) : null}
           <Facts
             items={[
               ...report.cards.map((card) => ({
                 label: shared(card.key),
-                value: card.value === null ? shared("unavailable") : card.percent ? `${number.format(card.value)}%` : number.format(card.value),
+                value:
+                  card.value === null
+                    ? shared("unavailable")
+                    : card.percent
+                      ? `${number.format(card.value)}%`
+                      : number.format(card.value),
               })),
               ...report.statuses.map((status) => ({
-                label: shared.has(`statuses.${status.labelKey}`) ? shared(`statuses.${status.labelKey}`) : status.key.replace(/[_-]+/g, " "),
-                value: status.value === null ? shared("unavailable") : number.format(status.value),
+                label: shared.has(`statuses.${status.labelKey}`)
+                  ? shared(`statuses.${status.labelKey}`)
+                  : status.key.replace(/[_-]+/g, " "),
+                value:
+                  status.value === null
+                    ? shared("unavailable")
+                    : number.format(status.value),
               })),
             ]}
           />
@@ -128,7 +205,13 @@ export async function ConfiguredWidgets({ me, navigation, basePath, locale, t }:
                 <Go
                   key={item.id}
                   href={resolveSafeHref("", item.href ?? "") ?? basePath}
-                  end={typeof count === "number" ? <bdi className="font-mono text-ui-muted">{number.format(count)}</bdi> : null}
+                  end={
+                    typeof count === "number" ? (
+                      <bdi className="font-mono text-ui-muted">
+                        {number.format(count)}
+                      </bdi>
+                    ) : null
+                  }
                 >
                   {item.label}
                 </Go>
@@ -152,33 +235,105 @@ export async function AccountDetails({ me, navigation, locale, t }: Context) {
       commandCount: setup.commands.length,
       resourceCount: setup.registry?.resources?.length ?? 0,
     },
-    shared
+    shared,
   );
   const copy = (value: string | null | undefined, label: string) =>
-    value ? <CopyFieldButton value={value} label={shared(`details.${label}`)} locale={locale} className="opacity-100" /> : null;
-  const line = (value: string, button: React.ReactNode) => <span className="inline-flex max-w-full items-center gap-1"><span className="min-w-0 break-words">{value}</span>{button}</span>;
+    value ? (
+      <CopyFieldButton
+        value={value}
+        label={shared(`details.${label}`)}
+        locale={locale}
+        className="opacity-100"
+      />
+    ) : null;
+  const line = (value: string, button: React.ReactNode) => (
+    <span className="inline-flex max-w-full items-center gap-1">
+      <span className="min-w-0 break-words">{value}</span>
+      {button}
+    </span>
+  );
   return (
     <div data-evidence-mask="dashboard-identity">
-      <Section title={t("account")} variant="plain" collapsible defaultOpen={false} collapseKey="dashboard.details" testId="portal-dashboard-account-details">
+      <Section
+        title={t("account")}
+        variant="plain"
+        collapsible
+        defaultOpen={false}
+        collapseKey="dashboard.details"
+        testId="portal-dashboard-account-details"
+      >
         <div className="grid gap-x-8 text-sm md:grid-cols-2">
           <Facts
             items={[
-              { label: t("signedIn"), value: line(me?.user?.email ?? "", copy(me?.user?.id, "userIdLabel")) },
-              { label: t("role"), value: resolveUiRoleLabel(me?.user?.user_type, { locale }) },
-              { label: t("organization"), value: line(me?.org?.name ?? "", copy(me?.org?.id, "orgIdLabel")) },
-              { label: t("access"), value: line(me?.access_scope?.scope_label ?? "", copy(me?.access_scope?.scope_id, "scopeIdLabel")) },
-              { label: t("setup"), value: line(shared(me?.settings_resolution_id ? "settingsWorkspace" : "settingsDefault"), copy(me?.settings_resolution_id, "settingsIdLabel")) },
+              {
+                label: t("signedIn"),
+                value: line(
+                  me?.user?.email ?? "",
+                  copy(me?.user?.id, "userIdLabel"),
+                ),
+              },
+              {
+                label: t("role"),
+                value: resolveUiRoleLabel(me?.user?.user_type, { locale }),
+              },
+              {
+                label: t("organization"),
+                value: line(
+                  me?.org?.name ?? "",
+                  copy(me?.org?.id, "orgIdLabel"),
+                ),
+              },
+              {
+                label: t("access"),
+                value: line(
+                  me?.access_scope?.scope_label ?? "",
+                  copy(me?.access_scope?.scope_id, "scopeIdLabel"),
+                ),
+              },
+              {
+                label: t("setup"),
+                value: line(
+                  shared(
+                    me?.settings_resolution_id
+                      ? "settingsWorkspace"
+                      : "settingsDefault",
+                  ),
+                  copy(me?.settings_resolution_id, "settingsIdLabel"),
+                ),
+              },
             ].filter((item) => item.value)}
           />
-          <ul className="divide-y divide-ui-border/60" data-testid="portal-dashboard-health">
+          <ul
+            className="divide-y divide-ui-border/60"
+            data-testid="portal-dashboard-health"
+          >
             {checks.map((check) => (
-              <li key={check.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+              <li
+                key={check.id}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+              >
                 <span className="min-w-0 flex-1">
                   <span className="block">{check.label}</span>
-                  <span className="block break-words text-[13px] text-ui-subtle">{check.detail}</span>
+                  <span className="block break-words text-[13px] text-ui-subtle">
+                    {check.detail}
+                  </span>
                 </span>
-                <Chip tone={check.status === "ok" ? "success" : check.status === "warn" ? "warning" : "danger"}>
-                  {shared(check.status === "ok" ? "health.ok" : check.status === "error" ? "health.blocked" : "health.review")}
+                <Chip
+                  tone={
+                    check.status === "ok"
+                      ? "success"
+                      : check.status === "warn"
+                        ? "warning"
+                        : "danger"
+                  }
+                >
+                  {shared(
+                    check.status === "ok"
+                      ? "health.ok"
+                      : check.status === "error"
+                        ? "health.blocked"
+                        : "health.review",
+                  )}
                 </Chip>
               </li>
             ))}

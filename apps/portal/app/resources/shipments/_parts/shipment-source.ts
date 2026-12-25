@@ -3,16 +3,48 @@ import { buildListFilters, readUrlState } from "../../../_kit/workbench-state";
 
 /** The shipment groups every Portal screen counts and opens by. */
 export const SHIPMENT_VIEWS = {
-  waiting: ["created", "confirmed", "scheduled", "pending", "pickup_requested", "pickup_scheduled", "pending_dispatch", "ready_for_dispatch"],
-  moving: ["assigned", "picked_up", "dispatched", "in_warehouse", "in_transit", "at_hub", "out_for_delivery"],
-  trouble: ["delivery_failed", "failed", "pickup_failed", "delivery_attempted", "on_hold", "hold_at_branch", "return_to_origin"],
+  waiting: [
+    "created",
+    "confirmed",
+    "scheduled",
+    "pending",
+    "pickup_requested",
+    "pickup_scheduled",
+    "pending_dispatch",
+    "ready_for_dispatch",
+  ],
+  moving: [
+    "assigned",
+    "picked_up",
+    "dispatched",
+    "in_warehouse",
+    "in_transit",
+    "at_hub",
+    "out_for_delivery",
+  ],
+  trouble: [
+    "delivery_failed",
+    "failed",
+    "pickup_failed",
+    "delivery_attempted",
+    "on_hold",
+    "hold_at_branch",
+    "return_to_origin",
+  ],
   delivered: ["delivered"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ShipmentView = keyof typeof SHIPMENT_VIEWS;
 export const SHIPMENT_VIEW_KEYS = Object.keys(SHIPMENT_VIEWS) as ShipmentView[];
 
-const CLOSED = new Set(["delivered", "cancelled", "returned", "returned_to_sender", "return_to_origin", "lost"]);
+const CLOSED = new Set([
+  "delivered",
+  "cancelled",
+  "returned",
+  "returned_to_sender",
+  "return_to_origin",
+  "lost",
+]);
 
 export const shipmentList = {
   resource: "shipment_directory",
@@ -21,7 +53,9 @@ export const shipmentList = {
   pageSize: 50,
 };
 
-export const viewFilters = (view: ShipmentView): Record<string, string[]> => ({ status: [...SHIPMENT_VIEWS[view]] });
+export const viewFilters = (view: ShipmentView): Record<string, string[]> => ({
+  status: [...SHIPMENT_VIEWS[view]],
+});
 
 /** The last day it was promised for has passed and it is still open. `today` is YYYY-MM-DD. */
 export function isLate(row: Record<string, unknown>, today: string): boolean {
@@ -42,7 +76,11 @@ export function listSearch(search: string, page?: number): string {
 }
 
 /** One shipment opened from the list keeps the list's address, so next, previous and back follow it. */
-export function detailSearch(search: string, id: string, page?: number): string {
+export function detailSearch(
+  search: string,
+  id: string,
+  page?: number,
+): string {
   const rest = listSearch(search, page).slice(1);
   return `?id=${encodeURIComponent(id)}${rest ? `&${rest}` : ""}`;
 }
@@ -67,8 +105,16 @@ export function listRead(search: string) {
 export function progressStep(status: unknown): number | null {
   const key = String(status ?? "").toLowerCase();
   if (key === "delivered") return 3;
-  if ((SHIPMENT_VIEWS.waiting as readonly string[]).includes(key) || key === "pickup_failed") return 0;
+  if (
+    (SHIPMENT_VIEWS.waiting as readonly string[]).includes(key) ||
+    key === "pickup_failed"
+  )
+    return 0;
   if (["picked_up", "dispatched", "in_warehouse"].includes(key)) return 1;
-  if ((SHIPMENT_VIEWS.moving as readonly string[]).includes(key) || (SHIPMENT_VIEWS.trouble as readonly string[]).includes(key)) return 2;
+  if (
+    (SHIPMENT_VIEWS.moving as readonly string[]).includes(key) ||
+    (SHIPMENT_VIEWS.trouble as readonly string[]).includes(key)
+  )
+    return 2;
   return null;
 }
