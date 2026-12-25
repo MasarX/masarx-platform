@@ -101,7 +101,7 @@ VALUES
 INSERT INTO public.decision_log (
   organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, timestamp
 )
-SELECT '3c73d2d0-1225-4000-8000-000000000001', 'fieldops_read', 'route_stop', '3c73d2d0-1225-4000-8000-00000000000a', 'resolve_stop_detail', 'resolved', now() - make_interval(mins => step)
+SELECT '3c73d2d0-1225-4000-8000-000000000001', 'fieldops_proof', 'route_stop', '3c73d2d0-1225-4000-8000-00000000000a', 'resolve_stop_detail', 'resolved', now() - make_interval(mins => step)
 FROM generate_series(1, 15) AS step;
 
 CREATE TEMP TABLE pgtap_stop_activity ON COMMIT DROP AS

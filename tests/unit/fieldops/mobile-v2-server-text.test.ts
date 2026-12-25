@@ -4,6 +4,7 @@ import {
   localizeMobileV2ServerText,
   resolveMobileV2StopActivity,
 } from "../../../apps/fieldops/src/mobile-v2-server-text";
+import { resolveMobileV2ReturnReasonLabel } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
 import type { MobileV2LookupValue } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import type { MobileV2StopTimelineEntry } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 
@@ -52,6 +53,14 @@ describe("FieldOps server words in the display language", () => {
     expect(resolveMobileV2StopActivity(rows.slice(0, 5), "ar").map((item) => item.label)).toEqual([
       "رسالة العميل قيد الإرسال", getStrings("ar").stop.activityLabels.submit_proof_failed,
     ]);
+  });
+
+  test("a returned stop shows a known reason in words and never an internal code", () => {
+    const ar = getStrings("ar");
+    expect(resolveMobileV2ReturnReasonLabel("recipient_unavailable", ar)).toBe(ar.pod.reasonRecipientUnavailable);
+    expect(resolveMobileV2ReturnReasonLabel("Customer unreachable", ar)).toBe(ar.stop.returnReasonNotRecorded);
+    expect(resolveMobileV2ReturnReasonLabel("some_internal_code", ar)).toBe(ar.stop.returnReasonNotRecorded);
+    expect(resolveMobileV2ReturnReasonLabel("العميل مسافر", ar)).toBe("العميل مسافر");
   });
 
   test("the event time follows the organization's time zone", () => {

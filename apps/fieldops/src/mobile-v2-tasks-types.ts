@@ -118,6 +118,22 @@ export function resolveMobileV2StopCloseoutReasonLabel(
   return null;
 }
 
+/** Fallback texts the server and the reader send when a returned stop has no recorded reason. */
+const RETURN_REASON_FALLBACKS: ReadonlySet<string> = new Set(["Customer unreachable", "Return required"]);
+
+/** A returned stop's reason: a known code in words, no internal code, and free text as written. */
+export function resolveMobileV2ReturnReasonLabel(
+  reason: string,
+  strings: FieldOpsStrings,
+  failReasons?: ReadonlyArray<MobileV2PodFailReason>,
+): string {
+  const known = resolveMobileV2StopCloseoutReasonLabel(reason, strings, failReasons);
+  if (known !== null) return known;
+  return RETURN_REASON_FALLBACKS.has(reason) || /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(reason)
+    ? strings.stop.returnReasonNotRecorded
+    : reason;
+}
+
 export function formatMobileV2StopClosedAt(
   closedAt: string | null | undefined,
   displayLocale: string,

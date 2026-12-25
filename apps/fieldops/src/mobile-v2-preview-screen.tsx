@@ -117,6 +117,7 @@ import { useMobileV2DriverComms } from "./mobile-v2-driver-comms-panel";
 import {
   filterMobileV2TasksByQuery,
   isMobileV2StopClosedState,
+  resolveMobileV2ReturnReasonLabel,
   resolveMobileV2StopAllowedActions,
   resolveMobileV2StopCloseoutState,
   type MobileV2Task,
@@ -6130,7 +6131,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           >
           <MobileV2ReturnsScreen
             theme={ctx.theme}
-            failed={liveReturns.failed}
+            failed={isShowcase ? liveReturns.failed : liveReturns.failed.map((row) => ({
+              ...row,
+              failReason: resolveMobileV2ReturnReasonLabel(row.failReason, strings, podPolicy.failReasons),
+            }))}
             returned={liveReturns.returned}
             latestReturn={returnsLatestReadback}
             returningStopId={returningStopId}

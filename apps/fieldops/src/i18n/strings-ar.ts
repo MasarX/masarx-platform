@@ -1703,6 +1703,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     returnRecorded: "تم تأكيد استلام المرتجع",
     returnRecordFailed: "تعذّر تسجيل استلام المرتجع",
     returnConfirmationPending: "تم حفظ المرتجع، لكن المحطة لم تتحدّث بعد",
+    returnReasonNotRecorded: "تعذر التسليم",
     closeoutReasons: {
       delivered: "تم التسليم",
       partial_delivery: "تسليم جزئي",

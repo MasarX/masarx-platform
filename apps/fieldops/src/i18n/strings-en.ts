@@ -565,7 +565,7 @@ export const EN_STRINGS = {
     pendingSyncFew: "{count} pending · sync",
     pendingSyncMany: "{count} pending · sync",
     pendingSyncOther: "{count} pending · sync",
-    queuedRequests: "{count} POSTs queued",
+    queuedRequests: "{count} waiting to send",
     tabPendingZero: "{label}, {count} pending",
     tabPendingOne: "{label}, 1 pending",
     tabPendingTwo: "{label}, 2 pending",
@@ -1678,6 +1678,7 @@ export const EN_STRINGS = {
     returnRecorded: "Return marked as received",
     returnRecordFailed: "Could not record return",
     returnConfirmationPending: "Return saved, but the stop did not refresh yet",
+    returnReasonNotRecorded: "Could not be delivered",
     closeoutReasons: {
       delivered: "Delivered",
       partial_delivery: "Partial delivery",

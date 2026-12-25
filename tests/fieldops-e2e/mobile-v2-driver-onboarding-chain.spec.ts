@@ -154,7 +154,7 @@ test("rider chain · rider-today → inbox → sync-queue → profile", async ({
   await shot(page, "01-rider-today");
 
   await selectScreen(page, "Inbox");
-  await expect(page.getByText(/SLA risk|Route reordered/i).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText(/replacement van/i).first()).toBeVisible({ timeout: 10_000 });
   await shot(page, "02-inbox-notif-tab");
 
   await selectScreen(page, "Sync queue");
