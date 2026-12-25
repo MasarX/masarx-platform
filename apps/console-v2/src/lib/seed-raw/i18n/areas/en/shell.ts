@@ -132,6 +132,10 @@ const messages = {
       sessions: 'Your sessions',
       devices: 'Your devices',
       signOut: 'Sign out',
+      signOutOthers: 'Sign out other sessions',
+      signingOutOthers: 'Signing out other sessions…',
+      signedOutOthers: 'Your other sessions are ended. You stay signed in here.',
+      signOutOthersFailed: 'Your other sessions could not be ended. Try again.',
     },
     notifs: {
       unpin: 'Unpin',

@@ -131,6 +131,10 @@ const messages: CatalogShape<typeof English> = {
       sessions: 'جلساتك',
       devices: 'أجهزتك',
       signOut: 'تسجيل الخروج',
+      signOutOthers: 'تسجيل الخروج من الجلسات الأخرى',
+      signingOutOthers: 'جارٍ تسجيل الخروج من الجلسات الأخرى…',
+      signedOutOthers: 'انتهت جلساتك الأخرى، وما زلت مسجّل الدخول هنا.',
+      signOutOthersFailed: 'تعذّر إنهاء جلساتك الأخرى. حاول مرة أخرى.',
     },
     notifs: {
       unpin: 'إلغاء التثبيت',
