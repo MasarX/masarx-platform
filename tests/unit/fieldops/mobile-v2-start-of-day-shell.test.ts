@@ -47,6 +47,7 @@ const mockNative = () => ({
   Animated: { View: "AnimatedView", Value: class {}, timing: () => ({ start: () => undefined }) },
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
   Easing: { out: () => 0, cubic: 0 },
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35, select: (options: { readonly default?: unknown }) => options.default },
   Pressable: "Pressable",
   ScrollView: "ScrollView",
