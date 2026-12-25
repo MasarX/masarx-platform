@@ -258,11 +258,8 @@ export async function lookup_definition_create_v1(args: {
       'lookup_definition_id',
       'lookup_definition_create_v1 did not return lookup_definition_id',
     );
-    const category = requireLiveStringField(
-      live,
-      ['category'],
-      'lookup_definition_create_v1 did not return category',
-    );
+    // The server answers with the id only, so the category is the one that was sent.
+    const category = (typeof live.category === 'string' ? live.category : '') || args.category.trim().toLowerCase();
     return { ...rec, category } as LookupDefinitionMutationResult;
   }
   await sleep(120);

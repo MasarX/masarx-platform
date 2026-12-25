@@ -539,6 +539,8 @@ export function ServiceOfferingsModule() {
 
   const tenantId = scope.tenant?.id;
   const isLoading = offeringsQuery.isLoading || levelsQuery.isLoading;
+  // The create forms start from the loaded levels and branches, so they wait for both.
+  const setupLoading = levelsQuery.isLoading || branchesQuery.isLoading || zonesQuery.isLoading;
   const isError = offeringsQuery.isError || levelsQuery.isError;
 
   async function refetchOfferingForReadback(
@@ -1630,6 +1632,7 @@ export function ServiceOfferingsModule() {
       iconName="settings"
       kind="ghost"
       capabilities={[CAP.SERVICE_OFFERINGS_WRITE, CAP.AGREEMENTS_WRITE, CAP.BRANCHES_WRITE]}
+      disabled={setupLoading}
       onClick={openProductContextSetup}
     />,
     <Button
@@ -1638,6 +1641,7 @@ export function ServiceOfferingsModule() {
       iconName="plus"
       kind="primary"
       capability={CAP.SERVICE_OFFERINGS_WRITE}
+      disabled={setupLoading}
       onClick={openCreate}
     />,
     <Button

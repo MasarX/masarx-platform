@@ -64,6 +64,7 @@ interface ClientRow extends Record<string, unknown> {
 // seam. See supabase/migrations/202604302000_v_client_summary.sql.
 interface ClientSummaryRow extends Record<string, unknown> {
   client_id: string;
+  sla_tier?: string;
   sender_count?: number;
   recipient_count?: number;
   active_shipments?: number;
@@ -139,6 +140,11 @@ function canSuspendClient(row: ClientRow): boolean {
 
 function canReactivateClient(row: ClientRow): boolean {
   return clientLifecycle(row.status) === 'suspended';
+}
+
+/** The live client list leaves out the SLA tier, which the paired summary carries. */
+function withSummary(row: ClientRow, summary: ClientSummaryRow | undefined): ClientRow {
+  return { ...row, sla_tier: row.sla_tier ?? summary?.sla_tier ?? '' };
 }
 
 type ClientView = 'all' | 'ending' | 'ended' | 'notActive';
@@ -244,7 +250,10 @@ export function ClientsModule() {
     [summaryData],
   );
 
-  const rows: ClientRow[] = useMemo(() => data?.rows ?? [], [data?.rows]);
+  const rows: ClientRow[] = useMemo(
+    () => (data?.rows ?? []).map((row) => withSummary(row, summaryById.get(row.id))),
+    [data?.rows, summaryById],
+  );
   // Counts come from the paired summary, so the list shows them without opening each client.
   const listRows: ClientRow[] = useMemo(
     () =>
@@ -292,11 +301,13 @@ export function ClientsModule() {
     clientId: string,
     validate?: (row: ClientRow) => boolean,
   ): Promise<ClientRow> {
-    const [clientResult] = await Promise.all([
+    const [clientResult, summaryResult] = await Promise.all([
       clientsQuery.refetch(),
       summaryQuery.refetch(),
     ]);
-    const refreshed = clientResult.data?.rows.find((row) => row.id === clientId);
+    const found = clientResult.data?.rows.find((row) => row.id === clientId);
+    const refreshed = found
+      && withSummary(found, summaryResult.data?.rows.find((row) => row.client_id === clientId));
     if (!refreshed || (validate && !validate(refreshed))) {
       throw new Error(t('clients.error.readback'));
     }
@@ -366,7 +377,7 @@ export function ClientsModule() {
         editable: false,
       },
       { key: 'contract_start_date', label: t('clients.contractStart'), value: fmtDate(r.contract_start_date), editable: false },
-      { key: 'contract_end_date', label: t('clients.contractEnd'), value: r.contract_end_date ? fmtDate(r.contract_end_date) : t('customerViews.clients.openEnded'), editable: false },
+      { key: 'contract_end_date', label: t('clients.contractEnd'), value: r.contract_end_date === undefined ? '—' : r.contract_end_date ? fmtDate(r.contract_end_date) : t('customerViews.clients.openEnded'), editable: false },
     ];
 
     drawer.open({
@@ -705,6 +716,8 @@ export function ClientsModule() {
       searchText: (row) => fmtDate(row.contract_end_date),
       render: (_raw, row) => {
         const end = row.contract_end_date;
+        // Not every read returns the date; an unknown date is not an open-ended contract.
+        if (end === undefined) return '—';
         if (!end) return <span style={{ color: 'var(--ink-3)' }}>{t('customerViews.clients.openEnded')}</span>;
         const state = contractState(end, timeZone);
         return (

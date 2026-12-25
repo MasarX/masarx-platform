@@ -12,7 +12,10 @@ export type AccessPolicyResolution = api.AccessPolicyResolution;
 
 // ---------- Query keys (single source of truth) ----------
 export const qk = {
-  list: (resource: string, opts?: api.ListOpts) => ['list', resource, opts] as const,
+  // Without options this is the prefix of every list of the resource, so invalidating it reaches them all.
+  list: (resource: string, opts?: api.ListOpts) => opts === undefined
+    ? (['list', resource] as const)
+    : (['list', resource, opts] as const),
   completeList: (resource: string, opts?: api.ListOpts) => ['list', resource, 'complete', opts] as const,
   resource: (resource: string, id: string) => ['resource', resource, id] as const,
   metrics: (resource: string, opts?: unknown) => ['metrics', resource, opts] as const,

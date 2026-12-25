@@ -223,6 +223,7 @@ function codEntryLifecycle(status: unknown): CodEntryLifecycleMetadata | null {
 // Summary tiles that filter the reconciliation rows, synced to `?kpi=` (#2580).
 // A UI filter over the loaded rows; totals still come from the summary RPC.
 const COD_KPI_PARAM = 'kpi';
+const COD_SETTLEMENT_TEMPLATE_KEY = 'cod_driver_shift_settlement_v2';
 const COD_KPI_FILTERS = ['unremitted', 'variance', 'over_sla'] as const;
 type CodKpiFilter = (typeof COD_KPI_FILTERS)[number];
 function parseCodKpiFilter(value: string | null): CodKpiFilter | null {
@@ -279,7 +280,7 @@ export function CodModule() {
   const startWorkflowRun = useStartWorkflowRun();
   const remittanceMutation = useRecordCodRemittance();
   const adjustmentMutation = useAdjustCodCollection();
-  const codSettlementWorkflowTemplateId = api.resolve_workflow_template_id_v1('cod_driver_shift_settlement_v2');
+  const codSettlementWorkflowTemplateId = api.resolve_workflow_template_id_v1(COD_SETTLEMENT_TEMPLATE_KEY);
 
   // W56-B-2 closure (F6) — `api.seed.codEntries()` migrated to canonical
   // `useResourceList<CodEntryRow>('cod_entries')`. The registry entry +
@@ -295,7 +296,12 @@ export function CodModule() {
   const settlementWorkflowRunGuardQuery = useCompleteResourceList<WorkflowRunGuardRow>(
     'workflow_run_directory',
     codSettlementWorkflowTemplateId ? { filter: { workflow_template_id: codSettlementWorkflowTemplateId } } : undefined,
-    { enabled: canRead && Boolean(activeTenantId) && Boolean(codSettlementWorkflowTemplateId), retry: false },
+    {
+      // The live id replaces the key once it loads. Filtering by the key itself fails.
+      enabled: canRead && Boolean(activeTenantId) && Boolean(codSettlementWorkflowTemplateId)
+        && codSettlementWorkflowTemplateId !== COD_SETTLEMENT_TEMPLATE_KEY,
+      retry: false,
+    },
   );
   const codSummaryQuery = useCodSummary({ organization_id: activeTenantId });
   // `shift` groups the list: one driver's cash for one collection day, as the settlement counts it.
@@ -616,7 +622,7 @@ export function CodModule() {
     let latestRun: WorkflowRunContextRecord | null = {
       id: runId,
       workflow_status: 'pending',
-      workflow_template_key: 'cod_driver_shift_settlement_v2',
+      workflow_template_key: COD_SETTLEMENT_TEMPLATE_KEY,
     };
     let latestEvents: WorkflowRunDomainEvent[] = [];
     try {

@@ -231,9 +231,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('New value create shows lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let includeCreatedValue = false;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource !== 'lookup_values' || !includeCreatedValue) return result;
       return {
@@ -287,10 +287,10 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Promote draft refreshes the visible value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let status = 'draft';
     let effectiveFrom: string | null = null;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -365,9 +365,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Archive value refreshes the visible value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let status = 'active';
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -440,9 +440,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Label inline edit refreshes the visible lookup value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let label = 'Label Readback Original';
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -522,8 +522,8 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Value column is immutable and does not open inline edit or call update RPC', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    const realList = apiMod.ui_list_resource_complete;
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {

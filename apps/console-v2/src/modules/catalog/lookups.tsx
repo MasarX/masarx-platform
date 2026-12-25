@@ -43,7 +43,7 @@ import { getLookups, lookupRow } from '@/lib/api';
 import { useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import {
-  useResourceList,
+  useCompleteResourceList,
   useCreateLookupDefinition,
   useCreateLookupValue,
   useUpdateLookupValue,
@@ -245,25 +245,9 @@ export function LookupsModule() {
   // files (catalog-offerings.js, network-marketplace.js, platform-flags.js,
   // …) flow through the same registry seam without a structural shim.
   //
-  // Page size — the Lookups editor is the single surface that must see EVERY
-  // canonical category (it's the meta-editor). The default `ui_list_resource_v1`
-  // page size of 100 rows would clip ~75% of the projected
-  // `public.lookup_values` rows (current seed: ~390 rows across ~80
-  // categories), hiding the additive-merged categories entirely. We request
-  // `Number.MAX_SAFE_INTEGER` here as a "no client-side ceiling" sentinel —
-  // the canonical pagination is server-side; the lookups editor is by design
-  // a one-shot meta-editor projection. Other registry consumers keep the
-  // default. The canonical `public.lookup_values` table is bounded (it's a
-  // governance catalog, not a transactional table), so this is safe well past
-  // production projections. W58-Catalog+Customers REDO closure: replaces
-  // inline `5000` literal page-size cap.
-  const LOOKUPS_EDITOR_PAGE_SIZE = Number.MAX_SAFE_INTEGER;
-  const valuesQuery = useResourceList<LookupValueRegistryRow>('lookup_values', {
-    page_size: LOOKUPS_EDITOR_PAGE_SIZE,
-  });
-  const definitionsQuery = useResourceList<LookupDefinitionRegistryRow>('lookup_definitions', {
-    page_size: LOOKUPS_EDITOR_PAGE_SIZE,
-  });
+  // This editor must see every category, so it reads all pages instead of the first one.
+  const valuesQuery = useCompleteResourceList<LookupValueRegistryRow>('lookup_values');
+  const definitionsQuery = useCompleteResourceList<LookupDefinitionRegistryRow>('lookup_definitions');
 
   const valueRegistryRows = useMemo<LookupValueRegistryRow[]>(
     () => valuesQuery.data?.rows ?? [],
@@ -275,6 +259,7 @@ export function LookupsModule() {
   );
 
   const isLoading = valuesQuery.isLoading || definitionsQuery.isLoading;
+  const isError = valuesQuery.isError || definitionsQuery.isError;
 
   // Group canonical lookup_values rows by category. The registry projection
   // exposes a `category` column that mirrors the join through
@@ -807,6 +792,14 @@ export function LookupsModule() {
 
       {isLoading ? (
         <StateView kind="loading" />
+      ) : isError ? (
+        <StateView
+          kind="error"
+          onRetry={() => {
+            void valuesQuery.refetch();
+            void definitionsQuery.refetch();
+          }}
+        />
       ) : (
         <div
           style={{

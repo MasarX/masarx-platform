@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { pickGatewayFilter } from './api-gateway-filters';
+import { pickGatewayFilter } from './api-gateway-filters.fixtures';
 import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
 import { ApiGatewayModule } from '../api-gateway';
