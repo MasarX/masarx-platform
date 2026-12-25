@@ -5,6 +5,7 @@ import { normalizeWorkResourceKey, resourceKeyFromNavigationHref } from '@masarx
 import * as api from '@/lib/api';
 import { formatCapabilityRequirement } from '@/lib/capabilities';
 import { englishT, fill, type Translate } from '@/lib/i18n';
+import type { Locale } from '@/lib/i18n-catalog';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
 import { ROUTE_TITLES, type RoutePath } from '@/lib/route-meta';
 import type { AccessScopeType } from '@/types/domain';
@@ -279,6 +280,18 @@ function orderGroups(a: NavSection, b: NavSection): number {
   const safeB = bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex;
   if (safeA !== safeB) return safeA - safeB;
   return a.label.localeCompare(b.label);
+}
+
+/**
+ * Menu names on screen. The navigation snapshot is in English, so other languages read the route
+ * catalog; English keeps the snapshot's own label.
+ */
+export function navItemLabel(item: Pick<NavItem, 'label' | 'routePath'>, locale: Locale, t: Translate): string {
+  return locale === 'en' ? item.label : t(`routes.titles.${routePathPart(item.routePath)}`, item.label);
+}
+
+export function navGroupLabel(group: Pick<NavSection, 'id' | 'label'>, locale: Locale, t: Translate): string {
+  return locale === 'en' ? group.label : t(`routes.domains.${group.id}`, group.label);
 }
 
 /** Read + normalize the navigation snapshot once per call. */

@@ -85,4 +85,33 @@ describe('RouteStopMap', () => {
     expect(container.querySelector('.maplibre-backdrop')).toHaveAttribute('data-policy-status', 'approved');
     expect(container.querySelector('image[href^="/map-tiles/openstreetmap/"]')).toBeTruthy();
   });
+
+  it('joins the stops in stop order with the route line over its casing', () => {
+    const { container } = render(
+      <RouteStopMap
+        stops={[
+          { id: 'rs_2', shipment_id: 'shp_2', sequence_order: 2 },
+          { id: 'rs_1', shipment_id: 'shp_1', sequence_order: 1 },
+        ]}
+        shipments={[
+          { id: 'shp_1', tracking_number: 'SHP-1', destination_address_id: 'addr_1' },
+          { id: 'shp_2', tracking_number: 'SHP-2', destination_address_id: 'addr_2' },
+        ]}
+        geocodes={[
+          { address_id: 'addr_1', latitude: 24.7, longitude: 46.6 },
+          { address_id: 'addr_2', latitude: 24.7, longitude: 46.75 },
+        ]}
+        tileProvider={TILE_PROVIDER}
+        bounds={{ minLat: 24.62, maxLat: 24.81, minLng: 46.55, maxLng: 46.8 }}
+      />,
+    );
+
+    const [casing, line] = [...container.querySelectorAll('polyline')];
+    expect(casing).toHaveClass('map-route-casing');
+    expect(line).toHaveClass('map-route');
+    const xs = line!.getAttribute('points')!.split(' ').map((point) => Number(point.split(',')[0]));
+    expect(xs).toHaveLength(2);
+    // Stop 1 is west of stop 2, so the line starts further left.
+    expect(xs[0]!).toBeLessThan(xs[1]!);
+  });
 });

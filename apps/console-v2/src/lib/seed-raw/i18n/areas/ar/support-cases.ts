@@ -144,6 +144,19 @@ const messages: CatalogShape<typeof English> = {
       approveChange: 'اعتماد التغيير',
       rejectChange: 'رفض التغيير',
     },
+    publicTrackingContact: {
+      title: 'تواصل العميل من صفحة التتبع',
+      tracking: 'التتبع',
+      request: 'الطلب',
+      delivery: 'طريقة الإرسال',
+      kindSupport: 'طلب دعم',
+      kindCourier: 'رسالة إلى المندوب',
+      subjectSupport: 'طلب دعم من العميل',
+      subjectCourier: 'رسالة من العميل إلى المندوب',
+      deliverySupport: 'رسالة داخل التطبيق إلى فريق الدعم',
+      deliveryCourier: 'رسالة مقنّعة داخل التطبيق. لا تتم مشاركة أي رقم هاتف مع العميل أو المندوب.',
+      customerAuthor: 'العميل (صفحة التتبع)',
+    },
     threadPane: {
       activeCaseThread: 'محادثة الطلب النشط',
       pickACaseFrom: 'اختر طلبًا من القائمة لعرض المحادثة.',
@@ -266,6 +279,8 @@ const messages: CatalogShape<typeof English> = {
       createCase: 'إنشاء الطلب',
       created: 'تم الإنشاء',
       cannotCreateCaseOptionsMissing: 'تعذّر إنشاء الطلب - خيارات الأولوية أو القناة مفقودة.',
+      linkedShipment: 'الشحنة المرتبطة',
+      lowRatingSubject: 'متابعة تقييم منخفض ({rating}/{max}): {tracking}',
     },
     queueFilters: {
       assignedToMe: 'المُسنَدة إليّ',

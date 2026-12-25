@@ -739,7 +739,8 @@
       "value": {
         "system": "System",
         "light": "Light",
-        "dark": "Dark"
+        "dark": "Dark",
+        "hivis": "High visibility"
       }
     },
     "confirmDialog": {
@@ -1373,6 +1374,10 @@
         "loadRegistry": "Unable to load dashboard pages."
       },
       "title": "{appLabel} overview",
+      "appLabels": {
+        "console": "Console",
+        "portal": "Portal"
+      },
       "subtitle": "Overview of your operations and workspace activity.",
       "sections": {
         "overviewTitle": "Identity overview"
@@ -1472,7 +1477,6 @@
           "recordsPending": "Metric pending records",
           "metricUnavailable": "Metric pending",
           "commands": "{count}/{total, plural, one {# command} other {# commands}}",
-          "capability": "Read capability:",
           "openLane": "Open lane",
           "openCommands": "Open commands",
           "permissionRequired": "Read permission required."
@@ -1517,7 +1521,6 @@
       "quickActionsEmpty": "No quick actions available for this scope.",
       "actionAllowed": "Allowed",
       "actionRestricted": "Restricted",
-      "actionCapabilityLabel": "Capability:",
       "actionStart": "Start request",
       "modulesTitle": "Modules",
       "modulesEmpty": "Navigation modules load once capabilities are assigned.",
@@ -3213,6 +3216,7 @@
         "goHome": "Go to overview"
       },
       "empty": {
+        "title": "No shipments yet.",
         "description": "Shipments linked to your account will appear here.",
         "searchTitle": "No matching shipments found.",
         "searchDescription": "Check the reference or clear the search to view all your shipments."

@@ -32,7 +32,8 @@ import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { Chip } from '@/components/Chip';
 import { pushToast } from '@/components/toastStore';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
-import { englishT, fill, useI18n, type Translate } from '@/lib/i18n';
+import { englishT, fill, fillNodes, useI18n, type Translate } from '@/lib/i18n';
+import { pushUrlParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
 import {
@@ -218,6 +219,15 @@ function codEntryLifecycle(status: unknown): CodEntryLifecycleMetadata | null {
   return row.metadata ?? null;
 }
 
+// Summary tiles that filter the reconciliation rows, synced to `?kpi=` (#2580).
+// A UI filter over the loaded rows; totals still come from the summary RPC.
+const COD_KPI_PARAM = 'kpi';
+const COD_KPI_FILTERS = ['unremitted', 'variance', 'over_sla'] as const;
+type CodKpiFilter = (typeof COD_KPI_FILTERS)[number];
+function parseCodKpiFilter(value: string | null): CodKpiFilter | null {
+  return COD_KPI_FILTERS.find((filter) => filter === value) ?? null;
+}
+
 export function CodModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.COD_READ);
@@ -236,6 +246,7 @@ export function CodModule() {
     [activeTenantId],
   );
   const now = useMemo(() => new Date(), []);
+  const kpiFilter = parseCodKpiFilter(readUrlParam(COD_KPI_PARAM, useUrlSource()));
   const drawer = useDrawer();
   const modal = useModal();
   const actionLocks = useRef<Set<string>>(new Set());
@@ -403,10 +414,8 @@ export function CodModule() {
 
   const rows = rawEntries ?? [];
 
-  // W17-1 — derived sums via canonical metadata helpers (no top-level
   const collectedPct = expected > 0 ? Math.round((collected / expected) * 100) : 0;
   const remittedPct = expected > 0 ? Math.round((remitted / expected) * 100) : 0;
-
   const aggregateVariance = varianceState(expected, collected, varianceToleranceSar);
 
   function openShipment(r: CodEntryRow) {
@@ -430,6 +439,28 @@ export function CodModule() {
   function outstandingRemittanceOf(row: CodEntryRow): number {
     return Math.max(collectedOf(row) - remittedOf(row), 0);
   }
+
+  // Same rule as the aging chip: statuses that hide the chip are never over SLA.
+  function isOverSla(row: CodEntryRow): boolean {
+    if (codEntryLifecycle(statusOf(row))?.suppress_aging_chip === true) return false;
+    return ageOf(row)?.tone === 'danger';
+  }
+
+  function matchesKpiFilter(row: CodEntryRow, filter: CodKpiFilter): boolean {
+    if (filter === 'unremitted') return outstandingRemittanceOf(row) > 0;
+    if (filter === 'variance') return varianceState(expectedOf(row), collectedOf(row), varianceToleranceSar ?? 0).tone !== 'good';
+    return isOverSla(row);
+  }
+
+  const visibleRows = kpiFilter ? rows.filter((row) => matchesKpiFilter(row, kpiFilter)) : rows;
+  const overSlaCount = rows.filter(isOverSla).length;
+  const kpiFilterLabels: Record<CodKpiFilter, string> = {
+    unremitted: t('cod.kpi.unremitted'),
+    variance: t('cod.kpi.variance'),
+    over_sla: t('cod.kpi.overSla'),
+  };
+  const toggleKpiFilter = (filter: CodKpiFilter | null) =>
+    pushUrlParam(COD_KPI_PARAM, filter && filter !== kpiFilter ? filter : null);
 
   function codTenantActionDisabledReason(row: CodEntryRow): string | undefined {
     const rowTenantId = textOf(row.organization_id);
@@ -1227,24 +1258,28 @@ export function CodModule() {
         pills={pills}
       />
 
-      <div className="kpi-strip">
+      <div className="kpi-strip kpi-strip--compact" role="group" aria-label={t('cod.kpi.filterGroup')}>
         <KPICard
           label={t('cod.columns.expected')}
           value={fmtCurrency(expected)}
           tone="neutral"
-          delta={t('cod.kpi.expectedDelta')}
+          delta={fillNodes(t('cod.kpi.expectedRates'), {
+            collected: <bdi>{fmtNumber(collectedPct / 100, { style: 'percent' })}</bdi>,
+            remitted: <bdi>{fmtNumber(remittedPct / 100, { style: 'percent' })}</bdi>,
+          })}
+          pressed={!kpiFilter}
+          onToggle={() => toggleKpiFilter(null)}
         />
         <KPICard
-          label={t('cod.columns.collected')}
-          value={fmtCurrency(collected)}
-          tone="good"
-          delta={fmtNumber(collectedPct / 100, { style: 'percent' })}
-        />
-        <KPICard
-          label={t('cod.columns.remitted')}
-          value={fmtCurrency(remitted)}
-          tone="info"
-          delta={fmtNumber(remittedPct / 100, { style: 'percent' })}
+          label={t('cod.kpi.unremitted')}
+          value={fmtCurrency(collected - remitted)}
+          tone={collected - remitted > 0 ? 'warn' : 'good'}
+          delta={fillNodes(t('cod.kpi.unremittedDelta'), {
+            collected: <bdi>{fmtCurrency(collected)}</bdi>,
+            remitted: <bdi>{fmtCurrency(remitted)}</bdi>,
+          })}
+          pressed={kpiFilter === 'unremitted'}
+          onToggle={() => toggleKpiFilter('unremitted')}
         />
         <KPICard
           label={t('cod.kpi.variance')}
@@ -1261,15 +1296,47 @@ export function CodModule() {
               ? t('cod.kpi.exceeded')
               : fill(t('cod.kpi.tolerance'), { amount: fmtCurrency(varianceToleranceSar) })
           }
+          pressed={kpiFilter === 'variance'}
+          onToggle={() => toggleKpiFilter('variance')}
+        />
+        <KPICard
+          label={t('cod.kpi.overSla')}
+          value={isLoading ? '—' : fmtNumber(overSlaCount)}
+          tone={isLoading ? 'neutral' : overSlaCount > 0 ? 'danger' : 'good'}
+          delta={fill(t('cod.kpi.overSlaDelta'), {
+            sla: fmtNumber(handoverSlaHours, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' }),
+          })}
+          pressed={kpiFilter === 'over_sla'}
+          onToggle={() => toggleKpiFilter('over_sla')}
         />
       </div>
+
+      {kpiFilter ? (
+        <div className="kpi-filter-bar">
+          <span className="kpi-filter-bar__text">
+            {fillNodes(t('cod.kpi.filterActive'), {
+              filter: <strong>{kpiFilterLabels[kpiFilter]}</strong>,
+              shown: fmtNumber(visibleRows.length),
+              total: fmtNumber(rows.length),
+            })}
+          </span>
+          <Button
+            label={t('cod.kpi.clearFilter')}
+            iconName="x"
+            kind="ghost"
+            size="sm"
+            className="kpi-filter-bar__clear"
+            onClick={() => toggleKpiFilter(null)}
+          />
+        </div>
+      ) : null}
 
       {isLoading ? (
         <StateView kind="loading" />
       ) : (
         <DataTable<CodEntryRow>
           columns={columns}
-          rows={rows}
+          rows={visibleRows}
           viewKey="cod"
           entityKind="cod_entry"
           getRowClass={(r) => {

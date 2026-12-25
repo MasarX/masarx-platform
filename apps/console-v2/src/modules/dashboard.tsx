@@ -321,7 +321,8 @@ export function DashboardModule() {
         actions={[
           <Button
             key="palette"
-            label={t('dashboard.toolbar.openPalette')}
+            // The shortcut keeps its typing order in RTL (#2599).
+            label={<>{t('dashboard.toolbar.openPalette')}{' · '}<bdi dir="ltr">⌘K</bdi></>}
             iconName="cmd"
             kind="primary"
             onClick={() => {
@@ -492,7 +493,7 @@ export function WorkCountsStrip() {
   if (tiles.length === 0) {
     const first = pages.find((page) => page.routePath && page.routePath !== '/');
     return (
-      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ padding: '0 0 12px' }}>
+      <p className="state__hint" data-testid="dashboard-work-view-only" style={{ maxWidth: '100%', padding: '12px 16px' }}>
         {t('dashboard.work.noCounts')}
         {first ? (
           <>

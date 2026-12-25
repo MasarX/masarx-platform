@@ -41,14 +41,19 @@ html[lang="ar"] { --font-sans: var(--font-sans-ar); }
 html {
   --bg: rgb(var(--ui-paper));
   --text: rgb(var(--ui-ink));
+  --muted: rgb(var(--ui-muted));
+  --surface: rgb(var(--ui-surface));
+  --surface-strong: rgb(var(--ui-surface));
+  --border: rgb(var(--ui-border));
+  --brand-text: rgb(var(--ui-accent));
   --focus-ring: rgb(var(--ui-accent));
 }
 
 html[data-variant="ai"] {
   --brand: rgb(var(--ui-accent));
-  --accent: #818CF8;
-  --accent-2: #10B981;
-  --btn-primary-text: #ffffff;
+  --accent: rgb(var(--ui-accent-hover));
+  --accent-2: rgb(var(--ui-success));
+  --btn-primary-text: rgb(var(--ui-accent-ink));
   --hero-wash:
     radial-gradient(1200px 620px at 10% 0%, color-mix(in srgb, var(--brand) var(--wash-1), transparent), transparent),
     radial-gradient(900px 520px at 90% 20%, color-mix(in srgb, var(--accent) var(--wash-2), transparent), transparent),
@@ -56,15 +61,10 @@ html[data-variant="ai"] {
 }
 
 html[data-theme="light"] {
-  --surface: rgba(255, 255, 255, 0.92);
-  --surface-strong: rgb(var(--ui-surface));
-  --muted: #546275;
-  --brand-text: var(--brand);
-  --border: rgba(79, 70, 229, 0.10);
-  --tint-1: rgba(79, 70, 229, 0.03);
-  --tint-2: rgba(79, 70, 229, 0.06);
-  --grid-a: rgba(79, 70, 229, 0.06);
-  --grid-b: rgba(79, 70, 229, 0.03);
+  --tint-1: color-mix(in srgb, var(--brand) 3%, transparent);
+  --tint-2: color-mix(in srgb, var(--brand) 6%, transparent);
+  --grid-a: color-mix(in srgb, var(--brand) 6%, transparent);
+  --grid-b: color-mix(in srgb, var(--brand) 3%, transparent);
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.06);
   --shadow-md: 0 2px 4px rgba(0,0,0,0.04), 0 12px 40px rgba(0,0,0,0.08);
   --grid-opacity: 0.10;
@@ -74,17 +74,10 @@ html[data-theme="light"] {
 }
 
 html[data-theme="dark"] {
-  --brand: #4F46E5;
-  --surface: rgba(15, 23, 42, 0.80);
-  --surface-strong: #111827;
-  --muted: rgba(241, 245, 249, 0.65);
-  /* --brand on dark surfaces is under 3:1, so brand-colored text uses the lighter accent (#423). */
-  --brand-text: var(--accent);
-  --border: rgba(79, 70, 229, 0.18);
-  --tint-1: rgba(79, 70, 229, 0.06);
-  --tint-2: rgba(79, 70, 229, 0.10);
-  --grid-a: rgba(79, 70, 229, 0.10);
-  --grid-b: rgba(79, 70, 229, 0.05);
+  --tint-1: color-mix(in srgb, var(--brand) 6%, transparent);
+  --tint-2: color-mix(in srgb, var(--brand) 10%, transparent);
+  --grid-a: color-mix(in srgb, var(--brand) 10%, transparent);
+  --grid-b: color-mix(in srgb, var(--brand) 5%, transparent);
   --shadow-sm: 0 1px 3px rgba(0,0,0,0.20), 0 8px 24px rgba(0,0,0,0.30);
   --shadow-md: 0 2px 4px rgba(0,0,0,0.20), 0 12px 40px rgba(0,0,0,0.35);
   --grid-opacity: 0.30;
@@ -243,8 +236,8 @@ html[data-theme="dark"] .brand-mark { filter: brightness(0) invert(1); }
   padding: 8px 10px;
   border-radius: var(--radius-pill);
 }
-.nav a:hover { background: rgba(79, 70, 229, 0.08); text-decoration: none; }
-.nav a[aria-current="true"] { background: rgba(79, 70, 229, 0.10); color: var(--text); }
+.nav a:hover { background: color-mix(in srgb, var(--brand) 8%, transparent); text-decoration: none; }
+.nav a[aria-current="true"] { background: color-mix(in srgb, var(--brand) 10%, transparent); color: var(--text); }
 
 .header-actions { display: inline-flex; align-items: center; gap: 10px; }
 
@@ -1302,7 +1295,7 @@ html[data-motion="off"], html[data-motion="off"] *, html[data-motion="off"] *::b
     border-radius: var(--radius-md);
     font-size: 16px;
   }
-  .nav a:hover { background: rgba(79, 70, 229, 0.08); }
+  .nav a:hover { background: color-mix(in srgb, var(--brand) 8%, transparent); }
 
   .hero-grid { grid-template-columns: 1fr; }
   .grid-2 { grid-template-columns: 1fr; }
@@ -2390,6 +2383,42 @@ button.pod-thumb {
 .track-feedback-done-comment {
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+/* --- Contact support or the courier (#412): the form stays shown and holds the card's one status region --- */
+.track-contact,
+.track-contact-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.track-contact-live {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.track-contact-intro {
+  margin: 0;
+  color: var(--muted);
+}
+
+.track-contact .choice {
+  min-block-size: 44px;
+}
+
+.track-contact .choice:has(input:disabled) {
+  border-style: dashed;
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.track-contact .choice:has(input:disabled) > span > span {
+  color: var(--muted);
+}
+
+.track-contact h3[tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .track-option-card {

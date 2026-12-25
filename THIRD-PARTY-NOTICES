@@ -305,9 +305,13 @@ Package | Version | Declared terms
 @floating-ui/dom | 1.8.0 | MIT
 @floating-ui/react-dom | 2.1.9 | MIT
 @floating-ui/utils | 0.2.12 | MIT
+@fontsource/geist | 5.3.1 | OFL-1.1
+@fontsource/geist-mono | 5.3.1 | OFL-1.1
 @fontsource/ibm-plex-mono | 5.3.0 | OFL-1.1
+@fontsource/ibm-plex-sans-arabic | 5.3.1 | OFL-1.1
 @fontsource/inter | 5.3.0 | OFL-1.1
 @fontsource/noto-sans-arabic | 5.3.0 | OFL-1.1
+@fontsource/readex-pro | 5.3.1 | OFL-1.1
 @formatjs/fast-memoize | 3.1.7 | MIT
 @formatjs/icu-messageformat-parser | 3.5.23 | MIT
 @formatjs/icu-skeleton-parser | 2.1.13 | MIT
@@ -1030,7 +1034,7 @@ available-typed-arrays | 1.0.7 | MIT
 await-lock | 2.2.2 | MIT
 axe-core | 4.14.1 | MPL-2.0
 axe-core | 4.9.1 | MPL-2.0
-axios | 1.20.0 | MIT
+axios | 1.21.0 | MIT
 axobject-query | 4.1.0 | Apache-2.0
 b4a | 1.9.1 | Apache-2.0
 babel-dead-code-elimination | 1.0.12 | MIT
@@ -1206,7 +1210,6 @@ css-select | 5.2.2 | BSD-2-Clause
 css-tree | 1.1.3 | MIT
 css-what | 8.1.0 | BSD-2-Clause
 css.escape | 1.5.1 | MIT
-cssesc | 3.0.0 | MIT
 cssom | 0.3.8 | MIT
 cssom | 0.5.0 | MIT
 cssstyle | 2.3.0 | MIT
@@ -1981,7 +1984,7 @@ postcss-modules-local-by-default | 4.2.0 | MIT
 postcss-modules-scope | 3.2.1 | ISC
 postcss-modules-values | 4.0.0 | ISC
 postcss-nested | 6.2.0 | MIT
-postcss-selector-parser | 7.1.6 | MIT
+postcss-selector-parser | 7.1.8 | MIT
 postcss-value-parser | 4.2.0 | MIT
 postgres | 3.4.9 | Unlicense
 postgres-array | 2.0.0 | MIT

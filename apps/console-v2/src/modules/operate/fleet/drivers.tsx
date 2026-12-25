@@ -1136,9 +1136,8 @@ export function DriversModule() {
             key="driver-applications"
             className="btn btn--ghost"
             href="/operate/fleet/driver-applications"
-            aria-label={t('fleetDrivers.actions.reviewApplicationsLabel')}
           >
-            {t('fleetDrivers.actions.reviewApplications')}
+            {t('fleetDrivers.actions.reviewApplicationsLabel')}
           </a>,
         ]}
       />
@@ -1147,8 +1146,6 @@ export function DriversModule() {
       <div
         className="kpi-strip"
         style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
           gap: '12px',
           padding: '8px 0 12px',
         }}

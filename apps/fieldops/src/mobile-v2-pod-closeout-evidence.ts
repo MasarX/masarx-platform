@@ -49,6 +49,8 @@ function normalizeUuidList(value: ReadonlyArray<string> | null | undefined): Rea
 }
 
 export function extractMobileV2BoxNumberFromBarcode(code: string): number | null {
+  // A code without a box suffix is the tracking number, which can be all digits.
+  if (!code.includes(":")) return null;
   const suffix = code.trim().split(":").pop() ?? "";
   if (!/^[1-9][0-9]*$/.test(suffix)) return null;
   const parsed = Number(suffix);

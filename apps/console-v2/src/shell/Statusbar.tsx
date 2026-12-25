@@ -322,8 +322,8 @@ export function Statusbar({
   const lastSync = liveStatus?.syncedAt || state.lastSync;
   const syncedAgo = lastSync ? fmtRelative(lastSync) : null;
 
-  const navigateTo = (path: string) => {
-    router.navigate({ to: path as never });
+  const navigateTo = (path: string, search?: Record<string, string>) => {
+    router.navigate({ to: path as never, ...(search ? { search: search as never } : {}) });
   };
 
   const handleRefresh = () => {
@@ -377,7 +377,7 @@ export function Statusbar({
 
         {liveStatus ? (
           // aria-hidden: the page's LiveChip is the only connection live region.
-          <span className="status-seg" aria-hidden="true" data-testid="statusbar-realtime">
+          <span className="status-seg status-seg--live" aria-hidden="true" data-testid="statusbar-realtime">
             <span className="status-seg__dot" data-tone={LIVE_TONE[liveStatus.state]} />
             <span className="status-seg__value">
               {liveStatus.state === 'not-configured'
@@ -392,11 +392,14 @@ export function Statusbar({
           type="button"
           data-testid="statusbar-exceptions"
           title={t('shell.status.exceptionsTitle')}
-          onClick={() => navigateTo('/operate/exceptions')}
+          onClick={() => navigateTo('/operate/exceptions', { sla: 'overdue' })}
         >
           <span className="status-seg__icon" aria-hidden="true">⚠</span>
-          <span className="status-seg__value mono">
-            {fill(t('shell.status.exceptions'), { ndr: metrics.ndrTasks, atRisk: metrics.atRiskTasks })}
+          {/* Each count stays with its own label in either direction (#2599). */}
+          <span className="status-seg__value">
+            <bdi>{fill(t('shell.status.exceptionsNdr'), { n: metrics.ndrTasks })}</bdi>
+            {' · '}
+            <bdi>{fill(t('shell.status.exceptionsAtRisk'), { n: metrics.atRiskTasks })}</bdi>
           </span>
         </button>
 
@@ -417,14 +420,14 @@ export function Statusbar({
 
       <div id="statusbar-details" className="statusbar__details" data-testid="statusbar-details">
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.telemetryTitle')}
           onClick={handleLink}
         >
           <span className="status-seg__dot" aria-hidden="true" data-tone="good" />
-          <span className="status-seg__label mono">{t('shell.status.telemetry')}</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__label">{t('shell.status.telemetry')}</span>
+          <span className="status-seg__value">
             {formatProviderTelemetryLatency(
               {
                 canRead: canReadProviderHealth,
@@ -438,13 +441,13 @@ export function Statusbar({
         </button>
 
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.healthTitle')}
           onClick={() => navigateTo('/integrations/health')}
         >
           <span className="status-seg__icon" aria-hidden="true">⚡</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__value">
             {formatProviderTelemetryHealth(
               {
                 canRead: canReadProviderHealth,
@@ -464,23 +467,23 @@ export function Statusbar({
           onClick={() => navigateTo('/integrations/intake')}
         >
           <span className="status-seg__icon" aria-hidden="true">↻</span>
-          <span className="status-seg__value mono">
+          <span className="status-seg__value">
             {fill(t('shell.status.outbox'), { queued: metrics.queuedComms, synced: syncedAgo ?? '—' })}
           </span>
         </button>
 
         <button
-          className="status-seg"
+          className="status-seg statusbar__extra"
           type="button"
           title={t('shell.status.runsTitle')}
           onClick={() => navigateTo('/workflows/runs')}
         >
           <span className="status-seg__icon" aria-hidden="true">▷</span>
-          <span className="status-seg__value mono">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
+          <span className="status-seg__value">{tCount('shell.status.runs', metrics.activeWorkflowRuns)}</span>
         </button>
 
         <span
-          className="status-evidence mono"
+          className="status-evidence statusbar__extra"
           role="button"
           tabIndex={0}
           title={t('shell.status.evidenceTitle')}
@@ -501,13 +504,13 @@ export function Statusbar({
         </span>
 
         <button
-          className="status-seg"
+          className="status-seg status-seg--fresh"
           type="button"
           title={t('shell.status.freshnessTitle')}
           onClick={handleRefresh}
         >
           <span className="status-seg__icon" aria-hidden="true">⟳</span>
-          <span className="status-seg__value mono">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
+          <span className="status-seg__value">{fill(t('shell.status.asOf'), { time: state.lastSync ? fmtTime(state.lastSync) : '—' })}</span>
         </button>
 
         <button
@@ -517,7 +520,10 @@ export function Statusbar({
           title={t('shell.status.shortcutsTitle')}
           onClick={onOpenShortcuts}
         >
-          <span className="status-seg__value mono">⌘K · ?</span>
+          {/* Key names stay in typing order in RTL (#2599). */}
+          <span className="status-seg__value">
+            <bdi dir="ltr">⌘K</bdi>{' · '}<bdi>?</bdi>
+          </span>
         </button>
       </div>
     </footer>

@@ -235,9 +235,9 @@ test('the signed-in shards together run every suite once, each on its own dispos
     byShard[shardOf(step)[0]].push(step.id);
   }
   expect(byShard).toEqual({
-    fieldops: ['journey'],
+    fieldops: ['journey', 'delivery_journey_ar'],
     portal: ['portal-journeys', 'portal-shipment-detail'],
-    console: ['console-label-print', 'shipments', 'tenant_invite', 'console_readiness'],
+    console: ['console-label-print', 'shipments', 'tenant_invite', 'console_readiness', 'delivery_journey_en'],
   });
   expect(shardOf(fieldops.steps.find(step => step.name === 'Upload FieldOps driver evidence'))).toEqual(['fieldops']);
 
@@ -248,6 +248,18 @@ test('the signed-in shards together run every suite once, each on its own dispos
       expect([[], shardOf(step)]).toContainEqual(shardOf(byId[id]));
     }
   }
+});
+
+test('the delivery journey runs the same commands in both languages before the backend is disposed of', () => {
+  const { steps } = parse(read('.github/workflows/signed-in-browser.yml')).jobs.fieldops;
+  const [ar, en] = ['ar', 'en'].map(language => steps.find(step => step.id === `delivery_journey_${language}`));
+  expect([ar.env.JOURNEY_LOCALE, en.env.JOURNEY_LOCALE]).toEqual(['ar', 'en']);
+  expect(ar.run).toBe(en.run);
+  expect(ar.run).toContain('node scripts/ci-hosted/delivery-journey-fixture.cjs');
+  expect(steps.find(step => step.id === 'journey_build').env.NEXT_PUBLIC_LOCALE).toBe('ar');
+  expect(steps.find(step => step.id === 'shipment_build').env.NEXT_PUBLIC_LOCALE).toBe('en');
+  const teardown = steps.findIndex(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
+  expect(Math.max(steps.indexOf(ar), steps.indexOf(en))).toBeLessThan(teardown);
 });
 
 test('the strict verifier does not call the disposable-only spec', () => {

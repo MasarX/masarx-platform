@@ -68,3 +68,37 @@ test.each([
   act(() => input.blur());
   expect(screen.queryByTestId("pod-otp-focus-ring")).toBeNull();
 });
+
+const podScreen = (method: "otp" | "photo" | "id", props: Partial<React.ComponentProps<typeof MobileV2PodScreen>> = {}) => (
+  <MobileV2PodScreen
+    theme={MOBILE_V2_THEMES.hivis}
+    policy={{ ...MOBILE_V2_POD_DEFAULT_POLICY, methods: [method] }}
+    failSheetOpen={false}
+    onCloseFailSheet={noop}
+    onExit={noop}
+    onCommit={noop}
+    onSubmitFail={noop}
+    {...props}
+  />
+);
+
+test("the OTP step calls the customer, and offers no call without a phone", () => {
+  const onCallCustomer = jest.fn();
+  const view = render(podScreen("otp", { onCallCustomer }));
+  fireEvent.click(screen.getByText(EN_STRINGS.pod.callCustomer));
+  expect(onCallCustomer).toHaveBeenCalledTimes(1);
+  view.rerender(podScreen("otp"));
+  expect(screen.queryByText(EN_STRINGS.pod.callCustomer)).toBeNull();
+});
+
+test("the photo step says geo-tagged only when the registered photo has a position", () => {
+  const photo = { artifactId: "a1", kind: "photo", method: "photo", capturedAt: "2026-12-24T10:00:00Z" } as const;
+  const view = render(podScreen("photo"));
+  expect(screen.queryByText(EN_STRINGS.pod.geoTagged)).toBeNull();
+  view.unmount();
+  const noPosition = render(podScreen("photo", { initialArtifacts: [photo] }));
+  expect(screen.queryByText(EN_STRINGS.pod.geoTagged)).toBeNull();
+  noPosition.unmount();
+  render(podScreen("photo", { initialArtifacts: [{ ...photo, location: { lat: 24.7, lng: 46.6, accuracy_m: 12 } }] }));
+  expect(screen.getByText(EN_STRINGS.pod.geoTagged)).toBeInTheDocument();
+});
