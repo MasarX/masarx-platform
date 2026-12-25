@@ -715,6 +715,8 @@ interface UserRow {
   id: string;
   full_name?: string | null;
   email?: string | null;
+  status?: string | null;
+  access_scope_type?: string | null;
 }
 
 export function ReviewQueueModule() {
@@ -783,6 +785,14 @@ export function ReviewQueueModule() {
   // body instead of falling through to FE-fictional rows.
   const usersQuery = useResourceList<UserRow>('users', undefined, taskReadQueryOptions);
   const usersList = useMemo<UserRow[]>(() => usersQuery.data?.rows ?? [], [usersQuery.data?.rows]);
+  /** The server gives tasks only to active staff, never to client or sender users. */
+  const staff = useMemo(
+    () =>
+      usersList.filter(
+        (row) => (row.status ?? 'active') === 'active' && !['client', 'sender'].includes(row.access_scope_type ?? '')
+      ),
+    [usersList]
+  );
   /** A person's name. A system actor or an unknown person keeps a short reference. */
   function who(id: unknown): string {
     const raw = stringFromUnknown(id);
@@ -1538,7 +1548,7 @@ export function ReviewQueueModule() {
   );
 
   function openAssignPicker(taskRow: Task) {
-    if (usersList.length === 0) {
+    if (staff.length === 0) {
       modal.open({
         title: t('workflowReviewQueue.reviewQueueModule.assignToUser'),
         body: (
@@ -1556,7 +1566,7 @@ export function ReviewQueueModule() {
       });
       return;
     }
-    let pickedId = usersList[0]!.id;
+    let pickedId = staff[0]!.id;
     modal.open({
       title: t('workflowReviewQueue.reviewQueueModule.assignToUser'),
       body: (
@@ -1569,7 +1579,7 @@ export function ReviewQueueModule() {
               pickedId = e.target.value;
             }}
           >
-            {usersList.map((u) => (
+            {staff.map((u) => (
               <option key={u.id} value={u.id}>
                 {personOption(u)}
               </option>
@@ -1724,7 +1734,7 @@ export function ReviewQueueModule() {
       pushToast(t('workflowReviewQueue.reviewQueueModule.noTasksSelected'), 'info');
       return;
     }
-    if (usersList.length === 0) {
+    if (staff.length === 0) {
       modal.open({
         title: t('workflowReviewQueue.reviewQueueModule.reassignSelectedTo'),
         body: (
@@ -1742,7 +1752,7 @@ export function ReviewQueueModule() {
       });
       return;
     }
-    let pickedId = usersList[0]!.id;
+    let pickedId = staff[0]!.id;
     modal.open({
       title: t('workflowReviewQueue.reviewQueueModule.reassignSelectedTo'),
       body: (
@@ -1755,7 +1765,7 @@ export function ReviewQueueModule() {
               pickedId = e.target.value;
             }}
           >
-            {usersList.map((u) => (
+            {staff.map((u) => (
               <option key={u.id} value={u.id}>
                 {personOption(u)}
               </option>
@@ -3131,7 +3141,7 @@ export function ReviewQueueModule() {
         <DeferredDialog load={loadNewTask} onClose={() => setCreatingTask(false)}>
           {(views) => (
             <views.NewTaskDrawer
-              people={usersList.map((row) => ({ id: row.id, name: personOption(row) }))}
+              people={staff.map((row) => ({ id: row.id, name: personOption(row) }))}
               onClose={() => setCreatingTask(false)}
               onCreated={(taskId) => {
                 setCreatingTask(false);

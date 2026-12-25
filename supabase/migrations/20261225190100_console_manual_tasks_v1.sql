@@ -6,7 +6,7 @@
 -- sender (a client or sender link would show the task in the Portal).
 --
 -- Effective grants: EXECUTE to authenticated and service_role on the three api wrappers and their public
--- functions below. create_task_as_service_v1 is internal: no role can call it. api.tasks_controls_v1 keeps its grants.
+-- functions below. create_task_as_service_v1 and task_assignee_allowed_v1 are internal: no role can call them. api.tasks_controls_v1 keeps its grants.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path TO public, extensions, pg_temp;
@@ -40,6 +40,20 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.create_task_as_service_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+
+-- Who can be given a task: active staff of its organization, drivers included. A client or sender user cannot open one.
+CREATE FUNCTION public.task_assignee_allowed_v1(p_user_id uuid, p_organization_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path TO public, pg_temp
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.users u
+    WHERE u.id = p_user_id AND u.organization_id = p_organization_id
+      AND lower(COALESCE(NULLIF(btrim(u.status), ''), 'active')) = 'active'
+      AND lower(COALESCE(NULLIF(btrim(u.access_scope_type), ''), 'tenant')) NOT IN ('client', 'sender'));
+$function$;
+REVOKE ALL ON FUNCTION public.task_assignee_allowed_v1(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- The task types and queues a person may pick, from the tenant's task type catalog.
 CREATE FUNCTION public.ui_get_manual_task_options_v1()
@@ -134,9 +148,7 @@ BEGIN
   IF v_queue IS NOT NULL AND NOT (v_options->'queues' ? v_queue) AND v_queue IS DISTINCT FROM v_type->>'default_queue_key' THEN
     RAISE EXCEPTION 'manual_task_queue_not_allowed' USING ERRCODE = '22023';
   END IF;
-  IF p_assigned_to IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM public.users u WHERE u.id = p_assigned_to AND u.organization_id = v_org
-  ) THEN
+  IF p_assigned_to IS NOT NULL AND NOT public.task_assignee_allowed_v1(p_assigned_to, v_org) THEN
     RAISE EXCEPTION 'manual_task_assignee_forbidden' USING ERRCODE = '42501';
   END IF;
 
