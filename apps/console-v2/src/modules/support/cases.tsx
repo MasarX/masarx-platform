@@ -68,8 +68,10 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readUrlParam } from '@/lib/url-params';
 import { ViewTabs } from '@/modules/customers/view-tabs';
 import { SlaClock } from './sla-clock';
+import { SupportTabs, useSupportView } from './support-tabs';
 import { useStackedScroll } from './use-stacked-scroll';
 import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
@@ -806,7 +808,19 @@ function caseInQueue(
 
 // ─── Module ────────────────────────────────────────────────────────────────
 
+const ChangeRequests = lazy(() => import('./change-requests').then((m) => ({ default: m.ChangeRequests })));
+
 export function SupportCasesModule() {
+  const view = useSupportView();
+  if (view === 'cases') return <SupportCasesQueue />;
+  return (
+    <Suspense fallback={<StateView kind="loading" />}>
+      <ChangeRequests />
+    </Suspense>
+  );
+}
+
+function SupportCasesQueue() {
   const { t, tCount } = useI18n();
   const { scope, user } = useIdentity();
   const drawer = useDrawer();
@@ -1056,7 +1070,7 @@ export function SupportCasesModule() {
   const { paneRef: threadPaneRef, scrollIfStacked } = useStackedScroll();
 
   // ─── Active case selection ──────────────────────────────────────────────
-  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(() => readUrlParam('case'));
   const [pendingReadback, setPendingReadback] = useState<PendingSupportReadback | null>(null);
   const [mutationReadback, setMutationReadback] = useState<SupportMutationReadback | null>(null);
   // #2582 — a shipment's low-rating follow-up link opens this form once, pre-linked.
@@ -1104,12 +1118,12 @@ export function SupportCasesModule() {
         setActiveCaseId(first.id);
       }
     }
-    if (activeCaseId && !filteredCases.some((c) => c.id === activeCaseId)) {
+    if (activeCaseId && !casesLoading && !filteredCases.some((c) => c.id === activeCaseId)) {
       // Active case dropped out of view — reset.
       const first = filteredCases[0];
       setActiveCaseId(first ? first.id : null);
     }
-  }, [filteredCases, activeCaseId]);
+  }, [filteredCases, activeCaseId, casesLoading]);
 
   const activeCase: DecoratedSupportCase | null = useMemo(
     () => decoratedCases.find((c) => c.id === activeCaseId) ?? null,
@@ -1615,6 +1629,7 @@ export function SupportCasesModule() {
           titleAccent={t('supportCases.supportCasesModule.cases')}
           titlePlain={t('supportCases.supportCasesModule.triageQueue')}
         />
+        <SupportTabs active="cases" />
         <StateView
           kind="denied"
           capability={CAP.SUPPORT_READ}
@@ -1632,6 +1647,7 @@ export function SupportCasesModule() {
           titlePlain={t('supportCases.supportCasesModule.triageQueue')}
           pills={pills}
         />
+        <SupportTabs active="cases" />
         <StateView kind="loading" />
       </div>
     );
@@ -1689,6 +1705,8 @@ export function SupportCasesModule() {
           />,
         ]}
       />
+
+      <SupportTabs active="cases" />
 
       {mutationReadback ? <SupportMutationReadbackCard readback={mutationReadback} /> : null}
 

@@ -120,6 +120,25 @@ describe('resolveLegacyConsoleRoute', () => {
     expect(resolveLegacyConsoleRoute('/console/labels/designer')).toBe('/platform/labels');
   });
 
+  it('opens the queue or view that the old page showed, and keeps the rest of the query', () => {
+    expect(resolveLegacyConsoleLocation('/console/operations/exceptions/mis_sort_exceptions', '?page=2')).toEqual({
+      to: '/operate/exceptions',
+      search: '?page=2&queue=mis_sort_exceptions',
+    });
+    for (const page of ['customer-shipment-changes', 'public-tracking-requests']) {
+      expect(resolveLegacyConsoleLocation(`/operations/${page}/`, '?request_outcome=applied')).toEqual({
+        to: '/support/cases',
+        search: '?request_outcome=applied&view=changes',
+      });
+    }
+    expect(hostRedirects.find(({ source }) => source === '/operations/exceptions/:resource')?.destination).toBe(
+      `${legacyOrigin}/operate/exceptions?queue=:resource`,
+    );
+    expect(hostRedirects.find(({ source }) => source === '/operations/public-tracking-requests')?.destination).toBe(
+      `${legacyOrigin}/support/cases?view=changes`,
+    );
+  });
+
   it('fails closed for unknown legacy Console routes', () => {
     expect(resolveLegacyConsoleRoute('/console/unknown/route')).toBeNull();
   });
