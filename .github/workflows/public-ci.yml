@@ -936,7 +936,7 @@ jobs:
       self_gate_ui_2: ${{ matrix.shard == 2 && steps.self_gate.outputs.ui || '' }}
     if: ${{ inputs.suites != 'pgtap' && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
@@ -1087,7 +1087,7 @@ jobs:
         run: node "$RUNNER_TEMP/guards/scripts/ci-hosted/jest.cjs" ui:fieldops
       - name: Install lockfile-selected Chromium
         id: chromium
-        if: ${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
+        if: ${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}
         uses: ./.github/actions/ci-chromium
       - &chromium_install_failure
         name: Report Chromium install failure
@@ -1098,7 +1098,7 @@ jobs:
       - name: Capture signed-in previews
         id: preview-sweep
         timeout-minutes: 15
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 2 && steps.chromium.outcome == 'success' }}
         env:
           FORCE_COLOR: '0'
         run: |
@@ -1133,7 +1133,7 @@ jobs:
       - name: Run Next.js Console and Portal signed-in journeys
         timeout-minutes: 3
         id: console-journeys
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.chromium.outcome == 'success' }}
         env:
           SWEEP_LOCALE: en
           SWEEP_CONSOLE_JOURNEYS: '1'

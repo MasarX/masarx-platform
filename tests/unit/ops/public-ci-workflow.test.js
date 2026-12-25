@@ -584,7 +584,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.strategy.matrix.shard).toEqual([1, 2]);
     expect(jobs.ui.env.JEST_SHARD).toBe(shard);
     expect(jobs.ui.outputs.shard_count).toBe('${{ strategy.job-total }}');
-    expect(jobs.ui['timeout-minutes']).toBe(20);
+    expect(jobs.ui['timeout-minutes']).toBe(16);
     const config = fs.readFileSync(path.resolve(__dirname, '../../../config/tooling/jest.config.ui.js'), 'utf8');
     expect(config).toContain('testEnvironment: "jsdom"');
     expect(config).toContain('runner: "<rootDir>/config/tooling/jest.ui-progress-runner.cjs"');
@@ -602,7 +602,7 @@ unzip() { printf 'unpacked\n'; }
     expect(jobs.ui.steps.find(step => step.name === 'Run FieldOps UI tests').if)
       .toBe("${{ !cancelled() && matrix.shard == 1 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' }}");
     expect(jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
     const typecheckStep = jobs.ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(typecheckStep.run).toContain('for subject in apps/console apps/portal apps/fieldops apps/console-v2; do');
     expect(typecheckStep.run).toContain('node scripts/ci-hosted/tasks.cjs typecheck "$subject" >"$log_file" 2>&1 &');
@@ -705,7 +705,7 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs['signed-in-browser'].if).toBe(browserEvent);
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
-      .toBe("${{ !cancelled() && matrix.shard == 2 && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+      .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
   test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
