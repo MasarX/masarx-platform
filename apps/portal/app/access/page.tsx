@@ -3,7 +3,8 @@ import { portalPage } from "../_kit/portal-page";
 import { AccessUnavailable } from "./_parts/access-unavailable";
 import { MyAccess } from "./_parts/my-access";
 
-const reference = (value: string | null | undefined) => (value?.trim() ? formatReferenceValue(value.trim()) : null);
+const reference = (value: string | null | undefined) =>
+  value?.trim() ? formatReferenceValue(value.trim()) : null;
 
 export default portalPage(({ me }) =>
   me ? (
@@ -24,5 +25,5 @@ export default portalPage(({ me }) =>
     />
   ) : (
     <AccessUnavailable current="mine" testId="portal-access-error" />
-  )
+  ),
 );

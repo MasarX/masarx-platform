@@ -94,6 +94,25 @@
     "title": "Delete {name}?",
     "text": "Labels that use this image will print without it. This cannot be undone."
   },
+  "faultOn": "{items}: {what}",
+  "and": " and ",
+  "faults": {
+    "blocks_overlap": "they overlap",
+    "block_out_of_bounds_top_left": "outside the label",
+    "block_out_of_bounds_bottom_right": "outside the label",
+    "block_outside_section": "outside its section",
+    "block_width_missing": "needs a width",
+    "block_height_missing": "needs a height",
+    "block_dim_invalid": "the size is not valid",
+    "font_size_below_min": "the text is too small to print",
+    "barcode_module_width_below_min": "the barcode is too narrow to scan",
+    "barcode_height_below_min": "the barcode is too short to scan",
+    "blocks_missing": "The label is empty",
+    "page_missing": "The label size is missing",
+    "page_width_invalid": "The label width is not valid",
+    "page_height_invalid": "The label height is not valid",
+    "templates_missing": "The design has no label"
+  },
   "technical": "Technical details",
   "inForce": {
     "design": "Design in use",

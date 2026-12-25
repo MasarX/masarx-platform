@@ -6,7 +6,10 @@ import { hasCapability, resolveCapabilitySet } from "@masarx/ui";
 
 export default portalPage(async ({ me }) => {
   const loaded = await loadPolicy(me);
-  const mayRequest = hasCapability(resolveCapabilitySet(me?.capabilities ?? []), "access_policy.request");
+  const mayRequest = hasCapability(
+    resolveCapabilitySet(me?.capabilities ?? []),
+    "access_policy.request",
+  );
   if (loaded.state !== "ready" || !mayRequest) {
     const denied = loaded.state !== "failed";
     return (
@@ -14,7 +17,11 @@ export default portalPage(async ({ me }) => {
         current="request"
         denied={denied}
         detail={loaded.state === "ready" ? null : loaded.detail}
-        testId={denied ? "portal-access-policy-request-blocked" : "portal-access-policy-request-error"}
+        testId={
+          denied
+            ? "portal-access-policy-request-blocked"
+            : "portal-access-policy-request-error"
+        }
       />
     );
   }

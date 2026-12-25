@@ -15,7 +15,15 @@ export function LabelDesignerPage(props: DesignerProps) {
     <Screen data-testid={`${props.testIdPrefix}-phone`}>
       <PageHead title={t("title")} />
       <Card>
-        <Blank action={can("labels.read") ? <ActionLink href={href("/resources/labels")} kind="main">{t("phone.labels")}</ActionLink> : null}>
+        <Blank
+          action={
+            can("labels.read") ? (
+              <ActionLink href={href("/resources/labels")} kind="main">
+                {t("phone.labels")}
+              </ActionLink>
+            ) : null
+          }
+        >
           <p className="font-medium text-ui-ink">{t("phone.title")}</p>
           <p className="mt-1">{t("phone.next")}</p>
         </Blank>

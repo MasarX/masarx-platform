@@ -7,22 +7,48 @@ import { ActionButton, ActionLink, Notice, PageHead, Screen } from "../../_kit";
 import { usePortal } from "../../_kit/client";
 
 /** Settings could not be read, or this person may not change them. */
-export function SettingsUnavailable({ denied = false, back = false, detail, testId }: { denied?: boolean; back?: boolean; detail?: string | null; testId: string }) {
+export function SettingsUnavailable({
+  denied = false,
+  back = false,
+  detail,
+  testId,
+}: {
+  denied?: boolean;
+  back?: boolean;
+  detail?: string | null;
+  testId: string;
+}) {
   const t = useTranslations("portal.settings.change");
   const { href } = usePortal();
   const router = useRouter();
   const [waiting, start] = React.useTransition();
   return (
     <Screen>
-      <PageHead title={t("title")} back={{ href: href("/settings/readiness"), label: t("back") }} />
+      <PageHead
+        title={t("title")}
+        back={{ href: href("/settings/readiness"), label: t("back") }}
+      />
       <Notice
         data-testid={testId}
         tone={denied ? "info" : "danger"}
         icon={denied ? "key" : "alert"}
         actions={
-          denied
-            ? back ? <ActionLink size="sm" href={href("/settings/request")}>{t("others")}</ActionLink> : null
-            : <ActionButton size="sm" icon="refresh" busy={waiting} onClick={() => start(() => router.refresh())}>{t("retry")}</ActionButton>
+          denied ? (
+            back ? (
+              <ActionLink size="sm" href={href("/settings/request")}>
+                {t("others")}
+              </ActionLink>
+            ) : null
+          ) : (
+            <ActionButton
+              size="sm"
+              icon="refresh"
+              busy={waiting}
+              onClick={() => start(() => router.refresh())}
+            >
+              {t("retry")}
+            </ActionButton>
+          )
         }
       >
         <p className="font-medium">{t(denied ? "denied" : "failed")}</p>

@@ -13,7 +13,11 @@ export default portalPage(async ({ me }) => {
       denied={loaded.state === "denied"}
       detail={loaded.detail}
       actions={<RequestChange />}
-      testId={loaded.state === "denied" ? "portal-access-policy-blocked" : "portal-access-policy-error"}
+      testId={
+        loaded.state === "denied"
+          ? "portal-access-policy-blocked"
+          : "portal-access-policy-error"
+      }
     />
   );
 });

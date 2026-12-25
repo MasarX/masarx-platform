@@ -94,6 +94,25 @@
     "title": "حذف {name}؟",
     "text": "ستُطبع الملصقات التي تستخدم هذه الصورة بدونها. لا يمكن التراجع عن ذلك."
   },
+  "faultOn": "{items}: {what}",
+  "and": " و",
+  "faults": {
+    "blocks_overlap": "يوجد تداخل",
+    "block_out_of_bounds_top_left": "خارج حدود الملصق",
+    "block_out_of_bounds_bottom_right": "خارج حدود الملصق",
+    "block_outside_section": "خارج القسم الخاص به",
+    "block_width_missing": "يحتاج إلى عرض",
+    "block_height_missing": "يحتاج إلى ارتفاع",
+    "block_dim_invalid": "المقاس غير صالح",
+    "font_size_below_min": "النص أصغر من أن يُطبع",
+    "barcode_module_width_below_min": "الباركود أضيق من أن يُمسح",
+    "barcode_height_below_min": "الباركود أقصر من أن يُمسح",
+    "blocks_missing": "الملصق فارغ",
+    "page_missing": "مقاس الملصق ناقص",
+    "page_width_invalid": "عرض الملصق غير صالح",
+    "page_height_invalid": "ارتفاع الملصق غير صالح",
+    "templates_missing": "لا يحتوي التصميم على ملصق"
+  },
   "technical": "تفاصيل تقنية",
   "inForce": {
     "design": "التصميم المستخدم",
