@@ -9,7 +9,9 @@ import { TimeZoneProvider } from "./format";
 
 /** A signed-in Portal page. Client parts read the person, scope, time zone and base path with `usePortal`. */
 export function portalPage<P = DefaultPageProps>(
-  render: (context: AppViewContextWithConfig, props: P) => ReactNode | Promise<ReactNode>
+  render: (context: AppViewContextWithConfig, props: P) => ReactNode | Promise<ReactNode>,
+  /** `authMode: "optional"` for the few pages people may open signed out. */
+  options?: Parameters<typeof withPortalConfig>[1]
 ) {
   return withPortalConfig<P>(async (base, props) => {
     const context = base as AppViewContextWithConfig;
@@ -33,5 +35,5 @@ export function portalPage<P = DefaultPageProps>(
         <TimeZoneProvider value={timeZone}>{await render(context, props)}</TimeZoneProvider>
       </PortalContextProvider>
     );
-  });
+  }, options);
 }

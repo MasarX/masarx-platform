@@ -90,6 +90,8 @@ export type WorkbenchProps<R extends Row> = {
   /** Red edge for failed or overdue rows. */
   alert?: (row: R) => boolean;
   views?: WorkbenchView<R>[];
+  /** View to open when the address names none; the first one otherwise. */
+  defaultView?: string;
   filters?: WorkbenchFilter[];
   groups?: string[];
   /** Side panel body. The panel already shows the title, status and close button. */
@@ -197,7 +199,8 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   }, [change, search, state.q]);
 
   const builtIn = props.views ?? [];
-  const view = builtIn.find((entry) => entry.key === state.view) ?? builtIn[0] ?? null;
+  const firstView = builtIn.find((entry) => entry.key === props.defaultView) ?? builtIn[0] ?? null;
+  const view = builtIn.find((entry) => entry.key === state.view) ?? firstView;
   const sortBy = state.sort;
   const serverFilters = server
     ? buildListFilters({
@@ -264,7 +267,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
       label: filter.options.find((option) => option.value === value)?.label ?? value,
     }))
   );
-  const narrowed = Boolean(state.q || chips.length || (view && view.key !== builtIn[0]?.key));
+  const narrowed = Boolean(state.q || chips.length || (view && view.key !== firstView?.key));
   const saved = prefs.views ?? [];
   const activeSaved =
     saved.find(
