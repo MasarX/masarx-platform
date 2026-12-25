@@ -50,6 +50,7 @@ import {
   type SavedView,
 } from './_review-queue/views';
 import { KeyHints } from './_review-queue/key-hints';
+import { NewTaskDrawer, ReturnToQueue } from './_review-queue/new-task';
 import { useReviewWords } from './_review-queue/words';
 import { RescheduleProposal } from './_review-queue/reschedule-proposal';
 import { useWorkflowWord } from './_shared/words';
@@ -198,6 +199,16 @@ interface TaskActionReadback {
 // pressed state). SSOT lives on the `task_status` lookup row's
 // `metadata.is_snoozed` flag; adding a new snoozed-equivalent status flips a
 // single seed bit instead of touching call sites. AGENTS.md §2/§4/§6.
+/** Finance answers these on the withdrawals list. The server refuses the general task actions for them. */
+function isWithdrawal(task: Task): boolean {
+  return taskTypeValue(task) === 'wallet_withdrawal_request';
+}
+
+// A returned task can go to the same person again. The last change in the key makes that a new assignment.
+function taskRevision(task: Task): string {
+  return typeof task.updated_at === 'string' ? `:${task.updated_at}` : '';
+}
+
 function isTaskSnoozed(status: string): boolean {
   const row = lookupRow('task_status', status) as
     | { metadata?: { is_snoozed?: boolean } }
@@ -765,7 +776,7 @@ export function ReviewQueueModule() {
   const titleOf = (task: Task) => taskSubject(task) || typeName(task);
   const actionsOf = useCallback(
     (task: Task) =>
-      resolveAllowedActions(task).map((action) => ({
+      (isWithdrawal(task) ? [] : resolveAllowedActions(task)).map((action) => ({
         ...action,
         label: words.label('task_action_kind', action.kind),
       })),
@@ -803,6 +814,7 @@ export function ReviewQueueModule() {
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('mine');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [creatingTask, setCreatingTask] = useState(false);
   // Narrow screens show the list or the open task, never both.
   const [taskOpen, setTaskOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -1085,7 +1097,7 @@ export function ReviewQueueModule() {
         const assigned = await assignTask.mutateAsync({
           task_id: taskRow.id,
           assigned_to: me,
-          idempotency_key: `console-review-queue:claim:${taskRow.id}:${me}`,
+          idempotency_key: `console-review-queue:claim:${taskRow.id}:${me}${taskRevision(taskRow)}`,
           notes: 'Claimed from Console V2 review queue',
         });
         patchTask(taskRow.id, taskReadbackPatch(assigned.task) ?? { assigned_to: me });
@@ -1533,7 +1545,7 @@ export function ReviewQueueModule() {
                 const assigned = await assignTask.mutateAsync({
                   task_id: taskRow.id,
                   assigned_to: pickedId,
-                  idempotency_key: `console-review-queue:assign:${taskRow.id}:${pickedId}`,
+                  idempotency_key: `console-review-queue:assign:${taskRow.id}:${pickedId}${taskRevision(taskRow)}`,
                   notes: 'Assigned from Console V2 review queue',
                 });
                 patchTask(taskRow.id, taskReadbackPatch(assigned.task) ?? { assigned_to: pickedId });
@@ -1588,7 +1600,7 @@ export function ReviewQueueModule() {
             assignTask.mutateAsync({
               task_id: taskRow.id,
               assigned_to: me,
-              idempotency_key: `console-review-queue:bulk-claim:${taskRow.id}:${me}`,
+              idempotency_key: `console-review-queue:bulk-claim:${taskRow.id}:${me}${taskRevision(taskRow)}`,
               notes: 'Bulk claimed from Console V2 review queue',
             }),
           ),
@@ -1722,7 +1734,7 @@ export function ReviewQueueModule() {
                     assignTask.mutateAsync({
                       task_id: taskRow.id,
                       assigned_to: pickedId,
-                      idempotency_key: `console-review-queue:bulk-reassign:${taskRow.id}:${pickedId}`,
+                      idempotency_key: `console-review-queue:bulk-reassign:${taskRow.id}:${pickedId}${taskRevision(taskRow)}`,
                       notes: 'Bulk reassigned from Console V2 review queue',
                     }),
                   ),
@@ -2322,6 +2334,14 @@ export function ReviewQueueModule() {
         pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
         actions={[
           <Button
+            key="new-task"
+            label={t('manualTasks.newTask')}
+            iconName="plus"
+            kind="ghost"
+            capability={CAP.TASKS_WRITE}
+            onClick={() => setCreatingTask(true)}
+          />,
+          <Button
             key="bulk-claim"
             label={t('workflowReviewQueue.reviewQueueModule.bulkClaim')}
             iconName="check"
@@ -2648,7 +2668,7 @@ export function ReviewQueueModule() {
                       }}
                     />
                   </div>
-                ) : (
+                ) : isWithdrawal(item) ? null : (
                   <Chip label={t('workflowReviewQueue.reviewQueueModule.noActionsAvailable')} kind="neutral" size="xs" />
                 )}
               </header>
@@ -2672,7 +2692,16 @@ export function ReviewQueueModule() {
                     {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
                   </div>
                   <div className="wf-rq-actions-grid">
-                    {activeTaskActions.length === 0 ? (
+                    {isWithdrawal(item) ? (
+                      <Button
+                        label={t('manualTasks.openWithdrawals')}
+                        kind="ghost"
+                        capability={CAP.FINANCE_READ}
+                        onClick={() =>
+                          navigate({ to: '/finance/settlements', search: { view: 'withdrawals' } as never })
+                        }
+                      />
+                    ) : activeTaskActions.length === 0 ? (
                       <p className="state__hint" style={{ margin: 0 }}>
                         {activeTaskTerminal
                           ? t('workflowReviewQueue.reviewQueueModule.noActionsAvailableFor')
@@ -2748,6 +2777,21 @@ export function ReviewQueueModule() {
                           ? t('workflowReviewQueue.change')
                           : t('workflowReviewQueue.reviewQueueModule.assign2')}
                       </button>
+                      {item.assigned_to ? (
+                        <ReturnToQueue
+                          key={item.id}
+                          taskId={item.id}
+                          revision={String(item.updated_at ?? item.assigned_to)}
+                          person={who(item.assigned_to)}
+                          disabled={!canWriteTasks}
+                          title={
+                            canWriteTasks
+                              ? undefined
+                              : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
+                          }
+                          onReturned={() => refetchTaskQueueReadback()}
+                        />
+                      ) : null}
                     </div>
                     <div className="wf-rq-detail__kv-row">
                       <span className="wf-rq-detail__kv-key">
@@ -3039,6 +3083,17 @@ export function ReviewQueueModule() {
         </section>
       ) : null}
       {narrow ? null : <KeyHints />}
+      {creatingTask ? (
+        <NewTaskDrawer
+          people={usersList.map((row) => ({ id: row.id, name: personOption(row) }))}
+          onClose={() => setCreatingTask(false)}
+          onCreated={(taskId) => {
+            setCreatingTask(false);
+            setActiveFilter('all');
+            setActiveTaskId(taskId);
+          }}
+        />
+      ) : null}
       {modal.node}
     </div>
   );

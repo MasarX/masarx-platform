@@ -23,6 +23,9 @@ The evidence below identifies assertions in the repository. [Issue #300](https:/
 | Home figures | `ui_dashboard_period_figures_v1` counts one tenant's records over a period. It needs a tenant or platform user, and leaves out shipments without `shipments.read`, exceptions without `tasks.read` and runs the caller cannot list. It refuses `anon`, client and sender users and another tenant. | [Home figures pgTAP][home-figures] |
 | Events that start workflows | `ui_list_workflow_events_v1` lists the events and whether each can be changed. It runs with the caller's own access and refuses `anon`. | [Workflow events pgTAP][workflow-events] |
 | FieldOps writes | Rescheduling a stop needs the run's assigned driver with `tasks.read` and `tasks.complete`, or `routes.write` with both. A damage hold needs the assigned driver with `tasks.complete`, or `hold.write`, and a parcel of the tenant. A hold decision needs `hold.write`. The hold queue needs `hold.read` or `hold.write`; without them a user sees only the holds they reported. An incident may only name a stop of the tenant. Client and sender users are refused. | [FieldOps write access pgTAP][fieldops-write] |
+| Tasks added by hand | `create_manual_task_v1`, `ui_get_manual_task_options_v1` and the browser entry of `unassign_task_v1` need `tasks.write` in the caller's own tenant. Only task types the task type catalog marks `manual_create` are allowed, with no linked record, client or sender, and an assignee must belong to the tenant. `create_task_v1` stays out of the browser schema. They refuse `anon`, drivers, client and sender users and another tenant. | [Manual task pgTAP][manual-tasks] |
+| Driver withdrawals | A driver's request becomes a finance task. `ui_list_driver_withdrawals_v1` needs `finance.read`. `decide_driver_withdrawal_v1` and `adjust_driver_wallet_v1` need `finance.write` and refuse the caller's own request or wallet. A request can be marked paid only after approval, and the general task functions cannot close it. They refuse `anon`, drivers, client and sender users and another tenant. | [Driver withdrawal pgTAP][driver-withdrawals] |
+| Driver papers | `ui_list_driver_kyc_v1` needs `fleet.read` and returns no file path. `ui_get_driver_kyc_file_v1` and `review_driver_kyc_v1` need `fleet.write`; nobody reviews their own papers. `ui-resource-download` calls the file function as the caller before it signs a short-lived link. They refuse `anon`, drivers, client and sender users and another tenant. The driver reads the outcome through the existing onboarding readback. | [Driver paper review pgTAP][driver-papers] |
 
 ## Operational data and privileged callers
 
@@ -70,6 +73,8 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [definer-guide]: ../../supabase/tests/pgtap/definer-execute-allowlist.md
 [delivery]: ../../DELIVERY.md#security
 [direct-grants]: ../../supabase/tests/pgtap/0zc_direct_query_contract_grants.sql
+[driver-papers]: ../../supabase/tests/pgtap/0zz_driver_kyc_review_v1.sql
+[driver-withdrawals]: ../../supabase/tests/pgtap/0zz_driver_wallet_withdrawals_v1.sql
 [edge-probe]: ../../tests/unit/qa/verify-dev-edge-startup.test.js
 [edge-registry]: ../../config/edge/functions.json
 [edge-registry-test]: ../../tests/unit/edge/functions-registry.test.js
@@ -86,6 +91,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [label-sender]: ../../tests/integration/label/label-renderer-bundle-sender-scope.test.js
 [manual-resolve]: ../../supabase/tests/pgtap/0zd_manual_review_resolve_capability.sql
 [manual-rls]: ../../tests/integration/rls-manual-review.test.js
+[manual-tasks]: ../../supabase/tests/pgtap/0zz_console_manual_tasks_v1.sql
 [ops-rls]: ../../tests/integration/security/rls-coverage.test.js
 [pickup-reschedule]: ../../supabase/tests/pgtap/0zz_pickup_request_reschedule_v1.sql
 [portal-create]: ../../supabase/tests/pgtap/0zz_portal_sender_shipment_create_v1.sql

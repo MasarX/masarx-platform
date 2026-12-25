@@ -729,7 +729,7 @@ const SHIPMENT_ROUTING_READBACK_RESOURCES = [
   'route_plan_delivery_wave_candidates',
 ] as const;
 
-async function refreshListQueries(qc: QueryClient, resources: string[]) {
+export async function refreshListQueries(qc: QueryClient, resources: string[]) {
   await Promise.all(
     resources.flatMap((resource) => [
       qc.invalidateQueries({ queryKey: ['list', resource], refetchType: 'active' }),
@@ -744,7 +744,7 @@ async function refreshListQueries(qc: QueryClient, resources: string[]) {
   );
 }
 
-async function refreshCompleteListQueries(qc: QueryClient, resources: string[]) {
+export async function refreshCompleteListQueries(qc: QueryClient, resources: string[]) {
   await Promise.all(
     resources.map((resource) =>
       qc.invalidateQueries({ queryKey: ['list', resource, 'complete'], refetchType: 'active' }),

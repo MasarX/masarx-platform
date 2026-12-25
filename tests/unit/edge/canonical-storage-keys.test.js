@@ -176,6 +176,10 @@ test.each([
     ui_get_shipment_pod_asset_download_v1: [{ storage_key: foreignKey, storage_bucket: 'fieldops-evidence' }],
     ui_get_resource_v1: { organization_id: organizationId },
   }],
+  ['a driver paper', '?resource=driver_kyc_file&id=paper', 404, {
+    ui_get_driver_kyc_file_v1: [{ organization_id: organizationId, storage_key: foreignKey, storage_bucket: 'fieldops-evidence' }],
+  }],
+  ['a refused driver paper', '?resource=driver_kyc_file&id=paper', 404, { ui_get_driver_kyc_file_v1: null }],
 ])('UI resource download rejects %s outside the authorized organization', async (_label, query, status, results) => {
   const from = jest.fn();
   const serve = handler('ui-resource-download', async name => ({ data: results[name] }), from);
@@ -184,6 +188,27 @@ test.each([
   }));
   expect(response.status).toBe(status);
   expect(from).not.toHaveBeenCalled();
+});
+
+test('UI resource download signs a driver paper the caller may review', async () => {
+  const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: 'https://storage.example.test/paper' }] }));
+  const from = jest.fn(() => ({ createSignedUrls }));
+  const rpc = jest.fn(async () => ({
+    data: [{
+      organization_id: organizationId, storage_key: `${organizationId}/kyc/paper.jpg`,
+      storage_bucket: 'fieldops-evidence', mime_type: 'image/jpeg',
+    }],
+  }));
+  const response = await handler('ui-resource-download', rpc, from)(
+    new Request('https://example.test/download?resource=driver_kyc_file&id=paper', {
+      headers: { authorization: 'Bearer fixture' },
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ mime_type: 'image/jpeg' });
+  expect(rpc).toHaveBeenCalledWith('ui_get_driver_kyc_file_v1', { p_submission_id: 'paper' });
+  expect(from).toHaveBeenCalledWith('fieldops-evidence');
+  expect(createSignedUrls).toHaveBeenCalledWith([`${organizationId}/kyc/paper.jpg`], expect.any(Number));
 });
 
 test('import readback refuses to sign a key outside the scoped run organization', async () => {

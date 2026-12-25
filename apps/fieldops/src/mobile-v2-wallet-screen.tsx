@@ -16,6 +16,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
   type FieldOpsStrings,
+  isolateFieldOpsValue,
 } from "./i18n";
 import { AK_SCREEN, AkGroup, AkLabel, AkRow, akText } from "./mobile-v2-account-kit";
 import { FxButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
@@ -69,6 +70,10 @@ export interface MobileV2WalletWithdrawal {
   readonly state: string;
   readonly amountSar: number;
   readonly requestedAt: string | null;
+  /** Why finance refused it. */
+  readonly reason?: string | null;
+  /** The transfer or voucher number once it is paid. */
+  readonly paymentReference?: string | null;
 }
 
 export interface MobileV2WalletScreenProps {
@@ -264,6 +269,16 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       displayLocale,
                     )}
                   </Text>
+                  {latestWithdrawal.reason ? (
+                    <Text style={text.sub}>
+                      {formatFieldOpsTemplate(copy.refusalReason, { reason: isolateFieldOpsValue(latestWithdrawal.reason, displayLocale) }, displayLocale)}
+                    </Text>
+                  ) : null}
+                  {latestWithdrawal.paymentReference ? (
+                    <Text style={text.sub}>
+                      {formatFieldOpsTemplate(copy.paymentRef, { id: isolateFieldOpsValue(latestWithdrawal.paymentReference, displayLocale) }, displayLocale)}
+                    </Text>
+                  ) : null}
                   <Text style={{ ...text.sub, fontSize: 12 }}>
                     {formatFieldOpsTemplate(
                       copy.requestRef,
