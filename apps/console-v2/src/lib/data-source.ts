@@ -5255,6 +5255,13 @@ const buildSeedResourceMap = (): ResourceMap => ({
   operation_templates: _operationTemplatesCatalog(),
   integration_plugins: seed.integration_plugins,
   integration_plugin_versions: seed.integration_plugin_versions,
+  automation_asset_listings: seed.automation_asset_listings,
+  automation_asset_listing_versions: seed.automation_asset_listing_versions,
+  automation_asset_reviews: seed.automation_asset_reviews,
+  automation_asset_installs: seed.automation_asset_installs,
+  automation_asset_install_variables: seed.automation_asset_install_variables,
+  automation_asset_install_bindings: seed.automation_asset_install_bindings,
+  integration_connections: seed.integration_connections,
   // W27 — paired projection views for INTEGRATIONS:
   //   • public.v_webhook_source_directory          (supabase/migrations/202604302500_v_webhook_source_directory.sql)
   //   • public.v_webhook_inbox_directory           (supabase/migrations/202604302510_v_webhook_inbox_directory.sql)

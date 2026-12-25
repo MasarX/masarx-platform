@@ -24,6 +24,14 @@ const capabilityLabelsEn = {
   audit_log: {
     read: "audit activity",
   },
+  automation_marketplace: {
+    install: "automation install",
+    manage_connections: "automation connection management",
+    publish: "automation publishing",
+    read: "automation marketplace",
+    review: "automation review",
+    upgrade: "automation upgrade",
+  },
   baskets: {
     read: "baskets read",
     write: "baskets write",

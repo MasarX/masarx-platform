@@ -25,6 +25,14 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   audit_log: {
     read: "نشاط التدقيق",
   },
+  automation_marketplace: {
+    install: "تثبيت الأتمتة",
+    manage_connections: "إدارة اتصالات الأتمتة",
+    publish: "نشر الأتمتة",
+    read: "سوق الأتمتة",
+    review: "مراجعة الأتمتة",
+    upgrade: "ترقية الأتمتة",
+  },
   baskets: {
     read: "قراءة السلال",
     write: "تحديث السلال",

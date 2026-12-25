@@ -131,6 +131,11 @@
       "name": "integration-plugin-studio",
       "auth_mode": "supabase_jwt",
       "enabled": true
+    },
+    {
+      "name": "integration-connection-oauth",
+      "auth_mode": "supabase_jwt",
+      "enabled": true
     }
   ],
   "dev_smoke": {
@@ -159,6 +164,7 @@
     "contactless-pod-intake": {"excluded": "A meaningful request needs the configured signing origin and signing authorization. Requests without that origin return an empty 403."},
     "tenant-signup-console-request": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
     "tenant-user-invite": {"method": "POST", "status": 401, "field": "error.code", "value": "missing_authorization"},
-    "integration-plugin-studio": {"method": "POST", "body": "{", "status": 400, "field": "code", "value": "edge.request.invalid_json"}
+    "integration-plugin-studio": {"method": "POST", "body": "{", "status": 400, "field": "code", "value": "edge.request.invalid_json"},
+    "integration-connection-oauth": {"method": "POST", "status": 403, "field": "error.code", "value": "origin_mismatch"}
   }
 }

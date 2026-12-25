@@ -63,6 +63,7 @@ const messages = {
       '/workflows/overlaps': 'Workflows with the same steps',
       '/workflows/queue': 'Review queue',
       '/integrations/catalog': 'Integrations catalog',
+      '/integrations/automation': 'Automation marketplace',
       '/integrations/plugin-studio': 'Plugin studio',
       '/integrations/mapping': 'Intake mappings',
       '/integrations/health': 'Provider health',

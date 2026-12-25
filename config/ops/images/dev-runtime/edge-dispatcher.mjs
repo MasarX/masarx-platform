@@ -33,6 +33,7 @@ const workerKeys = {
   'fieldops-android-integrity-submit': [serviceRole],
   'fieldops-android-integrity-verify': [serviceRole, 'FIELDOPS_PLAY_INTEGRITY_CREDENTIALS'],
   'fieldops-reassignment-request': [serviceRole],
+  'integration-connection-oauth': [serviceRole, 'API_GATEWAY_CORS_ALLOW_ORIGINS', ...guardedEgress],
   'integration-plugin-studio': [serviceRole],
   'label-designer-assets': [serviceRole],
   'label-renderer': [serviceRole, 'LABEL_RENDERER_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_DB_JWT',

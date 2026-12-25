@@ -33,6 +33,7 @@ const expectedStatus = {
   'tenant-signup-console-request': [204],
   'tenant-user-invite': [204],
   'integration-plugin-studio': [204],
+  'integration-connection-oauth': [204],
 };
 
 const maxAttempts = 3;

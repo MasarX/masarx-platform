@@ -48,6 +48,7 @@ const ROUTES = [
   // to `/network/branches`; smoke-testing it would just re-cover the branches
   // route, so the entry is intentionally removed. Decision document:
   // apps/console-v2/__audit__/DECISIONS/HUBS.md.
+  ['integrations-automation', '/integrations/automation'],
   ['network-partners', '/network/partners'],
   ['network-geocoding', '/network/geocoding'],
   // CLAIM-NETWORK-BRANCHES (Wave 1, Phase A) — branch roster + capacity / coverage editor.

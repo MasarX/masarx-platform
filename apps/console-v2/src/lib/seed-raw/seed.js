@@ -12,6 +12,7 @@ export * from './domain-tasks.js';
 export * from './exception-queues.js';
 export * from './marketplace.js';
 export * from './integrations.js';
+export * from './automation-marketplace.js';
 export * from './intake.js';
 export * from './workflow-gaps.js';
 export * from './mobile.js';
