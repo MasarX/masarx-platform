@@ -21,7 +21,7 @@
   .portal-gate h1 {
     @apply text-2xl;
   }
-  .portal-gate h1 + p,
+  .portal-gate [data-testid$="-sign-in"] h1 + p,
   .portal-gate form:has(input[type="password"]) button[type="submit"] + span {
     @apply hidden;
   }
