@@ -7256,6 +7256,48 @@ export async function shipment_amend_cancel_v1(
 }
 
 export const shipment_amend_cancel_options_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.shipment_amend_cancel_options_v1);
+
+/** Links exactly one of an existing recipient or a new one. */
+export type ShipmentSetRecipientArgs = {
+  shipment_id: string;
+  reason: string;
+  idempotency_key: string;
+} & (
+  | { recipient_id: string }
+  | {
+      new_recipient: {
+        name: string;
+        phone_number: string;
+        email?: string;
+        preferred_language?: string;
+      };
+    }
+);
+export interface ShipmentSetRecipientResult extends Record<string, unknown> {
+  ok: true;
+  changed: boolean;
+  already_processed: boolean;
+  recipient_created: boolean;
+  shipment: {
+    id: string;
+    recipient_id: string;
+    recipient: {
+      id: string;
+      name: string;
+      phone_number: string;
+      email?: string | null;
+      preferred_language?: string | null;
+    } | null;
+  };
+}
+/** A rejection the operator can act on: `code` is the server's error code. */
+export interface ShipmentSetRecipientError extends Error {
+  code: string;
+  recipient_id?: string;
+  shipment_status?: string;
+}
+
+export const shipment_set_recipient_v1 = /* @__PURE__ */ lazyAdapter(loadShipmentsAdapter, adapter => adapter.shipment_set_recipient_v1);
 export interface ShipmentResortResult extends Record<string, unknown> {
   ok: true;
   status?: string;
@@ -10514,7 +10556,7 @@ export const api = {
   // Tasks
   listTasks, transition_task_v1, resolve_manual_review_task_v1, ui_request_warehouse_scan_correction_v1,
   // Shipments
-  ui_create_shipment_v1, shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1, ui_execute_shipment_batch_operation_v1,
+  ui_create_shipment_v1, shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, shipment_set_recipient_v1, ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1, ui_execute_shipment_batch_operation_v1,
   // Baskets
   ui_update_basket_state_v1, basket_create_v1, basket_update_v1,
   // Route plans/runs

@@ -568,6 +568,29 @@ export function useShipmentAmendCancel() {
   });
 }
 
+// A new recipient changes the shipment, its lists, the contact on open stops and the recipient records.
+export function useShipmentSetRecipient() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: api.ShipmentSetRecipientArgs) => api.shipment_set_recipient_v1(args),
+    onSuccess: async (data, args) => {
+      await Promise.all([
+        refreshShipmentOperationReadModels(qc, args.shipment_id, [
+          'recipient_directory',
+          'client_summary',
+          'route_stops',
+          'task_events',
+        ]),
+        refreshListAndResourceQueries(qc, ['recipients', 'tasks'], 'recipients', data.shipment.recipient_id),
+        refreshTaskQueries(qc),
+      ]);
+    },
+    // A refusal may mean the shipment moved on, so read again whether it can still be changed.
+    onSettled: (_data, _error, args) =>
+      qc.invalidateQueries({ queryKey: qk.shipmentOperationOptions(args.shipment_id), refetchType: 'active' }),
+  });
+}
+
 // W13-5 — operator-initiated comms attempt enqueue. Closes OPERATIONS D3 §3
 // (CommsTab "Send now" orphan-toast). Invalidates the shipment-scoped
 // `comms_attempts` registry so the drawer's Comms tab re-reads after enqueue

@@ -56,14 +56,14 @@ describe('Shipment recipient', () => {
     localStorage.removeItem('console-v2.locale');
   });
 
-  it('warns about a missing recipient at the top and opens the section that says what to do', async () => {
+  it('warns about a missing recipient at the top and opens the section that adds one', async () => {
     const user = userEvent.setup();
     mockShipment(null);
     renderPanel({ capabilities: ['all'] });
     await user.click(await screen.findByRole('button', { name: new RegExp(copy.noRecipientOnThisShipment) }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent(copy.missingRecipientEffect);
-    expect(note).toHaveTextContent(copy.missingRecipientAction);
+    expect(within(note).getByRole('button', { name: copy.add })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Recipient/ })).toHaveTextContent('0');
   });
 
@@ -83,7 +83,7 @@ describe('Shipment recipient', () => {
     mockShipment(null);
     renderPanel({ capabilities: ['all'], locale: 'ar' }, 'recipient');
     const note = await screen.findByRole('note');
-    expect(within(note).getByText(ar.shipments.recipient.missingRecipientAction)).toBeInTheDocument();
+    expect(within(note).getByRole('button', { name: ar.shipments.recipient.add })).toBeInTheDocument();
     expect(findUntranslated(note)).toEqual([]);
   });
 

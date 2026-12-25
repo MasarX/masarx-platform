@@ -12,6 +12,7 @@ import {
   useResourceListsByFilters,
   useResourceRowsByIds,
   useShipmentAmendCancel,
+  useShipmentOperationOptions,
   useResolveSettings,
   useTransitionTask,
   useEnqueueCommsAttempt,
@@ -28,6 +29,7 @@ import {
   routeStopResultTone,
   type RouteStopRow,
 } from './dispatch-model';
+import { RecipientForm, recipientLockedText } from './recipient-form';
 import { compactReference, firstText } from './shipment-display';
 import {
   basketDirectZoneLabel,
@@ -445,15 +447,22 @@ export function BasketsTab({ shipmentId }: { shipmentId: string }) {
 
 export function RecipientTab({ shipment }: { shipment: Shipment }) {
   const t = useT();
-  const recipientId = (shipment as { recipient_id?: string }).recipient_id;
-  // Keep recipient edits inside the shipment drawer for operator flow, but write
-  // to the customer SSOT through recipient_update_v1. Shipment modify only owns
-  // shipment fields; recipient profile fields live on public.recipients.
+  const recipientId = shipment.recipient_id;
+  const [formOpen, setFormOpen] = useState(false);
+  const [saved, setSaved] = useState<api.ShipmentSetRecipientResult | null>(null);
+  const canChange = useCapability(CAP.SHIPMENTS_WRITE);
+  // The server checks the status policy again on save; a failed read here does not block the form.
+  const optionsQuery = useShipmentOperationOptions(canChange ? shipment.id : undefined);
+  const lock = optionsQuery.data?.operations?.modify;
+  const locked = lock != null && lock.allowed !== true;
+  const blockedReason = !canChange
+    ? t('shipments.recipient.noShipmentPermission')
+    : locked
+      ? recipientLockedText(lock.reason?.endsWith('status_not_allowed') ? lock.status : null, t)
+      : null;
   // W56-B-2 closure (F6) — recipient lookup migrated from `api.seed.recipients()`
   // to an id-scoped canonical registry read so the shipment drawer does not
   // load the global recipient table just to render one shipment.
-  const updateRecipient = useRecipientUpdate();
-  const canWrite = useCapability(CAP.RECIPIENTS_WRITE);
   const recipientsQuery = useResourceRowsByIds<Record<string, unknown>>(
     'recipients',
     recipientId ? [recipientId] : [],
@@ -465,26 +474,86 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
     const rows = recipientsQuery.data?.rows ?? [];
     return rows.find((r) => r.id === recipientId) ?? null;
   }, [recipientsQuery.isLoading, recipientsQuery.data, recipientId]);
-  if (recipientsQuery.isError) {
-    return (
-      <StateView
-        kind="error"
-        title={t('shipments.recipient.recipientUnavailable')}
-        hint={(recipientsQuery.error as Error).message}
+  const savedRecipient = saved?.shipment.recipient;
+  // One button for both cases, in one place, so focus returns to it after a recipient is added.
+  const head = (
+    <div
+      className={recipientId ? 'shipment-recipient__head' : 'shipment-panel__note'}
+      role={recipientId ? undefined : 'note'}
+    >
+      {recipientId ? null : <strong>{t('shipments.recipient.noRecipientOnThisShipment')}</strong>}
+      {recipientId ? null : <p>{t('shipments.recipient.missingRecipientEffect')}</p>}
+      <Button
+        label={t(recipientId ? 'shipments.recipient.change' : 'shipments.recipient.add')}
+        disabled={blockedReason != null || optionsQuery.isLoading}
+        onClick={() => {
+          setSaved(null);
+          setFormOpen(true);
+        }}
       />
+      {blockedReason ? <p className="shipment-recipient__reason">{blockedReason}</p> : null}
+    </div>
+  );
+  return (
+    <div className="shipment-recipient">
+      {head}
+      <div role="status" className="shipment-recipient__saved">
+        {saved && !saved.changed && !saved.already_processed ? (
+          t('shipments.recipient.nothingChanged')
+        ) : savedRecipient ? (
+          <>
+            {t('shipments.recipient.savedAs')} <bdi>{savedRecipient.name}</bdi>{' '}
+            <bdi className="mono">{savedRecipient.phone_number}</bdi>
+          </>
+        ) : null}
+      </div>
+      {recipientId ? (
+        <RecipientDetails
+          shipmentId={shipment.id}
+          recipientId={recipientId}
+          recipient={recipient}
+          error={recipientsQuery.error}
+        />
+      ) : null}
+      {formOpen ? (
+        <RecipientForm
+          shipment={shipment}
+          currentRecipientName={recipient?.name as string | undefined}
+          onSaved={(result) => {
+            setSaved(result);
+            setFormOpen(false);
+          }}
+          onClose={() => setFormOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function RecipientDetails({
+  shipmentId,
+  recipientId,
+  recipient,
+  error,
+}: {
+  shipmentId: string;
+  recipientId: string;
+  /** Undefined while loading, null when it cannot be read. */
+  recipient: Record<string, unknown> | null | undefined;
+  error: Error | null;
+}) {
+  const t = useT();
+  // Keep recipient edits inside the shipment drawer for operator flow, but write
+  // to the customer SSOT through recipient_update_v1. Shipment modify only owns
+  // shipment fields; recipient profile fields live on public.recipients.
+  const updateRecipient = useRecipientUpdate();
+  const canWrite = useCapability(CAP.RECIPIENTS_WRITE);
+  if (error) {
+    return (
+      <StateView kind="error" title={t('shipments.recipient.recipientUnavailable')} hint={error.message} />
     );
   }
   if (recipient === undefined) return <StateView kind="loading" />;
-  if (!recipientId) {
-    // No server function links a recipient to an existing shipment, so the note names what works today.
-    return (
-      <div className="shipment-panel__note" role="note">
-        <strong>{t('shipments.recipient.noRecipientOnThisShipment')}</strong>
-        <p>{t('shipments.recipient.missingRecipientEffect')}</p>
-        <p>{t('shipments.recipient.missingRecipientAction')}</p>
-      </div>
-    );
-  }
   if (!recipient) return <StateView kind="empty" title={t('shipments.recipient.recipientUnavailable')} />;
   const rows: KvRow[] = [
     { key: 'name', label: t('shipments.recipient.name'), value: recipient.name, editable: true },
@@ -507,7 +576,7 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
                 // The live recipients read does not carry it; the field is then left alone.
                 const preferences = recipient.communication_preferences;
                 await updateRecipient.mutateAsync({
-                  recipient_id: recipientId as string,
+                  recipient_id: recipientId,
                   [key]: value === '—' ? null : value,
                   ...(preferences === undefined
                     ? {}
@@ -515,7 +584,7 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
                         communication_preferences: {
                           ...(preferences as Record<string, unknown> | null),
                           source: 'console_v2.shipments_drawer.recipient_tab',
-                          shipment_id: shipment.id,
+                          shipment_id: shipmentId,
                         },
                       }),
                 });

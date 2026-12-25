@@ -21,6 +21,9 @@ import {
   SA_SHORT_ADDRESS_READBACK_KEYS,
   seed,
   type ShipmentResortResult,
+  type ShipmentSetRecipientArgs,
+  type ShipmentSetRecipientError,
+  type ShipmentSetRecipientResult,
   type ShipmentUpdateGeocodeResult,
   sleep,
   type UiCreateShipmentArgs,
@@ -29,6 +32,7 @@ import {
 import { coordinatePairFromUnknown } from '../geo-coordinates';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { asNonEmptyString } from './shared';
+import { isE164PhoneNumber, normalizePhoneForMatch } from '../phone';
 import { normalizeShipmentTimelineRows, type ShipmentTimelineRow } from '../shipment-timeline';
 
 function normalizeUiCreateShipmentResult(
@@ -502,6 +506,80 @@ export async function shipment_amend_cancel_options_v1(
       cancel: guard('cancel'),
     },
   };
+}
+
+function setRecipientOutcome(rec: Record<string, unknown>): ShipmentSetRecipientResult {
+  if (rec.ok === false) {
+    const error = objectRecord(rec.error);
+    const code = asNonEmptyString(error.code) ?? 'unknown';
+    throw Object.assign(new Error(code), {
+      code,
+      recipient_id: asNonEmptyString(error.recipient_id) ?? undefined,
+      shipment_status: asNonEmptyString(objectRecord(rec.lock_state).status) ?? undefined,
+    }) satisfies ShipmentSetRecipientError;
+  }
+  if (rec.ok !== true || !asNonEmptyString(objectRecord(rec.shipment).recipient_id)) {
+    throw new Error('shipment_set_recipient_v1 did not return the linked recipient');
+  }
+  return rec as ShipmentSetRecipientResult;
+}
+
+export async function shipment_set_recipient_v1(
+  args: ShipmentSetRecipientArgs,
+): Promise<ShipmentSetRecipientResult> {
+  const live = await liveRpc<Record<string, unknown>>('shipment_set_recipient_v1', {
+    p_input: { ...args, surface: 'console' },
+  });
+  if (live) {
+    return setRecipientOutcome(
+      requireLiveRpcRecord(live.data, 'shipment_set_recipient_v1 returned no backend outcome'),
+    );
+  }
+
+  const options = await shipment_amend_cancel_options_v1(args.shipment_id);
+  const lockState = objectRecord(objectRecord(options.operations).modify);
+  const reject = (code: string, extra: Record<string, unknown> = {}) =>
+    setRecipientOutcome({ ok: false, error: { code, ...extra }, lock_state: lockState });
+  if (!args.reason.trim()) return reject('reason_required');
+  if (lockState.allowed !== true) return reject('shipment_status_not_allowed');
+
+  const { shipments = [], recipients = [] } = seed as {
+    shipments?: Array<Record<string, unknown>>;
+    recipients?: Array<Record<string, unknown>>;
+  };
+  const shipment = shipments.find((row) => row.id === args.shipment_id)!;
+  const sameClient = recipients.filter((row) => row.client_id === shipment.client_id);
+  const creating = 'new_recipient' in args;
+  let recipient: Record<string, unknown> | undefined;
+  if (creating) {
+    const draft = args.new_recipient;
+    if (!draft.name.trim()) return reject('recipient_name_required');
+    if (!draft.phone_number.trim()) return reject('recipient_phone_required');
+    if (!isE164PhoneNumber(draft.phone_number)) return reject('recipient_phone_invalid');
+    const phone = normalizePhoneForMatch(draft.phone_number);
+    const existing = sameClient.find((row) => normalizePhoneForMatch(row.phone_number) === phone);
+    if (existing) return reject('recipient_phone_exists', { recipient_id: existing.id });
+    recipient = {
+      id: `rcp_new_${Date.now()}`,
+      organization_id: shipment.organization_id,
+      client_id: shipment.client_id,
+      ...draft,
+    };
+    recipients.unshift(recipient);
+  } else {
+    recipient = sameClient.find((row) => row.id === args.recipient_id);
+    if (!recipient) return reject('recipient_not_found');
+  }
+  const changed = shipment.recipient_id !== recipient.id;
+  shipment.recipient_id = recipient.id;
+  return setRecipientOutcome({
+    ok: true,
+    changed,
+    already_processed: false,
+    recipient_created: creating,
+    shipment: { id: shipment.id, recipient_id: recipient.id, recipient: { ...recipient } },
+    lock_state: lockState,
+  });
 }
 
 function requireLiveManualShipmentIntakeResult(data: unknown, dryRun: boolean): Record<string, unknown> {

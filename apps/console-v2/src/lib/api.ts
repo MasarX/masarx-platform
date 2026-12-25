@@ -430,6 +430,11 @@ export const shipment_amend_cancel_v1 = (
   payload: Record<string, unknown>,
   opts?: { dryRun?: boolean }
 ) => ds.shipment_amend_cancel_v1(shipmentId, op, payload, opts);
+export type ShipmentSetRecipientArgs = ds.ShipmentSetRecipientArgs;
+export type ShipmentSetRecipientResult = ds.ShipmentSetRecipientResult;
+export const shipment_set_recipient_v1 = (
+  args: ShipmentSetRecipientArgs,
+): Promise<ShipmentSetRecipientResult> => ds.shipment_set_recipient_v1(args);
 export const ui_execute_shipment_batch_operation_v1 = (
   ids: string[],
   op: string,
@@ -3271,7 +3276,7 @@ export const api = {
   listProjectItems, listExecutionCards, listWorkerClaims, getAuthEmailUrlPolicy,
   listTasks, transition_task_v1, resolve_manual_review_task_v1,
   ui_get_shipment_timeline_v1, ui_create_shipment_v1, ui_execute_onboarding_bootstrap_v1,
-  shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, ui_execute_shipment_batch_operation_v1,
+  shipment_amend_cancel_options_v1, shipment_amend_cancel_v1, shipment_set_recipient_v1, ui_execute_shipment_batch_operation_v1,
   ui_execute_shipment_resort_v1, ui_execute_shipment_update_geocode_v1,
   ui_update_basket_state_v1, basket_create_v1, basket_update_v1,
   // W13-5 — operator-initiated comms attempt enqueue.
