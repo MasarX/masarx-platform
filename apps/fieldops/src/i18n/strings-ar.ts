@@ -2502,7 +2502,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     ledgerSubtitleMany: "{count} محطة نقدية",
     ledgerSubtitleOther: "{count} محطة نقدية",
     expectedAmount: "المبلغ المتوقع: {amount}",
-    submitted: "تم تسجيل إيداع النقد · {amount}",
+    submitted: "تم تسليم النقد · {amount}",
     countedEmpty: "عُدّ النقد للمتابعة",
     expectedAndVariance: "المتوقع {expected}، الفرق {variance}",
     adjustCountedBy: "تعديل المبلغ المعدود بمقدار {delta}",

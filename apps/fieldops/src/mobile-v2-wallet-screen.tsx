@@ -113,7 +113,7 @@ export interface MobileV2WalletScreenProps {
  * `day` string otherwise.
  */
 export function resolveMobileV2WalletDayLabel(
-  bar: MobileV2WalletWeekBar,
+  bar: Pick<MobileV2WalletWeekBar, "day" | "weekdayIndex">,
   locale: string | undefined,
 ): string {
   if (bar.weekdayIndex === undefined || locale === undefined) return bar.day;
@@ -136,7 +136,7 @@ function resolveTodayWeekdayIndex(locale: string, timeZone: string | null): numb
   try {
     const today = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: timeZone ?? "UTC" }).format(new Date());
     return [0, 1, 2, 3, 4, 5, 6].findIndex((weekdayIndex) =>
-      resolveMobileV2WalletDayLabel({ day: "", value: 0, weekdayIndex }, locale) === today);
+      resolveMobileV2WalletDayLabel({ day: "", weekdayIndex }, locale) === today);
   } catch {
     return -1;
   }
