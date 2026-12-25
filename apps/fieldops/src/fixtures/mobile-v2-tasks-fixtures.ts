@@ -30,7 +30,7 @@ export const MOBILE_V2_PREVIEW_TASKS: ReadonlyArray<MobileV2Task> = parseMobileV
     code: "DLX-784521",
     action: "delivery",
     tone: "warning",
-    meta: {
+    meta: { sequence_order: 1, latitude: 24.695, longitude: 46.685,
       box_count: 2,
       customer: "Khalid Al-Hashimi",
       cod_amount: 250,
@@ -51,7 +51,7 @@ export const MOBILE_V2_PREVIEW_TASKS: ReadonlyArray<MobileV2Task> = parseMobileV
     code: "DLX-784583",
     action: "delivery",
     tone: "accent",
-    meta: { box_count: 1, customer: "Sara Faisal" },
+    meta: { sequence_order: 2, latitude: 24.7136, longitude: 46.6753, box_count: 1, customer: "Sara Faisal" },
   },
   {
     task_id: "stop:3",
@@ -67,7 +67,7 @@ export const MOBILE_V2_PREVIEW_TASKS: ReadonlyArray<MobileV2Task> = parseMobileV
     code: "PU-200118",
     action: "pickup",
     tone: "info",
-    meta: { box_count: 4, merchant: "Examplemerchant Markets" },
+    meta: { latitude: 24.7421, longitude: 46.658, box_count: 4, merchant: "Examplemerchant Markets" },
   },
   {
     task_id: "stop:4",
@@ -83,7 +83,7 @@ export const MOBILE_V2_PREVIEW_TASKS: ReadonlyArray<MobileV2Task> = parseMobileV
     code: "DLX-783012",
     action: "delivery",
     tone: "info",
-    meta: { box_count: 1, customer: "Ahmed Saud" },
+    meta: { sequence_order: 3, latitude: 24.7743, longitude: 46.7386, box_count: 1, customer: "Ahmed Saud" },
   },
   {
     task_id: "stop:5",

@@ -48,6 +48,7 @@ afterEach(() => {
 });
 
 const mockNative = () => ({
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35 },
   Pressable: "Pressable",
   ScrollView: "ScrollView",

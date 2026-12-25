@@ -1,10 +1,5 @@
-// Mobile V2 FxMap — pixel-faithful port of design source `_kit.jsx`
-// FxMap. Renders a stylized cartographic background (grid + roads +
-// route polyline + numbered stops) for the Map and TripNav screens.
-//
-// Production swaps this for a real map provider; this synthetic SVG is
-// used by the audit gallery so the Map screen matches the FieldOps
-// V2.html canvas frame-for-frame.
+// Mobile V2 FxMap — a plain grid with the numbered stops at their real relative
+// positions, for the Tasks, Map, TripNav and driving lock screens.
 
 import * as React from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
@@ -41,7 +36,8 @@ export interface MobileV2FxMapProps {
    * canvas variant.
    */
   readonly mini?: boolean;
-  readonly stops?: ReadonlyArray<{
+  /** A stop without coordinates has no place on the map and is not drawn. */
+  readonly stops: ReadonlyArray<{
     readonly id: string;
     readonly seq: number;
     readonly active?: boolean;
@@ -54,15 +50,6 @@ export interface MobileV2FxMapProps {
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
-
-const STOPS_FULL: ReadonlyArray<{ readonly x: number; readonly y: number }> =
-  Object.freeze([
-    Object.freeze({ x: 50, y: 540 }),
-    Object.freeze({ x: 110, y: 380 }),
-    Object.freeze({ x: 200, y: 240 }),
-    Object.freeze({ x: 260, y: 120 }),
-    Object.freeze({ x: 320, y: 60 }),
-  ]);
 
 type CanvasPin = {
   readonly id: string;
@@ -89,7 +76,7 @@ function pctToCanvasY(value: number, mini: boolean): number {
 
 function toCanvasPin(
   pin: RouteMapPin,
-  stopsById: Map<string, NonNullable<MobileV2FxMapProps["stops"]>[number]>,
+  stopsById: Map<string, MobileV2FxMapProps["stops"][number]>,
   mini: boolean,
 ): CanvasPin {
   const stop = stopsById.get(pin.id);
@@ -119,9 +106,8 @@ function resolveCoordinatePins(
 ): {
   readonly pins: readonly CanvasPin[];
   readonly clusters: readonly CanvasCluster[];
-  readonly coordinateBacked: boolean;
 } | null {
-  if (stops === undefined || stops.length === 0) return null;
+  if (stops.length === 0) return null;
   const points = stops
     .filter(
       (stop) =>
@@ -142,28 +128,13 @@ function resolveCoordinatePins(
   return Object.freeze({
     pins: Object.freeze(model.pins.map((pin) => toCanvasPin(pin, stopsById, mini))),
     clusters: Object.freeze(model.clusters.map((cluster) => toCanvasCluster(cluster, mini))),
-    coordinateBacked: true,
   });
-}
-
-function resolveFallbackMapPins(
-  stops: MobileV2FxMapProps["stops"],
-): ReadonlyArray<CanvasPin> {
-  if (stops === undefined) {
-    return STOPS_FULL.map((s, index) => Object.freeze({
-      id: `fallback-${index + 1}`,
-      ...s,
-      seq: index + 1,
-      active: index === 0,
-    }));
-  }
-  // A stop without coordinates has no place on the map: never invent one.
-  return [];
 }
 
 function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
   const ordered = pins
-    .filter((pin) => Number.isFinite(pin.x) && Number.isFinite(pin.y))
+    // Stops with no sequence number have no known order, so no line joins them.
+    .filter((pin) => pin.seq > 0 && Number.isFinite(pin.x) && Number.isFinite(pin.y))
     .slice()
     .sort((a, b) => a.seq - b.seq);
   if (ordered.length < 2) return null;
@@ -172,11 +143,7 @@ function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
     .join(" ");
 }
 
-/**
- * Route map canvas. Coordinates from the task resolver drive the visible
- * pins/clusters; fixed anchors are only used when no mappable coordinates
- * exist in the current route envelope.
- */
+/** Route map canvas: only real coordinates place a pin, a cluster or the line between stops. */
 export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
   const { theme } = props;
   const stroke = theme.border;
@@ -188,14 +155,9 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
     props.mapPolicy ?? DEFAULT_MOBILE_MAP_POLICY,
     mini,
   );
-  const pins = coordinateLayer?.pins ?? resolveFallbackMapPins(props.stops);
+  const pins = coordinateLayer?.pins ?? [];
   const clusters = coordinateLayer?.clusters ?? [];
-  const routePath = coordinateLayer?.coordinateBacked === true
-    ? buildCoordinateRoutePath(pins)
-    : null;
-
-  // The sample roads and driver dot belong to the empty sketch, never to real stops.
-  const sketch = props.stops === undefined;
+  const routePath = buildCoordinateRoutePath(pins);
 
   if (mini) {
     return (
@@ -218,40 +180,11 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </Pattern>
           </Defs>
           <Rect width="380" height="200" fill="url(#gridmini)" />
-          {sketch ? <>
-          <Path
-            d="M0 70 Q 120 60 380 130"
-            stroke={stroke}
-            strokeWidth={12}
-            fill="none"
-            opacity={0.7}
-          />
-          <Path
-            d="M0 70 Q 120 60 380 130"
-            stroke={theme.surface}
-            strokeWidth={8}
-            fill="none"
-          />
-          <Path
-            d="M40 0 Q 80 100 200 160 Q 300 200 380 180"
-            stroke={stroke}
-            strokeWidth={9}
-            fill="none"
-            opacity={0.6}
-          />
-          <Path
-            d="M40 0 Q 80 100 200 160 Q 300 200 380 180"
-            stroke={theme.surface}
-            strokeWidth={5}
-            fill="none"
-          />
-          </> : null}
-          {sketch || routePath !== null ? <Path
-            d={routePath ?? "M260 30 Q 200 90 190 150"}
+          {routePath !== null ? <Path
+            d={routePath}
             stroke={theme.mapRoute}
             strokeWidth={3.5}
             fill="none"
-            strokeDasharray={routePath ? undefined : "6 4"}
             strokeLinecap="round"
           /> : null}
           {clusters.map((cluster) => (
@@ -295,10 +228,6 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
               </SvgText>
             </G>
           ))}
-          {sketch ? <>
-          <Circle cx={pins[0]?.x ?? 260} cy={pins[0]?.y ?? 30} r={20} fill={theme.accent} opacity={0.18} />
-          <Circle cx={pins[0]?.x ?? 260} cy={pins[0]?.y ?? 30} r={6} fill={theme.accent} />
-          </> : null}
         </Svg>
       </View>
     );
@@ -324,64 +253,9 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
           </Pattern>
         </Defs>
         <Rect width="380" height="600" fill="url(#grid)" />
-        {sketch ? <>
-          {/* Roads — outer stroke (border) + inner highlight (surface) */}
-        <Path
-          d="M0 120 Q 120 110 380 200"
-          stroke={stroke}
-          strokeWidth={14}
-          fill="none"
-          opacity={0.7}
-        />
-        <Path
-          d="M0 120 Q 120 110 380 200"
-          stroke={theme.surface}
-          strokeWidth={9}
-          fill="none"
-        />
-        <Path
-          d="M40 0 Q 60 200 200 320 Q 320 400 380 380"
-          stroke={stroke}
-          strokeWidth={10}
-          fill="none"
-          opacity={0.7}
-        />
-        <Path
-          d="M40 0 Q 60 200 200 320 Q 320 400 380 380"
-          stroke={theme.surface}
-          strokeWidth={6}
-          fill="none"
-        />
-        <Path
-          d="M0 480 Q 200 460 380 510"
-          stroke={stroke}
-          strokeWidth={8}
-          fill="none"
-          opacity={0.6}
-        />
-        <Path
-          d="M0 480 Q 200 460 380 510"
-          stroke={theme.surface}
-          strokeWidth={5}
-          fill="none"
-        />
-        <Path
-          d="M250 0 Q 270 250 230 600"
-          stroke={stroke}
-          strokeWidth={8}
-          fill="none"
-          opacity={0.6}
-        />
-        <Path
-          d="M250 0 Q 270 250 230 600"
-          stroke={theme.surface}
-          strokeWidth={5}
-          fill="none"
-        />
-          </> : null}
           {/* Route polyline */}
-        {sketch || routePath !== null ? <Path
-          d={routePath ?? "M50 540 Q 120 480 110 380 Q 100 280 200 240 Q 280 210 260 120 Q 250 80 320 60"}
+        {routePath !== null ? <Path
+          d={routePath}
           stroke={theme.mapRoute}
           strokeWidth={4}
           fill="none"
@@ -429,11 +303,6 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </SvgText>
           </G>
         ))}
-        {/* Sample driver position */}
-        {sketch ? <>
-          <Circle cx={pins[0]?.x ?? 50} cy={pins[0]?.y ?? 540} r={22} fill={theme.accent} opacity={0.18} />
-        <Circle cx={pins[0]?.x ?? 50} cy={pins[0]?.y ?? 540} r={6} fill={theme.accent} />
-          </> : null}
       </Svg>
     </View>
   );

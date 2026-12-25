@@ -61,6 +61,7 @@ import {
 } from "./mobile-v2-themes";
 import { getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
+import { mapMobileV2TaskToRouteStop } from "./mobile-v2-rpc-hooks";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -707,19 +708,6 @@ interface TaskMapProps {
   readonly onTaskPress: (task: MobileV2Task) => void;
 }
 
-/**
- * Deterministic 0..1 position from an area name + salt — mirrors the
- * design `TaskMap` `pos()` hash (flow-tasks.jsx:844-847) so each area
- * pin lands in a stable spot on the faux-map header.
- */
-function taskMapPinPos(s: string, salt: number): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs((h + salt) % 1000) / 1000;
-}
-
 function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskMapProps): React.ReactElement {
   const byArea = React.useMemo(() => {
     const buckets = new Map<string, MobileV2Task[]>();
@@ -731,10 +719,19 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
     return [...buckets.entries()].sort((a, b) => b[1].length - a[1].length);
   }, [tasks]);
 
+  const mapStops = React.useMemo(
+    () =>
+      tasks
+        // Index -1 leaves the number empty when the server sent no stop order.
+        .map((task) => ({ ...mapMobileV2TaskToRouteStop(task, -1), active: task.urgency === "now" }))
+        .filter((stop) => stop.latitude != null && stop.longitude != null),
+    [tasks],
+  );
+
   return (
     <View style={{ flex: 1 }}>
-      {/* Faux map header */}
-      <View
+      {/* Tasks with a known place. Without one there is no map to show. */}
+      {mapStops.length > 0 ? <View
         style={{
           height: 200,
           backgroundColor: theme.surfaceAlt,
@@ -742,80 +739,7 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
           borderBottomWidth: 1,
         }}
       >
-        <MobileV2FxMap theme={theme} locale={locale} mini />
-        {/* Per-area map pins — design TaskMap (flow-tasks.jsx:853-865):
-            one pin per area, hash-positioned, with an area-name label
-            chip above a count circle (danger when the area has a "now"
-            task, accent otherwise). U3 fix: the pin loop was absent. */}
-        {byArea.map(([area, areaTasks]) => {
-          const x = 8 + taskMapPinPos(area, 1) * 84;
-          const y = 12 + taskMapPinPos(area, 7) * 72;
-          const hot = areaTasks.some((tk) => tk.urgency === "now");
-          return (
-            <View
-              key={area}
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: `${x}%`,
-                top: `${y}%`,
-                alignItems: "center",
-                rowGap: 2,
-                // translate(-50%,-100%): anchor the pin tip at (x,y).
-                transform: [{ translateX: -22 }, { translateY: -44 }],
-              }}
-            >
-              <View
-                style={{
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  borderWidth: 1,
-                  borderRadius: 8,
-                  paddingHorizontal: 6,
-                  paddingVertical: 2,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                  numberOfLines={1}
-                >
-                  {area}
-                </Text>
-              </View>
-              <View
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 13,
-                  backgroundColor: hot ? theme.danger : theme.accent,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderWidth: 2,
-                  borderColor: theme.surface,
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    // White on a saturated danger fill — same precedent
-                    // as the FxButton "danger" variant (#FFFFFF on
-                    // theme.danger); accentInk on the accent fill.
-                    color: hot ? "#FFFFFF" : theme.accentInk,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {formatMobileV2Number(areaTasks.length, locale)}
-                </Text>
-              </View>
-            </View>
-          );
-        })}
+        <MobileV2FxMap theme={theme} locale={locale} mini stops={mapStops} />
         <View
           style={{
             position: "absolute",
@@ -842,7 +766,7 @@ function TaskMap({ theme, strings, tasks, locale, timeZone, onTaskPress }: TaskM
               .replace("{tasks}", () => formatMobileV2Number(tasks.length, locale))}
           </Text>
         </View>
-      </View>
+      </View> : null}
       {/* Area swimlanes */}
       <ScrollView contentContainerStyle={{ paddingBottom: 96 }}>
         {byArea.map(([area, areaTasks]) => {
