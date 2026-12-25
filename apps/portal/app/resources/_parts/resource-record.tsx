@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { RelatedResourceTableClient } from "../../../../../packages/ui/src/related-resource-table-client";
-import { ActionButton, Card, Chip, Facts, PageHead, Screen, Technical } from "../../_kit";
+import { ActionButton, ActionLink, Card, Chip, Facts, PageHead, Screen, Technical } from "../../_kit";
 import { usePortal, Workbench, type Row } from "../../_kit/client";
 import { EditDialog, useEditable } from "./edit-dialog";
 import { LinkTabs } from "./link-tabs";
@@ -66,8 +66,9 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
         back={{ href: backHref, label: listTitle }}
         status={status ? <Chip tone={status.tone}>{status.label}</Chip> : null}
         actions={
-          editable.size || downloadable ? (
+          editable.size || downloadable || (profile.shipment?.(row) && can("shipments.read")) ? (
             <>
+              {profile.shipment?.(row) && can("shipments.read") ? <ActionLink href={href(`/resources/shipments?id=${encodeURIComponent(profile.shipment(row))}`)} icon="package">{t("openShipment")}</ActionLink> : null}
               {downloadable ? (
                 <a className="contents" href={`${basePath}/api/resource-download?${new URLSearchParams({ resource: spec.key, id })}`} data-testid="portal-resource-detail-download">
                   <span className="inline-flex min-h-[44px] items-center rounded-[var(--ui-radius-control)] border border-ui-border-strong bg-ui-surface px-4 font-semibold text-ui-ink hover:bg-ui-highlight md:min-h-[38px]">{t("download")}</span>
@@ -78,7 +79,7 @@ export function ResourceRecord({ spec, row, related, backHref, listTitle, openLi
           ) : null
         }
       />
-      {actionable ? <ResourceActions spec={spec} rows={[row]} testIdPrefix="portal-resource-detail-actions" /> : null}
+      {actionable ? <ResourceActions spec={spec} rows={[row]} nameOf={profile.title} testIdPrefix="portal-resource-detail-actions" /> : null}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {[...sections].map(([name, entries]) => (
           <Card key={name} title={name ? (t.has(`sections.${name}`) ? t(`sections.${name}`) : name) : t("details")}>

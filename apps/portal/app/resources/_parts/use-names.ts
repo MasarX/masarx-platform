@@ -5,6 +5,9 @@ import { createUiClient } from "@masarx/api";
 import { usePortal } from "../../_kit/client";
 import { record, text, type NameKind } from "./spec";
 
+/** Stands where a name will be, for the moment it takes to read it. */
+export const LOADING_NAME = "…";
+
 type Loaded = Record<string, string>;
 type Loader = { needs: string; load: (ids: string[], organizationId: string | null) => Promise<Loaded> };
 
@@ -75,9 +78,11 @@ const LOADERS: Record<NameKind, Loader> = {
 };
 
 const BATCH = 100;
+const nameless = (keys: string[]): Loaded => Object.fromEntries(keys.map((key) => [key, ""]));
 
 /**
- * Names for the ids on the page: `name("branch", id)` gives the name once it is known and "" until then.
+ * Names for the ids on the page: `name("branch", id)` gives the name, `LOADING_NAME` while it is read, and "" when it
+ * cannot be known, so a page never shows a made-up number first and the name after it.
  * Ids asked for together are read together, and only when the person may read that list.
  */
 export function useNames() {
@@ -98,13 +103,14 @@ export function useNames() {
     timer.current = null;
     const work = [...waiting.current];
     waiting.current = new Map();
-    for (const [loader, ids] of work) {
-      const all = [...ids];
+    for (const [loader, wanted] of work) {
+      const all = [...new Set([...wanted].map((key) => key.slice(key.indexOf(":") + 1)))];
       for (let index = 0; index < all.length; index += BATCH) {
-        loader.load(all.slice(index, index + BATCH), organization?.id ?? null).then(
-          (names) => alive.current && setKnown((current) => ({ ...current, ...names })),
-          // The page still works with the short reference it already shows.
-          () => undefined
+        const ids = all.slice(index, index + BATCH);
+        const keys = [...wanted].filter((key) => ids.includes(key.slice(key.indexOf(":") + 1)));
+        loader.load(ids, organization?.id ?? null).then(
+          (names) => alive.current && setKnown((current) => ({ ...current, ...nameless(keys), ...names })),
+          () => alive.current && setKnown((current) => ({ ...current, ...nameless(keys) }))
         );
       }
     }
@@ -117,12 +123,13 @@ export function useNames() {
       const key = `${kind}:${value}`;
       if (key in known) return known[key]!;
       const loader = LOADERS[kind];
-      if (typeof window !== "undefined" && !asked.current.has(key) && can(loader.needs)) {
+      if (!can(loader.needs)) return "";
+      if (typeof window !== "undefined" && !asked.current.has(key)) {
         asked.current.add(key);
-        waiting.current.set(loader, (waiting.current.get(loader) ?? new Set()).add(value));
+        waiting.current.set(loader, (waiting.current.get(loader) ?? new Set()).add(key));
         timer.current ??= window.setTimeout(flush, 20);
       }
-      return "";
+      return LOADING_NAME;
     },
     [can, flush, known]
   );

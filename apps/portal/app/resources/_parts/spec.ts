@@ -63,7 +63,7 @@ export function searchKeys(filters: { key: string }[]): string[] {
 /** The states in which an action can work, so a record offers only what is possible now. Actions not listed are always offered. */
 const POSSIBLE: Record<string, (row: Record<string, unknown>) => boolean> = {
   "warehouse_transfers.dispatch": (row) => row.status === "draft",
-  "warehouse_transfers.scan_departure": (row) => row.status === "draft" || row.status === "in_transit",
+  "warehouse_transfers.scan_departure": (row) => row.status === "draft",
   "warehouse_transfers.scan_arrival": (row) => row.status === "in_transit",
   "warehouse_transfers.reconcile_destination": (row) => row.status === "received",
   "route_plans.solve_sequence": (row) => ["created", "submitted", "solved"].includes(String(row.status)),
@@ -119,12 +119,16 @@ export function nameKind(key: string, row: Record<string, unknown> = {}): NameKi
 }
 
 const COLUMN_ORDER: Record<string, string[]> = {
+  zones: ["name", "is_active", "updated_at"],
   scan_events: ["barcode", "scan_type", "actor_user_id", "shipment_id", "branch_id", "route_run_id", "captured_at"],
   return_to_branch_shipments: ["tracking_number", "shipment_status", "dispatch_exception_reason", "next_action", "branch_id", "review_status", "intake_captured_at"],
   user_devices: ["device_label", "user_id", "device_platform", "app_version", "last_seen_at", "revoked_at"],
   warehouse_transfer_items: ["shipment_id", "transfer_id", "client_id", "added_by_user_id", "created_at"],
   shipment_actions: ["shipment_id", "canonical_status", "action_type", "performed_by_user_id", "timestamp"],
 };
+
+/** Lists with an order of their own start with those fields; the rest are under Columns. */
+export const startsHidden = (key: string, resource: string) => Boolean(COLUMN_ORDER[resource]) && !COLUMN_ORDER[resource]!.includes(key);
 
 /** Reading order for a list: the name, then status, then the rest. The organization is the page itself. */
 export function orderColumns<C extends { key: string }>(columns: C[], resource = ""): C[] {
@@ -137,6 +141,10 @@ export function orderColumns<C extends { key: string }>(columns: C[], resource =
     .sort((a, b) => rank(a.column.key) - rank(b.column.key) || a.index - b.index)
     .map(({ column }) => column);
 }
+
+/** Names, numbers and dates put in one line keep their own direction, so an English name does not reorder an Arabic line. */
+export const isolate = (value: string) => (value ? `\u2068${value}\u2069` : "");
+export const joinFacts = (...parts: string[]) => parts.filter(Boolean).map(isolate).join(" · ");
 
 export const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 

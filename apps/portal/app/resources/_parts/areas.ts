@@ -49,6 +49,7 @@ export function exceptionOptions(context: AppViewContextWithConfig, key: string,
       ? lists.map((list) => ({ href: `${base}/operations/exceptions/${list}`, label: word(`resources.${list}`), active: list === key, countOf: list }))
       : undefined,
     empty: key in EXCEPTIONS ? word("exceptions.none") : undefined,
+    noImport: key in EXCEPTIONS,
   };
 }
 

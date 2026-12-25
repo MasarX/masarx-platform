@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import type { UiSort } from "@masarx/api";
 import { Chip, type Tone } from "../../_kit";
 import { useFormat, type Row, type WorkbenchColumn, type WorkbenchFilter, type WorkbenchView } from "../../_kit/client";
-import { isStatusKey, orderColumns, record, searchKeys, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
+import { isolate, isStatusKey, joinFacts, orderColumns, record, searchKeys, startsHidden, statusTone, text, titleKey, type NameKind, type ResourceSpec } from "./spec";
 import { OneLine, useFields } from "./use-fields";
 
 type Status = { label: string; tone: Tone };
@@ -22,6 +22,8 @@ export type Profile = {
   filters?: WorkbenchFilter[];
   groups?: string[];
   sort?: UiSort;
+  /** The shipment an exception is about; its page holds the recipient, phone and address. */
+  shipment?: (row: Row) => string;
 };
 
 const EXCEPTION_LISTS = new Set(["dispatch_exception_review", "dispatch_exception_review_mine", "unassigned_exceptions", "sla_deadline_alerts"]);
@@ -31,6 +33,11 @@ const SHOWN = 7;
 
 const past = (value: unknown) => Boolean(value) && new Date(String(value)).getTime() < Date.now();
 const empty = (key: string) => ({ type: "rule", key, op: "is_null" });
+
+/** One name or address under a title: cut at its own end, whichever way the page reads. */
+function OneName({ children }: { children: React.ReactNode }) {
+  return <bdi className="inline-block max-w-full truncate align-bottom">{children}</bdi>;
+}
 
 export function useProfile(spec: ResourceSpec) {
   const t = useTranslations("portal.operations");
@@ -68,12 +75,12 @@ export function useProfile(spec: ResourceSpec) {
           : { label: fields.word(row.status), tone: statusTone(row.status) };
     // Pickup runs carry no name of their own; a place and a day tell more than a number.
     const named = (row: Row) =>
-      text(record(row.metadata).name) || [runName("run_branch", "branch_id", row) || t("routes.route"), format.day(row.planned_date)].filter(Boolean).join(" · ") || fields.words({ key: "id" }, row);
+      text(record(row.metadata).name) || joinFacts(runName("run_branch", "branch_id", row) || t("routes.route"), format.day(row.planned_date)) || fields.words({ key: "id" }, row);
     const partner = (row: Row) => text(record(record(row.route_assignment).partner).partner_name);
     profile = {
       title: named,
       status,
-      sub: (row) => [person(row) || partner(row), fields.name("run_branch", row.id)].filter(Boolean).join(" · "),
+      sub: (row) => joinFacts(person(row) || partner(row), fields.name("run_branch", row.id)),
       subEnd: (row) => format.day(row.planned_date),
       alert: late,
       columns: withRest([
@@ -117,7 +124,7 @@ export function useProfile(spec: ResourceSpec) {
     profile = {
       title: (row) => t("stops.stop", { number: Number(row.sequence_order ?? 0) }),
       status,
-      sub: (row) => fields.words({ key: "destination_address" }, row),
+      sub: (row) => <OneName>{fields.words({ key: "destination_address" }, row)}</OneName>,
       subEnd: (row) => fields.words({ key: "shipment_id" }, row),
       columns: withRest([
         col("sequence_order", { label: t("stops.title"), align: undefined, value: (row) => t("stops.stop", { number: Number(row.sequence_order ?? 0) }) }),
@@ -141,6 +148,7 @@ export function useProfile(spec: ResourceSpec) {
       title: what,
       status,
       sub: tracking,
+      shipment: (row) => (row.resource_type === "shipment" ? text(row.resource_id) : ""),
       subEnd: (row) => (row.assigned_to ? fields.words({ key: "assigned_to" }, row) : t("exceptions.nobody")),
       alert: late,
       sort: { key: "created_at", direction: "asc" },
@@ -163,7 +171,10 @@ export function useProfile(spec: ResourceSpec) {
     profile = {
       title: (row) => fields.name("shipment", row.shipment_id) || fields.words({ key: "shipment_id" }, row),
       status: (row) => ({ label: fields.word(row.exception_reason), tone: "warning" }),
-      sub: (row) => [fields.words({ key: "actual_zone_id" }, row), fields.words({ key: "expected_zone_id" }, row)].filter(Boolean).join(" · "),
+      sub: (row) =>
+        row.actual_zone_id && row.expected_zone_id
+          ? t("exceptions.zones", { actual: isolate(fields.words({ key: "actual_zone_id" }, row)), expected: isolate(fields.words({ key: "expected_zone_id" }, row)) })
+          : <OneName>{fields.words({ key: "expected_zone_id" }, row) || fields.words({ key: "actual_zone_id" }, row)}</OneName>,
       subEnd: (row) => format.dateTime(row.detected_at),
       sort: { key: "detected_at", direction: "asc" },
       columns: withRest([
@@ -174,6 +185,7 @@ export function useProfile(spec: ResourceSpec) {
         col("basket_id", { mono: true, hidden: true }),
         col("detected_at"),
       ]),
+      shipment: (row) => text(row.shipment_id),
       groups: ["exception_reason", "expected_zone_id"],
     };
   } else if (spec.key === "warehouse_transfers") {
@@ -187,7 +199,7 @@ export function useProfile(spec: ResourceSpec) {
     profile = {
       title: (row) => text(row.transfer_code),
       status,
-      sub: (row) => transfers("between", { from: between(row)[0]!, to: between(row)[1]! }),
+      sub: (row) => transfers("between", { from: isolate(between(row)[0]!), to: isolate(between(row)[1]!) }),
       subEnd: (row) => format.dateTime(row.planned_dispatch_at),
       alert: lost,
       columns: withRest([
@@ -195,7 +207,9 @@ export function useProfile(spec: ResourceSpec) {
         col("from_branch_id", { label: transfers("from") }),
         col("to_branch_id", { label: transfers("to") }),
         chip(status),
-        col("received_shipment_count", { label: transfers("received"), align: "end", mono: true }),
+        // Nothing has arrived while it is planned or on the way, so a zero there would read as a loss.
+        ...["received_shipment_count", "damaged_shipment_count", "missing_shipment_count", "unmanifested_shipment_count"].map((key, index) =>
+          col(key, { label: index ? fields.label({ key }) : transfers("received"), align: "end", mono: true, hidden: index > 0, value: (row) => (row.status === "reconciled" ? format.number(row[key]) : "") })),
         col("planned_dispatch_at", { label: transfers("leaves") }),
         col("planned_receive_at", { label: transfers("arrives") }),
       ]),
@@ -210,7 +224,7 @@ export function useProfile(spec: ResourceSpec) {
   } else {
     const first = titleKey(spec.columns);
     const state = spec.columns.find((column) => isStatusKey(column.key));
-    const listed = orderColumns(spec.columns, spec.key).map((column, index) => fields.column(column, { hidden: index >= SHOWN || column.key === "updated_at" }));
+    const listed = orderColumns(spec.columns, spec.key).map((column, index) => fields.column(column, { hidden: index >= SHOWN || startsHidden(column.key, spec.key) || (column.key === "updated_at" && spec.key !== "zones") }));
     const reference: WorkbenchColumn<Row> = { key: spec.idKey, label: t("record"), mono: true, value: (row) => fields.words({ key: "id" }, { id: row[spec.idKey] }) || String(row[spec.idKey] ?? "") };
     const title = (row: Row) => (first && fields.words(byKey.get(first)!, row)) || String(reference.value!(row));
     const second = listed.find((column) => column.key !== first && column.key !== state?.key);
@@ -218,7 +232,7 @@ export function useProfile(spec: ResourceSpec) {
     profile = {
       title,
       status: state ? (row) => ({ label: fields.words(state, row), tone: statusTone(row[state.key]) }) : undefined,
-      sub: second ? (row) => second.value!(row) : undefined,
+      sub: second ? (row) => <OneName>{second.value!(row)}</OneName> : undefined,
       subEnd: time ? (row) => fields.words(time, row) : undefined,
       columns: first ? listed : [reference, ...listed],
       groups: listed.filter((column) => isStatusKey(column.key) || /(_type|_kind|_reason|_category|(branch|zone|client|driver_user)_id)$/.test(column.key)).slice(0, 5).map((column) => column.key),

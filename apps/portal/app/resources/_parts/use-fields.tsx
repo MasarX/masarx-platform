@@ -7,7 +7,6 @@ import { resolveColumnLabel } from "../../../../../packages/ui/src/table/columns
 import type { ResourceColumn } from "../../../../../packages/ui/src/resource-page-utils";
 import {
   formatMachineValueLabel,
-  formatReferenceValue,
   formatResourceValue,
   isHumanizableMachineValue,
   isUuidValue,
@@ -56,6 +55,9 @@ export function useFields() {
       if (isHumanizableMachineValue(key)) return formatMachineValueLabel(key);
       return /^[a-z]+$/.test(key) ? key.charAt(0).toUpperCase() + key.slice(1) : key;
     };
+    // A person who may not open the list of branches or colleagues still sees what kind of thing it is, and can tell two apart.
+    const unnamed = (kind: NameKind | null, value: string) =>
+      t(`unnamed.${kind && t.has(`unnamed.${kind}`) ? kind : "record"}`, { code: value.slice(-4).toUpperCase() });
     const label = (column: ResourceColumn): string =>
       t.has(`columns.${column.key}`) ? t(`columns.${column.key}`) : resolveColumnLabel(column, locale);
 
@@ -72,7 +74,7 @@ export function useFields() {
         return text(entry.address) || text(entry.raw_input) || [entry.line1, entry.district, entry.city].map(text).filter(Boolean).join(", ") || text(entry.name);
       }
       const kind = nameKind(key, row);
-      if (typeof value === "string" && isUuidValue(value)) return (kind && name(kind, value)) || formatReferenceValue(value);
+      if (typeof value === "string" && isUuidValue(value)) return (kind && name(kind, value)) || unnamed(kind, value);
       if (/_date$/.test(key) || column.renderType === "date") return format.date(value);
       if (/_at$/.test(key) || column.renderType === "datetime" || column.renderType === "timestamp") return format.dateTime(value);
       if (typeof value === "string" && /^[a-z0-9_]+$/i.test(value) && t.has(`words.${value.toLowerCase()}`)) return word(value);
