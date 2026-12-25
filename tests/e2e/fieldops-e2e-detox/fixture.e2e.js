@@ -323,7 +323,7 @@ async function expectProofScreenTheme(driver, expectedTheme, stage, prefix) {
   stage(`${prefix}-open-proof`, 'tap', undefined, expectedTheme);
   await element(startDelivery).tap();
   stage(`${prefix}-proof-wizard`, 'toBeVisible', undefined, expectedTheme);
-  await visible(by.text(/^Step 1 of \d+ · .+$/));
+  await visible(by.text(/^Step 1 of \d+, .+$/));
   const shellId = shellThemeId(expectedTheme);
   stage(`${prefix}-proof-shell-theme`, 'toBeVisible', shellId, expectedTheme);
   await visible(by.id(shellId));
@@ -421,7 +421,7 @@ describe('FieldOps Android disposable fixture', () => {
     stage('end-shift', 'tap', endShiftId);
     await element(endShift).tap();
     stage('shift-closed', 'toBeVisible');
-    await visible(by.text('No active driver shift on this device.'));
+    await visible(by.text('No open shift on this phone'));
     stage('shift-close-readback', 'toMatchObject');
     expect(await writes(organizationId, allowed)).toMatchObject({
       active_shift: baseline.active_shift,
@@ -650,7 +650,7 @@ describe('FieldOps Android disposable fixture', () => {
     stage('open-more', 'tap');
     await element(more).tap();
     if (withReadinessBlockers) {
-      await scrollTo(by.text('Readiness: Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift'),
+      await scrollTo(by.text('Complete documents, vehicle, photos, cleaning, and pre-shift clearance before starting shift'),
         stage, 'pre-shift-readiness-blockers');
     }
     const refusalId = 'mobile-v2-more-device-registration-refusal';

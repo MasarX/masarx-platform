@@ -5,11 +5,8 @@
 // before it reaches Playwright.
 
 import {
-  computeMobileV2CashDropVariance,
-  isMobileV2CashDropReady,
   isMobileV2DamageHoldReady,
   isMobileV2IncidentReady,
-  isMobileV2ReturnReady,
   resolveMobileV2ReceiveSubtitle,
   MOBILE_V2_DAMAGE_HOLD_MIN_NOTE_LEN,
   MOBILE_V2_INCIDENT_MIN_STATEMENT_LEN,
@@ -288,65 +285,12 @@ describe("resolveMobileV2DamageHoldCtaTone", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Cash drop sheet
-// ---------------------------------------------------------------------------
-
-describe("computeMobileV2CashDropVariance", () => {
-  test("returns counted − expected", () => {
-    expect(computeMobileV2CashDropVariance(1000, 800)).toBe(200);
-    expect(computeMobileV2CashDropVariance(300, 500)).toBe(-200);
-    expect(computeMobileV2CashDropVariance(500, 500)).toBe(0);
-  });
-});
-
-describe("isMobileV2CashDropReady", () => {
-  const base = {
-    countedSar: 1000,
-    requirePhoto: true,
-    photoCaptured: true,
-    requireCounterSig: true,
-    cashierId: "EMP-99",
-  } as const;
-
-  test("returns false when nothing has been counted", () => {
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 0 })).toBe(false);
-  });
-
-  test("returns false when a policy-required photo is missing", () => {
-    expect(isMobileV2CashDropReady({ ...base, photoCaptured: false })).toBe(false);
-  });
-
-  test("returns false when a policy-required cashier id is too short", () => {
-    expect(isMobileV2CashDropReady({ ...base, cashierId: "ab" })).toBe(false);
-  });
-
-  test("ignores the photo / cashier gates when policy does not require them", () => {
-    expect(
-      isMobileV2CashDropReady({
-        countedSar: 1000,
-        requirePhoto: false,
-        photoCaptured: false,
-        requireCounterSig: false,
-        cashierId: "",
-      }),
-    ).toBe(true);
-  });
-
-  test("returns true even when variance ≠ 0 (variance is non-blocking)", () => {
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 800 })).toBe(true);
-    expect(isMobileV2CashDropReady({ ...base, countedSar: 1200 })).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Receive sheet
 // ---------------------------------------------------------------------------
 
 describe("resolveMobileV2ReceiveSubtitle", () => {
   test("falls back to manifest-ID format when subtitle omitted", () => {
-    expect(resolveMobileV2ReceiveSubtitle({ manifestId: "WB-RYD-7740" })).toBe(
-      "Line-haul · manifest WB-RYD-7740",
-    );
+    expect(resolveMobileV2ReceiveSubtitle({ manifestId: "WB-RYD-7740" })).toBe("Trip WB-RYD-7740");
   });
 
   test("returns caller subtitle verbatim when provided (initial-state alias)", () => {
@@ -361,7 +305,7 @@ describe("resolveMobileV2ReceiveSubtitle", () => {
   test("treats empty subtitle string as omitted and falls back", () => {
     expect(
       resolveMobileV2ReceiveSubtitle({ subtitle: "", manifestId: "WB-RYD-9999" }),
-    ).toBe("Line-haul · manifest WB-RYD-9999");
+    ).toBe("Trip WB-RYD-9999");
   });
 
   test("returns whitespace-only subtitle verbatim (caller is responsible for trimming)", () => {
@@ -370,30 +314,6 @@ describe("resolveMobileV2ReceiveSubtitle", () => {
     expect(
       resolveMobileV2ReceiveSubtitle({ subtitle: "  ", manifestId: "WB-RYD-9999" }),
     ).toBe("  ");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Return sheet
-// ---------------------------------------------------------------------------
-
-describe("isMobileV2ReturnReady", () => {
-  test("returns false when selectedTypeId is null", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: null, photoCaptured: true }),
-    ).toBe(false);
-  });
-
-  test("returns false when photo not captured", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: "refused", photoCaptured: false }),
-    ).toBe(false);
-  });
-
-  test("returns true when type picked AND photo captured", () => {
-    expect(
-      isMobileV2ReturnReady({ selectedTypeId: "refused", photoCaptured: true }),
-    ).toBe(true);
   });
 });
 

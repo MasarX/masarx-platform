@@ -188,7 +188,7 @@ describe("FieldOps i18n catalog parity for warehouse, loader, dock, and bay scre
   );
 
   test("reuses existing catalog entries instead of duplicating them", () => {
-    // trips.stage.loading, trips.parcels, trips.sealVerify, stop.parcelStatus.pending,
+    // trips.stage.loading, trips.parcels, receiveSheet.checkSealCta, stop.parcelStatus.pending,
     // routeLoad.{cold,pending,markMissing}, cleaningScreen.itemA11y, lookupScreen.metaPair
     // and routeStopDetail.kg own these values.
     for (const catalog of [EN_STRINGS, AR_STRINGS]) {
@@ -248,26 +248,18 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
       const labels = collectAccessibleLabels();
 
       expect(leafTexts).toContain(copy.originMerchant);
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          strings.lookupScreen.metaPair,
-          {
-            primary: isArabic ? "متجر ليلى" : "Layla Boutique",
-            secondary: isArabic ? "الرياض" : "Riyadh",
-          },
-          locale,
-        ),
-      );
-      expect(leafTexts).toContain(
+      const pair = (primary: string, secondary: string) =>
+        formatFieldOpsTemplate(strings.lookupScreen.metaPair, { primary, secondary }, locale);
+      expect(leafTexts).toContain(pair(
+        isArabic ? pair("متجر ليلى", "الرياض") : "Layla Boutique, Riyadh",
         formatFieldOpsTemplate(copy.waybillSealedAtHub, { waybillId: "7740" }, locale),
-      );
-      expect(leafTexts).toContain(copy.shortScan);
+      ));
       expect(leafTexts).toContain(strings.trips.parcels);
       expect(leafTexts).toContain(copy.statusNotes.scanned);
-      expect(leafTexts).toContain(strings.routeLoad.pending);
+      expect(leafTexts).toContain(strings.loaderManifestScreen.notLoaded);
       expect(leafTexts).toContain(copy.statusNotes.missing);
       expect(leafTexts).toContain(copy.statusNotes.extra);
-      expect(leafTexts).toContain(strings.routeLoad.markMissing);
+      expect(leafTexts).toContain(strings.receiveSheet.missingLabel);
       expect(leafTexts).toContain(strings.detail.scanParcel);
       expect(leafTexts).toContain(copy.reportDiscrepancy);
 
@@ -277,8 +269,6 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
         locale,
       );
       expect(labels).toContain(pendingMissingA11y);
-      expect(labels).toContain(strings.detail.scanParcel);
-      expect(labels).toContain(copy.reportDiscrepancy);
 
       const ltrIds = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).map(
         (el) => el.textContent,
@@ -318,13 +308,13 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
     );
 
     const completeTexts = collectLeafTexts();
-    expect(completeTexts).toContain(AR_STRINGS.manifestDetailScreen.complete);
+    expect(completeTexts).toContain("١٠٠%");
     // #2143: the Latin waybill id renders in its own monospace run, so match the line's full text.
     const sealedLine = AR_STRINGS.manifestDetailScreen.waybillSealedAtHub.replace(
       "{waybillId}",
       isolateFieldOpsValue("WB-RYD-7740", "ar-SA"),
     );
-    expect(completeView.getByText((own, el) => own !== "" && el?.textContent === sealedLine)).toBeTruthy();
+    expect(completeView.getAllByText((own, el) => own !== "" && el?.textContent?.includes(sealedLine) === true)).toBeTruthy();
     completeView.unmount();
 
     renderIn(
@@ -361,12 +351,11 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
   ): ReadonlyArray<readonly [MobileV2LoaderQuickActionId, string, string]> => {
     const tiles = strings.loaderToday.quickActionTiles;
     return [
-      ["loader-scan", strings.taskViews.typeScanOut, tiles.scanOutSub],
-      ["loader-manifest", strings.trips.manifest, tiles.manifestSub],
+      ["loader-manifest", tiles.manifest, tiles.manifestSub],
       ["bay-board", tiles.bayBoard, tiles.bayBoardSub],
       ["inbound", tiles.inboundDock, tiles.inboundDockSub],
-      ["hold", strings.shell.screenTitles.hold, strings.header.exceptions],
-      ["sync", strings.taskViews.typeSync, strings.shell.outboxLabel],
+      ["hold", strings.shell.screenTitles.hold, tiles.holdSub],
+      ["sync", strings.taskViews.typeSync, tiles.syncSub],
     ];
   };
 
@@ -428,11 +417,12 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
       const cutOff = formatMobileV2WallClock("07:30", locale);
       expect(leafTexts).toContain(cutOff);
       expect(cutOff).toMatch(assertLatinDigits || !isArabic ? /7:30/ : /٧:٣٠/);
-      expect(leafTexts).toContain(strings.routeLoad.cold);
+      expect(leafTexts).toContain(copy.coldLabel);
       expect(leafTexts).toContain(copy.routesLabel);
+      expect(leafTexts).toContain(copy.scanOut);
       expect(leafTexts).toContain(copy.quickActionsHeading);
       expect(leafTexts).toContain(copy.driversInQueueHeading);
-      expect(leafTexts).toContain(strings.trips.stage.loading);
+      expect(leafTexts).toContain(`${formatMobileV2Number(88, locale)}%`);
       expect(leafTexts).toContain(strings.warehouseStatus.waiting);
 
       for (const [, label, sub] of expectedTiles(strings)) {
@@ -461,24 +451,8 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
       );
       expect(leafTexts).toContain(expectedWaveSummary);
 
-      expect(leafTexts).toContain(formatMobileV2ParcelCount(3, locale));
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          copy.liveRoutesOne,
-          { count: formatMobileV2Number(1, locale) },
-          locale,
-        ),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          copy.driverRouteLoaded,
-          {
-            route: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
-            pct: formatMobileV2Number(88, locale),
-          },
-          locale,
-        ),
-      );
+      expect(leafTexts).toContain(formatMobileV2Number(3, locale));
+      expect(leafTexts).toContain(isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01");
 
       if (isArabic) {
         for (const row of SERVER_QUICK_ACTIONS) {
@@ -542,7 +516,8 @@ describe("MobileV2LoaderTodayScreen localization (#302)", () => {
     );
 
     const leafTexts = collectLeafTexts();
-    expect(leafTexts).toContain("—");
+    // No leave time from the server: the fact is left out, not shown as a dash.
+    expect(leafTexts).not.toContain(AR_STRINGS.loaderToday.cutOffLabel);
     expect(leafTexts).toContain(AR_STRINGS.loaderToday.quickActionsErrorTitle);
     expect(leafTexts).toContain(AR_STRINGS.loaderToday.quickActionsErrorMessage);
     expect(leafTexts).toContain(AR_STRINGS.loaderToday.retry);
@@ -616,55 +591,33 @@ describe("MobileV2InboundDockScreen localization (#302)", () => {
       const leafTexts = collectLeafTexts();
       const labels = collectAccessibleLabels();
 
+      expect(leafTexts).toContain(copy.atDock);
+      expect(leafTexts).toContain(strings.route.stopStatuses.enroute);
       expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          copy.todayArrivalsFew,
-          { count: formatMobileV2Number(3, locale) },
-          locale,
-        ),
+        formatFieldOpsTemplate(copy.arrivesIn, { time: formatMobileV2Eta(312, locale) }, locale),
       );
-      expect(leafTexts).toContain(copy.heroHint);
-      expect(leafTexts).toContain(strings.trips.eta);
-      expect(leafTexts).toContain(formatMobileV2Eta(312, locale, { showLate: true }));
-      expect(leafTexts).toContain(strings.trips.etaNow);
-      const late = formatMobileV2Eta(-15, locale, { showLate: true });
-      expect(late).toBe(strings.trips.etaLate.replace("{minutes}", formatMobileV2Number(15, locale)));
-      expect(leafTexts).toContain(late);
-      const stages: ReadonlyArray<MobileV2InboundStage> = ["in-transit", "arrived", "gate-out"];
-      for (const stage of stages) expect(leafTexts).toContain(strings.trips.stage[stage]);
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(copy.ctaWithArrow, { cta: copy.stageCta["in-transit"] }, locale),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(copy.ctaWithArrow, { cta: strings.trips.sealVerify }, locale),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(copy.ctaWithArrow, { cta: copy.stageCta["gate-out"] }, locale),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          copy.truckMeta,
-          {
-            vehicle: "2240",
-            parcels: formatMobileV2ParcelCount(1, locale),
-            seal: strings.stop.parcelStatus.pending,
-          },
-          locale,
-        ),
-      );
+      expect(leafTexts).toContain(strings.trips.stage.arrived);
+      expect(leafTexts).toContain(copy.unloading);
+      expect(leafTexts).toContain(strings.receiveSheet.checkSealCta);
+      expect(leafTexts).toContain(copy.stageCta["gate-out"]);
+      expect(leafTexts).toContain("2240");
+      expect(leafTexts).toContain("44199");
       const plannedTime = formatMobileV2WallClock("13:15", locale);
       expect(plannedTime).not.toContain("13:15");
       expect(leafTexts).toContain(
         formatFieldOpsTemplate(
-          copy.driverPlannedArrive,
-          { driver: isArabic ? "سيف المزروعي" : "Saif Al-Mazrouei", time: plannedTime },
+          strings.lookupScreen.metaPair,
+          {
+            primary: isArabic ? "سيف المزروعي" : "Saif Al-Mazrouei",
+            secondary: formatFieldOpsTemplate(copy.planned, { time: plannedTime }, locale),
+          },
           locale,
         ),
       );
       expect(labels).toContain(
         formatFieldOpsTemplate(
           copy.truckCardA11y,
-          { id: "9912", action: copy.stageCta["in-transit"] },
+          { id: "9914", action: strings.receiveSheet.checkSealCta },
           locale,
         ),
       );
@@ -673,6 +626,8 @@ describe("MobileV2InboundDockScreen localization (#302)", () => {
         (el) => el.textContent,
       );
       expect(ltrIds).toContain("9912");
+      // A truck still on the road has nothing to do yet, so it is not a button.
+      expect(labels.some((label) => label.includes("9912"))).toBe(false);
 
       if (isArabic) {
         expect(untranslatedLatin()).toEqual([]);
@@ -763,13 +718,13 @@ describe("MobileV2LoaderManifestScreen localization (#302)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS, "ltr", false, false, "1/2", "1/1", "4.0", "3.5"],
-    ["ar-SA", AR_STRINGS, "rtl", true, false, "١/٢", "١/١", "٤٫٠", "٣٫٥"],
-    ["ar", AR_STRINGS, "rtl", true, false, "١/٢", "١/١", "٤٫٠", "٣٫٥"],
-    ["ar-AE", AR_STRINGS, "rtl", true, true, "1/2", "1/1", "4.0", "3.5"],
+    ["en-SA", EN_STRINGS, "ltr", false, false, "1/2", "1/1"],
+    ["ar-SA", AR_STRINGS, "rtl", true, false, "١/٢", "١/١"],
+    ["ar", AR_STRINGS, "rtl", true, false, "١/٢", "١/١"],
+    ["ar-AE", AR_STRINGS, "rtl", true, true, "1/2", "1/1"],
   ] as const)(
     "renders summary chips, decimal weights with the catalog kg unit, LTR ratios, and cold chips in %s",
-    (locale, strings, dir, isArabic, assertLatinDigits, ratioOne, ratioTwo, totalWeightFormatted, groupWeightFormatted) => {
+    (locale, strings, dir, isArabic, assertLatinDigits, ratioOne, ratioTwo) => {
       const copy = strings.loaderManifestScreen;
       const unit = strings.routeStopDetail.kg;
       const view = renderIn(
@@ -789,16 +744,6 @@ describe("MobileV2LoaderManifestScreen localization (#302)", () => {
         formatFieldOpsTemplate(
           copy.coldChainChip,
           { count: formatMobileV2Number(2, locale) },
-          locale,
-        ),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(copy.totalWeightChip, { weight: totalWeightFormatted, unit }, locale),
-      );
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          copy.groupSummary,
-          { parcels: formatMobileV2ParcelCount(2, locale), weight: groupWeightFormatted, unit },
           locale,
         ),
       );
@@ -835,8 +780,9 @@ describe("MobileV2LoaderManifestScreen localization (#302)", () => {
       );
       expect(ltrTexts).toContain(ratioOne);
       expect(ltrTexts).toContain(ratioTwo);
-      expect(ltrTexts).toContain("001");
-      expect(ltrTexts).toContain("22841");
+      expect(ltrTexts).toContain("22842");
+      // The stop with everything loaded is folded until it is opened.
+      expect(ltrTexts).not.toContain("22843");
 
       if (isArabic) {
         expect(untranslatedLatin()).toEqual([]);
@@ -920,7 +866,7 @@ describe("MobileV2BayDetailScreen localization (#302)", () => {
           locale,
         ),
       );
-      expect(leafTexts).toContain(copy.continueInduction);
+      expect(leafTexts).toContain(formatFieldOpsTemplate(copy.continueInduction, { bay: bayFormatted }, locale));
       expect(leafTexts).toContain(copy.sealBay);
       expect(labels).toContain(
         formatFieldOpsTemplate(copy.sealBayA11y, { bay: bayFormatted }, locale),
@@ -951,7 +897,7 @@ describe("MobileV2BayDetailScreen localization (#302)", () => {
     },
   );
 
-  test("renders localized transfer CTA and empty recent inductions in Arabic", () => {
+  test("renders a full transfer bay with no recent parcels in Arabic", () => {
     renderIn(
       "ar-SA",
       React.createElement(MobileV2BayDetailScreen, {
@@ -968,7 +914,6 @@ describe("MobileV2BayDetailScreen localization (#302)", () => {
     );
 
     const leafTexts = collectLeafTexts();
-    expect(leafTexts).toContain(AR_STRINGS.bayDetailScreen.viewTrip);
     expect(leafTexts).toContain(AR_STRINGS.bayDetailScreen.emptyRecent);
     expect(untranslatedLatin()).toEqual([]);
   });
@@ -1022,27 +967,12 @@ describe("MobileV2BayBoardScreen localization (#302)", () => {
       const leafTexts = collectLeafTexts();
 
       expect(leafTexts).toContain(bayTwelve);
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          strings.loaderScan.bay,
-          { bay: formatMobileV2Bay("12", locale) },
-          locale,
-        ),
-      );
       expect(leafTexts).toContain(strings.warehouseStatus.free);
       expect(leafTexts).toContain(strings.trips.stage.loading);
       expect(leafTexts).toContain(strings.warehouseStatus.waiting);
       expect(leafTexts).toContain(strings.warehouseStatus.maint);
-      expect(leafTexts).toContain(
-        formatFieldOpsTemplate(
-          strings.lookupScreen.metaPair,
-          {
-            primary: isArabic ? "عمر السعدي" : "Omar Al-Saadi",
-            secondary: isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01",
-          },
-          locale,
-        ),
-      );
+      expect(leafTexts).toContain(isArabic ? "عمر السعدي" : "Omar Al-Saadi");
+      expect(leafTexts).toContain(isArabic ? `مسار-${formatMobileV2Number(1, locale)}` : "RT-01");
 
       if (isArabic) {
         expect(untranslatedLatin()).toEqual([]);
@@ -1065,11 +995,8 @@ describe("MobileV2BayBoardScreen localization (#302)", () => {
     );
 
     const populatedTexts = collectLeafTexts();
-    expect(populatedTexts).toContain(
-      AR_STRINGS.lookupScreen.metaPair
-        .replace("{primary}", isolateFieldOpsValue("عمر السعدي", "ar-SA"))
-        .replace("{secondary}", isolateFieldOpsValue("RT-2026-0502-A", "ar-SA")),
-    );
+    expect(populatedTexts).toContain("عمر السعدي");
+    expect(populated.getByText("RT-2026-0502-A").closest("[dir]")?.getAttribute("dir")).toBe("ltr");
     populated.unmount();
 
     renderIn(

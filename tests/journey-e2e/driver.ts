@@ -8,9 +8,6 @@ const app = {
   ar: { strings: AR_STRINGS, locale: 'ar-SA', route: 'المسار', first: '١' },
 } as const;
 
-// The app shows this handover choice in English in both languages.
-const recipientHandover = /^Named Recipient/;
-
 async function savedBy(page: Page, rpc: string, button: Locator) {
   const [response] = await Promise.all([
     page.waitForResponse((reply) => new URL(reply.url()).pathname.endsWith(`/rpc/${rpc}`)
@@ -21,19 +18,21 @@ async function savedBy(page: Page, rpc: string, button: Locator) {
 }
 
 /** A driver signs in, scans the parcel out, starts the route and delivers with a photo and a signature. */
-export async function deliverShipment(page: Page, { baseURL, language, driver, trackingNumber }: {
+export async function deliverShipment(page: Page, { baseURL, language, driver, trackingNumber, recipientName }: {
   baseURL: string;
   language: 'en' | 'ar';
   driver: { email: string; password: string };
   trackingNumber: string;
+  recipientName: string;
 }) {
   const { strings, locale, route, first } = app[language];
-  const { loaderScan, pod, stop } = strings;
+  const { delivered, loaderScan, pod, stop } = strings;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const openRoute = () => page.getByRole('tab', { name: route, exact: true }).click();
   const isolate = (value: string) => (language === 'ar' ? `\u2068${value}\u2069` : value);
   const assignedStop = button(strings.route.stopA11y
-    .replace('{seq}', isolate(first)).replace('{customer}', isolate(trackingNumber)));
+    .replace('{seq}', isolate(first)).replace('{customer}', isolate(recipientName)));
+  const next = (step: string) => button(pod.captureContinue.replace('{step}', step));
 
   await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [MOBILE_V2_KV_KEYS.locale, locale]);
   await page.goto(baseURL);
@@ -58,14 +57,16 @@ export async function deliverShipment(page: Page, { baseURL, language, driver, t
 
   await assignedStop.click();
   await button(stop.startDelivery).click();
-  await page.getByRole('radio', { name: recipientHandover }).click();
+  await page.getByTestId('mobile-v2-pod-handover').click();
+  await page.getByRole('radio', { name: pod.modeRecipient, exact: true }).click();
+  await button(pod.handoverUse).click();
   await button(pod.confirmAllParcels).click();
-  await button(pod.captureContinue).click();
+  await next(pod.methodPhoto).click();
 
   await button(pod.capturePhotoA11y).click();
   await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
   await savedBy(page, 'register_mobile_artifact_v1', button(pod.captureEvidence));
-  await button(pod.captureContinue).click();
+  await next(pod.methodSig).click();
 
   const pad = page.getByText(pod.signHere, { exact: true }).locator('../..');
   await pad.scrollIntoViewIfNeeded();
@@ -77,10 +78,9 @@ export async function deliverShipment(page: Page, { baseURL, language, driver, t
   await savedBy(page, 'register_mobile_artifact_v1', button(pod.registerSignature));
   await savedBy(page, 'submit_fieldops_proof_v1', button(pod.commit));
 
-  const delivered = button(stop.deliveryCompleted);
-  await expect(delivered).toBeVisible();
+  await expect(button(delivered.backToTasks)).toBeVisible();
   await page.reload();
   await openRoute();
   await assignedStop.click();
-  await expect(delivered).toBeVisible();
+  await expect(button(stop.deliveryCompleted)).toBeVisible();
 }

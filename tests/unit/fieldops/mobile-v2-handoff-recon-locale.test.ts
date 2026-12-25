@@ -119,11 +119,11 @@ test("the Arabic ledger card and reconciliation show catalog text and an ungroup
   }));
   const text = ledger.container.textContent ?? "";
   for (const arabic of [
-    "تم حفظ آخر تسليم لنقد الدفع عند الاستلام", "مطابق", "تم حفظ القرار test-han · الآن",
-    "سجل المحطات", "S-1 · المحطة ١٢٣٤", "التسليم إلى أمين الصندوق",
+    "تم حفظ آخر تسليم", "مطابق", "تم حفظ القرار test-han · الآن",
+    "حسب المحطة", "المحطة ١٢٣٤", "تسليم لأمين الصندوق",
   ]) expect(text).toContain(arabic);
-  expect(ledger.container.querySelector('[aria-label="سلّم النقد المحصّل إلى أمين الصندوق"]')).not.toBeNull();
-  for (const english of ["Latest COD handoff", "Balanced", "Saved", "Decision", "stop", "Per-stop", "Hand over", "١٬٢٣٤"]) {
+  expect(ledger.container.querySelector('[aria-label="تسليم النقد المحصّل لأمين الصندوق"]')).not.toBeNull();
+  for (const english of ["Latest COD handoff", "Balanced", "Saved", "Decision", "stop", "By stop", "Hand over", "١٬٢٣٤"]) {
     expect(text).not.toContain(english);
   }
   expect(ledger.container.innerHTML).not.toContain("Hand over");
@@ -151,5 +151,5 @@ test("an English stop number is not grouped", () => {
     theme, locale: "en", timeZone: null, collected: 0, expected: 0,
     stops: [{ id: "S-1", seq: 1234, customer: "Sample", amount: 5, state: "pending" as const }],
   }));
-  expect(ledger.container.textContent).toContain("S-1 · stop 1234");
+  expect(ledger.container.textContent).toContain("Stop 1234");
 });

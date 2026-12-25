@@ -48,6 +48,7 @@ afterEach(() => {
 });
 
 const mockNative = () => ({
+  AppState: { addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35 },
   Pressable: "Pressable",
   ScrollView: "ScrollView",
@@ -210,7 +211,7 @@ describe("FieldOps V2 tab navigation feedback", () => {
 
     act(() => latestShell().onSyncPress());
 
-    expect(latestShell().toast).toMatchObject({ message: "Manual sync triggered", kind: "info" });
+    expect(latestShell().toast).toMatchObject({ message: "Trying to send now", kind: "info" });
     view.unmount();
   });
 });
@@ -286,9 +287,11 @@ test("registers cash-drop evidence for an all-unrecorded route with no count ent
 
   expect(upload).toHaveBeenCalledTimes(1);
   expect(schema).toHaveBeenCalledWith("api");
-  expect(rpc).toHaveBeenCalledTimes(1);
-  expect(rpc.mock.calls[0][0]).toBe("register_mobile_artifact_v1");
-  expect(rpc.mock.calls[0][1].p_artifact.metadata).toStrictEqual({
+  // The shell also reads the inbox for its unread count.
+  const writes = rpc.mock.calls.filter(([name]) => name !== "read_fieldops_inbox_v1");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe("register_mobile_artifact_v1");
+  expect(writes[0][1].p_artifact.metadata).toStrictEqual({
     app: "fieldops",
     surface: "mobile_v2_cash_drop",
     active_role: "driver",

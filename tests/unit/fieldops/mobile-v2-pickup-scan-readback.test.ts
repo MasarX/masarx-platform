@@ -1,16 +1,20 @@
+/** @jest-environment jsdom */
 // #678: the pickup detail records parcel scans through the stop_parcel
 // command on record_scan_event_v1 (the #674/#1285 contract) and shows the
 // picked count only from the resolve_fieldops_pickups_v1 read-back. Root
 // Jest cannot render the preview screen's hooks, so this suite drives the
 // shared payload builder, write and read-back functions, renders the pickup
-// detail screen directly, and checks the screen wiring from source text.
+// detail screen on its own, and checks the screen wiring from source text.
 // Synthetic ids only.
 import * as fs from "fs";
 import * as path from "path";
 import * as React from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
 import { getStrings } from "../../../apps/fieldops/src/i18n";
+import { MobileV2PickupDetailScreen } from "../../../apps/fieldops/src/mobile-v2-pickup-detail-screen";
 import type { MobileV2Pickup } from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
 import {
   isRetryableRpcError,
@@ -25,6 +29,16 @@ import {
   submitMobileV2PickupParcelScan,
 } from "../../../apps/fieldops/src/mobile-v2-stop-parcel-scan";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
+
+jest.mock("react-native", () => jest.requireActual("react-native-web"));
+jest.mock(
+  require.resolve("react", { paths: [require("node:path").resolve(__dirname, "../../../apps/fieldops")] }),
+  () => jest.requireActual("react"),
+);
+jest.mock("react-native-svg", () => {
+  const Shape = () => null;
+  return { __esModule: true, default: Shape, Circle: Shape, Defs: Shape, G: Shape, Path: Shape, Pattern: Shape, Rect: Shape, Text: Shape };
+});
 
 const RUN = "00000000-0000-4000-8000-000000000021";
 const STOP = "00000000-0000-4000-8000-000000000022";
@@ -156,153 +170,69 @@ describe("pickup parcel scan write and read-back", () => {
   });
 });
 
-function createReactNativeMock() {
-  const ReactRuntime = require("react") as typeof React;
-  const native = (name: string) =>
-    function MockNativeComponent(props: { readonly children?: React.ReactNode }) {
-      return ReactRuntime.createElement(name, props, props.children);
-    };
-  return {
-    Pressable: native("Pressable"),
-    ScrollView: native("ScrollView"),
-    StyleSheet: { create: <T>(styles: T): T => styles, hairlineWidth: 1 },
-    Text: native("Text"),
-    View: native("View"),
-  };
-}
-
-function createReactNativeSvgMock() {
-  const ReactRuntime = require("react") as typeof React;
-  const svg = (name: string) =>
-    function MockSvgComponent(props: { readonly children?: React.ReactNode }) {
-      return ReactRuntime.createElement(name, props, props.children);
-    };
-  return { __esModule: true, default: svg("Svg"), Circle: svg("Circle"), Path: svg("Path"), Rect: svg("Rect") };
-}
-
-type NodeProps = {
-  readonly children?: React.ReactNode;
-  readonly disabled?: boolean;
-  readonly onPress?: () => void;
-  readonly politeness?: string;
-};
-
-function collectNodeProps(node: React.ReactNode): NodeProps[] {
-  if (node === null || node === undefined || typeof node === "boolean") return [];
-  if (typeof node === "string" || typeof node === "number") return [];
-  if (Array.isArray(node)) return node.flatMap(collectNodeProps);
-  if (typeof node === "object" && "props" in node) {
-    const props = (node as { readonly props?: NodeProps }).props;
-    if (props === undefined) return [];
-    const { MobileV2ScanPolicyFeedback } =
-      require("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback") as typeof import("../../../apps/fieldops/src/mobile-v2-scan-policy-feedback");
-    if (React.isValidElement<Parameters<typeof MobileV2ScanPolicyFeedback>[0]>(node) && node.type === MobileV2ScanPolicyFeedback) {
-      return collectNodeProps(MobileV2ScanPolicyFeedback(node.props));
-    }
-    return [props, ...collectNodeProps(props.children)];
-  }
-  return [];
-}
-
 describe("pickup detail actions", () => {
   const en = getStrings("en").pickupDetail;
+  const scanLabel = "Scan next, 2 left";
 
-  beforeEach(() => {
-    jest.resetModules();
-    jest.doMock("react-native", createReactNativeMock);
-    jest.doMock("../../../apps/fieldops/node_modules/react-native", createReactNativeMock, { virtual: true });
-    jest.doMock("react-native-svg", createReactNativeSvgMock);
-    try {
-      jest.doMock(require.resolve("../../../apps/fieldops/node_modules/react-native"), createReactNativeMock);
-    } catch {
-      // Clean installs may not have an app-local package; the module-name mock covers that path.
-    }
-  });
+  afterEach(cleanup);
 
-  function render(handlers: {
-    onScanParcel?: () => void;
-    onAddManually?: () => void;
-    scanPolicyLoading?: boolean;
-    scanPolicyFailed?: boolean;
-    retrying?: boolean;
-    onRetryScanPolicy?: () => void;
-  }) {
-    const { MobileV2PickupDetailScreen } =
-      require("../../../apps/fieldops/src/mobile-v2-pickup-detail-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-pickup-detail-screen");
-    const { scanPolicyLoading, scanPolicyFailed, onRetryScanPolicy, retrying, ...actions } = handlers;
-    const scanPolicyNotice = actions.onScanParcel === undefined && (scanPolicyLoading || scanPolicyFailed)
-      ? {
-          status: scanPolicyFailed ? "failed" as const : "pending" as const,
-          onRetry: onRetryScanPolicy ?? (() => {}),
-          retrying: retrying === true,
-        }
-      : undefined;
-    return collectNodeProps(MobileV2PickupDetailScreen({ theme: MOBILE_V2_THEMES.hivis, pickup, scanPolicyNotice, ...actions }));
+  function show(props: Partial<React.ComponentProps<typeof MobileV2PickupDetailScreen>>) {
+    return render(React.createElement(MobileV2PickupDetailScreen, { theme: MOBILE_V2_THEMES.hivis, pickup, ...props }));
   }
+  const notice = (status: "failed" | "pending", onRetry: () => void, retrying = false) => ({ status, onRetry, retrying });
+  const isDisabled = (name: string) => screen.getByRole("button", { name }).getAttribute("aria-disabled") === "true";
 
-  test("hides Add manually without the manual-entry policy and shows it with", () => {
-    // origin/main always renders the Add manually chip.
-    expect(render({ onScanParcel: () => {} }).some((n) => n.children === en.addManually)).toBe(false);
+  test("hides manual entry without the manual-entry policy and shows it with", () => {
+    const { unmount } = show({ onScanParcel: () => {} });
+    expect(screen.queryByText(en.addManually)).toBeNull();
+    unmount();
     const onAddManually = jest.fn();
-    const chip = render({ onScanParcel: () => {}, onAddManually })
-      .find((n) => n.onPress === onAddManually);
-    expect(chip).toBeDefined();
+    show({ onScanParcel: () => {}, onAddManually });
+    fireEvent.click(screen.getByRole("button", { name: en.addManually }));
+    expect(onAddManually).toHaveBeenCalledTimes(1);
   });
-
-  test("disables the scan button when the scan policy offers no scan", () => {
-    // origin/main leaves the scan button enabled with no scan path.
-    const button = render({}).find((n) => n.children === en.scanParcelBarcode);
-    expect(button?.disabled).toBe(true);
-  });
-
-  // 7da15c7 has none of these catalog keys and renders no reason, so each test below fails there.
-  const reasonTexts = () => [en.scanPolicyRetrying, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry];
-  const textNode = (nodes: NodeProps[], text: string) => nodes.find((n) => n.children === text);
 
   test("blocks scans during a pending policy load and offers a polite status and Retry", () => {
-    expect(reasonTexts().every((text) => typeof text === "string" && text.length > 0)).toBe(true);
-    const onRetryScanPolicy = jest.fn();
-    const nodes = render({ scanPolicyLoading: true, onRetryScanPolicy });
-    expect(textNode(nodes, en.scanParcelBarcode)?.disabled).toBe(true);
-    expect(textNode(nodes, "Scan settings unavailable")?.politeness).toBe("polite");
-    const retry = textNode(nodes, "Retry");
-    expect(retry?.disabled).not.toBe(true);
-    retry?.onPress?.();
-    expect(onRetryScanPolicy).toHaveBeenCalledTimes(1);
-    const waiting = render({ scanPolicyLoading: true, retrying: true, onRetryScanPolicy });
-    expect(textNode(waiting, "Retry")?.disabled).toBe(true);
+    const onRetry = jest.fn();
+    const { unmount } = show({ scanPolicyNotice: notice("pending", onRetry) });
+    expect(isDisabled(scanLabel)).toBe(true);
+    expect(screen.getByText(en.scanPolicyUnavailable).getAttribute("aria-live")).toBe("polite");
+    fireEvent.click(screen.getByRole("button", { name: en.scanPolicyRetry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    unmount();
+    show({ scanPolicyNotice: notice("pending", onRetry, true) });
+    expect(isDisabled(en.scanPolicyRetry)).toBe(true);
   });
 
   test("says the scan policy failed, as an assertive status, and Retry refetches it", () => {
-    const onRetryScanPolicy = jest.fn();
-    const nodes = render({ scanPolicyFailed: true, onRetryScanPolicy });
-    expect(textNode(nodes, en.scanParcelBarcode)?.disabled).toBe(true);
-    expect(textNode(nodes, en.scanPolicyFailed)?.politeness).toBe("assertive");
-    const retry = textNode(nodes, en.scanPolicyRetry);
-    expect(retry?.disabled).not.toBe(true);
-    retry?.onPress?.();
-    expect(onRetryScanPolicy).toHaveBeenCalledTimes(1);
+    const onRetry = jest.fn();
+    show({ scanPolicyNotice: notice("failed", onRetry) });
+    expect(isDisabled(scanLabel)).toBe(true);
+    expect(screen.getByText(en.scanPolicyFailed).getAttribute("aria-live")).toBe("assertive");
+    fireEvent.click(screen.getByRole("button", { name: en.scanPolicyRetry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   test("says scanning is not allowed when the loaded policy allows no scan, with no retry", () => {
-    const nodes = render({ onRetryScanPolicy: () => {} });
-    expect(textNode(nodes, en.scanNotAllowed)?.politeness).toBe("polite");
-    expect(textNode(nodes, en.scanPolicyRetry)).toBeUndefined();
-    // 7da15c7 leaves "Continue scanning" enabled with no scan path.
-    expect(textNode(nodes, "Continue scanning · 2 left")?.disabled).toBe(true);
+    show({});
+    expect(screen.getByText(en.scanNotAllowed).getAttribute("aria-live")).toBe("polite");
+    expect(screen.queryByText(en.scanPolicyRetry)).toBeNull();
+    expect(isDisabled(scanLabel)).toBe(true);
   });
 
   test("shows no reason when the scan policy allows a scan", () => {
-    expect(reasonTexts().every((text) => typeof text === "string" && text.length > 0)).toBe(true);
-    const nodes = render({ onScanParcel: () => {}, scanPolicyFailed: true, onRetryScanPolicy: () => {} });
-    expect(textNode(nodes, en.scanParcelBarcode)?.disabled).toBe(false);
-    for (const text of reasonTexts()) expect(textNode(nodes, text)).toBeUndefined();
+    const onScanParcel = jest.fn();
+    show({ onScanParcel, scanPolicyNotice: notice("failed", () => {}) });
+    fireEvent.click(screen.getByRole("button", { name: scanLabel }));
+    expect(onScanParcel).toHaveBeenCalledTimes(1);
+    for (const text of [en.scanPolicyRetrying, en.scanPolicyFailed, en.scanNotAllowed, en.scanPolicyRetry]) {
+      expect(screen.queryByText(text)).toBeNull();
+    }
   });
 
   test("shows the picked count from the read-back row", () => {
-    const nodes = render({ onScanParcel: () => {} });
-    expect(nodes.some((n) => n.children === en.pickedOfExpected.replace("{picked}", "1").replace("{expected}", "3")))
-      .toBe(true);
+    const { container } = show({ onScanParcel: () => {} });
+    expect(container.textContent).toContain("1/3");
   });
 });
 

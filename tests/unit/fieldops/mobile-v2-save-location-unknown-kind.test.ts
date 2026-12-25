@@ -83,8 +83,6 @@ describe("unknown save-location error kinds (#1205)", () => {
         alerts: [],
         upcoming: [ACTIVE],
         active: ACTIVE,
-        followEnabled: false,
-        trafficEnabled: false,
         locationReadback: buildMobileV2RouteMapLocationError(message),
         locale: "ar-SA",
         onRecordLocation: () => undefined,

@@ -37,7 +37,6 @@ test.each([
       contextKey="stop-synthetic-1030"
       initialArtifacts={[photo]}
       handoverModes={[]}
-      handoverModesFailed
       handoverModesOffline
       onRetryHandoverModes={onRetry}
       failSheetOpen={false}

@@ -226,9 +226,9 @@ function renderOutboxShell(locale: string, overrides?: BodyOverrides): ReturnTyp
 
 describe("FieldOps V2 Outbox shell header, subtitle, mount and manual sync toasts (#1968)", () => {
   test.each([
-    ["en-SA", EN_STRINGS.outbox, "2 active · online"],
-    ["ar-SA", AR_STRINGS.outbox, "نشطتان · متصل"],
-    ["ar-AE", AR_STRINGS.outbox, "نشطتان · متصل"],
+    ["en-SA", EN_STRINGS.outbox, "2 to send, online"],
+    ["ar-SA", AR_STRINGS.outbox, "تغييران للإرسال، متصل"],
+    ["ar-AE", AR_STRINGS.outbox, "تغييران للإرسال، متصل"],
   ] as const)(
     "renders localized Outbox title, active+online subtitle and unwired-toggle-free mount in %s",
     (locale, copy, expectedSub) => {
@@ -256,9 +256,9 @@ describe("FieldOps V2 Outbox shell header, subtitle, mount and manual sync toast
   );
 
   test.each([
-    ["en-SA", "47 queued · offline"],
-    ["ar-SA", "٤٧ في الانتظار · غير متصل"],
-    ["ar-AE", "47 في الانتظار · غير متصل"],
+    ["en-SA", "To send: 47, offline"],
+    ["ar-SA", "للإرسال: ٤٧، غير متصل"],
+    ["ar-AE", "للإرسال: 47، غير متصل"],
   ] as const)("renders localized queued+offline subtitle with locale digits in %s", (locale, expectedSub) => {
     const view = renderOutboxShell(locale, {
       connectivity: { online: false, queueCount: 47, syncing: false },

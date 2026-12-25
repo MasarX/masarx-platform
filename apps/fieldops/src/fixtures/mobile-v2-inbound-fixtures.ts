@@ -4,7 +4,7 @@
 // Mirrors design source flow-network-extras.jsx ScrInbound expectations:
 // trucks in stages in-transit/arrived/gate-out, with ETA in minutes
 // (positive = future, 0 = now, negative = late). Dock label matches
-// the design source ("Dock · Riyadh North · Bay D-1").
+// the design source ("Riyadh North, bay D-1").
 
 import type {
   MobileV2InboundTruck,
@@ -44,6 +44,6 @@ export const MOBILE_V2_PREVIEW_INBOUND_TRUCKS: ReadonlyArray<MobileV2InboundTruc
 ]);
 
 export const MOBILE_V2_PREVIEW_INBOUND_DOCK = Object.freeze({
-  dockLabel: "Dock · Riyadh North · Bay D-1",
+  dockLabel: "Riyadh North, bay D-1",
   trucks: MOBILE_V2_PREVIEW_INBOUND_TRUCKS,
 });

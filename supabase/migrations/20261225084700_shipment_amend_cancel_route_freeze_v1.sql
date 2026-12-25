@@ -24,7 +24,7 @@ BEGIN
     PERFORM public.upsert_settings_value_v1(
       'shipment_operation_policy', v_root.scope_type, v_root.scope_id,
       v_root.value || '{"amend_lock_after":"route_freeze"}'::jsonb,
-      'migration:20261225040400_shipment_amend_cancel_route_freeze_v1.sql', v_root.schema_version,
+      'migration:20261225084700_shipment_amend_cancel_route_freeze_v1.sql', v_root.schema_version,
       'Lock shipment changes and cancellation at route freeze'
     );
     DELETE FROM public.settings_cache WHERE starts_with(cache_key, 'shipment_operation_policy:');

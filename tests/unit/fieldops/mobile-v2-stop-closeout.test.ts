@@ -56,8 +56,8 @@ test("resolves closeout state, allowed actions, reason labels, closing time, and
   expect([...resolveMobileV2StopAllowedActions({ ...failed, state: "unknown" }, null)]).toEqual([]);
   expect([...resolveMobileV2StopAllowedActions(undefined, "failed")]).toEqual([]);
 
-  expect(resolveMobileV2StopCloseoutReasonLabel("recipient_unavailable", getStrings("en"))).toBe("Recipient unavailable");
-  expect(resolveMobileV2StopCloseoutReasonLabel("recipient_unavailable", getStrings("ar"))).toBe("المستلم غير متاح");
+  expect(resolveMobileV2StopCloseoutReasonLabel("recipient_unavailable", getStrings("en"))).toBe("No one there");
+  expect(resolveMobileV2StopCloseoutReasonLabel("recipient_unavailable", getStrings("ar"))).toBe("لا أحد في الموقع");
   expect(resolveMobileV2StopCloseoutReasonLabel("partial_delivery", getStrings("ar"))).toBe("تسليم جزئي");
   expect(resolveMobileV2StopCloseoutReasonLabel("crushed", getStrings("en"))).toBe("Crushed");
 

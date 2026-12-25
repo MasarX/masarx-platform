@@ -254,59 +254,56 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
       "en-SA",
       EN_STRINGS,
       "ltr",
-      "→",
       false,
       {
         delivered: "14",
         failed: "2",
         cod: "1,250",
         onTime: "96%",
-        rating: "4.8★",
-        streak: "12d streak",
-        inDays: "Expires in 12d",
-        inMonths: "Expires in 2mo",
-        codLabel: "COD د.إ",
+        rating: "4.8",
+        streak: "12 days in a row",
+        inDays: "Expires in 12 days",
+        inMonths: "Expires in 2 months",
+        codLabel: "Cash, د.إ",
       },
     ],
     [
       "ar-SA",
       AR_STRINGS,
       "rtl",
-      "←",
       true,
       {
         delivered: "١٤",
         failed: "٢",
         cod: "١٬٢٥٠",
         onTime: "٩٦%",
-        rating: "٤٫٨★",
-        streak: "سلسلة \u2068١٢\u2069 يومًا",
+        rating: "٤٫٨",
+        streak: "\u2068١٢\u2069 يومًا متتاليًا",
         inDays: "تنتهي خلال \u2068١٢\u2069 يومًا",
         inMonths: "تنتهي خلال شهرين",
-        codLabel: "التحصيل \u2068د.إ\u2069",
+        codLabel: "نقد، \u2068د.إ\u2069",
       },
     ],
     [
       "ar-AE",
       AR_STRINGS,
       "rtl",
-      "←",
       true,
       {
         delivered: "14",
         failed: "2",
         cod: "1,250",
         onTime: "96%",
-        rating: "4.8★",
-        streak: "سلسلة \u206812\u2069 يومًا",
+        rating: "4.8",
+        streak: "\u206812\u2069 يومًا متتاليًا",
         inDays: "تنتهي خلال \u206812\u2069 يومًا",
         inMonths: "تنتهي خلال شهرين",
-        codLabel: "التحصيل \u2068د.إ\u2069",
+        codLabel: "نقد، \u2068د.إ\u2069",
       },
     ],
   ] as const)(
     "renders localized profile copy, document statuses, expiry chips, digits, and direction in %s",
-    (locale, strings, dir, arrow, assertNoLatin, expected) => {
+    (locale, strings, dir, assertNoLatin, expected) => {
       const copy = strings.profileScreen;
       const view = renderIn(
         locale,
@@ -321,6 +318,18 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
           accountId: assertNoLatin ? "٢٠٤١" : "AC-2041",
           appVersion: assertNoLatin ? "٣٫٤٫١" : "v3.4.1",
           currency: "AED",
+          kycVerified: true,
+          onOpenAvatar: jest.fn(),
+          onOpenQr: jest.fn(),
+          onOpenHelp: jest.fn(),
+          onOpenAbout: jest.fn(),
+          onOpenEmergency: jest.fn(),
+          onOpenBank: jest.fn(),
+          onOpenLanguage: jest.fn(),
+          onOpenSecurity: jest.fn(),
+          onOpenNotifications: jest.fn(),
+          onOpenAppearance: jest.fn(),
+          onOpenPermissions: jest.fn(),
           onEditProfile: jest.fn(),
           onReuploadDocs: jest.fn(),
           onOpenShift: jest.fn(),
@@ -349,14 +358,6 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
       expect(joined).toContain(expected.codLabel);
       expect(joined).toContain(copy.statOnTime);
       expect(joined).toContain(copy.personalDetailsHeading);
-      expect(joined).toContain(`${copy.editAction} ${arrow}`);
-      expect(joined).toContain(
-        formatFieldOpsTemplate(
-          copy.sectionActionA11y,
-          { action: copy.editAction, section: copy.personalDetailsHeading },
-          locale,
-        ),
-      );
       expect(joined).toContain(copy.mobileLabel);
       expect(joined).toContain(copy.editMobileA11y);
       expect(joined).toContain(copy.emailLabel);
@@ -370,7 +371,7 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
       expect(joined).toContain(copy.bankPayoutsLabel);
       expect(joined).toContain(copy.editBankPayoutsA11y);
       expect(joined).toContain(copy.identityDocsHeading);
-      expect(joined).toContain(`${copy.reuploadAllAction} ${arrow}`);
+      expect(joined).toContain(copy.reuploadAllAction);
       expect(joined).toContain(copy.docStatus.approved);
       expect(joined).toContain(copy.docStatus.uploaded);
       expect(joined).toContain(copy.docStatus.rejected);
@@ -432,6 +433,7 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
           accountId: "٢٠٤١",
           appVersion: "٣٫٤٫١",
           currency: "AED",
+          onOpenVehicle: jest.fn(),
         }),
       );
       const textNodes = collectVisibleAndAccessibleText();
@@ -441,7 +443,7 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
       if (expectsVehicle) {
         expect(textNodes).toContain(AR_STRINGS.profileScreen.vehicleHeading);
         expect(textNodes).toContain(AR_STRINGS.profileScreen.plateLabel);
-        expect(textNodes).toContain(AR_STRINGS.profileScreen.updateVehicleA11y);
+        expect(textNodes).toContain(`${AR_STRINGS.profileScreen.updateVehicleA11y}: ${vehiclePlate}`);
         expect(textNodes).toContain(vehiclePlate);
       } else {
         expect(textNodes).not.toContain(AR_STRINGS.profileScreen.vehicleHeading);
@@ -468,11 +470,13 @@ describe("MobileV2ProfileScreen localization (#302)", () => {
         accountId: "AC-2041",
         appVersion: "v3.4.1",
         currency: "SAR",
+        kycVerified: true,
+        onOpenAbout: jest.fn(),
       }),
     );
     const joined = collectVisibleAndAccessibleText().join(" ");
-    expect(joined).toContain("التحصيل \u2068SAR\u2069");
-    expect(joined).toContain("\u2068v3.4.1\u2069 · الحساب \u2068AC-2041\u2069");
+    expect(joined).toContain("نقد، \u2068SAR\u2069");
+    expect(joined).toContain("\u2068v3.4.1\u2069، الحساب \u2068AC-2041\u2069");
     expect(joined).toContain(AR_STRINGS.profileScreen.kycVerified);
   });
 });

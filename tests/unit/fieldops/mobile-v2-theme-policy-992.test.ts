@@ -98,7 +98,6 @@ function displayOptions(ctx: ThemeContext): MobileV2ThemeKey[] {
     activeRole: "driver",
     availableRoles: ["driver"],
     onSelectRole: () => undefined,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "Test Driver",
@@ -113,6 +112,8 @@ function displayOptions(ctx: ThemeContext): MobileV2ThemeKey[] {
 function collectLabels(node: React.ReactNode): string[] {
   if (Array.isArray(node)) return node.flatMap(collectLabels);
   if (!React.isValidElement<{ accessibilityLabel?: string; children?: React.ReactNode }>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectLabels((node.type as (props: unknown) => React.ReactNode)(node.props));
   const own = typeof node.props.accessibilityLabel === "string" ? [node.props.accessibilityLabel] : [];
   return [...own, ...collectLabels(node.props.children)];
 }

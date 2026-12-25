@@ -958,25 +958,25 @@ describe("FieldOps final 12 legacy screens & helpers i18n (#302)", () => {
     test.each([
       {
         locale: "en-SA",
-        emptyTitle: "All caught up",
+        emptyTitle: "All sent",
         emptyDesc: "Actions you take offline appear here until synced.",
         clearDead: "Clear dead",
       },
       {
         locale: "ar-SA",
-        emptyTitle: "لا توجد إجراءات معلّقة",
+        emptyTitle: "أُرسل كل شيء",
         emptyDesc: "تظهر هنا الإجراءات التي تنفذها دون اتصال حتى تتم مزامنتها.",
         clearDead: "مسح الإدخالات غير القابلة لإعادة المحاولة",
       },
       {
         locale: "ar-AE",
-        emptyTitle: "لا توجد إجراءات معلّقة",
+        emptyTitle: "أُرسل كل شيء",
         emptyDesc: "تظهر هنا الإجراءات التي تنفذها دون اتصال حتى تتم مزامنتها.",
         clearDead: "مسح الإدخالات غير القابلة لإعادة المحاولة",
       },
       {
         locale: "ar",
-        emptyTitle: "لا توجد إجراءات معلّقة",
+        emptyTitle: "أُرسل كل شيء",
         emptyDesc: "تظهر هنا الإجراءات التي تنفذها دون اتصال حتى تتم مزامنتها.",
         clearDead: "مسح الإدخالات غير القابلة لإعادة المحاولة",
       },

@@ -281,7 +281,6 @@ export function formatMobileV2CurrencyCompact(
 /** Format the COD ledger subtitle with CLDR cardinal plural forms and the full display locale. */
 export function formatMobileV2CodLedgerSubtitle(
   stopCount: number,
-  expectedAmountLabel: string,
   locale?: string,
 ): string {
   const displayLocale = locale ?? "en";
@@ -292,9 +291,7 @@ export function formatMobileV2CodLedgerSubtitle(
     displayLocale,
     stopCount,
   );
-  return template
-    .replace("{count}", () => formatMobileV2Number(stopCount, displayLocale))
-    .replace("{amount}", () => expectedAmountLabel);
+  return template.replace("{count}", () => formatMobileV2Number(stopCount, displayLocale));
 }
 
 /** A COD amount in one currency. */
@@ -453,6 +450,11 @@ export function formatMobileV2WallClock(value: string, locale?: string): string 
   return createFieldOpsTimeFormatter(locale ?? "en", "UTC").format(
     new Date(Date.UTC(2000, 0, 1, hours, minutes)),
   );
+}
+
+/** Every "HH:mm" in a window text, such as "09:00–11:00", in the driver's clock and numerals. */
+export function formatMobileV2ClockTimes(text: string, locale?: string): string {
+  return text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, (time) => formatMobileV2WallClock(time, locale));
 }
 
 /**

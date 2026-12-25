@@ -373,12 +373,12 @@ describe("MobileV2EODReconSheet localization (#302, #1530)", () => {
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.eodReconSheet, "ltr", false, false, "7", "9", "1"],
-    ["ar-SA", AR_STRINGS.eodReconSheet, "rtl", true, false, "٧", "٩", "١"],
-    ["ar-AE", AR_STRINGS.eodReconSheet, "rtl", true, true, "7", "9", "1"],
+    ["en-SA", EN_STRINGS.eodReconSheet, "ltr", false, false, "7", "9"],
+    ["ar-SA", AR_STRINGS.eodReconSheet, "rtl", true, false, "٧", "٩"],
+    ["ar-AE", AR_STRINGS.eodReconSheet, "rtl", true, true, "7", "9"],
   ] as const)(
     "renders localized headings, LTR-pinned count fractions, and variance count in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedCount, expectedTarget, expectedVariance) => {
+    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedCount, expectedTarget) => {
       const view = renderIn(
         locale,
         React.createElement(MobileV2EODReconSheet, {
@@ -393,19 +393,10 @@ describe("MobileV2EODReconSheet localization (#302, #1530)", () => {
 
       const values = collectVisibleAndAccessibleText();
       expect(values).toContain(copy.title);
-      expect(values).toContain(copy.subtitle);
+      expect(values).toContain(copy.subtitleDifferencesOne);
       expect(values).toContain(copy.submitA11y);
       expect(values).toContain(copy.submitCta);
-      expect(values).toContain(expectedCount);
-      expect(values).toContain(` / ${expectedTarget}`);
-      expect(values).toContain(
-        formatFieldOpsTemplate(
-          copy.varianceHint,
-          { count: formatMobileV2Number(1, locale) },
-          locale,
-        ),
-      );
-      expect(formatMobileV2Number(1, locale)).toBe(expectedVariance);
+      expect(values).toContain(copy.varianceHint);
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
 
       const ltrFractions = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]'))
@@ -456,8 +447,8 @@ describe("MobileV2SwitchLangSheet localization (#302, #1530)", () => {
       expect(values).toContain(copy.currentBadge);
       expect(values).toContain("English");
       expect(values).toContain("العربية");
-      expect(values).toContain("en-SA · LTR");
-      expect(values).toContain("ar-SA · RTL");
+      if (!isArabic) expect(values).toContain("Arabic");
+      expect(values.join(" ")).not.toMatch(/en-SA|ar-SA|LTR|RTL/);
       expect(values).toContain(
         formatFieldOpsTemplate(
           copy.selectLanguageA11y,
@@ -477,17 +468,13 @@ describe("MobileV2SwitchLangSheet localization (#302, #1530)", () => {
       const ltrTokens = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]'))
         .map((el) => el.textContent);
       expect(ltrTokens).toContain("English");
-      expect(ltrTokens).toContain("en-SA · LTR");
-      expect(ltrTokens).toContain("ar-SA · RTL");
 
       if (isArabic) {
-        // Only the intentional autonym and technical locale/direction codes carry Latin letters.
+        // Only the intentional autonym carries Latin letters.
         const latinValues = untranslatedLatin();
         expect(latinValues.sort()).toEqual(
           [
             "English",
-            "ar-SA · RTL",
-            "en-SA · LTR",
             formatFieldOpsTemplate(copy.selectLanguageA11y, { language: "English" }, locale),
           ].sort(),
         );
@@ -511,7 +498,7 @@ describe("MobileV2SavedViewsSheet localization (#302, #1530)", () => {
     ["ar-SA", AR_STRINGS.savedViewsSheet, "rtl", true],
     ["ar-AE", AR_STRINGS.savedViewsSheet, "rtl", true],
   ] as const)(
-    "renders localized saved-views copy, built-in badge, and a11y label in %s",
+    "renders localized saved-views copy, view summary, and a11y label in %s",
     (locale, copy, dir, assertNoLatin) => {
       const views = assertNoLatin ? arViews : enViews;
       const view = renderIn(
@@ -530,7 +517,7 @@ describe("MobileV2SavedViewsSheet localization (#302, #1530)", () => {
       const values = collectVisibleAndAccessibleText();
       expect(values).toContain(copy.title);
       expect(values).toContain(copy.subtitle);
-      expect(values).toContain(copy.builtInBadge);
+      expect(values).toContain(views[0]!.summary);
       expect(values).toContain(
         formatFieldOpsTemplate(copy.savedViewA11y, { name: views[0]!.name }, locale),
       );

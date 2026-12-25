@@ -83,8 +83,8 @@ beforeAll(() => {
 });
 
 test.each([
-  ["en-SA", "ltr", "Pickup handoff", "Who received the pickup?", "Outbox: 3", "8", "Pickup not ready", "Pickup confirmed 8/8"],
-  ["ar-SA", "rtl", "تسليم الاستلام", "من استلم الشحنة؟", "صندوق الصادر: \u2068٣\u2069", "٨", "الاستلام غير جاهز", "تم تأكيد الاستلام \u2068٨\u2069/\u2068٨\u2069"],
+  ["en-SA", "ltr", "Pickup handoff", "Who received the pickup?", "Outbox: 3", "8", "Pickup not ready", "Pickup saved, 8 of 8"],
+  ["ar-SA", "rtl", "تسليم الاستلام", "من استلم الشحنة؟", "صندوق الصادر: \u2068٣\u2069", "٨", "الاستلام غير جاهز", "حُفظ الاستلام، \u2068٨\u2069 من \u2068٨\u2069"],
 ] as const)("pickup forms and confirmation in %s", async (language, dir, title, contact, count, qty, reason, toast) => {
   locale = language;
   const { MobileV2PreviewScreen } = require(preview) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");

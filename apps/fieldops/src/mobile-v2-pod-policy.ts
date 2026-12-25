@@ -58,13 +58,23 @@ const ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "cod",
 ]);
 
+// The labels the server policy ships with. A reason still carrying its shipped
+// label shows this app's own words; a label the tenant changed is shown as written.
+const SHIPPED_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  recipient_unavailable: "Recipient unavailable",
+  address_not_found: "Address not found",
+  access_restricted: "Access restricted",
+  parcel_damaged: "Parcel damaged",
+  cod_unpaid: "COD not paid",
+});
+
 export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
   version: 1,
   methods: Object.freeze(["scan", "photo", "sig"] as const),
   failReasons: Object.freeze([
     Object.freeze({
       code: "recipient_unavailable",
-      label: EN_STRINGS.pod.reasonRecipientUnavailable,
+      label: SHIPPED_REASON_LABELS.recipient_unavailable!,
       reattempt: true,
       photo: false,
       note: true,
@@ -73,7 +83,7 @@ export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
     }),
     Object.freeze({
       code: "address_not_found",
-      label: EN_STRINGS.pod.reasonAddressNotFound,
+      label: SHIPPED_REASON_LABELS.address_not_found!,
       reattempt: true,
       photo: true,
       note: true,
@@ -82,7 +92,7 @@ export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
     }),
     Object.freeze({
       code: "access_restricted",
-      label: EN_STRINGS.pod.reasonAccessRestricted,
+      label: SHIPPED_REASON_LABELS.access_restricted!,
       reattempt: true,
       photo: false,
       note: true,
@@ -91,7 +101,7 @@ export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
     }),
     Object.freeze({
       code: "parcel_damaged",
-      label: EN_STRINGS.pod.reasonParcelDamaged,
+      label: SHIPPED_REASON_LABELS.parcel_damaged!,
       reattempt: false,
       photo: true,
       note: true,
@@ -100,7 +110,7 @@ export const MOBILE_V2_POD_DEFAULT_POLICY: MobileV2PodPolicy = Object.freeze({
     }),
     Object.freeze({
       code: "cod_unpaid",
-      label: EN_STRINGS.pod.reasonCodUnpaid,
+      label: SHIPPED_REASON_LABELS.cod_unpaid!,
       reattempt: true,
       photo: false,
       note: true,
@@ -128,7 +138,7 @@ export function resolveMobileV2PodFailReasonLabel(
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   const key = DEFAULT_FAIL_REASON_LABEL_KEYS[reason.code];
-  if (key === undefined || reason.label !== EN_STRINGS.pod[key]) return reason.label;
+  if (key === undefined || reason.label !== SHIPPED_REASON_LABELS[reason.code]) return reason.label;
   return strings.pod[key];
 }
 

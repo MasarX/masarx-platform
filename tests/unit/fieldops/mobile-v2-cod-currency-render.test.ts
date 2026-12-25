@@ -64,7 +64,7 @@ test.each([
     /Currency not recorded/,
     "Ask dispatch to record the currency before collecting cash.",
     "Ask dispatch to resolve the missing collection currency.",
-    "Tendered 42.5",
+    "Received 42.5",
     "42.5",
   ],
   [
@@ -72,14 +72,15 @@ test.each([
     /لم تُسجَّل العملة/,
     "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.",
     "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.",
-    "المبلغ المدفوع ٤٢٫٥",
+    "المستلَم ٤٢٫٥",
     "٤٢٫٥",
   ],
 ] as const)("shows dispatch recovery in the COD step and saved stop in %s", (locale, status, podRecovery, stopRecovery, tendered, amount) => {
   const pod = renderCodStep(locale, null);
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(podRecovery)).toBeTruthy();
-  expect(screen.getAllByText(amount)).toHaveLength(2);
+  // Due, received, and the exact-amount button.
+  expect(screen.getAllByText(amount)).toHaveLength(3);
   expect(screen.getByRole("button", { name: tendered })).toBeTruthy();
   pod.unmount();
 
@@ -114,8 +115,8 @@ test.each([
 });
 
 test.each([
-  ["en-SA", "Tendered 42.5 $"],
-  ["ar-SA", "المبلغ المدفوع ٤٢٫٥ $"],
+  ["en-SA", "Received 42.5 $"],
+  ["ar-SA", "المستلَم ٤٢٫٥ $"],
 ])("uses the recorded stop currency for tendering when it differs from policy in %s (#1726)", (locale, label) => {
   renderCodStep(locale, "USD");
 
@@ -193,7 +194,7 @@ test.each(localeCases)("Today excludes unrecorded COD from totals and shows the 
 
 test.each(localeCases)("Map shows the active stop's resolved currency or unrecorded recovery in %s", (locale, status, recovery, amount, unrecordedAmount) => {
   const base = { theme, locale, routeId: "TEST-ROUTE", pendingCount: 2, distanceLeftKm: 0,
-    alerts: [], upcoming: [], followEnabled: false, trafficEnabled: false };
+    alerts: [], upcoming: [] };
   const tree = render(React.createElement(MobileV2MapScreen, {
     ...base, active: { ...unrecorded, etaMin: 0, distanceKm: 0 },
   }));
@@ -231,11 +232,11 @@ test.each(localeCases)("COD ledger excludes an unrecorded collection from handov
 test.each([
   [
     "en-SA", "Currency not recorded", "Ask dispatch to record the currency before signing the cash handover.", "42.5",
-    "Capture envelope photo", "Capture evidence", "Envelope photo registered", "0", /^Submit drop(?: ·|$)/,
+    "Take envelope photo", "Take photo", "Envelope photo saved", "0", /^Hand over/,
   ],
   [
     "ar-SA", "لم تُسجَّل العملة", "اطلب من فريق التوزيع تسجيل العملة قبل التوقيع على تسليم النقد.", "٤٢٫٥",
-    "التقاط صورة الظرف", "التقاط صورة الإثبات", "تم تسجيل صورة الظرف", "٠", /^إرسال إيداع النقد(?: ·|$)/,
+    "تصوير الظرف", "التقاط الصورة", "تم حفظ صورة الظرف", "٠", /^تسليم/,
   ],
 ] as const)("allows evidence and blocks signing when every collection is unrecorded in %s", async (
   locale, status, recovery, amount, captureEnvelope, captureEvidence, registered, zero, submitLabel,

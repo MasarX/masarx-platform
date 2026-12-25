@@ -7,16 +7,11 @@
 // re-groups the list.
 
 import * as React from "react";
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import type { StyleProp, ViewStyle } from "react-native";
 
-import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
-import {
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { FxListCard, FxListRow } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export interface MobileV2PickerOption {
   readonly key: string;
@@ -46,46 +41,18 @@ export function MobileV2PickerSheet(
       title={props.title}
       style={props.style}
     >
-      <View
-        style={{
-          backgroundColor: theme.border,
-          rowGap: 1,
-          marginHorizontal: -MOBILE_V2_SPACING["3xl"],
-        }}
-      >
-        {props.options.map((o) => {
-          const active = o.key === props.value;
-          return (
-            <Pressable
-              key={o.key}
-              onPress={() => props.onPick(o.key)}
-              accessibilityRole="button"
-              accessibilityLabel={o.label}
-              accessibilityState={{ selected: active }}
-              style={{
-                backgroundColor: theme.surface,
-                paddingVertical: 14,
-                paddingHorizontal: 16,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                }}
-              >
-                {o.label}
-              </Text>
-              {active ? <FxIcon name="check" size={18} color={theme.ink} /> : null}
-            </Pressable>
-          );
-        })}
-      </View>
+      <FxListCard theme={theme}>
+        {props.options.map((o) => (
+          <FxListRow
+            key={o.key}
+            theme={theme}
+            title={o.label}
+            selected={o.key === props.value}
+            onPress={() => props.onPick(o.key)}
+            accessibilityLabel={o.label}
+          />
+        ))}
+      </FxListCard>
     </MobileV2BottomSheet>
   );
 }

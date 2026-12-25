@@ -30,18 +30,20 @@ test.describe("FieldOps V2 shell", () => {
       "App bar should title the active task view",
     ).toBeVisible();
     await expect(
-      appBar(page).getByText(templatePattern(STRINGS.header.tasksSub, { role: STRINGS.header.roles.driver })),
-      "App bar subtitle should name the driver role",
+      appBar(page).getByText(STRINGS.taskViews.sortSmartHint),
+      "App bar subtitle should name the list order",
     ).toBeVisible();
 
     // The banner names the connectivity state and the queued write count.
     const { online, queueCount } = MOBILE_V2_PREVIEW_CONNECTIVITY;
     const count = String(queueCount);
-    const bannerLabel = (online ? STRINGS.shell.pendingSyncOther : STRINGS.shell.pendingOfflineOther).replace("{count}", count);
+    const changes = STRINGS.shell.savedChangesOther.replace("{count}", count);
+    const status = online ? STRINGS.shell.bannerWaiting : STRINGS.shell.offline;
+    const bannerLabel = STRINGS.shell.bannerLabel.replace("{status}", status).replace("{changes}", changes);
     const banner = page.getByRole("button", { name: bannerLabel, exact: true });
     await expect(banner, "Sync banner should report connectivity with the pending count").toBeVisible();
     await expect(
-      banner.getByText(STRINGS.shell.queuedRequests.replace("{count}", count), { exact: true }),
+      banner.getByText(changes, { exact: true }),
       "Sync banner should show the queued write count",
     ).toBeVisible();
 

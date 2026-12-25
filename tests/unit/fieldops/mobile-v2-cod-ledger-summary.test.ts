@@ -81,7 +81,10 @@ function isElement(node: unknown): node is ShallowElement {
 function textElements(node: React.ReactNode, out: ShallowElement[] = []): ShallowElement[] {
   if (Array.isArray(node)) node.forEach((child) => textElements(child, out));
   else if (isElement(node)) {
-    if (typeof node.props.children === "string") out.push(node);
+    // The account kit's parts are read as drawn.
+    const { type } = node as unknown as { readonly type: unknown };
+    if (typeof type === "function" && /^Ak[A-Z]/.test(type.name)) textElements(type(node.props), out);
+    else if (typeof node.props.children === "string") out.push(node);
     else textElements(node.props.children, out);
   }
   return out;
@@ -108,12 +111,12 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     mockNativeModules();
   });
 
-  test("the Arabic summary shows the Arabic Collected, Expected and Variance labels", () => {
-    expect(AR_STRINGS.codLedger).toEqual({ collected: "المحصّل", expected: "المتوقع", variance: "الفرق" });
-    expect(EN_STRINGS.codLedger).toEqual({ collected: "Collected", expected: "Expected", variance: "Variance" });
+  test("the Arabic summary shows the Arabic Collected, Expected and Left labels", () => {
+    expect(AR_STRINGS.codLedger).toEqual({ collected: "المحصّل", expected: "المتوقع", variance: "الفرق", left: "المتبقي" });
+    expect(EN_STRINGS.codLedger).toEqual({ collected: "Collected", expected: "Expected", variance: "Difference", left: "Left" });
     const texts = renderSummary(MOBILE_V2_THEMES.light, "ar", {}).map((e) => e.props.children);
-    expect(texts.slice(0, 6)).toEqual(["المحصّل", "٠", "المتوقع", "٠", "الفرق", "٠"]);
-    for (const english of ["Collected", "Expected", "Variance"]) expect(texts).not.toContain(english);
+    expect(texts.slice(0, 6)).toEqual(["المحصّل", "٠", "المتوقع", "٠", "المتبقي", "٠"]);
+    for (const english of ["Collected", "Expected", "Difference", "Left"]) expect(texts).not.toContain(english);
   });
 
   // Each variance value differs from the Collected and Expected values beside it.
@@ -126,22 +129,25 @@ describe("FieldOps V2 COD ledger summary (#1110, #1111)", () => {
     ],
   };
   const CASES = [
-    ["balanced", BALANCED, "٠"],
     ["short", SHORT, new Intl.NumberFormat("ar", { numberingSystem: "arab" }).format(-10)],
-    ["balanced mixed-currency", MIXED, "٠ د.إ"],
     ["over mixed-currency", MIXED, "\u061c+١٠ SAR"],
   ] as const;
 
   test.each((["light", "dark"] as const).flatMap((key) => CASES.map(([state, extra, value]) => [key, state, extra, value] as const)))(
-    "the %s theme shows the %s variance in a colour that reaches 4.5:1 on chrome",
+    "the %s theme shows the %s variance in a colour that reaches 4.5:1 on its card",
     (key, _state, extra, value) => {
       const theme = MOBILE_V2_THEMES[key];
       const variance = findValue(renderSummary(theme, "ar", extra), value);
       const color = (variance.props.style as { readonly color?: string }).color ?? "";
-      expect(color).toBe(theme.onChrome);
-      expect(computeContrastRatio(color, theme.chrome)).toBeGreaterThanOrEqual(4.5);
-      // The sign or the zero, not colour, tells the state; RTL keeps it in place.
+      expect(color).toBe(theme.warning);
+      expect(computeContrastRatio(color, theme.surface)).toBeGreaterThanOrEqual(4.5);
+      // The sign, not colour, tells short from over; RTL keeps it in place.
       expect(variance.props.dir).toBe("ltr");
     },
   );
+
+  test("a balanced ledger shows no Difference line", () => {
+    const texts = renderSummary(MOBILE_V2_THEMES.light, "ar", BALANCED).map((e) => e.props.children);
+    expect(texts).not.toContain(AR_STRINGS.codLedger.variance);
+  });
 });

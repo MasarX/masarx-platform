@@ -41,7 +41,7 @@ const DESIGN_ANCHORS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ["s-stop", "stop-detail"], ["n-pickups", "pickups"], ["n-pickup-detail", "pickup-detail"],
   ["n-trips", "trips"], ["n-wallet", "wallet"], ["s-cod", "cod-ledger"],
   ["s-inbox", "inbox"], ["s-prof", "profile"], ["s-set", "settings"],
-  ["s-sync", "sync-queue"], ["sv-q", "supervisor"], ["sh-cash", "sheet-cash-drop"],
+  ["s-sync", "sync-queue"], ["sv-q", "supervisor"],
   ["sh-break", "sheet-break"], ["sh-inc", "sheet-incident"], ["sh-ret", "sheet-return"],
   ["sh-rea", "sheet-reassign"], ["sh-res", "sheet-reschedule"], ["sh-recv", "sheet-receive"],
   ["sh-tx", "sheet-transfer"], ["sh-dmg", "sheet-damage-hold"], ["sh-eod", "sheet-eod-recon"],
@@ -66,7 +66,7 @@ const IMPL_SCREENS: ReadonlyArray<readonly [string, string]> = Object.freeze([
 
 // impl gallery sheet entries (name → "Open <chip> sheet" button label)
 const IMPL_SHEETS: ReadonlyArray<readonly [string, string]> = Object.freeze([
-  ["sheet-cash-drop", "Cash drop"], ["sheet-break", "Break"], ["sheet-incident", "Incident"],
+  ["sheet-break", "Break"], ["sheet-incident", "Incident"],
   ["sheet-return", "Return"], ["sheet-reassign", "Reassign"], ["sheet-reschedule", "Reschedule"],
   ["sheet-receive", "Receive"], ["sheet-transfer", "Transfer"], ["sheet-damage-hold", "Damage hold"],
   ["sheet-eod-recon", "EOD recon"], ["sheet-support", "Support"], ["sheet-switch-lang", "Language"],

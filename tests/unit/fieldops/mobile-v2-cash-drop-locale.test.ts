@@ -38,15 +38,15 @@ test.each([
   ["en", "Adjust counted by \u2068-10\u2069", "Adjust counted by \u2068+10\u2069", "\u2068-10\u2069", "\u2068+10\u2069"],
   ["ar", "تعديل المبلغ المعدود بمقدار \u2068\u061c-١٠\u2069", "تعديل المبلغ المعدود بمقدار \u2068\u061c+١٠\u2069", "\u2068\u061c-١٠\u2069", "\u2068\u061c+١٠\u2069"],
 ])("cash drop names both signed count adjustment controls in %s", (locale, subtract, add, negative, positive) => {
-  renderCashDrop({ locale });
+  renderCashDrop({ locale, currency: "XTS" });
 
   expect(screen.getByRole("button", { name: subtract }).textContent).toBe(negative);
   expect(screen.getByRole("button", { name: add }).textContent).toBe(positive);
 });
 
 test.each([
-  ["en", "Expected \u2068100 SAR\u2069 · variance \u2068-10\u2069", "Submit drop · \u206890 SAR\u2069"],
-  ["ar-SA", "المتوقع: \u2068١٠٠ SAR\u2069 · الفرق: \u2068\u061c-١٠\u2069", "إرسال إيداع النقد · \u2068٩٠ SAR\u2069"],
+  ["en", "Expected \u2068100 SAR\u2069", "Hand over \u206890 SAR\u2069"],
+  ["ar-SA", "المتوقع \u2068١٠٠ SAR\u2069", "تسليم \u2068٩٠ SAR\u2069"],
 ])("cash drop puts the default SAR code after the amount inside its isolate in %s", (locale, summary, submit) => {
   renderCashDrop({ locale, currency: undefined });
 
@@ -55,9 +55,9 @@ test.each([
 });
 
 test.each([
-  [90, "Expected \u2068100 XTS\u2069 · variance \u2068-10\u2069", "Submit drop · \u206890 XTS\u2069"],
-  [100, "Expected \u2068100 XTS\u2069 · variance \u2068+0\u2069", "Submit drop · \u2068100 XTS\u2069"],
-])("English cash drop renders the signed variance and submit amount for %i XTS", (countedSar, summary, submit) => {
+  [90, "Short \u206810 XTS\u2069", "Hand over \u206890 XTS\u2069"],
+  [100, "Matches", "Hand over \u2068100 XTS\u2069"],
+])("English cash drop renders the variance and submit amount for %i XTS", (countedSar, summary, submit) => {
   renderCashDrop({ locale: "en", countedSar });
 
   expect(screen.getByText(summary)).toBeTruthy();
@@ -75,20 +75,20 @@ test("Arabic cash drop localizes the counted hero and reuses its summary on the 
     },
   });
 
-  expect(screen.getByText("المبلغ المعدود")).toBeTruthy();
-  expect(screen.getByLabelText<HTMLInputElement>("المبلغ المعدود").value).toBe("٩٠");
-  expect(screen.getByText("تم حفظ آخر إيداع نقدي")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>("المعدود").value).toBe("٩٠");
+  expect(screen.getByText("تم حفظ آخر تسليم نقدي")).toBeTruthy();
   expect(screen.getByText("\u2068٨٩ SAR\u2069 · يوجد فرق")).toBeTruthy();
-  expect(screen.getByText("المتوقع: \u2068٩٥ SAR\u2069 · الفرق: \u2068\u061c-٦\u2069")).toBeTruthy();
+  expect(screen.getByText("المتوقع \u2068٩٥ SAR\u2069، الفرق \u2068\u061c-٦\u2069")).toBeTruthy();
   // #2143: the decision id renders in its own monospace run, so match the line's full text.
   expect(screen.getByText((own, el) => own !== "" && el?.textContent === "تم حفظ القرار syntheti · الآن")).toBeTruthy();
-  expect(screen.queryByText(/^(?:Expected |Counted|Latest cash drop saved|Submit drop)/)).toBeNull();
+  expect(screen.queryByText(/^(?:Expected |Counted|Last cash drop saved|Hand over)/)).toBeNull();
 });
 
-test("Arabic cash drop shows an unavailable variance and a disabled submit before counting", () => {
+test("Arabic cash drop shows no variance and a disabled submit before counting", () => {
   renderCashDrop({ countedSar: null });
 
-  expect(screen.getByText("المتوقع: \u2068١٠٠ XTS\u2069 · الفرق: \u2068—\u2069")).toBeTruthy();
-  const submit = screen.getByRole("button", { name: "إرسال إيداع النقد" });
+  expect(screen.getByText("المتوقع \u2068١٠٠ XTS\u2069")).toBeTruthy();
+  expect(screen.queryByText(/^(?:ناقص|مطابق$)/)).toBeNull();
+  const submit = screen.getByRole("button", { name: "تسليم النقد" });
   expect(submit.getAttribute("aria-disabled")).toBe("true");
 });

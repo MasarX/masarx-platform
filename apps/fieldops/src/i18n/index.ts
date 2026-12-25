@@ -79,6 +79,24 @@ export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: str
   }
 }
 
+/** The weekday and date of an instant in the organization zone, such as "Friday 25 December"; empty when the zone is unknown. */
+export function formatFieldOpsDay(date: Date, displayLocale: string, timeZone: string | null): string {
+  try {
+    // en-GB orders the day before the month, as the Arabic form does.
+    return new Intl.DateTimeFormat(resolveLocaleCode(displayLocale) === "ar" ? "ar" : "en-GB", {
+      timeZone: timeZone ?? "UTC",
+      calendar: "gregory",
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
+    }).format(date);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return "";
+  }
+}
+
 /** Saved instants use the organization zone returned by ui_me_v1; digits follow the full display locale. */
 export function formatFieldOpsSubmittedTime(value: string | null | undefined, displayLocale: string, timeZone: string | null): string {
   const date = value ? new Date(value) : null;

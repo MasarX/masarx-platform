@@ -27,6 +27,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   callRpcOrEnqueue,
+  isMobileV2WriteQueued,
   drainMobileV2Outbox,
   isMissingRpcError,
   newIdempotencyKey,
@@ -164,7 +165,7 @@ const WRITE_RPCS: ReadonlyArray<{ rpc: string; args: Record<string, unknown> }> 
     { rpc: "submit_fieldops_kyc_vehicle_v1", args: { p_plate: "RYD-4421", p_vin: "VIN-1", p_year: "2022", p_model: "Hiace", p_istimara_path: "kyc/i.jpg" } },
     { rpc: "submit_fieldops_vehicle_photos_v1", args: { p_angle_paths: { front: "vehicle/front.jpg", rear: "vehicle/rear.jpg", left: "vehicle/left.jpg", right: "vehicle/right.jpg" } } },
     { rpc: "record_fieldops_cleaning_check_v1", args: { p_checked_ids: ["cabin", "cargo"], p_photo_path: "clean/p.jpg" } },
-    { rpc: "pass_fieldops_pre_shift_gate_v1", args: { p_shift_id: "SHIFT-1", p_health_ok: true } },
+    { rpc: "pass_fieldops_pre_shift_gate_v2", args: { p_shift_id: "SHIFT-1", p_health_ok: true } },
     { rpc: "submit_fieldops_incident_v1", args: { p_type_id: "collision", p_stop_id: null, p_severity: "high", p_statement: "x", p_photo_path: null } },
     { rpc: "submit_fieldops_reassign_v1", args: { p_stop_id: "stop:3", p_target_driver_id: "DRV-2102", p_reason: "out of zone" } },
     { rpc: "submit_fieldops_reschedule_v1", args: { p_stop_id: "stop:4", p_window_start: "2026-05-17T09:00:00Z", p_window_end: "2026-05-17T12:00:00Z", p_note: null } },
@@ -184,7 +185,10 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
       const params = { ...args, p_idempotency_key: newIdempotencyKey() };
       const ctx = ctxWith(offlineSupabase(), outbox);
 
-      await expect(callRpcOrEnqueue(ctx, rpc, params)).rejects.toThrow(rpc);
+      const failure: unknown = await callRpcOrEnqueue(ctx, rpc, params).catch((error: unknown) => error);
+      expect(String(failure)).toContain(rpc);
+      // The screen can say "saved, will send online" instead of "not saved".
+      expect(isMobileV2WriteQueued(failure)).toBe(true);
 
       expect(outbox.calls).toHaveLength(1);
       const enqueued = outbox.calls[0];
@@ -258,13 +262,13 @@ describe("callRpcOrEnqueue — deterministic failures surface without enqueue", 
     async (_label, message) => {
       const outbox = createOutboxSpy();
       const ctx = ctxWith(makeRpcSupabase(() => ({ data: null, error: { message } })), outbox);
-      await expect(
-        callRpcOrEnqueue(ctx, "submit_fieldops_kyc_doc_v1", {
-          p_doc_key: "national_id",
-          p_storage_path: "kyc/nid.jpg",
-          p_idempotency_key: newIdempotencyKey(),
-        }),
-      ).rejects.toThrow();
+      const failure: unknown = await callRpcOrEnqueue(ctx, "submit_fieldops_kyc_doc_v1", {
+        p_doc_key: "national_id",
+        p_storage_path: "kyc/nid.jpg",
+        p_idempotency_key: newIdempotencyKey(),
+      }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(isMobileV2WriteQueued(failure)).toBe(false);
       await jest.advanceTimersByTimeAsync(0);
       expect(outbox.calls).toHaveLength(0);
     },

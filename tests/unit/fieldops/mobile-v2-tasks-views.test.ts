@@ -277,10 +277,10 @@ describe("applyMobileV2RouteView", () => {
 describe("label helpers", () => {
   test("task sort + group labels resolve known keys", () => {
     expect(getMobileV2TaskSortLabel("smart")).toMatch(/smart/i);
-    expect(getMobileV2TaskGroupLabel("none")).toBe("No grouping");
+    expect(getMobileV2TaskGroupLabel("none")).toBe("No groups");
   });
   test("route sort + group labels resolve known keys", () => {
-    expect(getMobileV2RouteSortLabel("sequence")).toBe("Route sequence");
+    expect(getMobileV2RouteSortLabel("sequence")).toBe("Route order");
     expect(getMobileV2RouteGroupLabel("status")).toBe("Status");
   });
   test("filter field set carries the design's filterable fields", () => {
@@ -606,7 +606,7 @@ describe("Mobile V2 route manifest summary projection", () => {
 
     expect(summary).toEqual({
       routeLabel: "RT-046b311e",
-      assignmentLabel: "Assignment Accepted",
+      assignmentLabel: "Assignment accepted",
       scanOutLabel: "Scan-out ready 4/4",
       departureLabel: "Departed",
       readyForDeparture: true,
@@ -631,9 +631,9 @@ describe("Mobile V2 route manifest summary projection", () => {
 
     expect(summary).toMatchObject({
       routeLabel: "RT-live",
-      assignmentLabel: "Assignment pending",
-      scanOutLabel: "Scan-out missing 2/3",
-      departureLabel: "Departure gated",
+      assignmentLabel: "Not assigned yet",
+      scanOutLabel: "Still to scan: 2/3",
+      departureLabel: "Not ready to depart",
       readyForDeparture: false,
       departed: false,
     });
@@ -654,8 +654,8 @@ describe("Mobile V2 route manifest summary projection", () => {
       null,
     );
 
-    expect(summary?.scanOutLabel).toBe("Scan-out exception 1");
-    expect(summary?.departureLabel).toBe("Departure gated");
+    expect(summary?.scanOutLabel).toBe("Parcels not on this route: 1");
+    expect(summary?.departureLabel).toBe("Not ready to depart");
   });
 });
 

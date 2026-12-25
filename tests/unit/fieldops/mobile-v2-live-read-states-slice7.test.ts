@@ -91,6 +91,8 @@ function isElement(node: unknown): node is ShallowElement {
 function collectText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(collectText).join("");
+  // The account kit's rows are read as drawn.
+  if (isElement(node) && typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectText((node.type as (props: unknown) => React.ReactNode)(node.props));
   if (isElement(node)) return `${collectText(node.props.children)}|`;
   return "";
 }
@@ -104,6 +106,8 @@ function findByTestId(node: React.ReactNode, testID: string): ShallowElement | u
     return undefined;
   }
   if (!isElement(node)) return undefined;
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return findByTestId((node.type as (props: unknown) => React.ReactNode)(node.props), testID);
   return node.props.testID === testID ? node : findByTestId(node.props.children, testID);
 }
 
@@ -152,8 +156,6 @@ function mapText(active: ReturnType<typeof projectMobileV2RouteMap>["active"], u
       alerts: [],
       upcoming,
       active,
-      followEnabled: false,
-      trafficEnabled: false,
     }),
   );
 }

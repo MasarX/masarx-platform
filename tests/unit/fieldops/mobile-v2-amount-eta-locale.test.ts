@@ -104,12 +104,11 @@ describe("screens pass the app locale", () => {
         trip: {
           id: "trip-1",
           vehicle: "مركبة تجريبية",
-          destName: "مركز تجريبي",
+          sealNo: null,
+          dest: { name: "مركز تجريبي" },
           etaMin: 75,
           distanceKm: 12,
           plannedArrive: "١٠:٣٠",
-          nextInstructionPrimary: "انعطف يميناً",
-          nextInstructionSecondary: "بعد ٢٠٠ م",
         },
       }),
     );

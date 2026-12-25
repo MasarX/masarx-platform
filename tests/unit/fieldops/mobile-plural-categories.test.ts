@@ -77,32 +77,32 @@ function render(strings: FieldOpsStrings, group: keyof FieldOpsStrings, prefix: 
 // [group, family, Arabic at 0, 1, 2, 3, 11, 100, English at 1 and 2]
 const FAMILIES: ReadonlyArray<readonly [keyof FieldOpsStrings, string, readonly string[], readonly [string, string]]> = [
   ["header", "customersWaiting",
-    ["0 عملاء بالانتظار", "عميل واحد بالانتظار", "عميلان بالانتظار", "3 عملاء بالانتظار", "11 عميلًا بالانتظار", "100 عميل بالانتظار"],
+    ["0 عملاء ينتظرون", "عميل واحد ينتظر", "عميلان ينتظران", "3 عملاء ينتظرون", "11 عميلًا ينتظرون", "100 عميل ينتظرون"],
     ["1 customer waiting", "2 customers waiting"]],
   ["header", "hold",
-    ["0 طرود تحتاج إلى قرار", "طرد واحد يحتاج إلى قرار", "طردان يحتاجان إلى قرار", "3 طرود تحتاج إلى قرار", "11 طردًا تحتاج إلى قرار", "100 طرد تحتاج إلى قرار"],
+    ["0 طرود تحتاج قرارًا", "طرد واحد يحتاج قرارًا", "طردان يحتاجان قرارًا", "3 طرود تحتاج قرارًا", "11 طردًا تحتاج قرارًا", "100 طرد تحتاج قرارًا"],
     ["1 parcel needs a decision", "2 parcels need a decision"]],
   ["header", "settlements",
-    ["0 دفعات - فرق {amount} {currency}", "دفعة واحدة - فرق {amount} {currency}", "دفعتان - فرق {amount} {currency}", "3 دفعات - فرق {amount} {currency}", "11 دفعة - فرق {amount} {currency}", "100 دفعة - فرق {amount} {currency}"],
-    ["1 batch - {amount} {currency} variance", "2 batches - {amount} {currency} variance"]],
+    ["لا توجد تسويات", "تسوية واحدة", "تسويتان", "3 تسويات", "11 تسوية", "100 تسوية"],
+    ["1 settlement", "2 settlements"]],
   ["header", "preShift",
-    ["الوردية {shift} - 0 محطات", "الوردية {shift} - محطة واحدة", "الوردية {shift} - محطتان", "الوردية {shift} - 3 محطات", "الوردية {shift} - 11 محطة", "الوردية {shift} - 100 محطة"],
-    ["Shift {shift} - 1 stop", "Shift {shift} - 2 stops"]],
+    ["{shift}، 0 محطات", "{shift}، محطة واحدة", "{shift}، محطتان", "{shift}، 3 محطات", "{shift}، 11 محطة", "{shift}، 100 محطة"],
+    ["{shift}, 1 stop", "{shift}, 2 stops"]],
   ["header", "loaderStagingSub",
-    ["المستودع · 0 مسارات قيد التجهيز", "المستودع · مسار واحد قيد التجهيز", "المستودع · مساران قيد التجهيز", "المستودع · 3 مسارات قيد التجهيز", "المستودع · 11 مسارًا قيد التجهيز", "المستودع · 100 مسار قيد التجهيز"],
-    ["Warehouse · 1 route staging", "Warehouse · 2 routes staging"]],
+    ["0 مسارات قيد التحميل", "مسار واحد قيد التحميل", "مساران قيد التحميل", "3 مسارات قيد التحميل", "11 مسارًا قيد التحميل", "100 مسار قيد التحميل"],
+    ["1 route being loaded", "2 routes being loaded"]],
   ["header", "batches",
     ["0 دفعات", "دفعة واحدة", "دفعتان", "3 دفعات", "11 دفعة", "100 دفعة"],
     ["1 batch", "2 batches"]],
   ["today", "slaRisk",
-    ["محطات معرّضة لخطر تجاوز مهلة الخدمة: 0", "محطة واحدة معرّضة لخطر تجاوز مهلة الخدمة", "محطتان معرّضتان لخطر تجاوز مهلة الخدمة", "محطات معرّضة لخطر تجاوز مهلة الخدمة: 3", "محطات معرّضة لخطر تجاوز مهلة الخدمة: 11", "محطات معرّضة لخطر تجاوز مهلة الخدمة: 100"],
-    ["1 stop at SLA risk", "2 stops at SLA risk"]],
+    ["المحطات التي قد تتأخر: 0", "محطة واحدة قد تتأخر", "محطتان قد تتأخران", "المحطات التي قد تتأخر: 3", "المحطات التي قد تتأخر: 11", "المحطات التي قد تتأخر: 100"],
+    ["1 stop may be late", "2 stops may be late"]],
   ["stop", "actionLogged",
     ["تم تسجيل الإجراء: {status} - 0 تحديثات", "تم تسجيل الإجراء: {status} - تحديث واحد", "تم تسجيل الإجراء: {status} - تحديثان", "تم تسجيل الإجراء: {status} - 3 تحديثات", "تم تسجيل الإجراء: {status} - 11 تحديثًا", "تم تسجيل الإجراء: {status} - 100 تحديث"],
     ["Action logged: {status} - 1 update", "Action logged: {status} - 2 updates"]],
   ["loaderScan", "submitScan",
-    ["إرسال 0 عمليات مسح", "إرسال عملية مسح واحدة", "إرسال عمليتي مسح", "إرسال 3 عمليات مسح", "إرسال 11 عملية مسح", "إرسال 100 عملية مسح"],
-    ["Submit 1 scan", "Submit 2 scans"]],
+    ["حفظ 0 عمليات مسح", "حفظ عملية مسح واحدة", "حفظ عمليتي مسح", "حفظ 3 عمليات مسح", "حفظ 11 عملية مسح", "حفظ 100 عملية مسح"],
+    ["Save 1 scan", "Save 2 scans"]],
   ["loaderScan", "confirmScans",
     ["تأكيد 0 عمليات مسح", "تأكيد عملية مسح واحدة", "تأكيد عمليتي مسح", "تأكيد 3 عمليات مسح", "تأكيد 11 عملية مسح", "تأكيد 100 عملية مسح"],
     ["Confirm 1 scan", "Confirm 2 scans"]],
@@ -116,8 +116,8 @@ const FAMILIES: ReadonlyArray<readonly [keyof FieldOpsStrings, string, readonly 
     ["الطرود في المركبة: 0", "طرد واحد في المركبة", "طردان في المركبة", "الطرود في المركبة: 3", "الطرود في المركبة: 11", "الطرود في المركبة: 100"],
     ["1 parcel in vehicle", "2 parcels in vehicle"]],
   ["eor", "checklistSyncPending",
-    ["عمليات بانتظار المزامنة: 0", "عملية واحدة بانتظار المزامنة", "عمليتان بانتظار المزامنة", "عمليات بانتظار المزامنة: 3", "عمليات بانتظار المزامنة: 11", "عمليات بانتظار المزامنة: 100"],
-    ["1 write pending", "2 writes pending"]],
+    ["لا شيء بانتظار الإرسال", "تغيير واحد بانتظار الإرسال", "تغييران بانتظار الإرسال", "3 تغييرات بانتظار الإرسال", "11 تغييرًا بانتظار الإرسال", "100 تغيير بانتظار الإرسال"],
+    ["1 waiting to send", "2 waiting to send"]],
   ["composer", "minProofItems",
     ["يلزم 0 عناصر إثبات على الأقل.", "يلزم عنصر إثبات واحد على الأقل.", "يلزم عنصرا إثبات على الأقل.", "يلزم 3 عناصر إثبات على الأقل.", "يلزم 11 عنصر إثبات على الأقل.", "يلزم 100 عنصر إثبات على الأقل."],
     ["At least 1 proof item is required.", "At least 2 proof items are required."]],
@@ -125,36 +125,30 @@ const FAMILIES: ReadonlyArray<readonly [keyof FieldOpsStrings, string, readonly 
     ["يجب أن تتكون كلمة المرور من 0 أحرف على الأقل.", "يجب أن تتكون كلمة المرور من حرف واحد على الأقل.", "يجب أن تتكون كلمة المرور من حرفين على الأقل.", "يجب أن تتكون كلمة المرور من 3 أحرف على الأقل.", "يجب أن تتكون كلمة المرور من 11 حرفًا على الأقل.", "يجب أن تتكون كلمة المرور من 100 حرف على الأقل."],
     ["Password should be at least 1 character.", "Password should be at least 2 characters."]],
   ["pickupDetail", "continueScanning",
-    ["متابعة المسح · 0 متبقية", "متابعة المسح · متبقٍ واحد", "متابعة المسح · متبقيان", "متابعة المسح · 3 متبقية", "متابعة المسح · 11 متبقيًا", "متابعة المسح · 100 متبقٍ"],
-    ["Continue scanning · 1 left", "Continue scanning · 2 left"]],
-  ["trips", "subManifestCount",
-    ["0 بيانات فرعية", "بيان فرعي واحد", "بيانان فرعيان", "3 بيانات فرعية", "11 بيانًا فرعيًا", "100 بيان فرعي"],
-    ["1 sub-manifest", "2 sub-manifests"]],
+    ["امسح التالي، بقي 0", "امسح التالي، بقي طرد واحد", "امسح التالي، بقي طردان", "امسح التالي، بقي 3", "امسح التالي، بقي 11", "امسح التالي، بقي 100"],
+    ["Scan next, 1 left", "Scan next, 2 left"]],
   ["returnsScreen", "parcelCount",
     ["0 طرود", "طرد واحد", "طردان", "3 طرود", "11 طردًا", "100 طرد"],
     ["1 parcel", "2 parcels"]],
   ["loaderToday", "parcelsLeft",
-    ["0 طرود متبقية", "طرد واحد متبقٍ", "طردان متبقيان", "3 طرود متبقية", "11 طردًا متبقيًا", "100 طرد متبقٍ"],
+    ["بقي 0 طرود", "بقي طرد واحد", "بقي طردان", "بقي 3 طرود", "بقي 11 طردًا", "بقي 100 طرد"],
     ["1 parcel left", "2 parcels left"]],
 ];
 
 // Families that already had six forms: their Arabic one and two now drop the numeral.
 const ONE_TWO: ReadonlyArray<readonly [keyof FieldOpsStrings, string, string, string]> = [
   ["lookupScreen", "matches", "نتيجة واحدة", "نتيجتان"],
-  ["settlements", "statusBatches", "تشمل آخر حالة دفعة واحدة", "تشمل آخر حالة دفعتين"],
-  ["hubPickupScreen", "heldDaysChip", "محتجز يومًا واحدًا", "محتجز يومين"],
+  ["hubPickupScreen", "heldDaysChip", "محفوظ يومًا واحدًا", "محفوظ يومين"],
   ["pickupsScreen", "pickupCount", "استلام واحد", "استلامان"],
-  ["profileScreen", "streakDays", "سلسلة يوم واحد", "سلسلة يومين"],
+  ["profileScreen", "streakDays", "يوم واحد", "يومان متتاليان"],
   ["profileScreen", "expiryInDays", "تنتهي خلال يوم واحد", "تنتهي خلال يومين"],
   ["profileScreen", "expiryInMonths", "تنتهي خلال شهر واحد", "تنتهي خلال شهرين"],
-  ["loaderToday", "driversWaiting", "سائق واحد بالانتظار", "سائقان بالانتظار"],
-  ["loaderToday", "liveRoutes", "نشط واحد", "نشطان"],
-  ["bayDetailScreen", "slotsRemaining", "خانة واحدة متبقية", "خانتان متبقيتان"],
-  ["inboundDockScreen", "todayArrivals", "اليوم · عملية وصول واحدة", "اليوم · عمليتا وصول"],
-  ["cleaningScreen", "loggedItems", "تم تسجيل عنصر واحد - {state}", "تم تسجيل عنصرين - {state}"],
-  ["settingsScreen", "takeBreakSub", "إلزامية لمدة دقيقة واحدة", "إلزامية لمدة دقيقتين"],
-  ["preShiftGateScreen", "cadenceSummary", "الجدول الزمني يحدده مشرف المركز · الصور كل يوم، والتنظيف {cleaning}.", "الجدول الزمني يحدده مشرف المركز · الصور كل يومين، والتنظيف {cleaning}."],
-  ["preShiftGateScreen", "remainingSteps", "خطوة واحدة متبقية", "خطوتان متبقيتان"],
+  ["loaderToday", "driversWaiting", "سائق واحد ينتظر", "سائقان ينتظران"],
+  ["bayDetailScreen", "slotsRemaining", "بقي مكان واحد", "بقي مكانان"],
+  ["cleaningScreen", "loggedItems", "حُفظت النظافة: بند واحد، {state}", "حُفظت النظافة: بندان، {state}"],
+  ["settingsScreen", "takeBreakSub", "دقيقة واحدة", "دقيقتان"],
+  ["preShiftGateScreen", "cadenceSummary", "الصور كل يوم، والنظافة {cleaning}.", "الصور كل يومين، والنظافة {cleaning}."],
+  ["preShiftGateScreen", "remainingSteps", "بقي فحص واحد", "بقي فحصان"],
   ["kycVehiclePhotosScreen", "photoCount", "صورة واحدة", "صورتان"],
 ];
 
@@ -201,12 +195,9 @@ describe("FieldOps count messages use one form per CLDR category (#1270)", () =>
       .toContain("يجب أن تتكون كلمة المرور من 11 حرفًا على الأقل.");
   });
 
-  test("inbox online status names one minute in the noun", () => {
-    const oneMinute = render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", 1);
-    expect(oneMinute).toBe("دقيقة واحدة");
-    expect(AR_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", oneMinute)).toBe("متصل · يرد عادة خلال دقيقة واحدة");
-    expect(EN_STRINGS.inboxScreen.onlineStatus.replace("{minutes}", render(EN_STRINGS, "breakSheet", "durationMin", "en", 1)))
-      .toBe("Online · usually replies in 1 min");
+  test("a one minute break names the minute in the noun", () => {
+    expect(render(AR_STRINGS, "breakSheet", "durationMin", "ar-SA", 1)).toBe("دقيقة واحدة");
+    expect(render(EN_STRINGS, "breakSheet", "durationMin", "en", 1)).toBe("1 min");
   });
 
   test("an overdue banner ETA keeps its minus sign", () => {

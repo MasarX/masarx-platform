@@ -15,7 +15,7 @@ type Tenant = {
   sender: Account;
   operator: Account;
   driver: Account;
-  recipient: { id: string; phone: string };
+  recipient: { id: string; name: string; phone: string };
 };
 
 const language = process.env.JOURNEY_LOCALE as 'en' | 'ar';
@@ -72,7 +72,9 @@ test(`one shipment goes from sender to customer (${language})`, async ({ browser
       baseURL: apps.console, language, operator: tenant.operator, trackingNumber, driverName: tenant.driver.name, day,
     }));
   await as('Driver delivers with a photo and a signature', true, (page) =>
-    deliverShipment(page, { baseURL: apps.driver, language, driver: tenant.driver, trackingNumber }));
+    deliverShipment(page, {
+      baseURL: apps.driver, language, driver: tenant.driver, trackingNumber, recipientName: tenant.recipient.name,
+    }));
   await as('Customer sees the delivery and its proof', true, (page) =>
     trackShipment(page, { baseURL: apps.landing, language, trackingNumber, phoneLast3, status: 'delivered' }));
 });

@@ -24,6 +24,7 @@ import {
   type MobileV2LocaleCode,
 } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { formatMobileV2Number } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
+import type { MobileV2BreakState, MobileV2SupportTopic } from "../../../apps/fieldops/src/mobile-v2-driver-comms";
 import { MobileV2BreakSheet } from "../../../apps/fieldops/src/mobile-v2-sheet-break";
 import { resolveMobileV2ReceiveSubtitle } from "../../../apps/fieldops/src/mobile-v2-sheet-readiness";
 import {
@@ -37,8 +38,6 @@ import {
 } from "../../../apps/fieldops/src/mobile-v2-sheet-reschedule";
 import {
   MobileV2SupportSheet,
-  type MobileV2SupportChatMessage,
-  type MobileV2SupportTopic,
 } from "../../../apps/fieldops/src/mobile-v2-sheet-support";
 import {
   MobileV2TransferSheet,
@@ -135,8 +134,8 @@ function untranslatedLatin(): string[] {
 const NATURAL_ARABIC_OMITTED_COUNT_KEYS = new Set<string>([
   "durationMinOne",
   "durationMinTwo",
-  "drivingHoursOne",
-  "drivingHoursTwo",
+  "workHoursOne",
+  "workHoursTwo",
   "transferParcelsOne",
   "transferParcelsTwo",
   "capacityZero",
@@ -195,6 +194,34 @@ describe("FieldOps i18n catalog parity for operational bottom sheets (#302, #153
 });
 
 describe("MobileV2BreakSheet localization (#302, #1530)", () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+  const state: MobileV2BreakState = {
+    enabled: true,
+    durationOptionsMin: [15, 30, 45],
+    defaultDurationMin: 30,
+    mandatoryAfterMin: 240,
+    dueAtMs: now,
+    clockOffsetMs: 0,
+    running: null,
+  };
+  const sheet = (locale: string, overrides: Partial<React.ComponentProps<typeof MobileV2BreakSheet>> = {}) =>
+    React.createElement(MobileV2BreakSheet, {
+      theme,
+      locale,
+      timeZone: "Asia/Riyadh",
+      visible: true,
+      onClose: noop,
+      state,
+      nowMs: now,
+      online: true,
+      busy: false,
+      errorMessage: null,
+      onStart: noop,
+      onEnd: noop,
+      onRetry: noop,
+      ...overrides,
+    });
+
   test.each([
     ["en-SA", EN_STRINGS.breakSheet, "ltr", false, false, "30", "4", "15", "45"],
     ["ar-SA", AR_STRINGS.breakSheet, "rtl", true, false, "٣٠", "٤", "١٥", "٤٥"],
@@ -202,32 +229,30 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
   ] as const)(
     "renders idle break sheet with localized copy, digits, and direction in %s",
     (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedMin, expectedHr, p15, p45) => {
-      const view = renderIn(
-        locale,
-        React.createElement(MobileV2BreakSheet, {
-          theme,
-          visible: true,
-          onClose: noop,
-          durationMin: 30,
-          mandatoryAfterMin: 240,
-          nowMs: Date.UTC(2026, 11, 7, 12, 0, 0),
-          onStart: noop,
-          onEnd: noop,
-        }),
-      );
+      const view = renderIn(locale, sheet(locale));
 
       const texts = collectVisibleAndAccessibleText();
       const joined = texts.join(" ");
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
       expect(texts).toContain(copy.idleTitle);
-      expect(texts).toContain(copy.whileOnBreakTitle);
+      expect(texts).toContain(copy.dispatchSeesInfo);
       expect(texts).toContain(copy.minuteUnitShort);
       expect(texts).toContain(p15);
       expect(texts).toContain(expectedMin);
       expect(texts).toContain(p45);
       expect(joined).toContain(expectedHr);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.startBreakCta, { minutes: expectedMin }, locale),
+        formatFieldOpsTemplate(
+          copy.startBreakCta,
+          {
+            duration: formatFieldOpsTemplate(
+              selectFieldOpsPluralForm(copy, "length", locale, 30),
+              { minutes: expectedMin },
+              locale,
+            ),
+          },
+          locale,
+        ),
       );
       expect(texts).toContain(
         formatFieldOpsTemplate(
@@ -236,18 +261,11 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
           locale,
         ),
       );
-      expect(texts).toContain(
-        formatFieldOpsTemplate(
-          copy.whileOnBreakBody,
-          { reminderMinutes: formatMobileV2Number(5, locale) },
-          locale,
-        ),
-      );
 
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
         expect(texts).not.toContain(EN_STRINGS.breakSheet.idleTitle);
-        expect(texts).not.toContain(EN_STRINGS.breakSheet.whileOnBreakTitle);
+        expect(texts).not.toContain(EN_STRINGS.breakSheet.dispatchSeesInfo);
       }
       if (assertLatinDigits) {
         expect(joined).not.toMatch(/[\u0660-\u0669]/);
@@ -256,9 +274,9 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
   );
 
   test.each([
-    ["en-SA", EN_STRINGS.breakSheet, false, false, "00:25", "30"],
-    ["ar-SA", AR_STRINGS.breakSheet, true, false, "٠٠:٢٥", "٣٠"],
-    ["ar-AE", AR_STRINGS.breakSheet, true, true, "00:25", "30"],
+    ["en-SA", EN_STRINGS.breakSheet, false, false, "25:00", "30"],
+    ["ar-SA", AR_STRINGS.breakSheet, true, false, "٢٥:٠٠", "٣٠"],
+    ["ar-AE", AR_STRINGS.breakSheet, true, true, "25:00", "30"],
   ] as const)(
     "renders ongoing break countdown LTR with zoned start time and localized digits in %s",
     (locale, copy, assertNoLatin, assertLatinDigits, expectedCountdown, expectedMin) => {
@@ -266,19 +284,7 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
       const nowMs = Date.UTC(2026, 11, 7, 11, 35, 0);
       const view = renderIn(
         locale,
-        React.createElement(MobileV2BreakSheet, {
-          theme,
-          locale,
-          timeZone: "Asia/Riyadh",
-          visible: true,
-          onClose: noop,
-          durationMin: 30,
-          mandatoryAfterMin: 240,
-          ongoingStartedAt: startedAt,
-          nowMs,
-          onStart: noop,
-          onEnd: noop,
-        }),
+        sheet(locale, { state: { ...state, running: { startedAtMs: startedAt, durationMin: 30 } }, nowMs }),
       );
 
       const texts = collectVisibleAndAccessibleText();
@@ -290,11 +296,14 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
       expect(texts).toContain(
         formatFieldOpsTemplate(copy.ongoingSubtitle, { time: expectedTime }, locale),
       );
-      expect(texts).toContain(copy.resumeRouteCta);
-      expect(texts).toContain(copy.ongoingDispatchInfo);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.timeRemainingCaption, { minutes: expectedMin }, locale),
+      expect(texts).toContain(copy.endBreakCta);
+      expect(texts).toContain(copy.dispatchSeesInfo);
+      const duration = formatFieldOpsTemplate(
+        selectFieldOpsPluralForm(copy, "length", locale, 30),
+        { minutes: expectedMin },
+        locale,
       );
+      expect(texts).toContain(formatFieldOpsTemplate(copy.timeLeftCaption, { duration }, locale));
 
       const countdownEl = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).find(
         (el) => el.textContent === expectedCountdown,
@@ -304,7 +313,7 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
         expect(texts).not.toContain(EN_STRINGS.breakSheet.ongoingTitle);
-        expect(texts).not.toContain(EN_STRINGS.breakSheet.resumeRouteCta);
+        expect(texts).not.toContain(EN_STRINGS.breakSheet.endBreakCta);
       }
       if (assertLatinDigits) {
         expect(joined).not.toMatch(/[\u0660-\u0669]/);
@@ -312,23 +321,10 @@ describe("MobileV2BreakSheet localization (#302, #1530)", () => {
     },
   );
 
-  test("uses natural Arabic dual form for 2-hour driving threshold", () => {
-    renderIn(
-      "ar-SA",
-      React.createElement(MobileV2BreakSheet, {
-        theme,
-        locale: "ar-SA",
-        visible: true,
-        onClose: noop,
-        durationMin: 15,
-        mandatoryAfterMin: 120,
-        nowMs: Date.UTC(2026, 11, 7, 12, 0, 0),
-        onStart: noop,
-        onEnd: noop,
-      }),
-    );
+  test("uses natural Arabic dual form for a 2-hour limit", () => {
+    renderIn("ar-SA", sheet("ar-SA", { state: { ...state, mandatoryAfterMin: 120 } }));
     const joined = collectVisibleAndAccessibleText().join(" ");
-    expect(joined).toContain(AR_STRINGS.breakSheet.drivingHoursTwo);
+    expect(joined).toContain(AR_STRINGS.breakSheet.workHoursTwo);
     expect(untranslatedLatin()).toEqual([]);
   });
 });
@@ -348,7 +344,7 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
   const arBays: ReadonlyArray<MobileV2TransferBay> = [{ id: "b", label: "الرصيف ب" }];
 
   test.each([
-    ["en-SA", EN_STRINGS.transferSheet, "ltr", false, false, "2/3", "Transfer 2 parcels"],
+    ["en-SA", EN_STRINGS.transferSheet, "ltr", false, false, "2/3", "Move 2 parcels"],
     ["ar-SA", AR_STRINGS.transferSheet, "rtl", true, false, "٢/٣", "نقل طردين"],
     ["ar-AE", AR_STRINGS.transferSheet, "rtl", true, true, "2/3", "نقل طردين"],
   ] as const)(
@@ -377,11 +373,10 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
       expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
       expect(texts).toContain(copy.interBayTitle);
       expect(texts).toContain(copy.targetBayHeading);
-      expect(texts).toContain(copy.eodReconcileHint);
       expect(texts).toContain(copy.confirmTransferA11y);
       expect(texts).toContain(expectedCta);
       expect(texts).toContain(
-        formatFieldOpsTemplate(copy.parcelsSelectedHeadingFew, { progress: expectedProgress }, locale),
+        formatFieldOpsTemplate(copy.parcelsSelectedHeading, { progress: expectedProgress }, locale),
       );
 
       if (assertNoLatin) {
@@ -436,10 +431,7 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.interHubTitle);
       expect(texts).toContain(copy.interHubSubtitle);
       expect(texts).toContain(copy.openManifestCta);
-      const expectedMeta = `${isolateFieldOpsValue("HUB-RYD-02", locale)} · ${isolateFieldOpsValue(
-        hubs[0]!.etaLabel,
-        locale,
-      )}`;
+      const expectedMeta = formatFieldOpsTemplate(copy.hubMeta, { code: "HUB-RYD-02", eta: hubs[0]!.etaLabel }, locale);
       // #2143: the Latin hub code renders in its own monospace run, so match the line's full text.
       expect(screen.getByText((own, el) => own !== "" && el?.textContent === expectedMeta)).toBeTruthy();
       if (!isArabic) {
@@ -450,137 +442,57 @@ describe("MobileV2TransferSheet localization (#302, #1530)", () => {
 });
 
 describe("MobileV2SupportSheet localization (#302, #1530)", () => {
-  const enTopics: ReadonlyArray<MobileV2SupportTopic> = [
-    { id: "app", label: "App crash", icon: "alert", severity: "high" },
-    { id: "scan", label: "Scanner issue", icon: "scan", severity: "med" },
-    { id: "wallet", label: "Wallet question", icon: "cash", severity: "low" },
+  const topics: ReadonlyArray<MobileV2SupportTopic> = [
+    { id: "app", labelEn: "App crash", labelAr: "توقف التطبيق", icon: "alert" },
+    { id: "wallet", labelEn: "Wallet question", labelAr: "استفسار المحفظة", icon: "cash" },
   ];
-  const arTopics: ReadonlyArray<MobileV2SupportTopic> = [
-    { id: "app", label: "توقف التطبيق", icon: "alert", severity: "high" },
-    { id: "scan", label: "مشكلة في الماسح", icon: "scan", severity: "med" },
-    { id: "wallet", label: "استفسار المحفظة", icon: "cash", severity: "low" },
-  ];
+  const sheet = (locale: string, overrides: Partial<React.ComponentProps<typeof MobileV2SupportSheet>> = {}) =>
+    React.createElement(MobileV2SupportSheet, {
+      theme,
+      locale,
+      visible: true,
+      onClose: noop,
+      topics,
+      topicsFailed: false,
+      onRetryTopics: noop,
+      selectedTopicId: "app",
+      message: "",
+      online: true,
+      busy: false,
+      errorMessage: null,
+      onSelectTopic: noop,
+      onMessageChange: noop,
+      onSubmit: noop,
+      ...overrides,
+    });
 
   test.each([
-    ["en-SA", EN_STRINGS.supportSheet, "ltr", false, false, "1"],
-    ["ar-SA", AR_STRINGS.supportSheet, "rtl", true, false, "١"],
-    ["ar-AE", AR_STRINGS.supportSheet, "rtl", true, true, "1"],
-  ] as const)(
-    "renders topic-picker support sheet with localized severities and copy in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedMin) => {
-      const view = renderIn(
-        locale,
-        React.createElement(MobileV2SupportSheet, {
-          theme,
-          locale,
-          visible: true,
-          onClose: noop,
-          topics: assertNoLatin ? arTopics : enTopics,
-          selectedTopicId: "app",
-          message: assertNoLatin ? "التطبيق لا يستجيب" : "App froze on scan",
-          onSelectTopic: noop,
-          onMessageChange: noop,
-          onSubmit: noop,
-          onCallSupport: noop,
-        }),
-      );
+    ["en-SA", EN_STRINGS.supportSheet, "ltr", "App crash", "Wallet question"],
+    ["ar-SA", AR_STRINGS.supportSheet, "rtl", "توقف التطبيق", "استفسار المحفظة"],
+    ["ar-AE", AR_STRINGS.supportSheet, "rtl", "توقف التطبيق", "استفسار المحفظة"],
+  ] as const)("renders topics and copy in %s", (locale, copy, dir, first, second) => {
+    const view = renderIn(
+      locale,
+      sheet(locale, { message: dir === "rtl" ? "التطبيق لا يستجيب" : "App froze", online: false, onCallDispatch: noop }),
+    );
+    const texts = collectVisibleAndAccessibleText();
+    expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
+    for (const text of [
+      copy.title, copy.subtitle, first, second, copy.describeIssueHeading, copy.describeIssuePlaceholder,
+      copy.offlineHint, copy.sendToDispatchCta, copy.callCta,
+    ]) {
+      expect(texts).toContain(text);
+    }
+    if (dir === "rtl") expect(untranslatedLatin()).toEqual([]);
+  });
 
-      const texts = collectVisibleAndAccessibleText();
-      const joined = texts.join(" ");
-      expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
-      expect(texts).toContain(copy.topicTitle);
-      expect(texts).toContain(copy.topicSubtitle);
-      expect(texts).toContain(copy.severities.high);
-      expect(texts).toContain(copy.severities.med);
-      expect(texts).toContain(copy.severities.low);
-      expect(texts).toContain(copy.describeIssueHeading);
-      expect(texts).toContain(copy.describeIssuePlaceholder);
-      expect(texts).toContain(copy.callCta);
-      expect(texts).toContain(copy.callA11y);
-      expect(texts).toContain(copy.sendToDispatchCta);
-      expect(texts).toContain(copy.submitA11y);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.onlineReplyHint, { minutes: expectedMin }, locale),
-      );
-
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-        expect(texts).not.toContain("high");
-        expect(texts).not.toContain("med");
-        expect(texts).not.toContain("low");
-        expect(texts).not.toContain(EN_STRINGS.supportSheet.topicTitle);
-      }
-      if (assertLatinDigits) {
-        expect(joined).not.toMatch(/[\u0660-\u0669]/);
-      }
-    },
-  );
-
-  test.each([
-    ["en-SA", EN_STRINGS, false, false, "1"],
-    ["ar-SA", AR_STRINGS, true, false, "١"],
-    ["ar-AE", AR_STRINGS, true, true, "1"],
-  ] as const)(
-    "renders dispatch chat mode with localized title, subtitle, and composer in %s",
-    (locale, strings, assertNoLatin, assertLatinDigits, expectedMin) => {
-      const messages: ReadonlyArray<MobileV2SupportChatMessage> = [
-        {
-          id: "m1",
-          author: "dispatch",
-          text: assertNoLatin ? "أهلاً عمر، محطة المستشفى أولوية." : "Hi Omar, hospital stop is priority.",
-          timeLabel: assertNoLatin ? (assertLatinDigits ? "9:07" : "٩:٠٧") : "9:07",
-        },
-      ];
-      const replies = assertNoLatin ? ["سأتأخر قليلًا"] : ["Running late"];
-      renderIn(
-        locale,
-        React.createElement(MobileV2SupportSheet, {
-          theme,
-          locale,
-          mode: "chat",
-          visible: true,
-          onClose: noop,
-          topics: [],
-          selectedTopicId: null,
-          message: "",
-          chatMessages: messages,
-          quickReplies: replies,
-          onSelectTopic: noop,
-          onMessageChange: noop,
-          onSubmit: noop,
-          onCallSupport: noop,
-        }),
-      );
-
-      const texts = collectVisibleAndAccessibleText();
-      const joined = texts.join(" ");
-      expect(texts).toContain(strings.supportSheet.chatTitle);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(
-          strings.supportSheet.chatSubtitle,
-          { minutes: expectedMin },
-          locale,
-        ),
-      );
-      expect(texts).toContain(strings.supportSheet.chatInputPlaceholder);
-      expect(texts).toContain(strings.actionAccessibility.sendMessage);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(
-          strings.supportSheet.quickReplyA11y,
-          { reply: replies[0]! },
-          locale,
-        ),
-      );
-
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-        expect(texts).not.toContain(EN_STRINGS.supportSheet.chatTitle);
-      }
-      if (assertLatinDigits) {
-        expect(joined).not.toMatch(/[\u0660-\u0669]/);
-      }
-    },
-  );
+  test("offers no call without a configured number and no send without a message", () => {
+    renderIn("en-SA", sheet("en-SA"));
+    const texts = collectVisibleAndAccessibleText();
+    expect(texts).not.toContain(EN_STRINGS.supportSheet.callCta);
+    expect(texts).toContain(EN_STRINGS.supportSheet.pickTopicAndMessageCta);
+    expect(texts).not.toContain(EN_STRINGS.supportSheet.offlineHint);
+  });
 });
 
 describe("MobileV2RescheduleSheet localization (#302, #1530)", () => {
@@ -753,18 +665,14 @@ describe("MobileV2ReceiveSheet localization (#302, #1530)", () => {
       expect(texts).toContain(copy.supplierA11y);
       expect(texts).toContain(copy.scannedLabel);
       expect(texts).toContain(copy.scanNextParcelCta);
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.missingChipFew, { count: expectedMissing }, locale),
-      );
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.surplusChipTwo, { count: expectedSurplus }, locale),
-      );
-      expect(texts).toContain(
-        formatFieldOpsTemplate(copy.verifiedChipMany, { count: expectedVerified }, locale),
-      );
+      for (const text of [
+        copy.missingLabel, expectedMissing, copy.surplusLabel, expectedSurplus, copy.verifiedLabel, expectedVerified,
+      ]) {
+        expect(texts).toContain(text);
+      }
 
       const fractionEl = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).find(
-        (el) => el.textContent === `${expectedScanned} / ${expectedTotal}`,
+        (el) => el.textContent === `${expectedScanned}/${expectedTotal}`,
       );
       expect(fractionEl).toBeDefined();
 
@@ -802,6 +710,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-1" : "DRV-1",
           name: assertNoLatin ? "عمر السعدي" : "Omar Al-Saadi",
+          code: null,
           etaMin: 5,
           capacityLeft: 4,
           distanceKm: 1.4,
@@ -809,6 +718,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-2" : "DRV-2",
           name: assertNoLatin ? "خالد الحربي" : "Khalid Al-Harbi",
+          code: null,
           etaMin: 8,
           capacityLeft: 0,
           distanceKm: 2.0,
@@ -816,6 +726,7 @@ describe("MobileV2ReassignSheet localization (#302, #1530)", () => {
         {
           id: assertNoLatin ? "سائق-3" : "DRV-3",
           name: assertNoLatin ? "فهد العتيبي" : "Fahad Al-Otaibi",
+          code: null,
           etaMin: 3,
           capacityLeft: 2,
           distanceKm: 0.9,

@@ -38,10 +38,14 @@ export interface MobileV2Theme {
   readonly accentInk: string;
   readonly success: string;
   readonly successSoft: string;
+  /** Text and icons on a solid success fill. */
+  readonly successInk: string;
   readonly warning: string;
   readonly warningSoft: string;
   readonly danger: string;
   readonly dangerSoft: string;
+  /** Text and icons on a solid danger fill. */
+  readonly dangerInk: string;
   readonly info: string;
   readonly infoSoft: string;
   /** Map base color (faux SVG map; production map renderer ignores). */
@@ -65,16 +69,18 @@ export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>>
     ink: "#0A1F16",
     inkSoft: "#40564A",
     muted: "#52665A",
-    mutedSoft: "#768A7E",
+    mutedSoft: "#5E7266",
     accent: "#0B6442",
     accentSoft: "#C9F0DA",
     accentInk: "#FFFFFF",
     success: "#0B6442",
     successSoft: "#C9F0DA",
+    successInk: "#FFFFFF",
     warning: "#8A4100",
     warningSoft: "#FFE3C2",
     danger: "#A82210",
     dangerSoft: "#FFD9D2",
+    dangerInk: "#FFFFFF",
     info: "#145496",
     infoSoft: "#DDECFA",
     mapBg: "#0B3B2A",
@@ -92,16 +98,18 @@ export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>>
     ink: "#EAFAF1",
     inkSoft: "#ACC9B9",
     muted: "#8CAB9A",
-    mutedSoft: "#688A78",
+    mutedSoft: "#7C9D8B",
     accent: "#6FDCA6",
     accentSoft: "rgba(111,220,166,0.16)",
     accentInk: "#06180F",
     success: "#6FDCA6",
     successSoft: "rgba(111,220,166,0.14)",
+    successInk: "#06180F",
     warning: "#FFB066",
     warningSoft: "rgba(255,176,102,0.14)",
     danger: "#FF8A75",
     dangerSoft: "rgba(255,138,117,0.14)",
+    dangerInk: "#06180F",
     info: "#86C0FF",
     infoSoft: "rgba(134,192,255,0.14)",
     mapBg: "#092D20",
@@ -118,17 +126,19 @@ export const MOBILE_V2_THEMES: Readonly<Record<MobileV2ThemeKey, MobileV2Theme>>
     borderStrong: "#2E2E2E",
     ink: "#FFFFFF",
     inkSoft: "#E6E6E6",
-    muted: "#9C9C9C",
-    mutedSoft: "#6A6A6A",
+    muted: "#A8A8A8",
+    mutedSoft: "#8F8F8F",
     accent: "#F5D90A",
     accentSoft: "rgba(245,217,10,0.14)",
     accentInk: "#000000",
     success: "#22FF88",
     successSoft: "rgba(34,255,136,0.14)",
+    successInk: "#000000",
     warning: "#FFAA00",
     warningSoft: "rgba(255,170,0,0.14)",
     danger: "#FF3B30",
     dangerSoft: "rgba(255,59,48,0.14)",
+    dangerInk: "#000000",
     info: "#5AC8FA",
     infoSoft: "rgba(90,200,250,0.14)",
     mapBg: "#050505",
@@ -175,16 +185,14 @@ export const MOBILE_V2_FONT_MONO =
 export const MOBILE_V2_TYPE_SIZES = Object.freeze({
   appBarTitle: 17,
   appBarSubtitle: 12,
-  /** Bottom-sheet header title — design `FxSheet` (app-shell.jsx:294) uses 15, not the 17 app-bar size. */
-  sheetTitle: 15,
-  /** Bottom-sheet header subtitle — design `FxSheet` (app-shell.jsx:295) uses 11. */
-  sheetSubtitle: 11,
-  sectionHead: 10,
+  sheetTitle: 17,
+  sheetSubtitle: 13,
+  sectionHead: 11,
   body: 13,
   bodyStrong: 14,
   metricValue: 22,
-  chip: 11,
-  chipDense: 10,
+  chip: 12,
+  chipDense: 11,
   statusBar: 12,
   /** Section label above grouped controls (e.g. "Photos · required"). */
   label: 11,
@@ -201,7 +209,7 @@ export const MOBILE_V2_TYPE_SIZES = Object.freeze({
   /** Break-countdown sized display: HH:MM at very large scale. */
   metricDisplay: 54,
   /** Sub-chip / monospace mini-meta — between sectionHead and label. */
-  microMono: 10.5,
+  microMono: 11,
 });
 
 /** Font weights as RN-compatible string tokens. */

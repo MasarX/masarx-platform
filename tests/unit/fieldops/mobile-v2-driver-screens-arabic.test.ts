@@ -117,7 +117,7 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       blockers: [{ key: "vehicle", title: "فحص المركبة" }],
       activeStop: { id: "stop-1", seq: 4, customer: "مستلم تجريبي", address: "عنوان تجريبي", sla: "10:30", cod: 50, fragile: true, parcels: 2 },
       onOpenPreShift: noop,
-      onOptimizeRoute: noop,
+      onShowLateStops: noop,
       onContinueStop: noop,
     }));
     expectArabicRtl(view);
@@ -139,9 +139,6 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       upcoming: [{ ...ticket, id: "1002", kind: "parcel", status: "queued", cod: 0 }],
       currency: "SAR",
       onNavigatePickup: noop,
-      onCallVendor: noop,
-      onMessageVendor: noop,
-      onPauseQueue: noop,
     }));
     expectArabicRtl(view);
   });
@@ -158,7 +155,6 @@ describe("FieldOps V2 driver screens in Arabic (#302)", () => {
       activeRole: "سائق",
       availableRoles: ["سائق"],
       onSelectRole: noop,
-      capabilities: [],
       online: false,
       outbox: [
         { id: "o1", label: "تسليم تجريبي", status: "queued", ageMin: 3 },
