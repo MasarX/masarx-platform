@@ -1,11 +1,23 @@
-import { AccessPolicyPage } from "../_components/access-policy-page";
-import { withPortalConfig } from "../app-context";
+import { portalPage } from "../_kit/portal-page";
+import { AccessUnavailable } from "../access/_parts/access-unavailable";
+import { loadPolicy } from "../access/_parts/load-policy";
+import { PolicyView, RequestChange } from "../access/_parts/policy-view";
 
-export default withPortalConfig(({ appName, appBasePath }) => (
-    <AccessPolicyPage
-      appLabel={appName}
-      testIdPrefix="portal-access-policy"
-      requestHref={`${appBasePath}/access-policy/request`}
-      requestCapability="access_policy.request"
+export default portalPage(async ({ me }) => {
+  const loaded = await loadPolicy(me);
+  return loaded.state === "ready" ? (
+    <PolicyView policy={loaded.result.policy} info={loaded.info} />
+  ) : (
+    <AccessUnavailable
+      current="roles"
+      denied={loaded.state === "denied"}
+      detail={loaded.detail}
+      actions={<RequestChange />}
+      testId={
+        loaded.state === "denied"
+          ? "portal-access-policy-blocked"
+          : "portal-access-policy-error"
+      }
     />
-));
+  );
+});
