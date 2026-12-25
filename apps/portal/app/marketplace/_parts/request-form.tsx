@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
-import { cn } from "@masarx/ui/client";
 import {
   ActionButton,
   ActionLink,
@@ -270,6 +269,20 @@ export function RequestForm({
               data-testid={id("title")}
             />
           </Field>
+          <Field
+            htmlFor={id("summary")}
+            label={t("create.summary")}
+            optional={t("optional")}
+          >
+            <input
+              name="summary"
+              value={summary}
+              onChange={(event) => setSummary(event.target.value)}
+              disabled={locked}
+              className={fieldClasses}
+              data-testid={id("summary")}
+            />
+          </Field>
           <SchemaFields
             idPrefix={id("payload")}
             fields={fields}
@@ -281,21 +294,6 @@ export function RequestForm({
               setTyped((current) => ({ ...current, [key]: value }))
             }
           />
-          <Field
-            htmlFor={id("summary")}
-            label={t("create.summary")}
-            optional={t("optional")}
-          >
-            <textarea
-              name="summary"
-              rows={3}
-              value={summary}
-              onChange={(event) => setSummary(event.target.value)}
-              disabled={locked}
-              className={cn(fieldClasses, "py-2")}
-              data-testid={id("summary")}
-            />
-          </Field>
           <Field
             htmlFor={id("closes")}
             label={t("create.closes")}

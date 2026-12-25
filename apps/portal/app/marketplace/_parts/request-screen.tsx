@@ -50,9 +50,10 @@ import {
 const TEST_ID = "portal-marketplace-request-workspace";
 const TABS = ["offers", "work", "disputes", "history"] as const;
 type Tab = (typeof TABS)[number];
+type StateChange = "close" | "discard" | "reopen";
 type Dialog =
   | { mode: "award" | "counter"; offer: Rec }
-  | { mode: "post" | "audience" | "close" | "reopen" }
+  | { mode: "post" | "audience" | StateChange }
   | null;
 
 export function RequestScreen({ id }: { id: string }) {
@@ -112,7 +113,7 @@ function Workspace({
   const format = useFormat();
   const words = useWords();
   const queries = useQueryClient();
-  const { kinds } = useCatalog();
+  const { fieldTitle } = useCatalog();
   const { load, name } = useNames("marketplace_participants");
   const [dialog, setDialog] = React.useState<Dialog>(null);
   const [done, setDone] = React.useState("");
@@ -196,13 +197,10 @@ function Workspace({
     refresh();
   };
 
-  const schemaTitles = rec(
-    rec(kinds.find((entry) => entry.key === kindKey)?.schema).properties,
-  );
   const details = Object.entries(rec(request.request_details)).map(
     ([key, value]) => ({
       key,
-      label: words.field(key, rec(schemaTitles[key]).title),
+      label: words.field(key, fieldTitle(kindKey, key)),
       value: words.value(value),
       nested: value,
     }),
@@ -269,7 +267,10 @@ function Workspace({
           const offerId = str(offer.id);
           const live = LIVE_OFFER.includes(str(offer.status));
           const won = offerId === str(request.awarded_offer_id);
-          const offerChip = words.status("offer", offer.status);
+          const offerChip = words.status(
+            "offer",
+            won && live ? "awarded" : offer.status,
+          );
           const terms = rec(offer.terms);
           const skills = words.value(
             recs(offer.capabilities_snapshot).map(
@@ -527,10 +528,14 @@ function Workspace({
             <>
               {write && (open || status === "draft") ? (
                 <ActionButton
-                  onClick={() => setDialog({ mode: "close" })}
+                  onClick={() =>
+                    setDialog({
+                      mode: status === "draft" ? "discard" : "close",
+                    })
+                  }
                   data-testid={`${TEST_ID}-close-open`}
                 >
-                  {t("close.confirm")}
+                  {t(status === "draft" ? "discard.confirm" : "close.confirm")}
                 </ActionButton>
               ) : null}
               {main}
@@ -707,14 +712,14 @@ function Workspace({
           }
         />
       ) : null}
-      {dialog?.mode === "close" || dialog?.mode === "reopen" ? (
+      {dialog?.mode === "close" ||
+      dialog?.mode === "discard" ||
+      dialog?.mode === "reopen" ? (
         <StateDialog
           id={id}
           mode={dialog.mode}
           onClose={() => setDialog(null)}
-          onDone={() =>
-            finish(t(dialog.mode === "close" ? "close.done" : "reopen.done"))
-          }
+          onDone={() => finish(t(`${dialog.mode}.done`))}
         />
       ) : null}
     </Screen>
@@ -883,7 +888,7 @@ function StateDialog({
   onDone,
 }: {
   id: string;
-  mode: "close" | "reopen";
+  mode: StateChange;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -894,7 +899,7 @@ function StateDialog({
     mutationFn: async () => {
       const ui = createUiClient();
       return accepted(
-        mode === "close"
+        mode !== "reopen"
           ? await ui.marketplaceCancelRequest({
               requestId: id,
               reason: reason.trim() || null,
@@ -915,7 +920,7 @@ function StateDialog({
       title={t(`${mode}.title`)}
       note={t(`${mode}.note`)}
       action={t(`${mode}.confirm`)}
-      kind={mode === "close" ? "danger" : "main"}
+      kind={mode !== "reopen" ? "danger" : "main"}
       busy={save.isPending}
       error={save.isError ? words.error(save.error, t(`${mode}.failed`)) : null}
       onClose={onClose}

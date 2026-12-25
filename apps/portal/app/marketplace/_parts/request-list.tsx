@@ -221,7 +221,14 @@ export function RequestList() {
         ]}
         groups={["status", "request_kind_key", "release_state"]}
         columns={[
-          { key: "title", label: t("columns.request"), sortable: true },
+          {
+            key: "title",
+            label: t("columns.request"),
+            sortable: true,
+            cell: (row) => (
+              <span className="block min-w-44">{str(row.title)}</span>
+            ),
+          },
           {
             key: "request_kind_key",
             label: t("columns.work"),
@@ -349,6 +356,7 @@ function RequestPeek({
 }) {
   const t = useTranslations("portal.marketplace");
   const words = useWords();
+  const { fieldTitle } = useCatalog();
   const workspace = useWorkspace(str(row.id));
   const offers = recs(workspace.data?.offers);
   const live = offers.filter((offer) => str(offer.status) !== "withdrawn");
@@ -359,7 +367,7 @@ function RequestPeek({
   const details = Object.entries(
     rec(rec(workspace.data?.request).request_details),
   ).map(([key, value]) => ({
-    label: words.field(key),
+    label: words.field(key, fieldTitle(row.request_kind_key, key)),
     value: words.value(value),
   }));
   return (

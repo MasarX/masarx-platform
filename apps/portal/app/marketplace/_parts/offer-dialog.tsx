@@ -35,23 +35,33 @@ export function termKeys(terms: Rec) {
   ].filter((key) => terms[key] === undefined || editable(terms[key]));
 }
 
-const asText = (value: unknown) =>
+type Label = (code: string) => string;
+
+const asText = (value: unknown, label: Label = String) =>
   Array.isArray(value)
-    ? value.join(", ")
+    ? value.map((entry) => label(String(entry))).join(", ")
     : value === undefined || value === null
       ? ""
       : String(value);
 
 /** Typed text back into the shape the offer already uses; emptied terms are dropped, untouched ones stay exactly as they were. */
-export function writeTerms(terms: Rec, typed: Record<string, string>): Rec {
+export function writeTerms(
+  terms: Rec,
+  typed: Record<string, string>,
+  label: Label = String,
+): Rec {
   const next = { ...terms };
   for (const [key, text] of Object.entries(typed)) {
-    if (text === asText(terms[key])) continue;
+    const before = terms[key];
+    if (text === asText(before, label)) continue;
     const value = text.trim();
     if (!value) delete next[key];
-    else if (Array.isArray(terms[key]) || key === "proof_requirements")
-      next[key] = splitList(value);
-    else if (typeof terms[key] === "number")
+    else if (Array.isArray(before) || key === "proof_requirements") {
+      const codes = Array.isArray(before) ? before.map(String) : [];
+      next[key] = splitList(value).map(
+        (entry) => codes.find((code) => label(code) === entry) ?? entry,
+      );
+    } else if (typeof before === "number")
       next[key] = parseNumber(value) ?? value;
     else next[key] = value;
   }
@@ -133,7 +143,7 @@ export function OfferDialog({
           await ui.marketplaceAwardOffer({
             offerId,
             awardReason: note.trim() || null,
-            awardTerms: writeTerms(terms, typed),
+            awardTerms: writeTerms(terms, typed, words.value),
             metadata,
           }),
         );
@@ -142,7 +152,7 @@ export function OfferDialog({
         await ui.marketplaceOfferCounter({
           offerId,
           message: note.trim() || null,
-          terms: writeTerms(terms, typed),
+          terms: writeTerms(terms, typed, words.value),
           pricing: {
             ...pricing,
             amount: price,
@@ -253,7 +263,7 @@ export function OfferDialog({
         />
       </Field>
       {termKeys(terms).map((key) => {
-        const value = typed[key] ?? asText(terms[key]);
+        const value = typed[key] ?? asText(terms[key], words.value);
         const set = (
           event: React.ChangeEvent<
             HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement

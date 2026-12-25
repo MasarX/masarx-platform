@@ -170,7 +170,7 @@
     "note": "Your price and terms replace the ones on this offer.",
     "price": "Price",
     "currency": "Currency",
-    "per": "Priced",
+    "per": "Price is",
     "message": "Message",
     "failed": "The counter offer was not sent. Try again.",
     "done": "Counter offer sent to {partner}."
@@ -331,7 +331,7 @@
   },
   "fields": {
     "city": "City",
-    "notes": "Notes for partners",
+    "notes": "Notes",
     "service_date": "Service date",
     "shipment_capacity": "Shipments",
     "required_capabilities": "Must handle",
@@ -383,5 +383,12 @@
     "invalid_private_pool": "One of the partners is not valid. Choose the partners again.",
     "curated_network_release_blocked": "Your organization does not allow showing requests to all partners. Choose a private pool.",
     "public_release_blocked": "Your organization does not allow public requests. Choose another option."
+  },
+  "discard": {
+    "title": "Discard this draft?",
+    "note": "Partners have not seen it. It moves to closed requests.",
+    "confirm": "Discard draft",
+    "failed": "The draft was not discarded. Try again.",
+    "done": "Draft discarded."
   }
 }

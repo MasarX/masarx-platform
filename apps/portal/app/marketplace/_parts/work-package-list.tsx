@@ -112,7 +112,12 @@ export function WorkPackageList() {
         ]}
         groups={["status"]}
         columns={[
-          { key: "request_id", label: t("columns.workPackage"), value: title },
+          {
+            key: "request_id",
+            label: t("columns.workPackage"),
+            value: title,
+            cell: (row) => <span className="block min-w-44">{title(row)}</span>,
+          },
           {
             key: "supplier_organization_id",
             label: t("columns.partner"),

@@ -162,7 +162,8 @@ export function timeline(workspace: Rec): TimelineEntry[] {
       rec(request.decision_metadata).cancel_reason,
     );
   }
-  return entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  // Steps saved together share one time; the later step still comes first.
+  return entries.reverse().sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 /** A date and time typed in the organization's time zone, as an exact moment. */

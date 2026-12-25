@@ -184,7 +184,22 @@ export function useCatalog() {
   const hours = Number(
     rec(rec(query.data?.request_policy).request_defaults).expire_hours,
   );
-  return { ...query, kinds, closingHours: hours > 0 ? hours : null };
+  /** What the kind calls one of its own fields. */
+  const fieldTitle = React.useCallback(
+    (kindKey: unknown, key: string) =>
+      rec(
+        rec(rec(kinds.find((kind) => kind.key === kindKey)?.schema).properties)[
+          key
+        ],
+      ).title,
+    [kinds],
+  );
+  return {
+    ...query,
+    kinds,
+    fieldTitle,
+    closingHours: hours > 0 ? hours : null,
+  };
 }
 
 /** Names for the ids that lists and workspaces carry. Ids nobody may read stay without a name. */
