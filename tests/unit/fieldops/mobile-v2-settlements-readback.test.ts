@@ -68,6 +68,20 @@ describe("mapFieldopsSettlementsEnvelope", () => {
     });
   });
 
+  it("drops the English name the read makes up from the scope and keeps the window instants", () => {
+    const row = (title: string | null) => mapFieldopsSettlementsEnvelope({
+      settlements: [{
+        id: "4d1fbd36-6b6e-4c35-acc4-5e3ad9043830", title, scope_type: "driver_shift",
+        window_start_at: "2026-05-29T05:00:00+00:00", window_end_at: null,
+      }],
+    }).settlements[0];
+    expect(row("Driver Shift 4d1fbd36")).toMatchObject({
+      title: null, windowLabel: null, windowStart: "2026-05-29T05:00:00+00:00", windowEnd: null,
+    });
+    expect(row(null)?.title).toBeNull();
+    expect(row("Ramadan night shift")?.title).toBe("Ramadan night shift");
+  });
+
   it("keeps a real empty backend list empty", () => {
     const mapped = mapFieldopsSettlementsEnvelope({
       settlements: [],

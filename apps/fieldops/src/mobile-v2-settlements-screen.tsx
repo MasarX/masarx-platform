@@ -7,9 +7,11 @@ import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } 
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
+  createFieldOpsTimeFormatter,
   formatFieldOpsDateTime,
   formatFieldOpsTemplate,
   getStrings,
+  isolateFieldOpsValue,
   resolveDirectionForLocale,
   resolveLocaleCode,
   type FieldOpsStrings,
@@ -36,7 +38,8 @@ const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2SettlementLedgerRow {
   readonly id: string;
-  readonly title: string;
+  /** Null when the settlement has no title of its own. */
+  readonly title: string | null;
   readonly kind: string;
   readonly scopeType: string;
   readonly status: string;
@@ -45,7 +48,10 @@ export interface MobileV2SettlementLedgerRow {
   readonly remittedAmount: number;
   readonly varianceAmount: number;
   readonly currency: string;
-  readonly windowLabel: string;
+  /** The server's own words for the window, when it has any. */
+  readonly windowLabel: string | null;
+  readonly windowStart?: string | null;
+  readonly windowEnd?: string | null;
   readonly updatedAt: string | null;
 }
 
@@ -125,6 +131,23 @@ function formatUpdatedAt(
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return pendingLabel;
   return formatFieldOpsDateTime(value, displayLocale, timeZone);
+}
+
+function formatSettlementWindow(
+  row: MobileV2SettlementLedgerRow,
+  displayLocale: string,
+  timeZone: string | null,
+  copy: FieldOpsStrings["settlements"],
+): string {
+  if (row.windowLabel !== null) return row.windowLabel;
+  const [start, end] = [row.windowStart, row.windowEnd].map((value) => {
+    const at = new Date(value ?? "");
+    return Number.isNaN(at.getTime()) ? null : at;
+  }) as [Date | null, Date | null];
+  const clock = createFieldOpsTimeFormatter(displayLocale, timeZone, true);
+  if (start !== null && end !== null) return clock.formatRange(start, end);
+  const only = start ?? end;
+  return only === null ? copy.windowNotSet : clock.format(only);
 }
 
 function formatSettlementAmount(
@@ -268,7 +291,7 @@ export function MobileV2SettlementsScreen(
               <AkGroup key={row.id} theme={theme}>
                 <View style={{ padding: 14, rowGap: 10 }}>
                   <FxRow justify="space-between" align="flex-start" gap={10}>
-                    <Text style={{ ...text.title, flex: 1, minWidth: 0 }} numberOfLines={2}>{row.title}</Text>
+                    <Text style={{ ...text.title, flex: 1, minWidth: 0 }} numberOfLines={2}>{row.title ?? copy.titleWithId.replace("{id}", () => isolateFieldOpsValue(shortFieldOpsId(row.id), displayLocale))}</Text>
                     <FxChip theme={theme} tone={statusTone(row.status)} icon={statusTone(row.status) === "success" ? "check" : undefined}>
                       {formatSettlementState(row.status, copy)}
                     </FxChip>
@@ -298,7 +321,7 @@ export function MobileV2SettlementsScreen(
                         {
                           kind: formatSettlementKind(row.kind, copy),
                           scope: formatSettlementScopeType(row.scopeType, copy),
-                          window: row.windowLabel,
+                          window: formatSettlementWindow(row, displayLocale, timeZone, copy),
                         },
                         displayLocale,
                       )}

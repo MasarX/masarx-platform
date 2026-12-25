@@ -1283,6 +1283,7 @@ function DamageHoldSheetDemo(p: SheetDemoChild): React.ReactElement {
       // photo card is empty-state with centered "Add photo".
       title="Damage / hold"
       subtitle="Quarantine parcel — needs photo + reason"
+      timeZone={null}
       showParcelScan
       parcelBarcode={barcode}
       onParcelBarcodeChange={setBarcode}

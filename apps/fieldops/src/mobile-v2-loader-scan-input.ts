@@ -16,7 +16,8 @@ export function createMobileV2LoaderBarcodeScanEntry(input: {
   readonly action: string;
   readonly mode: MobileV2LoaderScanMode;
   readonly id?: string;
-  readonly time?: string;
+  /** The shown clock time, formatted by the caller in the organization zone. */
+  readonly time: string;
 }): MobileV2LoaderBarcodeScanDraft {
   const code = normalizeMobileV2LoaderBarcodeInput(input.barcode);
   if (code.length === 0) return { kind: "empty" };
@@ -34,7 +35,7 @@ export function createMobileV2LoaderBarcodeScanEntry(input: {
       action: input.action,
       mode: input.mode,
       status: "ok",
-      time: input.time ?? new Date().toTimeString().slice(0, 5),
+      time: input.time,
     },
   };
 }

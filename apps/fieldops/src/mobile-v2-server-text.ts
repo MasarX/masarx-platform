@@ -2,6 +2,8 @@
 // lookup labels and stop activity. This file turns them into the display language.
 
 import {
+  formatFieldOpsDay,
+  formatFieldOpsTemplate,
   getStrings,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
@@ -40,6 +42,35 @@ export function localizeMobileV2ServerPart(part: string, locale: string): string
 export function localizeMobileV2ServerText(text: string, locale: string): string {
   return text.split(PART_SEPARATOR.trim()).map((part) => localizeMobileV2ServerPart(part, locale))
     .filter((part) => part !== "").join(PART_SEPARATOR);
+}
+
+/**
+ * What an approval is about, in plain words. The queue read sends English phrases with codes:
+ * "Route run awaiting review · pending_review · 2026-12-25" or "collision · severity high · <the
+ * reporter's own words>". Anything the reporter wrote stays as written.
+ */
+export function localizeMobileV2SupervisorDetail(
+  item: { readonly id: string; readonly detail: string },
+  locale: string,
+): string {
+  const strings = getStrings(resolveLocaleCode(locale));
+  const parts = item.detail.split(PART_SEPARATOR);
+  if (item.id.startsWith("run:")) {
+    const date = parts.find((part) => /^\d{4}-\d{2}-\d{2}$/.test(part.trim()))?.trim();
+    const day = date === undefined ? "" : formatFieldOpsDay(new Date(`${date}T00:00:00Z`), locale, "UTC");
+    return [strings.supervisorQueue.routeReview, day].filter((part) => part !== "").join(PART_SEPARATOR);
+  }
+  if (!item.id.startsWith("incident:")) return item.detail;
+  // The type can be missing; the severity is always there.
+  const severityAt = parts.findIndex((part) => /^severity \S+$/.test(part));
+  if (severityAt < 0 || severityAt > 1) return item.detail;
+  const severity = parts[severityAt]!.slice("severity ".length).toLowerCase();
+  const severityText = catalogText(strings.incident.severities, severity);
+  return [
+    severityAt === 1 ? catalogText(strings.incident.types, parts[0]!) : null,
+    severityText === null ? null : formatFieldOpsTemplate(strings.supervisorQueue.severity, { severity: severityText }, locale),
+    parts.slice(severityAt + 1).join(PART_SEPARATOR),
+  ].filter((part) => part !== null && part !== "").join(PART_SEPARATOR);
 }
 
 /**
