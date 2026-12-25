@@ -2,7 +2,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(20);
+SELECT plan(21);
 
 SELECT ok(
   NOT has_function_privilege('anon', 'public.ui_support_contacts_v1()', 'EXECUTE')
@@ -31,7 +31,8 @@ SELECT ok('help@example.invalid' ~ pg_temp.pattern('email') AND '' ~ pg_temp.pat
 CREATE TEMP TABLE ids AS
 SELECT gen_random_uuid() AS org, gen_random_uuid() AS other_org, gen_random_uuid() AS client, gen_random_uuid() AS sibling_client,
        gen_random_uuid() AS sender, gen_random_uuid() AS sibling_sender, gen_random_uuid() AS sender_user, gen_random_uuid() AS sibling_user,
-       gen_random_uuid() AS client_user, gen_random_uuid() AS operator, gen_random_uuid() AS other_operator, gen_random_uuid() AS platform_user;
+       gen_random_uuid() AS client_user, gen_random_uuid() AS operator, gen_random_uuid() AS other_operator, gen_random_uuid() AS platform_user,
+       gen_random_uuid() AS driver;
 GRANT SELECT ON ids TO authenticated;
 
 INSERT INTO public.organizations (id, name, slug)
@@ -48,7 +49,8 @@ SELECT u.id, u.org, u.id || '@example.invalid', 'Fixture user', u.user_type, 'ac
     (i.client_user, i.org, 'client_admin', 'client', i.client),
     (i.operator, i.org, 'ops_admin', 'tenant', NULL::UUID),
     (i.other_operator, i.other_org, 'ops_admin', 'tenant', NULL::UUID),
-    (i.platform_user, i.org, 'super_admin', 'platform', NULL::UUID)
+    (i.platform_user, i.org, 'super_admin', 'platform', NULL::UUID),
+    (i.driver, i.org, 'driver', 'tenant', NULL::UUID)
   ) AS u(id, org, user_type, scope_type, scope_id);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID) RETURNS VOID LANGUAGE plpgsql AS $$
@@ -81,6 +83,7 @@ SELECT is(pg_temp.contacts_of(sender_user), '{}'::jsonb, 'nothing is returned be
 SELECT pg_temp.save('tenant', org, '{"whatsapp": "+966500000001", "phone": " 920000001 ", "email": "", "note": "private"}') FROM ids;
 SELECT is(pg_temp.contacts_of(operator), '{"whatsapp": "+966500000001", "phone": "920000001"}'::jsonb, 'only the filled contacts come back, trimmed, and no other key') FROM ids;
 SELECT is(pg_temp.contacts_of(platform_user), '{"whatsapp": "+966500000001", "phone": "920000001"}'::jsonb, 'a platform user sees the organization they work in') FROM ids;
+SELECT is(pg_temp.contacts_of(driver), '{}'::jsonb, 'a role without console_metadata.read gets nothing') FROM ids;
 SELECT is(pg_temp.contacts_of(other_operator), '{}'::jsonb, 'another organization does not see them') FROM ids;
 
 SELECT pg_temp.save('client', client, NULL) FROM ids;

@@ -32,6 +32,10 @@ BEGIN
   IF v_scope_type IS NULL THEN
     RAISE EXCEPTION 'ui_support_contacts_v1 requires a signed-in user' USING ERRCODE = '42501';
   END IF;
+  -- The permission every sender, client and office role has to read what their screens are made of.
+  IF NOT public.user_has_capability_v1('console_metadata.read') THEN
+    RETURN '{}'::jsonb;
+  END IF;
   IF v_scope_type = 'platform' THEN
     v_scope_type := 'tenant';
     v_scope_id := public.current_user_org_id();
