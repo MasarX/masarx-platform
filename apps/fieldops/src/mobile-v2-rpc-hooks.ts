@@ -1543,6 +1543,14 @@ export function parseMobileV2RouteManifestSummary(
       ? text.readyToDepart
       : text.notReadyToDepart;
 
+  const runStatus = asNonEmpty(manifest.route_run_status)?.toLowerCase() ?? "";
+  const answerStatus = status === "assigned" || status === "acknowledged" || status === "refused" ? status : null;
+  const answerable = !departed
+    && !["completed", "canceled", "cancelled"].includes(runStatus)
+    && asNonEmpty(assignment.driver_user_id) !== null;
+  const assignmentAnswer: MobileV2RouteManifestSummary["assignmentAnswer"] =
+    answerable && routeRunId !== null && answerStatus !== null ? { routeRunId, status: answerStatus } : undefined;
+
   return Object.freeze({
     routeLabel,
     assignmentLabel,
@@ -1550,6 +1558,7 @@ export function parseMobileV2RouteManifestSummary(
     departureLabel,
     readyForDeparture,
     departed,
+    ...(assignmentAnswer === undefined ? {} : { assignmentAnswer }),
   });
 }
 
@@ -3018,10 +3027,11 @@ function parseSettlementTimestamp(value: unknown): string | null {
   return asNonEmpty(value);
 }
 
-function formatSettlementWindowLabel(start: string | null, end: string | null): string {
-  if (start === null && end === null) return "Window not set";
-  if (start !== null && end !== null) return `${start.slice(0, 16)} to ${end.slice(0, 16)}`;
-  return (start ?? end ?? "").slice(0, 16);
+/** The read names a settlement that has no title after its scope code, in English. That is not a title. */
+function parseSettlementTitle(value: unknown, scopeType: string, id: string): string | null {
+  const title = asNonEmpty(value);
+  const generated = `${scopeType.replace(/_/g, " ")} ${id.slice(0, 8)}`;
+  return title === null || title.toLowerCase() === generated.toLowerCase() ? null : title;
 }
 
 function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
@@ -3042,7 +3052,7 @@ function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
   const windowEnd = parseSettlementTimestamp(r.window_end_at ?? r.windowEndAt);
   return Object.freeze({
     id,
-    title: asNonEmpty(r.title) ?? `${kind} settlement ${id.slice(0, 8)}`,
+    title: parseSettlementTitle(r.title, scopeType, id),
     kind,
     scopeType,
     status,
@@ -3051,9 +3061,9 @@ function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
     remittedAmount,
     varianceAmount,
     currency,
-    windowLabel:
-      asNonEmpty(r.window_label ?? r.windowLabel) ??
-      formatSettlementWindowLabel(windowStart, windowEnd),
+    windowLabel: asNonEmpty(r.window_label ?? r.windowLabel),
+    windowStart,
+    windowEnd,
     updatedAt: parseSettlementTimestamp(r.updated_at ?? r.updatedAt),
   });
 }

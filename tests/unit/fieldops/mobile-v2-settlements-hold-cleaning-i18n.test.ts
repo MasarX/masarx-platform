@@ -327,6 +327,29 @@ describe("MobileV2SettlementsScreen localization (#302)", () => {
     }
   });
 
+  test.each([
+    ["en", "Settlement 4d1fbd36", /May 18, 2026/, "No time window"],
+    ["ar-SA", "التسوية \u20684d1fbd36\u2069", /١٨ مايو ٢٠٢٦/, "بلا فترة محددة"],
+  ])("names an untitled settlement and its window in %s (#1766)", (locale, title, day, noWindow) => {
+    const row = {
+      id: "4d1fbd36-6b6e-4c35-acc4-5e3ad9043830", title: null, kind: "cod", scopeType: "driver_shift", status: "open",
+      expectedAmount: 1, collectedAmount: 1, remittedAmount: 0, varianceAmount: 0, currency: "SAR", updatedAt: null, windowLabel: null,
+    };
+    const data: MobileV2SettlementLedgerEnvelope = {
+      settlements: [
+        { ...row, windowStart: "2026-05-17T21:15:00.000Z", windowEnd: "2026-05-18T10:00:00.000Z" },
+        { ...row, id: "5d1fbd36-6b6e-4c35-acc4-5e3ad9043830", windowStart: null, windowEnd: null },
+      ],
+      summary: { count: 2, expectedAmount: 2, collectedAmount: 2, remittedAmount: 0, varianceAmount: 0, currency: "SAR" },
+      readback: { source: "resolve_fieldops_settlements_v1", count: 2, resolvedAt: null },
+    };
+    renderIn(locale, React.createElement(MobileV2SettlementsScreen, { theme, locale, data, timeZone: "Asia/Riyadh" }));
+    const text = collectVisibleAndAccessibleText().join(" ");
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(text).toMatch(day);
+    expect(text).toContain(noWindow);
+  });
+
   test("isolates Latin settlement batch IDs only in Arabic and respects timeZone", () => {
     const data: MobileV2SettlementLedgerEnvelope = {
       settlements: [

@@ -28,7 +28,7 @@ import {
 } from "./mobile-v2-sheet-readiness";
 import type { MobileV2DamageHoldReadback } from "./mobile-v2-rpc-hooks";
 import { damageSeverityLabel } from "./mobile-v2-damage-hold-policy";
-import { formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsSubmittedTime, formatFieldOpsTemplate, getStrings, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -106,6 +106,8 @@ export interface MobileV2DamageHoldSheetProps {
    */
   readonly photoCardLayout?: "button" | "card";
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for the saved time; UTC when null. */
+  readonly timeZone: string | null;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -117,25 +119,18 @@ function shortDamageHoldReadbackId(value: string): string {
   return value.length <= 8 ? value : value.slice(0, 8);
 }
 
-function formatDamageHoldSubmittedAt(value: string | null | undefined, justNow: string): string {
-  if (!value) return justNow;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return justNow;
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
 function formatDamageHoldLine(
   template: string,
   hold: MobileV2DamageHoldReadback,
-  justNow: string,
-  locale?: string,
+  locale: string,
+  timeZone: string | null,
 ): string {
   return formatFieldOpsTemplate(
     template,
     {
       hold: shortDamageHoldReadbackId(hold.holdId),
       decision: shortDamageHoldReadbackId(hold.decisionLogId),
-      time: formatDamageHoldSubmittedAt(hold.submittedAt, justNow),
+      time: formatFieldOpsSubmittedTime(hold.submittedAt, locale, timeZone),
     },
     locale,
   );
@@ -642,7 +637,7 @@ export function MobileV2DamageHoldSheet(
                     fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {formatDamageHoldLine(copy.holdLine, props.latestDamageHold, copy.justNow, props.locale)}
+                  {formatDamageHoldLine(copy.holdLine, props.latestDamageHold, props.locale ?? "en", props.timeZone)}
                 </Text>
               </FxCol>
             </FxRow>

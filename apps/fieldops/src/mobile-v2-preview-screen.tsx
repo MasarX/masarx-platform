@@ -213,6 +213,7 @@ import {
   getLoaderActionSubmitRpc,
   MOBILE_V2_LOADER_DEFAULT_POLICY,
   parseMobileV2LoaderPolicy,
+  limitLoaderPolicyToSubmittable,
   resolveEffectiveLoaderAction,
   type MobileV2LoaderSessionContext,
   type MobileV2LoaderScanMode,
@@ -617,6 +618,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { buildMobileV2MapsUrlFromCoords, composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
+import { MobileV2RunAssignmentCard } from "./mobile-v2-run-assignment";
 import { MobileV2StopReassignSheet, useMobileV2ReassignCandidates } from "./mobile-v2-stop-reassign";
 import { MobileV2MissingRecordView } from "./mobile-v2-missing-record-view";
 import {
@@ -1142,6 +1144,16 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const routeTotalStops = routeRpc.data?.totalStops ?? 0;
   const routeManifestSummary: MobileV2RouteManifestSummary | null =
     routeRpc.data?.manifestSummary ?? null;
+  const assignmentAnswer = routeManifestSummary?.assignmentAnswer;
+  const assignmentEntry = assignmentAnswer === undefined ? null : (
+    <MobileV2RunAssignmentCard
+      key={assignmentAnswer.routeRunId}
+      theme={ctx.theme}
+      locale={ctx.locale}
+      assignment={assignmentAnswer}
+      onToast={(message, kind) => setToast({ id: `assignment-${Date.now()}`, message, kind })}
+    />
+  );
   const previousResolverFocusRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const previousTabId = previousResolverFocusRef.current;
@@ -2965,7 +2977,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     fallback: MOBILE_V2_RESCHEDULE_DEFAULT_POLICY,
   });
   const podPolicy = podPolicyQuery.data ?? MOBILE_V2_POD_DEFAULT_POLICY;
-  const loaderPolicy = loaderPolicyQuery.data ?? MOBILE_V2_LOADER_DEFAULT_POLICY;
+  const loaderPolicy = React.useMemo(
+    () => limitLoaderPolicyToSubmittable(
+      loaderPolicyQuery.data ?? MOBILE_V2_LOADER_DEFAULT_POLICY,
+      pickedLoaderAction,
+    ),
+    [loaderPolicyQuery.data, pickedLoaderAction],
+  );
   const loaderActionKey = resolveMobileV2ScanActionKey(pickedLoaderAction, activeRole, loaderPolicy);
   const damageHoldPolicy = damageHoldPolicyQuery.data ?? MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY;
   const mapPolicy = mapPolicyQuery.data ?? (isShowcase ? DEFAULT_MOBILE_MAP_POLICY : null);
@@ -5566,6 +5584,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              assignmentEntry={assignmentEntry}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -5894,6 +5913,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2CashDropScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             expectedSar={liveCashDrop.expectedSar}
             countedSar={cashCountedEffective}
             supervisorName={cashSupervisor}
@@ -6512,6 +6532,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
+            assignmentEntry={assignmentEntry}
             breakEntry={comms.breakEntry}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6888,6 +6909,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
               const draft = createMobileV2LoaderBarcodeScanEntry({
                 barcode,
+                time: clock.format(new Date()),
                 existingScans: loaderScans,
                 action: effectiveAction,
                 mode: loaderMode,
@@ -8022,6 +8044,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       <MobileV2DamageHoldSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={damageHoldSheetOpen}
         onClose={() => {
           setDamageHoldSheetOpen(false);
