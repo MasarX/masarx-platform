@@ -141,63 +141,27 @@ COMMENT ON COLUMN public.recipients.phone_number_normalized
 CREATE INDEX idx_recipients_any_phone
   ON public.recipients (public.normalize_phone_number(phone_number), client_id);
 CREATE INDEX idx_recipients_owner_sender
-  ON public.recipients (owner_sender_id)
-  WHERE owner_sender_id IS NOT NULL;
+  ON public.recipients (owner_sender_id);
 
--- Consent and reply windows belong to the phone number, so every row for it carries the same state.
-CREATE FUNCTION public.recipients_copy_channel_state_trg()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
+-- Consent and reply windows belong to the phone number, which can have a client-wide row and one per sender.
+-- They are read across all of those rows, so a row added or renumbered later cannot escape an opt-out.
+CREATE FUNCTION public.recipient_same_number_ids_v1(p_recipient_id UUID)
+RETURNS SETOF UUID
+LANGUAGE sql
+STABLE
 SET search_path TO public, extensions, pg_temp
 AS $function$
-DECLARE
-  v_number CONSTANT TEXT := public.normalize_phone_number(NEW.phone_number);
-BEGIN
-  -- Waits for an opt-out in progress on the number, and makes a later one wait for this row.
-  PERFORM 1
-     FROM public.recipients r
-    WHERE r.client_id = NEW.client_id
-      AND public.normalize_phone_number(r.phone_number) = v_number
-      AND r.id <> NEW.id
-    ORDER BY r.id
-      FOR SHARE;
-  IF NOT FOUND THEN
-    RETURN NULL;
-  END IF;
-
-  INSERT INTO public.recipient_preferences (recipient_id, channel, is_primary, language, opted_out, opted_out_at)
-  SELECT DISTINCT ON (p.channel) NEW.id, p.channel, FALSE, NEW.preferred_language, TRUE, p.opted_out_at
-    FROM public.recipients r
-    JOIN public.recipient_preferences p ON p.recipient_id = r.id AND p.opted_out
-   WHERE r.client_id = NEW.client_id
-     AND public.normalize_phone_number(r.phone_number) = v_number
-     AND r.id <> NEW.id
-   ORDER BY p.channel, p.opted_out_at DESC NULLS LAST
-  ON CONFLICT (recipient_id, channel) DO UPDATE
-  SET opted_out = TRUE, opted_out_at = EXCLUDED.opted_out_at, updated_at = now()
-  WHERE NOT recipient_preferences.opted_out;
-
-  INSERT INTO public.recipient_channel_sessions (recipient_id, channel, last_inbound_at)
-  SELECT NEW.id, session.channel, max(session.last_inbound_at)
-    FROM public.recipients r
-    JOIN public.recipient_channel_sessions session ON session.recipient_id = r.id
-   WHERE r.client_id = NEW.client_id
-     AND public.normalize_phone_number(r.phone_number) = v_number
-     AND r.id <> NEW.id
-   GROUP BY session.channel
-  ON CONFLICT (recipient_id, channel) DO NOTHING;
-  RETURN NULL;
-END;
+  SELECT p_recipient_id
+  UNION
+  SELECT same_number.id
+    FROM public.recipients target
+    JOIN public.recipients same_number
+      ON same_number.client_id = target.client_id
+     AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)
+   WHERE target.id = p_recipient_id;
 $function$;
-REVOKE ALL ON FUNCTION public.recipients_copy_channel_state_trg() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.recipient_same_number_ids_v1(UUID) FROM PUBLIC, anon, authenticated, service_role;
 
-CREATE TRIGGER trg_recipients_copy_channel_state
-AFTER INSERT OR UPDATE OF phone_number ON public.recipients
-FOR EACH ROW
-EXECUTE FUNCTION public.recipients_copy_channel_state_trg();
-
--- The same number can have a client-wide row and one per sender: consent and reply windows reach them all.
 -- Full current definitions, so the deploy screen can read them.
 CREATE OR REPLACE FUNCTION public.set_recipient_opt_out(p_recipient_id uuid, p_channel text, p_opted_out boolean)
  RETURNS void
@@ -220,15 +184,6 @@ BEGIN
   WHERE id = p_recipient_id;
 
   v_language := COALESCE(v_language, 'en');
-
-  PERFORM 1
-     FROM public.recipients target
-     JOIN public.recipients same_number
-       ON same_number.client_id = target.client_id
-      AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)
-    WHERE target.id = p_recipient_id
-    ORDER BY same_number.id
-      FOR NO KEY UPDATE OF same_number;
 
   INSERT INTO public.recipient_preferences (
     recipient_id,
@@ -258,75 +213,77 @@ BEGIN
     opted_out_at = CASE WHEN EXCLUDED.opted_out THEN now() ELSE NULL END,
     updated_at = now();
 
-  -- The same number can have a client-wide row and one per sender.
-  INSERT INTO public.recipient_preferences (recipient_id, channel, is_primary, language, opted_out, opted_out_at)
-  SELECT same_number.id, lower(btrim(p_channel)), FALSE, v_language, COALESCE(p_opted_out, FALSE),
-         CASE WHEN COALESCE(p_opted_out, FALSE) THEN now() END
-    FROM public.recipients target
-    JOIN public.recipients same_number
-      ON same_number.client_id = target.client_id
-     AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)
-     AND same_number.id <> target.id
-   WHERE target.id = p_recipient_id
-  ON CONFLICT (recipient_id, channel) DO UPDATE
-  SET opted_out = EXCLUDED.opted_out, opted_out_at = EXCLUDED.opted_out_at, updated_at = now();
+  -- Opting back in is for the number too, so no other row for it keeps the old opt-out.
+  IF NOT COALESCE(p_opted_out, FALSE) THEN
+    UPDATE public.recipient_preferences
+       SET opted_out = FALSE, opted_out_at = NULL, updated_at = now()
+     WHERE recipient_id IN (SELECT public.recipient_same_number_ids_v1(p_recipient_id))
+       AND channel = lower(btrim(p_channel))
+       AND opted_out;
+  END IF;
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.touch_recipient_channel_session(p_recipient_id uuid, p_channel text, p_last_inbound_at timestamp with time zone DEFAULT NULL::timestamp with time zone)
- RETURNS void
+CREATE OR REPLACE FUNCTION public.should_skip_outbound_call_for_opt_out(p_call_type text, p_shipment_id uuid, p_context jsonb)
+ RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
 AS $function$
 DECLARE
-  v_now TIMESTAMPTZ := now();
-  v_channel TEXT := lower(trim(p_channel));
-  v_inbound TIMESTAMPTZ := COALESCE(p_last_inbound_at, v_now);
+  v_call_type TEXT := COALESCE(p_call_type, '');
+  v_allow_opted_out_send BOOLEAN := FALSE;
+  v_recipient_id UUID := NULL;
+  v_opted_out BOOLEAN := FALSE;
 BEGIN
-  IF p_recipient_id IS NULL THEN
-    RAISE EXCEPTION 'recipient_id_missing';
-  END IF;
-  IF v_channel IS NULL OR v_channel = '' THEN
-    RAISE EXCEPTION 'channel_missing';
+  IF v_call_type <> 'comms_whatsapp' THEN
+    RETURN jsonb_build_object('skip', FALSE);
   END IF;
 
-  INSERT INTO public.recipient_channel_sessions (
-    recipient_id,
-    channel,
-    last_inbound_at,
-    created_at,
-    updated_at
-  )
-  VALUES (
-    p_recipient_id,
-    v_channel,
-    v_inbound,
-    v_now,
-    v_now
-  )
-  ON CONFLICT (recipient_id, channel) DO UPDATE
-  SET last_inbound_at = GREATEST(
-        COALESCE(public.recipient_channel_sessions.last_inbound_at, '-infinity'::timestamptz),
-        EXCLUDED.last_inbound_at
-      ),
-      updated_at = v_now;
+  v_allow_opted_out_send := COALESCE(NULLIF(p_context->>'allow_opted_out_send', '')::BOOLEAN, FALSE);
+  IF v_allow_opted_out_send THEN
+    RETURN jsonb_build_object('skip', FALSE, 'reason', 'allow_opted_out_send');
+  END IF;
 
-  -- The same number can have a client-wide row and one per sender.
-  INSERT INTO public.recipient_channel_sessions (recipient_id, channel, last_inbound_at, created_at, updated_at)
-  SELECT same_number.id, v_channel, v_inbound, v_now, v_now
-    FROM public.recipients target
-    JOIN public.recipients same_number
-      ON same_number.client_id = target.client_id
-     AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)
-     AND same_number.id <> target.id
-   WHERE target.id = p_recipient_id
-  ON CONFLICT (recipient_id, channel) DO UPDATE
-  SET last_inbound_at = GREATEST(
-        COALESCE(public.recipient_channel_sessions.last_inbound_at, '-infinity'::timestamptz),
-        EXCLUDED.last_inbound_at
-      ),
-      updated_at = v_now;
+  BEGIN
+    v_recipient_id := NULLIF(p_context->>'recipient_id', '')::UUID;
+  EXCEPTION
+    WHEN others THEN
+      v_recipient_id := NULL;
+  END;
+
+  IF v_recipient_id IS NULL AND p_shipment_id IS NOT NULL THEN
+    SELECT recipient_id
+      INTO v_recipient_id
+      FROM public.shipments
+     WHERE id = p_shipment_id;
+  END IF;
+
+  IF v_recipient_id IS NULL THEN
+    RETURN jsonb_build_object('skip', FALSE, 'reason', 'recipient_unresolved');
+  END IF;
+
+  SELECT bool_or(opted_out)
+    INTO v_opted_out
+    FROM public.recipient_preferences
+   WHERE recipient_id IN (SELECT public.recipient_same_number_ids_v1(v_recipient_id))
+     AND channel = 'whatsapp';
+
+  v_opted_out := COALESCE(v_opted_out, FALSE);
+  IF v_opted_out THEN
+    RETURN jsonb_build_object(
+      'skip', TRUE,
+      'reason', 'recipient_opted_out',
+      'recipient_id', v_recipient_id,
+      'channel', 'whatsapp'
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'skip', FALSE,
+    'recipient_id', v_recipient_id,
+    'channel', 'whatsapp'
+  );
 END;
 $function$;
 
@@ -535,12 +492,11 @@ BEGIN
       END IF;
 
       IF v_recipient_id IS NOT NULL THEN
-        SELECT last_inbound_at
+        SELECT max(last_inbound_at)
           INTO v_last_inbound
           FROM public.recipient_channel_sessions
-         WHERE recipient_id = v_recipient_id
-           AND channel = 'whatsapp'
-         LIMIT 1;
+         WHERE recipient_id IN (SELECT public.recipient_same_number_ids_v1(v_recipient_id))
+           AND channel = 'whatsapp';
 
         IF v_last_inbound IS NULL THEN
           RAISE EXCEPTION 'whatsapp_session_missing';
@@ -842,13 +798,11 @@ BEGIN
     END IF;
 
     IF v_recipient_id IS NOT NULL THEN
-        SELECT opted_out
+        SELECT bool_or(opted_out)
           INTO v_is_opted_out
           FROM public.recipient_preferences
-         WHERE recipient_id = v_recipient_id
-           AND channel = 'whatsapp'
-         ORDER BY updated_at DESC NULLS LAST
-         LIMIT 1;
+         WHERE recipient_id IN (SELECT public.recipient_same_number_ids_v1(v_recipient_id))
+           AND channel = 'whatsapp';
         v_is_opted_out := COALESCE(v_is_opted_out, FALSE);
     END IF;
 
