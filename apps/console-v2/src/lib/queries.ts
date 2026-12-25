@@ -382,6 +382,9 @@ export function usePickupWaves<T extends Record<string, unknown> = Record<string
 export function usePickupFailures<T extends Record<string, unknown> = Record<string, unknown>>(filter?: unknown) {
   return useQuery({ queryKey: qk.pickups.failures(filter), queryFn: () => api.pickup_failures_list_v1<T>(filter) });
 }
+export function useReschedulePickup() {
+  return useMutation({ mutationFn: api.pickup_request_reschedule_v1 });
+}
 
 /**
  * REAUDIT INSIGHTS §D3 closure — facade renamed to `ui_get_trace_v1` to

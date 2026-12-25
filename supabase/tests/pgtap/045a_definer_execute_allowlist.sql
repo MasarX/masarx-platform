@@ -643,6 +643,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.pause_alert_rule_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.pickup_generate_tracking_number_v1(uuid,text,text)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.pickup_policy_default_v1()', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
+  ('public.pickup_request_reschedule_v1(jsonb)', '{authenticated}', 'reviewed: checks shipments.write and tenant or platform scope of the request', 'postgres'),
   ('public.plugin_activate_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.plugin_approve_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.plugin_deactivate_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),

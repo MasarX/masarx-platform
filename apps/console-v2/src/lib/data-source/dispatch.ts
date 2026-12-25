@@ -22,6 +22,8 @@ import {
   phaseC6Rpc,
   pickupFailuresSeed,
   pickupRequestsSeed,
+  type PickupRescheduleInput,
+  type PickupRescheduleResult,
   pickupWavesSeed,
   requireLiveEvidence,
   requireLiveMutationResult,
@@ -1339,6 +1341,23 @@ export async function create_pickup_request_v1(payload: unknown): Promise<{
     tracking_number: 'PICKUP-SEED-' + Date.now(),
     created: true,
     operation: 'created',
+  };
+}
+
+/** Refusals such as a started wave come back as `ok: false` with a code, so the form can explain them. */
+export async function pickup_request_reschedule_v1(input: PickupRescheduleInput): Promise<PickupRescheduleResult> {
+  const live = await liveRpc<PickupRescheduleResult>('pickup_request_reschedule_v1', { p_input: input });
+  if (live) {
+    if (typeof live.data?.ok !== 'boolean') throw new Error('pickup_request_reschedule_v1 returned no result');
+    return live.data;
+  }
+  await sleep(120);
+  return {
+    ok: true,
+    changed: true,
+    window_start_at: input.window_start_at,
+    window_end_at: input.window_end_at,
+    route_run_ids: [],
   };
 }
 
