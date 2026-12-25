@@ -33,11 +33,9 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
-import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { KPICard } from '@/components/KPICard';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import {
   TimelineLog,
@@ -45,6 +43,11 @@ import {
   type TimelineTone,
 } from '@/components/TimelineLog';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
+import { FigureFilters, LookupChip, PhoneRow, type Figure } from '../queue-ui';
+import { usePhoneRows } from '../use-phone-rows';
+import { ApplicationDocuments, ApplicationSummary, ApplicationWait, applicationDocumentLabel } from './application-summary';
+import { applicationDocuments, applicationWaitDays } from './application-figures';
+import './fleet.css';
 import {
   useResource,
   useResourceList,
@@ -54,7 +57,7 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
-import { englishT, fill, useFmtList, useT, useTCount, type Translate } from '@/lib/i18n';
+import { englishT, fill, useFmtList, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 // Strict canonical tone/label SSOT. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT):
 // every chip tone derives from `lookup_values.metadata.tone` via this resolver.
 // Missing canonical row → caller renders a `danger` chip with `(missing)`
@@ -303,13 +306,6 @@ function stringValue(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
-function daysSince(iso: string | null | undefined, now: Date): number | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return null;
-  return Math.floor((now.getTime() - t) / 86_400_000);
-}
-
 function applicationDisplayName(application: DriverApplicationRow, t: Translate = englishT): string {
   return (
     application.full_name ||
@@ -370,9 +366,14 @@ function reviewActionDisabledReason(
 }
 
 // ─── Page-level module ────────────────────────────────────────────────────
+type ApplicationFigure = 'total' | 'pending' | 'overdue' | 'approved' | 'rejected';
+type QueueRow = DriverApplicationRow & { missing_docs: number; waiting_days: number | null };
+
 export function DriverApplicationsModule() {
   const t = useT();
-  const { scope, isPlatformUser } = useIdentity();
+  const phone = usePhoneRows();
+  const [figure, setFigure] = useState<ApplicationFigure>('total');
+  const { isPlatformUser } = useIdentity();
   const canRead = useCapability(CAP.FLEET_READ);
   const hasReviewCapability = useCapability(CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW);
   const canReview = hasReviewCapability && isPlatformUser();
@@ -479,65 +480,85 @@ export function DriverApplicationsModule() {
   // W29 — prefer canonical SSOT booleans from v_driver_application_directory
   // (is_pending / is_approved / is_rejected / sla_breach) and fall back to
   // status text checks for seed compatibility.
-  const kpis = useMemo(() => {
+  // One test per figure, so the number and the rows it filters to always agree.
+  const figureTests = useMemo<Record<ApplicationFigure, (a: DriverApplicationRow) => boolean>>(() => {
     // W71-Operate (Cycle F-R-11) closure — status fallback resolves through
     // canonical `driver_application_status.metadata.is_pending|is_approved|
     // is_rejected` instead of inline `'pending'|'approved'|'rejected'`
     // literal compares. AGENTS.md §2 (ZERO HARDCODING) + §6 (row-driven).
-    const isPendingStatus = (a: typeof applications[number]) =>
+    const isPendingStatus = (a: DriverApplicationRow) =>
       a.is_pending ?? lookupRow('driver_application_status', a.status ?? '')?.metadata?.is_pending === true;
-    const total = applications.length;
-    const pending = applications.filter(isPendingStatus).length;
-    const approved = applications.filter(
-      (a) => a.is_approved ?? lookupRow('driver_application_status', a.status ?? '')?.metadata?.is_approved === true,
-    ).length;
-    const rejected = applications.filter(
-      (a) => a.is_rejected ?? lookupRow('driver_application_status', a.status ?? '')?.metadata?.is_rejected === true,
-    ).length;
-    const slaBreach = applications.filter((a) => {
-      if (typeof a.sla_breach === 'boolean') return a.sla_breach;
-      if (!isPendingStatus(a)) return false;
-      if (applicationPendingBreachDays == null) return false;
-      const d = daysSince(a.created_at, now);
-      return d != null && d > applicationPendingBreachDays;
-    }).length;
-    return { total, pending, approved, rejected, slaBreach };
-  }, [applications, now, applicationPendingBreachDays]);
+    return {
+      total: () => true,
+      pending: isPendingStatus,
+      overdue: (a) => {
+        if (typeof a.sla_breach === 'boolean') return a.sla_breach;
+        if (!isPendingStatus(a) || applicationPendingBreachDays == null) return false;
+        const days = applicationWaitDays(a, now);
+        return days != null && days > applicationPendingBreachDays;
+      },
+      approved: (a) =>
+        a.is_approved ?? lookupRow('driver_application_status', a.status ?? '')?.metadata?.is_approved === true,
+      rejected: (a) =>
+        a.is_rejected ?? lookupRow('driver_application_status', a.status ?? '')?.metadata?.is_rejected === true,
+    };
+  }, [now, applicationPendingBreachDays]);
+
+  // Applications still waiting come first, the longest wait at the top.
+  const queueRows = useMemo<QueueRow[]>(
+    () => applications
+      .map((application) => ({
+        ...application,
+        missing_docs: applicationDocuments(application).missing,
+        waiting_days: figureTests.pending(application) ? applicationWaitDays(application, now) : null,
+      }))
+      .sort((a, b) => (b.waiting_days ?? -1) - (a.waiting_days ?? -1)),
+    [applications, figureTests, now],
+  );
+  const shownRows = useMemo(() => queueRows.filter(figureTests[figure]), [queueRows, figureTests, figure]);
 
   // ── Columns ──
-  const columns: Array<DataTableColumn<DriverApplicationRow>> = useMemo(
+  const columns: Array<DataTableColumn<QueueRow>> = useMemo(
     () => [
       {
         key: 'full_name',
         label: t('fleetApplications.columns.applicant'),
         sortable: true,
         filterable: true,
-        render: (_raw, row) => (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <span
-              aria-hidden
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: '50%',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'var(--paper-2)',
-                border: '1px solid var(--line)',
-                fontSize: 10,
-                fontWeight: 600,
-                color: 'var(--ink-2)',
-              }}
-            >
-              {applicationInitials(row)}
-            </span>
+        render: (_raw, row) => phone ? (
+          <PhoneRow
+            title={<bdi>{applicationDisplayName(row, t)}</bdi>}
+            sub={<>{t('fleet.documents')} <ApplicationDocuments application={row} /></>}
+            side={
+              <>
+                <LookupChip category="driver_application_status" value={row.status} />
+                {row.waiting_days == null ? null : <ApplicationWait days={row.waiting_days} overdue={figureTests.overdue(row)} />}
+              </>
+            }
+          />
+        ) : (
+          <span className="driver-name">
+            <span aria-hidden className="driver-initials">{applicationInitials(row)}</span>
             <span>{applicationDisplayName(row, t)}</span>
           </span>
         ),
       },
-      { key: 'email', label: t('fleetApplications.columns.email'), mono: true, sortable: true, filterable: true },
-      { key: 'phone', label: t('fleet.phone'), mono: true, sortable: true, filterable: true },
+      {
+        key: 'missing_docs',
+        label: t('fleet.documents'),
+        type: 'number',
+        sortable: true,
+        render: (_raw, row) => <ApplicationDocuments application={row} />,
+      },
+      {
+        key: 'waiting_days',
+        label: t('fleetApplications.columns.waiting'),
+        type: 'number',
+        sortable: true,
+        render: (_raw, row) => row.waiting_days == null
+          ? <>—</>
+          : <ApplicationWait days={row.waiting_days} overdue={figureTests.overdue(row)} />,
+      },
       {
         key: 'status',
         label: t('fleet.status'),
@@ -545,20 +566,14 @@ export function DriverApplicationsModule() {
         filterable: true,
         lookup: 'driver_application_status',
       },
+      { key: 'email', label: t('fleetApplications.columns.email'), mono: true, sortable: true, filterable: true },
+      { key: 'phone', label: t('fleet.phone'), mono: true, sortable: true, filterable: true },
       { key: 'created_at', label: t('fleetApplications.columns.submitted'), format: 'datetime', sortable: true },
       {
         key: 'reviewed_at',
         label: t('fleetApplications.columns.decided'),
         format: 'datetime',
         sortable: true,
-        render: (raw) =>
-          raw ? (
-            <span className="mono" style={{ color: 'var(--ink-2)' }}>
-              {String(raw)}
-            </span>
-          ) : (
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>—</span>
-          ),
       },
       {
         key: 'turnstile_verified',
@@ -575,16 +590,15 @@ export function DriverApplicationsModule() {
         ),
       },
     ],
-    [t],
+    [t, phone, figureTests],
   );
 
   function openApplicationDrawer(app: DriverApplicationRow) {
     drawer.open({
       title: (
-        <span>
-          <span>{applicationDisplayName(app, t)}</span>
-          {' · '}
-          <span className="mono" style={{ color: 'var(--ink-3)' }}>{applicationSecondaryLabel(app, t)}</span>
+        <span className="drawer-title">
+          <bdi>{applicationDisplayName(app, t)}</bdi>
+          <small><bdi>{applicationSecondaryLabel(app, t)}</bdi></small>
         </span>
       ),
       size: 'xl',
@@ -599,6 +613,8 @@ export function DriverApplicationsModule() {
           modal={modal}
           canReview={canReview}
           reviewDisabledReason={reviewDisabledReason}
+          isPending={figureTests.pending}
+          isOverdue={figureTests.overdue}
         />
       ),
     });
@@ -698,7 +714,6 @@ export function DriverApplicationsModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleetApplications.header.accent')}
-          titlePlain={t('fleetApplications.header.plain')}
         />
         <StateView
           kind="denied"
@@ -720,7 +735,6 @@ export function DriverApplicationsModule() {
         <PageHeader
           eyebrow={t('fleet.eyebrow')}
           titleAccent={t('fleetApplications.header.accent')}
-          titlePlain={t('fleetApplications.header.plain')}
         />
         <StateView
           kind="error"
@@ -731,65 +745,51 @@ export function DriverApplicationsModule() {
     );
   }
 
+  const count = (id: ApplicationFigure) => applications.filter(figureTests[id]).length;
+  const pendingCount = count('pending');
+  const overdueCount = count('overdue');
+  const figures: Array<Figure<ApplicationFigure>> = [
+    { id: 'total', label: t('fleetApplications.kpi.total'), value: applications.length },
+    {
+      id: 'pending',
+      label: t('fleetApplications.kpi.pending'),
+      value: pendingCount,
+      tone: pendingCount > applicationPendingWarnCount ? 'warn' : 'neutral',
+    },
+    {
+      id: 'overdue',
+      label: fill(t('fleetApplications.kpi.slaBreach'), { days: applicationPendingBreachDays }),
+      value: overdueCount,
+      tone: overdueCount > 0 ? 'danger' : 'neutral',
+    },
+    { id: 'approved', label: t('common.approved'), value: count('approved') },
+    { id: 'rejected', label: t('fleetApplications.kpi.rejected'), value: count('rejected') },
+  ];
+
   return (
-    <div className="page">
+    <div className="page queue-list">
       <PageHeader
         eyebrow={t('fleet.eyebrow')}
         titleAccent={t('fleetApplications.header.accent')}
-        titlePlain={t('fleetApplications.header.plain')}
-        pills={[
-          // W56-C closure — `scopeType="tenant"` is the canonical resource-tier
-          // literal (driver applications scope via current_user_org_id()).
-          // `scopeId` is identity-derived. See shipments.tsx top-of-file SSOT note.
-          <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-          <Chip
-            key="src"
-            size="xs"
-            label={
-              <span>{t('fleetApplications.pills.queue')}</span>
-            }
-          />,
-          <Chip
-            key="rpc"
-            size="xs"
-            label={
-              <span>{t('fleetApplications.pills.workflow')}</span>
-            }
-            kind="info"
-          />,
+        actions={[
+          <a key="drivers" className="btn btn--ghost" href="/operate/fleet/drivers">{t('fleet.drivers')}</a>,
         ]}
-        actions={[]}
       />
 
-      {/* ── KPI strip ───────────────────────────────────────────────────── */}
-      <div
-        className="kpi-strip"
-        style={{
-          gap: '12px',
-          padding: '8px 0 12px',
-        }}
-      >
-        <KPICard label={t('fleetApplications.kpi.total')} value={kpis.total} tone="neutral" />
-        <KPICard
-          label={t('fleetApplications.kpi.pending')}
-          value={kpis.pending}
-          tone={kpis.pending === 0 ? 'good' : kpis.pending > applicationPendingWarnCount ? 'warn' : 'info'}
-        />
-        <KPICard label={t('common.approved')} value={kpis.approved} tone="good" />
-        <KPICard label={t('fleetApplications.kpi.rejected')} value={kpis.rejected} tone="danger" />
-        <KPICard
-          label={fill(t('fleetApplications.kpi.slaBreach'), { days: applicationPendingBreachDays })}
-          value={kpis.slaBreach}
-          tone={kpis.slaBreach === 0 ? 'good' : 'danger'}
-          delta={t('fleetApplications.kpi.awaitingReviewer')}
-        />
-      </div>
+      <FigureFilters<ApplicationFigure>
+        testId="driver-applications-kpi-strip"
+        label={t('fleetApplications.kpi.label')}
+        figures={figures}
+        active={figure}
+        allId="total"
+        onChange={setFigure}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <DataTable<DriverApplicationRow>
+        <DataTable<QueueRow>
           key={`fleet_driver_applications_${reviewReadbackKey}`}
           columns={columns}
-          rows={applications}
+          rows={shownRows}
           viewKey="fleet_driver_applications"
           entityKind="driver_application"
           onRowClick={(r) => openApplicationDrawer(r)}
@@ -858,10 +858,10 @@ export function DriverApplicationsModule() {
 // ─── Drawer body (4 tabs) ────────────────────────────────────────────────
 type TabId = 'profile' | 'attestations' | 'documents' | 'decisions';
 const TABS: ReadonlyArray<{ id: TabId; labelKey: string }> = [
-  { id: 'profile', labelKey: 'fleet.profile' },
-  { id: 'attestations', labelKey: 'fleetApplications.tabs.attestations' },
   { id: 'documents', labelKey: 'fleet.documents' },
+  { id: 'profile', labelKey: 'fleet.profile' },
   { id: 'decisions', labelKey: 'fleetApplications.tabs.decisions' },
+  { id: 'attestations', labelKey: 'fleetApplications.tabs.attestations' },
 ];
 
 function ApplicationDrawerBody({
@@ -871,6 +871,8 @@ function ApplicationDrawerBody({
   modal,
   canReview,
   reviewDisabledReason,
+  isPending,
+  isOverdue,
 }: {
   application: DriverApplicationRow;
   onChanged: () => void | Promise<unknown>;
@@ -882,9 +884,11 @@ function ApplicationDrawerBody({
   modal: ReturnType<typeof useModal>;
   canReview: boolean;
   reviewDisabledReason: string;
+  isPending: (application: DriverApplicationRow) => boolean;
+  isOverdue: (application: DriverApplicationRow) => boolean;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<TabId>('profile');
+  const [tab, setTab] = useState<TabId>('documents');
   const applicationQ = useResource<DriverApplicationRow>(
     'driver_application_directory',
     application.id,
@@ -905,6 +909,20 @@ function ApplicationDrawerBody({
 
   return (
     <div>
+      <ApplicationSummary
+        application={currentApplication}
+        status={<ApplicationStatus status={currentApplication.status} />}
+        waitDays={isPending(currentApplication) ? applicationWaitDays(currentApplication, new Date()) : null}
+        overdue={isOverdue(currentApplication)}
+      />
+      <ReviewActions
+        application={currentApplication}
+        onChanged={refreshAfterReview}
+        onReviewReadback={onReviewReadback}
+        modal={modal}
+        canReview={canReview}
+        reviewDisabledReason={reviewDisabledReason}
+      />
       <div className="tabs" role="tablist" aria-label={t('fleetApplications.tabs.aria')}>
         {TABS.map((tabDef) => (
           <button
@@ -926,23 +944,31 @@ function ApplicationDrawerBody({
         {tab === 'attestations' ? <AttestationsTab application={currentApplication} /> : null}
         {tab === 'documents' ? <DocumentsTab application={currentApplication} /> : null}
         {tab === 'decisions' ? (
-          <DecisionsTab
-            application={currentApplication}
-            onChanged={refreshAfterReview}
-            onReviewReadback={onReviewReadback}
-            modal={modal}
-            canReview={canReview}
-            reviewDisabledReason={reviewDisabledReason}
-          />
+          <DecisionsTab application={currentApplication} />
         ) : null}
       </div>
     </div>
   );
 }
 
+function ApplicationStatus({ status }: { status: string }) {
+  const t = useT();
+  // A status without a lookup row shows as missing rather than looking normal.
+  const tone = statusTone(status);
+  return (
+    <Chip
+      label={tone
+        ? t(`fleetApplications.statusCode.${status}`, status)
+        : fill(t('fleetApplications.missingSuffix'), { value: status })}
+      kind={tone ?? 'danger'}
+      size="xs"
+    />
+  );
+}
+
 // ─── Profile tab ─────────────────────────────────────────────────────────
 function ProfileTab({ application }: { application: DriverApplicationRow }) {
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const rows: KvRow[] = [
     { key: 'full_name', label: t('fleet.name'), value: applicationDisplayName(application, t) },
     { key: 'email', label: t('fleetApplications.columns.email'), value: application.email, mono: true },
@@ -966,13 +992,13 @@ function ProfileTab({ application }: { application: DriverApplicationRow }) {
     {
       key: 'created_at',
       label: t('fleetApplications.columns.submitted'),
-      value: application.created_at,
+      value: fmtDateTime(application.created_at),
       mono: true,
     },
     {
       key: 'reviewed_at',
       label: t('fleetApplications.columns.decided'),
-      value: application.reviewed_at ?? '—',
+      value: application.reviewed_at ? fmtDateTime(application.reviewed_at) : '—',
       mono: true,
     },
     {
@@ -1014,61 +1040,6 @@ function ProfileTab({ application }: { application: DriverApplicationRow }) {
 
   return (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '0 14px 12px',
-          borderBottom: '1px solid var(--line)',
-          marginBottom: 12,
-        }}
-      >
-        <div
-          aria-hidden
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: '50%',
-            background:
-              'linear-gradient(135deg, var(--ink-3) 0%, var(--paper-2) 80%)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 18,
-            fontWeight: 600,
-            color: 'var(--ink)',
-            border: '1px solid var(--line)',
-          }}
-        >
-          {applicationInitials(application)}
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.25 }}>
-            {applicationDisplayName(application, t)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-3)' }} className="mono">
-            {application.email}
-          </div>
-        </div>
-        {(() => {
-          // Strict canonical resolver — `marketplace_participant_request_status`
-          // lookup_values.metadata.tone is the SSOT. Missing canonical row
-          // surfaces a `danger` tone + `(missing)` label suffix so operators
-          // see the gap rather than a silent neutral default.
-          const tone = statusTone(application.status);
-          return (
-            <Chip
-              label={tone
-                ? t(`fleetApplications.statusCode.${application.status}`, application.status)
-                : fill(t('fleetApplications.missingSuffix'), { value: application.status })}
-              kind={tone ?? 'danger'}
-              size="xs"
-              className="mono"
-            />
-          );
-        })()}
-      </div>
       <KvGrid rows={rows} />
     </div>
   );
@@ -1096,6 +1067,8 @@ function AttestationsTab({ application }: { application: DriverApplicationRow })
       value: capabilities.length > 0 ? fmtList(capabilities) : '—',
       mono: true,
     },
+  ];
+  const webRows: KvRow[] = [
     { key: 'page_url', label: t('fleetApplications.attestations.landingPage'), value: application.page_url ?? '—', mono: true },
     { key: 'referrer', label: t('fleetApplications.attestations.referrer'), value: application.referrer ?? '—', mono: true },
     { key: 'origin', label: t('fleetApplications.attestations.origin'), value: application.origin ?? '—', mono: true },
@@ -1133,20 +1106,21 @@ function AttestationsTab({ application }: { application: DriverApplicationRow })
 
   return (
     <div>
-      <p
-        className="state__hint"
-        style={{ padding: '0 14px 8px', fontSize: 11, color: 'var(--ink-3)' }}
-      >
-        {t('fleetApplications.attestations.intro')}
-      </p>
       <KvGrid rows={rows} />
+      <details className="fleet-details">
+        <summary>{t('fleetApplications.attestations.webDetails')}</summary>
+        <p>{t('fleetApplications.attestations.intro')}</p>
+        <KvGrid rows={webRows} />
+      </details>
     </div>
   );
 }
 
 // ─── Documents tab ──────────────────────────────────────────────────────
 function DocumentsTab({ application }: { application: DriverApplicationRow }) {
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
+  // The year matters on an expiry date, and the table's own short date leaves it out.
+  const documentDate = (raw: unknown) => typeof raw === 'string' && raw ? fmtDateTime(raw, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
   const docs = application.verification_documents ?? [];
 
   if (docs.length === 0) {
@@ -1158,10 +1132,10 @@ function DocumentsTab({ application }: { application: DriverApplicationRow }) {
   }
 
   const columns: Array<DataTableColumn<DriverApplicationDoc & Record<string, unknown>>> = [
-    { key: 'type', label: t('fleetApplications.columns.document'), sortable: true, filterable: true, mono: true },
+    { key: 'type', label: t('fleetApplications.columns.document'), sortable: true, filterable: true, searchText: (row) => applicationDocumentLabel(row.type), render: (raw) => applicationDocumentLabel(String(raw)) },
     { key: 'ref', label: t('fleetApplications.columns.reference'), mono: true, sortable: true },
-    { key: 'issued_at', label: t('fleet.doc.issued'), format: 'date', sortable: true },
-    { key: 'expires_at', label: t('fleet.doc.expires'), format: 'date', sortable: true },
+    { key: 'issued_at', label: t('fleet.doc.issued'), sortable: true, render: (raw) => documentDate(raw) },
+    { key: 'expires_at', label: t('fleet.doc.expires'), sortable: true, render: (raw) => documentDate(raw) },
     {
       key: 'status',
       label: t('fleet.status'),
@@ -1177,7 +1151,7 @@ function DocumentsTab({ application }: { application: DriverApplicationRow }) {
         const tone = docStatusTone(value);
         return (
           <Chip
-            label={tone ? value : fill(t('fleetApplications.missingSuffix'), { value })}
+            label={tone ? lookupRow('driver_application_doc_status', value)?.label ?? value : fill(t('fleetApplications.missingSuffix'), { value })}
             kind={tone ?? 'danger'}
             size="xs"
             className="mono"
@@ -1198,42 +1172,9 @@ function DocumentsTab({ application }: { application: DriverApplicationRow }) {
 }
 
 // ─── Decisions tab ──────────────────────────────────────────────────────
-function DecisionsTab({
-  application,
-  onChanged,
-  onReviewReadback,
-  modal,
-  canReview,
-  reviewDisabledReason,
-}: {
-  application: DriverApplicationRow;
-  onChanged: () => void;
-  onReviewReadback: (
-    result: unknown,
-    applicationId: string,
-    expectedStatus?: DriverApplicationRow['status'],
-  ) => Promise<DriverApplicationRow>;
-  modal: ReturnType<typeof useModal>;
-  canReview: boolean;
-  reviewDisabledReason: string;
-}) {
+function DecisionsTab({ application }: { application: DriverApplicationRow }) {
   const t = useT();
   const fmtList = useFmtList();
-  const reviewMutation = useReviewMarketplaceParticipantRequest();
-  const reasonQuery = useResourceList<LookupValueRow>(
-    'lookup_values',
-    {
-      filter: { category: 'marketplace_participant_review_reason', status: 'active' },
-      page_size: 100,
-      sort: { key: 'sort_order', dir: 'asc' },
-    }
-  );
-  const reviewReasonRows = useMemo(() => {
-    const liveRows = reasonQuery.data?.rows ?? [];
-    return liveRows.length > 0
-      ? normalizeLookupRows(liveRows)
-      : getLookups('marketplace_participant_review_reason');
-  }, [reasonQuery.data?.rows]);
   const events: TimelineEvent[] = [];
   const decisionMetadata = objectValue(application.decision_metadata);
 
@@ -1383,6 +1324,47 @@ function DecisionsTab({
     });
   }
 
+  return events.length === 0
+    ? <StateView kind="empty" hint={t('fleetApplications.decisions.empty')} />
+    : <TimelineLog events={events} />;
+}
+
+// Shown above every tab, so a reviewer never has to look for the decision buttons.
+function ReviewActions({
+  application,
+  onChanged,
+  onReviewReadback,
+  modal,
+  canReview,
+  reviewDisabledReason,
+}: {
+  application: DriverApplicationRow;
+  onChanged: () => void;
+  onReviewReadback: (
+    result: unknown,
+    applicationId: string,
+    expectedStatus?: DriverApplicationRow['status'],
+  ) => Promise<DriverApplicationRow>;
+  modal: ReturnType<typeof useModal>;
+  canReview: boolean;
+  reviewDisabledReason: string;
+}) {
+  const t = useT();
+  const reviewMutation = useReviewMarketplaceParticipantRequest();
+  const reasonQuery = useResourceList<LookupValueRow>(
+    'lookup_values',
+    {
+      filter: { category: 'marketplace_participant_review_reason', status: 'active' },
+      page_size: 100,
+      sort: { key: 'sort_order', dir: 'asc' },
+    }
+  );
+  const reviewReasonRows = useMemo(() => {
+    const liveRows = reasonQuery.data?.rows ?? [];
+    return liveRows.length > 0
+      ? normalizeLookupRows(liveRows)
+      : getLookups('marketplace_participant_review_reason');
+  }, [reasonQuery.data?.rows]);
   const approveDisabledReason = reviewActionDisabledReason(
     application,
     'approve',
@@ -1455,67 +1437,52 @@ function DecisionsTab({
   }
 
   return (
-    <div>
-      <div
-        style={{
-          display: 'flex',
-          gap: 8,
-          padding: '0 14px 12px',
-          flexWrap: 'wrap',
+    <div className="application-actions">
+      <Button
+        label={t('common.approve')}
+        iconName="check"
+        kind="primary"
+        capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
+        disabled={Boolean(approveDisabledReason)}
+        title={approveDisabledReason}
+        onClick={() => {
+          void reviewApplication('approve');
         }}
-      >
-        <Button
-          label={t('common.approve')}
-          iconName="check"
-          kind="primary"
-          capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
-          disabled={Boolean(approveDisabledReason)}
-          title={approveDisabledReason}
-          onClick={() => {
-            void reviewApplication('approve');
-          }}
-        />
-        <Button
-          label={t('common.reject')}
-          iconName="alert"
-          kind="danger"
-          capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
-          disabled={Boolean(rejectDisabledReason)}
-          title={rejectDisabledReason}
-          onClick={() => {
-            openRejectModal();
-          }}
-        />
-        <Button
-          label={t('fleetApplications.actions.requestDocs')}
-          iconName="edit"
-          kind="ghost"
-          capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
-          disabled={Boolean(requestDocsDisabledReason)}
-          title={requestDocsDisabledReason}
-          onClick={() => {
-            modal.open({
-              title: fill(t('fleetApplications.modal.requestDocsTitle'), { name: applicationDisplayName(application, t) }),
-              body: (
-                <RequestDocsModalBody
-                  application={application}
-                  onReviewReadback={onReviewReadback}
-                  onDone={() => {
-                    modal.close();
-                    return onChanged();
-                  }}
-                />
-              ),
-            });
-          }}
-        />
-      </div>
-
-      {events.length === 0 ? (
-        <StateView kind="empty" hint={t('fleetApplications.decisions.empty')} />
-      ) : (
-        <TimelineLog events={events} />
-      )}
+      />
+      <Button
+        label={t('common.reject')}
+        iconName="alert"
+        kind="ghost"
+        capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
+        disabled={Boolean(rejectDisabledReason)}
+        title={rejectDisabledReason}
+        onClick={() => {
+          openRejectModal();
+        }}
+      />
+      <Button
+        label={t('fleetApplications.actions.requestDocs')}
+        iconName="edit"
+        kind="ghost"
+        capability={CAP.MARKETPLACE_PARTICIPANT_REQUESTS_REVIEW}
+        disabled={Boolean(requestDocsDisabledReason)}
+        title={requestDocsDisabledReason}
+        onClick={() => {
+          modal.open({
+            title: fill(t('fleetApplications.modal.requestDocsTitle'), { name: applicationDisplayName(application, t) }),
+            body: (
+              <RequestDocsModalBody
+                application={application}
+                onReviewReadback={onReviewReadback}
+                onDone={() => {
+                  modal.close();
+                  return onChanged();
+                }}
+              />
+            ),
+          });
+        }}
+      />
     </div>
   );
 }

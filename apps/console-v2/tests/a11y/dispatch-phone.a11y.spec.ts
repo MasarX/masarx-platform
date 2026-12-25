@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-// #466: Phone-width single-pane Dispatch layout (<= 720px PHONE_QUERY) across
+// #466: Phone-width Dispatch, the run list and then one run with tabs (<= 720px PHONE_QUERY), across
 // EN/AR RTL and light/dark themes: zero horizontal overflow, single visible pane,
 // 44px primary touch targets, 24px chips, freshness & action reachability, and axe-core.
 const LOCALES = ['en', 'ar'] as const;
@@ -39,13 +39,14 @@ async function expectNoHorizontalOverflow(page: Page, context: string) {
 
 async function expectSingleVisiblePane(page: Page, activeTestId: string) {
   const states = await page.evaluate(() => {
-    return Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]')).map((panel) => ({
+    return Array.from(document.querySelectorAll<HTMLElement>('.dispatch-phone > .dispatch-pane')).map((panel) => ({
       testId: panel.dataset.testid ?? '',
       hidden: panel.hidden,
       visible: getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().height > 0,
     }));
   });
-  expect(states).toHaveLength(3);
+  // The run list stands alone; an opened run has stops, map, limits and history.
+  expect(states).toHaveLength(activeTestId === 'dispatch-phone-panel-runs' ? 1 : 4);
   const visible = states.filter((panel) => panel.visible && !panel.hidden);
   expect(visible.map((panel) => panel.testId)).toEqual([activeTestId]);
 }
@@ -53,16 +54,17 @@ async function expectSingleVisiblePane(page: Page, activeTestId: string) {
 async function expectTouchTargets(page: Page, context: string) {
   const results = await page.evaluate(() => {
     const primarySelector = [
-      '.dispatch-tab',
-      '.dispatch-kpi-disclosure > summary',
-      '.page--dispatch .page-header__actions > span > .btn',
+      '.dispatch-phone__tab',
+      '.dispatch-phone__back',
       '.dispatch-phone .pane__refresh',
-      '.dispatch-phone .run-row__actions .btn',
-      '.dispatch-phone .stop-actions-grid .btn',
-      '.dispatch-phone .stop-stepper__btn',
-      '.dispatch-phone .stop-card__tracking-btn',
-      '.dispatch-phone .dispatch-disclosure > summary',
-      '.dispatch-phone .map-preview-card .btn',
+      '.dispatch-phone .dispatch-search',
+      '.dispatch-phone .dispatch-filters button',
+      '.dispatch-phone .run-row__select-btn',
+      '.dispatch-phone .phone-stop__row',
+      '.dispatch-phone .dispatch-pane .btn',
+      '.dispatch-phone__bar .btn',
+      '.dispatch-move__run',
+      '.dispatch-move__close',
     ].join(', ');
 
     const primaryFailures: Array<{ selector: string; width: number; height: number }> = [];
@@ -134,19 +136,28 @@ for (const locale of LOCALES) {
     }) => {
       await openDispatchPhone(page, 390, locale, theme);
 
-      // Collapsed KPI summary above the sticky tablist
-      const kpiDisclosure = page.getByTestId('dispatch-kpi-disclosure');
-      await expect(kpiDisclosure).toBeVisible();
-      await expect(kpiDisclosure).toHaveJSProperty('open', false);
-
-      // Pane 1: Runs
+      // Run list
+      await expect(page.locator('.dispatch-kpis')).toBeVisible();
       await expectSingleVisiblePane(page, 'dispatch-phone-panel-runs');
       await expect(page.getByTestId('live-chip')).toBeVisible();
       await expectNoHorizontalOverflow(page, `${id} runs`);
       await expectTouchTargets(page, `${id} runs`);
       await expectNoSeriousAxeViolations(page, `${id} runs`);
 
-      // Pane 2: Map
+      // Run: stops, with one opened
+      await page.locator('.run-row__select-btn').first().click();
+      await expectSingleVisiblePane(page, 'dispatch-phone-panel-stops');
+      await expect(page.getByTestId('dispatch-phone-all-stops')).toBeVisible();
+      await expect(page.getByTestId('ops-scanner-panel')).toBeVisible();
+      await expect(page.getByTestId('dispatch-phone-bar')).toBeInViewport();
+      await expect(page.getByTestId('live-chip')).toBeVisible();
+      await page.locator('.phone-stop__row').first().click();
+      await expect(page.getByTestId('dispatch-phone-stop-card')).toBeVisible();
+      await expectNoHorizontalOverflow(page, `${id} stops`);
+      await expectTouchTargets(page, `${id} stops`);
+      await expectNoSeriousAxeViolations(page, `${id} stops`);
+
+      // Run: map
       await page.getByTestId('dispatch-phone-tab-map').click();
       await expectSingleVisiblePane(page, 'dispatch-phone-panel-map');
       await expect(page.getByTestId('dispatch-active-run-map')).toBeVisible();
@@ -155,17 +166,27 @@ for (const locale of LOCALES) {
       await expectTouchTargets(page, `${id} map`);
       await expectNoSeriousAxeViolations(page, `${id} map`);
 
-      // Pane 3: Stop
-      await page.getByTestId('dispatch-phone-tab-stop').click();
-      await expectSingleVisiblePane(page, 'dispatch-phone-panel-stop');
-      await expect(page.getByTestId('dispatch-phone-stop-card')).toBeVisible();
-      await expect(page.getByTestId('dispatch-phone-all-stops')).toBeVisible();
-      await expect(page.getByTestId('dispatch-phone-scanner')).toBeVisible();
-      await expect(page.getByTestId('dispatch-phone-insights')).toBeVisible();
-      await expect(page.getByTestId('live-chip')).toBeVisible();
-      await expectNoHorizontalOverflow(page, `${id} stop`);
-      await expectTouchTargets(page, `${id} stop`);
-      await expectNoSeriousAxeViolations(page, `${id} stop`);
+      // Run: limits and history
+      await page.getByTestId('dispatch-phone-tab-limits').click();
+      await expectSingleVisiblePane(page, 'dispatch-phone-panel-limits');
+      await expect(page.getByTestId('dispatch-limits')).toBeVisible();
+      await expectNoHorizontalOverflow(page, `${id} limits`);
+      await expectTouchTargets(page, `${id} limits`);
+      await expectNoSeriousAxeViolations(page, `${id} limits`);
+      await page.getByTestId('dispatch-phone-tab-history').click();
+      await expectSingleVisiblePane(page, 'dispatch-phone-panel-history');
+      await expectNoHorizontalOverflow(page, `${id} history`);
+      await expectNoSeriousAxeViolations(page, `${id} history`);
+
+      // Moving a stop
+      await page.getByTestId('dispatch-phone-tab-stops').click();
+      await page.locator('.dispatch-phone__select .btn').click();
+      await page.locator('.phone-stop__row').first().click();
+      await page.getByTestId('dispatch-phone-bar').locator('.btn').first().click();
+      await expect(page.getByTestId('dispatch-move-submit')).toBeInViewport();
+      await expectNoHorizontalOverflow(page, `${id} move`);
+      await expectTouchTargets(page, `${id} move`);
+      await expectNoSeriousAxeViolations(page, `${id} move`);
     });
   }
 }
@@ -178,8 +199,8 @@ test('dispatch phone 360px EN/AR: header actions and panes stay free of horizont
     await expectSingleVisiblePane(page, 'dispatch-phone-panel-runs');
     await expectNoHorizontalOverflow(page, `360 ${locale} runs`);
 
-    await page.getByTestId('dispatch-phone-tab-stop').click();
-    await expectSingleVisiblePane(page, 'dispatch-phone-panel-stop');
-    await expectNoHorizontalOverflow(page, `360 ${locale} stop`);
+    await page.locator('.run-row__select-btn').first().click();
+    await expectSingleVisiblePane(page, 'dispatch-phone-panel-stops');
+    await expectNoHorizontalOverflow(page, `360 ${locale} stops`);
   }
 });

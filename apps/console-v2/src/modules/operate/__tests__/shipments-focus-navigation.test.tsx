@@ -137,7 +137,7 @@ describe('ShipmentsModule · focused navigation (#1667)', () => {
 
     // Create: the module navigates to the created shipment's focused URL.
     await user.click(await screen.findByRole('button', { name: /Create shipment/ }));
-    await screen.findByText(/approved shipment creation workflow/i);
+    await screen.findByText('Sender and service');
     const modal = document.querySelector('.modal') as HTMLElement;
     fireEvent.change(within(modal).getByPlaceholderText('e.g. EXAMPLEMARKET-99281'), {
       target: { value: 'FOCUS-1667-REF' },

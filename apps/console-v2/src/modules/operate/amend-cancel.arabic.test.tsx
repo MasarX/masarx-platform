@@ -42,11 +42,11 @@ describe('AmendCancelModule in Arabic', () => {
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
-    expect(englishT('amendCancel.seamChip')).toBe('Workflow-backed review queue');
-    expect(englishT('amendCancel.preflight')).toBe('Pre-flight policy');
-    expect(englishT('amendCancel.actions.bulkApply')).toBe('Bulk apply');
+    expect(englishT('amendCancel.seamChip')).toBe('Change requests');
+    expect(englishT('amendCancel.preflight')).toBe('Change rules');
+    expect(englishT('amendCancel.actions.bulkApply')).toBe('Approve selected');
     expect(ar.amendCancel.columns.requestedBy).toBe('مقدّم الطلب');
-    expect(ar.amendCancel.denied).toBe('ليست لديك صلاحية لعرض قائمة التعديل والإلغاء.');
+    expect(ar.amendCancel.denied).toBe('ليست لديك صلاحية لعرض طلبات التغيير.');
     const arT = (path: string) =>
       path.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], ar) as string;
     expect(canUseBatchForRequests([], arT)).toEqual({ ok: false, reason: ar.amendCancel.batch.missing });

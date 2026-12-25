@@ -15,7 +15,7 @@ describe('Dispatch stop reassignment without dragging', () => {
     vi.restoreAllMocks();
   });
 
-  it('Space selects a stop and Enter on Move selected reassigns it', async () => {
+  it('Space selects a stop and Enter on Move 1 stop reassigns it', async () => {
     const user = userEvent.setup();
     const reassignSpy = vi.spyOn(ds, 'ui_execute_route_stop_reassign_v1').mockResolvedValue({
       ok: true,
@@ -34,7 +34,7 @@ describe('Dispatch stop reassignment without dragging', () => {
     await user.keyboard(' ');
     expect(checkbox).toBeChecked();
 
-    const moveSelected = await screen.findByRole('button', { name: /^Move selected$/i });
+    const moveSelected = await screen.findByRole('button', { name: /^Move 1 stop$/i });
     await waitFor(() => expect(moveSelected).not.toBeDisabled());
     moveSelected.focus();
     await user.keyboard('{Enter}');

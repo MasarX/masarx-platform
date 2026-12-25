@@ -156,20 +156,10 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     window.history.pushState(null, '', '/operate/fleet/driver-applications');
   });
 
-  it('mounts and renders the page header + canonical seam pills', async () => {
+  it('mounts and renders the page header with a link to the drivers', async () => {
     await mountAll();
-    // Title accent + plain text renders.
-    expect(screen.getByText(/Driver applications/i)).toBeInTheDocument();
-    // Seam pills must use operator-facing language while backend wiring remains
-    // covered by the action tests below.
-    expect(
-      document.body.textContent?.includes('Driver application queue'),
-    ).toBe(true);
-    expect(
-      document.body.textContent?.includes(
-        'Review decision workflow',
-      ),
-    ).toBe(true);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Driver applications$/);
+    expect(screen.getByRole('link', { name: 'Drivers' })).toHaveAttribute('href', '/operate/fleet/drivers');
   });
 
   it('KPI strip exposes the 5 canonical tiles', async () => {
@@ -178,14 +168,14 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
       (el) => el.textContent?.trim() ?? '',
     );
     // Order is fixed in the module: Total / Pending / Approved / Rejected /
-    // SLA breach. The seed cohort has at least 1 of each so the tiles render.
+    // Waiting too long. The seed cohort has at least 1 of each so the tiles render.
     expect(kpiLabels).toEqual(
       expect.arrayContaining([
         'Total applications',
         'Pending review',
         'Approved',
         'Rejected',
-        'SLA breach (>7d pending)',
+        'Waiting over 7 days',
       ]),
     );
   });
@@ -206,7 +196,42 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     expect(hasPending).toBe(true);
   });
 
-  it('clicking a row opens the drawer with all 4 tabs (Profile / Attestations / Documents / Decisions)', async () => {
+  it('puts the longest wait first and names missing documents before anything else', async () => {
+    const user = userEvent.setup();
+    await mountAll();
+    const rows = Array.from(document.querySelectorAll('.dt__table tbody tr'));
+    const waits = rows.map((row) => {
+      const wait = Array.from(row.querySelectorAll('.chip')).map((chip) => /^(\d+) days?$/.exec(chip.textContent ?? '')?.[1]);
+      return Number(wait.find(Boolean) ?? -1);
+    });
+    expect(waits[0]).toBeGreaterThan(0);
+    expect(waits).toEqual([...waits].sort((a, b) => b - a));
+
+    const row = screen.getByText('Fadi Hijazi').closest('tr') as HTMLElement;
+    expect(row).toHaveTextContent('2/3');
+    expect(row).toHaveTextContent('1 missing');
+    await user.click(row);
+    expect(await screen.findByText(/^Missing: Medical/i)).toBeInTheDocument();
+  });
+
+  it('filters by a figure and keeps website tracking data closed until it is asked for', async () => {
+    const user = userEvent.setup();
+    await mountAll();
+    const overdue = screen.getByRole('button', { name: /^Waiting over 7 days/ });
+    await user.click(overdue);
+    expect(document.querySelectorAll('.dt__table tbody tr').length)
+      .toBe(Number(overdue.querySelector('.kpi__value')?.textContent));
+
+    await user.click(document.querySelector('.dt__table tbody tr') as HTMLElement);
+    await user.click(await screen.findByRole('tab', { name: 'Checks' }));
+    const details = screen.getByText('Website details').closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    expect(details).toHaveTextContent('UTM source');
+    expect(details).toHaveTextContent('Referrer');
+    expect(screen.getByText('Real person check').closest('details')).toBeNull();
+  });
+
+  it('clicking a row opens the drawer with all 4 tabs (Documents / Profile / Decisions / Checks)', async () => {
     const user = userEvent.setup();
     await mountAll();
 
@@ -227,7 +252,7 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     const tabs = tablist!.querySelectorAll('[role="tab"]');
     expect(tabs.length).toBe(4);
     const labels = Array.from(tabs).map((t) => t.textContent?.trim());
-    expect(labels).toEqual(['Profile', 'Attestations', 'Documents', 'Decisions']);
+    expect(labels).toEqual(['Documents', 'Profile', 'Decisions', 'Checks']);
   });
 
   it('opens the application drawer from a focus deep link', async () => {
@@ -240,7 +265,7 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
       ).toBeTruthy();
     });
     const drawerText = document.querySelector('.drawer')?.textContent ?? '';
-    expect(drawerText).toMatch(/Fadi Hijazi|Attestations|Decisions/i);
+    expect(drawerText).toMatch(/Fadi Hijazi|Checks|Decisions/i);
   });
 
   it('keeps Approve / Reject / Request-additional-docs row actions inert without participant review permission', async () => {
@@ -1011,9 +1036,9 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
     expect(metadata?.participant_type).toBe('freelancer_driver');
     await waitFor(() => {
       expect(document.querySelector('.modal')).toBeNull();
-      const firstRowText = document.querySelector('.dt__table tbody tr')?.textContent ?? '';
-      expect(firstRowText).toMatch(/Readback Driver Applicant/i);
-      expect(firstRowText).toMatch(/Rejected/i);
+      // A decided application is no longer waiting, so its row leaves the top of the list.
+      const rowText = screen.getByText('Readback Driver Applicant').closest('tr')?.textContent ?? '';
+      expect(rowText).toMatch(/Rejected/i);
     });
     reviewSpy.mockRestore();
   });
@@ -1156,12 +1181,12 @@ describe('DriverApplicationsModule (CLAIM-FLEET-DRIVER-APPLICATIONS · D2 close-
       expect(document.querySelector('.state--error')).toBeNull();
       expect(screen.queryByText(/Driver application thresholds are not configured/i)).toBeNull();
 
-      // Release settings and verify the full surface + seam pills render.
+      // Release settings and verify the full surface renders.
       releaseSettings();
       await waitFor(() => {
         expect(document.querySelector('.state--loading')).toBeNull();
-        expect(document.body.textContent?.includes('Driver application queue')).toBe(true);
-        expect(document.body.textContent?.includes('Review decision workflow')).toBe(true);
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Driver applications');
+        expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
       });
     } finally {
       releaseSettings();

@@ -5,8 +5,19 @@ export function toDateInputValue(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-export function todayDateInputValue(now = new Date()): string {
-  return toDateInputValue(now);
+/** The calendar day of an instant in `timeZone`, as a date input value. UTC would give yesterday after midnight in Riyadh. */
+export function dateInputValueInZone(instant: Date, timeZone: string): string {
+  // en-CA writes the calendar date as YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
+}
+
+export function isCalendarDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+/** An instant to format a value with. A bare calendar date reads as midday UTC, so it stays on its own day in the display zone. */
+export function calendarDateInstant(value: string): string {
+  return isCalendarDate(value) ? `${value}T12:00:00Z` : value;
 }
 
 export function toDateTimeInputValue(date: Date): string {

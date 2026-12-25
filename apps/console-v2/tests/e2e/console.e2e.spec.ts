@@ -266,7 +266,8 @@ test('Story 04 @live-readiness · Dispatch — assignment survives reload and re
 
   await gotoSurfaceBySidebar(page, /Dispatch/, '/operate/dispatch', '/', operator);
   const run = page.locator('.run-row').filter({ has: page.getByText(runLabel, { exact: true }) });
-  const assign = run.getByRole('button', { name: /Assign driver/ });
+  await run.locator('.run-row__select-btn').click();
+  const assign = page.locator('.dispatch-run-head').filter({ hasText: runLabel }).getByRole('button', { name: /Assign driver/ });
   await expect(assign).toBeEnabled();
   await assign.click();
   const rpc = 'ui_execute_route_run_assign_v1';
@@ -331,8 +332,10 @@ test('Story 04 · Dispatch — assign driver fires ui_execute_route_run_assign_v
   // mutable lifecycle window instead of trying to reassign an in-progress run.
   const assignableRun = page.locator('.run-row').filter({ hasText: /Awaiting/ }).first();
   await expect(assignableRun, 'Expected at least one awaiting route run with an assign action').toBeVisible();
-  const assignBtn = assignableRun.locator('button', { hasText: /Assign driver/ }).first();
-  await expect(assignBtn, 'Expected per-run "Assign driver…" button').toBeVisible();
+  await assignableRun.locator('.run-row__select-btn').click();
+  await expect(assignableRun).toHaveClass(/is-active/);
+  const assignBtn = page.locator('.dispatch-run-head').getByRole('button', { name: /Assign driver/ });
+  await expect(assignBtn, 'Expected an "Assign driver" button on the selected run').toBeVisible();
   await expect(assignBtn).not.toBeDisabled(); // capability gate fired and passed
   await assignBtn.click();
 
@@ -359,6 +362,8 @@ test('Story 04B - Route plans - sidebar navigation exposes lifecycle actions', a
   await clickFirstDataTableRow(page);
   const footer = page.locator('.drawer__footer');
   await expect(footer, 'Expected route-plan drawer lifecycle footer').toBeVisible();
+  // The footer offers the next step; the rest sit under "Other steps".
+  await footer.locator('summary', { hasText: /^Other steps$/ }).click();
   await expect(footer.locator('button', { hasText: /^Solve$/ })).toBeVisible();
   await expect(footer.locator('button', { hasText: /^Freeze$/ })).toBeVisible();
   await expect(footer.locator('button', { hasText: /^Publish$/ })).toBeVisible();
