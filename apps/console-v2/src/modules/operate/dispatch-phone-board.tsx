@@ -2,13 +2,7 @@
 // with its stops, map, limits and history, and the run's next step fixed at the bottom.
 // Lazy-loaded by dispatch.tsx so the desktop/tablet dispatch entry chunk stays within budget.
 
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import type { ChipKind } from '@/components/Chip';
@@ -104,7 +98,10 @@ function PhoneStop({
         {view.recipient ? (
           <span className="phone-stop__place">
             {place.map((part, index) => (
-              <span key={part}>{index > 0 ? ' · ' : ''}<bdi>{part}</bdi></span>
+              <span key={part}>
+                {index > 0 ? ' · ' : ''}
+                <bdi>{part}</bdi>
+              </span>
             ))}
           </span>
         ) : null}
@@ -143,7 +140,9 @@ function PhoneStop({
           <dl className="dispatch-facts">
             <div>
               <dt>{t('dispatch.stops.colShipment')}</dt>
-              <dd><bdi className="mono">{view.shipmentLabel}</bdi></dd>
+              <dd>
+                <bdi className="mono">{view.shipmentLabel}</bdi>
+              </dd>
             </div>
             <div>
               <dt>{t('dispatch.stops.colKind')}</dt>
@@ -157,18 +156,28 @@ function PhoneStop({
             </div>
             <div>
               <dt>{t('dispatch.stops.colWindow')}</dt>
-              <dd><bdi>{fmtTimeRange(stop.planned_window_start_at, stop.planned_window_end_at)}</bdi></dd>
+              <dd>
+                <bdi>{fmtTimeRange(stop.planned_window_start_at, stop.planned_window_end_at)}</bdi>
+              </dd>
             </div>
             <div>
               <dt>{t('dispatch.stops.colCod')}</dt>
               <dd>
-                {view.cod ? <bdi>{fmtCurrency(view.cod)}</bdi> : view.cod === 0 ? t('dispatch.stops.noCash') : '—'}
+                {view.cod ? (
+                  <bdi>{fmtCurrency(view.cod)}</bdi>
+                ) : view.cod === 0 ? (
+                  t('dispatch.stops.noCash')
+                ) : (
+                  '—'
+                )}
               </dd>
             </div>
             {view.loadScan.scannedAt ? (
               <div>
                 <dt>{view.loadScan.label}</dt>
-                <dd><bdi>{fmtTime(view.loadScan.scannedAt, HOUR_MINUTE)}</bdi></dd>
+                <dd>
+                  <bdi>{fmtTime(view.loadScan.scannedAt, HOUR_MINUTE)}</bdi>
+                </dd>
               </div>
             ) : null}
           </dl>
@@ -297,7 +306,9 @@ export default function DispatchPhoneBoard({
       <div className="dispatch-phone" data-testid="dispatch-phone-layout" ref={boardRef}>
         {listHeader}
         {notices}
-        <section className="dispatch-pane" data-testid="dispatch-phone-panel-runs">{runList}</section>
+        <section className="dispatch-pane" data-testid="dispatch-phone-panel-runs">
+          {runList}
+        </section>
       </div>
     );
   }
@@ -316,7 +327,9 @@ export default function DispatchPhoneBoard({
           <>
             <div className="dispatch-phone__select">
               {selecting ? (
-                <span role="status">{fill(t('dispatch.stops.selected'), { n: fmtNumber(selected.size) })}</span>
+                <span role="status">
+                  {fill(t('dispatch.stops.selected'), { n: fmtNumber(selected.size) })}
+                </span>
               ) : null}
               <Button
                 kind="ghost"
@@ -378,7 +391,9 @@ export default function DispatchPhoneBoard({
             <Icon name="chevL" size={18} />
           </button>
           <div className="dispatch-phone__title">
-            <h1 ref={titleRef} tabIndex={-1}>{runView.owner}</h1>
+            <h1 ref={titleRef} tabIndex={-1}>
+              {runView.owner}
+            </h1>
             <span className="mono">
               <bdi>{runView.label}</bdi>
               {' · '}
@@ -429,38 +444,45 @@ export default function DispatchPhoneBoard({
         </section>
       ))}
       <div className={`dispatch-phone__bar${movePanel ? ' has-panel' : ''}`} data-testid="dispatch-phone-bar">
-        {movePanel ?? (selected.size > 0 ? (
-          <>
-            {moveDisabledReason ? <p className="dispatch-phone__gate">{moveDisabledReason}</p> : null}
-            <Button
-              className="btn--full"
-              kind="primary"
-              iconName="shuffle"
-              label={tCount('dispatch.stops.moveSelected', selected.size)}
-              capability={CAP.ROUTES_WRITE}
-              disabled={movePending || Boolean(moveDisabledReason)}
-              pausedReasonId={pausedReasonId}
-              onClick={onMoveSelected}
-            />
-          </>
-        ) : (
-          <>
-            <div className="dispatch-phone__gate">
-              <Chip size="xs" kind={gate.tone} label={gate.label} />
-              <span data-testid="departure-gate-hint" role="status">{gate.hint}</span>
-            </div>
-            <Button
-              label={t('dispatch.runs.assignDriver')}
-              iconName="user"
-              capability={CAP.ROUTES_WRITE}
-              disabled={assignPending || Boolean(runView.disabledReason)}
-              title={runView.disabledReason}
-              pausedReasonId={pausedReasonId}
-              onClick={onAssignDriver}
-            />
-            {gate.status === 'confirmed' ? null : gate.status === 'clear' ? confirmDepartureButton : checkLoadButton}
-          </>
-        ))}
+        {movePanel ??
+          (selected.size > 0 ? (
+            <>
+              {moveDisabledReason ? <p className="dispatch-phone__gate">{moveDisabledReason}</p> : null}
+              <Button
+                className="btn--full"
+                kind="primary"
+                iconName="shuffle"
+                label={tCount('dispatch.stops.moveSelected', selected.size)}
+                capability={CAP.ROUTES_WRITE}
+                disabled={movePending || Boolean(moveDisabledReason)}
+                pausedReasonId={pausedReasonId}
+                onClick={onMoveSelected}
+              />
+            </>
+          ) : (
+            <>
+              <div className="dispatch-phone__gate">
+                <Chip size="xs" kind={gate.tone} label={gate.label} />
+                <span data-testid="departure-gate-hint" role="status">
+                  {gate.hint}
+                </span>
+              </div>
+              <Button
+                label={t('dispatch.runs.assignDriver')}
+                iconName="user"
+                capability={CAP.ROUTES_WRITE}
+                disabled={assignPending || Boolean(runView.disabledReason)}
+                title={runView.disabledReason}
+                pausedReasonId={pausedReasonId}
+                onClick={onAssignDriver}
+              />
+              {gate.status === 'confirmed'
+                ? null
+                : gate.status === 'clear'
+                  ? confirmDepartureButton
+                  : checkLoadButton}
+            </>
+          ))}
         {pausedReason}
       </div>
     </div>

@@ -86,7 +86,7 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.shipment-create__control[aria-invalid="true"] {
+.shipment-create__control[aria-invalid='true'] {
   border-color: var(--danger);
 }
 .shipment-create__hint {

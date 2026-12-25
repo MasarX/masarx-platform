@@ -101,12 +101,20 @@ export function openStopCloseoutModal({
   let codPreviewNode: HTMLDivElement | null = null;
   const updateCodPreview = () => {
     if (!codPreviewNode) return;
-    const preview = routeStopCodPreview(expectedCod, currency, paymentOutcome, paymentAmount, receiptContext, t);
+    const preview = routeStopCodPreview(
+      expectedCod,
+      currency,
+      paymentOutcome,
+      paymentAmount,
+      receiptContext,
+      t,
+    );
     codPreviewNode.textContent = preview.label;
     codPreviewNode.dataset.tone = preview.tone;
   };
   const proofFileFromTransfer = (files: FileList | File[]) =>
-    Array.from(files).find((file) => file.type.startsWith('image/') || file.type === 'application/pdf') ?? null;
+    Array.from(files).find((file) => file.type.startsWith('image/') || file.type === 'application/pdf') ??
+    null;
   const applyProofFile = (kind: 'signature' | 'photo', file: File | null) => {
     if (kind === 'signature') {
       signatureFile = file;
@@ -161,7 +169,9 @@ export function openStopCloseoutModal({
           {podPolicyLoading ? t('dispatch.pod.loading') : podProofRequirements.label}
         </p>
         <div className="field">
-          <label htmlFor={`${fieldId}-completion-kind`} className="field__label">{t('dispatch.closeout.completionKind')}</label>
+          <label htmlFor={`${fieldId}-completion-kind`} className="field__label">
+            {t('dispatch.closeout.completionKind')}
+          </label>
           <select
             id={`${fieldId}-completion-kind`}
             data-testid="route-stop-completion-kind"
@@ -171,12 +181,16 @@ export function openStopCloseoutModal({
             }}
           >
             {completionOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
             ))}
           </select>
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-failure-reason`} className="field__label">{t('dispatch.closeout.failureReason')}</label>
+          <label htmlFor={`${fieldId}-failure-reason`} className="field__label">
+            {t('dispatch.closeout.failureReason')}
+          </label>
           <select
             id={`${fieldId}-failure-reason`}
             data-testid="route-stop-failure-reason"
@@ -188,7 +202,9 @@ export function openStopCloseoutModal({
           >
             <option value="">{t('dispatch.closeout.noneCompleted')}</option>
             {failureReasonOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
             ))}
           </select>
           {failureReasonOptions.length ? (
@@ -202,9 +218,13 @@ export function openStopCloseoutModal({
                   onClick={(event) => {
                     failureReason = option.value;
                     closeoutDraft.failureReason = option.value;
-                    const select = document.querySelector('[data-testid="route-stop-failure-reason"]') as HTMLSelectElement | null;
+                    const select = document.querySelector(
+                      '[data-testid="route-stop-failure-reason"]',
+                    ) as HTMLSelectElement | null;
                     if (select) select.value = option.value;
-                    event.currentTarget.closest('[role="dialog"]')?.setAttribute('data-failure-reason', option.value);
+                    event.currentTarget
+                      .closest('[role="dialog"]')
+                      ?.setAttribute('data-failure-reason', option.value);
                     event.currentTarget
                       .closest('.inline-actions')
                       ?.querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"]')
@@ -220,7 +240,9 @@ export function openStopCloseoutModal({
         </div>
         {handoverModeOptions.length ? (
           <div className="field">
-            <label htmlFor={`${fieldId}-handover-mode`} className="field__label">{t('dispatch.closeout.handoverMode')}</label>
+            <label htmlFor={`${fieldId}-handover-mode`} className="field__label">
+              {t('dispatch.closeout.handoverMode')}
+            </label>
             <select
               id={`${fieldId}-handover-mode`}
               data-testid="route-stop-handover-mode"
@@ -230,7 +252,9 @@ export function openStopCloseoutModal({
               }}
             >
               {handoverModeOptions.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
               ))}
             </select>
           </div>
@@ -242,7 +266,9 @@ export function openStopCloseoutModal({
           />
         )}
         <div className="field">
-          <label htmlFor={`${fieldId}-delivered-boxes`} className="field__label">{t('dispatch.closeout.deliveredBoxes')}</label>
+          <label htmlFor={`${fieldId}-delivered-boxes`} className="field__label">
+            {t('dispatch.closeout.deliveredBoxes')}
+          </label>
           <input
             id={`${fieldId}-delivered-boxes`}
             data-testid="route-stop-delivered-boxes"
@@ -266,7 +292,9 @@ export function openStopCloseoutModal({
         {hasExpectedCod ? (
           <>
             <div className="field">
-              <label htmlFor={`${fieldId}-payment-outcome`} className="field__label">{t('dispatch.closeout.paymentOutcome')}</label>
+              <label htmlFor={`${fieldId}-payment-outcome`} className="field__label">
+                {t('dispatch.closeout.paymentOutcome')}
+              </label>
               <select
                 id={`${fieldId}-payment-outcome`}
                 data-testid="route-stop-payment-outcome"
@@ -278,12 +306,16 @@ export function openStopCloseoutModal({
               >
                 <option value="">{t('dispatch.closeout.selectOutcome')}</option>
                 {paymentOutcomeOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label htmlFor={`${fieldId}-payment-method`} className="field__label">{t('dispatch.closeout.paymentMethod')}</label>
+              <label htmlFor={`${fieldId}-payment-method`} className="field__label">
+                {t('dispatch.closeout.paymentMethod')}
+              </label>
               <select
                 id={`${fieldId}-payment-method`}
                 data-testid="route-stop-payment-method"
@@ -293,12 +325,16 @@ export function openStopCloseoutModal({
                 }}
               >
                 {paymentMethodOptions.map((option) => (
-                  <option key={option.value} value={option.value}>{option.label}</option>
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="field">
-              <label htmlFor={`${fieldId}-collected-amount`} className="field__label">{t('dispatch.closeout.collectedAmount')}</label>
+              <label htmlFor={`${fieldId}-collected-amount`} className="field__label">
+                {t('dispatch.closeout.collectedAmount')}
+              </label>
               <input
                 id={`${fieldId}-collected-amount`}
                 data-testid="route-stop-payment-amount"
@@ -312,7 +348,9 @@ export function openStopCloseoutModal({
               />
             </div>
             <div className="field">
-              <label htmlFor={`${fieldId}-receipt-context`} className="field__label">{t('dispatch.closeout.receiptContext')}</label>
+              <label htmlFor={`${fieldId}-receipt-context`} className="field__label">
+                {t('dispatch.closeout.receiptContext')}
+              </label>
               <input
                 id={`${fieldId}-receipt-context`}
                 data-testid="route-stop-payment-receipt"
@@ -326,7 +364,9 @@ export function openStopCloseoutModal({
           </>
         ) : null}
         <div className="field">
-          <label htmlFor={`${fieldId}-recipient-name`} className="field__label">{t('dispatch.closeout.recipientName')}</label>
+          <label htmlFor={`${fieldId}-recipient-name`} className="field__label">
+            {t('dispatch.closeout.recipientName')}
+          </label>
           <input
             id={`${fieldId}-recipient-name`}
             data-testid="route-stop-recipient-name"
@@ -337,7 +377,9 @@ export function openStopCloseoutModal({
           />
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-recipient-class`} className="field__label">{t('dispatch.closeout.recipientClass')}</label>
+          <label htmlFor={`${fieldId}-recipient-class`} className="field__label">
+            {t('dispatch.closeout.recipientClass')}
+          </label>
           <input
             id={`${fieldId}-recipient-class`}
             data-testid="route-stop-recipient-class"
@@ -349,7 +391,9 @@ export function openStopCloseoutModal({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
           <div className="field">
-            <label htmlFor={`${fieldId}-identity-type`} className="field__label">{t('dispatch.closeout.identityType')}</label>
+            <label htmlFor={`${fieldId}-identity-type`} className="field__label">
+              {t('dispatch.closeout.identityType')}
+            </label>
             <input
               id={`${fieldId}-identity-type`}
               data-testid="route-stop-identity-kind"
@@ -360,7 +404,9 @@ export function openStopCloseoutModal({
             />
           </div>
           <div className="field">
-            <label htmlFor={`${fieldId}-identity-last4`} className="field__label">{t('dispatch.closeout.identityLast4')}</label>
+            <label htmlFor={`${fieldId}-identity-last4`} className="field__label">
+              {t('dispatch.closeout.identityLast4')}
+            </label>
             <input
               id={`${fieldId}-identity-last4`}
               data-testid="route-stop-identity-last4"
@@ -375,7 +421,9 @@ export function openStopCloseoutModal({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
           <div className="field">
-            <label htmlFor={`${fieldId}-otp-last4`} className="field__label">{t('dispatch.closeout.otpLast4')}</label>
+            <label htmlFor={`${fieldId}-otp-last4`} className="field__label">
+              {t('dispatch.closeout.otpLast4')}
+            </label>
             <input
               id={`${fieldId}-otp-last4`}
               data-testid="route-stop-otp-last4"
@@ -388,7 +436,9 @@ export function openStopCloseoutModal({
             />
           </div>
           <div className="field">
-            <label htmlFor={`${fieldId}-signature-proof`} className="field__label">{t('dispatch.closeout.signatureProof')}</label>
+            <label htmlFor={`${fieldId}-signature-proof`} className="field__label">
+              {t('dispatch.closeout.signatureProof')}
+            </label>
             <div
               data-testid="route-stop-signature-proof-dropzone"
               role="button"
@@ -428,7 +478,9 @@ export function openStopCloseoutModal({
           </div>
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-photo-proof`} className="field__label">{t('dispatch.closeout.photoProof')}</label>
+          <label htmlFor={`${fieldId}-photo-proof`} className="field__label">
+            {t('dispatch.closeout.photoProof')}
+          </label>
           <div
             data-testid="route-stop-photo-proof-dropzone"
             role="button"
@@ -468,7 +520,9 @@ export function openStopCloseoutModal({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
           <div className="field">
-            <label htmlFor={`${fieldId}-latitude`} className="field__label">{t('dispatch.closeout.latitude')}</label>
+            <label htmlFor={`${fieldId}-latitude`} className="field__label">
+              {t('dispatch.closeout.latitude')}
+            </label>
             <input
               id={`${fieldId}-latitude`}
               data-testid="route-stop-proof-latitude"
@@ -481,7 +535,9 @@ export function openStopCloseoutModal({
             />
           </div>
           <div className="field">
-            <label htmlFor={`${fieldId}-longitude`} className="field__label">{t('dispatch.closeout.longitude')}</label>
+            <label htmlFor={`${fieldId}-longitude`} className="field__label">
+              {t('dispatch.closeout.longitude')}
+            </label>
             <input
               id={`${fieldId}-longitude`}
               data-testid="route-stop-proof-longitude"
@@ -494,7 +550,9 @@ export function openStopCloseoutModal({
             />
           </div>
           <div className="field">
-            <label htmlFor={`${fieldId}-accuracy`} className="field__label">{t('dispatch.closeout.accuracy')}</label>
+            <label htmlFor={`${fieldId}-accuracy`} className="field__label">
+              {t('dispatch.closeout.accuracy')}
+            </label>
             <input
               id={`${fieldId}-accuracy`}
               data-testid="route-stop-proof-accuracy"
@@ -509,7 +567,9 @@ export function openStopCloseoutModal({
           </div>
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-notes`} className="field__label">{t('dispatch.closeout.notes')}</label>
+          <label htmlFor={`${fieldId}-notes`} className="field__label">
+            {t('dispatch.closeout.notes')}
+          </label>
           <textarea
             id={`${fieldId}-notes`}
             rows={3}
@@ -565,13 +625,27 @@ export function openStopCloseoutModal({
             }
             try {
               const selectedFailureReason =
-                cleanOptionalText((document.querySelector('[role="dialog"][data-failure-reason]') as HTMLElement | null)?.dataset.failureReason) ??
+                cleanOptionalText(
+                  (document.querySelector('[role="dialog"][data-failure-reason]') as HTMLElement | null)
+                    ?.dataset.failureReason,
+                ) ??
                 cleanOptionalText(closeoutDraft.failureReason) ??
-                cleanOptionalText((document.querySelector('[data-testid="route-stop-failure-reason"]') as HTMLSelectElement | null)?.value) ??
+                cleanOptionalText(
+                  (
+                    document.querySelector(
+                      '[data-testid="route-stop-failure-reason"]',
+                    ) as HTMLSelectElement | null
+                  )?.value,
+                ) ??
                 cleanOptionalText(failureReason);
               const closeoutNotes =
                 closeoutDraft.notes ||
-                ((document.querySelector('[data-testid="route-stop-closeout-notes"]') as HTMLTextAreaElement | null)?.value ?? notes);
+                ((
+                  document.querySelector(
+                    '[data-testid="route-stop-closeout-notes"]',
+                  ) as HTMLTextAreaElement | null
+                )?.value ??
+                  notes);
               const isFailedAttempt = Boolean(selectedFailureReason);
               const isFullDelivery = !isFailedAttempt && completionKind === 'full';
               if (isFullDelivery && podProofRequirements.photoRequired && !photoFile) {
@@ -605,7 +679,10 @@ export function openStopCloseoutModal({
                 );
                 return;
               }
-              if (isFailedAttempt && !failureReasonOptions.some((option) => option.value === selectedFailureReason)) {
+              if (
+                isFailedAttempt &&
+                !failureReasonOptions.some((option) => option.value === selectedFailureReason)
+              ) {
                 pushToast(t('dispatch.toast.invalidFailure'), 'danger');
                 return;
               }
@@ -670,10 +747,13 @@ export function openStopCloseoutModal({
                 },
               });
               await onSaved();
-              pushToast(fill(t('dispatch.toast.closeoutSaved'), {
-                seq: stop.sequence_order,
-                status: lookupRow('task_status', nextStatus)?.label ?? humanizeToken(nextStatus),
-              }), 'good');
+              pushToast(
+                fill(t('dispatch.toast.closeoutSaved'), {
+                  seq: stop.sequence_order,
+                  status: lookupRow('task_status', nextStatus)?.label ?? humanizeToken(nextStatus),
+                }),
+                'good',
+              );
               modal.close();
             } catch {
               pushToast(t('dispatch.toast.closeoutFailed'), 'danger');

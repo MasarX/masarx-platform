@@ -41,7 +41,9 @@ export function PlanValidatePanel({
         {state.kind === 'loading' ? null : (
           <Button
             size="sm"
-            label={state.kind === 'idle' ? t('routePlans.actions.runValidation') : t('routePlans.validate.again')}
+            label={
+              state.kind === 'idle' ? t('routePlans.actions.runValidation') : t('routePlans.validate.again')
+            }
             iconName={state.kind === 'idle' ? 'check' : 'refresh'}
             kind="ghost"
             capability={CAP.ROUTE_PLANS_READ}
@@ -54,7 +56,9 @@ export function PlanValidatePanel({
       {state.kind === 'error' ? <StateView kind="error" hint={t('routePlans.validate.failed')} /> : null}
       {state.kind === 'ready' ? (
         <div role="status">
-          <p className={state.fail_count > 0 ? 'plan-checks__sum plan-checks__sum--warn' : 'plan-checks__sum'}>
+          <p
+            className={state.fail_count > 0 ? 'plan-checks__sum plan-checks__sum--warn' : 'plan-checks__sum'}
+          >
             {state.fail_count > 0
               ? tCount('routePlans.validate.warningCount', state.fail_count)
               : t('routePlans.validate.allPassed')}
@@ -65,10 +69,17 @@ export function PlanValidatePanel({
                 <LookupChip category="constraint_check_status" value={check.status} />
                 <span className="plan-checks__name">
                   <bdi>{check.name}</bdi>
-                  {check.detail ? <small><bdi>{check.detail}</bdi></small> : null}
+                  {check.detail ? (
+                    <small>
+                      <bdi>{check.detail}</bdi>
+                    </small>
+                  ) : null}
                 </span>
                 <span className="plan-checks__count">
-                  {fill(t('routePlans.validate.passFail'), { passed: fmtNumber(check.passed), failed: fmtNumber(check.failed) })}
+                  {fill(t('routePlans.validate.passFail'), {
+                    passed: fmtNumber(check.passed),
+                    failed: fmtNumber(check.failed),
+                  })}
                 </span>
               </li>
             ))}

@@ -8,7 +8,14 @@ import type { ChipKind } from '@/components/Chip';
 export type StatusGroup = 'failed' | 'attention' | 'moving' | 'waiting' | 'delivered' | 'closed';
 
 /** Most urgent first: also the order of the legend, the list and a cluster's ring. */
-export const STATUS_GROUPS: readonly StatusGroup[] = ['failed', 'attention', 'moving', 'waiting', 'delivered', 'closed'];
+export const STATUS_GROUPS: readonly StatusGroup[] = [
+  'failed',
+  'attention',
+  'moving',
+  'waiting',
+  'delivered',
+  'closed',
+];
 
 export const STATUS_GROUP_CHIP: Record<StatusGroup, ChipKind> = {
   failed: 'danger',

@@ -66,7 +66,12 @@ function insideWorld(view: View, aspect: number): View {
   return { x: clamp(view.x, w / 2, 1 - w / 2), y: clamp(view.y, h / 2, 1 - h / 2), w };
 }
 
-export default function ShipmentLocationMap({ point, onChange, viewport, tileProvider }: ShipmentLocationMapProps) {
+export default function ShipmentLocationMap({
+  point,
+  onChange,
+  viewport,
+  tileProvider,
+}: ShipmentLocationMapProps) {
   const t = useT();
   const hintId = useId();
   const { setSvg, width, height } = useMapSize(HEIGHT);
@@ -221,10 +226,20 @@ export default function ShipmentLocationMap({ point, onChange, viewport, tilePro
             url={tileProvider.attribution_url}
           />
           <div className="geo-point-map__controls" role="group" aria-label={t('shell.map.controls')}>
-            <button type="button" className="geo-point-map__btn" aria-label={t('shell.map.zoomIn')} onClick={() => zoom(0.5)}>
+            <button
+              type="button"
+              className="geo-point-map__btn"
+              aria-label={t('shell.map.zoomIn')}
+              onClick={() => zoom(0.5)}
+            >
               +
             </button>
-            <button type="button" className="geo-point-map__btn" aria-label={t('shell.map.zoomOut')} onClick={() => zoom(2)}>
+            <button
+              type="button"
+              className="geo-point-map__btn"
+              aria-label={t('shell.map.zoomOut')}
+              onClick={() => zoom(2)}
+            >
               −
             </button>
             <button

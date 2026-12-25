@@ -29,12 +29,21 @@ const RAW = /[0-9a-f]{8}-[0-9a-f]{4}-|\d{4}-\d{2}-\d{2}T|sha256/;
 /** Renders the screen once the tenant's zone has loaded, as the shell does. */
 function InRiyadh({ children }: { children: ReactNode }) {
   const { timeZone } = useI18n();
-  return <><TenantTimeZoneSync />{timeZone === RIYADH ? children : null}</>;
+  return (
+    <>
+      <TenantTimeZoneSync />
+      {timeZone === RIYADH ? children : null}
+    </>
+  );
 }
 
 function renderInRiyadh(ui: ReactNode) {
   return renderWithProviders(<InRiyadh>{ui}</InRiyadh>, {
-    identity: { authStatus: 'authenticated', capabilities: ['all'], scope: { tenant: { id: 'org_rashed', rank: 2 } } },
+    identity: {
+      authStatus: 'authenticated',
+      capabilities: ['all'],
+      scope: { tenant: { id: 'org_rashed', rank: 2 } },
+    },
   });
 }
 
@@ -75,7 +84,9 @@ describe('calendar days at 01:00 in Riyadh', () => {
         onClose={() => {}}
       />,
     );
-    await waitFor(() => expect(document.querySelector('#shipment-create-promised-date')).toHaveValue('2026-05-08'));
+    await waitFor(() =>
+      expect(document.querySelector('#shipment-create-promised-date')).toHaveValue('2026-05-08'),
+    );
   });
 
   it('offers reschedule days for a pickup from today, written as dates', async () => {
@@ -84,7 +95,9 @@ describe('calendar days at 01:00 in Riyadh', () => {
     const [actions] = await screen.findAllByRole('button', { name: /Row actions/i });
     await user.click(actions!);
     const item = await waitFor(() => {
-      const found = [...document.querySelectorAll<HTMLElement>('.palette__item-label')].find((el) => /Reschedule/i.test(el.textContent ?? ''));
+      const found = [...document.querySelectorAll<HTMLElement>('.palette__item-label')].find((el) =>
+        /Reschedule/i.test(el.textContent ?? ''),
+      );
       expect(found).toBeTruthy();
       return found!;
     });
@@ -101,7 +114,9 @@ describe('calendar days at 01:00 in Riyadh', () => {
     const [actions] = await screen.findAllByRole('button', { name: /Row actions/i });
     await user.click(actions!);
     const item = await waitFor(() => {
-      const found = [...document.querySelectorAll<HTMLElement>('.palette__item-label')].find((el) => /^Reschedule/i.test(el.textContent ?? ''));
+      const found = [...document.querySelectorAll<HTMLElement>('.palette__item-label')].find((el) =>
+        /^Reschedule/i.test(el.textContent ?? ''),
+      );
       expect(found).toBeTruthy();
       return found!;
     });
@@ -121,11 +136,20 @@ describe('route plans', () => {
     vi.spyOn(ds, 'ui_list_resource_v1').mockImplementation(async (key, opts) => {
       if (key === 'route_plan_delivery_wave_candidates') {
         return {
-          rows: [{
-            id: SHIPMENT, shipment_id: SHIPMENT, client_id: 'c1', branch_id: 'hub_jed', zone_id: ZONE, service_level: 'same_day',
-            promised_delivery_date: '2026-05-08', promised_window_start_at: '2026-05-08T06:00:00Z', promised_window_end_at: '2026-05-08T09:00:00Z',
-            sequence_order: 1,
-          }],
+          rows: [
+            {
+              id: SHIPMENT,
+              shipment_id: SHIPMENT,
+              client_id: 'c1',
+              branch_id: 'hub_jed',
+              zone_id: ZONE,
+              service_level: 'same_day',
+              promised_delivery_date: '2026-05-08',
+              promised_window_start_at: '2026-05-08T06:00:00Z',
+              promised_window_end_at: '2026-05-08T09:00:00Z',
+              sequence_order: 1,
+            },
+          ],
           total: 1,
         } as never;
       }
@@ -136,7 +160,9 @@ describe('route plans', () => {
 
   it('starts a new plan on today and names what it shows and creates', async () => {
     const user = userEvent.setup();
-    const create = vi.spyOn(ds, 'ui_create_route_plan_v1').mockResolvedValue({ ok: true, plan_id: SHIPMENT, status: 'draft' } as never);
+    const create = vi
+      .spyOn(ds, 'ui_create_route_plan_v1')
+      .mockResolvedValue({ ok: true, plan_id: SHIPMENT, status: 'draft' } as never);
     renderInRiyadh(<RoutePlansModule />);
     await user.click(await screen.findByRole('button', { name: /New plan/ }));
     expect(await screen.findByLabelText('Plan date')).toHaveValue('2026-05-08');
@@ -149,19 +175,30 @@ describe('route plans', () => {
 
     await user.click(within(row).getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ planned_date: '2026-05-08' })));
-    await waitFor(() => expect(getToasts().map((toast) => toast.message)).toContain('Plan created · Morning, JED Main Hub, Fri, May 8, 2026'));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ planned_date: '2026-05-08' })),
+    );
+    await waitFor(() =>
+      expect(getToasts().map((toast) => toast.message)).toContain(
+        'Plan created · Morning, JED Main Hub, Fri, May 8, 2026',
+      ),
+    );
   });
 
   it('names the plan when it is published', async () => {
     const user = userEvent.setup();
     vi.spyOn(ds, 'ui_publish_route_plan_v1').mockResolvedValue({
-      ok: true, plan_id: 'rpl_fixture_alpha', status: 'published', execution_pack_hash: 'sha256:00ff',
+      ok: true,
+      plan_id: 'rpl_fixture_alpha',
+      status: 'published',
+      execution_pack_hash: 'sha256:00ff',
     } as never);
     renderInRiyadh(<RoutePlansModule />);
     await user.click(await screen.findByText('RPL-FIX-A'));
     const publish = await waitFor(() => {
-      const found = [...document.querySelectorAll<HTMLButtonElement>('.drawer__footer button')].find((button) => button.textContent === 'Publish');
+      const found = [...document.querySelectorAll<HTMLButtonElement>('.drawer__footer button')].find(
+        (button) => button.textContent === 'Publish',
+      );
       expect(found).toBeTruthy();
       return found!;
     });
@@ -182,14 +219,22 @@ describe('names instead of ids', () => {
     const user = userEvent.setup();
     const complete = ds.ui_list_resource_complete;
     const drivers = [
-      { id: SHIPMENT, organization_id: 'org_rashed', name: 'Omar Demo', phone: '+966500000000', status: 'active' },
+      {
+        id: SHIPMENT,
+        organization_id: 'org_rashed',
+        name: 'Omar Demo',
+        phone: '+966500000000',
+        status: 'active',
+      },
       { id: ZONE, organization_id: 'org_rashed', status: 'active' },
     ];
     vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (key, opts) =>
-      key === 'drivers' ? { rows: drivers, total: 2 } as never : complete(key, opts));
+      key === 'drivers' ? ({ rows: drivers, total: 2 } as never) : complete(key, opts),
+    );
     const list = ds.ui_list_resource_v1;
     vi.spyOn(ds, 'ui_list_resource_v1').mockImplementation(async (key, opts) =>
-      key === 'drivers' ? { rows: drivers, total: 2 } as never : list(key, opts));
+      key === 'drivers' ? ({ rows: drivers, total: 2 } as never) : list(key, opts),
+    );
     renderInRiyadh(<DispatchModule />);
     const [assign] = await screen.findAllByRole('button', { name: /Assign driver/ });
     await user.click(assign!);

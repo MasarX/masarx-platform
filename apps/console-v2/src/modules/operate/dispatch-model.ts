@@ -1,13 +1,7 @@
 // dispatch-model.ts — Dispatch row contracts and pure helpers shared by the desktop panes and the phone board.
 import type { ChipKind } from '@/components/Chip';
 import type { RouteStopMapTileProvider } from '@/components/RouteStopMap';
-import {
-  getCommandRegistry,
-  getLookups,
-  lookupRow,
-  type RouteRunAssignTarget,
-  type RouteStopReassignTarget,
-} from '@/lib/api';
+import { getLookups, lookupRow, type RouteRunAssignTarget, type RouteStopReassignTarget } from '@/lib/api';
 import { englishT, englishTCount, fill, type FmtList, type Translate, type useI18n } from '@/lib/i18n';
 import { formatRunDisplayId } from '@/lib/run-display-id';
 
@@ -147,15 +141,25 @@ export function routeStopLoadScanStatus(
   tCount: ReturnType<typeof useI18n>['tCount'] = (path, count) => fill(t(`${path}.other`), { count }),
 ): { label: string; tone: ChipKind; scannedAt: string | null } {
   const count = Number(stop.load_scan_count ?? 0);
-  const rawStatus = String(stop.load_scan_status ?? '').trim().toLowerCase();
+  const rawStatus = String(stop.load_scan_status ?? '')
+    .trim()
+    .toLowerCase();
   // The caller formats the instant in the app locale.
   const last = stop.last_load_scanned_at ?? null;
 
   if (rawStatus.includes('duplicate')) {
-    return { label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'), tone: 'warn', scannedAt: last };
+    return {
+      label: count > 1 ? tCount('dispatch.loadScan.duplicateCount', count) : t('dispatch.loadScan.duplicate'),
+      tone: 'warn',
+      scannedAt: last,
+    };
   }
   if (rawStatus.includes('scanned') || rawStatus.includes('clear') || count > 0) {
-    return { label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'), tone: 'good', scannedAt: last };
+    return {
+      label: count > 1 ? tCount('dispatch.loadScan.scannedCount', count) : t('dispatch.loadScan.scanned'),
+      tone: 'good',
+      scannedAt: last,
+    };
   }
   if (rawStatus.includes('unexpected')) {
     return { label: t('dispatch.loadScan.unexpected'), tone: 'danger', scannedAt: last };
@@ -174,15 +178,18 @@ export function routeStopDeliveryOption(
   if (option?.option !== 'safe_place') return null;
   const place = nonBlankText(option.place) ?? 'other';
   return {
-    label: t('deliveryOption.safePlace', 'Safe place: {place}').replace('{place}', t(`deliveryOption.place.${place}`, place)),
+    label: t('deliveryOption.safePlace', 'Safe place: {place}').replace(
+      '{place}',
+      t(`deliveryOption.place.${place}`, place),
+    ),
     tone: 'info',
-    instruction: place === 'other' ? nonBlankText(option.instruction) ?? null : null,
+    instruction: place === 'other' ? (nonBlankText(option.instruction) ?? null) : null,
   };
 }
 
 export function objectRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : null;
 }
 
@@ -242,7 +249,8 @@ export function routeStopPodProofRequirements(
   const policy = objectRecord(policyValue);
   const requirements = objectRecord(objectRecord(policy?.requirements)?.completed);
   const photoRequired = booleanValue(requirements?.photo_required ?? requirements?.photo) ?? false;
-  const signatureRequired = booleanValue(requirements?.signature_required ?? requirements?.signature) ?? false;
+  const signatureRequired =
+    booleanValue(requirements?.signature_required ?? requirements?.signature) ?? false;
   const otpRequired = booleanValue(requirements?.otp_required ?? requirements?.otp) ?? false;
   const identityRequired = booleanValue(requirements?.identity_confirmation_required) ?? false;
   const minArtifactCount = numberValue(requirements?.min_artifact_count);
@@ -251,9 +259,7 @@ export function routeStopPodProofRequirements(
     signatureRequired ? t('dispatch.pod.signature') : null,
     otpRequired ? t('dispatch.pod.otp') : null,
     identityRequired ? t('dispatch.pod.identity') : null,
-    minArtifactCount > 0
-      ? tCount('dispatch.pod.artifactCount', minArtifactCount)
-      : null,
+    minArtifactCount > 0 ? tCount('dispatch.pod.artifactCount', minArtifactCount) : null,
   ].filter(Boolean);
   return {
     photoRequired,
@@ -333,7 +339,9 @@ export function dispatchRunDriverLabel(
 ): string {
   const directoryLabel = String(directory?.driver_label ?? '').trim();
   if (directoryLabel) return directoryLabel;
-  return driverDisplayName(run?.driver_user_id ?? directory?.driver_user_id ?? directory?.assignment_driver_user_id ?? null);
+  return driverDisplayName(
+    run?.driver_user_id ?? directory?.driver_user_id ?? directory?.assignment_driver_user_id ?? null,
+  );
 }
 
 export function nonBlankText(value: unknown): string | undefined {
@@ -352,8 +360,7 @@ export function routeRunAlternateCapacityRequest(
   run: Pick<RouteRunRow, 'metadata'> | null | undefined,
 ): RouteRunAlternateCapacityRequest | null {
   const metadata = run?.metadata;
-  const alternateCapacity =
-    metadata && typeof metadata === 'object' ? metadata.alternate_capacity : null;
+  const alternateCapacity = metadata && typeof metadata === 'object' ? metadata.alternate_capacity : null;
   if (!alternateCapacity || typeof alternateCapacity !== 'object') return null;
   const raw = alternateCapacity as Record<string, unknown>;
   const marketplaceRequestId = nonBlankText(raw.marketplace_request_id);
@@ -370,16 +377,12 @@ export function routeRunAssignmentModeIsPartner(mode: unknown): boolean {
 }
 
 export type RouteAssignmentResponseAction =
-  | 'route_runs.acknowledge_assignment'
-  | 'route_runs.accept_assignment'
-  | 'route_runs.refuse_assignment';
+  'route_runs.acknowledge_assignment' | 'route_runs.accept_assignment' | 'route_runs.refuse_assignment';
 
-export interface CommandRegistryRow extends Record<string, unknown> {
-  key: string;
-  label?: string;
-}
-
-export function routeAssignmentResponseActionLabel(action: RouteAssignmentResponseAction, t: Translate = englishT): string {
+export function routeAssignmentResponseActionLabel(
+  action: RouteAssignmentResponseAction,
+  t: Translate = englishT,
+): string {
   switch (action) {
     case 'route_runs.acknowledge_assignment':
       return t('dispatch.responseAction.acknowledge');
@@ -425,21 +428,27 @@ export function routeRunAssignmentResponseIsVisibleInDispatch(
   events: Array<Pick<RouteRunAssignmentEventRow, 'route_run_id' | 'to_status' | 'event_type'>>,
 ): boolean {
   const normalized = expectedStatus.toLowerCase();
-  return assignments.some((assignment) =>
-    assignment.route_run_id === runId &&
-    String(assignment.assignment_status ?? '').toLowerCase() === normalized,
-  ) && events.some((event) =>
-    event.route_run_id === runId &&
-    (
-      String(event.to_status ?? '').toLowerCase() === normalized ||
-      String(event.event_type ?? '').toLowerCase() === normalized
-    ),
+  return (
+    assignments.some(
+      (assignment) =>
+        assignment.route_run_id === runId &&
+        String(assignment.assignment_status ?? '').toLowerCase() === normalized,
+    ) &&
+    events.some(
+      (event) =>
+        event.route_run_id === runId &&
+        (String(event.to_status ?? '').toLowerCase() === normalized ||
+          String(event.event_type ?? '').toLowerCase() === normalized),
+    )
   );
 }
 
 export function routeStopReassignOwnerTargetForRun(
   run: Pick<RouteRunRow, 'driver_user_id' | 'vehicle_id'> | null | undefined,
-  assignment?: Pick<RouteRunAssignmentRow, 'assignment_mode' | 'driver_user_id' | 'vehicle_id' | 'partner'> | null,
+  assignment?: Pick<
+    RouteRunAssignmentRow,
+    'assignment_mode' | 'driver_user_id' | 'vehicle_id' | 'partner'
+  > | null,
   directory?: Pick<
     RouteRunDirectoryRow,
     | 'assignment_mode'
@@ -477,10 +486,7 @@ export function routeStopReassignOwnerTargetForRun(
   if (!driverId) return null;
   const driverTarget: RouteStopReassignTarget = { driver_user_id: driverId };
   const vehicleId = nonBlankText(
-    assignment?.vehicle_id ??
-      directory?.assignment_vehicle_id ??
-      run?.vehicle_id ??
-      directory?.vehicle_id,
+    assignment?.vehicle_id ?? directory?.assignment_vehicle_id ?? run?.vehicle_id ?? directory?.vehicle_id,
   );
   if (vehicleId) driverTarget.vehicle_id = vehicleId;
   return driverTarget;
@@ -585,7 +591,9 @@ export function isDriverAssignableToRouteRun(
 ): boolean {
   const targetOrgId = run?.organization_id ?? activeTenantId ?? null;
   if (targetOrgId && driver.organization_id && driver.organization_id !== targetOrgId) return false;
-  const status = String(driver.status ?? 'active').trim().toLowerCase();
+  const status = String(driver.status ?? 'active')
+    .trim()
+    .toLowerCase();
   return status === 'active';
 }
 
@@ -603,10 +611,13 @@ export function routeRunAssignTargetForDriver(
 
 export function routeRunDispatchGateFingerprint(
   run: Pick<RouteRunRow, 'id' | 'driver_user_id' | 'vehicle_id'>,
-  assignment: Pick<
-    RouteRunAssignmentRow,
-    'assignment_status' | 'assignment_version' | 'driver_user_id' | 'vehicle_id'
-  > | null | undefined,
+  assignment:
+    | Pick<
+        RouteRunAssignmentRow,
+        'assignment_status' | 'assignment_version' | 'driver_user_id' | 'vehicle_id'
+      >
+    | null
+    | undefined,
   stopFingerprint: string,
 ): string {
   return [
@@ -631,7 +642,9 @@ export function routeRunStopFingerprint(
 }
 
 export function isRouteStopExecuteTask(task: RouteStopTaskRow): boolean {
-  return (task.task_type ?? task.task_type_key) === 'route_stop_execute' && task.resource_type === 'route_stop';
+  return (
+    (task.task_type ?? task.task_type_key) === 'route_stop_execute' && task.resource_type === 'route_stop'
+  );
 }
 
 export function routeRunAssignmentIsVisibleInDispatch(
@@ -640,28 +653,29 @@ export function routeRunAssignmentIsVisibleInDispatch(
   assignments: Array<Pick<RouteRunAssignmentRow, 'route_run_id' | 'assignment_status'>>,
   tasks: Array<Pick<RouteStopTaskRow, 'task_type' | 'task_type_key' | 'resource_type' | 'resource_id'>>,
 ): boolean {
-  const hasActiveAssignment = assignments.some((assignment) =>
-    assignment.route_run_id === runId &&
-    !['cancelled', 'canceled', 'completed'].includes(String(assignment.assignment_status ?? '').toLowerCase()),
+  const hasActiveAssignment = assignments.some(
+    (assignment) =>
+      assignment.route_run_id === runId &&
+      !['cancelled', 'canceled', 'completed'].includes(
+        String(assignment.assignment_status ?? '').toLowerCase(),
+      ),
   );
   if (!hasActiveAssignment) return false;
   if (stopIds.length === 0) return true;
   const executableStopIds = new Set(
     tasks
-      .filter((task) =>
-        (task.task_type ?? task.task_type_key) === 'route_stop_execute' &&
-        task.resource_type === 'route_stop' &&
-        typeof task.resource_id === 'string',
+      .filter(
+        (task) =>
+          (task.task_type ?? task.task_type_key) === 'route_stop_execute' &&
+          task.resource_type === 'route_stop' &&
+          typeof task.resource_id === 'string',
       )
       .map((task) => task.resource_id as string),
   );
   return stopIds.every((stopId) => executableStopIds.has(stopId));
 }
 
-export function fieldopsReassignRequestsForRun(
-  runId: string,
-  tasks: RouteStopTaskRow[],
-): RouteStopTaskRow[] {
+export function fieldopsReassignRequestsForRun(runId: string, tasks: RouteStopTaskRow[]): RouteStopTaskRow[] {
   return tasks
     .filter((task) => {
       const metadata = objectRecord(task.metadata) ?? {};
@@ -672,8 +686,7 @@ export function fieldopsReassignRequestsForRun(
       if (status === 'completed' || status === 'canceled' || status === 'cancelled') return false;
       if (booleanValue(metadata.mobile_v2_reassign_request) !== true) return false;
       return (
-        nonBlankText(metadata.source_route_run_id) === runId ||
-        nonBlankText(metadata.route_run_id) === runId
+        nonBlankText(metadata.source_route_run_id) === runId || nonBlankText(metadata.route_run_id) === runId
       );
     })
     .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')));
@@ -685,31 +698,39 @@ export function routeRunAlternateCapacityIsVisibleInDispatch(
     Pick<RouteRunAssignmentRow, 'route_run_id' | 'assignment_status' | 'assignment_mode' | 'partner'>
   >,
   directoryRows: Array<
-    Pick<RouteRunDirectoryRow, 'id' | 'assignment_mode' | 'partner_name' | 'is_partner_run' | 'partner_payload'>
+    Pick<
+      RouteRunDirectoryRow,
+      'id' | 'assignment_mode' | 'partner_name' | 'is_partner_run' | 'partner_payload'
+    >
   >,
 ): boolean {
-  const assignment = assignments.find((row) =>
-    row.route_run_id === runId &&
-    row.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE &&
-    !['cancelled', 'canceled', 'completed', 'refused'].includes(String(row.assignment_status ?? '').toLowerCase()),
+  const assignment = assignments.find(
+    (row) =>
+      row.route_run_id === runId &&
+      row.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE &&
+      !['cancelled', 'canceled', 'completed', 'refused'].includes(
+        String(row.assignment_status ?? '').toLowerCase(),
+      ),
   );
   if (!assignment) return false;
-  const assignmentPartner = assignment.partner && typeof assignment.partner === 'object'
-    ? assignment.partner as Record<string, unknown>
-    : null;
+  const assignmentPartner =
+    assignment.partner && typeof assignment.partner === 'object'
+      ? (assignment.partner as Record<string, unknown>)
+      : null;
   const directory = directoryRows.find((row) => row.id === runId);
-  const directoryPartner = directory?.partner_payload && typeof directory.partner_payload === 'object'
-    ? directory.partner_payload as Record<string, unknown>
-    : null;
+  const directoryPartner =
+    directory?.partner_payload && typeof directory.partner_payload === 'object'
+      ? (directory.partner_payload as Record<string, unknown>)
+      : null;
   return (
     directory?.assignment_mode === ALTERNATE_CAPACITY_ASSIGNMENT_MODE &&
     (directory.is_partner_run === true || routeRunAssignmentModeIsPartner(directory.assignment_mode)) &&
     Boolean(
       nonBlankText(directory.partner_name) ||
-        nonBlankText(directoryPartner?.partner_name) ||
-        nonBlankText(directoryPartner?.partner_id) ||
-        nonBlankText(assignmentPartner?.partner_name) ||
-        nonBlankText(assignmentPartner?.partner_id),
+      nonBlankText(directoryPartner?.partner_name) ||
+      nonBlankText(directoryPartner?.partner_id) ||
+      nonBlankText(assignmentPartner?.partner_name) ||
+      nonBlankText(assignmentPartner?.partner_id),
     )
   );
 }
@@ -752,9 +773,10 @@ export function statusTone(category: string, value: unknown): string {
 }
 
 export function taskActionNextStatus(kind: string): string {
-  const row = lookupRow('task_action_kind', kind) as
-    | { next_status?: string; metadata?: { next_status?: string } }
-    | null;
+  const row = lookupRow('task_action_kind', kind) as {
+    next_status?: string;
+    metadata?: { next_status?: string };
+  } | null;
   return row?.next_status ?? row?.metadata?.next_status ?? '';
 }
 
@@ -779,7 +801,10 @@ export function defaultLookupValue(category: string): string {
 }
 
 export function parseBoxNumbers(raw: string): number[] | undefined {
-  const tokens = raw.split(/[,\s]+/).map((token) => token.trim()).filter(Boolean);
+  const tokens = raw
+    .split(/[,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
   if (!tokens.length) return undefined;
   return tokens.map((token) => {
     const n = Number(token);
@@ -796,7 +821,9 @@ export function cleanOptionalText(raw: string | null | undefined): string | null
 }
 
 export function sanitizeLast4(raw: string | null | undefined): string | null {
-  const value = String(raw ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  const value = String(raw ?? '')
+    .replace(/[^0-9A-Za-z]/g, '')
+    .toUpperCase();
   return value ? value.slice(-4) : null;
 }
 
@@ -850,7 +877,13 @@ export function routeStopCodPreview(
   paymentAmount?: string,
   receiptContext?: string,
   t: Translate = englishT,
-): { label: string; tone: ChipKind; varianceAmount: number; discrepancyKind: string; hasDiscrepancy: boolean } {
+): {
+  label: string;
+  tone: ChipKind;
+  varianceAmount: number;
+  discrepancyKind: string;
+  hasDiscrepancy: boolean;
+} {
   const expected = Number(expectedCod ?? 0);
   const iso = String(currency ?? '').trim() || 'COD'; // i18n-literal-ok: currency code placeholder
   if (!Number.isFinite(expected) || expected <= 0) {
@@ -914,10 +947,13 @@ export function routeStopCodPreview(
     };
   }
   return {
-    label: fill(t(discrepancyKind === 'shortfall' ? 'dispatch.cod.shortfall' : 'dispatch.cod.overCollection'), {
-      iso,
-      amount: Math.abs(varianceAmount),
-    }),
+    label: fill(
+      t(discrepancyKind === 'shortfall' ? 'dispatch.cod.shortfall' : 'dispatch.cod.overCollection'),
+      {
+        iso,
+        amount: Math.abs(varianceAmount),
+      },
+    ),
     tone: 'danger',
     varianceAmount,
     discrepancyKind,
@@ -975,7 +1011,9 @@ export function buildRouteStopCloseoutPayload(args: RouteStopCloseoutPayloadArgs
   const paymentMethod = cleanOptionalText(args.paymentMethod);
   const receiptContext = cleanOptionalText(args.receiptContext);
   const hasExpectedCod = expectedCod > 0;
-  const hasPaymentInput = Boolean(paymentOutcome || paymentMethod || cleanOptionalText(args.paymentAmount) || receiptContext);
+  const hasPaymentInput = Boolean(
+    paymentOutcome || paymentMethod || cleanOptionalText(args.paymentAmount) || receiptContext,
+  );
   const isFailedAttempt = Boolean(failureReason);
   if (!hasExpectedCod && hasPaymentInput) {
     throw new Error('COD payment details are only allowed when this stop has expected COD');
@@ -988,43 +1026,52 @@ export function buildRouteStopCloseoutPayload(args: RouteStopCloseoutPayloadArgs
     if (amount == null) throw new Error('Collected amount is required when COD is collected');
     if (!receiptContext) throw new Error('Receipt context is required when COD is collected');
   }
-  const varianceAmount = !isFailedAttempt && hasExpectedCod ? expectedCod - (paymentOutcome === 'collected' ? amount ?? 0 : 0) : 0;
+  const varianceAmount =
+    !isFailedAttempt && hasExpectedCod
+      ? expectedCod - (paymentOutcome === 'collected' ? (amount ?? 0) : 0)
+      : 0;
   const discrepancyKind = paymentOutcome ? paymentDiscrepancyKind(paymentOutcome, varianceAmount) : null;
-  const failedAttemptPaymentCollection = isFailedAttempt && hasExpectedCod
-    ? {
-        required: true,
-        outcome: 'refused',
-        method: null,
-        expected_amount: expectedCod,
-        collected_amount: 0,
-        variance_amount: expectedCod,
-        has_discrepancy: true,
-        discrepancy_kind: 'refused',
-        currency: args.currency ?? null,
-        receipt_context: receiptContext,
-      }
-    : null;
-  const paymentCollection = failedAttemptPaymentCollection ?? (!isFailedAttempt && hasExpectedCod
-    ? {
-        required: true,
-        outcome: paymentOutcome,
-        method: paymentOutcome === 'collected' ? paymentMethod : null,
-        expected_amount: expectedCod,
-        collected_amount: paymentOutcome === 'collected' ? amount ?? 0 : 0,
-        variance_amount: varianceAmount,
-        has_discrepancy: paymentOutcome === 'refused' || varianceAmount !== 0,
-        discrepancy_kind: discrepancyKind,
-        currency: args.currency ?? null,
-        receipt_context: receiptContext,
-      }
-    : null);
+  const failedAttemptPaymentCollection =
+    isFailedAttempt && hasExpectedCod
+      ? {
+          required: true,
+          outcome: 'refused',
+          method: null,
+          expected_amount: expectedCod,
+          collected_amount: 0,
+          variance_amount: expectedCod,
+          has_discrepancy: true,
+          discrepancy_kind: 'refused',
+          currency: args.currency ?? null,
+          receipt_context: receiptContext,
+        }
+      : null;
+  const paymentCollection =
+    failedAttemptPaymentCollection ??
+    (!isFailedAttempt && hasExpectedCod
+      ? {
+          required: true,
+          outcome: paymentOutcome,
+          method: paymentOutcome === 'collected' ? paymentMethod : null,
+          expected_amount: expectedCod,
+          collected_amount: paymentOutcome === 'collected' ? (amount ?? 0) : 0,
+          variance_amount: varianceAmount,
+          has_discrepancy: paymentOutcome === 'refused' || varianceAmount !== 0,
+          discrepancy_kind: discrepancyKind,
+          currency: args.currency ?? null,
+          receipt_context: receiptContext,
+        }
+      : null);
 
   const handoverMode = cleanOptionalText(args.handoverMode);
   const recipientName = cleanOptionalText(args.recipientName);
   const recipientClass = cleanOptionalText(args.recipientClass);
   const recipientIdentityKind = cleanOptionalText(args.recipientIdentityKind);
   const recipientIdentityLast4 = sanitizeLast4(args.recipientIdentityLast4);
-  if ((recipientIdentityKind && !recipientIdentityLast4) || (!recipientIdentityKind && recipientIdentityLast4)) {
+  if (
+    (recipientIdentityKind && !recipientIdentityLast4) ||
+    (!recipientIdentityKind && recipientIdentityLast4)
+  ) {
     throw new Error('Recipient identity proof requires both identity type and last 4');
   }
   const otpLast4 = sanitizeLast4(args.otpLast4);
@@ -1032,7 +1079,9 @@ export function buildRouteStopCloseoutPayload(args: RouteStopCloseoutPayloadArgs
   const photoArtifactId = parseOptionalUuid(args.photoArtifactId, 'Photo artifact ID');
   const requiresSignature = Boolean(args.handoverModeRow?.metadata?.requires_signature);
   if (!isFailedAttempt && requiresSignature && !signatureArtifactId) {
-    throw new Error(`${args.handoverModeRow?.label ?? handoverMode ?? 'Selected handover mode'} requires a signature artifact ID`);
+    throw new Error(
+      `${args.handoverModeRow?.label ?? handoverMode ?? 'Selected handover mode'} requires a signature artifact ID`,
+    );
   }
   const artifactIds = [signatureArtifactId, photoArtifactId].filter(Boolean) as string[];
   const capturedAt = cleanOptionalText(args.capturedAt);
@@ -1122,15 +1171,22 @@ export function buildRouteStopCloseoutPayload(args: RouteStopCloseoutPayloadArgs
   return { payload, deliveryCompletion, paymentCollection };
 }
 
-export function routeStopCloseoutDisabledReason(args: {
-  task: unknown | null | undefined;
-  departureConfirmedAt: string | null | undefined;
-  pending?: boolean;
-}, t: Translate = englishT): string | null {
+export function routeStopCloseoutDisabledReason(
+  args: {
+    task: unknown | null | undefined;
+    departureConfirmedAt: string | null | undefined;
+    pending?: boolean;
+  },
+  t: Translate = englishT,
+): string | null {
   if (!args.task) return t('dispatch.closeoutReason.notReady');
-  const status = String((args.task as Record<string, unknown>).status ?? '').trim().toLowerCase();
-  if (['completed', 'closed', 'resolved', 'done'].includes(status)) return t('dispatch.closeoutReason.alreadyClosed');
-  if (['cancelled', 'canceled', 'void', 'rejected'].includes(status)) return t('dispatch.closeoutReason.notActionable');
+  const status = String((args.task as Record<string, unknown>).status ?? '')
+    .trim()
+    .toLowerCase();
+  if (['completed', 'closed', 'resolved', 'done'].includes(status))
+    return t('dispatch.closeoutReason.alreadyClosed');
+  if (['cancelled', 'canceled', 'void', 'rejected'].includes(status))
+    return t('dispatch.closeoutReason.notActionable');
   if (!args.departureConfirmedAt) return t('dispatch.closeoutReason.confirmDeparture');
   if (args.pending) return t('dispatch.closeoutReason.saving');
   return null;
@@ -1138,7 +1194,10 @@ export function routeStopCloseoutDisabledReason(args: {
 
 // W14-1 — prefer the directory's projected `run_display_id`; fall back to the
 // same shared formatter the projection uses so the chip never changes shape.
-export function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirectoryRow | null | undefined): string {
+export function routeRunDirectoryDisplayId(
+  id: string,
+  directory: RouteRunDirectoryRow | null | undefined,
+): string {
   const projected = typeof directory?.run_display_id === 'string' ? directory.run_display_id.trim() : '';
   return projected || formatRunDisplayId(id);
 }
@@ -1150,36 +1209,49 @@ export function routeRunDirectoryDisplayId(id: string, directory: RouteRunDirect
 // error StateView instead of substituting a literal limit.
 
 export function shipmentShortLabel(id: string | null | undefined, t: Translate = englishT): string {
-  const suffix = String(id ?? '').slice(-6).toUpperCase();
+  const suffix = String(id ?? '')
+    .slice(-6)
+    .toUpperCase();
   return suffix ? fill(t('dispatch.shipmentShort'), { suffix }) : t('dispatch.shipmentBare');
 }
 
 export function dispatchReadErrorMessage(reason: unknown, t: Translate = englishT): string {
-  return reason instanceof Error && reason.message
-    ? reason.message
-    : t('dispatch.readError');
+  return reason instanceof Error && reason.message ? reason.message : t('dispatch.readError');
 }
 
-export function dispatchMutationErrorMessage(reason: unknown, fallback: string, t: Translate, fmtList: FmtList): string {
+export function dispatchMutationErrorMessage(
+  reason: unknown,
+  fallback: string,
+  t: Translate,
+  fmtList: FmtList,
+): string {
   const message = reason instanceof Error ? reason.message : String(reason ?? '');
   const departureScanOutMessage = dispatchDepartureScanOutErrorMessage(message, t, fmtList);
   if (departureScanOutMessage) return departureScanOutMessage;
-  return reason instanceof Error && reason.message
-    ? reason.message
-    : fallback;
+  return reason instanceof Error && reason.message ? reason.message : fallback;
 }
 
-export function dispatchDepartureScanOutErrorMessage(message: string, t: Translate, fmtList: FmtList): string | null {
+export function dispatchDepartureScanOutErrorMessage(
+  message: string,
+  t: Translate,
+  fmtList: FmtList,
+): string | null {
   const missing = dispatchBracketedValues(message, 'missing_route_stop_ids');
   const duplicate = dispatchBracketedValues(message, 'duplicate_route_stop_ids');
   const unexpected = dispatchBracketedValues(message, 'unexpected_barcodes');
   if (!missing.length && !duplicate.length && !unexpected.length) return null;
   const details = [
     missing.length ? fill(t('dispatch.departureBlocked.missingStops'), { ids: fmtList(missing) }) : null,
-    duplicate.length ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: fmtList(duplicate) }) : null,
-    unexpected.length ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: fmtList(unexpected) }) : null,
+    duplicate.length
+      ? fill(t('dispatch.departureBlocked.duplicateStops'), { ids: fmtList(duplicate) })
+      : null,
+    unexpected.length
+      ? fill(t('dispatch.departureBlocked.unexpectedBarcodes'), { ids: fmtList(unexpected) })
+      : null,
   ].filter(Boolean);
-  return fill(t('dispatch.departureBlocked.message'), { details: details.join(t('dispatch.departureBlocked.separator')) });
+  return fill(t('dispatch.departureBlocked.message'), {
+    details: details.join(t('dispatch.departureBlocked.separator')),
+  });
 }
 
 export function dispatchBracketedValues(message: string, key: string): string[] {
@@ -1188,7 +1260,12 @@ export function dispatchBracketedValues(message: string, key: string): string[] 
   if (!match) return [];
   return match[1]
     .split(',')
-    .map((part) => part.trim().replace(/^["']|["']$/g, '').trim())
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^["']|["']$/g, '')
+        .trim(),
+    )
     .filter(Boolean);
 }
 
@@ -1250,7 +1327,9 @@ export function routeStopResult(
 ): RouteStopResult | null {
   const state = String(stop.metadata?.closeout?.state ?? '').toLowerCase();
   if (state in STOP_RESULT_TONES) return state as RouteStopResult;
-  const status = String(task?.status ?? '').trim().toLowerCase();
+  const status = String(task?.status ?? '')
+    .trim()
+    .toLowerCase();
   return ['completed', 'closed', 'resolved', 'done'].includes(status) ? 'closed' : null;
 }
 
@@ -1319,6 +1398,8 @@ export function filterRunViews(
     if (filter === 'toDepart' && (view.departed || routeRunIsFinished(view.run))) return false;
     if (filter === 'atRisk' && view.run.status !== 'at_risk') return false;
     if (filter === 'partner' && !view.partnerOwned) return false;
-    return !needle || [view.label, view.owner, view.vehicle, view.run.id].join(' ').toLowerCase().includes(needle);
+    return (
+      !needle || [view.label, view.owner, view.vehicle, view.run.id].join(' ').toLowerCase().includes(needle)
+    );
   });
 }

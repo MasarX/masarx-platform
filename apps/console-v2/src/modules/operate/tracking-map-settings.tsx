@@ -35,7 +35,11 @@ export interface MapPolicyValue {
   zoom_padding?: { lat?: number; lng?: number };
 }
 
-function settingRows(value: unknown, t: Translate, tCount: TranslateCount): Array<{ key: string; value: string }> {
+function settingRows(
+  value: unknown,
+  t: Translate,
+  tCount: TranslateCount,
+): Array<{ key: string; value: string }> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
   return Object.entries(value as Record<string, unknown>)
     .slice(0, 8)
@@ -52,7 +56,11 @@ export function operatorLabel(value: unknown, fallback: string, t: Translate = e
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
-function settingValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
+function settingValue(
+  value: unknown,
+  t: Translate = englishT,
+  tCount: TranslateCount = englishTCount,
+): string {
   if (value == null || value === '') return t('trackingMap.notSet');
   if (typeof value === 'boolean') return value ? t('trackingMap.enabled') : t('trackingMap.disabled');
   if (typeof value === 'number') return String(value);
@@ -63,7 +71,10 @@ function settingValue(value: unknown, t: Translate = englishT, tCount: Translate
 
 export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
   const { t, tCount } = useI18n();
-  const { data: policy } = useResolveSettings('map_policy', tenantId ? { organization_id: tenantId } : undefined);
+  const { data: policy } = useResolveSettings(
+    'map_policy',
+    tenantId ? { organization_id: tenantId } : undefined,
+  );
   const proposeSettings = useProposeSettingsChange();
   const value = (policy?.value as MapPolicyValue | undefined) ?? {};
   const clustering = value.clustering ?? {};
@@ -91,7 +102,10 @@ export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
         dryRun: false,
         justification: `Operator toggled clustering ${nextEnabled ? 'on' : 'off'} from /operate/tracking-map`,
       });
-      pushToast(t(nextEnabled ? 'trackingMap.toast.clusteringEnabled' : 'trackingMap.toast.clusteringDisabled'), 'good');
+      pushToast(
+        t(nextEnabled ? 'trackingMap.toast.clusteringEnabled' : 'trackingMap.toast.clusteringDisabled'),
+        'good',
+      );
     } catch {
       pushToast(t('trackingMap.toast.clusteringFailed'), 'danger');
     }
@@ -103,11 +117,17 @@ export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
       <div className="tracking-map-settings__group">
         <div>
           <strong>{t('trackingMap.pills.category')}</strong>{' '}
-          <Chip size="xs" kind={enabled ? 'good' : 'warn'} label={t(enabled ? 'trackingMap.enabled' : 'trackingMap.disabled')} />
+          <Chip
+            size="xs"
+            kind={enabled ? 'good' : 'warn'}
+            label={t(enabled ? 'trackingMap.enabled' : 'trackingMap.disabled')}
+          />
           <p className="state__hint">{t('trackingMap.pills.hint')}</p>
         </div>
         <Button
-          label={t(enabled ? 'trackingMap.actions.disableClustering' : 'trackingMap.actions.enableClustering')}
+          label={t(
+            enabled ? 'trackingMap.actions.disableClustering' : 'trackingMap.actions.enableClustering',
+          )}
           capability={CAP.SETTINGS_WRITE}
           disabled={proposeSettings.isPending}
           onClick={() => void toggleClustering()}
@@ -115,7 +135,10 @@ export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
       </div>
       {policy ? (
         <div className="tracking-map-settings__source">
-          <ScopePill scopeType={policy.resolved_from} scopeId={policy.resolved_from === 'tenant' ? (tenantId ?? '') : 'global'} />
+          <ScopePill
+            scopeType={policy.resolved_from}
+            scopeId={policy.resolved_from === 'tenant' ? (tenantId ?? '') : 'global'}
+          />
           <Chip size="xs" kind="info" label={t('trackingMap.policy.applied')} />
         </div>
       ) : null}
@@ -124,8 +147,12 @@ export function MapSettingsPanel({ tenantId }: { tenantId: string | null }) {
       <dl className="card tracking-map-settings__values">
         {settingRows(value, t, tCount).map((row) => (
           <div key={row.key}>
-            <dt><bdi>{operatorLabel(row.key, t('trackingMap.notSet'), t)}</bdi></dt>
-            <dd><bdi>{row.value}</bdi></dd>
+            <dt>
+              <bdi>{operatorLabel(row.key, t('trackingMap.notSet'), t)}</bdi>
+            </dt>
+            <dd>
+              <bdi>{row.value}</bdi>
+            </dd>
           </div>
         ))}
       </dl>

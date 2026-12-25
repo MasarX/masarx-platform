@@ -39,10 +39,10 @@ function pickupWaveErrorMessage(error: unknown): string {
   if (typeof error === 'string') return error;
   if (isRecord(error)) {
     return (
-      nonEmptyString(error.message)
-      ?? nonEmptyString(error.error_description)
-      ?? nonEmptyString(error.code)
-      ?? JSON.stringify(error)
+      nonEmptyString(error.message) ??
+      nonEmptyString(error.error_description) ??
+      nonEmptyString(error.code) ??
+      JSON.stringify(error)
     );
   }
   return 'unknown error';
@@ -52,16 +52,15 @@ function createPickupWaveEnvelopeError(rec: CreatePickupWaveResult): string | nu
   if (rec.error != null) return pickupWaveErrorMessage(rec.error);
   if (rec.ok === false) {
     return (
-      nonEmptyString(rec.message)
-      ?? nonEmptyString(rec.error_code)
-      ?? nonEmptyString(rec.code)
-      ?? 'ok=false'
+      nonEmptyString(rec.message) ?? nonEmptyString(rec.error_code) ?? nonEmptyString(rec.code) ?? 'ok=false'
     );
   }
   return null;
 }
 
-export async function createPickupWaveStrict(payload: unknown): Promise<CreatePickupWaveResult & { wave_id: string }> {
+export async function createPickupWaveStrict(
+  payload: unknown,
+): Promise<CreatePickupWaveResult & { wave_id: string }> {
   const res = (await api.create_pickup_wave_v1(payload)) as unknown;
   if (!isRecord(res)) {
     throw new Error('invalid response');
@@ -73,17 +72,19 @@ export async function createPickupWaveStrict(payload: unknown): Promise<CreatePi
     throw new Error(envelopeError);
   }
   const waveId =
-    nonEmptyString(body.wave_id)
-    ?? nonEmptyString(body.route_run_id)
-    ?? nonEmptyString(rec.wave_id)
-    ?? nonEmptyString(rec.route_run_id);
+    nonEmptyString(body.wave_id) ??
+    nonEmptyString(body.route_run_id) ??
+    nonEmptyString(rec.wave_id) ??
+    nonEmptyString(rec.route_run_id);
   if (!waveId) {
     throw new Error('response missing route_run_id');
   }
   return { ...rec, ...body, wave_id: waveId };
 }
 
-export async function createPickupRequestStrict(payload: unknown): Promise<CreatePickupRequestResult & { shipment_id: string }> {
+export async function createPickupRequestStrict(
+  payload: unknown,
+): Promise<CreatePickupRequestResult & { shipment_id: string }> {
   const res = (await api.create_pickup_request_v1(payload)) as unknown;
   if (!isRecord(res)) {
     throw new Error('invalid response');
@@ -94,9 +95,7 @@ export async function createPickupRequestStrict(payload: unknown): Promise<Creat
   if (envelopeError) {
     throw new Error(envelopeError);
   }
-  const shipmentId =
-    nonEmptyString(body.shipment_id)
-    ?? nonEmptyString(rec.shipment_id);
+  const shipmentId = nonEmptyString(body.shipment_id) ?? nonEmptyString(rec.shipment_id);
   if (!shipmentId) {
     throw new Error('response missing shipment_id');
   }

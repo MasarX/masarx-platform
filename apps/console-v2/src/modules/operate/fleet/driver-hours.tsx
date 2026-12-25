@@ -18,9 +18,13 @@ function limitClock(minutes: number): string {
   return minutes % 60 === 0 ? String(minutes / 60) : clock(minutes);
 }
 
-function minutesCounted(segments: DutySegment[], flag: 'counts_for_drive_time' | 'counts_for_on_duty'): number {
+function minutesCounted(
+  segments: DutySegment[],
+  flag: 'counts_for_drive_time' | 'counts_for_on_duty',
+): number {
   return segments.reduce(
-    (sum, segment) => lookupRow('duty_status', segment.type)?.metadata?.[flag] === true ? sum + segment.durationMinutes : sum,
+    (sum, segment) =>
+      lookupRow('duty_status', segment.type)?.metadata?.[flag] === true ? sum + segment.durationMinutes : sum,
     0,
   );
 }
@@ -31,8 +35,7 @@ export function DriverHoursCell({ driverId, state }: { driverId: string; state?:
   // Limits and the warning point come only from driver_safety_policy; a missing one is shown, never assumed.
   const policy = useResolveSettings('driver_safety_policy', undefined);
   const value = policy.data?.value as
-    | { hos_limits?: { daily?: { driving: number; on_duty: number } }; hos_warn_pct?: number }
-    | undefined;
+    { hos_limits?: { daily?: { driving: number; on_duty: number } }; hos_warn_pct?: number } | undefined;
   const limits = value?.hos_limits?.daily;
   const warnPct = value?.hos_warn_pct;
   const today = hours.data?.today ?? [];
@@ -40,10 +43,17 @@ export function DriverHoursCell({ driverId, state }: { driverId: string; state?:
   if (today.length === 0 || policy.isLoading) {
     if (!state) return <>—</>;
     const row = lookupRow('driver_hours_of_service_state', state);
-    return <Chip size="xs" label={row?.label ?? humanizeToken(state)} kind={(row?.tone as ChipKind | undefined) ?? 'neutral'} />;
+    return (
+      <Chip
+        size="xs"
+        label={row?.label ?? humanizeToken(state)}
+        kind={(row?.tone as ChipKind | undefined) ?? 'neutral'}
+      />
+    );
   }
   if (!limits) return <Chip size="xs" kind="danger" label={t('fleetDrivers.hos.dailyLimitsMissing')} />;
-  if (typeof warnPct !== 'number') return <Chip size="xs" kind="danger" label={t('fleetDrivers.hos.warnMissing')} />;
+  if (typeof warnPct !== 'number')
+    return <Chip size="xs" kind="danger" label={t('fleetDrivers.hos.warnMissing')} />;
 
   const driving = minutesCounted(today, 'counts_for_drive_time');
   const onDuty = minutesCounted(today, 'counts_for_on_duty');

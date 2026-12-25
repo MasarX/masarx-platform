@@ -39,10 +39,7 @@ function operatorShipmentCreateErrorMessage(error: unknown, t: Translate = engli
   if (/address amendment failed|geocode|address/i.test(message)) {
     return t('shipments.create.addressVerificationFailedCheckThe');
   }
-  return sanitizeOperatorMessage(
-    message,
-    t('shipments.create.shipmentCouldNotBeCreated'),
-  );
+  return sanitizeOperatorMessage(message, t('shipments.create.shipmentCouldNotBeCreated'));
 }
 
 /** The point on the map, once both typed coordinates are usable. */
@@ -50,7 +47,8 @@ function pointFrom(latitude: string, longitude: string): LocationPoint | null {
   if (!latitude.trim() || !longitude.trim()) return null;
   const lat = Number(latitude);
   const lng = Number(longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
+    return null;
   return { lat, lng };
 }
 
@@ -120,15 +118,12 @@ export function CreateShipmentDialog({
     (tenantCurrencyPolicy.data?.value as { iso_code?: string } | undefined)?.iso_code ?? '';
   const mapPolicy = useResolveSettings('map_policy', tenantId ? { organization_id: tenantId } : undefined);
   const mapPolicyValue = mapPolicy.data?.value as
-    | { tile_provider?: MapTileProvider; default_viewport?: MapBounds }
-    | undefined;
+    { tile_provider?: MapTileProvider; default_viewport?: MapBounds } | undefined;
   const phoneCountryPolicy = useResolveSettings(
     'tenant_phone_country_code',
     tenantId ? { organization_id: tenantId } : undefined,
   );
-  const phoneCountryValue = phoneCountryPolicy.data?.value as
-    | { e164_prefix?: string }
-    | undefined;
+  const phoneCountryValue = phoneCountryPolicy.data?.value as { e164_prefix?: string } | undefined;
   const recipientPhonePlaceholder = phoneCountryValue?.e164_prefix
     ? `${phoneCountryValue.e164_prefix}5XXXXXXXX`
     : '+E.164';
@@ -249,10 +244,7 @@ export function CreateShipmentDialog({
     sender_id?: string;
     client_id?: string | null;
     status?: string | null;
-  }>(
-    senderFilter ? 'sender_summary' : 'senders',
-    senderFilter,
-  );
+  }>(senderFilter ? 'sender_summary' : 'senders', senderFilter);
   const recipientsQuery = useCompleteResourceList<{
     id: string;
     name: string;
@@ -273,11 +265,7 @@ export function CreateShipmentDialog({
       external_id?: string | null;
     }>;
   } | null>(() => {
-    if (
-      clientsQuery.isLoading ||
-      sendersQuery.isLoading ||
-      recipientsQuery.isLoading
-    ) {
+    if (clientsQuery.isLoading || sendersQuery.isLoading || recipientsQuery.isLoading) {
       return null;
     }
     return {
@@ -297,10 +285,7 @@ export function CreateShipmentDialog({
     recipientsQuery.data,
   ]);
   const shipmentDefaultsError =
-    offeringsQuery.error ??
-    clientsQuery.error ??
-    sendersQuery.error ??
-    recipientsQuery.error;
+    offeringsQuery.error ?? clientsQuery.error ?? sendersQuery.error ?? recipientsQuery.error;
   const [err, setErrState] = useState<{ message: string; field?: string } | null>(null);
   const setErr = (message: string, field?: string) => setErrState(message ? { message, field } : null);
   // Names the field an error belongs to; the effect below moves focus there.
@@ -311,8 +296,7 @@ export function CreateShipmentDialog({
   const selectedClientId = formState.client_id || clientParam || '';
   const activeSenderStatus = lookupDefaultValue('sender_status');
   const newRecipientReady =
-    recipientDraft.name.trim().length > 0 &&
-    recipientDraft.phone_number.trim().length > 0;
+    recipientDraft.name.trim().length > 0 && recipientDraft.phone_number.trim().length > 0;
   const availableSenders = useMemo(() => {
     const rows = seedRows?.senders ?? [];
     const clientRows =
@@ -337,30 +321,28 @@ export function CreateShipmentDialog({
     const phone = normalizePhoneForMatch(recipientDraft.phone_number);
     const externalId = recipientDraft.external_id.trim().toLowerCase();
     if (!phone && !externalId) return null;
-    return availableRecipients.find((recipient) => {
-      const recipientPhone = normalizePhoneForMatch(recipient.phone_number ?? recipient.phone ?? '');
-      const recipientExternalId = String(recipient.external_id ?? '').trim().toLowerCase();
-      return Boolean(
-        (phone && recipientPhone && recipientPhone === phone) ||
-        (externalId && recipientExternalId && recipientExternalId === externalId),
-      );
-    }) ?? null;
-  }, [
-    availableRecipients,
-    recipientDraft.external_id,
-    recipientDraft.phone_number,
-    recipientMode,
-  ]);
+    return (
+      availableRecipients.find((recipient) => {
+        const recipientPhone = normalizePhoneForMatch(recipient.phone_number ?? recipient.phone ?? '');
+        const recipientExternalId = String(recipient.external_id ?? '')
+          .trim()
+          .toLowerCase();
+        return Boolean(
+          (phone && recipientPhone && recipientPhone === phone) ||
+          (externalId && recipientExternalId && recipientExternalId === externalId),
+        );
+      }) ?? null
+    );
+  }, [availableRecipients, recipientDraft.external_id, recipientDraft.phone_number, recipientMode]);
   const visibleRecipientOptions = useMemo(() => {
     const needle = recipientSearch.trim().toLowerCase();
     if (!needle) return availableRecipients;
     return availableRecipients.filter((recipient) =>
-      [
-        recipient.name,
-        recipient.phone_number,
-        recipient.phone,
-        recipient.external_id,
-      ].some((value) => String(value ?? '').toLowerCase().includes(needle)),
+      [recipient.name, recipient.phone_number, recipient.phone, recipient.external_id].some((value) =>
+        String(value ?? '')
+          .toLowerCase()
+          .includes(needle),
+      ),
     );
   }, [availableRecipients, recipientSearch]);
   const recipientOptions = useMemo(() => {
@@ -371,9 +353,7 @@ export function CreateShipmentDialog({
     const selected = availableRecipients.find((recipient) => recipient.id === formState.recipient_id);
     return selected ? [selected, ...visibleRecipientOptions] : visibleRecipientOptions;
   }, [availableRecipients, formState.recipient_id, visibleRecipientOptions]);
-  const recipientReady = recipientMode === 'new'
-    ? newRecipientReady
-    : !!formState.recipient_id;
+  const recipientReady = recipientMode === 'new' ? newRecipientReady : !!formState.recipient_id;
 
   function selectExistingRecipient(recipientId: string) {
     setDryRunPreview(null);
@@ -442,10 +422,7 @@ export function CreateShipmentDialog({
     setRecipientDraft((prev) => ({ ...prev, [key]: value }));
   }
 
-  function updateAddressDraft<K extends keyof typeof addressDraft>(
-    key: K,
-    value: (typeof addressDraft)[K],
-  ) {
+  function updateAddressDraft<K extends keyof typeof addressDraft>(key: K, value: (typeof addressDraft)[K]) {
     setErr('');
     setDryRunPreview(null);
     setAddressDraft((prev) => ({ ...prev, [key]: value }));
@@ -481,7 +458,12 @@ export function CreateShipmentDialog({
       return;
     }
     if (!formState.sender_id) {
-      fail('shipment-create-sender', availableSenders.length === 0 ? t('shipments.create.noActiveSenderIsAvailable') : t('shipments.create.senderIsRequired'));
+      fail(
+        'shipment-create-sender',
+        availableSenders.length === 0
+          ? t('shipments.create.noActiveSenderIsAvailable')
+          : t('shipments.create.senderIsRequired'),
+      );
       return;
     }
     if (!availableSenders.some((sender) => sender.id === formState.sender_id)) {
@@ -513,7 +495,12 @@ export function CreateShipmentDialog({
         return;
       }
       if (duplicateRecipient) {
-        fail('shipment-new-recipient-phone', fill(t('shipments.create.recipientAlreadyExistsForThis'), { name: String(duplicateRecipient.name) }));
+        fail(
+          'shipment-new-recipient-phone',
+          fill(t('shipments.create.recipientAlreadyExistsForThis'), {
+            name: String(duplicateRecipient.name),
+          }),
+        );
         return;
       }
     }
@@ -554,7 +541,8 @@ export function CreateShipmentDialog({
     }
     if (
       (hasLatitude && (!Number.isFinite(latitude) || latitude == null || latitude < -90 || latitude > 90)) ||
-      (hasLongitude && (!Number.isFinite(longitude) || longitude == null || longitude < -180 || longitude > 180))
+      (hasLongitude &&
+        (!Number.isFinite(longitude) || longitude == null || longitude < -180 || longitude > 180))
     ) {
       fail(LATITUDE_ID, t('shipments.create.coordinatesMustBeValidLatitude'));
       return;
@@ -575,34 +563,35 @@ export function CreateShipmentDialog({
             coordinates: { latitude, longitude },
           }
         : {}),
-      ...(addressDraft.building_number.trim() ? { building_number: addressDraft.building_number.trim() } : {}),
+      ...(addressDraft.building_number.trim()
+        ? { building_number: addressDraft.building_number.trim() }
+        : {}),
       ...(addressDraft.additional_directions.trim()
         ? { additional_directions: addressDraft.additional_directions.trim() }
         : {}),
     };
-    const newRecipient = recipientMode === 'new'
-      ? {
-          name: recipientDraft.name.trim(),
-          phone_number: recipientDraft.phone_number.trim(),
-          ...(recipientDraft.email.trim() ? { email: recipientDraft.email.trim() } : {}),
-          ...(recipientDraft.external_id.trim() ? { external_id: recipientDraft.external_id.trim() } : {}),
-          ...(recipientDraft.preferred_language
-            ? { preferred_language: recipientDraft.preferred_language }
-            : {}),
-          ...(recipientDraft.preferred_comm_channel
-            ? { preferred_comm_channel: recipientDraft.preferred_comm_channel }
-            : {}),
-          ...(recipientDraft.quiet_hours_start
-            ? { quiet_hours_start: recipientDraft.quiet_hours_start }
-            : {}),
-          ...(recipientDraft.quiet_hours_end
-            ? { quiet_hours_end: recipientDraft.quiet_hours_end }
-            : {}),
-          communication_preferences: {
-            source: 'console_v2.shipment_create_inline_recipient',
-          },
-        }
-      : null;
+    const newRecipient =
+      recipientMode === 'new'
+        ? {
+            name: recipientDraft.name.trim(),
+            phone_number: recipientDraft.phone_number.trim(),
+            ...(recipientDraft.email.trim() ? { email: recipientDraft.email.trim() } : {}),
+            ...(recipientDraft.external_id.trim() ? { external_id: recipientDraft.external_id.trim() } : {}),
+            ...(recipientDraft.preferred_language
+              ? { preferred_language: recipientDraft.preferred_language }
+              : {}),
+            ...(recipientDraft.preferred_comm_channel
+              ? { preferred_comm_channel: recipientDraft.preferred_comm_channel }
+              : {}),
+            ...(recipientDraft.quiet_hours_start
+              ? { quiet_hours_start: recipientDraft.quiet_hours_start }
+              : {}),
+            ...(recipientDraft.quiet_hours_end ? { quiet_hours_end: recipientDraft.quiet_hours_end } : {}),
+            communication_preferences: {
+              source: 'console_v2.shipment_create_inline_recipient',
+            },
+          }
+        : null;
     setSubmitting(true);
     try {
       const result = await createShipment.mutateAsync({
@@ -638,15 +627,28 @@ export function CreateShipmentDialog({
         [
           reusedExistingShipment
             ? t('shipments.create.existingShipmentOpened')
-            : recipientMode === 'new' ? t('shipments.create.recipientShipmentAndAddressCreated') : t('shipments.create.shipmentAndAddressCreated'),
+            : recipientMode === 'new'
+              ? t('shipments.create.recipientShipmentAndAddressCreated')
+              : t('shipments.create.shipmentAndAddressCreated'),
           reusedExistingShipment
-            ? createOperation === 'reused_client_reference' ? t('shipments.create.duplicateClientReference') : t('shipments.create.duplicateReference')
-            : result.label_job_id ? t('shipments.create.labelQueued') : null,
+            ? createOperation === 'reused_client_reference'
+              ? t('shipments.create.duplicateClientReference')
+              : t('shipments.create.duplicateReference')
+            : result.label_job_id
+              ? t('shipments.create.labelQueued')
+              : null,
           result.tracking_number ?? formState.client_reference_number,
-        ].filter(Boolean).join(' · '),
+        ]
+          .filter(Boolean)
+          .join(' · '),
         'good',
       );
-      if (createdShipmentFocus) onCreated({ focus: createdShipmentFocus, readback: createdShipmentReadback, reused: reusedExistingShipment });
+      if (createdShipmentFocus)
+        onCreated({
+          focus: createdShipmentFocus,
+          readback: createdShipmentReadback,
+          reused: reusedExistingShipment,
+        });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error ?? 'Shipment creation failed'));
       reportError(err, {
@@ -703,9 +705,8 @@ export function CreateShipmentDialog({
       longitude: next ? String(next.lng) : '',
     }));
   };
-  const submitCapabilities = recipientMode === 'new'
-    ? [CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_WRITE]
-    : [CAP.SHIPMENTS_WRITE];
+  const submitCapabilities =
+    recipientMode === 'new' ? [CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_WRITE] : [CAP.SHIPMENTS_WRITE];
 
   let body: ReactNode;
   if (shipmentDefaultsError) {
@@ -724,16 +725,34 @@ export function CreateShipmentDialog({
         <Group title={t('shipments.create.groupSender')}>
           <div className="shipment-create__fields">
             <Field id="shipment-create-client" label={t('shipments.common.client')} required span="half">
-              <select {...control('shipment-create-client', true)} value={formState.client_id} onChange={(e) => updateClient(e.target.value)}>
-                {seedRows.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              <select
+                {...control('shipment-create-client', true)}
+                value={formState.client_id}
+                onChange={(e) => updateClient(e.target.value)}
+              >
+                {seedRows.clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
               </select>
             </Field>
             <Field id="shipment-create-sender" label={t('shipments.common.sender')} required span="half">
-              <select {...control('shipment-create-sender', true)} value={formState.sender_id} onChange={(e) => update('sender_id', e.target.value)}>
+              <select
+                {...control('shipment-create-sender', true)}
+                value={formState.sender_id}
+                onChange={(e) => update('sender_id', e.target.value)}
+              >
                 {availableSenders.length === 0 ? (
-                  <option value="" disabled>{t('shipments.create.noActiveSenderConfigured')}</option>
+                  <option value="" disabled>
+                    {t('shipments.create.noActiveSenderConfigured')}
+                  </option>
                 ) : (
-                  availableSenders.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)
+                  availableSenders.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))
                 )}
               </select>
               {availableSenders.length === 0 ? (
@@ -742,7 +761,12 @@ export function CreateShipmentDialog({
                 </p>
               ) : null}
             </Field>
-            <Field id="shipment-create-client-reference" label={t('shipments.common.clientReference')} required span="half">
+            <Field
+              id="shipment-create-client-reference"
+              label={t('shipments.common.clientReference')}
+              required
+              span="half"
+            >
               <input
                 {...control('shipment-create-client-reference', true)}
                 type="text"
@@ -751,7 +775,12 @@ export function CreateShipmentDialog({
                 onChange={(e) => update('client_reference_number', e.target.value)}
               />
             </Field>
-            <Field id="shipment-create-service-offering" label={t('shipments.create.serviceOffering')} required span="half">
+            <Field
+              id="shipment-create-service-offering"
+              label={t('shipments.create.serviceOffering')}
+              required
+              span="half"
+            >
               <select
                 {...control('shipment-create-service-offering', true)}
                 data-testid="shipments-create-service-type"
@@ -766,11 +795,11 @@ export function CreateShipmentDialog({
                   </option>
                 ) : (
                   offeringRows.map((o) => {
-                    const display = (
-                      o.display_name
-                      ?? o.metadata?.display?.name
-                      ?? [o.level_name, o.branch_name].filter(Boolean).join(' · ')
-                    ) || t('shipments.create.serviceOfferingDisplayPending');
+                    const display =
+                      (o.display_name ??
+                        o.metadata?.display?.name ??
+                        [o.level_name, o.branch_name].filter(Boolean).join(' · ')) ||
+                      t('shipments.create.serviceOfferingDisplayPending');
                     const price = o.base_price ?? o.metadata?.base_price;
                     const ccy = o.currency ?? o.metadata?.currency ?? tenantCurrencyIso ?? '—';
                     return (
@@ -786,7 +815,11 @@ export function CreateShipmentDialog({
         </Group>
 
         <Group title={t('shipments.create.groupRecipient')}>
-          <div role="group" aria-label={t('shipments.create.recipientMode')} className="shipment-create__modes">
+          <div
+            role="group"
+            aria-label={t('shipments.create.recipientMode')}
+            className="shipment-create__modes"
+          >
             <Button
               label={t('shipments.create.existing')}
               className={recipientMode === 'existing' ? 'is-selected' : undefined}
@@ -827,7 +860,12 @@ export function CreateShipmentDialog({
                   </div>
                 ) : null}
               </Field>
-              <Field id="shipment-create-recipient" label={t('shipments.common.recipient')} required span="half">
+              <Field
+                id="shipment-create-recipient"
+                label={t('shipments.common.recipient')}
+                required
+                span="half"
+              >
                 <select
                   {...control('shipment-create-recipient', true)}
                   value={formState.recipient_id}
@@ -843,14 +881,24 @@ export function CreateShipmentDialog({
             </div>
           ) : (
             <div className="shipment-create__fields">
-              <Field id="shipment-new-recipient-name" label={t('shipments.create.recipientName')} required span="half">
+              <Field
+                id="shipment-new-recipient-name"
+                label={t('shipments.create.recipientName')}
+                required
+                span="half"
+              >
                 <input
                   {...control('shipment-new-recipient-name', true)}
                   value={recipientDraft.name}
                   onChange={(e) => updateRecipientDraft('name', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-new-recipient-phone" label={t('shipments.create.recipientPhone')} required span="half">
+              <Field
+                id="shipment-new-recipient-phone"
+                label={t('shipments.create.recipientPhone')}
+                required
+                span="half"
+              >
                 <input
                   {...control('shipment-new-recipient-phone', true)}
                   type="tel"
@@ -859,7 +907,11 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateRecipientDraft('phone_number', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-new-recipient-email" label={t('shipments.create.recipientEmail')} span="half">
+              <Field
+                id="shipment-new-recipient-email"
+                label={t('shipments.create.recipientEmail')}
+                span="half"
+              >
                 <input
                   {...control('shipment-new-recipient-email')}
                   type="email"
@@ -867,7 +919,11 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateRecipientDraft('email', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-new-recipient-external" label={t('shipments.create.recipientExternalId')} span="half">
+              <Field
+                id="shipment-new-recipient-external"
+                label={t('shipments.create.recipientExternalId')}
+                span="half"
+              >
                 <input
                   {...control('shipment-new-recipient-external')}
                   value={recipientDraft.external_id}
@@ -881,7 +937,9 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateRecipientDraft('preferred_language', e.target.value)}
                 >
                   {recipientLanguageOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
                   ))}
                 </select>
               </Field>
@@ -892,11 +950,17 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateRecipientDraft('preferred_comm_channel', e.target.value)}
                 >
                   {recipientChannelOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
                   ))}
                 </select>
               </Field>
-              <Field id="shipment-new-recipient-quiet-from" label={t('shipments.common.quietFrom')} span="half">
+              <Field
+                id="shipment-new-recipient-quiet-from"
+                label={t('shipments.common.quietFrom')}
+                span="half"
+              >
                 <input
                   {...control('shipment-new-recipient-quiet-from')}
                   type="time"
@@ -914,7 +978,9 @@ export function CreateShipmentDialog({
               </Field>
               {duplicateRecipient ? (
                 <div className="shipment-create__field--full shipment-create__hint shipment-create__hint--row shipment-create__hint--warn">
-                  <span>{t('shipments.create.existingRecipientMatch')} {duplicateRecipient.name}</span>
+                  <span>
+                    {t('shipments.create.existingRecipientMatch')} {duplicateRecipient.name}
+                  </span>
                   <Button
                     label={t('shipments.create.useExisting')}
                     kind="ghost"
@@ -928,7 +994,12 @@ export function CreateShipmentDialog({
 
           <div className="shipment-create__address">
             <div className="shipment-create__fields">
-              <Field id="shipment-create-address-line1" label={t('shipments.create.addressLine')} required span="full">
+              <Field
+                id="shipment-create-address-line1"
+                label={t('shipments.create.addressLine')}
+                required
+                span="full"
+              >
                 <input
                   {...control('shipment-create-address-line1', true)}
                   placeholder={t('shipments.create.buildingStreetLandmark')}
@@ -936,7 +1007,11 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateAddressDraft('line1', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-create-address-line2" label={t('shipments.create.addressLine2')} span="full">
+              <Field
+                id="shipment-create-address-line2"
+                label={t('shipments.create.addressLine2')}
+                span="full"
+              >
                 <input
                   {...control('shipment-create-address-line2')}
                   placeholder={t('shipments.create.apartmentFloorSuite')}
@@ -951,14 +1026,23 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateAddressDraft('district', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-create-address-city" label={t('shipments.common.city')} required span="half">
+              <Field
+                id="shipment-create-address-city"
+                label={t('shipments.common.city')}
+                required
+                span="half"
+              >
                 <input
                   {...control('shipment-create-address-city', true)}
                   value={addressDraft.city}
                   onChange={(e) => updateAddressDraft('city', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-create-address-building" label={t('shipments.create.buildingNo')} span="half">
+              <Field
+                id="shipment-create-address-building"
+                label={t('shipments.create.buildingNo')}
+                span="half"
+              >
                 <input
                   {...control('shipment-create-address-building')}
                   value={addressDraft.building_number}
@@ -972,7 +1056,11 @@ export function CreateShipmentDialog({
                   onChange={(e) => updateAddressDraft('postal_code', e.target.value)}
                 />
               </Field>
-              <Field id="shipment-create-address-short-code" label={t('shipments.create.saudiShortNationalAddress')} span="half">
+              <Field
+                id="shipment-create-address-short-code"
+                label={t('shipments.create.saudiShortNationalAddress')}
+                span="half"
+              >
                 <input
                   {...control('shipment-create-address-short-code')}
                   placeholder={t('shipments.create.eGRnqa7082')}
@@ -1011,7 +1099,12 @@ export function CreateShipmentDialog({
                           .join(', ')}
                       </bdi>
                     </span>
-                    <Button label={t('shipments.create.pinRemove')} kind="ghost" size="sm" onClick={() => setPoint(null)} />
+                    <Button
+                      label={t('shipments.create.pinRemove')}
+                      kind="ghost"
+                      size="sm"
+                      onClick={() => setPoint(null)}
+                    />
                   </>
                 ) : null}
               </div>
@@ -1048,7 +1141,12 @@ export function CreateShipmentDialog({
 
         <Group title={t('shipments.create.groupDelivery')}>
           <div className="shipment-create__fields">
-            <Field id="shipment-create-promised-date" label={t('shipments.create.promisedDate')} required span="half">
+            <Field
+              id="shipment-create-promised-date"
+              label={t('shipments.create.promisedDate')}
+              required
+              span="half"
+            >
               <input
                 {...control('shipment-create-promised-date', true)}
                 type="date"
@@ -1059,7 +1157,9 @@ export function CreateShipmentDialog({
             </Field>
             <Field
               id="shipment-create-cod-amount"
-              label={fill(t('shipments.create.codAmountWithCurrency'), { currency: tenantCurrencyIso || '—' })}
+              label={fill(t('shipments.create.codAmountWithCurrency'), {
+                currency: tenantCurrencyIso || '—',
+              })}
               span="half"
             >
               <input
@@ -1082,38 +1182,57 @@ export function CreateShipmentDialog({
         </Group>
 
         {dryRunPreview ? (
-          <div ref={previewRef} data-testid="shipment-create-preview-status" className="shipment-create__preview">
+          <div
+            ref={previewRef}
+            data-testid="shipment-create-preview-status"
+            className="shipment-create__preview"
+          >
             <div className="shipment-create__preview-head">
               <strong>{t('common.preview')}</strong>
               <Chip kind="info" label={t('shipments.create.noShipmentCreatedYet')} />
             </div>
-            <KvGrid rows={[
-              {
-                key: 'status',
-                label: t('shipments.common.status'),
-                value: String(dryRunPreview.status ?? dryRunPreview.workflow_status ?? t('shipments.create.previewedStatus')),
-              },
-              {
-                key: 'workflow_run',
-                label: t('shipments.common.workflow'),
-                value: dryRunPreview.workflow_run_id ? t('shipments.common.ready') : t('shipments.common.pending'),
-              },
-              {
-                key: 'correlation',
-                label: t('shipments.common.activity'),
-                value: dryRunPreview.correlation_id ? t('shipments.create.prepared') : t('shipments.common.pending'),
-              },
-              {
-                key: 'recipient_mode',
-                label: t('shipments.create.recipientMode'),
-                value: recipientMode === 'new' ? t('shipments.create.inlineNewRecipient') : t('shipments.create.existingRecipient'),
-              },
-              {
-                key: 'label_job',
-                label: t('shipments.create.label'),
-                value: dryRunPreview.label_job_id ? t('shipments.create.readyAfterCreation') : t('shipments.create.notQueuedInPreview'),
-              },
-            ]} />
+            <KvGrid
+              rows={[
+                {
+                  key: 'status',
+                  label: t('shipments.common.status'),
+                  value: String(
+                    dryRunPreview.status ??
+                      dryRunPreview.workflow_status ??
+                      t('shipments.create.previewedStatus'),
+                  ),
+                },
+                {
+                  key: 'workflow_run',
+                  label: t('shipments.common.workflow'),
+                  value: dryRunPreview.workflow_run_id
+                    ? t('shipments.common.ready')
+                    : t('shipments.common.pending'),
+                },
+                {
+                  key: 'correlation',
+                  label: t('shipments.common.activity'),
+                  value: dryRunPreview.correlation_id
+                    ? t('shipments.create.prepared')
+                    : t('shipments.common.pending'),
+                },
+                {
+                  key: 'recipient_mode',
+                  label: t('shipments.create.recipientMode'),
+                  value:
+                    recipientMode === 'new'
+                      ? t('shipments.create.inlineNewRecipient')
+                      : t('shipments.create.existingRecipient'),
+                },
+                {
+                  key: 'label_job',
+                  label: t('shipments.create.label'),
+                  value: dryRunPreview.label_job_id
+                    ? t('shipments.create.readyAfterCreation')
+                    : t('shipments.create.notQueuedInPreview'),
+                },
+              ]}
+            />
           </div>
         ) : null}
       </>
@@ -1131,7 +1250,9 @@ export function CreateShipmentDialog({
       footer={
         <>
           {err ? (
-            <p id={ERROR_ID} role="alert" className="shipment-create__error">{err.message}</p>
+            <p id={ERROR_ID} role="alert" className="shipment-create__error">
+              {err.message}
+            </p>
           ) : ready ? (
             <p className="shipment-create__note">{t('shipments.create.requiredHint')}</p>
           ) : null}

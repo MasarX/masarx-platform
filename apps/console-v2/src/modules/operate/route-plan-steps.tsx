@@ -22,16 +22,27 @@ const STEPS: Array<{ id: PlanStepId; icon: string }> = [
   { id: 'apply', icon: 'check' },
 ];
 
-export function PlanNextStep({ stage, stages }: { stage: string; stages: Array<{ id: string; label: string }> }) {
+export function PlanNextStep({
+  stage,
+  stages,
+}: {
+  stage: string;
+  stages: Array<{ id: string; label: string }>;
+}) {
   const { t, fmtNumber } = useI18n();
   const index = stages.findIndex((item) => item.id === stage);
   if (index < 0) return null;
   const next = NEXT_STEP[stage];
   return (
     <p className="plan-next">
-      {fill(t('routePlans.steps.position'), { n: fmtNumber(index + 1), total: fmtNumber(stages.length), step: stages[index]!.label })}
-      {' '}
-      {next ? fill(t('routePlans.steps.next'), { step: t(`routePlans.actions.${next}`) }) : t('routePlans.steps.none')}
+      {fill(t('routePlans.steps.position'), {
+        n: fmtNumber(index + 1),
+        total: fmtNumber(stages.length),
+        step: stages[index]!.label,
+      })}{' '}
+      {next
+        ? fill(t('routePlans.steps.next'), { step: t(`routePlans.actions.${next}`) })
+        : t('routePlans.steps.none')}
     </p>
   );
 }
@@ -87,7 +98,9 @@ export function PlanStepActions({
           title={disabledReason ?? t('routePlans.workflow.rebalance')}
           onClick={onRebalance}
         />
-        {STEPS.filter((step) => step.id === next).map((step) => <span key={step.id}>{stepButton(step, true)}</span>)}
+        {STEPS.filter((step) => step.id === next).map((step) => (
+          <span key={step.id}>{stepButton(step, true)}</span>
+        ))}
       </div>
     </div>
   );

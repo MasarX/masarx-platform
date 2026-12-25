@@ -22,12 +22,19 @@ const RECIPIENT = { id: 'rcp_1', name: 'Test Recipient', phone_number: '+1202555
 const copy = en.shipments.recipient;
 
 function mockShipment(recipientId: string | null, directoryRows?: Record<string, unknown>[]) {
-  vi.spyOn(ds, 'ui_get_resource_v1').mockImplementation(async (resource) =>
-    (resource === 'shipments' ? { ...SHIPMENT, recipient_id: recipientId } : resource === 'recipients' ? RECIPIENT : null) as never);
+  vi.spyOn(ds, 'ui_get_resource_v1').mockImplementation(
+    async (resource) =>
+      (resource === 'shipments'
+        ? { ...SHIPMENT, recipient_id: recipientId }
+        : resource === 'recipients'
+          ? RECIPIENT
+          : null) as never,
+  );
   vi.spyOn(ds, 'ui_list_resource_v1').mockImplementation(async (resource) => {
-    const rows = resource === 'shipment_directory'
-      ? directoryRows ?? [{ id: SHIPMENT.id, recipient_label: recipientId ? RECIPIENT.name : null }]
-      : [];
+    const rows =
+      resource === 'shipment_directory'
+        ? (directoryRows ?? [{ id: SHIPMENT.id, recipient_label: recipientId ? RECIPIENT.name : null }])
+        : [];
     return { rows, total: rows.length, page: 0, page_size: 25 } as never;
   });
 }
@@ -83,12 +90,16 @@ describe('Shipment recipient', () => {
   it('sends a phone correction to the recipient record', async () => {
     const user = userEvent.setup();
     mockShipment(RECIPIENT.id);
-    const update = vi.spyOn(ds, 'recipient_update_v1').mockResolvedValue({ ok: true, recipient_id: RECIPIENT.id } as never);
+    const update = vi
+      .spyOn(ds, 'recipient_update_v1')
+      .mockResolvedValue({ ok: true, recipient_id: RECIPIENT.id } as never);
     renderPanel({ capabilities: ['all'] }, 'recipient');
     await editPhone(user, '+12025550199');
-    await waitFor(() => expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({ recipient_id: RECIPIENT.id, phone_number: '+12025550199' }),
-    ));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({ recipient_id: RECIPIENT.id, phone_number: '+12025550199' }),
+      ),
+    );
   });
 
   it('says so when the server rejects a correction', async () => {
@@ -97,14 +108,19 @@ describe('Shipment recipient', () => {
     vi.spyOn(ds, 'recipient_update_v1').mockRejectedValue(new Error('recipients_phone_number_e164_chk'));
     renderPanel({ capabilities: ['all'] }, 'recipient');
     await editPhone(user, '123');
-    await waitFor(() => expect(getToasts().map((toast) => toast.message)).toContain(copy.recipientDetailsCouldNotBe));
+    await waitFor(() =>
+      expect(getToasts().map((toast) => toast.message)).toContain(copy.recipientDetailsCouldNotBe),
+    );
   });
 
   it('keeps recipient details read-only without recipients.write', async () => {
     const user = userEvent.setup();
     mockShipment(RECIPIENT.id);
     const update = vi.spyOn(ds, 'recipient_update_v1');
-    renderPanel({ capabilities: [CAP.SHIPMENTS_READ, CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_READ] }, 'recipient');
+    renderPanel(
+      { capabilities: [CAP.SHIPMENTS_READ, CAP.SHIPMENTS_WRITE, CAP.RECIPIENTS_READ] },
+      'recipient',
+    );
     await user.click(await screen.findByText(RECIPIENT.phone_number));
     expect(document.querySelector('.rail-body input')).toBeNull();
     expect(update).not.toHaveBeenCalled();

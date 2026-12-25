@@ -7,7 +7,17 @@ import { useI18n } from '@/lib/i18n';
 import './queue-ui.css';
 
 /** First-column content at phone width; queue-ui.css hides the other cells of the row. */
-export function PhoneRow({ title, sub, side, note }: { title: ReactNode; sub?: ReactNode; side?: ReactNode; note?: ReactNode }) {
+export function PhoneRow({
+  title,
+  sub,
+  side,
+  note,
+}: {
+  title: ReactNode;
+  sub?: ReactNode;
+  side?: ReactNode;
+  note?: ReactNode;
+}) {
   return (
     <span className="phone-row">
       <span className="phone-row__title">{title}</span>
@@ -44,7 +54,12 @@ export function FigureFilters<Id extends string>({
 }) {
   const { fmtNumber } = useI18n();
   return (
-    <div className={`kpi-strip figure-strip figure-strip--${figures.length}`} role="group" aria-label={label} data-testid={testId}>
+    <div
+      className={`kpi-strip figure-strip figure-strip--${figures.length}`}
+      role="group"
+      aria-label={label}
+      data-testid={testId}
+    >
       {figures.map((figure) => (
         <button
           key={figure.id}
@@ -133,5 +148,11 @@ export function LoadBar({
 export function LookupChip({ category, value }: { category: string; value: unknown }) {
   if (value == null || value === '') return <>—</>;
   const row = lookupRow(category, String(value));
-  return <Chip size="xs" label={row?.label ?? String(value)} kind={(row?.tone as ChipKind | undefined) ?? 'danger'} />;
+  return (
+    <Chip
+      size="xs"
+      label={row?.label ?? String(value)}
+      kind={(row?.tone as ChipKind | undefined) ?? 'danger'}
+    />
+  );
 }

@@ -8,10 +8,18 @@
   stroke-width: 2px;
   paint-order: stroke;
 }
-.tracking-map-mark--failed { fill: var(--danger); }
-.tracking-map-mark--attention { fill: var(--warn); }
-.tracking-map-mark--moving { fill: var(--info); }
-.tracking-map-mark--delivered { fill: var(--good); }
+.tracking-map-mark--failed {
+  fill: var(--danger);
+}
+.tracking-map-mark--attention {
+  fill: var(--warn);
+}
+.tracking-map-mark--moving {
+  fill: var(--info);
+}
+.tracking-map-mark--delivered {
+  fill: var(--good);
+}
 .tracking-map-mark--waiting {
   fill: var(--paper);
   stroke: var(--ink-2);
@@ -29,25 +37,50 @@
   stroke: var(--ink-3);
   stroke-width: 3px;
 }
-.tracking-map-cluster--failed { stroke: var(--danger); }
-.tracking-map-cluster--attention { stroke: var(--warn); }
-.tracking-map-cluster--moving { stroke: var(--info); }
-.tracking-map-cluster--delivered { stroke: var(--good); }
+.tracking-map-cluster--failed {
+  stroke: var(--danger);
+}
+.tracking-map-cluster--attention {
+  stroke: var(--warn);
+}
+.tracking-map-cluster--moving {
+  stroke: var(--info);
+}
+.tracking-map-cluster--delivered {
+  stroke: var(--good);
+}
 
-.tracking-map-pin { cursor: pointer; }
-.tracking-map-pin:focus { outline: none; }
+.tracking-map-pin {
+  cursor: pointer;
+}
+.tracking-map-pin:focus {
+  outline: none;
+}
 .tracking-map-pin:focus-visible > circle {
   stroke: var(--ink);
   stroke-width: 4px;
 }
-.tracking-map-pin__target { fill: transparent; }
-.tracking-map-pin:hover .tracking-map-pin__target { fill: oklch(from var(--ink) l c h / 0.12); }
-.tracking-map-pin__halo { fill: oklch(from var(--ink) l c h / 0.28); }
+.tracking-map-pin__target {
+  fill: transparent;
+}
+.tracking-map-pin:hover .tracking-map-pin__target {
+  fill: oklch(from var(--ink) l c h / 0.12);
+}
+.tracking-map-pin__halo {
+  fill: oklch(from var(--ink) l c h / 0.28);
+}
 
 /* Plot. */
-.map-canvas .tracking-map__plot { grid-area: 1 / 1 / 2 / -1; }
-.tracking-map-layout > .map-canvas { grid-template-rows: minmax(160px, 1fr); }
-.tracking-map__plot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.map-canvas .tracking-map__plot {
+  grid-area: 1 / 1 / 2 / -1;
+}
+.tracking-map-layout > .map-canvas {
+  grid-template-rows: minmax(160px, 1fr);
+}
+.tracking-map__plot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .tracking-map__layer {
   position: absolute;
   inset: 0;
@@ -60,7 +93,9 @@
   cursor: grab;
   touch-action: none;
 }
-.tracking-map__pins:active { cursor: grabbing; }
+.tracking-map__pins:active {
+  cursor: grabbing;
+}
 
 /* Panels over the plot. */
 .tracking-map-legend,
@@ -88,8 +123,15 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-.tracking-map-legend__item input { accent-color: var(--accent); margin: 0; }
-.tracking-map-legend__mark { width: 18px; height: 18px; flex: none; }
+.tracking-map-legend__item input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.tracking-map-legend__mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
 .tracking-map-legend__count {
   margin-inline-start: auto;
   padding-inline-start: var(--s-4);
@@ -119,9 +161,16 @@
   font-size: var(--text-lg);
   cursor: pointer;
 }
-.tracking-map-controls button + button { border-top: 1px solid var(--line); }
-.tracking-map-controls button:hover { background: var(--paper-3); }
-.tracking-map-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tracking-map-controls button + button {
+  border-top: 1px solid var(--line);
+}
+.tracking-map-controls button:hover {
+  background: var(--paper-3);
+}
+.tracking-map-controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .map-canvas > .tracking-map__attribution {
   place-self: end start;
   margin: 0;
@@ -129,8 +178,12 @@
   background: var(--paper);
   font-size: var(--text-2xs);
 }
-.map-canvas > .tracking-map__legend { grid-row: 2; }
-.map-canvas > .tracking-map__missing { grid-row: 3; }
+.map-canvas > .tracking-map__legend {
+  grid-row: 2;
+}
+.map-canvas > .tracking-map__missing {
+  grid-row: 3;
+}
 
 /* List. */
 .tracking-map-list__head {
@@ -145,15 +198,26 @@
   background: var(--paper);
   border-bottom: 1px solid var(--line);
 }
-.tracking-map-list__head .search-input { flex: 1 0 100%; min-height: 36px; }
-.tracking-map-list__head .search-input input { font-size: var(--text-sm); }
-.tracking-map-list__title { margin-inline-end: auto; }
+.tracking-map-list__head .search-input {
+  flex: 1 0 100%;
+  min-height: 36px;
+}
+.tracking-map-list__head .search-input input {
+  font-size: var(--text-sm);
+}
+.tracking-map-list__title {
+  margin-inline-end: auto;
+}
 .tracking-map-list__title h2 {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: 600;
 }
-.tracking-map-list__title .mono { margin-inline-start: var(--s-1); font-weight: 400; color: var(--ink-2); }
+.tracking-map-list__title .mono {
+  margin-inline-start: var(--s-1);
+  font-weight: 400;
+  color: var(--ink-2);
+}
 .tracking-map-list {
   margin: 0;
   padding: 0;
@@ -174,9 +238,16 @@
   text-align: start;
   cursor: pointer;
 }
-.tracking-map-row:hover { background: var(--paper-2); }
-.tracking-map-row[aria-current='true'] { background: var(--accent-soft); }
-.tracking-map-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tracking-map-row:hover {
+  background: var(--paper-2);
+}
+.tracking-map-row[aria-current='true'] {
+  background: var(--accent-soft);
+}
+.tracking-map-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .tracking-map-row__name {
   overflow: hidden;
   font-size: var(--text-sm);
@@ -184,15 +255,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tracking-map-row__status { justify-self: end; }
+.tracking-map-row__status {
+  justify-self: end;
+}
 .tracking-map-row__detail,
 .tracking-map-sidebar__detail,
 .tracking-map-row__due {
   color: var(--ink-2);
   font-size: var(--text-xs);
 }
-.tracking-map-row__due { grid-column: 2; justify-self: end; white-space: nowrap; }
-.tracking-map-sidebar__detail { grid-column: 1 / -1; }
+.tracking-map-row__due {
+  grid-column: 2;
+  justify-self: end;
+  white-space: nowrap;
+}
+.tracking-map-sidebar__detail {
+  grid-column: 1 / -1;
+}
 .tracking-map-list__empty {
   margin: 0;
   padding: var(--s-5) var(--s-3);
@@ -211,7 +290,10 @@
 }
 
 /* Settings panel. */
-.tracking-map-settings { display: grid; gap: var(--s-3); }
+.tracking-map-settings {
+  display: grid;
+  gap: var(--s-3);
+}
 .tracking-map-settings__group,
 .tracking-map-settings__source {
   display: flex;
@@ -220,7 +302,9 @@
   justify-content: space-between;
   gap: var(--s-2);
 }
-.tracking-map-settings__source { justify-content: flex-start; }
+.tracking-map-settings__source {
+  justify-content: flex-start;
+}
 .tracking-map-settings__values {
   display: grid;
   gap: var(--s-2);
@@ -232,11 +316,17 @@
   grid-template-columns: minmax(120px, 0.45fr) minmax(0, 1fr);
   gap: var(--s-2);
 }
-.tracking-map-settings__values dt { color: var(--ink-2); }
-.tracking-map-settings__values dd { margin: 0; }
+.tracking-map-settings__values dt {
+  color: var(--ink-2);
+}
+.tracking-map-settings__values dd {
+  margin: 0;
+}
 
 @media (max-width: 980px) {
-  .tracking-map-layout > .map-canvas { grid-template-rows: minmax(260px, 45vh); }
+  .tracking-map-layout > .map-canvas {
+    grid-template-rows: minmax(260px, 45vh);
+  }
   /* The legend becomes one row of filters between the map and the list. */
   .tracking-map-legend {
     grid-area: 2 / 1 / 3 / -1;
@@ -249,14 +339,31 @@
     border-radius: 0;
     box-shadow: none;
   }
-  .tracking-map-legend__item { min-height: 44px; }
-  .tracking-map-legend__count { padding-inline-start: 0; }
-  .map-canvas > .tracking-map__legend { grid-row: 3; }
-  .map-canvas > .tracking-map__missing { grid-row: 4; }
-  .tracking-map-controls button { width: 44px; height: 44px; }
-  .tracking-map-list__head { position: static; }
+  .tracking-map-legend__item {
+    min-height: 44px;
+  }
+  .tracking-map-legend__count {
+    padding-inline-start: 0;
+  }
+  .map-canvas > .tracking-map__legend {
+    grid-row: 3;
+  }
+  .map-canvas > .tracking-map__missing {
+    grid-row: 4;
+  }
+  .tracking-map-controls button {
+    width: 44px;
+    height: 44px;
+  }
+  .tracking-map-list__head {
+    position: static;
+  }
   .tracking-map-list__head .search-input,
   .tracking-map-list__head .btn,
-  .tracking-map-list__more .btn { min-height: 44px; }
-  .tracking-map-list__head .search-input input { font-size: var(--text-md); }
+  .tracking-map-list__more .btn {
+    min-height: 44px;
+  }
+  .tracking-map-list__head .search-input input {
+    font-size: var(--text-md);
+  }
 }

@@ -18,9 +18,13 @@ export function ApplicationDocuments({ application }: { application: Application
   return (
     <span className="application-docs">
       <bdi className="mono">{`${fmtNumber(total - missing)}/${fmtNumber(total)}`}</bdi>
-      {missing > 0
-        ? <Chip size="xs" kind="danger" label={fill(t('fleetApplications.documents.missing'), { n: fmtNumber(missing) })} />
-        : null}
+      {missing > 0 ? (
+        <Chip
+          size="xs"
+          kind="danger"
+          label={fill(t('fleetApplications.documents.missing'), { n: fmtNumber(missing) })}
+        />
+      ) : null}
     </span>
   );
 }
@@ -31,9 +35,11 @@ export function ApplicationWait({ days, overdue }: { days: number; overdue: bool
     <Chip
       size="xs"
       kind={overdue ? 'danger' : 'neutral'}
-      label={days < 1
-        ? t('fleetApplications.waitingToday')
-        : fmtNumber(days, { style: 'unit', unit: 'day', unitDisplay: 'long' })}
+      label={
+        days < 1
+          ? t('fleetApplications.waitingToday')
+          : fmtNumber(days, { style: 'unit', unit: 'day', unitDisplay: 'long' })
+      }
     />
   );
 }
@@ -55,19 +61,31 @@ export function ApplicationSummary({
     <>
       {missingTypes.length > 0 ? (
         <p className="fleet-note fleet-note--danger">
-          {fill(t('fleetApplications.documents.missingNote'), { docs: fmtList(missingTypes.map(applicationDocumentLabel)) })}
+          {fill(t('fleetApplications.documents.missingNote'), {
+            docs: fmtList(missingTypes.map(applicationDocumentLabel)),
+          })}
         </p>
       ) : null}
       <dl className="driver-summary">
-        <div><dt>{t('fleet.status')}</dt><dd>{status}</dd></div>
-        <div><dt>{t('fleet.documents')}</dt><dd><ApplicationDocuments application={application} /></dd></div>
+        <div>
+          <dt>{t('fleet.status')}</dt>
+          <dd>{status}</dd>
+        </div>
+        <div>
+          <dt>{t('fleet.documents')}</dt>
+          <dd>
+            <ApplicationDocuments application={application} />
+          </dd>
+        </div>
         <div>
           <dt>{t('fleetApplications.columns.waiting')}</dt>
           <dd>{waitDays == null ? '—' : <ApplicationWait days={waitDays} overdue={overdue} />}</dd>
         </div>
         <div>
           <dt>{t('fleetApplications.columns.submitted')}</dt>
-          <dd className="driver-summary__text">{application.created_at ? fmtDateTime(application.created_at) : '—'}</dd>
+          <dd className="driver-summary__text">
+            {application.created_at ? fmtDateTime(application.created_at) : '—'}
+          </dd>
         </div>
       </dl>
     </>

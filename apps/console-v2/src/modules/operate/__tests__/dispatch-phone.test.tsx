@@ -60,7 +60,9 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     expect(phoneLayout).toBeInTheDocument();
     expect(document.querySelector('.three-pane')).toBeNull();
 
-    expect(screen.getByRole('region', { name: 'Summary figures' }).querySelectorAll('.kpi').length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('region', { name: 'Summary figures' }).querySelectorAll('.kpi').length,
+    ).toBeGreaterThan(0);
     expect(screen.getByTestId('dispatch-phone-panel-runs')).toBeInTheDocument();
     expect(screen.getByTestId('live-chip')).toBeInTheDocument();
     expect(screen.getByTestId('new-rows')).toBeInTheDocument();
@@ -180,7 +182,9 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
 
     await openRun(user);
     const rowOf = (index: number) =>
-      screen.getByTestId('dispatch-phone-all-stops').querySelectorAll<HTMLElement>('.phone-stop__row')[index]!;
+      screen.getByTestId('dispatch-phone-all-stops').querySelectorAll<HTMLElement>('.phone-stop__row')[
+        index
+      ]!;
     await user.click(rowOf(1));
     expect(rowOf(1)).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('dispatch-phone-stop-card')).toBeInTheDocument();
@@ -305,7 +309,9 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     await user.click(pin2);
 
     expect(screen.getByTestId('dispatch-phone-tab-stops')).toHaveAttribute('aria-selected', 'true');
-    const opened = screen.getByTestId('dispatch-phone-all-stops').querySelectorAll('.phone-stop__row[aria-expanded="true"]');
+    const opened = screen
+      .getByTestId('dispatch-phone-all-stops')
+      .querySelectorAll('.phone-stop__row[aria-expanded="true"]');
     expect(opened).toHaveLength(1);
     expect(opened[0]!.querySelector('.phone-stop__seq')).toHaveTextContent('2');
     expect(
@@ -430,7 +436,9 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     const stopsPanel = within(screen.getByTestId('dispatch-phone-panel-stops'));
     expect(stopsPanel.getByText('No stops on this run.')).toBeInTheDocument();
     expect(stopsPanel.getByTestId('ops-scanner-panel')).toBeInTheDocument();
-    expect(within(screen.getByTestId('dispatch-phone-panel-limits')).getByTestId('dispatch-limits')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('dispatch-phone-panel-limits')).getByTestId('dispatch-limits'),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('dispatch-phone-tab-map')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Back to runs' }));

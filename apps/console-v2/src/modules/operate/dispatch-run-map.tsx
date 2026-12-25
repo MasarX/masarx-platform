@@ -80,7 +80,13 @@ export function DispatchRunMap({
   const t = useT();
   const formatNumber = useFmtNumber();
   const points = useMemo(
-    () => groupStopPoints(buildRouteStopGeoPoints(stops, shipments, geocodes, formatNumber), width, height, formatNumber),
+    () =>
+      groupStopPoints(
+        buildRouteStopGeoPoints(stops, shipments, geocodes, formatNumber),
+        width,
+        height,
+        formatNumber,
+      ),
     [stops, shipments, geocodes, formatNumber, width, height],
   );
   return (

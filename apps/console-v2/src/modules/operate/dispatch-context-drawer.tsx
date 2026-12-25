@@ -242,7 +242,11 @@ export default function DispatchContextDrawer(props: DispatchContextDrawerProps)
     );
     linkedStops = activeStops.filter((stop) => shipmentIdsInBasket.has(stop.shipment_id));
     rows = [
-      { key: 'label', label: t('dispatch.kv.basket'), value: basket.label ?? basket.code ?? t('dispatch.basketFallback') },
+      {
+        key: 'label',
+        label: t('dispatch.kv.basket'),
+        value: basket.label ?? basket.code ?? t('dispatch.basketFallback'),
+      },
       {
         key: 'code',
         label: t('dispatch.kv.code'),

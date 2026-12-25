@@ -38,7 +38,9 @@ function RunRowText({ view }: { view: DispatchRunView }) {
   return (
     <>
       <span className="run-row__head">
-        <span className="run-row__driver" title={view.owner}>{view.owner}</span>
+        <span className="run-row__driver" title={view.owner}>
+          {view.owner}
+        </span>
         {view.partnerOwned ? <Chip size="xs" label={t('dispatch.partnerVehicle')} /> : null}
         {view.updated ? <Chip size="xs" kind="info" label={t('live.updated')} /> : null}
         <Chip size="xs" kind={view.statusTone} label={view.statusLabel} />
@@ -116,7 +118,9 @@ export function RunList({
   return (
     <>
       <div className="pane__header dispatch-runs__tools">
-        <h2 className="pane__title sr-only" id="dispatch-pane-runs-title">{t('dispatch.runs.title')}</h2>
+        <h2 className="pane__title sr-only" id="dispatch-pane-runs-title">
+          {t('dispatch.runs.title')}
+        </h2>
         <label className="dispatch-search">
           <Icon name="search" size={14} />
           <input
@@ -178,7 +182,9 @@ export function RunList({
                   active ? 'is-active' : '',
                   dropTarget === id ? 'dnd-over' : '',
                   view.updated ? 'is-updated' : '',
-                ].filter(Boolean).join(' ')}
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 data-testid={rowTestId?.(id)}
                 // The row button below carries the same action for keyboard and screen readers.
                 onClick={activate}
@@ -189,7 +195,9 @@ export function RunList({
                   className="run-row__select-btn"
                   aria-current={active || undefined}
                   aria-label={
-                    view.canMoveHere ? `${t('dispatch.runs.moveHere')}: ${view.owner}, ${view.label}` : undefined
+                    view.canMoveHere
+                      ? `${t('dispatch.runs.moveHere')}: ${view.owner}, ${view.label}`
+                      : undefined
                   }
                 >
                   <RunRowText view={view} />

@@ -11,13 +11,31 @@ import { groupStopPoints } from '../dispatch-run-map';
 import { StopActionsMenu, type DispatchStopAction } from '../dispatch-stop-actions';
 import { nextStopAction } from '../dispatch-stops-pane';
 
-const action = (key: DispatchStopAction['key'], extra: Partial<DispatchStopAction> = {}): DispatchStopAction => ({
-  key, label: key, iconName: 'check', capability: 'routes.read', disabled: false, run: vi.fn(), ...extra,
+const action = (
+  key: DispatchStopAction['key'],
+  extra: Partial<DispatchStopAction> = {},
+): DispatchStopAction => ({
+  key,
+  label: key,
+  iconName: 'check',
+  capability: 'routes.read',
+  disabled: false,
+  run: vi.fn(),
+  ...extra,
 });
 
 describe('run search and filters', () => {
   const view = (extra: Partial<DispatchRunView>) =>
-    ({ label: 'RUN-1', owner: 'Demo Driver', vehicle: 'RUH 1', partnerOwned: false, departed: false, statusTone: 'info', run: { id: '1', status: 'planned' }, ...extra }) as DispatchRunView;
+    ({
+      label: 'RUN-1',
+      owner: 'Demo Driver',
+      vehicle: 'RUH 1',
+      partnerOwned: false,
+      departed: false,
+      statusTone: 'info',
+      run: { id: '1', status: 'planned' },
+      ...extra,
+    }) as DispatchRunView;
   const views = [
     view({}),
     view({ label: 'RUN-2', owner: 'سائق تجريبي', vehicle: 'JED 2', departed: true }),
@@ -39,12 +57,20 @@ describe('run search and filters', () => {
 });
 
 describe('groupStopPoints', () => {
-  const point = (seq: number, lat: number, lng: number) => ({ id: `s${seq}`, lat, lng, label: `SHP-${seq}`, badge: `#${seq}` });
+  const point = (seq: number, lat: number, lng: number) => ({
+    id: `s${seq}`,
+    lat,
+    lng,
+    label: `SHP-${seq}`,
+    badge: `#${seq}`,
+  });
 
   it('shows one label with a count where labels would sit on top of each other', () => {
     const points = groupStopPoints(
       [point(1, 24.7, 46.7), point(2, 24.7, 46.7), point(3, 24.7001, 46.7001), point(4, 24.9, 46.9)],
-      300, 176, String,
+      300,
+      176,
+      String,
     );
     expect(points).toHaveLength(2);
     expect(points[0]).toMatchObject({ badge: '#1 +2', label: 'SHP-1, SHP-2, SHP-3' });
@@ -54,7 +80,8 @@ describe('groupStopPoints', () => {
 
 describe('nextStopAction', () => {
   const actions = [action('close'), action('scan'), action('move')];
-  const stop = (extra: Partial<DispatchStopView>) => ({ loaded: false, result: null, ...extra }) as DispatchStopView;
+  const stop = (extra: Partial<DispatchStopView>) =>
+    ({ loaded: false, result: null, ...extra }) as DispatchStopView;
 
   it('is the load scan before departure, closing after it, and nothing once the step is done', () => {
     expect(nextStopAction(stop({}), false, actions)?.key).toBe('scan');
@@ -129,7 +156,10 @@ describe('moving one stop from its row menu', () => {
   it('moves only that stop to the run found in the panel search', async () => {
     const user = userEvent.setup();
     const move = vi.spyOn(ds, 'ui_execute_route_stop_reassign_v1').mockResolvedValue({
-      ok: true, count: 1, items: [{ target_route_run_id: 'rr_target' }], assignment_status: 'reassigned',
+      ok: true,
+      count: 1,
+      items: [{ target_route_run_id: 'rr_target' }],
+      assignment_status: 'reassigned',
     } as never);
     renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
 

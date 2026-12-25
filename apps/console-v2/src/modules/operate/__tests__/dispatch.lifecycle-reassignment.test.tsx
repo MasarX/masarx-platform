@@ -169,7 +169,9 @@ describe('DispatchModule lifecycle wiring', () => {
       if (resource !== 'route_runs') return result;
       return {
         ...result,
-        rows: result.rows.map((row) => (finishAll || row.id === firstTargetId ? { ...row, status: 'completed' } : row)),
+        rows: result.rows.map((row) =>
+          finishAll || row.id === firstTargetId ? { ...row, status: 'completed' } : row,
+        ),
       };
     });
     const openPanel = async () => {

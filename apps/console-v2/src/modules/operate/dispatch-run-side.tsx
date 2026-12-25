@@ -25,7 +25,13 @@ import {
   type RouteStopTaskRow,
 } from './dispatch-model';
 
-function LimitRow({ label, value, limit, over, children }: {
+function LimitRow({
+  label,
+  value,
+  limit,
+  over,
+  children,
+}: {
   label: string;
   value: number;
   limit: number;
@@ -66,7 +72,12 @@ export function RunLimits({
     <section className="dispatch-side__section" data-testid="dispatch-limits">
       <h3 className="dispatch-side__title">{t('dispatch.insight.limits')}</h3>
       {stopLimit != null ? (
-        <LimitRow label={t('dispatch.insight.stops')} value={view.stopCount} limit={stopLimit} over={stopsOver}>
+        <LimitRow
+          label={t('dispatch.insight.stops')}
+          value={view.stopCount}
+          limit={stopLimit}
+          over={stopsOver}
+        >
           <bdi>{`${fmtNumber(view.stopCount)}/${fmtNumber(stopLimit)}`}</bdi>
         </LimitRow>
       ) : (
@@ -86,7 +97,12 @@ export function RunLimits({
         </div>
       ) : (
         <>
-          <LimitRow label={t('dispatch.insight.codFloat')} value={view.codTotal} limit={cashLimit} over={cashOver}>
+          <LimitRow
+            label={t('dispatch.insight.codFloat')}
+            value={view.codTotal}
+            limit={cashLimit}
+            over={cashOver}
+          >
             <bdi>{fmtCurrency(view.codTotal, currency ?? undefined)}</bdi>
             {' / '}
             <bdi>{fmtNumber(cashLimit)}</bdi>
@@ -143,7 +159,10 @@ export function RunAssignment({
     [t('dispatch.kv.vehicle'), <bdi key="vehicle">{view.vehicle}</bdi>],
   ];
   if (view.run.planned_start_at) {
-    facts.push([t('dispatch.insight.starts'), <bdi key="start">{fmtTime(view.run.planned_start_at, HOUR_MINUTE)}</bdi>]);
+    facts.push([
+      t('dispatch.insight.starts'),
+      <bdi key="start">{fmtTime(view.run.planned_start_at, HOUR_MINUTE)}</bdi>,
+    ]);
   }
   if (assignment) {
     facts.push([t('dispatch.kv.assignmentMode'), assignmentLabel(assignment.assignment_mode, t)]);
@@ -159,11 +178,15 @@ export function RunAssignment({
   }
   const reply = assignment
     ? [
-        assignment.acknowledged_at && fill(t('dispatch.assignment.acknowledged'), { time: at(assignment.acknowledged_at) }),
-        assignment.accepted_at && fill(t('dispatch.assignment.accepted'), { time: at(assignment.accepted_at) }),
+        assignment.acknowledged_at &&
+          fill(t('dispatch.assignment.acknowledged'), { time: at(assignment.acknowledged_at) }),
+        assignment.accepted_at &&
+          fill(t('dispatch.assignment.accepted'), { time: at(assignment.accepted_at) }),
         assignment.refused_at && fill(t('dispatch.assignment.refused'), { time: at(assignment.refused_at) }),
-        assignment.refusal_reason && fill(t('dispatch.assignment.reason'), { reason: assignment.refusal_reason }),
-        assignment.response_notes && fill(t('dispatch.assignment.notes'), { notes: assignment.response_notes }),
+        assignment.refusal_reason &&
+          fill(t('dispatch.assignment.reason'), { reason: assignment.refusal_reason }),
+        assignment.response_notes &&
+          fill(t('dispatch.assignment.notes'), { notes: assignment.response_notes }),
       ].filter((line): line is string => Boolean(line))
     : [];
   const actions = routeAssignmentResponseActions(assignment?.assignment_status);
@@ -180,7 +203,9 @@ export function RunAssignment({
       </dl>
       {!assignment ? <p className="state__hint">{t('dispatch.assignment.none')}</p> : null}
       {reply.map((line) => (
-        <p key={line} className="dispatch-side__meta">{line}</p>
+        <p key={line} className="dispatch-side__meta">
+          {line}
+        </p>
       ))}
       {actions.length > 0 ? (
         <div className="dispatch-side__actions">
@@ -240,7 +265,9 @@ export function RunDriverRequests({
                     )}
                 </bdi>
                 {targetDriverId ? (
-                  <span>{fill(t('dispatch.assignment.toDriver'), { driver: driverLabelForId(targetDriverId) })}</span>
+                  <span>
+                    {fill(t('dispatch.assignment.toDriver'), { driver: driverLabelForId(targetDriverId) })}
+                  </span>
                 ) : null}
                 {reason ? <span>{fill(t('dispatch.assignment.reason'), { reason })}</span> : null}
               </li>
@@ -304,11 +331,8 @@ export function RunRulesAndHistory({
               <li key={event.id}>
                 <span>{assignmentLabel(event.event_type, t)}</span>
                 <span>
-                  {event.from_status ? assignmentLabel(event.from_status, t) : t('dispatch.assignment.start')}
-                  {' '}
-                  <Icon name="arrowR" size={11} />
-                  {' '}
-                  {assignmentLabel(event.to_status, t)}
+                  {event.from_status ? assignmentLabel(event.from_status, t) : t('dispatch.assignment.start')}{' '}
+                  <Icon name="arrowR" size={11} /> {assignmentLabel(event.to_status, t)}
                 </span>
                 <bdi className="mono">{`v${event.assignment_version}`}</bdi>
               </li>
@@ -373,7 +397,12 @@ export function AssignmentRefusalForm({
       </label>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
         <Button type="button" kind="ghost" label={t('common.cancel')} onClick={onCancel} />
-        <Button type="submit" kind="danger" label={t('dispatch.assignment.recordRefusal')} disabled={!trimmedReason} />
+        <Button
+          type="submit"
+          kind="danger"
+          label={t('dispatch.assignment.recordRefusal')}
+          disabled={!trimmedReason}
+        />
       </div>
     </form>
   );

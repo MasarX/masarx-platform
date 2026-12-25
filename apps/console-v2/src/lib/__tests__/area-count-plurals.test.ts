@@ -326,14 +326,7 @@ const ROWS: readonly Row[] = [
   [
     'dispatch.toast.reassignedMany',
     ['1 stop moved', '2 stops moved'],
-    [
-      'نُقلت 0 محطات',
-      'نُقلت محطة واحدة',
-      'نُقلت محطتان',
-      'نُقلت 3 محطات',
-      'نُقلت 11 محطةً',
-      'نُقلت 100 محطة',
-    ],
+    ['نُقلت 0 محطات', 'نُقلت محطة واحدة', 'نُقلت محطتان', 'نُقلت 3 محطات', 'نُقلت 11 محطةً', 'نُقلت 100 محطة'],
   ],
   [
     'dispatch.toast.artifactsRequired',
@@ -354,7 +347,10 @@ const ROWS: readonly Row[] = [
   ],
   [
     'dispatch.stops.restricted',
-    ['This run has 1 stop, but you cannot see its details.', 'This run has 2 stops, but you cannot see their details.'],
+    [
+      'This run has 1 stop, but you cannot see its details.',
+      'This run has 2 stops, but you cannot see their details.',
+    ],
     [
       'في هذه الرحلة 0 محطات، لكن لا يمكنك رؤية تفاصيلها.',
       'في هذه الرحلة محطة واحدة، لكن لا يمكنك رؤية تفاصيلها.',
@@ -367,14 +363,7 @@ const ROWS: readonly Row[] = [
   [
     'dispatch.stops.moveSelected',
     ['Move 1 stop', 'Move 2 stops'],
-    [
-      'نقل 0 محطات',
-      'نقل محطة واحدة',
-      'نقل محطتين',
-      'نقل 3 محطات',
-      'نقل 11 محطةً',
-      'نقل 100 محطة',
-    ],
+    ['نقل 0 محطات', 'نقل محطة واحدة', 'نقل محطتين', 'نقل 3 محطات', 'نقل 11 محطةً', 'نقل 100 محطة'],
   ],
   [
     'routePlans.toast.frozenDash',

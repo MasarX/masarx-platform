@@ -233,10 +233,7 @@ describe('DispatchModule lifecycle wiring', () => {
     const confirmButton = screen.getByRole('button', { name: /Confirm departure/i });
     expect(reconcileButton).toBeDisabled();
     expect(confirmButton).toBeDisabled();
-    expect(reconcileButton).toHaveAttribute(
-      'title',
-      'Route update permission required to check the load.',
-    );
+    expect(reconcileButton).toHaveAttribute('title', 'Route update permission required to check the load.');
 
     await user.click(reconcileButton);
     await user.click(confirmButton);

@@ -38,10 +38,16 @@ interface SenderRow extends PartyRow {
   effective_warehouse_id?: string | null;
 }
 
-
-
 const ADDRESS_FIELDS = [
-  'line1', 'line2', 'building_number', 'district', 'city', 'province', 'postal_code', 'country', 'additional_directions',
+  'line1',
+  'line2',
+  'building_number',
+  'district',
+  'city',
+  'province',
+  'postal_code',
+  'country',
+  'additional_directions',
 ] as const;
 type AddressField = (typeof ADDRESS_FIELDS)[number];
 type OriginAddress = Partial<Record<AddressField | 'raw_input', string>>;
@@ -88,7 +94,7 @@ export function CreatePickupRequestBody({
   const [pickedSender, setPickedSender] = useState<string | null>(null);
   const clientId = pickedClient ?? clients[0]?.id ?? existingRequests[0]?.client_id ?? '';
   const senders = allSenders.filter((sender) => !sender.client_id || sender.client_id === clientId);
-  const fallbackSenderId = allSenders.length ? '' : existingRequests[0]?.sender_id ?? '';
+  const fallbackSenderId = allSenders.length ? '' : (existingRequests[0]?.sender_id ?? '');
   const senderId = pickedSender ?? senders[0]?.id ?? fallbackSenderId;
 
   const [windowStart, setWindowStart] = useState(() => minutesFromNow(60));
@@ -105,8 +111,13 @@ export function CreatePickupRequestBody({
   const addressId = sender?.effective_warehouse_id ?? sender?.warehouse_address_id ?? '';
   const addressQuery = useResourceRowsByIds('addresses', addressId ? [addressId] : []);
   const senderAddress =
-    pickAddress(addressQuery.data?.rows[0])
-    ?? pickAddress(existingRequests.find((row) => senderId && row.sender_id === senderId && nonEmptyString(row.origin_line1)), 'origin_');
+    pickAddress(addressQuery.data?.rows[0]) ??
+    pickAddress(
+      existingRequests.find(
+        (row) => senderId && row.sender_id === senderId && nonEmptyString(row.origin_line1),
+      ),
+      'origin_',
+    );
   // Null until the person types: the address then follows the chosen sender.
   const [typedAddress, setTypedAddress] = useState<OriginAddress | null>(null);
   const address = typedAddress ?? senderAddress ?? { country: 'SA' };
@@ -132,7 +143,9 @@ export function CreatePickupRequestBody({
       return;
     }
     if (Object.values(missing).some(Boolean)) {
-      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      requestAnimationFrame(() =>
+        formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+      );
       return;
     }
     const start = localDateTimeInputToUtc(windowStart);
@@ -157,7 +170,8 @@ export function CreatePickupRequestBody({
         tracking_number: trackingNumber || null,
         client_reference_number: clientReferenceNumber || null,
         origin_address: {
-          raw_input: address.raw_input ?? [parts.line1, parts.district, parts.city].filter(Boolean).join(', '),
+          raw_input:
+            address.raw_input ?? [parts.line1, parts.district, parts.city].filter(Boolean).join(', '),
           ...parts,
         },
         metadata: {
@@ -191,15 +205,19 @@ export function CreatePickupRequestBody({
       : {};
   }
   function fieldError(name: keyof typeof missing) {
-    return tried && missing[name]
-      ? <span id={`${fieldId}-${name}-error`} className="pickup-form__error">{t(`pickups.form.missing.${name}`)}</span>
-      : null;
+    return tried && missing[name] ? (
+      <span id={`${fieldId}-${name}-error`} className="pickup-form__error">
+        {t(`pickups.form.missing.${name}`)}
+      </span>
+    ) : null;
   }
   function addressInput(field: AddressField, wide = false) {
     const required = field === 'line1' || field === 'city';
     return (
       <div key={field} className={`field${wide ? ' pickup-form__wide' : ''}`}>
-        <label htmlFor={`${fieldId}-${field}`} className="field__label">{t(`pickups.form.address.${field}`)}</label>
+        <label htmlFor={`${fieldId}-${field}`} className="field__label">
+          {t(`pickups.form.address.${field}`)}
+        </label>
         <input
           id={`${fieldId}-${field}`}
           data-testid={`pickup-create-request-${field}`}
@@ -217,7 +235,9 @@ export function CreatePickupRequestBody({
     <form ref={formRef} className="pickup-form" noValidate onSubmit={(event) => void submit(event)}>
       <div className="pickup-form__grid pickup-form__grid--stack">
         <div className="field">
-          <label htmlFor={`${fieldId}-client`} className="field__label">{t('pickups.form.client')}</label>
+          <label htmlFor={`${fieldId}-client`} className="field__label">
+            {t('pickups.form.client')}
+          </label>
           <select
             id={`${fieldId}-client`}
             data-testid="pickup-create-request-client"
@@ -228,17 +248,36 @@ export function CreatePickupRequestBody({
             }}
             {...invalidProps('client')}
           >
-            {clientId && !clients.some((client) => client.id === clientId) ? <option value={clientId}>{clientId}</option> : null}
-            {clients.map((client) => <option key={client.id} value={client.id}>{partyLabel(client)}</option>)}
+            {clientId && !clients.some((client) => client.id === clientId) ? (
+              <option value={clientId}>{clientId}</option>
+            ) : null}
+            {clients.map((client) => (
+              <option key={client.id} value={client.id}>
+                {partyLabel(client)}
+              </option>
+            ))}
           </select>
           {fieldError('client')}
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-sender`} className="field__label">{t('pickups.form.sender')}</label>
-          <select id={`${fieldId}-sender`} data-testid="pickup-create-request-sender" value={senderId} onChange={(e) => setPickedSender(e.target.value)}>
+          <label htmlFor={`${fieldId}-sender`} className="field__label">
+            {t('pickups.form.sender')}
+          </label>
+          <select
+            id={`${fieldId}-sender`}
+            data-testid="pickup-create-request-sender"
+            value={senderId}
+            onChange={(e) => setPickedSender(e.target.value)}
+          >
             <option value="">{t('pickups.form.noSender')}</option>
-            {senderId && !senders.some((row) => row.id === senderId) ? <option value={senderId}>{senderId}</option> : null}
-            {senders.map((row) => <option key={row.id} value={row.id}>{partyLabel(row)}</option>)}
+            {senderId && !senders.some((row) => row.id === senderId) ? (
+              <option value={senderId}>{senderId}</option>
+            ) : null}
+            {senders.map((row) => (
+              <option key={row.id} value={row.id}>
+                {partyLabel(row)}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -249,7 +288,12 @@ export function CreatePickupRequestBody({
           <div className="pickup-form__source">
             <span>{typedAddress ? t('pickups.form.addressTyped') : t('pickups.form.addressFromSender')}</span>
             {typedAddress ? (
-              <Button size="sm" kind="ghost" label={t('pickups.form.useSenderAddress')} onClick={() => setTypedAddress(null)} />
+              <Button
+                size="sm"
+                kind="ghost"
+                label={t('pickups.form.useSenderAddress')}
+                onClick={() => setTypedAddress(null)}
+              />
             ) : null}
           </div>
         ) : null}
@@ -273,31 +317,80 @@ export function CreatePickupRequestBody({
 
       <div className="pickup-form__grid pickup-form__grid--stack">
         <div className="field">
-          <label htmlFor={`${fieldId}-window-start`} className="field__label">{t('pickups.form.windowStart')}</label>
-          <input id={`${fieldId}-window-start`} data-testid="pickup-create-request-window-start" type="datetime-local" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
+          <label htmlFor={`${fieldId}-window-start`} className="field__label">
+            {t('pickups.form.windowStart')}
+          </label>
+          <input
+            id={`${fieldId}-window-start`}
+            data-testid="pickup-create-request-window-start"
+            type="datetime-local"
+            value={windowStart}
+            onChange={(e) => setWindowStart(e.target.value)}
+          />
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-window-end`} className="field__label">{t('pickups.form.windowEnd')}</label>
-          <input id={`${fieldId}-window-end`} data-testid="pickup-create-request-window-end" type="datetime-local" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} {...invalidProps('window')} />
+          <label htmlFor={`${fieldId}-window-end`} className="field__label">
+            {t('pickups.form.windowEnd')}
+          </label>
+          <input
+            id={`${fieldId}-window-end`}
+            data-testid="pickup-create-request-window-end"
+            type="datetime-local"
+            value={windowEnd}
+            onChange={(e) => setWindowEnd(e.target.value)}
+            {...invalidProps('window')}
+          />
           {fieldError('window')}
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-boxes`} className="field__label">{t('pickups.form.boxes')}</label>
-          <input id={`${fieldId}-boxes`} data-testid="pickup-create-request-box-count" type="number" min={1} value={boxCount} onChange={(e) => setBoxCount(e.target.value)} />
+          <label htmlFor={`${fieldId}-boxes`} className="field__label">
+            {t('pickups.form.boxes')}
+          </label>
+          <input
+            id={`${fieldId}-boxes`}
+            data-testid="pickup-create-request-box-count"
+            type="number"
+            min={1}
+            value={boxCount}
+            onChange={(e) => setBoxCount(e.target.value)}
+          />
         </div>
         <div className="field">
-          <label htmlFor={`${fieldId}-tracking-number`} className="field__label">{t('pickups.form.trackingNumber')}</label>
-          <input id={`${fieldId}-tracking-number`} data-testid="pickup-create-request-tracking" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} placeholder={t('pickups.form.optional')} />
+          <label htmlFor={`${fieldId}-tracking-number`} className="field__label">
+            {t('pickups.form.trackingNumber')}
+          </label>
+          <input
+            id={`${fieldId}-tracking-number`}
+            data-testid="pickup-create-request-tracking"
+            value={trackingNumber}
+            onChange={(e) => setTrackingNumber(e.target.value)}
+            placeholder={t('pickups.form.optional')}
+          />
         </div>
         <div className="field pickup-form__wide">
-          <label htmlFor={`${fieldId}-client-reference`} className="field__label">{t('pickups.form.clientReference')}</label>
-          <input id={`${fieldId}-client-reference`} data-testid="pickup-create-request-client-reference" value={clientReferenceNumber} onChange={(e) => setClientReferenceNumber(e.target.value)} placeholder={t('pickups.form.optional')} />
+          <label htmlFor={`${fieldId}-client-reference`} className="field__label">
+            {t('pickups.form.clientReference')}
+          </label>
+          <input
+            id={`${fieldId}-client-reference`}
+            data-testid="pickup-create-request-client-reference"
+            value={clientReferenceNumber}
+            onChange={(e) => setClientReferenceNumber(e.target.value)}
+            placeholder={t('pickups.form.optional')}
+          />
         </div>
       </div>
       {error ? <StateView kind="error" title={t('pickups.form.failedTitle')} hint={error} /> : null}
       <div className="pickup-form__actions">
         <Button label={t('common.cancel')} kind="ghost" onClick={onCancel} />
-        <Button type="submit" label={t('pickups.createRequestTitle')} kind="primary" capability={CAP.SHIPMENTS_WRITE} disabled={submitting} testId="pickup-create-request-submit" />
+        <Button
+          type="submit"
+          label={t('pickups.createRequestTitle')}
+          kind="primary"
+          capability={CAP.SHIPMENTS_WRITE}
+          disabled={submitting}
+          testId="pickup-create-request-submit"
+        />
       </div>
     </form>
   );

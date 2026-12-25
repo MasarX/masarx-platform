@@ -96,7 +96,9 @@ export function ShipmentSections({ sections, initialSection, overview }: Shipmen
       <Tabs.Root dir={dir} value={active} onValueChange={open} activationMode="manual">
         <div className="shipment-panel__tabs">
           <Tabs.List ref={lineRef} className="rail-tabs" aria-label={t('shipments.drawer.sections')} loop>
-            {line.map((section) => <SectionTab key={section.id} section={section} active={section.id === active} />)}
+            {line.map((section) => (
+              <SectionTab key={section.id} section={section} active={section.id === active} />
+            ))}
           </Tabs.List>
           <button
             ref={moreButtonRef}
@@ -124,11 +126,14 @@ export function ShipmentSections({ sections, initialSection, overview }: Shipmen
             }}
             onBlur={(event) => {
               const next = event.relatedTarget as Node | null;
-              if (next && !event.currentTarget.contains(next) && next !== moreButtonRef.current) setMoreOpen(false);
+              if (next && !event.currentTarget.contains(next) && next !== moreButtonRef.current)
+                setMoreOpen(false);
             }}
           >
             <Tabs.List aria-label={t('shipments.drawer.moreSections')} aria-orientation="vertical" loop>
-              {rest.map((section) => <SectionTab key={section.id} section={section} active={false} />)}
+              {rest.map((section) => (
+                <SectionTab key={section.id} section={section} active={false} />
+              ))}
             </Tabs.List>
           </div>
         </div>
@@ -159,7 +164,9 @@ function NextStep({ shipmentId, onOpenTasks }: { shipmentId: string; onOpenTasks
     page_size: 100,
   });
   const next = tasks.data?.rows.find((row) => {
-    const status = lookupRow('task_status', row.status ?? '') as { metadata?: { is_terminal?: boolean } } | null;
+    const status = lookupRow('task_status', row.status ?? '') as {
+      metadata?: { is_terminal?: boolean };
+    } | null;
     return status != null && status.metadata?.is_terminal !== true;
   });
   if (!next) return null;
@@ -240,4 +247,3 @@ export function ServiceTypeText({ value }: { value: unknown }) {
   const label = (lookupRow('service_type', token) as { label?: string } | null)?.label;
   return <span className="shipment-service">{label ?? token.replace(/[._-]+/g, ' ')}</span>;
 }
-

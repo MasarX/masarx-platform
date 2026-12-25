@@ -7,7 +7,9 @@
   margin-block-end: var(--s-3);
   font-size: var(--text-sm);
 }
-.exception-facts .btn { margin-inline-start: auto; }
+.exception-facts .btn {
+  margin-inline-start: auto;
+}
 .exception-suggested {
   display: flex;
   flex-wrap: wrap;
@@ -39,8 +41,12 @@
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-.exception-decide .field { margin: 0; }
-.exception-decide .field textarea { font-size: var(--text-sm); }
+.exception-decide .field {
+  margin: 0;
+}
+.exception-decide .field textarea {
+  font-size: var(--text-sm);
+}
 .exception-decide__hint {
   margin: 0;
   color: var(--ink-2);
@@ -50,7 +56,9 @@
   padding: var(--s-2) var(--s-3);
   font-size: var(--text-sm);
 }
-.exception-decide__actions .btn--primary { margin-inline-start: auto; }
+.exception-decide__actions .btn--primary {
+  margin-inline-start: auto;
+}
 
 .exception-details {
   margin-block: var(--s-3);
@@ -61,14 +69,29 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
-.exception-details > summary > h4 { display: inline; margin: 0; }
+.exception-details > summary > h4 {
+  display: inline;
+  margin: 0;
+}
 
 @media (max-width: 720px) {
   .exception-decide__choice,
   .exception-decide__actions .btn,
-  .exception-facts .btn { min-height: 44px; }
-  .exception-decide__actions .btn { flex: 1 1 auto; justify-content: center; }
-  .exception-decide__actions .btn--primary { flex-basis: 100%; }
-  .exception-decide .field textarea { font-size: var(--text-md); }
-  .exception-details > summary { min-height: 44px; align-content: center; }
+  .exception-facts .btn {
+    min-height: 44px;
+  }
+  .exception-decide__actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .exception-decide__actions .btn--primary {
+    flex-basis: 100%;
+  }
+  .exception-decide .field textarea {
+    font-size: var(--text-md);
+  }
+  .exception-details > summary {
+    min-height: 44px;
+    align-content: center;
+  }
 }

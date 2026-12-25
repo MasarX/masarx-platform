@@ -271,9 +271,7 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
         expect(rail.querySelector('.ladder__value')).toHaveTextContent(
           t('shell.ladder.fields.default_capacity'),
         );
-        expect(within(rail).getByTestId('dispatch-limits')).toHaveTextContent(
-          t('dashboard.scope.tenant'),
-        );
+        expect(within(rail).getByTestId('dispatch-limits')).toHaveTextContent(t('dashboard.scope.tenant'));
         expect(container.querySelector('.dnd-stop td:nth-child(5)')).toHaveTextContent(
           t('dispatch.stopKind.delivery'),
         );

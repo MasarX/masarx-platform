@@ -8,8 +8,11 @@ const format = {
   fmtDate: (value: string) => `date ${value}`,
   fmtMoney: (value: number, currency: string | null) => `${currency ?? ''} ${value}`.trim(),
 };
-const changes = (op: string | null, payload: Record<string, unknown>, current: Record<string, unknown> = {}) =>
-  amendChanges(op, payload, current, format).map(({ label, now, next }) => ({ label, now, next }));
+const changes = (
+  op: string | null,
+  payload: Record<string, unknown>,
+  current: Record<string, unknown> = {},
+) => amendChanges(op, payload, current, format).map(({ label, now, next }) => ({ label, now, next }));
 
 describe('amendChanges', () => {
   it('joins an address and compares only the parts the request touches', () => {
@@ -23,12 +26,12 @@ describe('amendChanges', () => {
   });
 
   it('reads a new date and a new cash amount, bare or wrapped', () => {
-    expect(changes('reschedule', { slot_date: '2026-05-12' }, { promised_delivery_date: '2026-05-10' })).toEqual([
-      { label: 'Delivery date', now: 'date 2026-05-10', next: 'date 2026-05-12' },
-    ]);
-    expect(changes('amend_cod', { changes: { cod_amount: 0 } }, { cod_amount: '120', cod_currency: 'SAR' })).toEqual([
-      { label: 'Cash to collect', now: 'SAR 120', next: 'SAR 0' },
-    ]);
+    expect(
+      changes('reschedule', { slot_date: '2026-05-12' }, { promised_delivery_date: '2026-05-10' }),
+    ).toEqual([{ label: 'Delivery date', now: 'date 2026-05-10', next: 'date 2026-05-12' }]);
+    expect(
+      changes('amend_cod', { changes: { cod_amount: 0 } }, { cod_amount: '120', cod_currency: 'SAR' }),
+    ).toEqual([{ label: 'Cash to collect', now: 'SAR 120', next: 'SAR 0' }]);
   });
 
   it('shows the status a cancel ends', () => {

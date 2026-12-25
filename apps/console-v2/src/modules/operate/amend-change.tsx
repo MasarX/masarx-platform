@@ -29,16 +29,29 @@ const ADDRESS_FIELDS: Array<{ requested: string[]; current: string[] }> = [
   { requested: ['address_line1', 'line1', 'street', 'raw_address', 'address'], current: ['address_line1'] },
   { requested: ['address_line2', 'line2'], current: ['address_line2'] },
   { requested: ['building_number', 'address_building_number'], current: ['address_building_number'] },
-  { requested: ['district', 'address_district', 'destination_district'], current: ['address_district', 'destination_district'] },
+  {
+    requested: ['district', 'address_district', 'destination_district'],
+    current: ['address_district', 'destination_district'],
+  },
   { requested: ['city', 'address_city', 'destination_city'], current: ['address_city', 'destination_city'] },
   { requested: ['province', 'address_province'], current: ['address_province'] },
   { requested: ['postal_code', 'address_postal_code'], current: ['address_postal_code'] },
   { requested: ['country', 'address_country'], current: ['address_country'] },
-  { requested: ['additional_directions', 'address_additional_directions'], current: ['address_additional_directions'] },
+  {
+    requested: ['additional_directions', 'address_additional_directions'],
+    current: ['address_additional_directions'],
+  },
 ];
 const DATE_FIELDS = ['slot_date', 'promised_delivery_date'];
 // Not part of the change itself.
-const IGNORED_FIELDS = new Set(['source', 'reason', 'cod_currency', 'currency', 'surface', 'idempotency_key']);
+const IGNORED_FIELDS = new Set([
+  'source',
+  'reason',
+  'cod_currency',
+  'currency',
+  'surface',
+  'idempotency_key',
+]);
 
 function text(value: unknown): string | null {
   if (typeof value === 'string') return value.trim() || null;
@@ -80,7 +93,12 @@ export function amendChanges(
   if (op === 'cancel') {
     const status = text(current.status);
     return [
-      { key: 'status', label: t('amendCancel.fields.status'), now: status ? statusLabel(status) : null, next: t('amendCancel.values.cancelled') },
+      {
+        key: 'status',
+        label: t('amendCancel.fields.status'),
+        now: status ? statusLabel(status) : null,
+        next: t('amendCancel.values.cancelled'),
+      },
     ];
   }
 
@@ -115,7 +133,13 @@ export function amendChanges(
     if (DATE_FIELDS.includes(key)) {
       const next = text(raw);
       const before = text(current.promised_delivery_date);
-      if (next) changes.push({ key, label: t('amendCancel.fields.date'), now: before ? fmtDate(before) : null, next: fmtDate(next) });
+      if (next)
+        changes.push({
+          key,
+          label: t('amendCancel.fields.date'),
+          now: before ? fmtDate(before) : null,
+          next: fmtDate(next),
+        });
       continue;
     }
     if (key === 'cod_amount') {
@@ -146,7 +170,9 @@ export function useAmendFormat(): Format {
       fmtDate: (value) => {
         // A bare date has no time zone; noon keeps it on the day it names.
         const iso = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00` : value;
-        return Number.isNaN(Date.parse(iso)) ? value : fmtDateTime(iso, { day: 'numeric', month: 'short', year: 'numeric' });
+        return Number.isNaN(Date.parse(iso))
+          ? value
+          : fmtDateTime(iso, { day: 'numeric', month: 'short', year: 'numeric' });
       },
       fmtMoney: (value, currency) => (currency ? fmtCurrency(value, currency) : fmtNumber(value)),
     }),
@@ -172,7 +198,11 @@ export function AmendCell({ changes, side }: { changes: AmendChange[]; side: 'no
     <span className={`amend-cell amend-cell--${side}`}>
       {changes.map((change) => (
         <span key={change.key} className="amend-cell__line">
-          {changes.length > 1 ? <span className="amend-cell__label"><bdi>{change.label}</bdi></span> : null}
+          {changes.length > 1 ? (
+            <span className="amend-cell__label">
+              <bdi>{change.label}</bdi>
+            </span>
+          ) : null}
           <bdi>{change[side] ?? '-'}</bdi>
         </span>
       ))}
@@ -187,15 +217,26 @@ export function AmendChangeCards({ changes }: { changes: AmendChange[] }) {
     <ul className="amend-change">
       {changes.map((change) => (
         <li key={change.key}>
-          <span className="amend-change__label"><bdi>{change.label}</bdi></span>
+          <span className="amend-change__label">
+            <bdi>{change.label}</bdi>
+          </span>
           <dl className="amend-change__pair">
             <div className="amend-change__side">
               <dt>{t('amendCancel.columns.now')}</dt>
-              <dd><bdi>{change.now ?? t('amendCancel.values.notKnown')}</bdi></dd>
+              <dd>
+                <bdi>{change.now ?? t('amendCancel.values.notKnown')}</bdi>
+              </dd>
             </div>
             <div className="amend-change__side amend-change__side--next">
-              <dt><span className="amend-change__arrow" aria-hidden="true"><Icon name="right" size={16} /></span>{t('amendCancel.columns.next')}</dt>
-              <dd><bdi>{change.next}</bdi></dd>
+              <dt>
+                <span className="amend-change__arrow" aria-hidden="true">
+                  <Icon name="right" size={16} />
+                </span>
+                {t('amendCancel.columns.next')}
+              </dt>
+              <dd>
+                <bdi>{change.next}</bdi>
+              </dd>
             </div>
           </dl>
         </li>

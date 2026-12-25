@@ -80,7 +80,9 @@ export function DispatchMovePanel({
       }}
     >
       <div className="pane__header">
-        <h2 className="dispatch-move__title" id={`${groupName}-title`}>{t('dispatch.stops.targetOwner')}</h2>
+        <h2 className="dispatch-move__title" id={`${groupName}-title`}>
+          {t('dispatch.stops.targetOwner')}
+        </h2>
         <Chip size="xs" kind="info" label={tCount('dispatch.runs.stopCount', count)} />
         <button
           type="button"
@@ -111,7 +113,9 @@ export function DispatchMovePanel({
             <span>{disabledReason ?? t('dispatch.stops.noOwner')}</span>
           </p>
         ) : shown.length === 0 ? (
-          <p className="dispatch-empty" role="status">{t('dispatch.runs.noMatch')}</p>
+          <p className="dispatch-empty" role="status">
+            {t('dispatch.runs.noMatch')}
+          </p>
         ) : (
           shown.map((view) => (
             <label
@@ -134,7 +138,11 @@ export function DispatchMovePanel({
                 <bdi className="mono">{view.label}</bdi>
                 <bdi>{view.vehicle}</bdi>
                 <span>{tCount('dispatch.runs.stopCount', view.stopCount)}</span>
-                <bdi>{fill(t('dispatch.stops.cashAmount'), { amount: fmtCurrency(view.codTotal, currency ?? undefined) })}</bdi>
+                <bdi>
+                  {fill(t('dispatch.stops.cashAmount'), {
+                    amount: fmtCurrency(view.codTotal, currency ?? undefined),
+                  })}
+                </bdi>
               </span>
             </label>
           ))

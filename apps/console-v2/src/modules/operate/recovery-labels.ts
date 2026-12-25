@@ -5,7 +5,11 @@ import type { Translate } from '@/lib/i18n';
 
 const NDR_RETURN_TO_BRANCH_ACTION = 'hold_at_branch';
 
-export function recommendationLabel(action: string, t: Translate, fallback = t('exceptions.recommendation.other')): string {
+export function recommendationLabel(
+  action: string,
+  t: Translate,
+  fallback = t('exceptions.recommendation.other'),
+): string {
   switch (action) {
     case 'retry':
     case 'reattempt':

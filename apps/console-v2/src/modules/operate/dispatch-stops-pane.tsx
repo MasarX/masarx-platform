@@ -7,11 +7,7 @@ import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
 import { stopKindLabel } from '@/lib/decision-labels';
 import { fill, HOUR_MINUTE, useI18n } from '@/lib/i18n';
-import {
-  routeStopResultTone,
-  type DispatchRunView,
-  type DispatchStopView,
-} from './dispatch-model';
+import { routeStopResultTone, type DispatchRunView, type DispatchStopView } from './dispatch-model';
 import { RunProgress } from './dispatch-runs-pane';
 import { StopActionButton, StopActionsMenu, type DispatchStopAction } from './dispatch-stop-actions';
 
@@ -27,7 +23,11 @@ export function StopStatusChip({ view, always = false }: { view: DispatchStopVie
   const { t } = useI18n();
   if (view.result) {
     return (
-      <Chip size="xs" kind={routeStopResultTone(view.result)} label={t(`dispatch.stops.result.${view.result}`)} />
+      <Chip
+        size="xs"
+        kind={routeStopResultTone(view.result)}
+        label={t(`dispatch.stops.result.${view.result}`)}
+      />
     );
   }
   if (!always && view.loadScan.tone === 'neutral') return null;
@@ -69,7 +69,9 @@ export function RunHeader({
           <Chip size="xs" kind={view.statusTone} label={view.statusLabel} />
           <Chip size="xs" kind={gate.tone} label={gate.label} />
         </div>
-        <div className="dispatch-run-head__hint" data-testid="departure-gate-hint" role="status">{gate.hint}</div>
+        <div className="dispatch-run-head__hint" data-testid="departure-gate-hint" role="status">
+          {gate.hint}
+        </div>
       </div>
       <div className="dispatch-run-head__actions">
         {selectedCount > 0 ? (
@@ -159,7 +161,9 @@ export function StopsTable({
       <table className="dt__table">
         <thead>
           <tr>
-            <th><span className="sr-only">{t('dispatch.stops.colSelect')}</span></th>
+            <th>
+              <span className="sr-only">{t('dispatch.stops.colSelect')}</span>
+            </th>
             <th className="cell-num">#</th>
             <th>{t('dispatch.stops.colShipment')}</th>
             <th>{t('dispatch.stops.colRecipient')}</th>
@@ -167,7 +171,9 @@ export function StopsTable({
             <th>{t('dispatch.stops.colWindow')}</th>
             <th className="cell-num">{t('dispatch.stops.colCod')}</th>
             <th>{t('dispatch.stops.colLoadScan')}</th>
-            <th><span className="sr-only">{t('dispatch.stops.colMore')}</span></th>
+            <th>
+              <span className="sr-only">{t('dispatch.stops.colMore')}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -185,7 +191,10 @@ export function StopsTable({
                 onDragStart={(event) => {
                   event.dataTransfer.effectAllowed = 'move';
                   event.dataTransfer.setData('text/x-stop-id', stop.id);
-                  event.dataTransfer.setData('text/plain', `${stop.shipment_id} stop #${stop.sequence_order}`);
+                  event.dataTransfer.setData(
+                    'text/plain',
+                    `${stop.shipment_id} stop #${stop.sequence_order}`,
+                  );
                 }}
               >
                 <td className="dt-checkbox">
@@ -215,10 +224,15 @@ export function StopsTable({
                 </td>
                 <td>
                   {view.deliveryOption ? (
-                    <span className="dispatch-stops__option" title={view.deliveryOption.instruction ?? undefined}>
+                    <span
+                      className="dispatch-stops__option"
+                      title={view.deliveryOption.instruction ?? undefined}
+                    >
                       <Chip size="xs" kind={view.deliveryOption.tone} label={view.deliveryOption.label} />
                       {view.deliveryOption.instruction ? (
-                        <span className="state__hint"><bdi>{view.deliveryOption.instruction}</bdi></span>
+                        <span className="state__hint">
+                          <bdi>{view.deliveryOption.instruction}</bdi>
+                        </span>
                       ) : null}
                     </span>
                   ) : (
@@ -230,11 +244,15 @@ export function StopsTable({
                     {fmtTimeRange(stop.planned_window_start_at, stop.planned_window_end_at)}
                   </bdi>
                 </td>
-                <td className="cell-num mono">{view.cod ? fmtCurrency(view.cod) : view.cod === 0 ? t('dispatch.stops.noCash') : '—'}</td>
+                <td className="cell-num mono">
+                  {view.cod ? fmtCurrency(view.cod) : view.cod === 0 ? t('dispatch.stops.noCash') : '—'}
+                </td>
                 <td>
                   <span className="dispatch-stops__status">
                     <StopStatusChip view={view} always={!next} />
-                    {next ? <StopActionButton action={next} size="sm" pausedReasonId={pausedReasonId} /> : null}
+                    {next ? (
+                      <StopActionButton action={next} size="sm" pausedReasonId={pausedReasonId} />
+                    ) : null}
                   </span>
                 </td>
                 <td className="dispatch-stops__menu">
@@ -247,7 +265,10 @@ export function StopsTable({
                         {' · '}
                         {view.loadScan.label}
                         {view.loadScan.scannedAt ? (
-                          <> <bdi className="mono">{fmtTime(view.loadScan.scannedAt, HOUR_MINUTE)}</bdi></>
+                          <>
+                            {' '}
+                            <bdi className="mono">{fmtTime(view.loadScan.scannedAt, HOUR_MINUTE)}</bdi>
+                          </>
                         ) : null}
                       </>
                     }

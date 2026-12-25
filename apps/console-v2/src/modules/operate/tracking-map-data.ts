@@ -64,7 +64,9 @@ export function mapNumber(value: unknown): number | null {
   return null;
 }
 
-export function resolveTrackingGeocodeCoordinates(row: Record<string, unknown>): { lat: number; lng: number } | null {
+export function resolveTrackingGeocodeCoordinates(
+  row: Record<string, unknown>,
+): { lat: number; lng: number } | null {
   const lat = mapNumber(row.latitude ?? row.lat);
   const lng = mapNumber(row.longitude ?? row.lng);
   if (lat == null || lng == null || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
@@ -85,8 +87,11 @@ export function joinTrackedShipments(
   const directoryById = new Map(directory.map((row) => [row.id, row]));
   const usable = geocodes.filter((row) => resolveTrackingGeocodeCoordinates(row) != null);
   const locationById = new Map(
-    buildRouteStopGeoPoints(shipments.map(({ id }) => ({ id, shipment_id: id })), shipments, usable)
-      .map(({ id, lat, lng }) => [id, { lat, lng }]),
+    buildRouteStopGeoPoints(
+      shipments.map(({ id }) => ({ id, shipment_id: id })),
+      shipments,
+      usable,
+    ).map(({ id, lat, lng }) => [id, { lat, lng }]),
   );
   return shipments.map((row) => {
     const names = directoryById.get(row.id);
@@ -105,9 +110,13 @@ export function joinTrackedShipments(
 
 /** Rows of several reads as one array, which stays the same array until a read brings new data. */
 function useQueryRows<T>(queries: Array<UseQueryResult<ListResult<T>>>): T[] {
-  const [seen, setSeen] = useState<{ data: Array<ListResult<T> | undefined>; rows: T[] }>({ data: [], rows: [] });
+  const [seen, setSeen] = useState<{ data: Array<ListResult<T> | undefined>; rows: T[] }>({
+    data: [],
+    rows: [],
+  });
   const data = queries.map((query) => query.data);
-  if (data.length === seen.data.length && data.every((page, index) => page === seen.data[index])) return seen.rows;
+  if (data.length === seen.data.length && data.every((page, index) => page === seen.data[index]))
+    return seen.rows;
   const rows = data.flatMap((page) => page?.rows ?? []);
   setSeen({ data, rows });
   return rows;
@@ -157,7 +166,11 @@ export function useTrackedShipments(tenantId: string | null, enabled: boolean) {
     : shipmentQueries
         .map((query) =>
           Array.from(
-            new Set((query.data?.rows ?? []).map(addressIdOf).filter((id): id is string => !!id && !knownAddresses.has(id))),
+            new Set(
+              (query.data?.rows ?? [])
+                .map(addressIdOf)
+                .filter((id): id is string => !!id && !knownAddresses.has(id)),
+            ),
           ).sort(),
         )
         .filter((ids) => ids.length > 0);
@@ -193,7 +206,10 @@ export function useTrackedShipments(tenantId: string | null, enabled: boolean) {
     // Locations are still being looked up, so "no location" cannot be claimed yet.
     isLocating: missingQueries.some((query) => query.isLoading),
     isError: required.some((query) => query.isError && !query.data),
-    retry: () => required.forEach((query) => { if (query.isError) void query.refetch(); }),
+    retry: () =>
+      required.forEach((query) => {
+        if (query.isError) void query.refetch();
+      }),
     dataUpdatedAt: shipmentQueries[0]?.dataUpdatedAt ?? 0,
   };
 }

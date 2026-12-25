@@ -15,7 +15,12 @@ export function fuelState(value: unknown, bands: FuelBands | undefined): FuelSta
 }
 
 /** The directory answers 0 for a vehicle that never had a fuel reading; its empty reading time tells the two apart. */
-export function fuelReading(vehicle: { fuel_level?: number | null; last_fuel_event_at?: unknown }): number | null {
+export function fuelReading(vehicle: {
+  fuel_level?: number | null;
+  last_fuel_event_at?: unknown;
+}): number | null {
   if ('last_fuel_event_at' in vehicle && vehicle.last_fuel_event_at == null) return null;
-  return typeof vehicle.fuel_level === 'number' && Number.isFinite(vehicle.fuel_level) ? vehicle.fuel_level : null;
+  return typeof vehicle.fuel_level === 'number' && Number.isFinite(vehicle.fuel_level)
+    ? vehicle.fuel_level
+    : null;
 }

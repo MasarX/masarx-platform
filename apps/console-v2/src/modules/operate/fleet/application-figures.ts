@@ -9,9 +9,17 @@ export interface ApplicationFacts {
 
 const DAY_SECONDS = 86_400;
 
-export function applicationDocuments(application: ApplicationFacts): { total: number; missing: number; missingTypes: string[] } {
-  const documents = Array.isArray(application.verification_documents) ? application.verification_documents : [];
-  const missingTypes = documents.filter((document) => document.status === 'missing').map((document) => document.type);
+export function applicationDocuments(application: ApplicationFacts): {
+  total: number;
+  missing: number;
+  missingTypes: string[];
+} {
+  const documents = Array.isArray(application.verification_documents)
+    ? application.verification_documents
+    : [];
+  const missingTypes = documents
+    .filter((document) => document.status === 'missing')
+    .map((document) => document.type);
   return {
     total: application.verification_documents_count ?? documents.length,
     missing: application.missing_document_count ?? missingTypes.length,

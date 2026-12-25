@@ -114,7 +114,9 @@ function toPinGroup(key: string, x: number, y: number, members: PlottedShipment[
     y,
     members,
     group: STATUS_GROUPS.find((group) => members.some((member) => member.group === group)) ?? 'waiting',
-    samePlace: members.every((member) => member.location.lat === first!.location.lat && member.location.lng === first!.location.lng),
+    samePlace: members.every(
+      (member) => member.location.lat === first!.location.lat && member.location.lng === first!.location.lng,
+    ),
   };
 }
 
@@ -133,7 +135,8 @@ export function groupPins(
     if (place) place.push(shipment);
     else places.set(key, [shipment]);
   }
-  const single = (key: string, members: PlottedShipment[]) => toPinGroup(key, members[0]!.x, members[0]!.y, members);
+  const single = (key: string, members: PlottedShipment[]) =>
+    toPinGroup(key, members[0]!.x, members[0]!.y, members);
   if (!clustering.enabled || clustering.gridPx <= 0) {
     return Array.from(places, ([key, members]) => single(key, members));
   }

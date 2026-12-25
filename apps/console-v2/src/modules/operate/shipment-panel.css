@@ -50,7 +50,7 @@
 .shipment-panel .kvgrid__val:has(input) {
   justify-self: stretch;
 }
-[dir="rtl"] .shipment-panel .kvgrid__key {
+[dir='rtl'] .shipment-panel .kvgrid__key {
   direction: rtl;
 }
 /* Service and currency are words, not states. */
@@ -165,7 +165,7 @@
   cursor: pointer;
 }
 .shipment-panel__more-button:hover,
-.shipment-panel__more-button[aria-expanded="true"] {
+.shipment-panel__more-button[aria-expanded='true'] {
   background: var(--paper-3);
   color: var(--ink);
 }
@@ -181,7 +181,7 @@
   background: var(--paper-raise);
   box-shadow: var(--shadow-pop);
 }
-.shipment-panel__more [role="tablist"] {
+.shipment-panel__more [role='tablist'] {
   display: grid;
 }
 .shipment-panel__more .rail-tab {

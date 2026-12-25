@@ -1,5 +1,13 @@
 // dispatch-stop-actions.tsx — the actions of one stop, shown as its next step plus a menu of the rest.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/Button';
 import { CapabilityLock } from '@/components/CapabilityLock';
@@ -158,7 +166,8 @@ export function StopActionsMenu({
               <div id={menuId} role="menu" aria-label={label} onKeyDown={onMenuKeyDown}>
                 {actions.map((action) => {
                   const denied = !hasCapability(action.capability);
-                  const paused = Boolean(pausedReasonId) && action.key !== 'shipment' && action.key !== 'evidence';
+                  const paused =
+                    Boolean(pausedReasonId) && action.key !== 'shipment' && action.key !== 'evidence';
                   const blocked = denied || action.disabled || paused;
                   return (
                     <button

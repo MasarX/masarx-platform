@@ -4,12 +4,23 @@ import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { fill, useI18n } from '@/lib/i18n';
 import { serviceLabel } from './recovery-labels';
-import { STATUS_GROUP_CHIP, STATUS_GROUPS, StatusMark, statusLabel, type StatusGroup } from './tracking-map-status';
+import {
+  STATUS_GROUP_CHIP,
+  STATUS_GROUPS,
+  StatusMark,
+  statusLabel,
+  type StatusGroup,
+} from './tracking-map-status';
 import type { TrackedShipment } from './tracking-map-data';
 
 /** Rows are added in steps so a wide view with hundreds of shipments stays quick. */
 const ROW_STEP = 50;
-const DUE_FIELDS: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+const DUE_FIELDS: Intl.DateTimeFormatOptions = {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+};
 
 type T = (path: string) => string;
 
@@ -27,9 +38,9 @@ export function placeLabel(item: TrackedShipment, t: T): string {
 
 export function urgencyOrder(a: TrackedShipment, b: TrackedShipment): number {
   return (
-    STATUS_GROUPS.indexOf(a.group) - STATUS_GROUPS.indexOf(b.group)
-    || (a.row.promised_delivery_date ?? '9').localeCompare(b.row.promised_delivery_date ?? '9')
-    || a.tracking.localeCompare(b.tracking)
+    STATUS_GROUPS.indexOf(a.group) - STATUS_GROUPS.indexOf(b.group) ||
+    (a.row.promised_delivery_date ?? '9').localeCompare(b.row.promised_delivery_date ?? '9') ||
+    a.tracking.localeCompare(b.tracking)
   );
 }
 
@@ -93,10 +104,14 @@ export function ShipmentList({
               {item.recipient ? <bdi className="tracking-map-row__detail mono">{item.tracking}</bdi> : null}{' '}
               {item.row.promised_delivery_date ? (
                 <time className="tracking-map-row__due" dateTime={item.row.promised_delivery_date}>
-                  {fill(t('trackingMap.due'), { time: fmtDateTime(item.row.promised_delivery_date, DUE_FIELDS) })}
+                  {fill(t('trackingMap.due'), {
+                    time: fmtDateTime(item.row.promised_delivery_date, DUE_FIELDS),
+                  })}
                 </time>
               ) : null}{' '}
-              <span className="tracking-map-sidebar__detail"><bdi>{placeOf(item)}</bdi> - {serviceOf(item, t)}</span>
+              <span className="tracking-map-sidebar__detail">
+                <bdi>{placeOf(item)}</bdi> - {serviceOf(item, t)}
+              </span>
             </button>
           </li>
         ))}
