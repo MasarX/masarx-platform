@@ -486,7 +486,8 @@
     "wait": "Wait {time}",
     "goesTo": "Then goes to {number}. {step}",
     "goesNowhere": "Then goes to “{step}”, which is not in this workflow",
-    "end": "End"
+    "end": "End",
+    "startsUnknown": "See what starts it"
   },
   "rules": {
     "note": "Steps run in the order shown. These rules are saved with the workflow, but runs do not follow them yet.",

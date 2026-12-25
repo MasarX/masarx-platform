@@ -20,6 +20,7 @@ import { againInput } from "../../apps/portal/app/workflows/_parts/run-again";
 import { parseInput } from "../../apps/portal/app/workflows/_parts/run-dialog";
 import { StatusDialog } from "../../apps/portal/app/workflows/_parts/status-dialog";
 import { TemplateCreate } from "../../apps/portal/app/workflows/_parts/template-create";
+import { webhookWorkflows } from "../../apps/portal/app/workflows/_parts/template-view";
 import { TemplateList } from "../../apps/portal/app/workflows/_parts/template-list";
 import { readCondition, writeCondition } from "../../apps/portal/app/workflows/_parts/conditions";
 import { StartsWhen } from "../../apps/portal/app/workflows/_parts/starts-when";
@@ -190,6 +191,12 @@ describe("schedules", () => {
     fireEvent.click(screen.getByRole("button", { name: /Every day/ }));
     for (const name of ["Edit", "Run now", "Remove", "On a schedule"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
+});
+
+it("finds a workflow a webhook source starts for one kind of message", () => {
+  expect(webhookWorkflows({ workflow: { template_id: "a" } })).toEqual(["a"]);
+  expect(webhookWorkflows({ workflow: { templates_by_intent: { "shipment.create": { template_id: "b" }, "shipment.delete": null } } })).toEqual(["b"]);
+  expect(webhookWorkflows(null)).toEqual([]);
 });
 
 describe("decisions", () => {

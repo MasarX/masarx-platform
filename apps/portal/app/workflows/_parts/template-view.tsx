@@ -188,6 +188,7 @@ export function TemplateView({ templateId }: { templateId: string }) {
                   steps={steps.data}
                   runs={runs.data ?? []}
                   starts={startLines}
+                  startsKnown={!webhookBlocked && [schedules, incoming, webhooks].every((query) => query.isSuccess)}
                   view={tab === "flow" ? "flow" : "list"}
                   editable={editable}
                   onOpenStarts={() => setTab("starts")}
@@ -262,6 +263,13 @@ export function TemplateView({ templateId }: { templateId: string }) {
   );
 }
 
+export function webhookWorkflows(policy: unknown): string[] {
+  type Choice = { template_id?: unknown };
+  const workflow = (policy as { workflow?: Choice & { templates_by_intent?: Record<string, Choice | null> } } | null | undefined)?.workflow;
+  // One workflow for the source, or one for each kind of message it sends.
+  return [workflow, ...Object.values(workflow?.templates_by_intent ?? {})].map((choice) => text(choice?.template_id)).filter(Boolean);
+}
+
 /** A webhook source names its workflow in its policy, not on the source, so each policy is read. */
 async function loadWebhooks(templateId: string): Promise<{ items: Rec[] }> {
   const ui = createUiClient();
@@ -270,8 +278,7 @@ async function loadWebhooks(templateId: string): Promise<{ items: Rec[] }> {
     sources.map(async (source) => {
       try {
         const policy = await ui.settingsPreview({ category: "webhook_ingest_policy", scopeType: "source", scopeId: text(source.id) });
-        const workflow = (policy?.value as { workflow?: { template_id?: unknown } } | null | undefined)?.workflow;
-        return text(workflow?.template_id) === templateId ? source : null;
+        return webhookWorkflows(policy?.value).includes(templateId) ? source : null;
       } catch {
         // One unreadable policy must not hide the other sources; it is reported in Settings.
         return null;

@@ -22,12 +22,14 @@ import { useConditionWords, useWait } from "./step-rules";
 const PREFIX = "portal-workflow-template-studio-steps-list";
 
 /** The steps of a workflow, as a list or as a flow. Both open the same panel and share the order being changed. */
-export function TemplateSteps({ templateId, steps, runs = [], starts = [], view = "list", editable, onOpenStarts }: {
+export function TemplateSteps({ templateId, steps, runs = [], starts = [], startsKnown = true, view = "list", editable, onOpenStarts }: {
   templateId: string;
   steps: Rec[];
   runs?: Rec[];
   /** What starts the workflow, in words, for the top of the flow. */
   starts?: string[];
+  /** False while that is loading, or when this person may not see all of it. */
+  startsKnown?: boolean;
   view?: "list" | "flow";
   editable: boolean;
   onOpenStarts?: () => void;
@@ -159,6 +161,7 @@ export function TemplateSteps({ templateId, steps, runs = [], starts = [], view 
                 openId={open ? text(open.id) : null}
                 results={results}
                 starts={starts}
+                startsKnown={startsKnown}
                 onOpen={setSelected}
                 onOpenStarts={() => onOpenStarts?.()}
                 onInsert={editable && !pending ? (at) => setAdding({ at }) : null}

@@ -50,7 +50,9 @@
     "runs": "Then runs",
     "nothing": "Nothing",
     "noWorkflows": "The workflows did not load. You can continue without one.",
-    "another": "Choose another file"
+    "another": "Choose another file",
+    "usual": "Often used",
+    "others": "Other lists"
   },
   "paste": {
     "json": "Paste a sample of the data",
@@ -165,5 +167,18 @@
   },
   "targets": {
     "shipments_create": "New shipments"
+  },
+  "often": {
+    "shipments": "Shipments",
+    "addresses": "Addresses",
+    "clients": "Clients",
+    "senders": "Senders",
+    "recipients": "Recipients",
+    "drivers": "Drivers",
+    "vehicles": "Vehicles",
+    "branches": "Branches",
+    "zones": "Zones",
+    "service_offerings": "Services",
+    "pickup_requests": "Pickup requests"
   }
 }

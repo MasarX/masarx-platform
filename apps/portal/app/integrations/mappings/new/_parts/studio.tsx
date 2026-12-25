@@ -149,7 +149,11 @@ function Form({
     done: done || STEPS.indexOf(step) > index,
     go: !busy && open(key) ? () => studio.setStep(key) : undefined,
   }));
-  const targetName = studio.resource ? names.table(studio.resource) : "";
+  const targetName = studio.resource
+    ? t.has(`often.${studio.resource.key}`)
+      ? t(`often.${studio.resource.key}`)
+      : names.table(studio.resource)
+    : "";
 
   return (
     <Screen data-testid={`${ID}-ready`}>
@@ -356,9 +360,20 @@ function Source({
   const { artifact, busy, type } = studio;
   const table = artifact === "tabular_import";
   const off = busy !== null;
-  const targets = [...studio.resources].sort((a, b) =>
-    names.table(a).localeCompare(names.table(b)),
+  const listName = (entry: Studio["resources"][number]) => {
+    const name = t.has(`often.${entry.key}`)
+      ? t(`often.${entry.key}`)
+      : names.table(entry);
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  };
+  const sorted = [...studio.resources].sort((a, b) =>
+    listName(a).localeCompare(listName(b)),
   );
+  // The product knows over two hundred lists; the few people send data to come first.
+  const targets = [
+    { key: "usual", rows: sorted.filter((entry) => t.has(`often.${entry.key}`)) },
+    { key: "others", rows: sorted.filter((entry) => !t.has(`often.${entry.key}`)) },
+  ].filter((group) => group.rows.length > 0);
   const ready = table
     ? studio.columns.length > 0
     : studio.text.trim().length > 0 ||
@@ -399,10 +414,14 @@ function Source({
               <option value="">
                 {studio.registry.isPending ? t("loading") : t("source.choose")}
               </option>
-              {targets.map((entry) => (
-                <option key={entry.key} value={entry.key}>
-                  {names.table(entry)}
-                </option>
+              {targets.map((group) => (
+                <optgroup key={group.key} label={t(`source.${group.key}`)}>
+                  {group.rows.map((entry) => (
+                    <option key={entry.key} value={entry.key}>
+                      {listName(entry)}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </Field>

@@ -34,12 +34,13 @@ export const stepIcon = (step: Rec): IconName => {
 const Line = ({ tall }: { tall?: boolean }) => <span aria-hidden className={cn("w-0.5 bg-ui-border-strong", tall ? "h-6" : "h-3")} />;
 
 /** The steps from top to bottom, with what starts them above and the rules between them. */
-export function StepFlow({ steps, openId, results, starts, onOpen, onOpenStarts, onInsert }: {
+export function StepFlow({ steps, openId, results, starts, startsKnown, onOpen, onOpenStarts, onInsert }: {
   steps: Rec[];
   openId: string | null;
   /** Step states of the run being shown, by step id. */
   results: Map<string, Rec> | null;
   starts: string[];
+  startsKnown: boolean;
   onOpen: (id: string) => void;
   onOpenStarts: () => void;
   onInsert: ((at: number) => void) | null;
@@ -61,7 +62,7 @@ export function StepFlow({ steps, openId, results, starts, onOpen, onOpenStarts,
         <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ui-accent-soft text-ui-accent-soft-ink"><Icon name="flag" /></span>
         <span className="min-w-0 flex-1">
           <span className="block font-semibold">{t("starts")}</span>
-          <span className="block text-[13px] text-ui-subtle">{starts.length ? starts.slice(0, 2).join(" · ") : t("byHand")}</span>
+          <span className="block text-[13px] text-ui-subtle">{starts.length ? starts.slice(0, 2).join(" · ") : t(startsKnown ? "byHand" : "startsUnknown")}</span>
           {starts.length > 2 ? <span className="block text-[13px] text-ui-subtle">{t("more", { count: starts.length - 2 })}</span> : null}
         </span>
         <Icon name="chevronEnd" size={14} className="text-ui-subtle" />

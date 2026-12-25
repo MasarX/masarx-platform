@@ -50,7 +50,9 @@
     "runs": "ثم يشغّل",
     "nothing": "لا شيء",
     "noWorkflows": "تعذّر تحميل مسارات العمل. يمكنك المتابعة بدونها.",
-    "another": "اختيار ملف آخر"
+    "another": "اختيار ملف آخر",
+    "usual": "الأكثر استخدامًا",
+    "others": "قوائم أخرى"
   },
   "paste": {
     "json": "الصق عينة من البيانات",
@@ -165,5 +167,18 @@
   },
   "targets": {
     "shipments_create": "شحنات جديدة"
+  },
+  "often": {
+    "shipments": "الشحنات",
+    "addresses": "العناوين",
+    "clients": "العملاء",
+    "senders": "المرسلون",
+    "recipients": "المستلمون",
+    "drivers": "السائقون",
+    "vehicles": "المركبات",
+    "branches": "الفروع",
+    "zones": "المناطق",
+    "service_offerings": "الخدمات",
+    "pickup_requests": "طلبات الاستلام"
   }
 }
