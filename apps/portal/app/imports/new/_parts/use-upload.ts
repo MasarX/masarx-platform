@@ -85,13 +85,14 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
   const turn = React.useRef(0);
   const reading = React.useRef<AbortController | null>(null);
 
-  React.useEffect(
-    () => () => {
-      turn.current += 1;
-      reading.current?.abort();
-    },
-    [],
-  );
+  // React may run an effect again on a page that stays, so leaving is remembered instead of cancelling the work.
+  const here = React.useRef(true);
+  React.useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   /** Asks the server about every row. Returns nothing when it failed or a newer request took over. */
   const check = async (
@@ -114,7 +115,7 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
       form.set("row_overrides", JSON.stringify(request.row_overrides));
       form.set("scope_context", JSON.stringify(request.scope_context));
       const answer = await ui.resourceImports.prepare(form);
-      if (mine !== turn.current) return null;
+      if (mine !== turn.current || !here.current) return null;
       if (!answer.dry_run?.run_id)
         throw new Error("import check not confirmed");
       setChecked({

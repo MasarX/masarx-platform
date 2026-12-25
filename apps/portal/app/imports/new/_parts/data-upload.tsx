@@ -598,7 +598,7 @@ function Upload({
         </RunPanel>
       ) : run.openError ? (
         <OpenFailed
-          message={words.error(run.openError)}
+          message={words.openError(run.openError)}
           onRetry={() => void run.reopen()}
           onNew={restart}
         />

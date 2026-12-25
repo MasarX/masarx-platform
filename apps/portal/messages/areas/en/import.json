@@ -243,7 +243,8 @@
     "signIn": "Your session ended. Sign in again, then choose the file.",
     "denied": "Your account cannot do this. Ask your administrator for access.",
     "slow": "The check took too long. Try again, or split the file.",
-    "other": "That did not work. Your file and corrections are still here; try again."
+    "other": "That did not work. Your file and corrections are still here; try again.",
+    "open": "Your upload did not open. Try again."
   },
   "run": {
     "status": {

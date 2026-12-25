@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { createUiClient } from "@masarx/api";
+import { createUiClient, resolveLookupOptions } from "@masarx/api";
 import {
   ActionButton,
   Blank,
@@ -71,9 +71,18 @@ export function ShipmentUpload() {
         direction: "asc",
       }),
   });
+  // The table's own description lists the services; senders may not read the lookup list itself.
   const serviceQuery = useQuery({
     queryKey: ["portal-import-services"],
-    queryFn: () => ui.listLookupValues("service_type"),
+    queryFn: async () => {
+      const table = (await ui.readRegistry()).resources?.find(
+        (entry) => entry.key === "shipments",
+      );
+      const column = table?.columns?.find(
+        (entry) => entry.key === "service_type",
+      );
+      return column ? resolveLookupOptions(column) : [];
+    },
   });
   const services: Choice[] = (serviceQuery.data ?? []).map(
     ({ value, label }) => ({
@@ -83,10 +92,9 @@ export function ShipmentUpload() {
         : label || value,
     }),
   );
-  const serviceNames = (serviceQuery.data ?? []).flatMap(({ value, label }) => [
-    value,
-    label,
-  ]);
+  const serviceNames = (serviceQuery.data ?? []).flatMap(
+    ({ value, label, aliases }) => [value, label ?? "", ...(aliases ?? [])],
+  );
 
   const [picked, setPicked] = React.useState("");
   const [columns, setColumns] = React.useState(false);
@@ -242,7 +250,7 @@ export function ShipmentUpload() {
         </RunPanel>
       ) : run.openError ? (
         <OpenFailed
-          message={words.error(run.openError)}
+          message={words.openError(run.openError)}
           onRetry={() => void run.reopen()}
           onNew={restart}
         />

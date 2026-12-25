@@ -57,6 +57,15 @@ export function useUploadWords() {
   return React.useMemo(
     () => ({
       error: (error: unknown) => t(`errors.${uploadErrorKey(error)}`),
+      /** The same, for an upload that is read back and has no file on the page. */
+      openError: (error: unknown) => {
+        const key = uploadErrorKey(error);
+        return t(
+          ["gone", "signIn", "denied"].includes(key)
+            ? `errors.${key}`
+            : "errors.open",
+        );
+      },
       /** What is wrong with a value; a code without words is shown as readable words. */
       problem: (code: string, fallback?: string | null) =>
         t.has(`problems.${code}`)

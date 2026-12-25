@@ -49,6 +49,7 @@ export function useImportRun() {
   const [stale, setStale] = React.useState(false);
   const turn = React.useRef(0);
   const lock = React.useRef(false);
+  const opened = React.useRef(false);
   const id = run?.id ?? null;
   const status = runStatus(run);
 
@@ -76,11 +77,12 @@ export function useImportRun() {
   }, [read]);
 
   React.useEffect(() => {
-    const timer = window.setTimeout(() => void open(), 0);
-    return () => {
-      window.clearTimeout(timer);
-      turn.current += 1;
-    };
+    const timer = window.setTimeout(() => {
+      if (opened.current) return;
+      opened.current = true;
+      void open();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   const act = React.useCallback(
