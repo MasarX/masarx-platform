@@ -17,12 +17,15 @@ SET LOCAL search_path TO public, extensions, pg_temp;
 -- Topics
 -------------------------------------------------------------------------------
 
+-- requires_global_default is FALSE because TRUE also makes the category a required
+-- tenant default, which would turn every existing tenant's onboarding readiness
+-- to blocked. The global row below still applies to every tenant.
 INSERT INTO public.settings_category_registry (
   category, description, requires_schema, requires_global_default,
   side_effecting, safe_missing_behavior, allowed_scopes
 ) VALUES (
   'mobile_support_policy', 'Topics a FieldOps user can send to dispatch and the case priority of each.',
-  TRUE, TRUE, FALSE, 'return_null', '["global","tenant"]'::jsonb
+  TRUE, FALSE, FALSE, 'return_null', '["global","tenant"]'::jsonb
 );
 
 INSERT INTO public.schema_registry (category, version, schema, description, examples, is_active)

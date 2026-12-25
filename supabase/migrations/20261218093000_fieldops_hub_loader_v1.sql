@@ -48,17 +48,16 @@ ALTER TABLE public.fieldops_v2_inductions
   ADD COLUMN closed_at TIMESTAMPTZ NULL,
   ADD COLUMN closed_reason TEXT NULL,
   ADD COLUMN closing_decision_log_id UUID NULL,
-  ADD CONSTRAINT fieldops_v2_inductions_closed_ck CHECK (
-    (closed_at IS NULL AND closed_reason IS NULL)
-    OR (closed_at IS NOT NULL AND closed_reason IS NOT NULL AND closed_reason IN ('sealed', 'moved'))
-  );
+  ADD CONSTRAINT fieldops_v2_inductions_closed_ck CHECK ((closed_at IS NULL) = (closed_reason IS NULL));
 COMMENT ON COLUMN public.fieldops_v2_inductions.branch_id IS
   'Warehouse the parcel was scanned in; NULL when the loader works at several warehouses and had no open session.';
+COMMENT ON COLUMN public.fieldops_v2_inductions.closed_reason IS
+  'sealed or moved; NULL while the parcel is in the bay.';
 COMMENT ON COLUMN public.fieldops_v2_inductions.closed_at IS
   'When the parcel left the bay: the bay was sealed or the parcel was moved to another bay.';
 
 CREATE INDEX idx_fieldops_v2_inductions_branch
-  ON public.fieldops_v2_inductions (branch_id) WHERE branch_id IS NOT NULL;
+  ON public.fieldops_v2_inductions (branch_id);
 CREATE INDEX idx_fieldops_v2_inductions_open
   ON public.fieldops_v2_inductions (organization_id, shipment_id) WHERE closed_at IS NULL;
 
