@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('assert_feature_flags_write_v1',
+   'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',
    'Evaluates the caller capability and raises on denial (202604161915_onboarding_readiness_plugin_baseline_v1.sql:602).'),
   ('fieldops_hub_pickup_branches_v1',
@@ -61,6 +63,10 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Looks up only the client ID bound to the caller''s own client or sender scope.'),
   ('public.current_user_sender_id()',
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
+  ('api.my_feature_flags_v1()',
+   'Resolves only the flags of the caller''s own organization and scope from authenticated claims.'),
+  ('api.mark_releases_seen_v1()',
+   'Writes only the caller''s own release view row.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',

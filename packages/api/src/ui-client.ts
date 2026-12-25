@@ -18,6 +18,7 @@ import type {
   UiNavigation,
   UiReadRegistry,
   UiRelatedResources,
+  UiReleaseList,
   UiExecuteRouteRunScanoutResult,
   UiResourceDetail,
   UiResourceList,
@@ -948,6 +949,9 @@ export function createUiClientFromSupabase(
         p_resolution_outcome: outcome,
         p_resolution_notes: notes ?? null,
       }),
+    listReleases: (page: { limit: number; offset: number }) =>
+      rpc<UiReleaseList>("list_releases_v1", { p_args: page }),
+    markReleasesSeen: () => rpc<{ ok: boolean; seen_at: string }>("mark_releases_seen_v1"),
     context: async (app: string) => {
       const [me, navigation] = await Promise.all([
         rpc<UiMe>("ui_me_v1"),
