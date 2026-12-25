@@ -11,6 +11,7 @@ const path = require('path');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
 const { Client } = require('pg');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const { PDFDocument } = require('pdf-lib');
 const { createClient } = require('@supabase/supabase-js');
 const { loadEnv } = require('../utils/load-env');
@@ -153,7 +154,7 @@ const main = async () => {
       upload_retries: uploadRetries,
     },
   });
-  const client = new Client({ connectionString: DATABASE_URL });
+  const client = new Client(pgConnectionOptions(DATABASE_URL));
   await client.connect();
   try {
     await client.query(`SELECT set_config('request.correlation_id', $1, false)`, [ctx.correlationId]);

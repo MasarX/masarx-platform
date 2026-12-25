@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { Pool } = require('pg');
 const { loadEnv } = require('../utils/load-env');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 
 async function main() {
   loadEnv();
@@ -14,7 +15,7 @@ async function main() {
     console.error('DATABASE_URL not set');
     process.exit(1);
   }
-  const pool = new Pool({ connectionString: DATABASE_URL });
+  const pool = new Pool(pgConnectionOptions(DATABASE_URL));
   const client = await pool.connect();
   try {
     const res = await client.query(sql);

@@ -104,6 +104,7 @@ function harness(runs, once = true, runId) {
       if (name === 'pg') return { Client: function () { return pgClient(); } };
       if (name === '@supabase/supabase-js') return { createClient: () => ({ rpc, storage: { from: () => ({ upload }) } }) };
       if (name === '../utils/load-env') return { loadEnv() {} };
+      if (name === '../utils/pg-tls') return { pgConnectionOptions: (connectionString) => ({ connectionString }) };
       if (name === '../utils/trace-context') return { resolveExecutionContext: () => ({ correlationId: 'correlation' }), buildTraceHeaders: () => ({}), emitTraceWithContext: trace };
       throw new Error(`Unexpected dependency ${name}`);
     },

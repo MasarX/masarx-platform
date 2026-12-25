@@ -19,7 +19,6 @@ jest.mock('../../../scripts/ops/db-connect-smoke', () => ({
   },
   resolveDsnCandidates: (...args) => mockResolveDsnCandidates(...args),
   runConnectivitySmoke: (...args) => mockRunConnectivitySmoke(...args),
-  shouldUseSsl: () => false,
 }));
 
 jest.mock('pg', () => ({
@@ -71,7 +70,7 @@ describe('cloud-db-bootstrap', () => {
       env: { DB_SMOKE_TIMEOUT_MS: '1234' } })).rejects.toThrow('synthetic query failure');
     expect(mockClientInstances).toHaveLength(1);
     expect(mockClientInstances[0].config).toEqual({
-      connectionString: 'postgres://fixture', connectionTimeoutMillis: 1234, ssl: undefined,
+      connectionString: 'postgres://fixture', connectionTimeoutMillis: 1234, ssl: expect.objectContaining({ rejectUnauthorized: true }),
     });
     expect(mockClientInstances[0].end).toHaveBeenCalledTimes(1);
   });
