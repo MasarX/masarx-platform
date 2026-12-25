@@ -238,7 +238,7 @@ BEGIN
   UPDATE public.marketplace_requests SET status = 'published', awarded_offer_id = NULL WHERE id = request;
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(rival_user);
-  rival_offer := (api.marketplace_offer_submit_v1(request, NULL, '{}', pg_temp.price('777'))->>'id')::uuid;
+  rival_offer := (api.marketplace_offer_submit_v1(request, NULL, '{}', pg_temp.price('777.25'))->>'id')::uuid;
   PERFORM pg_temp.act_as(buyer_user);
   award := (api.marketplace_award_offer_v1(rival_offer)->>'id')::uuid;
   RETURN NEXT ok(award IS NOT NULL, 'a request whose contract ended is awarded to somebody else');
@@ -247,7 +247,7 @@ BEGIN
   PERFORM api.marketplace_work_package_complete_v1(work, '{}', '{"note":"rival-secret"}');
   RESET ROLE;
   UPDATE public.marketplace_requests SET decision_metadata = '{"note":"rival-secret"}' WHERE id = request;
-  RETURN NEXT ok((SELECT r.metadata::text LIKE '%777%' FROM public.marketplace_requests r WHERE r.id = request), 'the request notes hold the price of the new partner');
+  RETURN NEXT ok((SELECT r.metadata::text LIKE '%777.25%' FROM public.marketplace_requests r WHERE r.id = request), 'the request notes hold the price of the new partner');
   SET LOCAL ROLE authenticated;
   PERFORM pg_temp.act_as(partner_user);
   FOR item IN SELECT * FROM (VALUES
@@ -259,12 +259,12 @@ BEGIN
     ('the request list', api.ui_list_resource_v1('marketplace_requests', '{}', 200, 0))
   ) AS s(place, body) LOOP
     RETURN NEXT ok(item.body::text LIKE '%Replaced%', 'the partner of the ended contract still reads ' || item.place);
-    RETURN NEXT ok(item.body::text !~ ('777|rival-secret|' || rival_offer), 'and nothing about the next partner in ' || item.place);
+    RETURN NEXT ok(item.body::text !~ ('777\.25|rival-secret|' || rival_offer), 'and nothing about the next partner in ' || item.place);
   END LOOP;
   PERFORM pg_temp.act_as(buyer_user);
   result := api.marketplace_request_workspace_v1(request)->'request';
   RETURN NEXT is(jsonb_build_array(result->'awarded_offer_id', result#>'{metadata,settlement,amount}', result#>'{decision_metadata,note}'),
-    jsonb_build_array(rival_offer, 777, 'rival-secret'), 'the requester reads all of it');
+    jsonb_build_array(rival_offer, 777.25, 'rival-secret'), 'the requester reads all of it');
   RETURN NEXT is((SELECT r.awarded_offer_id FROM api.marketplace_requests r WHERE r.id = request), rival_offer, 'also in the api view');
   RESET ROLE;
 END;
