@@ -304,7 +304,7 @@ describe("FieldOps stop detail read through fieldopsSurfaceQuery (#600 slice 5)"
 });
 
 describe("FieldOps rider Today currency (#600 slice 5)", () => {
-  test("the live empty state holds no fixture value; its currency is the app default SAR", () => {
+  test("the live empty state holds no fixture value; no currency", () => {
     expect(MOBILE_V2_EMPTY_RIDER_TODAY).toEqual({
       greetingName: "",
       employeeId: "",
@@ -313,15 +313,15 @@ describe("FieldOps rider Today currency (#600 slice 5)", () => {
       tripsCompleted: 0,
       rating: 0,
       shiftDuration: "",
-      currency: "SAR",
+      currency: null,
       active: null,
       upcoming: [],
     });
   });
 
-  test("a live payload without a currency gets the app default, never fixture values", () => {
-    const today = readFieldopsRiderTodayPayload({}, MOBILE_V2_EMPTY_RIDER_TODAY);
-    expect(today.currency).toBe("SAR");
+  test("a live payload without a currency keeps none, and no fixture values", () => {
+    const today = readFieldopsRiderTodayPayload({});
+    expect(today.currency).toBeNull();
     expect(today.greetingName).toBe("");
     expect(today.greetingName).not.toBe(MOBILE_V2_PREVIEW_RIDER_TODAY.greetingName);
     expect(today.active).toBeNull();
@@ -329,11 +329,11 @@ describe("FieldOps rider Today currency (#600 slice 5)", () => {
   });
 
   test("a live currency passes through", () => {
-    expect(readFieldopsRiderTodayPayload({ currency: "AED" }, MOBILE_V2_EMPTY_RIDER_TODAY).currency).toBe("AED");
+    expect(readFieldopsRiderTodayPayload({ currency: "AED" }).currency).toBe("AED");
   });
 
   test("a non-object rider payload is malformed", () => {
-    expect(() => readFieldopsRiderTodayPayload("bad", MOBILE_V2_EMPTY_RIDER_TODAY)).toThrow(/malformed payload/);
+    expect(() => readFieldopsRiderTodayPayload("bad")).toThrow(/malformed payload/);
   });
 });
 

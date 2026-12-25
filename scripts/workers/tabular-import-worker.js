@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const { Client } = require('pg');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const { createClient } = require('@supabase/supabase-js');
 const { loadEnv } = require('../utils/load-env');
 const { resolveExecutionContext, buildTraceHeaders, emitTraceWithContext } = require('../utils/trace-context');
@@ -381,7 +382,7 @@ const logFinalizationFailure = (error, runId) => {
 };
 
 const main = async () => {
-  const pgClient = new Client({ connectionString: DATABASE_URL });
+  const pgClient = new Client(pgConnectionOptions(DATABASE_URL));
   await pgClient.connect();
   try {
     await pgClient.query(`select set_config('request.correlation_id', $1, false)`, [ctx.correlationId]);

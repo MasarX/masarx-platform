@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { LedgerModule } from '../ledger';
 import * as api from '@/lib/api';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realListResource = api.ui_list_resource_v1;
 const realCompleteList = api.ui_list_resource_complete;
@@ -126,7 +127,7 @@ function renderLedger(capabilities = ['finance.read', 'finance.write']) {
 }
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.finance_events_ledger');
+  localStorage.removeItem(ownViewKey('finance_events_ledger'));
   window.history.pushState(null, '', '/');
 
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
@@ -386,6 +387,8 @@ describe('LedgerModule COD/finance closeout actions', () => {
       },
     });
 
+    const formulaRow: Record<string, unknown> = ledgerRows[0]!;
+    formulaRow.settlement_batch_id = '=1+1';
     try {
       const user = userEvent.setup();
       renderLedger(['finance.read']);
@@ -410,7 +413,7 @@ describe('LedgerModule COD/finance closeout actions', () => {
         'id,occurred_at,account_id,direction,amount,event_type,batch_id',
       );
       expect(csv).toContain(
-        'fel_1101,2026-04-25T11:30:00Z,cod_collected_clearing,in,2110,cod_collected,',
+        'fel_1101,2026-04-25T11:30:00Z,cod_collected_clearing,in,2110,cod_collected,\'=1+1',
       );
       expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:ledger-export-test');
 
@@ -422,6 +425,7 @@ describe('LedgerModule COD/finance closeout actions', () => {
 
       expect(reverseSpy).not.toHaveBeenCalled();
     } finally {
+      delete formulaRow.settlement_batch_id;
       Object.defineProperty(URL, 'createObjectURL', {
         configurable: true,
         value: originalCreateObjectUrl,

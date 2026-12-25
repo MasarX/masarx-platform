@@ -9,7 +9,7 @@ test("foreground web sync preserves completion observers and verifies storage be
   expect(app.match(/const ctxQuery = useQuery\(/g)).toHaveLength(1);
   const sync = app.slice(app.indexOf("const syncMutation = useMutation({"), app.indexOf("const bootEventQueuedRef"));
   expect(sync).toContain("syncCompletionOutbox(outbox, async (rpc, args, transport) => {");
-  expect(sync.indexOf("await webStoreScope.assertCurrent();")).toBeLessThan(sync.indexOf("return executor(rpc, args, transport);"));
+  expect(sync.indexOf("await offlineStoreScope.assertCurrent();")).toBeLessThan(sync.indexOf("return executor(rpc, args, transport);"));
   expect(sync).toContain("cacheStore, () => resolveVerifiedCompletionScope(client)");
 });
 
@@ -162,4 +162,64 @@ test("denied cache access never blocks a successful online response", async () =
   handlers.fetch({ request: { method: "GET", url: "https://fieldops.example/", mode: "navigate" },
     respondWith: (value) => { pending = value; } });
   expect(await pending).toBe(online);
+});
+
+const HASHED_CHUNK = "https://fieldops.example/_expo/static/js/web/pdf-0123456789abcdef0123456789abcdef.js";
+const HASHED_ENTRY = "https://fieldops.example/_expo/static/js/web/index-fedcba9876543210fedcba9876543210.js";
+const typed = (type, extra = {}) => ({ ok: true, headers: { get: () => type }, clone: () => ({}), ...extra });
+async function requestAsset(handlers, url) {
+  let pending;
+  handlers.fetch({ request: { method: "GET", url }, respondWith: (value) => { pending = value; } });
+  return pending;
+}
+function store(cache, entries) {
+  cache.match.mockImplementation(async (key) => entries[typeof key === "string" ? key : key.url]);
+}
+
+test("a cached content-hashed file is served without the network", async () => {
+  const { handlers, cache, fetch } = worker();
+  const css = HASHED_CHUNK.replace(/js$/, "css");
+  const entries = {
+    "https://fieldops.example/index.html": { text: async () => `<script src="${new URL(HASHED_ENTRY).pathname}"></script>` },
+    [HASHED_CHUNK]: typed("application/javascript"),
+    [css]: typed("text/css"),
+  };
+  store(cache, entries);
+  expect(await requestAsset(handlers, HASHED_CHUNK)).toBe(entries[HASHED_CHUNK]);
+  expect(await requestAsset(handlers, css)).toBe(entries[css]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("the shell's own script stays network-first, because it can change under one name", async () => {
+  const { handlers, cache, fetch } = worker();
+  const cached = typed("application/javascript");
+  store(cache, {
+    "https://fieldops.example/index.html": { text: async () => `<script src="${new URL(HASHED_ENTRY).pathname}"></script>` },
+    [HASHED_ENTRY]: cached,
+  });
+  const online = typed("application/javascript");
+  fetch.mockResolvedValueOnce(online).mockRejectedValueOnce(new Error("offline"));
+  expect(await requestAsset(handlers, HASHED_ENTRY)).toBe(online);
+  expect(await requestAsset(handlers, HASHED_ENTRY)).toBe(cached);
+});
+
+test("an asset without a content hash is never treated as unchangeable", async () => {
+  const { handlers, cache, fetch } = worker();
+  const url = "https://fieldops.example/assets/logo.png";
+  store(cache, { [url]: typed("image/png") });
+  const online = typed("image/png");
+  fetch.mockResolvedValue(online);
+  expect(await requestAsset(handlers, url)).toBe(online);
+});
+
+test("an HTML fallback page is neither stored nor served as an asset", async () => {
+  const { handlers, cache, fetch } = worker();
+  store(cache, {
+    "https://fieldops.example/index.html": { text: async () => "" },
+    [HASHED_CHUNK]: typed("text/html"),
+  });
+  const online = typed("text/html; charset=utf-8");
+  fetch.mockResolvedValue(online);
+  expect(await requestAsset(handlers, HASHED_CHUNK)).toBe(online);
+  expect(cache.put).not.toHaveBeenCalled();
 });

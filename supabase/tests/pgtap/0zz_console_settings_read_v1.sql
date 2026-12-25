@@ -244,7 +244,12 @@ BEGIN
   FROM public.upsert_settings_value_v1(provider_category, 'source', own_source, '{"enabled":true}', 1, 'Console source fixture');
   SET CONSTRAINTS ALL IMMEDIATE;
 
-  -- Onboarding materializes map policy at each client and sender scope.
+  -- Give the client and the sender their own map policy.
+  PERFORM public.upsert_settings_value_v1('map_policy', own.scope_type, own.scope_id,
+      s.cached_value, sv.schema_version, 'Console settings own map policy')
+    FROM (VALUES ('client', client_id), ('sender', sender_id)) AS own(scope_type, scope_id)
+    JOIN public.settings s ON s.category = 'map_policy' AND s.scope_type = 'global'
+    JOIN public.settings_versions sv ON sv.id = s.settings_version_id;
   SELECT settings_version_id INTO STRICT client_map_version
   FROM public.settings WHERE category = 'map_policy' AND scope_type = 'client' AND scope_id = client_id;
   SELECT settings_version_id INTO STRICT sender_map_version

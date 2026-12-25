@@ -135,6 +135,7 @@
   },
   "images": {
     "none": "No images yet.",
+    "shared": "These images are shared by your delivery company. You can use them in your designs. To add or replace one, ask them.",
     "unavailable": "Images are not available right now.",
     "unavailableNext": "You can still edit and save the design.",
     "retry": "Try again",

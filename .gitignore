@@ -7,9 +7,21 @@ config/env/.env.local
 config/env/.env.*.local
 config/env/.env.cloud
 config/env/.env.cloud.*
+.env.*
+!.env.example
+!.env.*.example
 
 # Misc secret dumps
 secrets
+
+# Private keys, signing stores, and provider credential files
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+credentials.json
+google-services.json
 
 # Dependencies
 node_modules/

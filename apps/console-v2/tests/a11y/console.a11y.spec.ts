@@ -69,6 +69,8 @@ const ROUTES: Array<[string, string]> = [
   ['Platform Releases', '/platform/releases'],
   ['Onboarding Readiness', '/platform/onboarding-readiness'],
   ['Release Proof', '/platform/release-proof'],
+  ['Tenants', '/platform/tenants'],
+  ['Account', '/platform/account'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk / Front / Linear-triage
   // parity 3-pane surface (queue / thread / customer profile + KPI strip).
   ['Support Cases', '/support/cases'],
@@ -81,6 +83,7 @@ const ROUTES: Array<[string, string]> = [
   ['Plan and billing', '/platform/subscription'],
   ['Plans and subscriptions', '/platform/plans'],
   ['Platform Users', '/platform/users'],
+  ['Organization settings', '/platform/organization-settings'],
 ];
 
 for (const [name, route] of ROUTES) {

@@ -5,7 +5,8 @@
 // Use when editing FK/lookup fields so callers never get free-text input
 // where a backing collection exists (zero-hardcoding mandate).
 import { useMemo, type ReactNode } from 'react';
-import { Palette, type PaletteItem } from './Palette';
+import { DeferredPalette } from './DeferredPalette';
+import type { PaletteItem } from './Palette';
 import { getLookups } from '../lib/api';
 
 export interface LookupSource {
@@ -112,7 +113,7 @@ export function ReferencePicker({
   const ph = placeholder ?? `Pick ${title || 'value'}…`;
 
   return (
-    <Palette<RawPaletteItem>
+    <DeferredPalette<RawPaletteItem>
       open={open}
       placeholder={ph}
       items={items}

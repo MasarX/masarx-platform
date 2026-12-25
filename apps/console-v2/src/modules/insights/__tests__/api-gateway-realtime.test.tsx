@@ -37,6 +37,7 @@ import {
   isSyntheticLiveTailAllowed,
   shapeRealtimePayload,
 } from '../_api-gateway.helpers';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 // ---------------------------------------------------------------------------
 // Mock the supabase swap-seam factory. We hand-roll the channel chain so we
@@ -407,8 +408,7 @@ describe('api-gateway · realtime live-tail (Phase F)', () => {
   // ── 5. LIVE mode · canonical projection refresh while live-tail is running
   it('renders newly arrived request projections while live-tail is running', async () => {
     // Request confirmation is one of the columns the operator turns on.
-    localStorage.setItem('console-v2.columns.api_gateway_requests', '1');
-    localStorage.setItem('demo-v2.view.api_gateway_requests', JSON.stringify({
+    localStorage.setItem(ownViewKey('api_gateway_requests'), JSON.stringify({
       activeViewId: 'default',
       views: { default: { name: 'Default', cols: { request_id: { hidden: false } } } },
     }));

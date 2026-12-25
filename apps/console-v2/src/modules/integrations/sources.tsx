@@ -60,7 +60,6 @@ import {
 } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
 import { humanizeReceiverOutcome } from './_webhook-tester/receiver';
-import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
@@ -115,6 +114,8 @@ export interface WebhookSourceRow extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
   lifecycle_state?: string | null;
   archived_at?: string | null;
   archived_by?: string | null;
@@ -154,6 +155,8 @@ export interface WebhookSourceDirectoryRow extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
   lifecycle_state?: string | null;
   archived_at?: string | null;
   archived_by?: string | null;
@@ -504,7 +507,6 @@ function inSourceTab(status: SourceStatus, tab: SourceTab): boolean {
 
 export function SourcesModule() {
   const { t, fmtDateTime, fmtNumber } = useI18n();
-  useState(() => resetSavedDefaultColumns('webhook_sources', '1'));
   const [tab, setTab] = useState<SourceTab>('all');
   const isPhone = usePhoneWidth();
   const drawer = useDrawer();
@@ -680,6 +682,8 @@ export function SourcesModule() {
           hmac_header: proj.hmac_header ?? null,
           hmac_algorithm: proj.hmac_algorithm ?? null,
           hmac_signature_encoding: proj.hmac_signature_encoding ?? null,
+          hmac_timestamp_header: proj.hmac_timestamp_header ?? null,
+          hmac_tolerance_seconds: proj.hmac_tolerance_seconds ?? null,
           lifecycle_state: proj.lifecycle_state ?? s.lifecycle_state ?? null,
           archived_at: proj.archived_at ?? s.archived_at ?? null,
           archived_by: proj.archived_by ?? s.archived_by ?? null,
@@ -728,6 +732,8 @@ export function SourcesModule() {
       const hmacModeId = `${formId}-hmac-mode`;
       const hmacCredentialId = `${formId}-hmac-credential`;
       const hmacHeaderId = `${formId}-hmac-header`;
+      const hmacTimestampHeaderId = `${formId}-hmac-timestamp-header`;
+      const hmacToleranceId = `${formId}-hmac-tolerance`;
       // Canonical default: first row of `webhook_provider_type` lookup
       // (rank-ordered SSOT). No hardcoded 'shopify' default — when the row is
       // missing the form simply has no preselected provider, which is honest
@@ -754,6 +760,8 @@ export function SourcesModule() {
         hmac_enabled: row?.hmac_enabled ?? false,
         hmac_auth_config_id: row?.hmac_auth_config_id ?? '',
         hmac_header: row?.hmac_header ?? '',
+        hmac_timestamp_header: row?.hmac_timestamp_header ?? '',
+        hmac_tolerance_seconds: row?.hmac_tolerance_seconds ?? 300,
       });
       useEffect(() => {
         setFormState((prev) => {
@@ -778,6 +786,7 @@ export function SourcesModule() {
       );
       const senderRequired = mappingRequiresShipmentSender(selectedMappingOption);
       const hmacEnabled = Boolean(formState.hmac_enabled);
+      const timestampHeader = hmacEnabled ? String(formState.hmac_timestamp_header ?? '').trim() : '';
 
       function update<K extends keyof WebhookSourceRow>(key: K, value: WebhookSourceRow[K]) {
         setFormState((prev) => ({ ...prev, [key]: value }));
@@ -811,6 +820,11 @@ export function SourcesModule() {
           setErr(t('integrationsSources.sourceForm.chooseHmacCredential'));
           return;
         }
+        const tolerance = Number(formState.hmac_tolerance_seconds);
+        if (timestampHeader && !(Number.isInteger(tolerance) && tolerance >= 1 && tolerance <= 86400)) {
+          setErr(t('integrationsSources.sourceForm.timestampToleranceRange'));
+          return;
+        }
         setSubmitting(true);
         try {
           const expected = {
@@ -825,6 +839,8 @@ export function SourcesModule() {
             hmac_enabled: hmacEnabled,
             hmac_auth_config_id: hmacEnabled ? formState.hmac_auth_config_id || null : null,
             hmac_header: hmacEnabled ? String(formState.hmac_header ?? '').trim() || null : null,
+            hmac_timestamp_header: timestampHeader || null,
+            hmac_tolerance_seconds: timestampHeader ? tolerance : null,
           };
           const result = await upsertSource.mutateAsync({
             source_id: row?.id ?? null,
@@ -839,6 +855,8 @@ export function SourcesModule() {
             hmac_enabled: expected.hmac_enabled,
             hmac_auth_config_id: expected.hmac_auth_config_id,
             hmac_header: expected.hmac_header,
+            hmac_timestamp_header: expected.hmac_timestamp_header,
+            hmac_tolerance_seconds: expected.hmac_tolerance_seconds,
           });
           await requireWebhookSourceReadback({ result, expected });
           const mintedToken = typeof result.auth_token === 'string' && result.auth_token.trim()
@@ -1078,6 +1096,33 @@ export function SourcesModule() {
               value={formState.hmac_header ?? ''}
               onChange={(e) => update('hmac_header', e.target.value)}
               disabled={!hmacEnabled}
+            />
+            <label className="mono" htmlFor={hmacTimestampHeaderId}>{t('integrationsSources.sourceForm.timestampHeader')}</label>
+            <div style={{ display: 'grid', gap: '6px' }}>
+              <input
+                id={hmacTimestampHeaderId}
+                aria-describedby={`${hmacTimestampHeaderId}-hint`}
+                className="dt-inline-input"
+                type="text"
+                placeholder={t('integrationsSources.sourceForm.xTimestamp')}
+                value={formState.hmac_timestamp_header ?? ''}
+                onChange={(e) => update('hmac_timestamp_header', e.target.value)}
+                disabled={!hmacEnabled}
+              />
+              <span id={`${hmacTimestampHeaderId}-hint`} className="state__hint">
+                {t('integrationsSources.sourceForm.timestampHeaderHint')}
+              </span>
+            </div>
+            <label className="mono" htmlFor={hmacToleranceId}>{t('integrationsSources.sourceForm.timestampTolerance')}</label>
+            <input
+              id={hmacToleranceId}
+              className="dt-inline-input"
+              type="number"
+              min={1}
+              max={86400}
+              value={formState.hmac_tolerance_seconds ?? ''}
+              onChange={(e) => update('hmac_tolerance_seconds', e.target.value === '' ? null : Number(e.target.value))}
+              disabled={!timestampHeader}
             />
           </div>
           <div style={{ color: 'var(--danger-ink)', fontSize: '11px', padding: '0 14px', minHeight: '14px' }}>

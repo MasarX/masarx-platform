@@ -6,7 +6,6 @@ import { Platform } from "react-native";
 import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
 import { createMobileClient, createSupabaseExecutor } from "@masarx/auth/mobile";
 import { createOutbox, createOutboxId } from "@masarx/mobile-core";
-import { createSqliteOutboxStore, createSqliteKeyValueStore } from "@masarx/mobile-core/sqlite";
 import { syncCompletionOutbox, resolveVerifiedCompletionScope } from "./mobile-completion-readback-storage";
 import { createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection } from "./mobile-outbox-dead-clear";
 import { createRouteDepartureExecutor } from "./mobile-route-departure";
@@ -15,6 +14,13 @@ import { addMobileNetworkFailureBreadcrumb } from "./mobile-crash-reporting";
 import { logDebugFailure, logMobileRequestTrace } from "./mobile-debug";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./mobile-jwt";
 import { getPublicConfigFromExpo, resolveExpoExtra, type ExpoExtra } from "./mobile-public-config";
+import {
+  assertSessionUser,
+  createNativeKeyValueStore,
+  createNativeOutboxStore,
+  prepareNativeStores,
+  readNativeStoreOwner,
+} from "./mobile-native-store";
 import type { MobileLocationAccuracy, MobileLocationTrackingPolicy } from "./mobile-location-policy";
 import { createFieldOpsStorage } from "./mobile-storage";
 
@@ -137,29 +143,45 @@ function resolveLocationAccuracy(value: MobileLocationAccuracy): Location.Accura
   return Location.Accuracy.Balanced;
 }
 
-const backgroundOutboxStore = createSqliteOutboxStore({
-  databaseName: "fieldops.db",
-  tableName: "outbox",
-});
-const backgroundOutbox = createOutbox(backgroundOutboxStore);
-const backgroundReadbackStore = createSqliteKeyValueStore({ databaseName: "fieldops.db", tableName: "kv_store" });
-let outboxInitPromise: Promise<void> | null = null;
-
-function ensureOutboxInit() {
-  if (!outboxInitPromise) {
-    outboxInitPromise = backgroundOutbox.init();
-  }
-  return outboxInitPromise;
-}
-
 const backgroundStorage = createFieldOpsStorage();
 let backgroundClient: ReturnType<typeof createMobileClient> | null = null;
 let backgroundExecutor: ReturnType<typeof createSupabaseExecutor> | null = null;
+let backgroundPrepare: (() => Promise<void>) | null = null;
+let backgroundStores: (ReturnType<typeof createBackgroundStores> & { key: string }) | null = null;
 let backgroundSyncActive = false;
 let backgroundSyncLastAt = 0;
 
 const BACKGROUND_SYNC_MIN_INTERVAL_MS = 15_000;
 const BACKGROUND_SYNC_LIMIT = 25;
+
+function createBackgroundStores(
+  client: ReturnType<typeof createMobileClient>,
+  owner: { userId: string; organizationId: string },
+  prepare: () => Promise<void>,
+) {
+  const outboxStore = createNativeOutboxStore({ ...owner, assertCurrent: () => assertSessionUser(client, owner.userId) }, prepare);
+  const outbox = createOutbox(outboxStore);
+  return { outboxStore, outbox, readbackStore: createNativeKeyValueStore(owner, prepare), ready: outbox.init() };
+}
+
+/**
+ * Opens the stores of the signed-in user, or returns null when the app has not yet recorded this user as
+ * the owner on this device. Nothing is then queued or sent; the next app start records the owner.
+ */
+async function openBackgroundStores(client: ReturnType<typeof createMobileClient>, userId: string) {
+  const owner = await readNativeStoreOwner(backgroundStorage, userId);
+  if (!owner || !backgroundPrepare) return null;
+  const key = JSON.stringify([owner.userId, owner.organizationId]);
+  if (backgroundStores?.key !== key) backgroundStores = { key, ...createBackgroundStores(client, owner, backgroundPrepare) };
+  const stores = backgroundStores;
+  try {
+    await stores.ready;
+  } catch (error) {
+    if (backgroundStores === stores) backgroundStores = null;
+    throw error;
+  }
+  return stores;
+}
 
 function ensureBackgroundClient() {
   if (Platform.OS === "web") return null;
@@ -185,6 +207,7 @@ function ensureBackgroundClient() {
     return null;
   }
 
+  backgroundPrepare = () => prepareNativeStores(publicConfig.supabaseUrl);
   backgroundClient = createMobileClient({
     supabaseUrl: publicConfig.supabaseUrl,
     supabaseAnonKey: publicConfig.supabaseAnonKey,
@@ -217,17 +240,18 @@ async function syncOutboxInBackground() {
 
   backgroundSyncActive = true;
   try {
-    await ensureOutboxInit();
     const deps = ensureBackgroundClient();
     if (!deps) return;
 
     const session = await deps.client.auth.getSession();
     if (!session.data.session) return;
+    const stores = await openBackgroundStores(deps.client, session.data.session.user.id);
+    if (!stores) return;
 
-    const pending = await backgroundOutboxStore.countPending();
+    const pending = await stores.outboxStore.countPending();
     if (pending <= 0) return;
 
-    await syncCompletionOutbox(backgroundOutbox, deps.executor, backgroundReadbackStore, () => resolveVerifiedCompletionScope(deps.client), {
+    await syncCompletionOutbox(stores.outbox, deps.executor, stores.readbackStore, () => resolveVerifiedCompletionScope(deps.client), {
       executeEntry: createFieldOpsOutboxEntryExecutor(deps.client, async () => (await readBackgroundState()).deviceId),
       limit: Math.min(BACKGROUND_SYNC_LIMIT, pending),
       shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)
@@ -263,7 +287,8 @@ if (!TaskManager.isTaskDefined(FIELDOPS_BACKGROUND_LOCATION_TASK)) {
     const locations = (data as { locations?: Location.LocationObject[] } | undefined)?.locations;
     if (!Array.isArray(locations) || locations.length === 0) return;
 
-    await ensureOutboxInit();
+    const stores = await openBackgroundStores(deps.client, session.data.session.user.id);
+    if (!stores) return;
 
     for (const location of locations) {
       const coords = location?.coords;
@@ -277,7 +302,7 @@ if (!TaskManager.isTaskDefined(FIELDOPS_BACKGROUND_LOCATION_TASK)) {
       }
 
       const id = createOutboxId();
-      await backgroundOutbox.enqueue({
+      await stores.outbox.enqueue({
         id,
         rpc: "record_location_ping_v1",
         args: {

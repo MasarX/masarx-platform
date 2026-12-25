@@ -146,7 +146,8 @@ interface TaskRowProps {
 // [tile: stop number or type icon] [title / code / second line / chips]
 // [start time] [chevron]. A planned range is too wide to sit beside the title,
 // so it leads the second line instead (#2321).
-function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowProps): React.ReactElement {
+// Memoized: the shell redraws often and a full route is a long list.
+const TaskRow = React.memo(function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowProps): React.ReactElement {
   const highPriority = isMobileV2TaskHighPriority(task);
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const rowText = deriveMobileV2TaskRowText(task, locale, timeZone);
@@ -248,7 +249,7 @@ function TaskRow({ theme, strings, task, locale, timeZone, onPress }: TaskRowPro
       <FxIcon name="chevron-right" size={16} color={theme.muted} />
     </Pressable>
   );
-}
+});
 
 /** The window when it is one time rather than a range. */
 function taskStartTime(window: string | null): string | null {
@@ -483,7 +484,7 @@ interface TaskCardProps {
   readonly onPress: (task: MobileV2Task) => void;
 }
 
-function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): React.ReactElement {
+const TaskCard = React.memo(function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): React.ReactElement {
   const metaLabel = deriveMobileV2TaskMetaLabel(task, locale);
   const rowText = deriveMobileV2TaskRowText(task, locale, timeZone);
   const startTime = taskStartTime(rowText.window);
@@ -550,7 +551,7 @@ function TaskCard({ theme, task, locale, timeZone, onPress }: TaskCardProps): Re
       ) : null}
     </Pressable>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // TaskBoard — kanban-style horizontal column scroll, one column per
@@ -706,6 +707,12 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
   const grouped = props.grouped ?? true;
   const viewMode = props.viewMode ?? "list";
   const hostDriven = props.precomputedGroups !== undefined;
+  // One identity for the rows, always calling the host's latest handler.
+  const onTaskPressRef = React.useRef(props.onTaskPress);
+  React.useLayoutEffect(() => {
+    onTaskPressRef.current = props.onTaskPress;
+  });
+  const onTaskPress = React.useCallback((task: MobileV2Task) => onTaskPressRef.current(task), []);
   // The query-filtered + sorted task list shared by all three view modes.
   // When the host pre-computes groups (saved-view path) the screen uses
   // the host's flat list / groups verbatim instead of its own pipeline.
@@ -931,9 +938,9 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
           );
         })()
       ) : viewMode === "board" ? (
-        <TaskBoard theme={theme} locale={locale} timeZone={timeZone} groups={groups} onTaskPress={props.onTaskPress} />
+        <TaskBoard theme={theme} locale={locale} timeZone={timeZone} groups={groups} onTaskPress={onTaskPress} />
       ) : viewMode === "map" ? (
-        <TaskMap theme={theme} locale={locale} timeZone={timeZone} strings={strings} tasks={visibleTasks} onTaskPress={props.onTaskPress} />
+        <TaskMap theme={theme} locale={locale} timeZone={timeZone} strings={strings} tasks={visibleTasks} onTaskPress={onTaskPress} />
       ) : (
         <ScrollView
           contentContainerStyle={{
@@ -956,7 +963,7 @@ export function MobileV2TasksScreen(props: MobileV2TasksScreenProps): React.Reac
                 />
                 <FxListCard theme={theme}>
                   {group.tasks.map((task) => (
-                    <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={props.onTaskPress} />
+                    <TaskRow key={task.task_id} theme={theme} strings={strings} task={task} locale={locale} timeZone={timeZone} onPress={onTaskPress} />
                   ))}
                 </FxListCard>
               </View>

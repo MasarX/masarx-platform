@@ -366,6 +366,8 @@ export const liveMetadataCache: {
 const liveMetadataPending = new Set<string>();
 let liveMetadataHydration: Promise<void> | null = null;
 let liveMetadataHydrationFailed = false;
+/** Goes up on every reset, so a read that started for the previous person cannot fill the new cache. */
+let liveMetadataGeneration = 0;
 
 function clearLiveBootMetadataCache(): void {
   liveMetadataCache.navigation = undefined;
@@ -375,6 +377,16 @@ function clearLiveBootMetadataCache(): void {
   liveMetadataCache.hiddenScreens = undefined;
   liveMetadataCache.lookups = {};
   liveMetadataPending.clear();
+}
+
+/** Forgets everything read for the previous person or tenant. */
+export function resetConsoleLiveMetadata(): void {
+  liveMetadataGeneration += 1;
+  clearLiveBootMetadataCache();
+  liveMetadataCache.workflowTemplateIds = {};
+  liveMetadataCache.driverHoursOfService = {};
+  liveMetadataHydration = null;
+  liveMetadataHydrationFailed = false;
 }
 
 function shouldFailClosedLiveMetadata(): boolean {
@@ -491,8 +503,10 @@ function storedLookups(category: string): LookupOptionRow[] {
 }
 export async function getLookupsLive(category: string): Promise<LookupOptionRow[]> {
   if (shouldFailClosedLiveMetadata()) return [];
+  // A reset swaps this object, so a late answer lands in the old one.
+  const cache = liveMetadataCache.lookups;
   const rows = (await loadLiveLookupRows(category)) ?? [];
-  liveMetadataCache.lookups[category] = rows;
+  cache[category] = rows;
   return localizedLookups(category, rows);
 }
 export function lookupRow(category: string, value: string): LookupOptionRow | null {
@@ -4868,6 +4882,8 @@ function _projectRouteRunDirectory(): ResourceRow[] {
   const stops = ((seed as Record<string, unknown>).route_stops ?? []) as Array<{
     route_run_id?: string;
     shipment_id?: string;
+    load_scan_count?: number | null;
+    metadata?: { closeout?: { state?: string } } | null;
   }>;
   const shipments = ((seed as Record<string, unknown>).shipments ?? []) as Array<{
     id: string;
@@ -4903,9 +4919,17 @@ function _projectRouteRunDirectory(): ResourceRow[] {
 
   const stopCountByRun = new Map<string, number>();
   const codTotalByRun = new Map<string, number>();
+  const loadedStopCountByRun = new Map<string, number>();
+  const closedStopCountByRun = new Map<string, number>();
   for (const st of stops) {
     if (!st.route_run_id) continue;
     stopCountByRun.set(st.route_run_id, (stopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    if ((st.load_scan_count ?? 0) > 0) {
+      loadedStopCountByRun.set(st.route_run_id, (loadedStopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    }
+    if (st.metadata?.closeout?.state) {
+      closedStopCountByRun.set(st.route_run_id, (closedStopCountByRun.get(st.route_run_id) ?? 0) + 1);
+    }
     const ship = st.shipment_id ? shipmentById.get(st.shipment_id) : undefined;
     const cod = typeof ship?.cod_amount === 'number' ? ship.cod_amount : 0;
     codTotalByRun.set(st.route_run_id, (codTotalByRun.get(st.route_run_id) ?? 0) + cod);
@@ -4951,6 +4975,7 @@ function _projectRouteRunDirectory(): ResourceRow[] {
     const isPartner =
       lookupRow('route_assignment_mode', aa?.assignment_mode ?? '')?.metadata?.is_partner === true;
     const runDisplayId = formatRunDisplayId(rr.id);
+    const isOpen = !['completed', 'cancelled', 'canceled', 'closed'].includes(String(rr.status ?? '').toLowerCase());
     return {
       id: rr.id,
       organization_id: rr.organization_id ?? null,
@@ -4984,6 +5009,9 @@ function _projectRouteRunDirectory(): ResourceRow[] {
       partner_payload: aa?.partner ?? null,
       partner_name: partnerName,
       is_partner_run: !!isPartner,
+      // Progress is null for a finished route, as in the view.
+      loaded_stop_count: isOpen ? (loadedStopCountByRun.get(rr.id) ?? 0) : null,
+      closed_stop_count: isOpen ? (closedStopCountByRun.get(rr.id) ?? 0) : null,
     } as ResourceRow;
   });
 }
@@ -6076,16 +6104,17 @@ function primeLiveMetadata<T>(
 ): void {
   if (!getSupabaseClient() || liveMetadataPending.has(cacheKey)) return;
   liveMetadataPending.add(cacheKey);
+  const generation = liveMetadataGeneration;
   void load()
     .then((value) => {
-      if (value !== null && value !== undefined) apply(value);
+      if (generation === liveMetadataGeneration && value !== null && value !== undefined) apply(value);
     })
     .catch(() => {
       // Synchronous helpers must preserve the seed/no-crash fallback. Async
       // query surfaces expose live errors through their own promises.
     })
     .finally(() => {
-      liveMetadataPending.delete(cacheKey);
+      if (generation === liveMetadataGeneration) liveMetadataPending.delete(cacheKey);
     });
 }
 
@@ -6338,6 +6367,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
   if (!hasConsoleLiveBackend()) return;
   if (liveMetadataHydration) return liveMetadataHydration;
 
+  const generation = liveMetadataGeneration;
   liveMetadataHydration = (async () => {
     const [navigation, readRegistry, commandRegistry, settingsCategories, lookups] =
       await Promise.all([
@@ -6347,6 +6377,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
         loadLiveSettingsCategories(),
         loadLiveLookupCatalog(),
       ]);
+    if (generation !== liveMetadataGeneration) return;
 
     if (readRegistry !== null && readRegistry !== undefined) setLiveReadRegistryCache(readRegistry);
     if (navigation !== null && navigation !== undefined) {
@@ -6360,6 +6391,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
     liveMetadataCache.hiddenScreens = await loadLiveHiddenScreens();
     liveMetadataHydrationFailed = false;
   })().catch((error) => {
+    if (generation !== liveMetadataGeneration) throw error;
     liveMetadataHydrationFailed = true;
     clearLiveBootMetadataCache();
     liveMetadataHydration = null;
@@ -6515,15 +6547,15 @@ export async function ui_list_resource_v1<T = ResourceRow>(key: string, opts: Li
         if (v == null) return true;
         const rec = r as Record<string, unknown>;
         if (k === 'identifier' && (key === 'shipments' || key === 'shipment_directory')) {
-          const needle = String(v).trim().toLowerCase();
+          const needles = [v].flat().map((value) => String(value).trim().toLowerCase());
           return [
             rec.id,
             rec.tracking_number,
             rec.client_reference_number,
             rec.carrier_reference_number,
-          ].some((candidate) => String(candidate ?? '').trim().toLowerCase() === needle);
+          ].some((candidate) => needles.includes(String(candidate ?? '').trim().toLowerCase()));
         }
-        return rec[k] === v;
+        return Array.isArray(v) ? v.includes(rec[k]) : rec[k] === v;
       }),
     );
   }
@@ -6906,6 +6938,10 @@ export async function applySettingsValue(
   const { applySettingsValue } = await loadSettingsAdapter();
   return applySettingsValue(category, scope, value, opts);
 }
+
+export type { OrganizationSettingRow } from './data-source/settings';
+export const readOrganizationSettings = lazyAdapter(loadSettingsAdapter, (m) => m.readOrganizationSettings);
+export const resetOrganizationSetting = lazyAdapter(loadSettingsAdapter, (m) => m.resetOrganizationSetting);
 
 // ----------- Decision / Resolution / UI Event / Audit -----------
 export type LogFilter = {
@@ -8504,18 +8540,27 @@ export interface DataSourceTenantSignupConsoleRequestArgs extends Record<string,
 
 export const tenant_signup_console_request_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.tenant_signup_console_request_v1);
 
-export interface DataSourceOrganizationProfileUpdateArgs extends Record<string, unknown> {
+export interface DataSourceOrganizationProfile {
+  id: string;
+  name: string;
+  timezone: string;
+  locale: string;
+  /** `#RRGGBB`, or empty when none is saved. */
+  primary_color: string;
+  secondary_color: string;
+  logo: { artifact_id: string; file_name: string; mime_type: string } | null;
+}
+
+/** Fields left out keep their saved value. */
+export interface DataSourceOrganizationProfileUpdateArgs {
   organization_id: string;
   name?: string;
   timezone?: string;
   locale?: string;
-  logo_url?: string;
   primary_color?: string;
   secondary_color?: string;
-  file_name?: string;
-  file_base64?: string;
-  content_type?: string;
-  default_settings_patch?: Record<string, unknown>;
+  /** `file_base64` is plain base64, without a `data:` prefix. */
+  logo?: { file_name: string; content_type: string; file_base64: string };
 }
 
 export function assertReadbackValue(
@@ -8532,6 +8577,10 @@ export function assertReadbackValue(
     throw new Error(`${rpcName} backend readback mismatch for ${path}`);
   }
 }
+
+export const ui_read_organization_profile_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_read_organization_profile_v1);
+
+export const ui_get_organization_logo_url_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_get_organization_logo_url_v1);
 
 export const ui_update_organization_profile_v1 = /* @__PURE__ */ lazyAdapter(loadPlatformAdapter, adapter => adapter.ui_update_organization_profile_v1);
 
@@ -10666,6 +10715,7 @@ export const api = {
   compute_kpi_rollup_v1,
   // Settings + ladder
   resolveSettings, resolveMobilePolicy, proposeSettingsChange, applySettingsValue,
+  readOrganizationSettings, resetOrganizationSetting,
   // Access policy (canonical evaluator — mirrors public.resolve_access_control_policy_v1)
   resolve_access_control_policy_v1,
   // Per-capability evaluator (mirrors public.user_capability_eval_v1)
@@ -10721,6 +10771,7 @@ export const api = {
   // Identity / sessions (Phase E2)
   revoke_session_v1,
   tenant_signup_console_request_v1,
+  ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,
   // Plugin
   runPluginTest,

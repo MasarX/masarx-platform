@@ -232,7 +232,7 @@ VALUES (
   1,
   'test',
   'pending',
-  '{}'::jsonb
+  jsonb_build_object('organization_id', 'aaaa0000-0000-0000-0000-000000000028')
 )
 ON CONFLICT (id) DO NOTHING;
 

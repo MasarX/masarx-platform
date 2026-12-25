@@ -218,7 +218,7 @@ describe('ReturnedToBranchModule · lifecycle mutations (OPERATIONS reaudit D2-A
     });
     expect(window.location.pathname).toBe('/operate/returned-to-branch');
     expect(window.location.search).toBe('');
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('disables the Intake scan header button when warehouse.scan capability is missing', async () => {

@@ -21,6 +21,7 @@ const {
   buildDbConnectionCandidates,
   buildPinnedDbSelectionCandidate,
 } = require('../utils/pg-candidates');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const {
   extractHost,
   isSupabaseDirectHost,
@@ -88,13 +89,6 @@ function pinSelectedDsnForDownstream(candidate, options = {}) {
     `[db-smoke] Pinned downstream DATABASE_URL/PG_CONN_STRING to ${candidateName || 'selected'} (dsn_hash=${dsnHash})`,
   );
   return { pinned: true, reason: 'ok', dsnHash, candidateName, envFilePersisted };
-}
-
-function shouldUseSsl() {
-  const mode = String(process.env.PGSSLMODE || '').trim().toLowerCase();
-  if (mode === 'disable') return false;
-  if (['require', 'verify-ca', 'verify-full'].includes(mode)) return true;
-  return true;
 }
 
 function parsePositiveInt(value, fallbackValue) {
@@ -462,14 +456,12 @@ function prependUniqueCandidates(existingCandidates, prioritizedCandidates) {
 
 async function probeCandidate(candidate, options = {}) {
   const timeoutMs = parsePositiveInt(options.connectionTimeoutMs, 10000);
-  const sslEnabled = options.sslEnabled === undefined ? shouldUseSsl() : Boolean(options.sslEnabled);
   const clientFactory = options.clientFactory || ((cfg) => new (getPgClientCtor())(cfg));
   const queryText = String(options.queryText || 'select 1 as ok');
 
   const client = clientFactory({
-    connectionString: candidate.dsn,
+    ...pgConnectionOptions(candidate.dsn),
     connectionTimeoutMillis: timeoutMs,
-    ssl: sslEnabled ? { rejectUnauthorized: false } : undefined,
   });
   if (client && typeof client.on === 'function') {
     client.on('error', () => {
@@ -689,6 +681,5 @@ module.exports = {
   shouldSyncTenantNotFoundOnPreviewEnv,
   shouldAttemptDbPasswordSync,
   isProjectDbPasswordSyncAllowed,
-  shouldUseSsl,
   resolveDbManagementCredentials,
 };

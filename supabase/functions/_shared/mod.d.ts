@@ -38,7 +38,13 @@ export declare function extractToken(
     allowQueryParam?: boolean;
   }
 ): string | null;
-export declare function parseRequestBody(req: Request): Promise<{ raw: string; json: Record<string, unknown> }>;
+/** Reads the body as UTF-8 text. Throws an error with status 413 past maxBytes. */
+export declare function readRequestText(req: Request, maxBytes: number): Promise<string>;
+/** Throws an error with status 413 when the body is larger than maxBytes. */
+export declare function parseRequestBody(
+  req: Request,
+  options?: { maxBytes?: number },
+): Promise<{ raw: string; json: Record<string, unknown> }>;
 /** Non-cryptographic defense after native JWT admission. */
 export declare function validateInternalEdgeClaims(
   claims: Record<string, unknown>,

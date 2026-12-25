@@ -170,7 +170,8 @@ describe("pickups", () => {
   test("a known sender starts with the address of its last pickup", () => {
     const row = (start: string, line1: string) => ({ sender_id: "s", requested_window_start_at: start, origin_line1: line1, origin_city: "Riyadh" });
     const rows = [row("2026-12-01T07:00:00Z", "Old Street"), row("2026-12-20T07:00:00Z", "King Fahd Road")];
-    expect(lastAddress(rows, "s")).toMatchObject({ line1: "King Fahd Road", city: "Riyadh", country: "SA" });
+    expect(lastAddress(rows, "s")).toMatchObject({ line1: "King Fahd Road", city: "Riyadh", country: "" });
+    expect(lastAddress([{ ...rows[1]!, origin_country: "KW" }], "s")).toMatchObject({ country: "KW" });
     expect(lastAddress(rows, "other")).toBeNull();
     expect(lastAddress(rows, "")).toBeNull();
   });

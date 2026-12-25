@@ -14,6 +14,20 @@ const messages: CatalogShape<typeof English> = {
       unassigned: '{n} قابلة للإسناد إلى شريك',
       avgSolve: '95٪ خلال أقل من {seconds}',
     },
+    // First steps of a new organization.
+    start: {
+      title: 'الخطوات الأولى',
+      progress: 'اكتمل {done} من {total}',
+      hide: 'إخفاء',
+      done: '(مكتملة)',
+      steps: {
+        team: 'ادعُ فريقك',
+        branch: 'أضف فرعًا',
+        client: 'أضف عميلًا',
+        sender: 'أضف مرسلًا',
+        shipment: 'أنشئ شحنة',
+      },
+    },
     views: {
       my_day: 'يومي',
       ops_focus: 'العمليات',

@@ -750,6 +750,7 @@ function WalletDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEl
       wallet={MOBILE_V2_PREVIEW_WALLET.wallet}
       week={MOBILE_V2_PREVIEW_WALLET.week}
       breakdown={MOBILE_V2_PREVIEW_WALLET.breakdown}
+      currency="SAR"
       // Design-parity: the design `ScrWallet` artboard renders the ISO
       // code "SAR" plainly (`{w.balance} SAR`) rather than the `﷼` rial
       // sign used by the route / COD / today surfaces.
@@ -766,6 +767,7 @@ function PodDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEleme
       hasCod
       customerName="Khalid Al-Otaibi"
       codAmount={250}
+      codCurrency="SAR"
       failSheetOpen={false}
       onCloseFailSheet={() => {
         /* gallery preview — no-op */
@@ -1991,10 +1993,6 @@ export function MobileV2PreviewGallery(): React.ReactElement {
       </QueryClientProvider>
     </SafeAreaProvider>
   );
-}
-
-export function isMobileV2GalleryRequested(): boolean {
-  return readQueryParam("gallery") === "1";
 }
 
 // Helper used by FxButton import if a section header re-export is ever

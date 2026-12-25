@@ -17,13 +17,14 @@ import * as apiMod from '@/lib/api';
 import { qk } from '@/lib/queries';
 import * as toastStore from '@/components/toastStore';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
 }));
 
 beforeEach(() => {
-  window.localStorage.removeItem('console-v2.review-queue.views');
+  window.localStorage.removeItem(ownViewKey('review-queue'));
   document.body.style.pointerEvents = '';
   window.history.pushState(null, '', '/workflows/review-queue');
 });
@@ -171,7 +172,7 @@ describe('ReviewQueueModule', () => {
       expect(screen.getByText(/Active SHP/i)).toBeInTheDocument();
     });
     // LocalStorage updated.
-    const raw = window.localStorage.getItem('console-v2.review-queue.views');
+    const raw = window.localStorage.getItem(ownViewKey('review-queue'));
     expect(raw).toBeTruthy();
     const parsed = JSON.parse(raw!);
     expect(parsed[0].label).toBe('Active SHP');

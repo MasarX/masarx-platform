@@ -1,6 +1,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const vm = require("vm");
 const { spawnSync } = require("child_process");
 
 describe("landing build", () => {
@@ -69,10 +70,33 @@ describe("landing build", () => {
     expect(enHtml).not.toMatch(/mapping_config|priority_express|mapping config/);
     expect(arHtml).not.toMatch(/mapping_config|priority_express/);
     expect(enHtml).toContain('data-driver-review-note aria-live="polite" hidden');
+    const pageText = (html) => {
+      const [, file] = html.match(/src="\/(content-(?:home|track)\.[a-f0-9]{8}\.js)"/);
+      const sandbox = { window: {} };
+      vm.runInNewContext(fs.readFileSync(path.join(outDir, file), 'utf8'), sandbox);
+      return sandbox.window.MASARX_LANDING.i18n;
+    };
+    const homeText = pageText(enHtml);
+    expect(homeText.track_lookup_title).toBeUndefined();
+    expect(homeText.driver_form_status_rate_limited.ar).toBeTruthy();
+    // The map library and the anti-abuse check load only when a page needs them.
+    expect(enHtml).not.toContain('challenges.cloudflare.com');
+    expect(runtimeJs).toMatch(/"leafletScriptUrl":"\/leaflet\.[a-f0-9]{8}\.js","leafletStyleUrl":"\/leaflet\.[a-f0-9]{8}\.css"/);
     for (const lang of ['', 'ar']) {
       const trackHtml = fs.readFileSync(path.join(outDir, lang, 'track', 'index.html'), 'utf8');
       expect(trackHtml).toMatch(/href="#lookup" data-track-requests-link data-i18n="track_nav_lookup"/);
       expect(trackHtml).not.toContain('href="#actions" data-i18n="track_nav_actions"');
+      expect(trackHtml).not.toMatch(/leaflet/i);
+      expect(trackHtml).toContain('<link rel="preconnect" href="https://challenges.cloudflare.com" />');
+      const trackText = pageText(trackHtml);
+      expect(trackText.hero_h1).toBeUndefined();
+      expect(trackText.driver_form_status_rate_limited).toBeUndefined();
+      expect(trackText.track_courier_status_live).toBeDefined();
+      for (const [html, text] of [[trackHtml, trackText], [lang ? arHtml : enHtml, homeText]]) {
+        for (const [, key] of html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
+          expect({ key, en: Boolean(text[key]?.en), ar: Boolean(text[key]?.ar) }).toEqual({ key, en: true, ar: true });
+        }
+      }
     }
 
     expect(enHtml).toMatch(/href="\/app\.[a-f0-9]{8}\.css"/);
@@ -136,6 +160,8 @@ describe("landing build", () => {
     const arHtml = fs.readFileSync(path.join(outDir, "ar", "index.html"), "utf8");
     expect(arHtml).toMatch(/href="\/landing\/app\.[a-f0-9]{8}\.css"/);
     expect(arHtml).toMatch(/src="\/landing\/runtime\.[a-f0-9]{8}\.js"/);
+    const runtimeFile = fs.readdirSync(outDir).find((name) => name.startsWith("runtime."));
+    expect(fs.readFileSync(path.join(outDir, runtimeFile), "utf8")).toContain('"leafletScriptUrl":"/landing/leaflet.');
     expect(arHtml).toContain('src="/landing/assets/hero.webp"');
     expect(enHtml).not.toContain("data-clients-row");
     expect(arHtml).not.toContain("data-clients-row");
@@ -219,7 +245,8 @@ describe("landing asset minification", () => {
     const assets = [
       ["app.css", /^app\.[a-f0-9]{8}\.css$/, ".minify-fixture { color: red; }", ".minify-fixture{color:red}"],
       ["app.js", /^app\.[a-f0-9]{8}\.js$/, "window.minifyFixture = 42;", "window.minifyFixture=42"],
-      ["content.js", /^content\.[a-f0-9]{8}\.js$/, "window.minifyFixture = 42;", "window.minifyFixture=42"],
+      ["content.js", /^content-home\.[a-f0-9]{8}\.js$/, "window.MASARX_LANDING.minifyFixture = 42;", "minifyFixture:42"],
+      ["content.js", /^content-track\.[a-f0-9]{8}\.js$/, "window.MASARX_LANDING.minifyFixture = 42;", "minifyFixture:42"],
     ];
     for (const [sourceFile, , snippet] of assets) {
       fs.appendFileSync(

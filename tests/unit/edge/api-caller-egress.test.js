@@ -267,6 +267,27 @@ describe('api-caller bounded egress', () => {
     expect(requests[1].headers.get('accept')).toBe('application/json');
   });
 
+  test.each([307, 308])('refuses to resend a request body to another origin through %s', async status => {
+    const fetchImpl = jest.fn(async () => new Response(null, { status, headers: { location: 'https://1.1.1.1/final' } }));
+    const send = method => egress.executeBoundedEgress({
+      url: 'https://8.8.8.8/start',
+      method,
+      ...(method === 'GET' ? {} : { body: '{"recipient":"private"}' }),
+      timeoutMs: 1000,
+      policy: basePolicy({
+        followRedirects: true, maxRedirects: 1, allowedMethods: ['GET', 'POST', 'PUT'], domainAllowlist: ['8.8.8.8', '1.1.1.1'],
+      }),
+      resolveDns: publicDns,
+      directFetch: fetchImpl,
+    });
+    await expect(send('POST')).rejects.toThrow('cross-origin redirect would resend the request body');
+    await expect(send('PUT')).rejects.toThrow('cross-origin redirect would resend the request body');
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(['https://8.8.8.8/start', 'https://8.8.8.8/start']);
+    // Without a body there is nothing to leak, so the redirect is still followed.
+    await expect(send('GET')).rejects.toThrow('redirect limit');
+    expect(fetchImpl.mock.calls.at(-1)[0]).toBe('https://1.1.1.1/final');
+  });
+
   test('rejects redirect loops and responses over the configured bound', async () => {
     const loopFetch = jest.fn(async () => new Response(null, {
       status: 307,

@@ -113,6 +113,11 @@ test("the counter asks for cash only when some is due and offers no control with
   expect(screen.queryByText(/Collect/)).toBeNull();
   expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Release 2 parcels"]);
   view.rerender(React.createElement(MobileV2HubPickupScreen, { ...props, otp: "123456", queue: [{ ...customer, codSar: 320 }] }));
+  // No recorded or configured currency: the amount stands alone.
+  expect(screen.getByText("Collect 320")).toBeTruthy();
+  view.rerender(React.createElement(MobileV2HubPickupScreen, { ...props, otp: "123456", currency: "USD", queue: [{ ...customer, codSar: 320 }] }));
+  expect(screen.getByText("Collect 320 $")).toBeTruthy();
+  view.rerender(React.createElement(MobileV2HubPickupScreen, { ...props, otp: "123456", currency: "USD", queue: [{ ...customer, codSar: 320, codCurrency: "SAR" }] }));
   expect(screen.getByText("Collect 320 SAR")).toBeTruthy();
   expect(screen.getByText("Code entered")).toBeTruthy();
 });

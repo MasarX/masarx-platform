@@ -1,10 +1,12 @@
 "use client";
 
 import * as React from "react";
+import { removeUnownedListPrefs } from "./list-prefs-key";
 
 export type PortalContext = {
   basePath: string;
   timeZone: string;
+  userId: string | null;
   organization: { id: string; name: string | null } | null;
   /** platform, client, sender, provider...; null when the whole organization is in view. */
   scopeType: string | null;
@@ -15,6 +17,7 @@ export type PortalContext = {
 const Context = React.createContext<PortalContext | null>(null);
 
 export function PortalContextProvider({ value, children }: { value: PortalContext; children: React.ReactNode }) {
+  React.useEffect(removeUnownedListPrefs, []);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

@@ -11,12 +11,13 @@ const loopbackHostnameContract = require("../../fixtures/loopback-hostname-contr
 describe("public ingress transport security", () => {
   let cors;
   let resolveIngressDbAuth;
+  let parseRequestBody;
   let apiGatewaySource;
   let webhookReceiverSource;
 
   beforeAll(async () => {
     cors = await import(pathToFileURL(corsModulePath).href);
-    ({ resolveIngressDbAuth } = await import(new URL("./mod.mjs", pathToFileURL(corsModulePath)).href));
+    ({ resolveIngressDbAuth, parseRequestBody } = await import(new URL("./mod.mjs", pathToFileURL(corsModulePath)).href));
     apiGatewaySource = fs.readFileSync(apiGatewayPath, "utf8").replace(/\r\n/g, "\n");
     webhookReceiverSource = fs.readFileSync(webhookReceiverPath, "utf8").replace(/\r\n/g, "\n");
   });
@@ -50,11 +51,65 @@ describe("public ingress transport security", () => {
     }]);
   });
 
+  describe("request body limit", () => {
+    const streamed = (chunks, headers = {}) => {
+      let sent = 0;
+      let cancelled = false;
+      const req = new Request("https://edge.example.test/", {
+        method: "POST",
+        headers,
+        duplex: "half",
+        body: new ReadableStream({
+          pull(controller) {
+            if (sent === chunks.length) return controller.close();
+            controller.enqueue(new TextEncoder().encode(chunks[sent]));
+            sent += 1;
+          },
+          cancel() { cancelled = true; },
+        }, { highWaterMark: 0 }),
+      });
+      return { req, sent: () => sent, cancelled: () => cancelled };
+    };
+
+    test("stops reading a chunked body that passes the limit", async () => {
+      const body = streamed(Array.from({ length: 100 }, () => "x".repeat(10)));
+      await expect(parseRequestBody(body.req, { maxBytes: 25 })).rejects.toMatchObject({ status: 413 });
+      expect(body.sent()).toBe(3);
+      expect(body.cancelled()).toBe(true);
+    });
+
+    test("rejects a declared oversize body before reading it", async () => {
+      const body = streamed(["{}"], { "content-length": "26" });
+      await expect(parseRequestBody(body.req, { maxBytes: 25 })).rejects.toMatchObject({ status: 413 });
+      expect(body.sent()).toBe(0);
+    });
+
+    test("counts bytes and keeps the exact text of a body within the limit", async () => {
+      const raw = '{"name":"\u0631\u064a\u0627\u0636"}';
+      const bytes = new TextEncoder().encode(raw);
+      const request = () => new Request("https://edge.example.test/", { method: "POST", body: bytes });
+      await expect(parseRequestBody(request(), { maxBytes: bytes.length })).resolves.toEqual({ raw, json: JSON.parse(raw) });
+      await expect(parseRequestBody(request(), { maxBytes: bytes.length - 1 })).rejects.toMatchObject({ status: 413 });
+    });
+
+    test("every caller that reads JSON from the network sets a limit", () => {
+      const functionsRoot = path.join(repoRoot, "supabase", "functions");
+      const limited = ["tenant-signup-intake", "driver-signup-intake", "marketing-lead-intake", "public-shipment-tracking",
+        "driver-application-status", "tenant-signup-review", "marketplace-participant-review",
+        "tenant-signup-console-request", "tenant-user-invite", "webhook-receiver", "api-gateway", "integration-plugin-studio"];
+      for (const name of limited) {
+        const source = fs.readFileSync(path.join(functionsRoot, name, "index.ts"), "utf8");
+        expect({ name, limited: /parseRequestBody\(req, \{ maxBytes: /.test(source), unlimited: /parseRequestBody\(req\)|req\.text\(\)/.test(source) })
+          .toEqual({ name, limited: true, unlimited: false });
+      }
+    });
+  });
+
   test("webhook parse failures carry normalized tracing metadata", () => {
     const requestTrace = webhookReceiverSource.indexOf(
       "normalizedHeaders.traceparent = trace.traceparent;",
     );
-    const parseBody = webhookReceiverSource.indexOf("await parseRequestBody(req)");
+    const parseBody = webhookReceiverSource.indexOf("await parseRequestBody(req, ");
     expect(requestTrace).toBeGreaterThan(-1);
     expect(parseBody).toBeGreaterThan(requestTrace);
     expect(webhookReceiverSource).toContain("redactIngressForwardedHeaders(normalizedHeaders)");

@@ -205,6 +205,11 @@ function normalizeActualConfig(config = {}) {
       || config.ADDITIONAL_REDIRECT_URLS
       || config.URI_ALLOW_LIST,
     ),
+    disable_signup: typeof config.disable_signup === 'boolean' ? config.disable_signup : null,
+    require_reauthentication_for_password_change:
+      typeof config.security_update_password_require_reauthentication === 'boolean'
+        ? config.security_update_password_require_reauthentication
+        : null,
     source: String(config.source || '').trim(),
   };
 }
@@ -261,6 +266,16 @@ function evaluateAuthEmailUrlConfig({ policy, actual, expectedEnvironment = '' }
 
   if (actualRedirects.length > normalizedPolicy.additional_redirect_urls.length) {
     warnings.push('Project auth config includes extra additional redirect URLs outside policy.');
+  }
+  // An owner changes these in the hosted project, so the audit reports them and does not fail.
+  if (normalizedActual.disable_signup !== true) {
+    warnings.push('Project auth does not confirm that public sign-up is disabled (disable_signup).');
+  }
+  if (normalizedActual.require_reauthentication_for_password_change !== true) {
+    warnings.push(
+      'Project auth does not confirm that a password change needs a recent sign-in '
+      + '(security_update_password_require_reauthentication).',
+    );
   }
 
   return {

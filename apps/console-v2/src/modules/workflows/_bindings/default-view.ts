@@ -6,8 +6,8 @@ import { NARROW_QUERY } from '../_shared/use-media';
  * so this writes that first view. A view the user has saved is never touched.
  * Phones start ungrouped: the group headings leave no room there for the columns.
  */
-export function groupByAreaOnFirstOpen(viewKey: string): void {
-  const key = `demo-v2.view.${viewKey}`;
+export function groupByAreaOnFirstOpen(key: string | null): void {
+  if (!key) return;
   try {
     if (localStorage.getItem(key)) return;
     if (window.matchMedia?.(NARROW_QUERY)?.matches) return;

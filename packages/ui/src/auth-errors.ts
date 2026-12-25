@@ -11,3 +11,12 @@ export function classifySignInError(error: unknown): SignInFailure {
   if (name === "AuthRetryableFetchError") return "network";
   return "other";
 }
+
+// An emailed sign-in never creates an account, so Auth refuses an address it does not know. Screens treat that
+// refusal as sent and show one message for every address, because a failure would tell a stranger who has an account.
+const UNKNOWN_ACCOUNT_CODES = ["otp_disabled", "signup_disabled", "user_not_found"];
+
+export function isUnknownAccountError(error: unknown): boolean {
+  const { code } = (error ?? {}) as { code?: unknown };
+  return typeof code === "string" && UNKNOWN_ACCOUNT_CODES.includes(code);
+}

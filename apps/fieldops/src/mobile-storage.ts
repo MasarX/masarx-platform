@@ -30,6 +30,13 @@ async function loadSecureStore(): Promise<SecureStoreModule | null> {
   return secureStorePromise;
 }
 
+/** Reads one secure item and rejects when it cannot be read, so "unreadable" is never taken for "absent". */
+export async function readSecureItem(key: string): Promise<string | null> {
+  const secureStore = await loadSecureStore();
+  if (!secureStore) throw new Error("Secure storage is unavailable.");
+  return secureStore.getItemAsync(key);
+}
+
 export function createFieldOpsStorage(): MobileStorageAdapter {
   if (Platform.OS === "web") {
     const memory = new Map<string, string>();

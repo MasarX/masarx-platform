@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { cn, formatUiError, Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
 import { useUnsavedChangesGuard } from "../../../../../packages/ui/src/use-unsaved-changes";
@@ -20,7 +20,7 @@ import { useWorkflowNames } from "./names";
 import { useSay } from "./say";
 import { asCode, parseObject } from "./step-form";
 import { useTemplateWords } from "./template-list";
-import { clock, readSchedule, UNIT_SECONDS, WEEK, writeSchedule, zoneKey, ZONES, type ScheduleForm } from "./trigger-model";
+import { clock, readSchedule, UNIT_SECONDS, WEEK, writeSchedule, zoneChoices, zoneKey, zoneLabel, type ScheduleForm } from "./trigger-model";
 
 const PREFIX = "portal-workflow-template-studio-triggers";
 type Kind = "schedule" | "after" | "then" | "message";
@@ -44,7 +44,8 @@ export function useStartWords() {
     return row ? names.workflow(row.name) : t("anotherWorkflow");
   };
   const day = (value: number) => format.utc(Date.UTC(2023, 0, 1 + value), { weekday: "long" });
-  const zone = (value: string) => (t.has(`zones.${zoneKey(value)}`) ? t(`zones.${zoneKey(value)}`) : value.split("/").pop()!.replace(/_/g, " "));
+  const locale = useLocale();
+  const zone = React.useCallback((value: string) => (t.has(`zones.${zoneKey(value)}`) ? t(`zones.${zoneKey(value)}`) : zoneLabel(value, locale)), [t, locale]);
   const schedule = (value: unknown) => {
     const form = readSchedule(value, timeZone);
     const seconds = Number(form.every) * UNIT_SECONDS[form.unit];
@@ -468,7 +469,9 @@ function ScheduleEditor({ templateId, item, guide, onClose, onSaved }: { templat
   const context = parseObject(code);
   const changed = JSON.stringify(form) !== JSON.stringify(start.form) || notes !== start.notes || on !== start.on || code !== start.code;
   const { busy, problem, save } = useSaving(changed);
-  const zones = [...new Set([form.zone, timeZone, ...ZONES])];
+  const savedZone = start.form.zone;
+  const zoneName = words.zone;
+  const zones = React.useMemo(() => zoneChoices(timeZone, savedZone).map((zone) => <option key={zone} value={zone}>{zoneName(zone)}</option>), [timeZone, savedZone, zoneName]);
 
   const submit = () =>
     save(async () => {
@@ -524,7 +527,7 @@ function ScheduleEditor({ templateId, item, guide, onClose, onSaved }: { templat
       )}
       <Field label={t("zone")} htmlFor={`${id}-zone`}>
         <select className={fieldClasses} value={form.zone} disabled={busy} onChange={(event) => set({ zone: event.target.value })} data-testid={`${testId}-timezone`}>
-          {zones.map((zone) => <option key={zone} value={zone}>{words.zone(zone)}</option>)}
+          {zones}
         </select>
       </Field>
       {"schedule" in written ? <p className="rounded-xl bg-ui-highlight/60 px-3 py-2" aria-live="polite">{words.schedule(written.schedule)}</p> : null}

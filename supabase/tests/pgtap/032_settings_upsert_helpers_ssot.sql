@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(6);
+SELECT plan(9);
 
 SELECT ok(
   to_regprocedure('public.upsert_settings_value_v1(text,text,uuid,jsonb,integer,text)') IS NOT NULL,
@@ -36,6 +36,11 @@ END;
 $$;
 
 SELECT * FROM pg_temp.run_checks();
+
+-- The helper checks no caller, so only its owner's checked commands and service_role may run it.
+SELECT is(has_function_privilege(r, 'public.upsert_webhook_ingest_policy(text,uuid,jsonb)', 'EXECUTE'), r = 'service_role',
+  'upsert_webhook_ingest_policy: only service_role of the API roles may run it (' || r || ')')
+  FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r;
 
 SELECT finish();
 

@@ -9,7 +9,7 @@
 // through `useTransitionTask` so the seam mock (and eventually the real
 // `transition_task_v1` RPC) lands the duration on the task row.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -19,6 +19,7 @@ import { Dot } from '@/components/Dot';
 import { Icon } from '@/components/Icon';
 import { ScopePill } from '@/components/ScopePill';
 import { StateView } from '@/components/StateView';
+import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import {
@@ -31,7 +32,7 @@ import {
   useBulkTransitionTasks,
   refreshFinanceWorkflowReadModels,
 } from '@/lib/queries';
-import { useIdentity, useCapability } from '@/lib/identity';
+import { useIdentity, useCapability, useSavedViewKey } from '@/lib/identity';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
 import { CAP } from '@/lib/capabilities';
@@ -355,16 +356,30 @@ function slaPercent(t: Task, noSlaDefaultPct: number, nowMs: number = Date.now()
   return Math.max(0, Math.min(100, ((nowMs - created) / total) * 100));
 }
 
+const SlaNow = createContext(0);
+
+/** Ticks for the countdowns below it only, so the page and its task rows do not render every second. */
+function SlaClock({ intervalMs, children }: { intervalMs: number | null; children: ReactNode }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(
+    () => (intervalMs ? pollWhileVisible(() => setNow(Date.now()), intervalMs) : undefined),
+    [intervalMs],
+  );
+  return <SlaNow value={now}>{children}</SlaNow>;
+}
+
 interface SLARingProps {
-  percent: number;
+  task: Task;
+  noSlaDefaultPct: number;
   /** Canonical thresholds from `task_sla_thresholds`. */
   warnPct: number;
   dangerPct: number;
   variant?: 'list' | 'inline';
 }
 
-function SLARing({ percent, warnPct, dangerPct, variant = 'list' }: SLARingProps) {
+function SLARing({ task, noSlaDefaultPct, warnPct, dangerPct, variant = 'list' }: SLARingProps) {
   const { t, fmtNumber } = useI18n();
+  const percent = slaPercent(task, noSlaDefaultPct, useContext(SlaNow));
   const r = 8;
   const c = 2 * Math.PI * r;
   const off = c - (Math.min(100, percent) / 100) * c;
@@ -614,8 +629,9 @@ function WordChip({ category, value }: { category: 'task_status' | 'task_priorit
 }
 
 /** When a snoozed task wakes, or how long is left. A finished task is no longer late. */
-function TaskTime({ task, nowMs }: { task: Task; nowMs: number }) {
+function TaskTime({ task }: { task: Task }) {
   const { t } = useI18n();
+  const nowMs = useContext(SlaNow);
   const words = useReviewWords();
   if (isTaskTerminal(task.status)) return null;
   if (isTaskSnoozed(task.status) && task.snooze_until) {
@@ -807,11 +823,12 @@ export function ReviewQueueModule() {
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('sla_due');
-  const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews());
+  const savedViewsKey = useSavedViewKey('review-queue');
+  const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews(savedViewsKey));
   const [bulkTaskReadback, setBulkTaskReadback] = useState<BulkTaskActionReadback | null>(null);
   const [taskActionReadback, setTaskActionReadback] = useState<TaskActionReadback | null>(null);
-  // 1Hz tick — re-evaluates SLA percentages and `formatTimeUntil` strings so
-  // countdown chips stay live without a backend re-fetch.
+  // Moves only when a task passes its due time, which is when the "breach" list and count change.
+  // The countdowns themselves tick in `SlaClock`.
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const searchRef = useRef<HTMLInputElement | null>(null);
   const focusedTaskParamRef = useRef<string | null>(null);
@@ -822,13 +839,24 @@ export function ReviewQueueModule() {
   // canonical row is missing or non-positive, the tick is skipped (SLA
   // chips stay static between backend re-fetches) so the gap surfaces
   // instead of being masked by a silent FE default.
+  const slaTickMs =
+    typeof slaTickIntervalMs === 'number' && Number.isFinite(slaTickIntervalMs) && slaTickIntervalMs > 0
+      ? slaTickIntervalMs
+      : null;
   useEffect(() => {
-    if (typeof slaTickIntervalMs !== 'number' || !Number.isFinite(slaTickIntervalMs) || slaTickIntervalMs <= 0) {
-      return;
-    }
-    const id = window.setInterval(() => setNowTick(Date.now()), slaTickIntervalMs);
-    return () => window.clearInterval(id);
-  }, [slaTickIntervalMs]);
+    if (!slaTickMs) return undefined;
+    return pollWhileVisible(() => {
+      const now = Date.now();
+      setNowTick((last) =>
+        allTasks.some((task) => {
+          const due = task.sla_due_at ? new Date(task.sla_due_at).getTime() : NaN;
+          return due > last && due <= now;
+        })
+          ? now
+          : last,
+      );
+    }, slaTickMs);
+  }, [allTasks, slaTickMs]);
 
   const filteredTasks = useMemo<Task[]>(() => {
     let rows: Task[];
@@ -1985,8 +2013,8 @@ export function ReviewQueueModule() {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.viewNameIsRequired'), 'warn');
                 return;
               }
-              saveView(label, activeFilter, search);
-              setSavedViews(listSavedViews());
+              saveView(savedViewsKey, label, activeFilter, search);
+              setSavedViews(listSavedViews(savedViewsKey));
               modal.close();
               pushToast(fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label: String(label) }), 'good');
             }}
@@ -2003,8 +2031,8 @@ export function ReviewQueueModule() {
   }
 
   function removeSavedView(id: string) {
-    deleteView(id);
-    setSavedViews(listSavedViews());
+    deleteView(savedViewsKey, id);
+    setSavedViews(listSavedViews(savedViewsKey));
   }
 
   // Keyboard navigation. Any handler that fires while focus sits in an
@@ -2311,7 +2339,7 @@ export function ReviewQueueModule() {
   const auditActivityLoading = canReadAuditLog && auditChangesQuery.isLoading && activeTaskEventRows.length === 0;
   const auditActivityError = canReadAuditLog && auditChangesQuery.isError && activeTaskEventRows.length === 0;
 
-  return (
+  const page = (
     <div className="page wf-rq">
       <PageHeader
         moduleKey="wf-review"
@@ -2468,13 +2496,6 @@ export function ReviewQueueModule() {
                 aria-label={t('workflowReviewQueue.reviewQueueModule.reviewQueueTasks')}
               >
                 {filteredTasks.map((task) => {
-                  // W34c bug fix: slaPercent signature is
-                  // (task, noSlaDefaultPct, nowMs?). The prior call passed
-                  // (task, nowTick) which silently fed nowTick (Date.now())
-                  // into the noSlaDefaultPct slot, producing percent values
-                  // ~1.7e12 for tasks without sla_due_at and breaking the SLA
-                  // ring rendering. Pass the canonical resolved noSlaDefaultPct.
-                  const slaPct = slaPercent(task, noSlaDefaultPct, nowTick);
                   const isActive = activeTaskId === task.id;
                   const isSelected = selected.has(task.id);
                   return (
@@ -2533,7 +2554,7 @@ export function ReviewQueueModule() {
                           });
                         }}
                       />
-                      <SLARing percent={slaPct} warnPct={slaRingWarnPct} dangerPct={slaRingDangerPct} />
+                      <SLARing task={task} noSlaDefaultPct={noSlaDefaultPct} warnPct={slaRingWarnPct} dangerPct={slaRingDangerPct} />
                       <div className="wf-rq-row__body">
                         <div className="wf-rq-row__head">
                           <div
@@ -2559,7 +2580,7 @@ export function ReviewQueueModule() {
                           <WordChip category="task_priority" value={taskPriorityValue(task)} />
                           <WordChip category="task_status" value={task.status} />
                           <div style={{ flex: 1 }} />
-                          <TaskTime task={task} nowMs={nowTick} />
+                          <TaskTime task={task} />
                         </div>
                       </div>
                     </div>
@@ -2614,12 +2635,13 @@ export function ReviewQueueModule() {
                   >
                     <WordChip category="task_status" value={item.status} />
                     <SLARing
-                      percent={slaPercent(item, noSlaDefaultPct, nowTick)}
+                      task={item}
+                      noSlaDefaultPct={noSlaDefaultPct}
                       warnPct={slaRingWarnPct}
                       dangerPct={slaRingDangerPct}
                       variant="inline"
                     />
-                    <TaskTime task={item} nowMs={nowTick} />
+                    <TaskTime task={item} />
                   </div>
                 </div>
                 {!activeTaskTerminal ? (
@@ -3040,4 +3062,5 @@ export function ReviewQueueModule() {
       {modal.node}
     </div>
   );
+  return <SlaClock intervalMs={slaTickMs}>{page}</SlaClock>;
 }

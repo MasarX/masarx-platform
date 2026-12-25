@@ -25,7 +25,7 @@ describe('webhook receiver malformed JSON handling', () => {
 
   test('returns a controlled bad-request response for invalid JSON instead of top-level 500', () => {
     expect(sharedSource).toContain('throw new Error(`Invalid JSON payload: ${error.message}`);');
-    expect(source).toContain('const parsedBody = await parseRequestBody(req);');
+    expect(source).toContain('const parsedBody = await parseRequestBody(req, { maxBytes: MAX_BODY_BYTES });');
     expect(source).toContain('if (!message.startsWith("Invalid JSON payload")) throw error;');
     expect(source).toContain('jsonResponse(');
     expect(source).toContain('400,');

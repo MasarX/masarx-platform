@@ -77,7 +77,7 @@ export function MobileV2DriverSignupFlow(
   props: MobileV2DriverSignupFlowProps,
 ): React.ReactElement {
   const [step, setStep] = React.useState<MobileV2SignupStep>("phone");
-  const [phone, setPhone] = React.useState("+966 ");
+  const [phone, setPhone] = React.useState("");
   const [otp, setOtp] = React.useState("");
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -155,7 +155,7 @@ export function MobileV2DriverSignupFlow(
           selectedRoleIds,
         },
       });
-      const readback = await readStatus(result.applicationStatusToken);
+      const readback = result.applicationStatusToken ? await readStatus(result.applicationStatusToken) : null;
       setSignupResult(result);
       setApplicationStatus(readback);
       setStep("profile");
@@ -244,7 +244,9 @@ export function MobileV2DriverSignupFlow(
                   >
                     {signupResult.deduped
                       ? copy.existingApplicationMatched
-                      : copy.newApplicationCreated}
+                      : signupResult.applicationStatusToken
+                        ? copy.newApplicationCreated
+                        : copy.applicationReceived}
                   </Text>
                 </FxCol>
               </FxRow>
@@ -438,18 +440,20 @@ export function MobileV2DriverSignupFlow(
                 </StatusText>
               ) : null}
 
-              <FxButton
-                theme={props.theme}
-                variant="primary"
-                size="lg"
-                full
-                iconRight="refresh"
-                disabled={checkingStatus}
-                onPress={handleCheckStatus}
-                accessibilityLabel={copy.checkStatusA11y}
-              >
-                {checkingStatus ? copy.checkingStatus : copy.checkStatus}
-              </FxButton>
+              {signupResult.applicationStatusToken ? (
+                <FxButton
+                  theme={props.theme}
+                  variant="primary"
+                  size="lg"
+                  full
+                  iconRight="refresh"
+                  disabled={checkingStatus}
+                  onPress={handleCheckStatus}
+                  accessibilityLabel={copy.checkStatusA11y}
+                >
+                  {checkingStatus ? copy.checkingStatus : copy.checkStatus}
+                </FxButton>
+              ) : null}
             </FxCol>
           </FxCard>
         </FxCol>

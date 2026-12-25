@@ -5,6 +5,7 @@ import {
   createAppMetadata,
   createRootLayout,
 } from "../../shared/app-layout";
+import { DefaultAppFrame } from "../../shared/app-default-frame";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n/index";
 import "@masarx/ui/fonts";
@@ -26,6 +27,7 @@ const RootLayout = createRootLayout({
   appBasePath,
   loadMessages,
   testIdPrefix: "console",
+  frame: DefaultAppFrame,
 });
 
 export default RootLayout;

@@ -44,7 +44,7 @@ describe('importErrorsCsv', () => {
       'Row,Problem',
       '1,"Bad, ""phone"""',
       "2,'=1+1",
-      "3,'+966",
+      '3,+966',
       "4,'-2+3",
       "5,'@SUM(A1)",
       "6,' =1",

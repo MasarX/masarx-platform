@@ -6,6 +6,7 @@ import {
   compactRecord,
   type DataSourceForcePasswordResetArgs,
   type DataSourceGrantUserRoleArgs,
+  type DataSourceOrganizationProfile,
   type DataSourceOrganizationProfileUpdateArgs,
   type DataSourceReactivateUserArgs,
   type DataSourceRevokeSessionArgs,
@@ -538,156 +539,141 @@ export async function tenant_signup_console_request_v1(
   });
 }
 
-function plainObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+/** Calls the `organization-profile` function; a failure throws with the function's error code. */
+async function invokeOrganizationProfile(
+  client: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const { data, error } = await client.functions.invoke<Record<string, unknown>>('organization-profile', { body });
+  if (error) throw new Error(await readFunctionErrorMessage(error, 'organization_profile_failed'));
+  return objectRecord(data);
 }
 
-function mergePlainObjects(
-  base: Record<string, unknown>,
-  patch: Record<string, unknown>,
-): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined || value === null || value === '') continue;
-    const previous = next[key];
-    if (
-      previous &&
-      typeof previous === 'object' &&
-      !Array.isArray(previous) &&
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value)
-    ) {
-      next[key] = mergePlainObjects(previous as Record<string, unknown>, value as Record<string, unknown>);
-    } else {
-      next[key] = value;
-    }
+function organizationProfileFromReply(
+  reply: Record<string, unknown>,
+  organizationId: string,
+): DataSourceOrganizationProfile {
+  const profile = objectRecord(reply.profile);
+  if (reply.ok !== true || asNonEmptyString(profile.id)?.toLowerCase() !== organizationId.toLowerCase()) {
+    throw new Error('organization-profile backend readback missing profile');
   }
-  return next;
+  const branding = objectRecord(objectRecord(profile.default_settings).branding);
+  const logo = objectRecord(reply.logo);
+  const artifactId = asNonEmptyString(logo.artifact_id);
+  return {
+    id: organizationId,
+    name: asNonEmptyString(profile.name) ?? '',
+    timezone: asNonEmptyString(profile.timezone) ?? '',
+    locale: asNonEmptyString(profile.locale) ?? '',
+    primary_color: asNonEmptyString(branding.primary_color) ?? '',
+    secondary_color: asNonEmptyString(branding.secondary_color) ?? '',
+    logo: artifactId
+      ? {
+          artifact_id: artifactId,
+          file_name: asNonEmptyString(logo.file_name) ?? '',
+          mime_type: asNonEmptyString(logo.mime_type) ?? '',
+        }
+      : null,
+  };
 }
 
-function assertReadbackContainsPatch(
-  actual: Record<string, unknown>,
-  expected: Record<string, unknown>,
-  path: string,
-  rpcName: string,
-): void {
-  for (const [key, value] of Object.entries(expected)) {
-    if (value === undefined) continue;
-    const nextPath = `${path}.${key}`;
-    const actualValue = actual[key];
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      assertReadbackContainsPatch(objectRecord(actualValue), value as Record<string, unknown>, nextPath, rpcName);
-    } else {
-      assertReadbackValue(actualValue, value, nextPath, rpcName);
-    }
-  }
+// Logos chosen in seed mode, kept for this page load only.
+const seedOrganizationLogos = new Map<string, { logo: DataSourceOrganizationProfile['logo']; url: string }>();
+
+function seedOrganization(organizationId: string): Record<string, unknown> {
+  if (!hasCapability('organizations.write')) throw new Error('organization_profile_forbidden');
+  const target = (seed as { organizations?: Array<Record<string, unknown>> }).organizations
+    ?.find((row) => row.id === organizationId);
+  if (!target) throw new Error('organization_profile_forbidden');
+  return target;
 }
 
-function requireOrganizationProfileReadback(
-  args: DataSourceOrganizationProfileUpdateArgs,
-  merged: Record<string, unknown>,
-  readback: Record<string, unknown>,
-  rpcName: string,
-): void {
-  for (const key of ['name', 'timezone', 'locale']) {
-    const expected = asNonEmptyString(args[key]);
-    if (expected) assertReadbackValue(readback[key], expected, key, rpcName);
-  }
+function seedOrganizationProfile(target: Record<string, unknown>): DataSourceOrganizationProfile {
+  const id = String(target.id);
+  return organizationProfileFromReply(
+    { ok: true, profile: target, logo: seedOrganizationLogos.get(id)?.logo },
+    id,
+  );
+}
 
-  const expectedBranding = compactRecord({
-    logo_url: asNonEmptyString(args.logo_url) ?? undefined,
-    logo_file_name: asNonEmptyString(args.file_name) ?? asNonEmptyString(args.logo_file_name) ?? undefined,
-    logo_content_type: asNonEmptyString(args.content_type) ?? asNonEmptyString(args.logo_content_type) ?? undefined,
-    primary_color: asNonEmptyString(args.primary_color) ?? undefined,
-    secondary_color: asNonEmptyString(args.secondary_color) ?? undefined,
-    logo_storage_bucket: asNonEmptyString(args.logo_storage_bucket) ?? undefined,
-    logo_storage_key: asNonEmptyString(args.logo_storage_key) ?? undefined,
-    logo_artifact_id: asNonEmptyString(args.logo_artifact_id) ?? undefined,
-    ...objectRecord(merged.branding),
-  });
-  const expectedSettingsPatch = plainObject(args.default_settings_patch);
-  if (Object.keys(expectedBranding).length === 0 && Object.keys(expectedSettingsPatch).length === 0) return;
+export async function ui_read_organization_profile_v1(
+  organizationId: string,
+): Promise<DataSourceOrganizationProfile> {
+  const client = getSupabaseClient();
+  if (client) {
+    return organizationProfileFromReply(
+      await invokeOrganizationProfile(client, { action: 'read', organization_id: organizationId }),
+      organizationId,
+    );
+  }
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('ui_read_organization_profile_v1');
+  await sleep(30);
+  return seedOrganizationProfile(seedOrganization(organizationId));
+}
 
-  const settings = objectRecord(readback.default_settings);
-  if (Object.keys(settings).length === 0) {
-    throw new Error(`${rpcName} backend readback missing organizations.default_settings`);
+/** A link to the saved logo that works for one minute. */
+export async function ui_get_organization_logo_url_v1(organizationId: string): Promise<string> {
+  const client = getSupabaseClient();
+  if (client) {
+    const reply = await invokeOrganizationProfile(client, { action: 'signed_url', organization_id: organizationId });
+    const url = asNonEmptyString(reply.signed_url);
+    if (!url) throw new Error('logo_preview_failed');
+    return url;
   }
-  if (Object.keys(expectedBranding).length > 0) {
-    assertReadbackContainsPatch(objectRecord(settings.branding), expectedBranding, 'default_settings.branding', rpcName);
-  }
-  if (Object.keys(expectedSettingsPatch).length > 0) {
-    assertReadbackContainsPatch(settings, expectedSettingsPatch, 'default_settings', rpcName);
-  }
+  if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('ui_get_organization_logo_url_v1');
+  const url = seedOrganizationLogos.get(organizationId)?.url;
+  if (!url) throw new Error('logo_not_found');
+  return url;
 }
 
 export async function ui_update_organization_profile_v1(
   args: DataSourceOrganizationProfileUpdateArgs,
-): Promise<Record<string, unknown>> {
-  const organizationId = asNonEmptyString(args.organization_id);
-  if (!organizationId) throw new Error('organization_id is required');
+): Promise<DataSourceOrganizationProfile> {
+  const { organization_id: organizationId, name, timezone, locale, primary_color, secondary_color, logo } = args;
+  const fields = compactRecord({ name: name?.trim(), timezone, locale, primary_color, secondary_color });
 
   const client = getSupabaseClient();
   if (client) {
-    const { data, error } = await client.functions.invoke<Record<string, unknown>>(
-      'organization-profile',
-      { body: args },
+    const saved = organizationProfileFromReply(
+      await invokeOrganizationProfile(client, {
+        action: 'save',
+        organization_id: organizationId,
+        ...fields,
+        ...logo,
+      }),
+      organizationId,
     );
-    if (error) {
-      throw new Error(await readFunctionErrorMessage(error, 'organization profile update failed'));
+    for (const [key, value] of Object.entries(fields)) {
+      assertReadbackValue(saved[key as keyof typeof saved], value, key, 'organization-profile');
     }
-    const { envelope, result, merged } = requireFunctionMutationResult(
-      data,
-      'organization-profile',
-      [
-        'updated_at',
-        'branding',
-        'profile',
-        'changed',
-        'changed_fields',
-        'default_settings',
-        'settings_resolution_id',
-      ],
-    );
-    const returnedOrganizationId =
-      asNonEmptyString(merged.organization_id) ??
-      asNonEmptyString(merged.id);
-    if (!returnedOrganizationId) throw new Error('organization-profile did not return organization_id');
-    const readback = await requireLiveResourceReadback('organizations', returnedOrganizationId, 'organization-profile');
-    requireOrganizationProfileReadback(args, merged, readback, 'organization-profile');
-    return { ...result, ...envelope, ok: true, organization_id: returnedOrganizationId, readback };
+    if (logo) {
+      assertReadbackValue(saved.logo?.file_name, logo.file_name, 'logo.file_name', 'organization-profile');
+      assertReadbackValue(saved.logo?.mime_type, logo.content_type, 'logo.mime_type', 'organization-profile');
+    }
+    return saved;
   }
 
   if (!SEED_MODE_ENABLED) throw liveBackendUnavailableError('ui_update_organization_profile_v1');
   await sleep(60);
-  const organizations = (seed as { organizations?: Array<Record<string, unknown>> }).organizations ?? [];
-  const target = organizations.find((row) => row.id === organizationId);
-  if (target) {
-    const existingSettings = plainObject(target.default_settings);
-    const existingBranding = plainObject(existingSettings.branding);
-    const brandingPatch = {
-      logo_url: asNonEmptyString(args.logo_url) ?? undefined,
-      logo_file_name: asNonEmptyString(args.file_name) ?? asNonEmptyString(args.logo_file_name),
-      logo_content_type: asNonEmptyString(args.content_type) ?? asNonEmptyString(args.logo_content_type),
-      primary_color: asNonEmptyString(args.primary_color) ?? undefined,
-      secondary_color: asNonEmptyString(args.secondary_color) ?? undefined,
-    };
-    if (asNonEmptyString(args.name)) target.name = asNonEmptyString(args.name)!;
-    if (asNonEmptyString(args.timezone)) target.timezone = asNonEmptyString(args.timezone)!;
-    if (asNonEmptyString(args.locale)) target.locale = asNonEmptyString(args.locale)!;
-    target.default_settings = mergePlainObjects(existingSettings, {
-      branding: mergePlainObjects(existingBranding, brandingPatch),
-      ...plainObject(args.default_settings_patch),
+  const target = seedOrganization(organizationId);
+  const settings = objectRecord(target.default_settings);
+  Object.assign(target, compactRecord({ name: name?.trim(), timezone, locale }), {
+    default_settings: {
+      ...settings,
+      branding: { ...objectRecord(settings.branding), ...compactRecord({ primary_color, secondary_color }) },
+    },
+  });
+  if (logo) {
+    seedOrganizationLogos.set(organizationId, {
+      logo: {
+        artifact_id: `${organizationId}-logo-${Date.now()}`,
+        file_name: logo.file_name,
+        mime_type: logo.content_type,
+      },
+      url: `data:${logo.content_type};base64,${logo.file_base64}`,
     });
   }
-
-  return buildEnvelope({
-    organization_id: organizationId,
-    name: target?.name ?? args.name,
-    branding: plainObject(plainObject(target?.default_settings).branding),
-  });
+  return seedOrganizationProfile(target);
 }
 
 export async function ui_list_tenant_invitable_roles_v1(
@@ -814,7 +800,8 @@ export async function tenant_user_invite_v1(
         inviteEmail: email,
         inviteEmailSent: merged.invite_email_sent === true || merged.invite_email_sent === 'true',
         sendInviteEmailRequested: shouldSendInviteEmail,
-        inviteRedirectTo: redirect,
+        // The server chooses the link address from its own configuration and returns the one it used.
+        inviteRedirectTo: asNonEmptyString(merged.invite_redirect_to) ?? redirect,
       },
     );
     return {
@@ -1780,52 +1767,6 @@ export async function requireLiveUserLifecycleReadback(
   return { user, directory };
 }
 
-async function requireLiveUserSessionRevocationReadback(
-  rpcName: string,
-  targetUserId: string,
-  sessionId: string | null | undefined,
-  result: Record<string, unknown>,
-  revokedReason: string | null | undefined,
-): Promise<Record<string, unknown>> {
-  const normalizedSessionId = asNonEmptyString(sessionId);
-  const live = await liveRpc<Record<string, unknown>>('ui_list_user_sessions_v1', {
-    p_target_user_id: targetUserId,
-    p_limit: 50,
-  });
-  if (!live) throw new Error(`${rpcName} session readback requires a live backend`);
-  const rows = normalizeLiveListResult<Record<string, unknown>>(live.data, 0, 50).rows;
-  const revocationAuditId = asNonEmptyString(result.revocation_audit_id);
-  const candidates = rows.filter((row) => {
-    const userMatches = asNonEmptyString(row.user_id) === targetUserId;
-    const sessionMatches = !normalizedSessionId || asNonEmptyString(row.id) === normalizedSessionId;
-    return userMatches && sessionMatches;
-  });
-  const revoked = candidates.find((row) => {
-    const status = asNonEmptyString(row.revocation_status);
-    const auditMatches = !revocationAuditId || asNonEmptyString(row.revocation_audit_id) === revocationAuditId;
-    return Boolean(status) && auditMatches;
-  });
-  if (!revoked) {
-    throw new Error(`${rpcName} backend readback missing revoked session evidence`);
-  }
-  const status = asNonEmptyString(revoked.revocation_status)?.toLowerCase();
-  if (status === 'failed') {
-    throw new Error(`${rpcName} backend readback session revocation failed`);
-  }
-  const expectedReason = asNonEmptyString(revokedReason);
-  if (expectedReason) {
-    const metadata = objectRecord(revoked.metadata);
-    const readbackReason =
-      asNonEmptyString(revoked.revocation_reason) ??
-      asNonEmptyString(revoked.reason) ??
-      asNonEmptyString(metadata.reason);
-    if (readbackReason !== expectedReason) {
-      throw new Error(`${rpcName} backend readback missing persisted revocation reason`);
-    }
-  }
-  return revoked;
-}
-
 // ----------- Phase C6 PLATFORM mutations (alerts, feature flags, access, organizations) -----------
 
 // PLATFORM/alerts
@@ -1901,25 +1842,11 @@ export async function revoke_session_v1(
   if (!reason) throw new Error('revoke_session_v1 requires reason');
   const rpcArgs = { ...args, reason };
   const result = await phaseC6Rpc('revoke_session_v1', rpcArgs, 'revocation_audit');
-  if (liveRpcTarget()) {
-    await requireLiveUserSessionRevocationReadback(
-      'revoke_session_v1',
-      rpcArgs.target_user_id,
-      rpcArgs.session_id,
-      result,
-      reason,
-    );
-    await requireLiveUserSecurityActionReadback(
-      'revoke_session_v1',
-      rpcArgs.target_user_id,
-      'revoke_session_v1',
-      result,
-      reason,
-    );
+  // The RPC ends the session before it answers, so its answer is the evidence. Reading back would fail with 401
+  // when users end the session they are using.
+  if (liveRpcTarget() && asNonEmptyString(result.status) !== 'completed') {
+    throw new Error('revoke_session_v1 did not end the session');
   }
-  // Live mode owns mutation server-side. In-memory mode marks the local seed
-  // with the same pending revocation evidence returned by the backend-backed
-  // session readback RPC; auth session termination is out-of-band.
   const client = getSupabaseClient();
   if (!client) {
     const targetUserId = rpcArgs.target_user_id;
@@ -1931,17 +1858,18 @@ export async function revoke_session_v1(
       sessions.forEach((row) => {
         if (row.user_id !== targetUserId) return;
         if (sessionId != null && row.id !== sessionId) return;
-        row.revocation_status = 'pending';
+        row.revocation_status = 'completed';
         row.revocation_reason = reason;
         row.revocation_requested_at = now;
+        row.revocation_processed_at = now;
       });
     }
   }
   return {
     ok: true,
     target_user_id: rpcArgs.target_user_id,
-    status: 'pending',
     ...result,
+    status: 'completed',
   };
 }
 
@@ -2084,17 +2012,16 @@ export async function force_password_reset_v1(
 ): Promise<Record<string, unknown>> {
   const reason = asNonEmptyString(args.reason);
   if (!reason) throw new Error('force_password_reset_v1 requires reason');
-  const rpcArgs = { ...args, reason };
-  const result = await phaseC6Rpc('force_password_reset_v1', rpcArgs, 'user');
-  await requireLiveUserLifecycleReadback('force_password_reset_v1', rpcArgs.target_user_id);
-  if (liveRpcTarget()) {
-    await requireLiveUserSecurityActionReadback(
-      'force_password_reset_v1',
-      rpcArgs.target_user_id,
-      'force_password_reset_v1',
-      result,
-      reason,
-    );
+  const client = getSupabaseClient();
+  if (!client) {
+    const result = await phaseC6Rpc('force_password_reset_v1', { ...args, reason }, 'user');
+    return { ...result, ok: true, target_user_id: args.target_user_id, email_sent: true };
   }
-  return { ok: true, target_user_id: rpcArgs.target_user_id, ...result };
+  // The Edge Function runs force_password_reset_v1 with this user's token, then sends the recovery email.
+  const { data, error } = await client.functions.invoke<Record<string, unknown>>('user-password-reset', {
+    body: { target_user_id: args.target_user_id, reason, redirect_to: hostedInviteRedirect() },
+  });
+  if (error) throw new Error(await readFunctionErrorMessage(error, 'password reset failed'));
+  const { merged } = requireFunctionMutationResult(data, 'user-password-reset', ['password_reset_intent_id']);
+  return merged;
 }

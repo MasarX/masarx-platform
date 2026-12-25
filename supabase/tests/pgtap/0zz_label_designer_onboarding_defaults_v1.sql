@@ -186,14 +186,8 @@ BEGIN
   );
 
   RETURN NEXT ok(
-    EXISTS (
-      SELECT 1
-      FROM public.settings s
-      WHERE s.category = 'ui_navigation'
-        AND s.scope_type = 'tenant'
-        AND s.scope_id = v_org
-    ),
-    'organization insert materializes tenant ui_navigation defaults'
+    public.resolve_settings('ui_navigation', 'tenant', v_org) IS NOT NULL,
+    'a new organization inherits the ui_navigation defaults'
   );
 
   INSERT INTO public.clients (id, organization_id, name, slug)

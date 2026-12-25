@@ -612,3 +612,75 @@ export async function applySettingsValue(
     settings_resolution_id: settingsVersionId,
   };
 }
+
+/** A setting the user's own organization may set, next to the platform default. */
+export interface OrganizationSettingRow {
+  category: string;
+  requires_approval: boolean;
+  can_change: boolean;
+  /** The level whose value counts now; null when neither is set. */
+  in_force: 'tenant' | 'global' | null;
+  value: unknown;
+  own_value: unknown;
+  platform_value: unknown;
+  value_redacted: boolean;
+  updated_at: string | null;
+}
+
+function seedOrganizationId(): string {
+  return String((state.user as { organization_id?: string }).organization_id ?? '');
+}
+
+export async function readOrganizationSettings(categories: string[]): Promise<OrganizationSettingRow[]> {
+  const live = await liveRpc<OrganizationSettingRow[]>('organization_settings_read_v1', {
+    p_categories: categories,
+  });
+  if (live) return live.data ?? [];
+
+  await sleep(30);
+  const organizationId = seedOrganizationId();
+  const versions = seed.settings_versions as Array<{
+    category: string;
+    scope_type: string;
+    scope_id: string;
+    status: string;
+    value: unknown;
+  }>;
+  const registry = seed.settings_category_registry as Array<{ category: string; approval_required?: boolean }>;
+  return categories.map((category) => {
+    const active = versions.filter((row) => row.category === category && row.status === 'active');
+    const own = active.find((row) => row.scope_type === 'tenant' && row.scope_id === organizationId);
+    const platform = active.find((row) => row.scope_type === 'global');
+    return {
+      category,
+      requires_approval: registry.find((row) => row.category === category)?.approval_required === true,
+      can_change: true,
+      in_force: own ? 'tenant' : platform ? 'global' : null,
+      value: own?.value ?? platform?.value ?? null,
+      own_value: own?.value ?? null,
+      platform_value: platform?.value ?? null,
+      value_redacted: false,
+      updated_at: null,
+    };
+  });
+}
+
+/** Removes the organization's own value, so the platform default counts again. */
+export async function resetOrganizationSetting(category: string, reason?: string): Promise<void> {
+  const live = await liveRpc<{ ok?: boolean }>('organization_settings_reset_v1', {
+    p_category: category,
+    p_change_reason: reason ?? null,
+  });
+  if (live) {
+    if (live.data?.ok !== true) throw new Error('organization_settings_reset_v1 did not confirm the reset');
+    return;
+  }
+
+  await sleep(30);
+  const organizationId = seedOrganizationId();
+  for (const row of seed.settings_versions as Array<Record<string, unknown>>) {
+    if (row.category === category && row.scope_type === 'tenant' && row.scope_id === organizationId) {
+      row.status = 'superseded';
+    }
+  }
+}
