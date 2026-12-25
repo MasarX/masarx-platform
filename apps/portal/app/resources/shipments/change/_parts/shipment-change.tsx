@@ -189,7 +189,7 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
   };
 
   const outcome = (
-    <div aria-live="polite">
+    <div aria-live="polite" className="empty:-mb-4">
       {result ? (
         <Notice tone={result.tone} icon={result.tone === "success" ? "check" : "alert"} role={result.tone === "danger" ? "alert" : undefined} data-testid={`portal-shipment-change-${result.tone === "success" ? "sent" : "error"}`}>
           {result.text}

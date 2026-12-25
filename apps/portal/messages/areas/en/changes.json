@@ -126,7 +126,7 @@
       "disabled": "Your delivery company does not offer this change.",
       "other": "Not possible for this shipment right now."
     },
-    "day": "New day",
+    "day": "Day",
     "currentDay": "Planned now",
     "address": "New address",
     "addressHint": "Street, building, district and city.",

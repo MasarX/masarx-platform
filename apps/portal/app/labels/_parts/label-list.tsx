@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { cn, formatUiError } from "@masarx/ui/client";
 import { downloadBlob } from "../../../../../packages/ui/src/file-download";
-import { ActionButton, ActionLink, Blank, Card, Chip, Facts, Notice, PageHead, Screen, Technical, type Tone } from "../../_kit";
+import { ActionButton, ActionLink, Blank, Card, Facts, Notice, PageHead, Screen, Technical, type Tone } from "../../_kit";
 import { useFormat, usePortal, Workbench, type Row } from "../../_kit/client";
 import { collectLabels } from "./label-files";
 import { useLoadedShipment, useShipment } from "./shipment-names";
@@ -89,7 +89,7 @@ export function LabelList({ show }: { show: LabelShow }) {
           </Link>
         ))}
       </nav>
-      <div aria-live="polite">
+      <div aria-live="polite" className="empty:-mb-4">
         {busy ? <Notice icon="download">{t("preparing")}</Notice> : null}
         {notice && !busy ? (
           <Notice tone={notice.tone} icon={notice.tone === "success" ? "check" : "alert"} role={notice.tone === "danger" ? "alert" : undefined} data-testid="portal-labels-notice">
@@ -133,10 +133,9 @@ export function LabelList({ show }: { show: LabelShow }) {
             value: (row) => text(loaded(text(row.shipment_id))?.destination_city),
             cell: (row) => <ShipmentCell id={text(row.shipment_id)} field="destination_city" />,
           },
-          { key: "status", label: t("columns.status"), value: () => status.label, cell: () => <Chip tone={status.tone}>{status.label}</Chip> },
           ready
-            ? { key: "generated_at", label: t("columns.made"), sortable: true, value: (row) => format.dateTime(row.generated_at) }
-            : { key: "created_at", label: t("columns.asked"), sortable: true, value: (row) => format.dateTime(row.created_at) },
+            ? { key: "generated_at", label: t("columns.made"), sortable: true, value: (row) => format.dateTime(row.generated_at), cell: (row) => <span className="whitespace-nowrap">{format.dateTime(row.generated_at)}</span> }
+            : { key: "created_at", label: t("columns.asked"), sortable: true, value: (row) => format.dateTime(row.created_at), cell: (row) => <span className="whitespace-nowrap">{format.dateTime(row.created_at)}</span> },
         ]}
         bulk={
           ready && canDownload

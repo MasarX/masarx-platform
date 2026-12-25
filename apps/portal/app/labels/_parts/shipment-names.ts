@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createUiClient } from "@masarx/api";
 
@@ -37,8 +38,16 @@ export function useShipment(id: string) {
   return useQuery({ queryKey: keyOf(id), enabled: Boolean(id), staleTime: 60_000, queryFn: () => loadShipment(id) }).data ?? null;
 }
 
-/** For search, sort and export, which read plain values: whatever is already loaded. */
+/** For titles and export, which read plain values. The list draws again when the names arrive. */
 export function useLoadedShipment() {
   const client = useQueryClient();
+  const [, redraw] = React.useReducer((count: number) => count + 1, 0);
+  React.useEffect(
+    () =>
+      client.getQueryCache().subscribe((event) => {
+        if (event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === keyOf("")[0]) redraw();
+      }),
+    [client]
+  );
   return (id: string) => client.getQueryData<Shipment | null>(keyOf(id)) ?? null;
 }

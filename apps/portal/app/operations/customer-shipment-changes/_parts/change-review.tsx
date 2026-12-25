@@ -81,6 +81,8 @@ export function ChangeReview({ change, wide = false, testIdPrefix }: { change: C
 
   const applyCode = typeof change.applyError?.code === "string" ? change.applyError.code : "";
   const columns = change.movedOn ? 3 : 2;
+  // The distance says what two pins mean; the numbers themselves stay on the full page.
+  const lines = wide || change.distance === null ? change.lines : change.lines.filter((line) => line.field !== "address.map_pin");
 
   return (
     <div className="flex flex-col gap-4">
@@ -89,8 +91,8 @@ export function ChangeReview({ change, wide = false, testIdPrefix }: { change: C
       </p>
 
       <div className="divide-y divide-ui-border/60 border-y border-ui-border/60" data-testid={`${own}-lines`}>
-        {change.lines.length ? (
-          change.lines.map((line) => (
+        {lines.length ? (
+          lines.map((line) => (
             <div key={line.field} className="py-2.5">
               <h3 className="text-[13px] text-ui-subtle">{words.field(line.field)}</h3>
               <dl className={cn("mt-1 grid gap-3", wide && columns === 3 ? "sm:grid-cols-3" : "grid-cols-2")}>

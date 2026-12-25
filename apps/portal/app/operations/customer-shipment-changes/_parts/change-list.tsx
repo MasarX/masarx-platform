@@ -50,7 +50,7 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
         groups={["request_type_key", "requester_channel", "shipment_status_snapshot"]}
         columns={[
           { key: "tracking_number", label: t("columns.tracking"), mono: true, sortable: true },
-          { key: "request_type_key", label: t("columns.type"), value: (row) => words.type(readChange(row).type) },
+          { key: "request_type_key", label: t("columns.type"), value: (row) => words.type(readChange(row).type), cell: (row) => <span className="whitespace-nowrap">{words.type(readChange(row).type)}</span> },
           {
             key: "change_summary",
             label: t("columns.asked"),
@@ -75,7 +75,7 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
               return <Chip tone={outcome.tone}>{outcome.label}</Chip>;
             },
           },
-          { key: "created_at", label: t("columns.at"), sortable: true, value: (row) => format.dateTime(row.created_at) },
+          { key: "created_at", label: t("columns.at"), sortable: true, value: (row) => format.dateTime(row.created_at), cell: (row) => <span className="whitespace-nowrap">{format.dateTime(row.created_at)}</span> },
           { key: "shipment_status_snapshot", label: t("columns.shipment"), hidden: true, value: (row) => (row.shipment_status_snapshot ? shipmentStatus(row.shipment_status_snapshot).label : "") },
           { key: "status_reason", label: t("columns.applyResult"), hidden: true, value: (row) => (row.status_reason === "apply_failed_pending_review" ? t("applyFailed") : "") },
         ]}
