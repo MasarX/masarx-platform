@@ -17,10 +17,14 @@ export function usePayoutWords() {
             .filter(Boolean)
             .join(t("dash"))
         : words("untitled", { date: format.date(row.created_at) }),
-    status: (row: Row): { label: string; tone: Tone } => ({
-      label: words(`states.${text(row.status)}`),
-      tone: row.status === "posted" ? "success" : "info",
-    }),
+    /** A posted cash batch without a payout is closed, not paid. */
+    status: (row: Row): { label: string; tone: Tone } =>
+      row.status === "posted" && row.paid_out === false
+        ? { label: words("states.closed"), tone: "neutral" }
+        : {
+            label: words(`states.${text(row.status)}`),
+            tone: row.status === "posted" ? "success" : "info",
+          },
     /** One amount per currency. An amount nobody recorded says so; it is never shown as zero. */
     amounts: (row: Row, key: string) =>
       (Array.isArray(row.amounts) ? row.amounts : [])

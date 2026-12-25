@@ -69,7 +69,8 @@
     "untitled": "Payout statement of {date}",
     "states": {
       "approved": "Approved",
-      "posted": "Paid"
+      "posted": "Paid",
+      "closed": "Closed"
     },
     "views": {
       "all": "All",
@@ -84,7 +85,8 @@
       "adjustments": "Corrections",
       "fees": "Fees",
       "paid": "Paid to you",
-      "at": "Date"
+      "at": "Date",
+      "refunds": "Refunds"
     },
     "notRecorded": "Not recorded",
     "noLines": "No amounts are recorded on this statement.",
@@ -102,7 +104,8 @@
       "fee": "Fee",
       "refund": "Refund",
       "payout": "Paid to you"
-    }
+    },
+    "reversal": "{kind}, reversed"
   },
   "invoices": {
     "empty": "No invoices yet.",

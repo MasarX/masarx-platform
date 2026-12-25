@@ -66,6 +66,7 @@ export function PayoutList() {
     money("collected"),
     money("fees"),
     money("adjustments"),
+    money("refunds"),
     money("paid"),
     {
       key: "created_at",
@@ -102,7 +103,7 @@ export function PayoutList() {
           {
             key: "posted",
             label: words("views.posted"),
-            match: (row) => row.status === "posted",
+            match: (row) => row.status === "posted" && row.paid_out !== false,
           },
         ]}
         columns={columns}

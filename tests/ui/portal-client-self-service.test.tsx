@@ -178,12 +178,10 @@ describe("a client's own money", () => {
   });
 
   it("does not show a payout statement of someone else, and never writes a missing amount as zero", async () => {
-    const rpc = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        error: { code: "statement_not_found" },
-      });
+    const rpc = jest.fn().mockResolvedValueOnce({
+      ok: false,
+      error: { code: "statement_not_found" },
+    });
     mockedClient.mockReturnValue({ rpc });
     const { unmount } = await renderPortal(<PayoutPage id={RECORD} />, {
       scopeType: "sender",
@@ -205,9 +203,11 @@ describe("a client's own money", () => {
             collected: 90,
             fees: null,
             adjustments: null,
-            paid: 80,
+            refunds: 7,
+            paid: null,
           },
         ],
+        paid_out: false,
         line_total: 0,
         lines: [],
       },
@@ -218,6 +218,11 @@ describe("a client's own money", () => {
     });
     const fees = (await screen.findByText("Fees")).parentElement!;
     expect(fees).toHaveTextContent("Not recorded");
+    expect(screen.getByText("Refunds").parentElement).toHaveTextContent(
+      /SAR\s7/,
+    );
+    // Posted without a payout: closed, never "Paid".
+    expect(screen.getByText("Closed")).toBeInTheDocument();
     expect(
       screen.getByText("No amounts are recorded on this statement."),
     ).toBeInTheDocument();
@@ -260,13 +265,11 @@ describe("asking to cancel or return", () => {
   const server = (submit = jest.fn(), answer: unknown = status) => {
     mockedClient.mockReturnValue({
       shipmentChangeRequestStatus: jest.fn().mockResolvedValue(answer),
-      getResource: jest
-        .fn()
-        .mockResolvedValue({
-          id: SHIPMENT,
-          tracking_number: "TRK-1",
-          status: "pending",
-        }),
+      getResource: jest.fn().mockResolvedValue({
+        id: SHIPMENT,
+        tracking_number: "TRK-1",
+        status: "pending",
+      }),
       submitShipmentChangeRequest: submit,
     });
     return submit;
@@ -395,12 +398,10 @@ describe("a client's own pickups", () => {
   });
 
   it("moves its own pickup and says when the company does not allow it", async () => {
-    const rpc = jest
-      .fn()
-      .mockResolvedValue({
-        ok: false,
-        error: { code: "pickup_reschedule_disabled" },
-      });
+    const rpc = jest.fn().mockResolvedValue({
+      ok: false,
+      error: { code: "pickup_reschedule_disabled" },
+    });
     mockedClient.mockReturnValue({ rpc });
     await renderPortal(
       <MovePickup

@@ -56,13 +56,17 @@ export function PayoutPage({ id }: { id: string }) {
                     label: words("columns.at"),
                     value: format.date(row.created_at),
                   },
-                  ...["collected", "fees", "adjustments", "paid"].map(
-                    (key) => ({
-                      label: words(`columns.${key}`),
-                      value: amounts(row, key),
-                      mono: true,
-                    }),
-                  ),
+                  ...[
+                    "collected",
+                    "fees",
+                    "adjustments",
+                    "refunds",
+                    "paid",
+                  ].map((key) => ({
+                    label: words(`columns.${key}`),
+                    value: amounts(row, key),
+                    mono: true,
+                  })),
                 ].filter((item) => item.value)}
               />
             </Card>
@@ -94,7 +98,11 @@ export function PayoutPage({ id }: { id: string }) {
                         <tr key={index}>
                           <td className={cell}>
                             {words.has(`kinds.${text(line.kind)}`)
-                              ? words(`kinds.${text(line.kind)}`)
+                              ? line.is_reversal
+                                ? words("reversal", {
+                                    kind: words(`kinds.${text(line.kind)}`),
+                                  })
+                                : words(`kinds.${text(line.kind)}`)
                               : ""}
                           </td>
                           <td className={cell}>
