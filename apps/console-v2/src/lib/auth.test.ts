@@ -119,7 +119,7 @@ describe('lib/auth', () => {
 
     expect(authMocks.client?.auth.signInWithOtp).toHaveBeenCalledWith({
       email: 'ops@example.com',
-      options: { emailRedirectTo: 'https://console.example.com/auth/callback' },
+      options: { shouldCreateUser: false, emailRedirectTo: 'https://console.example.com/auth/callback' },
     });
   });
 
@@ -130,6 +130,19 @@ describe('lib/auth', () => {
       access_token: 'tok',
     });
     expect(authMocks.client?.auth.exchangeCodeForSession).toHaveBeenCalledWith('abc123');
+  });
+
+  it.each(['otp_disabled', 'signup_disabled', 'user_not_found'])(
+    'reports an unknown address the same way as a known one (%s)',
+    async (code) => {
+      authMocks.client?.auth.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { code, status: 422 } });
+      await expect(sendConsoleMagicLink('stranger@example.test')).resolves.toBeUndefined();
+    },
+  );
+
+  it('still reports a sign-in email that could not be requested', async () => {
+    authMocks.client?.auth.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { status: 429 } });
+    await expect(sendConsoleMagicLink('ops@example.test')).rejects.toMatchObject({ status: 429 });
   });
 
   it('persists Supabase invite tokens returned in the callback hash', async () => {

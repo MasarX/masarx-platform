@@ -1225,7 +1225,7 @@ export const EN_STRINGS = {
     passwordPlaceholder: "Password",
     codePlaceholder: "Code",
     codeLabel: "Verification code",
-    codeSent: "Enter the code we sent to {email}.",
+    codeSent: "If {email} has an account, we sent it a code. Enter it here.",
     working: "Working...",
     signIn: "Sign in",
     verifyCode: "Verify code",

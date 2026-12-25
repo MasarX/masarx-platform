@@ -1250,7 +1250,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     passwordPlaceholder: "كلمة المرور",
     codePlaceholder: "الرمز",
     codeLabel: "رمز التحقق",
-    codeSent: "أدخل الرمز الذي أرسلناه إلى {email}.",
+    codeSent: "إذا كان للبريد {email} حساب، فقد أرسلنا إليه رمزًا. أدخله هنا.",
     working: "جارٍ التنفيذ...",
     signIn: "تسجيل الدخول",
     verifyCode: "تأكيد الرمز",

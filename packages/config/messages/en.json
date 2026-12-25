@@ -502,7 +502,7 @@
         "passwordHint": "Use your account credentials to continue.",
         "magicLinkHint": "We will email a secure sign-in link.",
         "messages": {
-          "linkSent": "Check your inbox for the sign-in link."
+          "linkSent": "If this email has an account, a sign-in link is on its way. Check your inbox."
         },
         "submitReason": {
           "email": "Enter your email address to sign in.",

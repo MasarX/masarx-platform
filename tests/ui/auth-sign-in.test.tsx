@@ -152,6 +152,20 @@ test("auth sign-in uses stripped return path in magic link redirect", async () =
   expect(redirectUrl.searchParams.get("request_id")).toBeTruthy();
 });
 
+test("an emailed link shows one message whether or not the address has an account", async () => {
+  const user = userEvent.setup();
+  const seen: string[] = [];
+  for (const error of [null, { code: "otp_disabled", status: 422 }]) {
+    signInWithOtp.mockResolvedValueOnce({ error });
+    const view = renderWithIntl(<AuthSignIn appLabel="Portal" methods={["magic_link"]} appBasePath="/portal" />);
+    await user.type(screen.getByLabelText(/email/i), "person@example.invalid");
+    await user.click(screen.getByRole("button"));
+    seen.push((await screen.findByText(/if this email has an account/i)).textContent ?? "");
+    view.unmount();
+  }
+  expect(seen[0]).toBe(seen[1]);
+});
+
 test("auth sign-in keeps full return path when appBasePath is unsafe", async () => {
   const user = userEvent.setup();
   renderWithIntl(

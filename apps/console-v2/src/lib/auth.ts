@@ -4,6 +4,7 @@
 // identity from the canonical api.ui_me_v1 RPC. The shell and guards consume
 // only the normalized User/Scope/Capability shape from this file.
 import type { Session } from '@supabase/supabase-js';
+import { isUnknownAccountError } from '@masarx/ui/auth-errors';
 import { readConsoleLocale, translateAdapterMessage, type Locale } from './i18n-catalog';
 import { getSupabaseClient, rpc } from './supabase';
 import {
@@ -352,9 +353,9 @@ export async function sendConsoleMagicLink(email: string): Promise<void> {
   if (!client) throw new Error('Supabase auth is not configured for Console V2');
   const { error } = await client.auth.signInWithOtp({
     email: email.trim(),
-    options: { emailRedirectTo: getConsoleAuthRedirectUrl() },
+    options: { shouldCreateUser: false, emailRedirectTo: getConsoleAuthRedirectUrl() },
   });
-  if (error) throw error;
+  if (error && !isUnknownAccountError(error)) throw error;
 }
 
 async function finishConsoleAuthCallback(
