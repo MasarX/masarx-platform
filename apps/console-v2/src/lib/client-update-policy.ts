@@ -23,6 +23,8 @@ export interface ClientUpdateForm {
   url: string;
   statusMode: StatusMode;
   statuses: string[];
+  /** Also send status changes made inside MasarX, not only those a delivery partner sent. */
+  internalChanges: boolean;
   /** `other` is a method set up elsewhere; it is kept unless the person picks another. */
   signIn: SignInMode | 'none' | 'other';
   credentialId: string;
@@ -40,6 +42,7 @@ export function readClientUpdates(value: RuleRecord): ClientUpdateForm {
     url: asText(value.url),
     statusMode: STATUS_MODES.find((entry) => entry === filterMode) ?? 'all',
     statuses: Array.isArray(filter.statuses) ? filter.statuses.map(String) : [],
+    internalChanges: value.internal_changes === true,
     signIn: !mode ? NO_SIGN_IN : isSignInMode(mode) ? mode : 'other',
     credentialId: asText(auth.auth_config_id),
     apiKeyHeader: mode === 'api_key_header' ? asText(auth.header) : '',
@@ -78,6 +81,8 @@ export function writeClientUpdates(
     mode: next.statusMode,
     statuses: next.statusMode === 'all' ? [] : next.statuses,
   };
+  if (next.internalChanges) value.internal_changes = true;
+  else delete value.internal_changes;
   const signInChanged =
     next.signIn !== initial.signIn ||
     next.credentialId !== initial.credentialId ||

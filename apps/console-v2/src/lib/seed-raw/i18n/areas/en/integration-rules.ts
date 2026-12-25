@@ -80,7 +80,7 @@ const messages = {
     client: {
       action: 'Status updates to client',
       title: 'Status updates · {name}',
-      note: 'Passes on status updates that delivery partners send to MasarX. Changes made inside MasarX are not sent.',
+      note: 'Sends the status of this client’s shipments to the client’s own system.',
       inheritedHint: 'Saving gives this client its own copy. It then stops following the default.',
       enabled: 'Send updates to this client',
       url: 'Client address (https)',
@@ -91,6 +91,7 @@ const messages = {
         blocklist: 'All except the chosen statuses',
       },
       statuses: 'Statuses',
+      internal: 'Also send changes made inside MasarX',
       signIn: 'Sign-in to the client system',
       signIns: {
         none: 'None',

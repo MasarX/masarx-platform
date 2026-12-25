@@ -45,6 +45,12 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة الفروع",
     write: "تحديث الفروع",
   },
+  client_team: {
+    manage: "فريق العميل",
+  },
+  client_updates: {
+    manage: "تحديثات الحالة إلى نظام العميل",
+  },
   clients: {
     read: "الوصول إلى العملاء",
     write: "تحديث العملاء",

@@ -44,6 +44,12 @@ const capabilityLabelsEn = {
     read: "branches read",
     write: "branch update",
   },
+  client_team: {
+    manage: "own team",
+  },
+  client_updates: {
+    manage: "status updates to the client system",
+  },
   clients: {
     read: "client access",
     write: "client update",
