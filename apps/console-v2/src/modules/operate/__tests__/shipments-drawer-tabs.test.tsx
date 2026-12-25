@@ -2661,6 +2661,22 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     });
   });
 
+  it('Route tab shows when the run departed, which the shipment status does not', async () => {
+    const user = userEvent.setup();
+    const getRow = GET_SPY.getMockImplementation()!;
+    GET_SPY.mockImplementation(async (resource, id) => {
+      const row = await getRow(resource, id);
+      return resource === 'route_runs' && row
+        ? { ...(row as Record<string, unknown>), status: 'in_progress', metadata: { route_departure: { confirmed_at: '2026-05-01T06:30:00Z' } } }
+        : row;
+    });
+    renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
+    await openFirstShipmentDrawer(user);
+    await clickRailTab(user, 'Route');
+    const label = await screen.findByText('Departed');
+    expect(label.parentElement?.textContent).toMatch(/May 1, 2026/);
+  });
+
   it('Route tab fails closed when any route-stop row does not belong to the active shipment', async () => {
     const user = userEvent.setup();
     let scopedShipmentId = '';

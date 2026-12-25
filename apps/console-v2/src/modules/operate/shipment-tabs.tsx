@@ -21,6 +21,7 @@ import { fill, useI18n, useT } from '@/lib/i18n';
 import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { routeRunDepartureConfirmedAt } from './dispatch-model';
 import { compactReference, firstText } from './shipment-display';
 import {
   basketDirectZoneLabel,
@@ -583,7 +584,7 @@ export function CodTab({ shipment }: { shipment: Shipment }) {
 }
 
 export function RouteTab({ shipment }: { shipment: Shipment }) {
-  const t = useT();
+  const { t, fmtDateTime } = useI18n();
   const go = useConsoleNavigator();
   // W13-5 — closes OPERATIONS D3 §4 (RouteTab.onEdit orphan-toast). Per the
   // deferred decision doc (`__audit__/DECISIONS/SHIPMENTS-DRAWER-CELL-EDITS.md`
@@ -651,10 +652,13 @@ export function RouteTab({ shipment }: { shipment: Shipment }) {
   if (!stop) return <div className="state__hint">{t('shipments.route.notYetOnARoute')}</div>;
   const routeRunId = typeof stop.route_run_id === 'string' ? stop.route_run_id : '';
   const run = (runs.data?.rows ?? []).find((rr) => rr.id === routeRunId);
+  // Departure is recorded on the run only; the shipment's own status does not change with it.
+  const departedAt = routeRunDepartureConfirmedAt(run);
   const rows: KvRow[] = [
     { key: 'run_id', label: t('shipments.route.run'), value: run?.run_id ?? '—', mono: true, editable: false },
     { key: 'driver', label: t('shipments.route.driver'), value: run?.driver ?? '—', editable: false },
     { key: 'vehicle', label: t('shipments.route.vehicle'), value: run?.vehicle ?? '—', mono: true, editable: false },
+    ...(departedAt ? [{ key: 'departed_at', label: t('dispatch.gate.confirmed'), value: fmtDateTime(departedAt), editable: false }] : []),
     { key: 'sequence_order', label: t('shipments.route.stop'), value: String(stop.sequence_order ?? ''), mono: true, editable: false },
     { key: 'window', label: t('shipments.route.window'), value: `${stop.window_start ?? ''}–${stop.window_end ?? ''}`, mono: true, editable: false },
     { key: 'sla_tone', label: t('shipments.route.sla'), value: stop.sla_tone, editable: false },

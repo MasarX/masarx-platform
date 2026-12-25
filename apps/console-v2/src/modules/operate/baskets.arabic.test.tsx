@@ -1,4 +1,4 @@
-// baskets.arabic.test.tsx: the basket page renders its own copy in Arabic; zone names and basket types stay as data.
+// baskets.arabic.test.tsx: the basket page renders its own copy in Arabic; zone names stay as data.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -30,7 +30,7 @@ describe('BasketsModule in Arabic', () => {
     renderWithProviders(<BasketsModule />, { locale: 'ar', capabilities: ['all'] });
 
     const kpis = await screen.findByTestId('baskets-kpi-strip');
-    const basketCell = await screen.findByText(/Zone-Based Basket - Riyadh North$/);
+    const basketCell = await screen.findByText(/سلة حسب المنطقة - Riyadh North$/);
     expect(within(kpis).getByText('إجمالي السلال')).toBeInTheDocument();
 
     const page = screen.getByTestId('baskets-page');

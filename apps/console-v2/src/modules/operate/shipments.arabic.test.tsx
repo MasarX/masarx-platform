@@ -52,6 +52,14 @@ describe('ShipmentsModule in Arabic', () => {
     expect(footer.textContent).toContain(ar.shipments.common.amend);
   });
 
+  it('shows statuses and services in Arabic', async () => {
+    renderWithProviders(<ShipmentsModule />, { locale: 'ar', capabilities: ['all'] });
+    await waitFor(() => expect(document.querySelector('tr[aria-label] .shipment-service')).not.toBeNull());
+    const cells = document.querySelectorAll('tr[aria-label] .chip, tr[aria-label] .shipment-service');
+    expect(cells.length).toBeGreaterThan(1);
+    expect([...cells].flatMap((cell) => findUntranslated(cell))).toEqual([]);
+  });
+
   it('keeps English defaults for helpers called outside React', () => {
     expect(englishT('shipments.page.createShipment')).toBe('Create shipment');
     expect(compactReferenceToken('cor_9817')).toBe('Reference #9817');
