@@ -1,18 +1,15 @@
-import { withPortalConfig } from "../../../app-context";
-import { PortalExceptionResourcePage } from "./exception-resource-page";
+import { portalPage } from "../../../_kit/portal-page";
+import { exceptionOptions } from "../../../resources/_parts/areas";
+import { ResourceScreen } from "../../../resources/_parts/resource-screen";
+import type { SearchParams } from "../../../resources/_parts/spec";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-  params: { resource: string };
-};
+type PageProps = { searchParams: SearchParams; params: { resource: string } };
 
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams, params }) => (
-    <PortalExceptionResourcePage
-      appBasePath={appBasePath}
-      appKey={appKey}
-      searchParams={searchParams}
-      resource={params.resource}
-    />
-  )
-);
+export default portalPage<PageProps>((context, { searchParams, params }) => (
+  <ResourceScreen
+    context={context}
+    resourceKey={params.resource}
+    searchParams={searchParams}
+    options={exceptionOptions(context, params.resource, `/operations/exceptions/${encodeURIComponent(params.resource)}`)}
+  />
+));

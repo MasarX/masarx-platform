@@ -84,6 +84,9 @@ type FilterValue = string | string[];
 type Rule = { type: "rule"; key: string; op: "eq" | "ilike"; value: FilterValue };
 type Group = { type: "group"; op: "and" | "or"; rules: (Rule | Group)[] };
 
+/** A ready-made part of the filter tree, for conditions other than "equals", such as is_null. */
+export type ListRule = { type: string; [key: string]: unknown };
+
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
 /** The filter tree ui_list_resource_v1 reads. Page, view and picked filters all apply together. */
@@ -93,14 +96,16 @@ export function buildListFilters({
   picked,
   q,
   searchKeys,
+  extra,
 }: {
   base?: Record<string, FilterValue>;
   view?: Record<string, FilterValue>;
   picked: Record<string, string[]>;
   q: string;
   searchKeys?: string[];
+  extra?: ListRule[];
 }): Record<string, unknown> {
-  const rules: (Rule | Group)[] = [];
+  const rules: (Rule | Group | ListRule)[] = [...(extra ?? [])];
   for (const source of [base, view, picked]) {
     for (const [key, value] of Object.entries(source ?? {})) {
       const single = Array.isArray(value) && value.length === 1 ? value[0]! : value;

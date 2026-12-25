@@ -28,6 +28,7 @@ import {
   toCsv,
   writeUrlState,
   type ListPrefs,
+  type ListRule,
   type ListState,
   type SavedView,
 } from "./workbench-state";
@@ -54,6 +55,10 @@ export type WorkbenchView<R> = {
   label: string;
   /** Server lists: exact filters for ui_list_resource_v1. */
   filters?: Record<string, string | string[]>;
+  /** Server lists: ready-made filter conditions, such as is_null. */
+  rules?: ListRule[];
+  /** Order used while this view is open and nothing else is picked. */
+  sort?: UiSort;
   /** Lists already in memory. */
   match?: (row: R) => boolean;
 };
@@ -61,12 +66,14 @@ export type WorkbenchView<R> = {
 export type WorkbenchFilter = {
   key: string;
   label: string;
-  options: { value: string; label: string }[];
+  /** Leave out to offer the values on the rows now shown. */
+  options?: { value: string; label: string }[];
 };
 
 type ResourceSource = {
   resource: string;
   filters?: Record<string, string | string[]>;
+  rules?: ListRule[];
   /** Columns the search box looks in; each must be readable on the resource. */
   searchKeys?: string[];
   sort?: UiSort;
@@ -145,7 +152,7 @@ function plain<R extends Row>(column: WorkbenchColumn<R>, row: R): string | numb
 export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   const {
     id, label, source, columns, rowId, title, status, sub, subEnd, alert,
-    filters = [], groups = [], panel, href, bulk = [], empty, emptyAction,
+    filters: givenFilters = [], groups = [], panel, href, bulk = [], empty, emptyAction,
     testId = `portal-list-${id}`,
   } = props;
   const t = useTranslations("portal.kit.list");
@@ -206,9 +213,10 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         picked: state.filters,
         q: state.q,
         searchKeys: server.searchKeys,
+        extra: [...(server.rules ?? []), ...(view?.rules ?? [])],
       })
     : null;
-  const serverSort = sortBy ?? server?.sort ?? null;
+  const serverSort = sortBy ?? view?.sort ?? server?.sort ?? null;
 
   const query = useQuery({
     queryKey: ["portal-list", server?.resource, serverFilters, serverSort, state.page, pageSize],
@@ -241,6 +249,21 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   const loading = memory ? Boolean(memory.loading) : !ready || query.isPending;
   const error = memory ? memory.error : query.error;
   const retry = memory ? memory.onRetry : () => void query.refetch();
+
+  const filters = givenFilters.map((filter) => {
+    if (filter.options) return { ...filter, options: filter.options };
+    const column = byKey.get(filter.key);
+    const options = new Map((state.filters[filter.key] ?? []).map((value) => [value, value]));
+    for (const row of rows) {
+      const value = row[filter.key];
+      if (value === null || value === undefined || value === "" || typeof value === "object") continue;
+      options.set(String(value), String(column ? plain(column, row) : value));
+    }
+    return {
+      ...filter,
+      options: [...options].map(([value, text]) => ({ value, label: text })).sort((a, b) => a.label.localeCompare(b.label)),
+    };
+  }).filter((filter) => filter.options.length > 0);
 
   const hidden = prefs.hidden ?? columns.filter((column) => column.hidden).map((column) => column.key);
   const visible = columns.filter((column, index) => index === 0 || !hidden.includes(column.key));
@@ -764,7 +787,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         </div>
       ) : null}
       {picked.length ? (
-        <div className="flex flex-wrap items-center gap-1 bg-ui-accent px-3 py-1.5 text-ui-accent-ink">
+        <div data-testid={`${testId}-selection-bar`} className="flex flex-wrap items-center gap-1 bg-ui-accent px-3 py-1.5 text-ui-accent-ink">
           <b role="status" className="me-auto font-semibold">{t("selected", { count: picked.length })}</b>
           {bulk.map((action) => (
             <button key={action.label} type="button" onClick={() => action.run(picked)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg px-3 font-medium hover:underline md:min-h-[34px]">
