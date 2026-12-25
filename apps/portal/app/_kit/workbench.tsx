@@ -15,6 +15,7 @@ import {
   Modal,
   ModalContent,
   ModalTitle,
+  reportUiEvent,
 } from "@masarx/ui/client";
 import { ActionButton, Blank, buttonClasses, Chip, fieldClasses, type Tone } from "./parts";
 import { Icon, type IconName } from "./icons";
@@ -214,6 +215,10 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     return () => window.removeEventListener("popstate", read);
   }, []);
 
+  /** Same list events the Console sends. Names are column keys, never what a person typed. */
+  const report = (type: string, name?: string) =>
+    reportUiEvent({ type: `ui.table.${type}`, timestamp: new Date().toISOString(), context: id, name });
+
   const change = React.useCallback((patch: Partial<ListState>) => {
     const next: ListState = {
       ...readUrlState(window.location.search),
@@ -352,6 +357,11 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     const next = current.includes(value) ? current.filter((entry) => entry !== value) : [...current, value];
     const rest = Object.fromEntries(Object.entries(state.filters).filter(([entry]) => entry !== key));
     change({ filters: next.length ? { ...rest, [key]: next } : rest });
+    report(next.length > current.length ? "filter.apply" : "filter.clear", key);
+  };
+  const sortByColumn = (sort: ListState["sort"]) => {
+    change({ sort });
+    report(sort ? "sort.add" : "sort.clear", sort?.key);
   };
   const reset = () => change(EMPTY_LIST_STATE);
   const openRow = (row: R) => change({ open: state.open === rowId(row) ? null : rowId(row) });
@@ -359,6 +369,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     const entry: SavedView = { name, view: state.view, q: state.q, filters: state.filters, sort: state.sort };
     setPrefs({ views: [...saved.filter((other) => other.name !== name), entry] });
     setNaming(null);
+    report("view.save");
   };
   const exportRows = () => {
     const list = picked.length ? picked : rows;
@@ -444,14 +455,14 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             t("sort"),
             sortBy ? 1 : 0,
             <>
-              {option("none", t("newest"), !sortBy, () => change({ sort: null }))}
+              {option("none", t("newest"), !sortBy, () => sortByColumn(null))}
               {sortable.flatMap((column) =>
                 (["asc", "desc"] as const).map((direction) =>
                   option(
                     `${column.key}:${direction}`,
                     `${column.label}: ${t(direction === "asc" ? "ascending" : "descending")}`,
                     sortBy?.key === column.key && sortBy.direction === direction,
-                    () => change({ sort: { key: column.key, direction } })
+                    () => sortByColumn({ key: column.key, direction })
                   )
                 )
               )}
@@ -466,7 +477,10 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             <>
               {option("none", t("noGroup"), !group, () => setPrefs({ group: null }))}
               {groupable.map((column) =>
-                option(column.key, column.label, group?.key === column.key, () => setPrefs({ group: column.key }))
+                option(column.key, column.label, group?.key === column.key, () => {
+                  setPrefs({ group: column.key });
+                  report("group.add", column.key);
+                })
               )}
             </>
           )
@@ -669,9 +683,9 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
                       type="button"
                       className="inline-flex min-h-[24px] items-center gap-1 rounded hover:text-ui-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-accent"
                       onClick={() =>
-                        change({
-                          sort: sorted === "desc" ? null : { key: column.key, direction: sorted ? "desc" : "asc" },
-                        })
+                        sortByColumn(
+                          sorted === "desc" ? null : { key: column.key, direction: sorted ? "desc" : "asc" }
+                        )
                       }
                     >
                       {column.label}
@@ -863,7 +877,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             <Icon name="download" size={15} />
             {t("export")}
           </button>
-          <button type="button" onClick={() => setSelected([])} className="min-h-[44px] rounded-lg border border-current px-3 font-medium md:min-h-[34px]">
+          <button type="button" onClick={() => { setSelected([]); report("selection.clear"); }} className="min-h-[44px] rounded-lg border border-current px-3 font-medium md:min-h-[34px]">
             {t("clearSelection")}
           </button>
         </div>

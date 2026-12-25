@@ -7,12 +7,14 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceActionTargetWithSample,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
 import { assertNavigationPerformance } from "./utils/performance";
 import {
   ensureBulkActionVisible,
   resolveBulkActionsTestIdPrefix,
   selectFirstTableRow,
+  expectNoOperatorActions,
 } from "./utils/table-actions";
 import { captureFullPage, isCaptureEnabled, resolveEvidencePath } from "./utils/evidence";
 import {
@@ -223,6 +225,11 @@ for (const config of appConfigs) {
         if (strict) {
           throw new Error(`No rows available for ${target.resourceKey}.`);
         }
+        return;
+      }
+
+      if (!usesOperatorTable(config.app, target.resourceKey)) {
+        await expectNoOperatorActions(page, config.tableTestIdPrefix);
         return;
       }
 

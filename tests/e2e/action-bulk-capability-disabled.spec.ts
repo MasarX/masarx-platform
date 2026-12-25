@@ -141,7 +141,7 @@ for (const config of appConfigs) {
         const sections = Array.isArray(context.navigation.sections)
           ? context.navigation.sections
           : [];
-        // Bulk actions live on the operator table, which Portal's customer lists do not render.
+        // Portal's customer lists never offer the registry's bulk actions.
         const resourceKeys = resolveResourceKeysForUser({
           sections,
           readRegistry: context.readRegistry,

@@ -233,6 +233,7 @@ for (const config of appConfigs) {
                 href: `${baseUrl}/operations/routes`,
                 selector: [
                   `[data-testid="portal-resource-ready"]`,
+                  `[data-testid="portal-resource-blocked"]`,
                   `[data-testid="portal-resource-error"]`,
                   `[data-testid="${config.authTestId}"]`,
                 ].join(", "),
@@ -242,6 +243,7 @@ for (const config of appConfigs) {
                 href: `${baseUrl}/operations/exceptions`,
                 selector: [
                   `[data-testid="portal-resource-ready"]`,
+                  `[data-testid="portal-resource-blocked"]`,
                   `[data-testid="portal-resource-error"]`,
                   `[data-testid="${config.authTestId}"]`,
                 ].join(", "),

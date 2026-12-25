@@ -278,10 +278,22 @@ export async function verifyExportPanel(params: {
 }
 
 export async function selectFirstTableRow(page: Page) {
+  await waitForPortalList(page, "portal-resource-table");
   const rowCheckboxes = page.locator("tbody input[type='checkbox']");
   if ((await rowCheckboxes.count()) === 0) return false;
   await rowCheckboxes.first().check();
   return true;
+}
+
+/** The Portal's customer shipment pages offer their own buttons and never a registry operator action (#1926). */
+export async function expectNoOperatorActions(page: Page, testIdPrefix: string) {
+  await expect(
+    page
+      .getByTestId(`${testIdPrefix}-selection-bar`)
+      .getByRole("button", { name: "Actions", exact: true })
+  ).toHaveCount(0);
+  await expect(page.locator("[data-action-key]")).toHaveCount(0);
+  await expect(page.getByTestId(resolveBulkActionsTestIdPrefix(testIdPrefix))).toHaveCount(0);
 }
 
 export async function ensureBulkActionVisible(params: {
