@@ -282,3 +282,44 @@ export const domain_events = [
   { id: 'evt_76997b', created_at: minutesAgo(307), event_type: 'route_plan.published', resource_type: 'route_plan', resource_id: 'plan_42', correlation_id: 'cor_9712', workflow_run_id: 'wfr_3216', payload: { plan_id: 'plan_42', branch: 'rh_jed' } },
   { id: 'evt_76997', created_at: minutesAgo(11), event_type: 'route_stop.delivered', resource_type: 'route_stop', resource_id: 'rs_44128', correlation_id: 'cor_9810', workflow_run_id: null, payload: {} },
 ];
+
+// The audit trail (supabase/migrations/20261225120300_audit_events_v1.sql). Times follow the real
+// clock, because the page opens on the last 7 days.
+const sinceNow = (m) => new Date(Date.now() - m * 60000).toISOString();
+const auditEvent = (seq, minutes, action, resource, more = {}) => ({
+  id: `aev_${seq}`,
+  organization_id: 'org_rashed',
+  created_at: sinceNow(minutes),
+  category: action.split('.')[0],
+  action,
+  outcome: 'success',
+  actor_type: 'user',
+  actor_user_id: 'usr_admin_rashed',
+  actor_name: 'Rashed Al-Otaibi',
+  source_app: 'console-v2',
+  resource_type: resource[0],
+  resource_id: resource[1],
+  resource_label: resource[2] ?? null,
+  reason: null,
+  changes: null,
+  metadata: {},
+  correlation_id: `cor_audit_${seq}`,
+  seq,
+  hash: seq.toString(16).padStart(64, '0'),
+  ...more,
+});
+const automatic = { actor_type: 'system', actor_user_id: null, actor_name: null, source_app: null };
+export const audit_events = [
+  auditEvent(1012, 6, 'settings.setting_updated', ['setting', 'set_dispatch', 'dispatch_policy'], { changes: { version: { from: 3, to: 4 } }, reason: 'Longer evening shift' }),
+  auditEvent(1011, 21, 'access.user_role_created', ['user_role', 'urr_301', 'Dispatcher'], { changes: { user_id: { from: null, to: 'usr_disp_2' }, role_id: { from: null, to: 'role_dispatcher' } } }),
+  auditEvent(1010, 34, 'audit.log_exported', ['audit_log', null], { metadata: { rows: 214 } }),
+  auditEvent(1009, 58, 'access.role_updated', ['role', 'role_dispatcher', 'Dispatcher'], { outcome: 'denied', reason: 'Needs the roles permission' }),
+  auditEvent(1008, 95, 'integrations.webhook_updated', ['webhook', 'wh_orders', 'Order intake'], { changes: { auth_token_hash: { hidden: true }, rate_limit_per_hour: { from: 600, to: 1200 } } }),
+  auditEvent(1007, 180, 'billing.billing_invoice_updated', ['billing_invoice', 'inv_2041', 'INV-2041'], { ...automatic, changes: { status: { from: 'open', to: 'paid' }, amount_paid: { from: 0, to: 4820.5 } } }),
+  auditEvent(1006, 420, 'customers.client_updated', ['client', 'cli_example', 'Example Parcel'], { source_app: 'portal', changes: { sla_tier: { from: 'standard', to: 'priority' }, billing_settings: { hidden: true } } }),
+  auditEvent(1005, 900, 'settings.feature_flag_updated', ['feature_flag', 'flag_routes', 'route_preview'], { actor_type: 'platform', actor_user_id: null, actor_name: null, source_app: null, changes: { rollout_percentage: { from: 10, to: 50 } } }),
+  auditEvent(1004, 1500, 'fleet.driver_created', ['driver', 'drv_118', 'DRV-118'], { changes: { status: { from: null, to: 'active' } } }),
+  auditEvent(1003, 2900, 'operations.shipment_updated', ['shipment', 'shp_9381301', 'MSX9381301'], { actor_type: 'service', actor_user_id: null, actor_name: null, source_app: null, changes: { status: { from: 'created', to: 'canceled' } } }),
+  auditEvent(1002, 5200, 'access.user_updated', ['user', 'usr_disp_2'], { changes: { status: { from: 'active', to: 'suspended' }, email: { hidden: true } } }),
+  auditEvent(1001, 20000, 'organization.branch_created', ['branch', 'br_north', 'Riyadh North'], { changes: { name: { from: null, to: 'Riyadh North' }, is_active: { from: null, to: true } } }),
+];

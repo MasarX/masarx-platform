@@ -84,6 +84,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'Commands', routePath: '/platform/commands', iconName: 'cmd' },
   { label: 'Alerts', routePath: '/platform/alerts', iconName: 'bell' },
   { label: 'Feature flags', routePath: '/platform/feature-flags', iconName: 'flag' },
+  { label: 'Releases', routePath: '/platform/releases', iconName: 'history' },
 ] as const;
 
 const RAW_TABLE_LABELS = [
@@ -149,6 +150,7 @@ const PLATFORM_CLICK_TARGETS = [
   { label: 'Commands', routePath: '/platform/commands' },
   { label: 'Alerts', routePath: '/platform/alerts' },
   { label: 'Feature flags', routePath: '/platform/feature-flags' },
+  { label: 'Releases', routePath: '/platform/releases' },
 ] as const;
 
 function escapeRegExp(value: string): string {

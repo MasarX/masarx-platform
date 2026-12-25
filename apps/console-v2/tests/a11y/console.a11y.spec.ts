@@ -66,6 +66,7 @@ const ROUTES: Array<[string, string]> = [
   // CLAIM-PLATFORM-FLAGS (Wave 3, Phase C) — LaunchDarkly/Unleash/GrowthBook
   // parity feature-flag management surface (feature_flags table).
   ['Platform Feature Flags', '/platform/feature-flags'],
+  ['Platform Releases', '/platform/releases'],
   ['Onboarding Readiness', '/platform/onboarding-readiness'],
   ['Release Proof', '/platform/release-proof'],
   // CLAIM-SUPPORT-CASES (Wave 3, Phase C) — Zendesk / Front / Linear-triage

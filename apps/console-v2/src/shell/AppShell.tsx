@@ -39,6 +39,8 @@ import {
   type NavSection,
 } from './navigation';
 import { useResourceList } from '@/lib/queries';
+import { Button } from '@/components/Button';
+import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import {
   resolveCommandRoutePath,
@@ -516,7 +518,22 @@ export function AppShell({
         {/* Busy while a read with no data yet is in flight, so assistive tech waits for the loaded screen. */}
         <main ref={mainRef} id="main" className="main" tabIndex={-1} aria-live="polite" aria-busy={firstLoads > 0}>
           <div className="main__inner">
-            <Outlet />
+            {api.isScreenHidden(pathname) ? (
+              <StateView
+                kind="empty"
+                title={t('platformReleases.screenOff.title')}
+                hint={t('platformReleases.screenOff.hint')}
+                action={
+                  <Button
+                    label={t('platformReleases.screenOff.action')}
+                    kind="primary"
+                    onClick={() => void router.navigate({ to: '/platform/releases' as never })}
+                  />
+                }
+              />
+            ) : (
+              <Outlet />
+            )}
             {legacyRecord ? (
               <LegacyRecordDrawer
                 table={legacyRecord.table}

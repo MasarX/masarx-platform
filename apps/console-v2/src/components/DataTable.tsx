@@ -179,6 +179,11 @@ export interface DataTableProps<T extends Record<string, unknown> = Record<strin
   searchKeys?: string[];
   entityKind?: string;
   rowDeepLink?: (row: T) => string;
+  /**
+   * For a list the server filters, sorts and pages: the search box searches there, and the
+   * filter, sort and export buttons, which only see the loaded rows, are left out.
+   */
+  serverSearch?: { value: string; onChange: (next: string) => void };
 }
 
 // ---------- View stash shape (mirrors the demo localStorage schema) ----------
@@ -557,6 +562,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
     defaultView,
     virtualize = true,
     searchKeys,
+    serverSearch,
     entityKind,
     rowDeepLink,
   } = props;
@@ -1555,25 +1561,29 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           <input
             type="text"
             placeholder={t('shell.table.search')}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={serverSearch ? serverSearch.value : searchQuery}
+            onChange={(e) => (serverSearch ? serverSearch.onChange : setSearchQuery)(e.target.value)}
           />
         </div>
         <div className="dt-tb-spacer" />
-        {ibtn(
-          'filter',
-          filterCount ? tCount('shell.table.filters', filterCount) : t('shell.table.filter'),
-          filterCount > 0,
-          openFilterMenu,
-          t('shell.table.filter'),
-          filterCount || null
-        )}
-        {ibtn(
-          'sort',
-          sort ? fill(t('shell.table.sortActive'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
-          !!sort,
-          openSortMenu,
-          t('shell.table.sort')
+        {serverSearch ? null : (
+          <>
+            {ibtn(
+              'filter',
+              filterCount ? tCount('shell.table.filters', filterCount) : t('shell.table.filter'),
+              filterCount > 0,
+              openFilterMenu,
+              t('shell.table.filter'),
+              filterCount || null
+            )}
+            {ibtn(
+              'sort',
+              sort ? fill(t('shell.table.sortActive'), { key: columnLabel(sort), dir: sortDir === 'asc' ? '↑' : '↓' }) : t('shell.table.sort'),
+              !!sort,
+              openSortMenu,
+              t('shell.table.sort')
+            )}
+          </>
         )}
         {ibtn(
           'layers',
@@ -1597,7 +1607,7 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
           t('shell.table.density')
         )}
         <span className="dt-tb-divider" />
-        {ibtn('download', t('shell.table.exportCsv'), false, exportCsv, t('shell.table.export'))}
+        {serverSearch ? null : ibtn('download', t('shell.table.exportCsv'), false, exportCsv, t('shell.table.export'))}
         {ibtn('save', t('shell.table.saveView'), false, saveCurrentToView, t('shell.table.save'))}
         <span className="dt-tb-count mono">
           {processed.length}/{rows.length}

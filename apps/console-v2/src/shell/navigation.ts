@@ -133,6 +133,7 @@ export const ROUTE_ICONS = {
   '/platform/commands': 'cmd',
   '/platform/alerts': 'bell',
   '/platform/feature-flags': 'flag',
+  '/platform/releases': 'history',
   '/support/cases': 'message',
   '/platform/users': 'user',
 } as const satisfies Record<RoutePath, string>;

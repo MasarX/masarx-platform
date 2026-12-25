@@ -93,6 +93,7 @@ const messages = {
       '/platform/commands': 'Commands',
       '/platform/alerts': 'Alerts',
       '/platform/feature-flags': 'Feature flags',
+      '/platform/releases': 'Releases',
       '/support/cases': 'Support cases',
       '/platform/users': 'Users',
     },
