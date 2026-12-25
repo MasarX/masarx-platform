@@ -218,6 +218,40 @@ export const ui_read_registry = {
       { key: 'status', label: 'Status', filterable: true, lookup: 'task_status' },
     ],
   },
+  mis_sort_exceptions: {
+    relation: 'mis_sort_exceptions',
+    id_column: 'id',
+    capability_read: 'baskets.read',
+    capability_write: 'baskets.write',
+    columns: [
+      { key: 'shipment_id', label: 'Shipment', mono: true },
+      { key: 'exception_reason', label: 'Problem', filterable: true },
+      { key: 'detected_at', label: 'Found', format: 'datetime' },
+    ],
+  },
+  wrong_zone_exceptions: {
+    relation: 'mis_sort_exceptions',
+    id_column: 'id',
+    capability_read: 'baskets.read',
+    capability_write: 'baskets.write',
+    columns: [
+      { key: 'shipment_id', label: 'Shipment', mono: true },
+      { key: 'exception_reason', label: 'Problem', filterable: true },
+      { key: 'detected_at', label: 'Found', format: 'datetime' },
+    ],
+  },
+  customer_shipment_changes: {
+    relation: 'support_cases',
+    id_column: 'id',
+    capability_read: 'shipments.read',
+    capability_write: 'manual_review.resolve',
+    columns: [
+      { key: 'tracking_number', label: 'Tracking', mono: true },
+      { key: 'request_type_key', label: 'Request', filterable: true },
+      { key: 'request_outcome', label: 'Result', filterable: true },
+      { key: 'created_at', label: 'Asked on', format: 'datetime' },
+    ],
+  },
   settlement_batches: {
     relation: 'settlement_batches',
     id_column: 'id',

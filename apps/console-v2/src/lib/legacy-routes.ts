@@ -190,7 +190,18 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/workflows/templates/new': '/workflows/templates',
 } as const satisfies Record<string, LegacyRedirectPath>;
 
-type LegacyPageRedirect = { to: LegacyRedirectPath; resource?: LegacyConsoleResource };
+// Pages that became one view of a V2 page. `:resource` stands for the last part of the old path.
+const LEGACY_PAGE_VIEWS: Partial<Record<keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS, readonly [string, string]>> = {
+  '/operations/customer-shipment-changes': ['view', 'changes'],
+  '/operations/exceptions/:resource': ['queue', ':resource'],
+  '/operations/public-tracking-requests': ['view', 'changes'],
+};
+
+type LegacyPageRedirect = {
+  to: LegacyRedirectPath;
+  resource?: LegacyConsoleResource;
+  view?: readonly [string, string];
+};
 
 const exactPageRedirects = new Map<string, LegacyPageRedirect>();
 const parameterizedRedirects: [string, LegacyPageRedirect][] = [];
@@ -207,8 +218,9 @@ for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS) as LegacyConsoleRe
 }
 
 for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
-  if (source.includes('/:')) parameterizedRedirects.push([source, { to }]);
-  else exactPageRedirects.set(source, { to });
+  const view = LEGACY_PAGE_VIEWS[source as keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS];
+  if (source.includes('/:')) parameterizedRedirects.push([source, { to, view }]);
+  else exactPageRedirects.set(source, { to, view });
 }
 
 const routePatterns = parameterizedRedirects.map(([source, redirect]) => [source.split('/'), redirect] as const);
@@ -240,7 +252,13 @@ export function resolveLegacyConsoleRoute(path: string): LegacyRedirectPath | nu
 export function resolveLegacyConsoleLocation(path: string, search: string) {
   const redirect = matchLegacyConsoleRoute(path);
   if (!redirect) return null;
-  const { to, resource } = redirect;
+  const { to, resource, view } = redirect;
+  if (view) {
+    const params = new URLSearchParams(search);
+    const lastPart = trimTrailingSlashes(path.trim().toLowerCase()).split('/').pop() ?? '';
+    params.set(view[0], view[1] === ':resource' ? lastPart : view[1]);
+    return { to, search: `?${params}` };
+  }
   if (!resource) return { to, search };
 
   const params = new URLSearchParams(search);
@@ -298,7 +316,7 @@ export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
     // Next forwards the original query to the V2 route that interprets record IDs.
     const target = redirect.resource
       ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.resource)}`
-      : redirect.to;
+      : `${redirect.to}${redirect.view ? `?${redirect.view.join('=')}` : ''}`;
 
     return {
       source,

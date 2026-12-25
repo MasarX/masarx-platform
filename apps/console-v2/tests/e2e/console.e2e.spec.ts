@@ -521,6 +521,31 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
   await expectToastWithRpc(page, 'Support reply sent');
 });
 
+test('Story 05b · Customer change request — compare the values and approve', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Support cases/i, '/support/cases');
+  await page.getByRole('tab', { name: /^Change requests/ }).click();
+  await expect(page).toHaveURL(/view=changes/);
+  await page.getByRole('row', { name: /SHP-9381200/ }).click();
+  const panel = page.getByTestId('change-request-panel');
+  await expect(panel.getByRole('columnheader')).toHaveText(['Detail', 'When asked', 'Asked for', 'Last known']);
+  await panel.getByRole('button', { name: 'Approve and apply' }).click();
+  await expectToastWithRpc(page, 'Approved. The shipment is updated.');
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('row', { name: /SHP-9381200/ })).toHaveCount(0);
+});
+
+test('Story 05c · Wrong basket — a shipment moves to the basket the rules pick', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Exceptions/i, '/operate/exceptions');
+  await page.getByRole('tab', { name: /^Wrong basket/ }).click();
+  await expect(page).toHaveURL(/queue=mis_sort_exceptions/);
+  const rows = page.locator('.dt__table tbody tr');
+  await expect(rows).toHaveCount(3);
+  await rows.first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to the right basket' }).click();
+  await expectToastWithRpc(page, 'Shipment moved to the right basket');
+  await expect(rows).toHaveCount(2);
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Story 06 — Toggle feature flag → verify state
 // ───────────────────────────────────────────────────────────────────────────

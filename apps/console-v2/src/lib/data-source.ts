@@ -5182,6 +5182,11 @@ const buildSeedResourceMap = (): ResourceMap => ({
   baskets: seed.baskets,
   basket_items: seed.basket_items,
   basket_transitions: seed.basket_transitions,
+  mis_sort_exceptions: seed.mis_sort_exceptions,
+  wrong_zone_exceptions: ((seed.mis_sort_exceptions ?? []) as ResourceRow[]).filter(
+    (row) => (row as Record<string, unknown>).exception_reason === 'wrong_zone',
+  ),
+  customer_shipment_changes: seed.customer_shipment_changes,
   tasks: seed.tasks,
   // CLAIM-OPERATIONS-WIRING (Phase C1) — registry-driven read seams that the
   // operator surface previously read from `api.seed.*` directly. Mapping these

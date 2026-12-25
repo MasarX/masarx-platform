@@ -9,6 +9,7 @@ export * from './workflows.js';
 export * from './domain-shipments.js';
 export * from './domain-routes.js';
 export * from './domain-tasks.js';
+export * from './exception-queues.js';
 export * from './marketplace.js';
 export * from './integrations.js';
 export * from './intake.js';
