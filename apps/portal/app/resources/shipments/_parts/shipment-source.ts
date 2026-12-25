@@ -1,5 +1,5 @@
 import type { UiSort } from "@masarx/api";
-import { buildListFilters, readUrlState } from "../../../_kit/workbench-state";
+import { buildListFilters, readUrlState, type ListRule } from "../../../_kit/workbench-state";
 
 /** The shipment groups every Portal screen counts and opens by. */
 export const SHIPMENT_VIEWS = {
@@ -63,6 +63,19 @@ export function isLate(row: Record<string, unknown>, today: string): boolean {
   return !CLOSED.has(String(row.status ?? "")) && due !== "" && due < today;
 }
 
+/** The same test as a read, for counting and listing late shipments. */
+export const lateRules = (today: string): ListRule[] => [
+  { type: "rule", key: "promised_delivery_date", op: "lt", value: today },
+  {
+    type: "rule",
+    key: "status",
+    op: "eq",
+    value: Object.values(SHIPMENT_VIEWS)
+      .flat()
+      .filter((status) => !CLOSED.has(status)),
+  },
+];
+
 const DETAIL_KEYS = ["id", "detail_open", "detail_layout"];
 
 /** The list address without the open shipment: "back" lands on the same view, filters, sort and page. */
@@ -86,7 +99,7 @@ export function detailSearch(
 }
 
 /** The exact read the list makes for an address, so both share one cached answer. */
-export function listRead(search: string) {
+export function listRead(search: string, today: string) {
   const state = readUrlState(search);
   const view = SHIPMENT_VIEW_KEYS.find((key) => key === state.view);
   return {
@@ -97,6 +110,7 @@ export function listRead(search: string) {
       picked: state.filters,
       q: state.q,
       searchKeys: shipmentList.searchKeys,
+      extra: state.view === "late" ? lateRules(today) : [],
     }),
   };
 }

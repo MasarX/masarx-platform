@@ -9,7 +9,8 @@
     "waiting": "بالانتظار",
     "moving": "في الطريق",
     "trouble": "تحتاج إلى متابعة",
-    "delivered": "تم التسليم"
+    "delivered": "تم التسليم",
+    "late": "متأخرة"
   },
   "columns": {
     "tracking": "رقم التتبع",
