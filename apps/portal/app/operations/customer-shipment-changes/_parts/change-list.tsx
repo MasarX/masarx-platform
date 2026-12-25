@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { ActionLink, Chip, PageHead, Screen } from "../../../_kit";
+import { Blank, Card, Chip, PageHead, Screen } from "../../../_kit";
 import { useFormat, usePortal, useShipmentStatus, Workbench, type Row } from "../../../_kit/client";
 import { ChangeReview, useChangeWords } from "./change-review";
 import { readChange } from "./change-request";
@@ -15,11 +15,20 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
   const words = useChangeWords();
   const format = useFormat();
   const shipmentStatus = useShipmentStatus();
-  const { href } = usePortal();
+  const { can, href } = usePortal();
   const overdue = (row: Row) => {
     const change = readChange(row);
     return change.outcome === "pending_review" && Boolean(change.dueAt) && new Date(change.dueAt) < new Date();
   };
+
+  if (!can("shipments.read")) {
+    return (
+      <Screen>
+        <PageHead title={t("title")} />
+        <Card><Blank>{t("denied")}</Blank></Card>
+      </Screen>
+    );
+  }
 
   return (
     <Screen data-testid={`${testIdPrefix}-ready`}>
@@ -80,10 +89,12 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
           { key: "status_reason", label: t("columns.applyResult"), hidden: true, value: (row) => (row.status_reason === "apply_failed_pending_review" ? t("applyFailed") : "") },
         ]}
         panel={(row) => (
-          <>
-            <ChangeReview key={readChange(row).id} change={readChange(row)} testIdPrefix={testIdPrefix} />
-            <ActionLink href={href(`${path}?id=${encodeURIComponent(readChange(row).id)}`)} kind="quiet" icon="list">{t("openFull")}</ActionLink>
-          </>
+          <ChangeReview
+            key={readChange(row).id}
+            change={readChange(row)}
+            full={href(`${path}?id=${encodeURIComponent(readChange(row).id)}`)}
+            testIdPrefix={testIdPrefix}
+          />
         )}
         empty={t("empty")}
         testId={`${testIdPrefix}-table`}

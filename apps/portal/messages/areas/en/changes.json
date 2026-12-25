@@ -4,7 +4,6 @@
   "empty": "No change requests yet.",
   "noNumber": "No tracking number",
   "applyFailed": "Could not be applied",
-  "openFull": "Open full request",
   "loadFailed": "We could not load this request.",
   "notFound": "We could not find this request.",
   "toList": "All delivery changes",
@@ -86,7 +85,8 @@
       "zone_unmapped": "The last attempt did not work: the address is outside the delivery zones.",
       "slot_unavailable": "The last attempt did not work: that day is no longer open.",
       "other": "The last attempt to apply this change did not work."
-    }
+    },
+    "openFull": "Open full page"
   },
   "history": {
     "title": "History",
@@ -254,5 +254,6 @@
         "return": "Return started."
       }
     }
-  }
+  },
+  "denied": "You can’t open this page. Ask your administrator if you need it."
 }

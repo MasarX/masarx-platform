@@ -18,6 +18,7 @@ export function ChangeDetail({ id, path, testIdPrefix }: { id: string; path: str
   const detail = useQuery({
     queryKey: ["change-request", id],
     queryFn: () => createUiClient().getResource("customer_shipment_changes", id),
+    enabled: can("shipments.read"),
   });
   const change = detail.data ? readChange(detail.data) : null;
   const outcome = change ? words.outcome(change.outcome) : null;
@@ -33,7 +34,9 @@ export function ChangeDetail({ id, path, testIdPrefix }: { id: string; path: str
         />
       ) : (
         <Card>
-          {detail.isPending ? (
+          {!can("shipments.read") ? (
+            <Blank>{t("denied")}</Blank>
+          ) : detail.isPending ? (
             <div role="status" aria-label={kit("list.loading")} className="h-40 rounded-lg bg-ui-highlight motion-safe:animate-pulse" />
           ) : detail.error ? (
             <Blank action={<ActionButton icon="refresh" onClick={() => void detail.refetch()}>{kit("list.retry")}</ActionButton>}>

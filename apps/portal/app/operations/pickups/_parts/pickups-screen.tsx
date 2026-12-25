@@ -162,9 +162,11 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
               ) : null}
               <Facts items={shown.slice(1).flatMap((column) => (column.key !== "status" && column.value?.(row) ? [{ label: column.label, value: <bdi>{column.value(row)}</bdi>, mono: column.mono }] : []))} />
               {waves ? <RunPickups rows={Array.isArray(row.shipments) ? row.shipments : []} /> : null}
-              <ActionLink href={href(waves ? `/operations/routes?id=${encodeURIComponent(id(row))}` : `/resources/shipments?id=${encodeURIComponent(id(row))}`)}>
-                {t(waves ? "openRoute" : "openShipment")}
-              </ActionLink>
+              <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
+                <ActionLink icon={waves ? "route" : "package"} href={href(waves ? `/operations/routes?id=${encodeURIComponent(id(row))}` : `/resources/shipments?id=${encodeURIComponent(id(row))}`)}>
+                  {t(waves ? "openRoute" : "openShipment")}
+                </ActionLink>
+              </div>
               <Details row={row} />
             </>
           )}
