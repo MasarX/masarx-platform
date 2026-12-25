@@ -379,20 +379,14 @@ export interface CommandRegistryRow extends Record<string, unknown> {
   label?: string;
 }
 
-export function commandLabel(key: string, fallback: string): string {
-  const registry = getCommandRegistry() as CommandRegistryRow[] | { commands?: CommandRegistryRow[] };
-  const rows = Array.isArray(registry) ? registry : Array.isArray(registry?.commands) ? registry.commands : [];
-  return rows.find((row) => row.key === key)?.label ?? fallback;
-}
-
 export function routeAssignmentResponseActionLabel(action: RouteAssignmentResponseAction, t: Translate = englishT): string {
   switch (action) {
     case 'route_runs.acknowledge_assignment':
-      return commandLabel(action, t('dispatch.responseAction.acknowledge'));
+      return t('dispatch.responseAction.acknowledge');
     case 'route_runs.accept_assignment':
-      return commandLabel(action, t('dispatch.responseAction.accept'));
+      return t('dispatch.responseAction.accept');
     case 'route_runs.refuse_assignment':
-      return commandLabel(action, t('dispatch.responseAction.refuse'));
+      return t('dispatch.responseAction.refuse');
     default:
       return action;
   }

@@ -26,7 +26,7 @@ describe('DashboardModule', () => {
     renderWithProviders(<DashboardModule />, { capabilities: ['all'] });
     // PageHeader announces the dashboard title (driven by i18n catalog).
     expect(
-      screen.getByRole('heading', { level: 1, name: /operations command center/i }),
+      screen.getByRole('heading', { level: 1, name: 'Home' }),
     ).toBeInTheDocument();
     // KPI strip — at least one tile renders once useDashboardKpis() resolves.
     await waitFor(() => {

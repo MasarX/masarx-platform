@@ -1237,6 +1237,7 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
   const executionLabel = formatCommandExecution(cmd.execution, cmd.target, t);
   const actionLabel = allowed ? executionLabel : formatCapabilityRequirement(cmd.capability, t);
   const routeTarget = commandRouteTarget(cmd);
+  const name = t(`dashboard.command.name.${cmd.key.replace('.', '_')}`, cmd.label);
   const openCommandSurface = () => {
     if (!allowed) {
       pushToast(formatCapabilityTitle(cmd.capability, t), 'warn');
@@ -1249,7 +1250,7 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
     const trigger = document.getElementById('cmd-trigger');
     if (trigger instanceof HTMLElement) {
       trigger.click();
-      pushToast(fill(t('dashboard.command.openPalette'), { name: cmd.label }), 'info');
+      pushToast(fill(t('dashboard.command.openPalette'), { name }), 'info');
       return;
     }
     pushToast(t('dashboard.command.paletteUnavailable'), 'warn');
@@ -1263,7 +1264,7 @@ function CommandRow({ cmd }: { cmd: CommandRegistryRow }) {
       onClick={openCommandSurface}
     >
       <Icon name="cmd" size={14} style={{ color: 'var(--accent)' }} />
-      <span className="dash-command__label"><bdi>{cmd.label}</bdi></span>
+      <span className="dash-command__label"><bdi>{name}</bdi></span>
       {allowed ? null : <span className="dash-command__need">{actionLabel}</span>}
     </button>
   );

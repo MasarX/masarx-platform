@@ -232,6 +232,13 @@ const messages: CatalogShape<typeof English> = {
       recordRef: 'السجل #{id}',
     },
     command: {
+      name: {
+        shipments_create: 'إنشاء شحنة',
+        shipments_amend: 'تعديل شحنة',
+        shipments_cancel: 'إلغاء شحنة',
+        shipments_resort: 'إعادة فرز شحنة',
+        shipments_batch_operation: 'تعديل / إلغاء جماعي',
+      },
       system: 'يُنفَّذ في مسار إكس',
       workflow: 'يبدأ إجراءً',
       default: 'يفتح قائمة الأوامر',

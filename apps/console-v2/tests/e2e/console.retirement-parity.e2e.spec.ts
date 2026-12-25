@@ -67,7 +67,7 @@ for (const path of ['/resources/unknown-e2e-resource', '/resources/unknown-e2e-r
     await expect(page).toHaveURL((url) => url.pathname === '/');
     await expect(page.getByRole('main').getByRole('heading', {
       level: 1,
-      name: 'Operations command center',
+      name: 'Home',
       exact: true,
     })).toBeVisible();
     expect(runtimeErrors).toEqual([]);

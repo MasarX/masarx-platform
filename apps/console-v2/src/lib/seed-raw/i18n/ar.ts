@@ -67,12 +67,12 @@ export const ar: CatalogShape<typeof en> = {
     },
   },
   modules: {
-    dashboard: { eyebrow: 'الرئيسية', accent: 'عمليات', plain: 'مركز التحكم' },
+    dashboard: { eyebrow: '', accent: 'الرئيسية', plain: '' },
     routePlans: { eyebrow: 'التشغيل', accent: 'خطط', plain: 'المسارات' },
     dispatch: { eyebrow: 'التشغيل', accent: 'لوحة', plain: 'الإيفاد' },
     shipments: { eyebrow: 'التشغيل', accent: 'الشحنات', plain: '— السجل القانوني' },
     amendCancel: { eyebrow: 'التشغيل', accent: 'التعديل', plain: 'والإلغاء' },
-    exceptions: { eyebrow: 'التشغيل', accent: 'الاستثناءات', plain: 'وتعذّر التسليم' },
+    exceptions: { eyebrow: 'التشغيل', accent: 'الاستثناءات', plain: '' },
     returnedToBranch: { eyebrow: 'التشغيل', accent: 'الإرجاع', plain: 'إلى الفرع' },
     pickups: {
       eyebrow: 'التشغيل',

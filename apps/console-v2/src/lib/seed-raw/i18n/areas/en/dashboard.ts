@@ -232,6 +232,13 @@ const messages = {
       recordRef: 'record #{id}',
     },
     command: {
+      name: {
+        shipments_create: 'Create shipment',
+        shipments_amend: 'Amend shipment',
+        shipments_cancel: 'Cancel shipment',
+        shipments_resort: 'Resort shipment',
+        shipments_batch_operation: 'Bulk amend / cancel',
+      },
       system: 'Runs in MasarX',
       workflow: 'Starts a process',
       default: 'Opens the command list',

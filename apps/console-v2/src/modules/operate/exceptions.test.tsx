@@ -120,10 +120,9 @@ describe('ExceptionsModule (CLAIM C)', () => {
     });
   });
 
-  it('mounts and renders the NDR queue header', async () => {
+  it('mounts and renders the page title', async () => {
     await mountAndWait();
-    expect(screen.getByText(/Exceptions/i)).toBeInTheDocument();
-    expect(screen.getByText(/queue \(NDR\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Exceptions' })).toBeInTheDocument();
   });
 
   it('opens the focused dispatch exception from the task query parameter', async () => {
