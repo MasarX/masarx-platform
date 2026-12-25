@@ -25,6 +25,7 @@ import { SourcesModule } from '@/modules/integrations/sources';
 import * as apiMod from '@/lib/api';
 import { consumeExternalIntakeSourceToken } from '@/lib/external-intake-token-handoff';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const SOURCE_ROWS: Array<Record<string, unknown>> = [
   {
@@ -208,8 +209,7 @@ function showEveryColumn(): void {
     'source_identifier', 'provider_type', 'mapping_config_id', 'enabled', 'lifecycle_state',
     'hmac_enabled', 'auth_token_masked', 'is_healthy', 'event_count_24h',
   ];
-  localStorage.setItem('console-v2.columns.webhook_sources', '1');
-  localStorage.setItem('demo-v2.view.webhook_sources', JSON.stringify({
+  localStorage.setItem(ownViewKey('webhook_sources'), JSON.stringify({
     activeViewId: 'default',
     views: { default: { name: 'Default', cols: Object.fromEntries(keys.map((key) => [key, { hidden: false }])) } },
   }));

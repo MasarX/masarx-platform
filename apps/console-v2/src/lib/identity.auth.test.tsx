@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,8 +37,14 @@ const snapshot = {
   capabilities: ['shipments.read'],
 };
 
+const queryClient = new QueryClient();
+
 function wrapper({ children }: { children: React.ReactNode }) {
-  return <IdentityProvider>{children}</IdentityProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <IdentityProvider>{children}</IdentityProvider>
+    </QueryClientProvider>
+  );
 }
 
 function installClient(session: unknown) {

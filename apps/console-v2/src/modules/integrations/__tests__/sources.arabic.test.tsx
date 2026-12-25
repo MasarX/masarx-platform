@@ -9,6 +9,7 @@ import * as apiMod from '@/lib/api';
 import { englishT, fill } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/integrations-sources';
 import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const AR = ar.integrationsSources.sourcesModule;
 const SOURCE_NAME = 'Exampleparcel KSA';
@@ -96,8 +97,7 @@ function mockSourceReads(sourceRow: Record<string, unknown>, directoryRow: Recor
 describe('SourcesModule in Arabic', () => {
   beforeEach(() => {
     window.history.pushState(null, '', '/integrations/sources');
-    localStorage.setItem('console-v2.columns.webhook_sources', '1');
-    localStorage.setItem('demo-v2.view.webhook_sources', JSON.stringify({
+    localStorage.setItem(ownViewKey('webhook_sources'), JSON.stringify({
       views: {
         default: {
           cols: Object.fromEntries(['source_identifier', 'hmac_enabled', 'auth_token_masked'].map((key) => [key, { hidden: false }])),

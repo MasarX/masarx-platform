@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { DataTable, type DataTableColumn } from './DataTable';
 import * as api from '../lib/api';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 interface Row extends Record<string, unknown> {
   id: string;
@@ -364,7 +365,7 @@ describe('DataTable', () => {
     const user = userEvent.setup();
     const viewKey = 'datatable-view-tabs';
     localStorage.setItem(
-      `demo-v2.view.${viewKey}`,
+      ownViewKey(viewKey),
       JSON.stringify({
         activeViewId: 'default',
         views: {
@@ -396,7 +397,7 @@ describe('DataTable', () => {
   it('adds newly supplied columns to an already-mounted persisted view without unhiding operator-hidden columns', () => {
     const viewKey = 'datatable-new-column-regression';
     localStorage.setItem(
-      `demo-v2.view.${viewKey}`,
+      ownViewKey(viewKey),
       JSON.stringify({
         activeViewId: 'default',
         views: {

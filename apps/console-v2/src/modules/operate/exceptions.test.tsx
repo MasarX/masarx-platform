@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { ExceptionsModule, lateLabel } from './exceptions';
 import * as api from '@/lib/api';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 function ndrTasks(): Array<Record<string, unknown>> {
   const now = Date.now();
@@ -99,7 +100,7 @@ afterEach(() => {
 });
 
 async function mountAndWait() {
-  localStorage.removeItem('demo-v2.view.tasks_ndr');
+  localStorage.removeItem(ownViewKey('tasks_ndr'));
   const utils = renderWithProviders(<ExceptionsModule />, { capabilities: ['all'] });
   // Loading state may be visible briefly; wait for task list / SLA chips to appear.
   await waitFor(() => {

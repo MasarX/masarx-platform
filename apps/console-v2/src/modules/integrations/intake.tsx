@@ -58,7 +58,6 @@ import { openShipmentContextDrawer } from '@/modules/operate/shipments';
 import { openWorkflowRunContextDrawer } from '@/modules/workflows/workflow-run-context';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
-import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
@@ -599,12 +598,6 @@ export function IntakeModule() {
   const drawer = useDrawer();
   const [tab, setTab] = useState<InboundTab>(readInboundTab);
   const isPhone = usePhoneWidth();
-  useState(() => {
-    for (const viewKey of ['webhook_inbox', 'webhook_auth_rejections', 'marketing_intake']) {
-      resetSavedDefaultColumns(viewKey, '1');
-    }
-    return null;
-  });
   function selectTab(next: InboundTab) {
     setTab(next);
     writeInboundTab(next);

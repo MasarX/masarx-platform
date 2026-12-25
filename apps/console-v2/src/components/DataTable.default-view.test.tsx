@@ -4,8 +4,9 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { DataTable } from './DataTable';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
-const KEY = 'demo-v2.view.default_view_test';
+const KEY = ownViewKey('default_view_test');
 const COLUMNS = [
   { key: 'name', label: 'Rule' },
   { key: 'area', label: 'Area' },

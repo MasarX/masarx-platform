@@ -36,7 +36,7 @@ const client = {
 
 const show = (page: React.ReactElement, capabilities = ALL, organization = { id: "me", name: "Najd" }) =>
   renderWithIntl(
-    <PortalContextProvider value={{ basePath: "", timeZone: "Asia/Riyadh", organization, scopeType: "tenant", scopeId: null, capabilities }}>{page}</PortalContextProvider>,
+    <PortalContextProvider value={{ basePath: "", userId: "user-1", timeZone: "Asia/Riyadh", organization, scopeType: "tenant", scopeId: null, capabilities }}>{page}</PortalContextProvider>,
     { messages: { portal: { kit, contracts, provider } } }
   );
 

@@ -8,6 +8,7 @@ import * as api from '@/lib/api';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance-screens';
 import shellAr from '@/lib/seed-raw/i18n/areas/ar/shell';
 import { CodModule } from '../cod';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realCompleteList = api.ui_list_resource_complete;
 const HOUR = 3_600_000;
@@ -35,7 +36,7 @@ function entry(id: string, status: string, driver: string, hoursAgo: number, rem
 }
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.cod');
+  localStorage.removeItem(ownViewKey('cod'));
   const rows = [
     entry('WAIT', 'collected', 'Driver One', 2),
     entry('PAID', 'remitted', 'Driver One', 2, 240),

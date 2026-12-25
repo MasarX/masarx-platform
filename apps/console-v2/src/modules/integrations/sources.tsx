@@ -60,7 +60,6 @@ import {
 } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
 import { humanizeReceiverOutcome } from './_webhook-tester/receiver';
-import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
@@ -504,7 +503,6 @@ function inSourceTab(status: SourceStatus, tab: SourceTab): boolean {
 
 export function SourcesModule() {
   const { t, fmtDateTime, fmtNumber } = useI18n();
-  useState(() => resetSavedDefaultColumns('webhook_sources', '1'));
   const [tab, setTab] = useState<SourceTab>('all');
   const isPhone = usePhoneWidth();
   const drawer = useDrawer();

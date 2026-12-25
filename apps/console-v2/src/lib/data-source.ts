@@ -364,6 +364,8 @@ export const liveMetadataCache: {
 const liveMetadataPending = new Set<string>();
 let liveMetadataHydration: Promise<void> | null = null;
 let liveMetadataHydrationFailed = false;
+/** Goes up on every reset, so a read that started for the previous person cannot fill the new cache. */
+let liveMetadataGeneration = 0;
 
 function clearLiveBootMetadataCache(): void {
   liveMetadataCache.navigation = undefined;
@@ -372,6 +374,16 @@ function clearLiveBootMetadataCache(): void {
   liveMetadataCache.settingsCategories = undefined;
   liveMetadataCache.lookups = {};
   liveMetadataPending.clear();
+}
+
+/** Forgets everything read for the previous person or tenant. */
+export function resetConsoleLiveMetadata(): void {
+  liveMetadataGeneration += 1;
+  clearLiveBootMetadataCache();
+  liveMetadataCache.workflowTemplateIds = {};
+  liveMetadataCache.driverHoursOfService = {};
+  liveMetadataHydration = null;
+  liveMetadataHydrationFailed = false;
 }
 
 function shouldFailClosedLiveMetadata(): boolean {
@@ -469,8 +481,10 @@ function storedLookups(category: string): LookupOptionRow[] {
 }
 export async function getLookupsLive(category: string): Promise<LookupOptionRow[]> {
   if (shouldFailClosedLiveMetadata()) return [];
+  // A reset swaps this object, so a late answer lands in the old one.
+  const cache = liveMetadataCache.lookups;
   const rows = (await loadLiveLookupRows(category)) ?? [];
-  liveMetadataCache.lookups[category] = rows;
+  cache[category] = rows;
   return localizedLookups(category, rows);
 }
 export function lookupRow(category: string, value: string): LookupOptionRow | null {
@@ -6053,16 +6067,17 @@ function primeLiveMetadata<T>(
 ): void {
   if (!getSupabaseClient() || liveMetadataPending.has(cacheKey)) return;
   liveMetadataPending.add(cacheKey);
+  const generation = liveMetadataGeneration;
   void load()
     .then((value) => {
-      if (value !== null && value !== undefined) apply(value);
+      if (generation === liveMetadataGeneration && value !== null && value !== undefined) apply(value);
     })
     .catch(() => {
       // Synchronous helpers must preserve the seed/no-crash fallback. Async
       // query surfaces expose live errors through their own promises.
     })
     .finally(() => {
-      liveMetadataPending.delete(cacheKey);
+      if (generation === liveMetadataGeneration) liveMetadataPending.delete(cacheKey);
     });
 }
 
@@ -6305,6 +6320,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
   if (!hasConsoleLiveBackend()) return;
   if (liveMetadataHydration) return liveMetadataHydration;
 
+  const generation = liveMetadataGeneration;
   liveMetadataHydration = (async () => {
     const [navigation, readRegistry, commandRegistry, settingsCategories, lookups] =
       await Promise.all([
@@ -6314,6 +6330,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
         loadLiveSettingsCategories(),
         loadLiveLookupCatalog(),
       ]);
+    if (generation !== liveMetadataGeneration) return;
 
     if (readRegistry !== null && readRegistry !== undefined) setLiveReadRegistryCache(readRegistry);
     if (navigation !== null && navigation !== undefined) {
@@ -6326,6 +6343,7 @@ export async function hydrateConsoleLiveMetadata(): Promise<void> {
     if (lookups !== null && lookups !== undefined) liveMetadataCache.lookups = lookups;
     liveMetadataHydrationFailed = false;
   })().catch((error) => {
+    if (generation !== liveMetadataGeneration) throw error;
     liveMetadataHydrationFailed = true;
     clearLiveBootMetadataCache();
     liveMetadataHydration = null;

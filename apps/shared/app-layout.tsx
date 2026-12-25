@@ -507,7 +507,10 @@ export function createRootLayout({
             messages={context.messages}
           >
             <ThemeProvider dir={context.isRtl ? "rtl" : "ltr"}>
-              <QueryProvider>
+              <QueryProvider
+                userId={sessionUserId}
+                organizationId={viewContext.me?.org?.id ?? null}
+              >
                 <ToastHost>
                   <UiTelemetryReporter appBasePath={viewContext.safeBasePath ?? ""} />
                   <UiNavigationProvider

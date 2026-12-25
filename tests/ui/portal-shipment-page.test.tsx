@@ -58,6 +58,7 @@ function show(node: React.ReactNode, capabilities: string[] = []) {
         <PortalContextProvider
           value={{
             basePath: "/portal",
+            userId: "user-1",
             timeZone: "Asia/Riyadh",
             organization: null,
             scopeType: "sender",

@@ -40,7 +40,6 @@ import {
 import { countByTab, credentialDaysLeft, sortByUrgency, type CredentialTab } from './_credentials/urgency';
 import { ExternalIntakeWorkspaceToolbar } from './ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from './IntakeTabs';
-import { resetSavedDefaultColumns } from './_reset-saved-columns';
 import { lookupWord } from './_lookup-words';
 import { phoneColumns } from './_phone-columns';
 import { usePhoneWidth } from './_use-phone-width';
@@ -284,7 +283,6 @@ function toDatetimeLocal(value?: string | null): string {
 
 export function CredentialsModule() {
   const { t, tCount, fmtDateTime, fmtList, fmtNumber } = useI18n();
-  useState(() => resetSavedDefaultColumns('provider_auth_configs', '1'));
   const drawer = useDrawer();
   const modal = useModal();
   const { scope } = useIdentity();

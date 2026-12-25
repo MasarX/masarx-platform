@@ -22,6 +22,7 @@ import {
   sortTasksBySlaDueAsc,
 } from '@/modules/operate/exceptions';
 import { Statusbar } from '@/shell/Statusbar';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const COPY = {
   en: enOperateQueues.exceptions.slaFilter,
@@ -145,7 +146,7 @@ describe('ExceptionsModule · SLA quick-filter chips, default ordering, and URL 
   let router: ReturnType<typeof makeRouter>;
 
   beforeEach(() => {
-    localStorage.removeItem('demo-v2.view.tasks_ndr');
+    localStorage.removeItem(ownViewKey('tasks_ndr'));
     window.history.pushState(null, '', '/operate/exceptions');
     router = makeRouter();
     vi.spyOn(api, 'listTasks').mockResolvedValue(buildMixedTasks(Date.now()));

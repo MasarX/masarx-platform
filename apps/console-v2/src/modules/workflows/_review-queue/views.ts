@@ -1,5 +1,6 @@
 // _review-queue/views.ts — Saved-view persistence and search helpers for the
-// review queue. Module-local. LocalStorage backed; per-user, no shared visibility.
+// review queue. Module-local. LocalStorage backed, under the key `useSavedViewKey`
+// gives for this person and organization; no shared visibility.
 // When a backend `user_view_preferences` table is added, swap the storage layer
 // here in one place — call sites stay stable.
 
@@ -16,12 +17,10 @@ export interface SavedView {
   createdAt: number;
 }
 
-const STORAGE_KEY = 'console-v2.review-queue.views';
-
-function readSafe(): SavedView[] {
-  if (typeof window === 'undefined') return [];
+function readSafe(storageKey: string | null): SavedView[] {
+  if (!storageKey) return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -33,29 +32,34 @@ function readSafe(): SavedView[] {
   }
 }
 
-function writeSafe(views: SavedView[]): void {
-  if (typeof window === 'undefined') return;
+function writeSafe(storageKey: string | null, views: SavedView[]): void {
+  if (!storageKey) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(views));
+    window.localStorage.setItem(storageKey, JSON.stringify(views));
   } catch {
     // QuotaExceeded — ignore; views are non-critical.
   }
 }
 
-export function listSavedViews(): SavedView[] {
-  return readSafe();
+export function listSavedViews(storageKey: string | null): SavedView[] {
+  return readSafe(storageKey);
 }
 
-export function saveView(label: string, filter: FilterId, search: string): SavedView {
+export function saveView(
+  storageKey: string | null,
+  label: string,
+  filter: FilterId,
+  search: string,
+): SavedView {
   const id = `view_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const view: SavedView = { id, label, filter, search, createdAt: Date.now() };
-  const views = [view, ...readSafe()];
-  writeSafe(views.slice(0, 12)); // cap at 12 saved views
+  const views = [view, ...readSafe(storageKey)];
+  writeSafe(storageKey, views.slice(0, 12)); // cap at 12 saved views
   return view;
 }
 
-export function deleteView(id: string): void {
-  writeSafe(readSafe().filter((v) => v.id !== id));
+export function deleteView(storageKey: string | null, id: string): void {
+  writeSafe(storageKey, readSafe(storageKey).filter((v) => v.id !== id));
 }
 
 // ---------- Search ----------
