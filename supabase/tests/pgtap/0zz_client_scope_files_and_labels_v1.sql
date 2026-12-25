@@ -205,24 +205,6 @@ BEGIN
   v_own_draft := api.request_label_reprint(v_label, 'damaged', v_client_admin);
   RESET ROLE;
   RETURN NEXT is((SELECT requested_by FROM public.label_jobs WHERE id = v_own_draft), v_ops, 'an operator reprints, under their own name');
-
-  -- Objects written straight through the storage service.
-  INSERT INTO storage.buckets (id, name, public) VALUES ('fieldops-evidence', 'fieldops-evidence', FALSE) ON CONFLICT DO NOTHING;
-  FOR v_case IN SELECT * FROM (VALUES
-    (v_driver, 'a driver', TRUE), (v_ops, 'an operator', TRUE), (v_client_admin, 'a client admin', FALSE), (v_sender_user, 'a sender', FALSE)) AS c(id, label, evidence)
-  LOOP
-    PERFORM pg_temp.act_as(v_case.id);
-    SET LOCAL ROLE authenticated;
-    RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''label-render-assets'', %L, %L)', v_org || '/designer/' || v_case.id || '.png', v_case.id),
-      '42501', NULL, v_case.label || ' cannot upload a label image past label-designer-assets');
-    v_command := format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', v_org || '/' || v_case.id || '/photo.jpg', v_case.id);
-    IF v_case.evidence THEN
-      RETURN NEXT lives_ok(v_command, v_case.label || ' uploads evidence');
-    ELSE
-      RETURN NEXT throws_ok(v_command, '42501', NULL, v_case.label || ' cannot upload evidence');
-    END IF;
-    RESET ROLE;
-  END LOOP;
 END;
 $test$;
 

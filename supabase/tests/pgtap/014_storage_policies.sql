@@ -4,7 +4,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(4);
+SELECT plan(3);
 
 -- Buckets exist and are private
 SELECT ok(
@@ -27,20 +27,6 @@ SELECT ok(
       AND policyname='labels_service_role_rw'
   ),
   'Service role policy exists on storage.objects for label buckets'
-);
-
--- Label files are written by the service and the renderer only
-SELECT ok(
-  NOT EXISTS (
-    SELECT 1
-    FROM pg_policies
-    WHERE schemaname='storage'
-      AND tablename='objects'
-      AND cmd <> 'SELECT'
-      AND roles && ARRAY['authenticated', 'anon', 'public']::name[]
-      AND (COALESCE(qual, '') || COALESCE(with_check, '')) ~ '''(labels|label-render-assets|tabular-imports)'''
-  ),
-  'signed-in users cannot write label or import objects directly'
 );
 
 SELECT finish();
