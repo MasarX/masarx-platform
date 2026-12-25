@@ -512,4 +512,3 @@ function Bars({ item, box, value }: { item: Item; box: Box; value: string }) {
     </>
   );
 }
-

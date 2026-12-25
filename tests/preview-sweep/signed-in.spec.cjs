@@ -9,20 +9,12 @@ const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
 const messages = require('../../packages/config/messages/' + locale + '.json');
-<<<<<<< HEAD
 const portalWords = area => require('../../apps/portal/messages/areas/' + locale + '/' + area + '.json');
 // The Portal list keeps its frame and names its state; each state has one piece of text or skeleton to show.
 const portalMarkers = {
   loading: list => list.getByRole('status').locator(':scope > div').first(),
   empty: list => list.getByText(portalWords('shipments').empty, { exact: true }),
   error: list => list.getByRole('alert'),
-=======
-// Each Next.js app's empty Shipments title: Console keeps the resource wording, Portal names shipments.
-const portalShipments = require('../../apps/portal/messages/areas/' + locale + '/shipments.json');
-const emptyMessages = {
-  console: messages.ui.resourcePage.table.empty,
-  portal: portalShipments.empty,
->>>>>>> origin/claude/portal-polish-sender
 };
 const output = join(process.env.RUNNER_TEMP, 'signed-in-previews');
 const allowedOrigins = new Set([...appOrigins, origin(ports.fixture)]);
@@ -216,35 +208,18 @@ for (const app of ['console', 'console-v2', 'portal']) {
           if (v2) {
             await screenshot(page, 'empty', main.locator('.state--empty'));
           } else {
-<<<<<<< HEAD
             const emptyMessage = messages.ui.resourcePage.table.empty;
             const empty = main.getByTestId(app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
-=======
-            const emptyMessage = emptyMessages[app];
-            const empty = main.getByTestId(app === 'portal' ? 'portal-shipments' : app + '-resource-ready').locator('[role="status"][data-state="empty"]').filter({
->>>>>>> origin/claude/portal-polish-sender
               hasText: emptyMessage,
             });
             await screenshot(page, 'empty', empty, empty.getByText(emptyMessage, { exact: true }));
           }
         });
-<<<<<<< HEAD
         await withPage(reader, 'error', page => app === 'portal' ? portalList(page, 'error') : screenshot(page, 'error',
           page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
         await withPage('finance_viewer', 'denied', page => screenshot(page, 'denied',
           v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked'),
           app === 'portal' ? page.getByText(portalWords('shipment').problem.denied, { exact: true }) : undefined));
-=======
-        // The Portal list keeps its page and shows a refused or failed read in place of the rows.
-        const portalProblem = page => page.getByTestId('portal-shipments').getByRole('alert');
-        await withPage(reader, 'error', page => app === 'portal'
-          ? screenshot(page, 'error', portalProblem(page), portalProblem(page))
-          : screenshot(page, 'error', page.getByTestId(v2 ? 'app-guard-metadata-error' : app + '-resource-error')));
-        await withPage('finance_viewer', 'denied', page => app === 'portal'
-          ? screenshot(page, 'denied', portalProblem(page), portalProblem(page))
-          : screenshot(page, 'denied',
-            v2 ? page.getByRole('main').locator('.state--denied') : page.getByTestId(app + '-resource-blocked')));
->>>>>>> origin/claude/portal-polish-sender
         if (!v2) {
           // The Next.js Console and Portal home dashboards, loaded from the fixture's dashboard reads.
           await withPage(reader, 'dashboard', async (page, release) => {

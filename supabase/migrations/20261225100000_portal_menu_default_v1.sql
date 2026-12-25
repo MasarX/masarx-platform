@@ -8,7 +8,7 @@
 
 BEGIN;
 
-SELECT pg_advisory_xact_lock(hashtext('20261225030000_portal_menu_default_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261225100000_portal_menu_default_v1'));
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 

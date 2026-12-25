@@ -32,7 +32,7 @@ BEGIN
 
     PERFORM public.upsert_settings_value_v1('ui_read_registry', v_setting.scope_type, v_setting.scope_id,
       jsonb_set(v_setting.value, '{resources}', v_next),
-      'migration:20261225050200_ui_filter_tree_unknown_key_v1.sql', v_setting.schema_version,
+      'migration:20261225103000_ui_filter_tree_unknown_key_v1.sql', v_setting.schema_version,
       'Declare the task type column of the task list');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';

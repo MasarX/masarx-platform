@@ -804,14 +804,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         <LoadingRows />
       </div>
     );
-<<<<<<< HEAD
   } else if (phase === "empty") {
-    body = narrowed ? (
-      <Blank action={<ActionButton onClick={reset}>{t("showAll")}</ActionButton>}>{t("noMatch")}</Blank>
-    ) : (
-      <Blank action={emptyAction}>{empty ?? t("none")}</Blank>
-=======
-  } else if (!rows.length) {
     body = (
       <div role="status" data-state="empty" aria-busy={outdated || undefined}>
         {narrowed ? (
@@ -820,7 +813,6 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
           <Blank action={emptyAction}>{empty ?? t("none")}</Blank>
         )}
       </div>
->>>>>>> origin/claude/portal-polish-sender
     );
   } else if (phone) {
     body = sections.map((section) => (

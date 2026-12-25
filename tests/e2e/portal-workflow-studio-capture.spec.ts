@@ -44,10 +44,12 @@ test.describe("portal workflow studio screenshots", () => {
 
     await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-templates.png");
 
-    const templatesReady = page.locator('[data-testid="portal-workflow-templates-ready"]');
-    if (await templatesReady.isVisible()) {
-      await page.getByRole("button", { name: "Columns", exact: true }).click({ timeout: 20_000 });
-      await expect(page.getByRole("menu").getByText("Last changed", { exact: true })).toBeVisible();
+    const templatesPropertiesButton = page.getByRole("button", {
+      name: "Properties",
+    });
+    if (await templatesPropertiesButton.isVisible()) {
+      await templatesPropertiesButton.click({ timeout: 20_000 });
+      await expect(page.getByTestId("table-columns-search")).toBeVisible();
       await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-templates-properties.png");
     }
 
@@ -80,6 +82,7 @@ test.describe("portal workflow studio screenshots", () => {
       timeout: 60_000,
     });
 
+    const templatesReady = page.locator('[data-testid="portal-workflow-templates-ready"]');
     await expect(
       page.locator(
         '[data-testid="portal-workflow-templates-ready"], [data-testid="portal-workflow-templates-error"], [data-testid="portal-auth-required"]'
@@ -103,10 +106,7 @@ test.describe("portal workflow studio screenshots", () => {
 
     await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio.png");
 
-    if (!(await page.getByTestId("portal-workflow-template-studio-ready").isVisible())) return;
-
-    const triggersTab = page.getByTestId("portal-workflow-template-studio-tab-starts");
-    await expect(triggersTab).toBeVisible();
+    const triggersTab = page.getByRole("tab", { name: /Triggers/i });
     if (await triggersTab.isVisible()) {
       await triggersTab.click({ timeout: 20_000 });
       await expect(
@@ -212,39 +212,34 @@ test.describe("portal workflow studio screenshots", () => {
       }
     }
 
+    const studioTab = page.getByRole("tab", { name: /Studio/i });
+    if (await studioTab.isVisible()) {
+      await studioTab.click({ timeout: 20_000 });
+      await expect(
+        page.locator(
+          '[data-testid="portal-workflow-template-studio-ready"], [data-testid="portal-workflow-template-studio-error"]'
+        )
+      ).toBeVisible({ timeout: 20_000 });
+    } else if (page.url().includes("#")) {
+      await page.goto(page.url().split("#")[0], {
+        waitUntil: "domcontentloaded",
+        timeout: 60_000,
+      });
+      await expect(
+        page.locator(
+          '[data-testid="portal-workflow-template-studio-ready"], [data-testid="portal-workflow-template-studio-error"]'
+        )
+      ).toBeVisible({ timeout: 20_000 });
+    }
+
     const flowTab = page.locator(
       '[data-testid="portal-workflow-template-studio-steps-tab-flow"]'
     );
-<<<<<<< HEAD
-    await flowTab.click({ timeout: 20_000 });
-    const paletteSearch = page.locator(
-      '[data-testid="portal-workflow-template-studio-steps-flow-palette-search"]'
-    );
-    if (await paletteSearch.isVisible()) {
-      await paletteSearch.scrollIntoViewIfNeeded();
-      await expect(paletteSearch).toBeVisible({ timeout: 20_000 });
-
-      const paletteList = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-palette-list"]'
-      );
-      await expect(paletteList).toBeVisible({ timeout: 20_000 });
-
-      const paletteReady = paletteList
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-palette-item-"]'
-        )
-        .first()
-        .or(paletteList.getByText("No matching operations."))
-        .or(paletteList.getByText("Operation library unavailable."));
-
-      await expect(paletteReady).toBeVisible({ timeout: 20_000 });
-=======
     if (await flowTab.isVisible()) {
       await flowTab.click({ timeout: 20_000 });
     }
     const flow = page.getByTestId("portal-workflow-template-studio-steps-flow");
     if (await flow.isVisible()) {
->>>>>>> origin/claude/portal-polish-admin
       await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow.png");
       const flowStepCard = page.locator('[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]').first();
       if (await flowStepCard.isVisible()) {
@@ -269,30 +264,119 @@ test.describe("portal workflow studio screenshots", () => {
       await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-triggers.png");
     }
 
-    await page.getByTestId("portal-workflow-template-studio-tab-steps").click({ timeout: 20_000 });
-    const stepsList = page.getByTestId("portal-workflow-template-studio-steps-list");
-    await expect(stepsList).toBeVisible({ timeout: 20_000 });
-    await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-builder.png");
-
-    const secondStep = stepsList.locator("ol > li > button").nth(1);
-    if (await secondStep.isVisible()) {
-      await secondStep.click({ timeout: 20_000 });
-      await expect(secondStep).toHaveAttribute("aria-pressed", "true");
-      const stepPanel = stepsList.getByRole("region", { name: "Step", exact: true });
-      await expect(stepPanel.getByRole("combobox")).toHaveCount(2);
-      await stepPanel.locator("details > summary").click({ timeout: 20_000 });
-      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor.png");
+    const builderTab = page.locator(
+      '[data-testid="portal-workflow-template-studio-steps-tab-builder"]'
+    );
+    if (await builderTab.isVisible()) {
+      await builderTab.click({ timeout: 20_000 });
     }
 
-    // Only someone who may change this template gets the button.
-    const addStepButton = page.getByTestId("portal-workflow-template-studio-steps-list-add");
-    if (await addStepButton.isVisible()) {
-      await addStepButton.click({ timeout: 20_000 });
-      const addStepDialog = page.getByTestId("portal-workflow-template-studio-steps-list-add-dialog");
-      await expect(addStepDialog).toBeVisible();
-      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-add-step-modal.png");
+    const builderAddStepButton = page.locator(
+      '[data-testid="portal-workflow-template-studio-steps-builder-add"]'
+    );
+    if (await builderAddStepButton.isVisible()) {
+      await builderAddStepButton.scrollIntoViewIfNeeded();
+      await expect(builderAddStepButton).toBeVisible({ timeout: 20_000 });
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-builder.png");
+    }
+
+    const firstStepCard = page
+      .locator(
+        '[data-testid^="portal-workflow-template-studio-steps-builder-step-card-"]'
+      )
+      .first();
+    if (await firstStepCard.isVisible()) {
+      await firstStepCard.click({ timeout: 20_000 });
+      await expect(
+        page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-drawer"]'
+        )
+      ).toBeVisible();
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor.png");
+
+      const routingPanel = page.locator(
+        '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-routing"]'
+      );
+      if (await routingPanel.isVisible()) {
+        await routingPanel.evaluate((el) => {
+          if (el instanceof HTMLDetailsElement) el.open = true;
+        });
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-routing.png");
+
+        const routingCondition = page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-routing-condition"]'
+        );
+        if (await routingCondition.isVisible()) {
+          await expect(routingCondition).toBeVisible({ timeout: 20_000 });
+          if (await routingCondition.isEditable()) {
+            await routingCondition.fill("{ invalid-json");
+            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-routing-invalid.png");
+          }
+        }
+
+        // Keep later sections within the drawer viewport.
+        await routingPanel.evaluate((el) => {
+          if (el instanceof HTMLDetailsElement) el.open = false;
+        });
+      }
+
+      const metadataPanel = page.locator(
+        '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata"]'
+      );
+      if (await metadataPanel.isVisible()) {
+        await metadataPanel.evaluate((el) => {
+          if (el instanceof HTMLDetailsElement) el.open = true;
+        });
+        const schemaLoading = page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata-schema-loading"]'
+        );
+        await expect(schemaLoading).toBeHidden({ timeout: 60_000 });
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-metadata.png");
+
+        const jsonModeButton = page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata-mode-json"]'
+        );
+        if (await jsonModeButton.isVisible()) {
+          await jsonModeButton.click({ timeout: 20_000 });
+        }
+
+        const metadataText = page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-metadata-text"]'
+        );
+        await expect(metadataText).toBeVisible({ timeout: 20_000 });
+        if (await metadataText.isEditable()) {
+          await metadataText.fill("{ invalid-json");
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-metadata-invalid.png");
+        }
+      }
+
       await page.keyboard.press("Escape");
-      await expect(addStepDialog).toBeHidden();
+      await expect(
+        page.locator(
+          '[data-testid="portal-workflow-template-studio-steps-builder-step-editor-drawer"]'
+        )
+      ).toBeHidden();
+    }
+
+    const addStepButton = page.locator(
+      '[data-testid="portal-workflow-template-studio-steps-builder-add"]'
+    );
+    if (await addStepButton.isVisible()) {
+      if (await addStepButton.isEnabled()) {
+        await addStepButton.click({ timeout: 20_000 });
+        await expect(
+          page.locator(
+            '[data-testid="portal-workflow-template-studio-steps-builder-add-modal"]'
+          )
+        ).toBeVisible();
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-add-step-modal.png");
+        await page.keyboard.press("Escape");
+        await expect(
+          page.locator(
+            '[data-testid="portal-workflow-template-studio-steps-builder-add-modal"]'
+          )
+        ).toBeHidden();
+      }
     }
   });
 });

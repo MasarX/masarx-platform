@@ -103,4 +103,3 @@ export const hasRules = (step: Rec) => {
   const form = readStep(step);
   return form.person || Boolean(form.next || form.wait || form.priority) || form.conditionCode !== null || form.condition.rules.length > 0 || form.when === "failure" || form.when === "custom";
 };
-

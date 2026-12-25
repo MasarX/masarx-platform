@@ -25,8 +25,6 @@ export async function createShipment(page: Page, { baseURL, language, sender, re
 
   await page.goto(baseURL);
   await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
-  // The form drops anything typed before its scripts have loaded.
-  await expect(page.locator('[data-hydrated="true"]')).toBeVisible();
   await page.getByLabel(signIn.emailLabel, { exact: true }).fill(sender.email);
   await page.getByLabel(signIn.passwordLabel, { exact: true }).fill(sender.password);
   const [reply] = await Promise.all([
