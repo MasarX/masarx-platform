@@ -1,7 +1,7 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
-SELECT pg_advisory_xact_lock(hashtext('20261218154918_complete_label_jobs_lease_guard'));
+SELECT pg_advisory_xact_lock(hashtext('20261225040900_complete_label_jobs_lease_guard'));
 
 CREATE OR REPLACE FUNCTION public.complete_label_jobs(p_results jsonb)
  RETURNS void

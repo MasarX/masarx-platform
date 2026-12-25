@@ -100,7 +100,7 @@ BEGIN
     'global',
     NULL::UUID,
     v_next,
-    'migration:20261217125400_tracking_geocode_retention_v1.sql',
+    'migration:20261225040300_tracking_geocode_retention_v1.sql',
     2,
     'Enforce approved 30-day public tracking retention and 90-day geocode cache maximum (#295)'
   );
@@ -174,7 +174,7 @@ BEGIN
       v_row.scope_type,
       v_row.scope_id,
       jsonb_set(v_row.value, '{cache_ttl_minutes}', to_jsonb(129600), TRUE),
-      'migration:20261217125400_tracking_geocode_retention_v1.sql',
+      'migration:20261225040300_tracking_geocode_retention_v1.sql',
       6,
       'Cap geocoding_policy.cache_ttl_minutes at approved 90-day maximum (#295)'
     );

@@ -9,7 +9,7 @@ BEGIN;
 
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
-SELECT pg_advisory_xact_lock(hashtext('20261217081208_trace_step_failure_class_lookup_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261225040100_trace_step_failure_class_lookup_v1'));
 
 INSERT INTO public.lookup_definitions (
   category,

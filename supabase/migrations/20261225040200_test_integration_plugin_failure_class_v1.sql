@@ -23,7 +23,7 @@ BEGIN;
 
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
-SELECT pg_advisory_xact_lock(hashtext('20261217081209_test_integration_plugin_failure_class_v1'));
+SELECT pg_advisory_xact_lock(hashtext('20261225040200_test_integration_plugin_failure_class_v1'));
 
 CREATE OR REPLACE FUNCTION public.test_integration_plugin_v1(p_args jsonb)
 RETURNS jsonb

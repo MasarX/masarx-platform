@@ -22,7 +22,7 @@ BEGIN
       public.deep_merge_jsonb(v_setting.value, '{
         "actions":{"delivery_option":{"allowed_statuses":["created","pending","pending_dispatch","in_transit"]}}
       }'::jsonb),
-      'migration:20261218154208_public_tracking_delivery_option_statuses_v1.sql', v_setting.schema_version,
+      'migration:20261225040800_public_tracking_delivery_option_statuses_v1.sql', v_setting.schema_version,
       'Expose the existing delivery option change window in the tracking policy'
     );
   END LOOP;

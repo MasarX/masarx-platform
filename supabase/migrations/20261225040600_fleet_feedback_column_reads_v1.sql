@@ -322,7 +322,7 @@ BEGIN
       AND r->>'capability_read'='shipments.read' AND NOT r ? 'read_relation')=1;
   PERFORM public.upsert_settings_value_v1('ui_read_registry',setting.scope_type,setting.scope_id,
     jsonb_set(setting.value,'{resources}',resources),
-    'migration:20261218154733_fleet_feedback_column_reads_v1.sql',setting.schema_version,
+    'migration:20261225040600_fleet_feedback_column_reads_v1.sql',setting.schema_version,
     'Keep the authorized shipment feedback projection separate from Fleet rating reads');
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';
 END;
