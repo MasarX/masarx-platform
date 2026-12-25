@@ -422,7 +422,7 @@ BEGIN
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
   VALUES
-    (v_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_driver::text, 1, 8) || '@example.test', 'Mobile V2 Driver', 'driver', 'active'),
+    (v_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_driver::text, 1, 8) || '@example.test', 'Mobile V2 Driver', 'fieldops_money_driver', 'active'),
     (v_other_driver, v_org, 'pgt-mobile-v2-eor-' || substr(v_other_driver::text, 1, 8) || '@example.test', 'Other Driver', 'driver', 'active');
 
   INSERT INTO public.clients (id, organization_id, name, slug)
@@ -435,6 +435,14 @@ BEGIN
     v_org,
     'pgtap:fieldops-eor-envelope-fixture-bootstrap'
   );
+
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, drivers.driver_id, r.id
+    FROM unnest(ARRAY[v_driver, v_other_driver]) AS drivers(driver_id)
+    JOIN public.rbac_roles r
+      ON r.organization_id = v_org AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
 
   INSERT INTO public.branches (id, organization_id, name, code, branch_type, timezone, is_active)
   VALUES (v_branch, v_org, 'Mobile V2 EOR Hub', 'pgt-eor-' || substr(v_branch::text, 1, 8), 'primary', 'Asia/Riyadh', TRUE);

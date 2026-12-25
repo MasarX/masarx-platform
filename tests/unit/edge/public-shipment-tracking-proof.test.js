@@ -143,6 +143,61 @@ test('proof refuses invalid storage paths before calling Storage', async () => {
   expect(download).not.toHaveBeenCalled();
 });
 
+// Exercise the camera call in each native screen without loading the Expo runtime.
+function capturePhoto(file, context, takePictureAsync) {
+  const filename = path.resolve(__dirname, '../../../apps/fieldops', file);
+  const source = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest);
+  const calls = [];
+  function visit(node) {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === 'camera.takePictureAsync') {
+      calls.push(node.getText(source));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  expect(calls).toHaveLength(1);
+  return vm.runInNewContext(calls[0], { camera: { takePictureAsync }, ...context });
+}
+
+test.each([
+  ['src/mobile-v2-pod-screen.tsx', { cameraCapture: { kind: 'photo', method: 'photo', usage: 'pod' } }],
+  ['App.tsx', { composerSupportsPod: true }],
+])('portrait proof from %s stays upright without EXIF on public tracking', async (file, context) => {
+  const { default: sharp } = await import('sharp');
+  // The sensor records white on the left. EXIF 6 turns it clockwise to the top.
+  const sensor = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'white' } })
+    .extend({ right: 16, background: 'black' }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const takePictureAsync = jest.fn(async ({ skipProcessing }) => {
+    const jpeg = skipProcessing ? sensor
+      : await sharp(sensor).autoOrient().withMetadata({ orientation: 1 }).jpeg().toBuffer();
+    return { base64: jpeg.toString('base64') };
+  });
+  const photo = await capturePhoto(file, context, takePictureAsync);
+  expect(takePictureAsync).toHaveBeenCalledWith(expect.objectContaining({ base64: true, skipProcessing: false }));
+  const input = Buffer.from(photo.base64, 'base64');
+  expect((await sharp(input).metadata()).exif).toBeDefined();
+
+  const { request, list, fileUrl } = await setup(input, 'image/jpeg');
+  const { artifacts } = await list();
+  const response = await request(fileUrl(artifacts[0].url));
+  expect(response.status).toBe(200);
+  const output = sharp(Buffer.from(await response.arrayBuffer()));
+  expect((await output.metadata()).exif).toBeUndefined();
+  const { data, info } = await output.greyscale().raw().toBuffer({ resolveWithObject: true });
+  expect(info).toMatchObject({ width: 16, height: 32 });
+  expect(data[0]).toBeGreaterThan(240);
+  expect(data[data.length - 1]).toBeLessThan(15);
+});
+
+test.each([
+  ['src/mobile-v2-pod-screen.tsx', { cameraCapture: { kind: 'identity', method: 'id', usage: 'pod' } }],
+  ['App.tsx', { composerSupportsPod: false }],
+])('other evidence in %s keeps its camera processing settings', async (file, context) => {
+  const takePictureAsync = jest.fn().mockResolvedValue({});
+  await capturePhoto(file, context, takePictureAsync);
+  expect(takePictureAsync).toHaveBeenCalledWith(expect.objectContaining({ base64: true, skipProcessing: true }));
+});
+
 test('JPEG proof preserves Adobe color data and strips private metadata between scans', async () => {
   const adobe = jpegSegment(0xee, Buffer.concat([Buffer.from('Adobe'), Buffer.from([0, 100, 0, 0, 0, 0, 1])]));
   const exif = jpegSegment(0xe1, Buffer.from('Exif\0\0fixture'));

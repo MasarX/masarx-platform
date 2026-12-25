@@ -33,6 +33,8 @@ export interface MobileV2HoldItem {
   readonly parcel: string;
   readonly reason: MobileV2HoldReason;
   readonly note: string;
+  /** False or absent when the server says the caller may only see this hold. */
+  readonly canDecide?: boolean;
   /** Epoch ms when the item entered the hold queue. */
   readonly atMs: number;
 }
@@ -82,7 +84,7 @@ export function MobileV2HoldQueueScreen(
   // A filter whose last parcel was decided falls back to the full list.
   const active = filter !== "all" && reasons.includes(filter) ? filter : "all";
   const shown = active === "all" ? items : items.filter((item) => reasonOf(item) === active);
-  const more = items.find((item) => item.id === moreId);
+  const more = items.find((item) => item.id === moreId && item.canDecide === true);
 
   const timeOnHold = (item: MobileV2HoldItem): string => {
     const minutes = minutesSinceMs(item.atMs);
@@ -148,29 +150,31 @@ export function MobileV2HoldQueueScreen(
                 <Text style={text.sub}>{timeOnHold(item)}</Text>
               </View>
               {item.note === "" ? null : <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20, color: theme.ink }}>{item.note}</Text>}
-              <View style={{ flexDirection: "row", columnGap: 8 }}>
-                <View style={{ flex: 1 }}>
+              {item.canDecide !== true ? null : (
+                <View style={{ flexDirection: "row", columnGap: 8 }}>
+                  <View style={{ flex: 1 }}>
+                    <FxButton
+                      theme={theme}
+                      variant="soft"
+                      full
+                      icon={usual.icon}
+                      disabled={props.resolving}
+                      onPress={() => props.onResolve(item.id, meta.usual)}
+                      accessibilityLabel={fill(usual.a11y, { parcel: item.parcel })}
+                    >
+                      {usual.label}
+                    </FxButton>
+                  </View>
                   <FxButton
                     theme={theme}
                     variant="soft"
-                    full
-                    icon={usual.icon}
+                    icon="more"
                     disabled={props.resolving}
-                    onPress={() => props.onResolve(item.id, meta.usual)}
-                    accessibilityLabel={fill(usual.a11y, { parcel: item.parcel })}
-                  >
-                    {usual.label}
-                  </FxButton>
+                    onPress={() => setMoreId(item.id)}
+                    accessibilityLabel={fill(copy.moreA11y, { parcel: item.parcel })}
+                  />
                 </View>
-                <FxButton
-                  theme={theme}
-                  variant="soft"
-                  icon="more"
-                  disabled={props.resolving}
-                  onPress={() => setMoreId(item.id)}
-                  accessibilityLabel={fill(copy.moreA11y, { parcel: item.parcel })}
-                />
-              </View>
+              )}
             </HkCard>
           );
         })}

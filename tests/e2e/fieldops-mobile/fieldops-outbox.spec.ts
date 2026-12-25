@@ -20,10 +20,10 @@ const entries = MOBILE_V2_PREVIEW_MORE_OUTBOX;
 // The fixture holds more than two entries, so the plural form is fixed.
 const toSend = more.outboxToSendOther.replace("{count}", String(entries.length));
 
-function outboxHint(): string {
-  const failed = entries.filter((entry) => entry.status === "failed").length;
+function outboxHint(rows = entries): string {
+  const failed = rows.filter((entry) => entry.status === "failed").length;
   if (failed > 0) return (failed === 1 ? more.outboxFailedOne : more.outboxFailedOther).replace("{count}", String(failed));
-  const sending = entries.some((entry) => entry.status === "in-flight") && MOBILE_V2_PREVIEW_CONNECTIVITY.online;
+  const sending = rows.some((entry) => entry.status === "in-flight") && MOBILE_V2_PREVIEW_CONNECTIVITY.online;
   return sending ? more.outboxSyncing : more.outboxWaiting;
 }
 
@@ -53,5 +53,65 @@ test.describe("FieldOps mobile outbox", () => {
     ).toBeVisible();
     await expect(TAB_SCREENS.More(page), "More screen should stay mounted after a sync attempt").toBeVisible();
     await expect(page.getByText(toSend, { exact: true })).toBeVisible();
+  });
+});
+
+// #2200: the V2 shell offers "Clear dead" for non-retriable outbox entries on
+// the More screen, behind a confirm step. The preview fixtures mark their dead
+// entry "failed", as the More card shows dead writes.
+test.describe("FieldOps mobile outbox: Clear dead on the V2 More screen", () => {
+  const copy = STRINGS.outbox;
+
+  const before = outboxHint();
+  const after = outboxHint(entries.filter((entry) => entry.status !== "failed"));
+
+  test.beforeEach(async ({ page }) => {
+    await openShell(page);
+    await tab(page, "More").click();
+    await expect(TAB_SCREENS.More(page), "More screen should open from its tab").toBeVisible();
+    await expect(
+      page.getByText(before, { exact: true }),
+      "More should show the outbox with its non-retriable entry",
+    ).toBeVisible();
+  });
+
+  test("Clear dead label should be available for non-retriable entries", async ({ page }) => {
+    const clearDead = page.getByRole("button", { name: copy.clearDead, exact: true });
+    await expect(clearDead, "Clear dead label should be available for non-retriable entries").toBeVisible();
+    const box = await clearDead.boundingBox();
+    expect(box, "Clear dead should have a measurable box").not.toBeNull();
+    expect(box!.height, "Clear dead should be at least 44 px tall").toBeGreaterThanOrEqual(44);
+    expect(box!.width, "Clear dead should be at least 44 px wide").toBeGreaterThanOrEqual(44);
+  });
+
+  test("Clear dead asks to confirm, then removes the non-retriable entries", async ({ page }) => {
+    const messages: string[] = [];
+    page.once("dialog", async (dialog) => {
+      messages.push(dialog.message());
+      await dialog.accept();
+    });
+    const clearDead = page.getByRole("button", { name: copy.clearDead, exact: true });
+    await clearDead.click();
+    await expect.poll(() => messages, { message: "Clear dead should ask to confirm first" }).toEqual([
+      `${copy.clearDeadConfirmTitle}\n\n${copy.clearDeadConfirm}`,
+    ]);
+    await expect(clearDead, "Clear dead should go once nothing is left to clear").toHaveCount(0);
+    await expect(
+      page.getByText(after, { exact: true }),
+      "the outbox should no longer count the cleared entry",
+    ).toBeVisible();
+  });
+
+  test("dismissing the confirm keeps the non-retriable entries", async ({ page }) => {
+    let asked = false;
+    page.once("dialog", async (dialog) => {
+      asked = true;
+      await dialog.dismiss();
+    });
+    const clearDead = page.getByRole("button", { name: copy.clearDead, exact: true });
+    await clearDead.click();
+    await expect.poll(() => asked, { message: "Clear dead should ask to confirm first" }).toBe(true);
+    await expect(clearDead, "Clear dead should stay after a dismissed confirm").toBeVisible();
+    await expect(page.getByText(before, { exact: true })).toBeVisible();
   });
 });
