@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { assertE2EMutationsAllowed } from "./mutations";
+import { waitForPortalList } from "./portal-list";
 import { appendMutationManifestEntry } from "./mutation-manifest";
 import enMessages from "../../../packages/config/messages/en.json";
 import arMessages from "../../../packages/config/messages/ar.json";
@@ -178,6 +179,7 @@ export async function openWorkflowTemplateStudioWithDisconnect(params: {
     )
   ).toBeVisible({ timeout: 60_000 });
 
+  if (testIdPrefix === "portal") await waitForPortalList(page, "portal-workflow-templates-table");
   const ids = await collectWorkflowTemplateIdsFromList(
     page,
     Math.max(3, Math.min(maxCandidates ?? 20, 50))

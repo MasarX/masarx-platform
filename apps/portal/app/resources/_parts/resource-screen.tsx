@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { createUiServerClient } from "@masarx/api/server";
 import { formatUiError, getCapabilityDenial, isAuthorizationUiError, isStatementTimeoutUiError } from "../../../../../packages/ui/src/utils";
 import type { AppViewContextWithConfig } from "../../../../shared/app-layout";
-import { ActionLink, Blank, Card, PageHead, Screen } from "../../_kit";
+import { ActionLink, Blank, Card, Facts, PageHead, Screen, Technical } from "../../_kit";
 import { loadSpec, type SpecResult } from "./load-spec";
 import { ResourceList, type ListHead } from "./resource-list";
 import { ResourceRecord } from "./resource-record";
@@ -26,11 +26,12 @@ export function menuLabel(context: AppViewContextWithConfig, path: string): stri
   return find((context.navigation?.sections ?? []).flatMap((section) => section.items));
 }
 
-function Message({ title, back, testId, children, action }: { title: string; back?: { href: string; label: string }; testId: string; children: ReactNode; action?: ReactNode }) {
+function Message({ title, back, testId, children, action, technical }: { title: string; back?: { href: string; label: string }; testId: string; children: ReactNode; action?: ReactNode; technical?: ReactNode }) {
   return (
     <Screen data-testid={testId}>
       <PageHead title={title} back={back} />
       <Card><Blank action={action}>{children}</Blank></Card>
+      {technical}
     </Screen>
   );
 }
@@ -66,6 +67,11 @@ export async function ResourceScreen({ context, resourceKey, searchParams, optio
       <Message
         title={words("unknown")}
         testId="portal-resource-error"
+        technical={
+          <Technical label={words("technical")} data-testid="portal-resource-error-diagnostics">
+            <Facts items={[{ label: words("askedFor"), value: resourceKey, mono: true }]} />
+          </Technical>
+        }
         action={
           <div className="flex flex-wrap justify-center gap-2">
             {result.suggestions.map((entry) => <ActionLink key={entry.key} href={`${base}/resources/${encodeURIComponent(entry.key)}`}>{entry.label}</ActionLink>)}

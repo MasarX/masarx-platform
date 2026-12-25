@@ -56,6 +56,9 @@ export async function createShipment(page: Page, { baseURL, language, sender, re
   const trackingNumber = await page.getByTestId('portal-shipment-manual-create-created-tracking').innerText();
   expect(trackingNumber).toMatch(/^[0-9A-Z]{6,}$/);
   await page.getByRole('link', { name: form.done.open, exact: true }).click();
-  await expect(page.getByRole('heading', { name: trackingNumber }).first()).toBeVisible();
+  // The shipment's own page is headed by the recipient, with the tracking number under the name.
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { level: 1, name: recipient.name, exact: true })).toBeVisible();
+  await expect(main.getByText(trackingNumber, { exact: true }).first()).toBeVisible();
   return trackingNumber;
 }

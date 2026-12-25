@@ -154,9 +154,9 @@ export function Split({ main, side }: { main: React.ReactNode; side: React.React
 }
 
 /** IDs, versions and raw data go here, closed, never in the page itself. */
-export function Technical({ label, children }: { label: string; children: React.ReactNode }) {
+export function Technical({ label, children, ...props }: { label: string } & Omit<React.DetailsHTMLAttributes<HTMLDetailsElement>, "className">) {
   return (
-    <details className="rounded-2xl border border-ui-border bg-ui-surface">
+    <details {...props} className="rounded-2xl border border-ui-border bg-ui-surface">
       <summary className={cn("flex min-h-[44px] cursor-pointer items-center px-4 font-medium text-ui-muted", ring)}>{label}</summary>
       <div className="border-t border-ui-border px-4 pb-3 pt-1">{children}</div>
     </details>

@@ -143,7 +143,7 @@ export function ShipmentList() {
   };
 
   return (
-    <Screen data-testid="portal-shipments">
+    <Screen data-testid="portal-resource-ready">
       <PageHead
         title={t("title")}
         actions={

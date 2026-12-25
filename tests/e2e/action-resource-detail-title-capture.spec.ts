@@ -7,11 +7,13 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceKeyByLabel,
   resolveResourceKeysForUser,
-  usesOperatorTable,
 } from "./utils/core-resource";
+import { waitForPortalList } from "./utils/portal-list";
 import { captureFullPageIfEnabled, resolveEvidencePath } from "./utils/evidence";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
+import shipmentEn from "../../apps/portal/messages/areas/en/shipment.json";
+import shipmentAr from "../../apps/portal/messages/areas/ar/shipment.json";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -117,13 +119,22 @@ test.describe("resource detail title screenshots", () => {
         )
       ).toBeVisible();
 
-      // Portal's customer list renders rows as a list, not the operator table (#1926).
-      const rowLinkSelector = usesOperatorTable(config.app, resourceKey)
-        ? "table tbody a"
-        : `[data-testid="${config.resourceTestIdPrefix}-list"] li a`;
-      const firstRowLink = page.locator(rowLinkSelector).first();
-      await expect(firstRowLink).toBeVisible();
-      const href = await firstRowLink.getAttribute("href");
+      let rowLink = page.locator("table tbody a").first();
+      if (config.app === "portal") {
+        // A Portal row opens a side panel (a dialog at this width) that links to the record.
+        await waitForPortalList(page, "portal-resource-table");
+        const phoneRow = page.getByTestId("portal-resource-table").locator("li a").first();
+        const tableRow = page.getByTestId("portal-resource-table").locator("tbody button[aria-expanded]").first();
+        await expect(phoneRow.or(tableRow)).toBeVisible();
+        if (await tableRow.isVisible()) {
+          await tableRow.click();
+          rowLink = page.getByTestId("portal-resource-table-panel").locator('a[href*="id="]').first();
+        } else {
+          rowLink = phoneRow;
+        }
+      }
+      await expect(rowLink).toBeVisible();
+      const href = await rowLink.getAttribute("href");
       if (!href) {
         if (strict) {
           throw new Error(`No row link href found for ${config.label}:${resourceKey}`);
@@ -158,7 +169,13 @@ test.describe("resource detail title screenshots", () => {
       const expectedLocale = process.env.STUDIO_BROWSER_EXPECTED_LOCALE;
       if (expectedLocale) expect(locale).toBe(expectedLocale);
       const messages = locale === "ar" ? arMessages : enMessages;
-      await expect(page.getByRole("button", { name: messages.ui.resourcePage.detail.backToList, exact: true })).toBeVisible();
+      if (config.app === "portal") {
+        const words = locale === "ar" ? shipmentAr : shipmentEn;
+        await expect(page.getByTestId("portal-resource-detail")).toBeVisible();
+        await expect(page.getByRole("main").getByRole("link", { name: words.back, exact: true })).toBeVisible();
+      } else {
+        await expect(page.getByRole("button", { name: messages.ui.resourcePage.detail.backToList, exact: true })).toBeVisible();
+      }
 
       await captureFullPageIfEnabled(page, evidencePath, `${config.label}-${resourceKey}-drawer-title.png`);
     });

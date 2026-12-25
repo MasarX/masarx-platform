@@ -31,6 +31,7 @@
   "tryAgain": "Try again",
   "slow": "This is taking too long. Try again, or narrow the list with a filter.",
   "failed": "We could not load this page.",
+  "askedFor": "List asked for",
   "unknown": "Page not found",
   "unknownText": "There is no list with this name. Check the address or start from the menu.",
   "unknownWithSuggestions": "There is no list with this name. Did you mean one of these?",

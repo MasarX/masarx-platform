@@ -116,6 +116,8 @@ test.describe("portal action stats matrix", () => {
                 return;
               }
 
+              // The page frame shows before the rows; wait for the read itself to finish without an error.
+              await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
               // The list never counts actions at people; what they may do shows on a record and on ticked rows.
               await expect(page.locator('[data-testid^="portal-resource-actions-"]')).toHaveCount(0);
             });

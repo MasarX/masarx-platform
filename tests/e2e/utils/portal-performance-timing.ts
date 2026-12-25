@@ -34,7 +34,7 @@ export async function observePortalLargestPaint(page: Page) {
         size: entry.size,
         timeMs: entry.startTime,
         inReadyList: Boolean(element?.closest('[data-testid="portal-resource-ready"]')),
-        inShipmentRow: Boolean(element?.closest('[data-testid^="portal-resource-row-"]')),
+        inShipmentRow: Boolean(element?.closest('[data-testid="portal-resource-table"] tbody tr')),
       };
     }).observe({ type: "largest-contentful-paint", buffered: true });
   });
@@ -72,7 +72,7 @@ export async function reportPortalLoadTiming(page: Page, target: string, start: 
         } : null,
         fcpMs: fcp?.startTime ?? null,
         lcp: lcp ?? null,
-        populatedList: Boolean(document.querySelector('[data-testid="portal-resource-row-0"]')),
+        populatedList: Boolean(document.querySelector('[data-testid="portal-resource-table"] tbody tr')),
       };
     });
     const rpc = await readRpcTimings(start, start + readyMs);

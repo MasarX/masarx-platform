@@ -6,6 +6,7 @@ import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import { applyResourceLimit, resolveResourceKeysForUser } from "./utils/core-resource";
 import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
+import { openPortalSaveView, portalListWords } from "./utils/portal-list";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
 
@@ -86,6 +87,30 @@ async function resolveUserByCapability(params: {
     }
   }
   return null;
+}
+
+/**
+ * A Portal view belongs to one person in their own browser, so everybody may save and remove one,
+ * and saving it never asks for a change to the shared settings.
+ */
+async function expectPersonalView(page: Page, testId: string) {
+  const settingsRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/rpc/request_settings_change")) settingsRequests.push(request.method());
+  });
+  const words = await portalListWords(page);
+  const list = page.getByTestId(testId);
+  const viewName = `Mine ${Date.now()}`;
+  const input = await openPortalSaveView(page, testId);
+  await input.fill(viewName);
+  await list.getByRole("button", { name: words.save, exact: true }).click();
+  const view = list.getByRole("button", { name: viewName, exact: true });
+  await expect(view).toHaveAttribute("aria-pressed", "true");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(view).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("button", { name: words.removeView.replace("{name}", viewName), exact: true }).click();
+  await expect(view).toHaveCount(0);
+  expect(settingsRequests).toEqual([]);
 }
 
 async function openFirstReadyResource(params: {
@@ -183,6 +208,11 @@ for (const config of appConfigs) {
 
       await openFirstReadyResource({ page, config, resourceKeys });
 
+      if (config.app === "portal") {
+        await expectPersonalView(page, config.tableTestIdPrefix);
+        return;
+      }
+
       const viewControl = page.locator(
         `[data-testid="${config.tableTestIdPrefix}-view-control-views"]`
       );
@@ -245,6 +275,11 @@ for (const config of appConfigs) {
       await expectSignedIn(page, user.email, user.scope_type);
 
       await openFirstReadyResource({ page, config, resourceKeys });
+      if (config.app === "portal") {
+        await expectPersonalView(page, config.tableTestIdPrefix);
+        return;
+      }
+
       const viewControl = page.locator(
         `[data-testid="${config.tableTestIdPrefix}-view-control-views"]`
       );

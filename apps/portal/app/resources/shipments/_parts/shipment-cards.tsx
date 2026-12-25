@@ -301,6 +301,10 @@ function ProofFile({
       {preview ? (
         // eslint-disable-next-line @next/next/no-img-element -- a private file behind the signed download route
         <img
+          // The image may already have failed before the page could listen for it.
+          ref={(image) => {
+            if (image?.complete && !image.naturalWidth) setPreview(false);
+          }}
           src={file}
           alt=""
           loading="lazy"
