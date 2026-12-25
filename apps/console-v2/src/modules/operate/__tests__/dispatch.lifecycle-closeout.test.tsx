@@ -14,6 +14,17 @@ import userEvent from '@testing-library/user-event';
 import * as api from '@/lib/api';
 import * as ds from '@/lib/data-source';
 
+// A stop can be closed once its task has loaded.
+function findEnabledCloseout() {
+  return waitFor(() => {
+    const button = screen
+      .getAllByRole('button', { name: /^Close stop$/i })
+      .find((candidate) => !candidate.hasAttribute('disabled'));
+    expect(button).toBeDefined();
+    return button!;
+  });
+}
+
 describe('DispatchModule lifecycle wiring', () => {
   installDispatchLifecycleMocks();
 
@@ -87,14 +98,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
       const dialog = await screen.findByRole('dialog', { name: /close stop/i });
       const failureReasonSelect = within(dialog).getByTestId(
         'route-stop-failure-reason',
@@ -163,14 +168,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       expect(await screen.findByTestId('route-stop-pod-policy-requirements')).toHaveTextContent(
         /photo proof/i,
@@ -257,14 +256,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       const paymentOutcome = screen.queryByTestId('route-stop-payment-outcome');
       if (paymentOutcome) {
@@ -363,14 +356,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       const paymentOutcome = screen.queryByTestId('route-stop-payment-outcome');
       if (paymentOutcome) {
@@ -457,14 +444,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       const paymentOutcome = screen.queryByTestId('route-stop-payment-outcome');
       if (paymentOutcome) {
@@ -582,14 +563,8 @@ describe('DispatchModule lifecycle wiring', () => {
 
     try {
       renderWithProviders(<DispatchModule />, { capabilities: ['all'] });
-      await waitFor(() => {
-        expect(screen.getAllByRole('button', { name: /^Close stop$/i }).length).toBeGreaterThan(0);
-      });
-      const enabledCloseout = screen
-        .getAllByRole('button', { name: /^Close stop$/i })
-        .find((button) => !button.hasAttribute('disabled'));
-      expect(enabledCloseout).toBeTruthy();
-      await user.click(enabledCloseout!);
+      const enabledCloseout = await findEnabledCloseout();
+      await user.click(enabledCloseout);
 
       expect(await screen.findByTestId('route-stop-closeout-modal')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: /View shipment proof/i }));
