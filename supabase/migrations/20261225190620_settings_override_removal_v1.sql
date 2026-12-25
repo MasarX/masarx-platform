@@ -4,23 +4,71 @@
 -- A removal is one more row in settings_versions, marked removes_override and closed as soon as it takes effect. The
 -- history keeps what was set, who took it away and why. The row in settings, which is what the server reads, goes.
 -- Categories marked side_effecting go through the same approval as any other change: the request makes a review
--- task, the requester cannot approve it, and approving it removes the value.
+-- task, the requester cannot approve it, and approving it removes the value. The request names the version it is about:
+-- when somebody has set another value since, approving is refused with settings_override_changed.
+--
+-- An organization may give up its own currency, time zone and sign-in rules. New organizations start without them and
+-- follow the platform default, and every amount is stored with the currency it was made in.
 --
 -- Who may: the capability the category asks for to change it. Without one, settings.write or system.write when it
 -- applies at once, and write access to the organization when it needs approval, which are the rules of
 -- ui_apply_settings_value_v1 and request_settings_change_v1. The scope is checked against the caller's own
 -- organization. Platform defaults, access_control_policy and mobile_shell_policy cannot be removed. No role gains a capability.
 --
--- Rollback: the previous release does not send removals and ignores the new column.
+-- Rollback: the previous release does not send removals and ignores the new columns.
 --
 -- Effective grants: EXECUTE on remove_settings_override_v1, in public and api, to authenticated and service_role.
--- settings_override_end_v1 to service_role alone. execute_settings_apply_v1 keeps its grants.
+-- settings_override_end_v1 to service_role alone; its two helpers to nobody but the executor of write triggers. execute_settings_apply_v1 keeps its grants.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE public.settings_versions ADD COLUMN removes_override boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.settings_versions.removes_override IS
   'This version ends the value kept at its level, so the level above applies.';
+ALTER TABLE public.settings_versions ADD COLUMN removes_version_id uuid;
+COMMENT ON COLUMN public.settings_versions.removes_version_id IS
+  'For a removal: the version that was in force when it was asked for. Only that one may be taken away.';
+
+-- Locks the value a removal is about and refuses when another one has been set since it was asked for.
+CREATE FUNCTION public.settings_override_lock_target_v1(p_removal public.settings_versions)
+RETURNS void LANGUAGE plpgsql SET search_path TO public, extensions, pg_temp
+AS $function$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext(
+    format('settings_versions:%s:%s:%s', p_removal.category, p_removal.scope_type, p_removal.scope_hash::text)));
+  PERFORM 1 FROM public.settings s
+   WHERE s.category = p_removal.category AND s.scope_type = p_removal.scope_type AND s.scope_hash = p_removal.scope_hash
+     AND s.settings_version_id = p_removal.removes_version_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'settings_override_changed' USING ERRCODE = '40001';
+  END IF;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.settings_override_lock_target_v1(public.settings_versions)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+-- The workflow keeps its own errors, so the reviewer is told here, before the approval is stored. They can still refuse.
+CREATE FUNCTION public.settings_override_guard_approval_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_removal public.settings_versions%ROWTYPE;
+BEGIN
+  SELECT * INTO v_removal FROM public.settings_versions sv WHERE sv.id = NEW.resource_id AND sv.removes_override;
+  IF FOUND THEN
+    PERFORM public.settings_override_lock_target_v1(v_removal);
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.settings_override_guard_approval_v1() FROM PUBLIC, anon, authenticated, service_role;
+-- Every write trigger is in the executor privilege plan; it cannot be called directly.
+GRANT EXECUTE ON FUNCTION public.settings_override_guard_approval_v1() TO ui_rpc_executor;
+CREATE TRIGGER trg_settings_override_guard_approval_v1 BEFORE UPDATE OF status ON public.manual_review_tasks
+  FOR EACH ROW WHEN (NEW.status = 'resolved' AND OLD.status IS DISTINCT FROM NEW.status
+    AND NEW.resolution_outcome = 'approved' AND NEW.resource_type = 'settings_version')
+  EXECUTE FUNCTION public.settings_override_guard_approval_v1();
 
 -- Does the removal a version row stands for. The caller has checked who asked and who approved.
 CREATE FUNCTION public.settings_override_end_v1(p_settings_version_id uuid, p_approved_by uuid DEFAULT NULL)
@@ -34,17 +82,18 @@ BEGIN
   IF NOT FOUND OR NOT v_sv.removes_override OR v_sv.scope_type = public.get_root_scope_type_key_v1() THEN
     RAISE EXCEPTION 'settings_override_not_removable' USING ERRCODE = '23514';
   END IF;
-  PERFORM pg_advisory_xact_lock(hashtext(
-    format('settings_versions:%s:%s:%s', v_sv.category, v_sv.scope_type, v_sv.scope_hash::text)));
+  PERFORM public.settings_override_lock_target_v1(v_sv);
 
   UPDATE public.settings_versions
      SET effective_until = GREATEST(v_now, effective_from + interval '1 microsecond')
    WHERE category = v_sv.category AND scope_type = v_sv.scope_type AND scope_hash = v_sv.scope_hash
      AND approved_at IS NOT NULL AND effective_until IS NULL AND id <> v_sv.id;
 
-  -- The value is emptied because register_workflow_binding_v1 builds on the newest version of a level.
+  -- The value is emptied because register_workflow_binding_v1 builds on the newest version of a level. These three
+  -- keep it: validate_organization_setting_v1 accepts no empty value, and nothing builds on their closed versions.
   UPDATE public.settings_versions
-     SET value = CASE WHEN value ? 'version' THEN jsonb_build_object('version', value->'version') ELSE '{}' END,
+     SET value = CASE WHEN category IN ('tenant_currency', 'tenant_default_timezone', 'organization_sign_in_policy') THEN value
+           WHEN value ? 'version' THEN jsonb_build_object('version', value->'version') ELSE '{}' END,
          approved_by = COALESCE(approved_by, p_approved_by),
          approved_at = COALESCE(approved_at, v_now),
          effective_from = v_now,
@@ -330,12 +379,12 @@ BEGIN
     RAISE EXCEPTION 'settings_override_changed' USING ERRCODE = '40001';
   END IF;
 
-  -- One open removal is enough.
+  -- One open removal of this value is enough.
   SELECT sv.id INTO v_version_id FROM public.settings_versions sv
     JOIN public.manual_review_tasks t ON t.resource_type = 'settings_version' AND t.resource_id = sv.id
      AND t.task_type = 'settings_approval' AND t.status <> 'resolved'
    WHERE sv.category = v_category AND sv.scope_type = v_scope.scope_type AND sv.scope_hash = v_scope.scope_id
-     AND sv.removes_override AND sv.approved_at IS NULL
+     AND sv.removes_version_id = v_current.settings_version_id AND sv.approved_at IS NULL
    LIMIT 1;
   IF v_version_id IS NOT NULL THEN
     RETURN jsonb_build_object('ok', TRUE, 'outcome', 'requested', 'already_requested', TRUE, 'category', v_category,
@@ -345,12 +394,12 @@ BEGIN
   v_version_id := gen_random_uuid();
   INSERT INTO public.settings_versions (
     id, category, scope_type, scope_id, scope_hash, version, value, schema_version,
-    change_reason, requested_by, effective_from, removes_override
+    change_reason, requested_by, effective_from, removes_override, removes_version_id
   )
   SELECT v_version_id, v_category, v_scope.scope_type, v_scope.scope_id, v_scope.scope_id,
     COALESCE(max(sv.version), 0) + 1, v_current.cached_value,
     (SELECT cur.schema_version FROM public.settings_versions cur WHERE cur.id = v_current.settings_version_id),
-    v_reason, v_user, now(), TRUE
+    v_reason, v_user, now(), TRUE, v_current.settings_version_id
     FROM public.settings_versions sv
    WHERE sv.category = v_category AND sv.scope_type = v_scope.scope_type AND sv.scope_hash = v_scope.scope_id;
 

@@ -106,6 +106,8 @@ const messages = {
       cancelledByPerson: 'Cancelled by a person',
       canCancel: 'This request is waiting. You can cancel it.',
       canRetry: 'This request failed. You can try it again.',
+      workEnded:
+        'The work for this request started and then stopped. It cannot continue from there, so make a new request.',
       history: 'Nothing to decide here.',
     },
     status: {
@@ -192,9 +194,14 @@ const messages = {
       retry_limit_reached: 'It was already tried 3 times by hand. Fix the cause first.',
       delivery_not_failed: 'This event has not failed.',
       delivery_details_erased: 'The event details were erased, so it cannot be sent again.',
+      delivery_sent_again: 'This event was already sent again. Look at the newest delivery.',
+      client_updates_off: 'The client no longer gets this update, so it was not sent.',
+      client_address_invalid: 'The address in the client settings cannot be used. Correct it first.',
       request_decided_elsewhere: 'Decide this request on its own screen.',
       request_not_waiting: 'This request is no longer waiting.',
       request_not_failed: 'This request has not failed.',
+      request_work_ended:
+        'The work for this request has already ended. Trying again would not continue it, so make a new request.',
       label_not_stopped: 'This label is no longer stopped.',
       comms_operator_initiated_disabled: 'The communication policy does not allow manual messages.',
       comms_recipient_unavailable: 'No recipient is available for this shipment.',

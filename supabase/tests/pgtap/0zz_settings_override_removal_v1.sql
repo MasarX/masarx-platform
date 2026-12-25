@@ -20,6 +20,9 @@ INSERT INTO public.users (id, organization_id, email, full_name, user_type, acce
   ('5a170620-0a00-4000-8000-0000000000c2', '5a170620-0a00-4000-8000-000000000001', 'override-removal-c2@example.test', 'Client Admin Two', 'client_admin', 'client', '5a170620-0a00-4000-8000-000000000012', 'active'),
   ('5a170620-0a00-4000-8000-0000000000b1', '5a170620-0a00-4000-8000-000000000002', 'override-removal-b1@example.test', 'Other Ops', 'ops_admin', 'tenant', NULL, 'active');
 
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id, status) VALUES
+  ('5a170620-0a00-4000-8000-0000000000a4', '5a170620-0a00-4000-8000-000000000001', 'override-removal-a4@example.test', 'Owner', 'super_admin', 'tenant', NULL, 'active');
+
 -- Runs one statement as a signed-in person, or as anon, and gives back its JSON or the refusal.
 CREATE FUNCTION pg_temp.ask(p_who text, p_sql text) RETURNS jsonb LANGUAGE plpgsql AS $f$
 DECLARE v_result jsonb; v_id text := '5a170620-0a00-4000-8000-0000000000' || p_who;
@@ -109,6 +112,36 @@ SELECT is(pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L
 SELECT ok(NOT pg_temp.kept('workflow_binding_policy', pg_temp.id('01')), 'then the value is gone');
 SELECT is((SELECT scope_type FROM public.resolve_settings_row('workflow_binding_policy', 'tenant', pg_temp.id('01'))), 'global', 'and the default applies');
 SELECT ok(pg_temp.kept('workflow_binding_policy', pg_temp.id('02')), 'another organization keeps its value');
+
+-- A removal is about the value that was there when it was asked for.
+CREATE FUNCTION pg_temp.approve(p_version text, p_key text) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L, %L, %L, %L::jsonb, %L))',
+    (SELECT t.id FROM public.tasks t WHERE t.resource_id = p_version::uuid), 'completed', 'fine', '{"action_kind":"approve"}', p_key));
+$f$;
+SELECT public.upsert_settings_value_v1('workflow_binding_policy', 'tenant', pg_temp.id('01'), '{"version":1,"bindings":{}}', 'pgtap', 1, 'first');
+SELECT set_config('x.old', pg_temp.remove('a1', 'workflow_binding_policy', 'tenant', pg_temp.id('01'))->>'settings_version_id', true);
+SELECT public.upsert_settings_value_v1('workflow_binding_policy', 'tenant', pg_temp.id('01'), '{"version":2,"bindings":{}}', 'pgtap', 1, 'newer');
+SELECT is(pg_temp.approve(current_setting('x.old'), 'override-removal-stale')->>'error', 'settings_override_changed', 'approving an old request does not take away a newer value');
+SELECT is((SELECT cached_value->>'version' FROM public.settings WHERE category = 'workflow_binding_policy' AND scope_hash = pg_temp.id('01')), '2', 'the newer value stays');
+SELECT ok((SELECT status NOT IN ('completed', 'rejected') FROM public.tasks WHERE resource_id = current_setting('x.old')::uuid), 'and the task stays open, to be refused');
+SELECT set_config('x.new', pg_temp.remove('a1', 'workflow_binding_policy', 'tenant', pg_temp.id('01'))->>'settings_version_id', true);
+SELECT isnt(current_setting('x.new'), current_setting('x.old'), 'the newer value can be asked about on its own');
+SELECT is(pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L, %L, %L, %L::jsonb, %L))', (SELECT id FROM public.tasks WHERE resource_id = current_setting('x.old')::uuid),
+  'rejected', 'old', '{"action_kind":"reject"}', 'override-removal-refuse'))->>'error', NULL, 'the old request can be refused');
+SELECT is(pg_temp.approve(current_setting('x.new'), 'override-removal-new')->>'error', NULL, 'and the new one approved');
+SELECT ok(NOT pg_temp.kept('workflow_binding_policy', pg_temp.id('01')), 'which takes the value away');
+
+-- Settings of the organization that check their value on every write
+SELECT public.upsert_settings_value_v1(c, 'tenant', pg_temp.id('01'), v::jsonb, 'pgtap', 1, 'fixture')
+FROM (VALUES ('tenant_currency', '{"iso_code":"AED"}'), ('tenant_default_timezone', '{"iana":"Asia/Dubai"}'), ('organization_sign_in_policy', '{"allowed_email_domains":["example.test"]}')) x(c, v);
+SELECT is(public.organization_currency_v1(pg_temp.id('01')), 'AED', 'the organization has its own currency');
+SELECT is(pg_temp.remove(CASE WHEN c = 'organization_sign_in_policy' THEN 'a4' ELSE 'a1' END, c, 'tenant', pg_temp.id('01'))->>'outcome', 'removed', c || ' can be removed')
+FROM unnest(ARRAY['tenant_currency', 'tenant_default_timezone', 'organization_sign_in_policy']) c;
+SELECT is((SELECT scope_type FROM public.resolve_settings_row(c, 'tenant', pg_temp.id('01'))), 'global', c || ' follows the platform again')
+FROM unnest(ARRAY['tenant_currency', 'tenant_default_timezone', 'organization_sign_in_policy']) c;
+SELECT is(public.organization_currency_v1(pg_temp.id('01')), public.organization_currency_v1(NULL), 'new amounts use the platform currency');
+SELECT is((SELECT count(*)::int FROM public.settings_versions WHERE scope_hash = pg_temp.id('01') AND category = 'tenant_currency' AND effective_until IS NULL), 0, 'no version of the old currency stays open');
+SELECT lives_ok($$SELECT public.upsert_settings_value_v1('tenant_currency', 'tenant', pg_temp.id('01'), '{"iso_code":"EGP"}', 'pgtap', 1, 'again')$$, 'and a currency can be chosen again');
 
 SELECT is(pg_temp.remove('anon', 'client_webhook_policy', 'client', pg_temp.id('12'))->>'code', '42501', 'anon is refused');
 SELECT is(has_function_privilege('authenticated', 'public.settings_override_end_v1(uuid,uuid)', 'EXECUTE'), FALSE, 'the step that ends a value is closed to people');

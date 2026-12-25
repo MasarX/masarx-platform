@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(59);
+SELECT plan(72);
 
 CREATE FUNCTION pg_temp.act_as(p_user uuid, p_role text DEFAULT 'authenticated')
 RETURNS void LANGUAGE plpgsql AS $$
@@ -84,6 +84,23 @@ SELECT throws_ok(format('SELECT api.decide_driver_withdrawal_v1(%L, ''approve'',
 SELECT throws_ok(format('SELECT api.transition_task_v1(%L, ''completed'', NULL, ''{}'', ''sneak'')', t1), '42501', 'driver_withdrawal_finance_decision_required', 'the shared task action cannot finish a request') FROM f;
 SELECT throws_ok(format('SELECT api.transition_task_v1(%L, ''rejected'', NULL, ''{}'', ''sneak2'')', t1), '42501', 'driver_withdrawal_finance_decision_required', 'nor refuse it') FROM f;
 
+-- Not even a server function may write the decision, or change what was asked for.
+RESET ROLE;
+SELECT throws_ok(format('UPDATE public.tasks SET %s WHERE id = %L', change, t1), '42501', 'driver_withdrawal_finance_decision_required', what || ' cannot be changed')
+FROM f, LATERAL (VALUES ('the decision', $$metadata = metadata || '{"withdrawal_decision":"approved"}'$$),
+  ('the payout', $$metadata = metadata || '{"payout_finance_event_id":"x"}'$$), ('the payment reference', $$metadata = metadata || '{"payment_reference":"x"}'$$),
+  ('the amount', $$metadata = metadata || '{"requested_amount":1}'$$), ('the currency', $$metadata = metadata - 'currency'$$),
+  ('the driver', format('resource_id = %L', finance)), ('the cancel time', 'canceled_at = now()')) v(what, change);
+SELECT lives_ok(format('UPDATE public.tasks SET priority = 5, assigned_to = %L, metadata = metadata || %L WHERE id = %L', finance, '{"note":"x"}', t1), 'other details can be changed') FROM f;
+SELECT throws_ok(format('SELECT public.create_task_as_service_v1(%L)', jsonb_build_object('task_type_key', 'wallet_withdrawal_request', 'resource_type', 'user',
+  'resource_id', driver, 'idempotency_key', 'preset-' || k, 'actor_system', 'pgtap', 'context', jsonb_build_object('organization_id', org),
+  'metadata', jsonb_build_object('requested_amount', 5, 'currency', 'SAR', k, 'approved'))), '42501', 'driver_withdrawal_finance_decision_required', 'a new request cannot carry ' || k)
+FROM f, unnest(ARRAY['withdrawal_decision', 'payout_finance_event_id', 'payment_reference']) k;
+SELECT is((SELECT count(*) FROM public.tasks t, f WHERE t.organization_id = f.org AND t.task_type_key = 'wallet_withdrawal_request'), 1::bigint, 'and none is made');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act_as(driver) FROM f;
+SELECT lives_ok(format('SELECT api.transition_task_v1(%L, ''in_progress'', NULL, ''{"withdrawal_decision":"approved"}'', ''sneak3'')', t1), 'starting the task is allowed') FROM f;
+
 -- Who may see and decide
 SELECT pg_temp.act_as(outsider) FROM f;
 SELECT is(api.ui_list_driver_withdrawals_v1()->>'total', '0', 'another tenant sees none');
@@ -139,7 +156,9 @@ SELECT api.adjust_driver_wallet_v1(driver, 'in', 10, 'SAR', 'Top up', 'credit2')
 SELECT pg_temp.act_as(NULL, 'anon');
 SELECT throws_ok('SELECT api.ui_list_driver_withdrawals_v1()', '42501', NULL, 'a caller without a user is refused');
 RESET ROLE;
+SELECT set_config('app.driver_withdrawal_task_id', t2::text, true) FROM f;
 UPDATE public.tasks SET resource_id = f.finance FROM f WHERE tasks.id = f.t2;
+SELECT set_config('app.driver_withdrawal_task_id', '', true);
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act_as(finance) FROM f;
 SELECT throws_ok(format('SELECT api.decide_driver_withdrawal_v1(%L, ''approve'', ''own'')', t2), '42501', 'driver_withdrawal_own_request', 'finance staff cannot decide their own request') FROM f;

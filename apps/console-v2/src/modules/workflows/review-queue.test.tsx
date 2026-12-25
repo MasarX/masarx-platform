@@ -636,6 +636,43 @@ describe('ReviewQueueModule', () => {
     }
   });
 
+  it('offers only active staff when assigning a task', async () => {
+    const user = userEvent.setup();
+    const realTasks = apiMod.listTasks;
+    const realList = apiMod.ui_list_resource_v1;
+    const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) =>
+      (await realTasks(filters)).map((row) => (row.id === 'tsk_2902' ? { ...row, status: 'open', assigned_to: null } : row)),
+    );
+    const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const result = await realList(resource, opts);
+      if (resource !== 'users') return result;
+      const person = (id: string, status: string, access_scope_type: string) => ({
+        id, status, access_scope_type, full_name: id, email: `${id}@example.test`,
+      });
+      return {
+        ...result,
+        rows: [
+          person('client-person', 'active', 'client'),
+          person('sender-person', 'active', 'sender'),
+          person('left-person', 'suspended', 'tenant'),
+          person('staff-person', 'active', 'tenant'),
+        ],
+      } as typeof result;
+    });
+    try {
+      await mountAndWait();
+      await activateTask(user, 'TSK-2902');
+      const assignButton = screen.getByRole('button', { name: /^\+ Assign$/i });
+      await waitFor(() => expect(assignButton).toBeEnabled());
+      await user.click(assignButton);
+      const picker = screen.getByRole('combobox', { name: /Assign review task user/i });
+      expect(within(picker).getAllByRole('option').map((option) => (option as HTMLOptionElement).value)).toEqual(['staff-person']);
+    } finally {
+      tasksSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+  });
+
   it('renders only the row-driven allowed_actions for the active task (no hardcoded matrix)', async () => {
     const user = userEvent.setup();
     await mountAndWait();

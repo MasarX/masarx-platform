@@ -371,7 +371,8 @@ REVOKE ALL ON FUNCTION public.resolve_fieldops_wallet_v1(text, jsonb) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.resolve_fieldops_wallet_v1(text, jsonb) TO authenticated, service_role;
 
 -- Anyone with tasks.complete, the driver included, could close or cancel these tasks through the shared task
--- actions. Only the finance decision below may finish one.
+-- actions, and a task made or edited with a decision in its metadata would count as approved or paid. Only the finance
+-- decision below may finish one, record a decision, or change the driver, the amount or the currency.
 CREATE FUNCTION public.guard_driver_withdrawal_task_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -380,12 +381,21 @@ SET search_path TO public, pg_temp
 AS $function$
 DECLARE
   v_final constant text[] := ARRAY['completed', 'rejected', 'canceled', 'cancelled'];
+  v_decision constant text[] := ARRAY['withdrawal_decision', 'withdrawal_decided_at', 'withdrawal_decided_by',
+    'payment_reference', 'payout_finance_event_id'];
+  v_decided boolean := COALESCE(NEW.metadata ?| v_decision, false) OR NEW.status = ANY(v_final) OR NEW.canceled_at IS NOT NULL;
 BEGIN
-  IF (NEW.status = ANY(v_final) OR OLD.status = ANY(v_final) OR NEW.task_type_id IS DISTINCT FROM OLD.task_type_id)
-     AND (NEW.status, NEW.task_type_id) IS DISTINCT FROM (OLD.status, OLD.task_type_id)
+  IF TG_OP = 'UPDATE' THEN
+    v_decided := (NEW.status IS DISTINCT FROM OLD.status AND (NEW.status = ANY(v_final) OR OLD.status = ANY(v_final)))
+      OR (NEW.task_type_id, NEW.organization_id, NEW.resource_type, NEW.resource_id, NEW.canceled_at)
+        IS DISTINCT FROM (OLD.task_type_id, OLD.organization_id, OLD.resource_type, OLD.resource_id, OLD.canceled_at)
+      OR EXISTS (SELECT 1 FROM unnest(v_decision || ARRAY['requested_amount', 'currency']) k
+        WHERE NEW.metadata->k IS DISTINCT FROM OLD.metadata->k);
+  END IF;
+  IF v_decided
      AND COALESCE(current_setting('app.driver_withdrawal_task_id', true), '') IS DISTINCT FROM NEW.id::text
-     AND EXISTS (SELECT 1 FROM public.task_types tt
-       WHERE tt.id IN (OLD.task_type_id, NEW.task_type_id) AND tt.key = 'wallet_withdrawal_request') THEN
+     AND EXISTS (SELECT 1 FROM public.task_types tt WHERE tt.key = 'wallet_withdrawal_request'
+       AND (tt.id = NEW.task_type_id OR (TG_OP = 'UPDATE' AND tt.id = OLD.task_type_id))) THEN
     RAISE EXCEPTION 'driver_withdrawal_finance_decision_required' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
@@ -393,8 +403,8 @@ END;
 $function$;
 REVOKE ALL ON FUNCTION public.guard_driver_withdrawal_task_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE TRIGGER trg_tasks_guard_driver_withdrawal_v1
-  BEFORE UPDATE OF status, task_type_id ON public.tasks
-  FOR EACH ROW EXECUTE FUNCTION public.guard_driver_withdrawal_task_v1();
+  BEFORE INSERT OR UPDATE OF status, task_type_id, organization_id, resource_type, resource_id, canceled_at, metadata
+  ON public.tasks FOR EACH ROW EXECUTE FUNCTION public.guard_driver_withdrawal_task_v1();
 
 -- Open requests first with the driver's current wallet, then the newest finished ones.
 CREATE FUNCTION public.ui_list_driver_withdrawals_v1(p_limit integer DEFAULT 500)

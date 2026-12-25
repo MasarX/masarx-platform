@@ -87,7 +87,9 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
   const identity = useIdentity();
   const canWrite = identity.hasCapability(CAP.REQUESTS_WRITE) && !identity.isPortalUser();
   const canCancel = canWrite && row.status === 'pending' && !isDecidedElsewhere(row.event_type);
-  const canRetry = canWrite && row.status === 'failed';
+  // Once its work has started, a request cannot be tried again: the server never restarts an ended run.
+  const workEnded = row.status === 'failed' && Boolean(row.workflow_run_id);
+  const canRetry = canWrite && row.status === 'failed' && !workEnded;
   const [confirming, setConfirming] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const cancel = useWorkAction(() => cancelRequest(row.id, cancelReason), onClose);
@@ -221,7 +223,9 @@ function RequestPanel({ row, onClose }: { row: RequestRow; onClose: () => void }
                   ? 'backgroundWork.request.canCancel'
                   : canRetry
                     ? 'backgroundWork.request.canRetry'
-                    : 'backgroundWork.request.history',
+                    : workEnded
+                      ? 'backgroundWork.request.workEnded'
+                      : 'backgroundWork.request.history',
           )}
         </p>
       )}

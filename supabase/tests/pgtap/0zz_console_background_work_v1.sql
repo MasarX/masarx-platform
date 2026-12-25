@@ -3,14 +3,14 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(115);
+SELECT plan(137);
 
 CREATE TEMP TABLE bw_id (key text PRIMARY KEY, id uuid NOT NULL DEFAULT gen_random_uuid()) ON COMMIT DROP;
 INSERT INTO bw_id (key) SELECT unnest(ARRAY['org', 'other_org', 'platform_org', 'client', 'other_client', 'far_client',
   'sender', 'other_sender', 'recipient', 'shipment', 'other_shipment', 'far_shipment', 'provider', 'far_provider',
   'mapping', 'far_mapping', 'source', 'far_source', 'template', 'route_run', 'owner', 'ops', 'driver', 'client_admin',
   'sender_user', 'far_owner', 'platform', 'msg_failed', 'msg_sent', 'msg_other_client', 'msg_far', 'msg_alert',
-  'msg_bounced', 'hook_failed', 'hook_far', 'evt_wait', 'evt_failed', 'evt_far', 'evt_settings', 'lbl_failed', 'lbl_live',
+  'msg_bounced', 'hook_failed', 'hook_far', 'hook_again', 'hook_third', 'msg_code', 'msg_marker', 'evt_wait', 'evt_failed', 'evt_far', 'evt_run', 'evt_same', 'evt_resource', 'evt_settings', 'lbl_failed', 'lbl_live',
   'lbl_stuck', 'inbox', 'far_inbox']);
 GRANT SELECT ON bw_id TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT id FROM bw_id WHERE key = $1 $$;
@@ -154,6 +154,19 @@ SELECT is(pg_temp.call_as('owner', 'ui_send_message_again_v1', jsonb_build_objec
 UPDATE public.outbound_calls SET context = context || '{"resend_count":3}' WHERE id = pg_temp.i('msg_bounced');
 SELECT is(pg_temp.call_as('owner', 'ui_send_message_again_v1', jsonb_build_object('message_id', pg_temp.i('msg_bounced')))
   #>> '{error,code}', 'retry_limit_reached', 'the third repeat is the last');
+-- The pickup code of a hub is filled in when the message leaves. What is stored holds a marker.
+INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, body, status, retry_count, shipment_id, context)
+SELECT pg_temp.i(m.key), 'comms_sms', 'provider', pg_temp.i('provider'), 'POST', 'https://messages.example.com/send', m.body,
+  'permanently_failed', 3, pg_temp.i('shipment'), m.context
+FROM (VALUES ('msg_code', jsonb_build_object('message_text', 'Your pickup code'), '{"source":"fieldops_hub_pickup"}'::jsonb),
+  ('msg_marker', jsonb_build_object('text', 'Code __FIELDOPS_' || 'HUB_PICKUP_CODE__'), jsonb_build_object('template_id', pg_temp.i('template')))
+) m(key, body, context);
+SELECT is(pg_temp.call_as('owner', 'ui_send_message_again_v1', jsonb_build_object('message_id', pg_temp.i(m)))
+  #>> '{error,code}', 'message_cannot_be_repeated', m || ' is not sent again') FROM unnest(ARRAY['msg_code', 'msg_marker']) m;
+SELECT is(pg_temp.row_of(pg_temp.call_as('owner', 'ui_list_messages_v1'), m)->'can_send_again', 'false'::jsonb, m || ' is not offered')
+FROM unnest(ARRAY['msg_code', 'msg_marker']) m;
+SELECT is((SELECT count(*)::int FROM public.outbound_calls WHERE context->>'resend_of' IN (pg_temp.i('msg_code')::text, pg_temp.i('msg_marker')::text)),
+  0, 'no message leaves with a marker in it');
 SELECT throws_ok(format($$SELECT pg_temp.call_as('owner', 'ui_send_message_again_v1', %L)$$,
   jsonb_build_object('message_id', pg_temp.i('hook_failed'))), '42501', NULL, 'an event is not a message');
 
@@ -177,10 +190,50 @@ FROM unnest(ARRAY['driver', 'sender_user']) who;
 SELECT throws_ok(format($$SELECT pg_temp.call_as(%L, 'ui_retry_webhook_delivery_v1', %L)$$, who,
   jsonb_build_object('delivery_id', pg_temp.i('hook_failed'))), '42501', NULL, who || ' cannot retry the event')
 FROM unnest(ARRAY['driver', 'client_admin', 'sender_user', 'far_owner']) who;
+-- A retry follows the client's settings of today.
+CREATE FUNCTION pg_temp.retry(p_key text) RETURNS text LANGUAGE sql AS $$
+  SELECT COALESCE(r->>'status', r #>> '{error,code}')
+  FROM pg_temp.call_as('ops', 'ui_retry_webhook_delivery_v1', jsonb_build_object('delivery_id', pg_temp.i(p_key))) r
+$$;
+CREATE FUNCTION pg_temp.updates(p_scope text, p_key text, p_policy jsonb) RETURNS void LANGUAGE sql AS $$
+  SELECT public.upsert_settings_value_v1('client_webhook_policy', p_scope, pg_temp.i(p_key), '{"version":1}' || p_policy, 1, 'Synthetic')
+$$;
+SELECT is(pg_temp.retry('hook_failed'), 'client_updates_off', 'a client without updates gets no retry');
+SELECT pg_temp.updates('client', 'client', '{"enabled":true,"url":"https://10.0.0.1/hook"}');
+SELECT is(pg_temp.retry('hook_failed'), 'client_address_invalid', 'an address that cannot be used is named');
+SELECT pg_temp.updates('client', 'client', '{"enabled":true,"url":"https://client.example.com/new","filter":{"mode":"allowlist","statuses":["pending"]}}');
+SELECT is(pg_temp.retry('hook_failed'), 'client_updates_off', 'a status the client no longer wants is not sent');
+SELECT is((SELECT status FROM public.outbound_calls WHERE id = pg_temp.i('hook_failed')), 'permanently_failed', 'a refused retry changes nothing');
+SELECT pg_temp.updates('client', 'client', '{"enabled":true,"url":"https://client.example.com/new"}');
+
+-- The client asked for the same event from the Portal, which made a new call.
+INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, body, status, retry_count, shipment_id, context)
+VALUES (pg_temp.i('hook_again'), 'client_webhook', 'client', pg_temp.i('client'), 'POST', 'https://client.example.com/new', '{}', 'permanently_failed', 3,
+  pg_temp.i('shipment'), jsonb_build_object('retry_of', pg_temp.i('hook_failed'))),
+  (pg_temp.i('hook_third'), 'client_webhook', 'client', pg_temp.i('client'), 'POST', 'https://client.example.com/new', '{}', 'pending', 0,
+  pg_temp.i('shipment'), jsonb_build_object('retry_of', pg_temp.i('hook_again')));
+SELECT is(pg_temp.retry(h), 'delivery_sent_again', h || ' is not sent while a later delivery is waiting') FROM unnest(ARRAY['hook_failed', 'hook_again']) h;
+UPDATE public.outbound_calls SET status = 'completed' WHERE id = pg_temp.i('hook_third');
+SELECT is(pg_temp.retry(h), 'delivery_sent_again', h || ' is not sent after a later delivery arrived') FROM unnest(ARRAY['hook_failed', 'hook_again']) h;
+SELECT is(pg_temp.row_of(pg_temp.call_as('ops', 'ui_list_webhook_deliveries_v1', '{"direction":"sent"}'), h)->'can_retry', 'false'::jsonb, h || ' is not offered')
+FROM unnest(ARRAY['hook_failed', 'hook_again']) h;
+UPDATE public.outbound_calls SET status = 'permanently_failed', retry_count = 3 WHERE id = pg_temp.i('hook_third');
+SELECT is(pg_temp.row_of(pg_temp.call_as('ops', 'ui_list_webhook_deliveries_v1', '{"direction":"sent"}'), 'hook_failed')->'can_retry', 'true'::jsonb,
+  'when every delivery failed it is offered again');
+
+-- The most exact rule wins, as it did when the event was made: here the one of the sender.
+SELECT pg_temp.updates('sender', 'sender', '{"enabled":true,"url":"https://sender.example.com/new","method":"PUT","headers":{"x-shop":"two"},"auth":{"mode":"bearer_token_header"}}');
+UPDATE public.outbound_calls SET headers = '{"x-shop":"one"}', context = context || '{"auth":{"mode":"api_key_header"},"edge_dispatch":{"url":"https://messages.example.com/send"}}'
+WHERE id = pg_temp.i('hook_failed');
 SELECT is(pg_temp.call_as('ops', 'ui_retry_webhook_delivery_v1', jsonb_build_object('delivery_id', pg_temp.i('hook_failed')))->>'status',
   answer, answer || ' answers the press') FROM (VALUES (1, 'waiting'), (2, 'already_waiting')) v(n, answer) ORDER BY n;
 SELECT results_eq($$SELECT status, retry_count, max_retries FROM public.outbound_calls WHERE id = pg_temp.i('hook_failed')$$,
   $$VALUES ('pending', 3, 4)$$, 'the event gets one more try');
+SELECT is((SELECT jsonb_build_object('url', url, 'method', method, 'headers', headers, 'auth', context->'auth', 'old', context->'edge_dispatch')
+    FROM public.outbound_calls WHERE id = pg_temp.i('hook_failed')),
+  '{"url":"https://sender.example.com/new","method":"PUT","headers":{"content-type":"application/json","x-shop":"two"},
+    "auth":{"mode":"bearer_token_header"},"old":null}'::jsonb, 'with the address, headers and sign-in of today');
+SELECT is(pg_temp.retry('hook_again'), 'delivery_sent_again', 'and nothing else of the same event is sent beside it');
 SELECT is((SELECT count(*)::int FROM public.decision_log WHERE decision_point = 'ui_retry_webhook_delivery_v1'), 1, 'one retry is recorded');
 UPDATE public.outbound_calls SET status = 'permanently_failed', context = context || '{"manual_retry_count":3}' WHERE id = pg_temp.i('hook_failed');
 SELECT is(pg_temp.call_as('ops', 'ui_retry_webhook_delivery_v1', jsonb_build_object('delivery_id', pg_temp.i('hook_failed')))
@@ -278,6 +331,25 @@ SELECT ok(jsonb_array_length(pg_temp.background_as('platform')->'jobs') > 20
   AND (pg_temp.queue_of(pg_temp.background_as('platform'), 'requests')->>'failed')::int >= 2, 'the platform team sees jobs and every tenant''s counts');
 SELECT throws_ok(format($$SELECT pg_temp.background_as(%L)$$, who), '42501', NULL, who || ' cannot read the counts')
 FROM unnest(ARRAY['driver', 'client_admin', 'sender_user']) who;
+
+-- A run that ended is never started again, so a request whose work failed stays in the failed list.
+SELECT set_config('x.template', (SELECT id::text FROM public.workflow_templates WHERE name = 'shipment_resort_v1'), true);
+SELECT public.upsert_tenant_domain_event_policy(pg_temp.i('org'), jsonb_build_object('shipment.synthetic',
+  jsonb_build_object('workflow_template_id', current_setting('x.template'))));
+INSERT INTO public.domain_events (id, organization_id, event_type, resource_type, resource_id, status, payload) VALUES
+  (pg_temp.i('evt_run'), pg_temp.i('org'), 'shipment.synthetic', 'shipment', pg_temp.i('evt_resource'), 'pending', '{}');
+SELECT set_config('app.force_worker', 'domain_events_worker', true);
+SELECT public.run_domain_events_worker();
+SELECT set_config('app.force_worker', '', true);
+SELECT is((SELECT status FROM public.domain_events WHERE id = pg_temp.i('evt_run')), 'processing', 'the worker starts the work');
+UPDATE public.workflow_runs SET workflow_status = 'failed', failure_reason = 'x' WHERE id = (SELECT workflow_run_id FROM public.domain_events WHERE id = pg_temp.i('evt_run'));
+INSERT INTO public.domain_events (id, organization_id, event_type, resource_type, resource_id, status, error_reason, payload) VALUES
+  (pg_temp.i('evt_same'), pg_temp.i('org'), 'shipment.synthetic', 'shipment', pg_temp.i('evt_resource'), 'failed', 'x', '{}');
+SELECT is(pg_temp.call_as('owner', 'ui_retry_request_v1', jsonb_build_object('request_id', pg_temp.i(e))) #>> '{error,code}',
+  'request_work_ended', e || ' is refused: its run has ended') FROM unnest(ARRAY['evt_run', 'evt_same']) e;
+SELECT is((SELECT string_agg(DISTINCT status, ',') FROM public.domain_events WHERE id IN (pg_temp.i('evt_run'), pg_temp.i('evt_same'))),
+  'failed', 'and stays in the failed list');
+DELETE FROM public.domain_events WHERE id IN (pg_temp.i('evt_run'), pg_temp.i('evt_same'));
 
 SELECT ok(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND has_function_privilege('authenticated', p.oid, 'EXECUTE'),
   p.oid::regprocedure || ' is closed to anon')

@@ -19,6 +19,8 @@ const messages = {
       inUse:
         'Received requests still refer to this setting, so it cannot be removed. Change its values instead.',
       notRemovable: 'This setting has no default to go back to.',
+      changed:
+        'This setting has changed since. Refuse the old request, then ask again if it is still needed.',
       denied: 'You do not have permission to make this change.',
       other: 'The setting could not be removed. Nothing changed. Try again.',
     },
