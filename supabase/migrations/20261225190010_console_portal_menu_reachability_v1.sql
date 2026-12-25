@@ -53,7 +53,7 @@ DECLARE
      "item": {"id": "portal-cash-on-delivery", "href": "/portal/resources/cod_entries", "icon": "wallet", "label": "Cash on delivery", "label_ar": "الدفع عند الاستلام", "resource": "cod_entries", "capability": "cod.read", "menu_scopes": []}},
     {"app": "portal", "section": {"id": "shipments", "label": "Shipments", "label_ar": "الشحنات"}, "after": "portal-labels",
      "item": {"id": "portal-money", "href": "/portal/money", "icon": "wallet", "label": "Money", "label_ar": "الماليات", "capability": "client_statements.read", "menu_scopes": ["sender", "client"]}},
-    {"app": "portal", "section": {"id": "support", "label": "Support", "label_ar": "الدعم"}, "after": null,
+    {"app": "portal", "section": {"id": "support", "label": "Support", "label_ar": "الدعم"}, "after": "portal-help",
      "item": {"id": "portal-support-requests", "href": "/portal/help/requests", "icon": "inbox", "label": "Support requests", "label_ar": "طلبات الدعم", "capability": "support.read", "menu_scopes": ["sender", "client"]}}
   ]$json$::jsonb;
   v_row record;

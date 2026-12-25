@@ -24,10 +24,15 @@ SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path TO public, extensions, pg_temp;
 
 INSERT INTO public.lookup_values (lookup_definition_id, value, label, description, status, metadata)
-SELECT ld.id, 'comms.write', 'Comms Write',
-       'Queue a message to a shipment''s recipient when the organization allows messages sent by staff.',
-       'active', '{"resource":"comms","action":"write"}'::jsonb
+SELECT ld.id, added.key, added.label, added.description, 'active', added.metadata
   FROM public.lookup_definitions ld
+ CROSS JOIN (VALUES
+   ('comms.write', 'Comms Write',
+    'Queue a message to a shipment''s recipient when the organization allows messages sent by staff.',
+    '{"resource":"comms","action":"write"}'::jsonb),
+   ('requests.write', 'Requests Write', 'Cancel a waiting background request or try a failed one again.',
+    '{"resource":"requests","action":"write"}'::jsonb)
+ ) AS added(key, label, description, metadata)
  WHERE ld.category = 'rbac_permission'
 ON CONFLICT (lookup_definition_id, value) DO NOTHING;
 
@@ -36,7 +41,7 @@ SELECT template.id, permission.id, jsonb_build_object('seed', TRUE, 'source', 'c
   FROM public.rbac_role_templates template
   JOIN public.lookup_definitions definition ON definition.category = 'rbac_permission'
   JOIN public.lookup_values permission ON permission.lookup_definition_id = definition.id
-   AND permission.organization_id IS NULL AND permission.value = 'comms.write'
+   AND permission.organization_id IS NULL AND permission.value IN ('comms.write', 'requests.write')
  WHERE template.key = 'super_admin'
 ON CONFLICT (role_template_id, permission_id) DO NOTHING;
 
@@ -52,7 +57,8 @@ DECLARE
   ]$json$::jsonb;
   v_known CONSTANT jsonb := $json$[
     {"key": "insights.read", "label": "Insights read"},
-    {"key": "comms.write", "label": "Comms write"}
+    {"key": "comms.write", "label": "Comms write"},
+    {"key": "requests.write", "label": "Requests write"}
   ]$json$::jsonb;
   v_policy record;
 BEGIN

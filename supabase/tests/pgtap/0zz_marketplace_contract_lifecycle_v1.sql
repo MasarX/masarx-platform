@@ -254,7 +254,8 @@ BEGIN
 
   FOR item IN SELECT * FROM (VALUES
     (1, '{"amount":100,"currency":"SAR"}'::jsonb), (2, '{"total_amount":"200","currency":"sar"}'), (3, '{"amount":900,"currency":"USD"}'),
-    (4, '{"amount":7,"currency":"SAR","rate_basis":"shipment"}'), (5, '{"amount":"soon","currency":"SAR"}'), (6, '{"amount":300,"total_amount":999}')
+    (4, '{"amount":7,"currency":"SAR","rate_basis":"shipment"}'), (5, '{"amount":"soon","currency":"SAR"}'), (6, '{"amount":300,"total_amount":999}'),
+    (7, '{"amount":150,"currency":"SAR"}'), (8, '{"amount":250,"currency":"SAR"}')
   ) AS p(n, pricing) LOOP
     supplier := gen_random_uuid();
     INSERT INTO public.organizations (id, name, slug) VALUES (supplier, 'Price ' || item.n, 'price-' || supplier);
@@ -276,8 +277,8 @@ BEGIN
 
   SET LOCAL ROLE authenticated;
   seen := api.marketplace_pricing_suggestion_v1('capacity_block')->'observations';
-  RETURN NEXT is(seen, '{"offer_count":3,"average_total_amount":200.00,"currency":"SAR","rate_basis":null}'::jsonb,
-    'three suppliers make an average, in one currency and for one unit');
+  RETURN NEXT is(seen, '{"offer_count":5,"average_total_amount":200.00,"currency":"SAR","rate_basis":null}'::jsonb,
+    'five offers make an average, in one currency and for one unit');
   PERFORM pg_temp.act_as(buyer_user);
   seen := api.marketplace_pricing_suggestion_v1('capacity_block', '{}', '{"currency":"usd"}')->'observations';
   RETURN NEXT is(seen, '{"offer_count":1,"average_total_amount":900.00,"currency":"USD","rate_basis":null}'::jsonb, 'another currency is asked for by name');

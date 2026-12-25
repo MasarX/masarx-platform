@@ -208,122 +208,176 @@ GRANT EXECUTE ON FUNCTION api.unassign_task_v1(uuid, text, text) TO authenticate
 -- The tasks read hides metadata. Show the title, note and actions of tasks people wrote themselves.
 -- Same view with one column appended; replacing it keeps its existing grants.
 CREATE OR REPLACE VIEW api.tasks_controls_v1 WITH (security_invoker = true) AS
-WITH task_projection AS (
- SELECT
-   t.*,
-   CASE
-     WHEN t.resource_type = 'route_stop' AND stop_rr.id IS NOT NULL
-       THEN rs.planned_window_start_at
-     WHEN t.resource_type = 'route_run' AND direct_rr.id IS NOT NULL
-       THEN direct_rr.planned_start_at
-     ELSE NULL
-   END AS planned_at,
-   COALESCE(
-     NULLIF(t.metadata->>'area', ''),
-     NULLIF(t.metadata#>>'{address,district}', ''),
-     NULLIF(t.metadata#>>'{address,city}', ''),
-     NULLIF(t.metadata->>'city', ''),
-     ''
-   ) AS area,
-   COALESCE(
-     NULLIF(t.metadata->>'reference', ''),
-     NULLIF(t.metadata#>>'{customer,reference}', ''),
-     t.id::text
-   ) AS sort_code
- FROM public.tasks t
- LEFT JOIN public.route_stops rs
-   ON t.resource_type = 'route_stop'
-  AND t.resource_id = rs.id
-  AND t.organization_id = rs.organization_id
-  AND (t.client_id IS NULL OR t.client_id = rs.client_id)
- LEFT JOIN public.route_runs stop_rr
-   ON t.resource_type = 'route_stop'
-  AND stop_rr.id = rs.route_run_id
-  AND stop_rr.organization_id = rs.organization_id
-  AND public.route_run_actor_can_read_v1(stop_rr.organization_id, stop_rr.id, stop_rr.driver_user_id)
- LEFT JOIN public.route_runs direct_rr
-   ON t.resource_type = 'route_run'
-  AND t.resource_id = direct_rr.id
-  AND t.organization_id = direct_rr.organization_id
-  AND public.route_run_actor_can_read_v1(direct_rr.organization_id, direct_rr.id, direct_rr.driver_user_id)
- WHERE auth.role() = 'service_role'
-    OR (
-      public.user_has_capability_v1(
-        'tasks.read',
-        public.current_user_scope_type(),
-        public.current_user_scope_id()
-      )
-      AND (
-        public.is_platform_user()
-        OR (
-          public.current_user_scope_type() = 'tenant'
-          AND t.organization_id = public.current_user_org_id()
+ WITH task_projection AS (
+         SELECT t.id,
+            t.organization_id,
+            t.client_id,
+            t.sender_id,
+            t.task_type_id,
+            t.resource_type,
+            t.resource_id,
+            t.status,
+            t.status_reason,
+            t.priority,
+            t.queue_key,
+            t.assigned_to,
+            t.assigned_at,
+            t.sla_minutes,
+            t.sla_due_at,
+            t.started_at,
+            t.completed_at,
+            t.canceled_at,
+            t.workflow_run_id,
+            t.idempotency_key,
+            t.version,
+            t.metadata,
+            t.created_at,
+            t.updated_at,
+            t.task_type_key,
+            t.sla_breached_at,
+                CASE
+                    WHEN t.resource_type = 'route_stop'::text AND stop_rr.id IS NOT NULL THEN rs.planned_window_start_at
+                    WHEN t.resource_type = 'route_run'::text AND direct_rr.id IS NOT NULL THEN direct_rr.planned_start_at
+                    ELSE NULL::timestamp with time zone
+                END AS planned_at,
+            COALESCE(NULLIF(t.metadata ->> 'area'::text, ''::text), NULLIF(t.metadata #>> '{address,district}'::text[], ''::text), NULLIF(t.metadata #>> '{address,city}'::text[], ''::text), NULLIF(t.metadata ->> 'city'::text, ''::text), ''::text) AS area,
+            COALESCE(NULLIF(t.metadata ->> 'reference'::text, ''::text), NULLIF(t.metadata #>> '{customer,reference}'::text[], ''::text), t.id::text) AS sort_code
+           FROM public.tasks t
+             LEFT JOIN public.route_stops rs ON t.resource_type = 'route_stop'::text AND t.resource_id = rs.id AND t.organization_id = rs.organization_id AND (t.client_id IS NULL OR t.client_id = rs.client_id)
+             LEFT JOIN public.route_runs stop_rr ON t.resource_type = 'route_stop'::text AND stop_rr.id = rs.route_run_id AND stop_rr.organization_id = rs.organization_id AND public.route_run_actor_can_read_v1(stop_rr.organization_id, stop_rr.id, stop_rr.driver_user_id)
+             LEFT JOIN public.route_runs direct_rr ON t.resource_type = 'route_run'::text AND t.resource_id = direct_rr.id AND t.organization_id = direct_rr.organization_id AND public.route_run_actor_can_read_v1(direct_rr.organization_id, direct_rr.id, direct_rr.driver_user_id)
+          WHERE ( SELECT auth.role()) = 'service_role'::text OR ( SELECT public.user_has_capability_v1('tasks.read'::text, public.current_user_scope_type(), public.current_user_scope_id())) AND (( SELECT public.is_platform_user()) OR ( SELECT public.current_user_scope_type()) = 'tenant'::text AND t.organization_id = ( SELECT public.current_user_org_id()) OR ( SELECT public.current_user_scope_type()) = 'client'::text AND t.client_id = ( SELECT public.current_user_client_id()) OR ( SELECT public.current_user_scope_type()) = 'sender'::text AND t.sender_id = ( SELECT public.current_user_sender_id()))
+        ), classified AS (
+         SELECT task_projection.id,
+            task_projection.organization_id,
+            task_projection.client_id,
+            task_projection.sender_id,
+            task_projection.task_type_id,
+            task_projection.resource_type,
+            task_projection.resource_id,
+            task_projection.status,
+            task_projection.status_reason,
+            task_projection.priority,
+            task_projection.queue_key,
+            task_projection.assigned_to,
+            task_projection.assigned_at,
+            task_projection.sla_minutes,
+            task_projection.sla_due_at,
+            task_projection.started_at,
+            task_projection.completed_at,
+            task_projection.canceled_at,
+            task_projection.workflow_run_id,
+            task_projection.idempotency_key,
+            task_projection.version,
+            task_projection.metadata,
+            task_projection.created_at,
+            task_projection.updated_at,
+            task_projection.task_type_key,
+            task_projection.sla_breached_at,
+            task_projection.planned_at,
+            task_projection.area,
+            task_projection.sort_code,
+                CASE
+                    WHEN task_projection.planned_at IS NULL THEN 'later'::text
+                    WHEN task_projection.planned_at <= (statement_timestamp() + '01:00:00'::interval) THEN 'now'::text
+                    WHEN task_projection.planned_at::date = CURRENT_DATE THEN 'today'::text
+                    ELSE 'later'::text
+                END AS urgency
+           FROM task_projection
         )
-        OR (
-          public.current_user_scope_type() = 'client'
-          AND t.client_id = public.current_user_client_id()
-        )
-        OR (
-          public.current_user_scope_type() = 'sender'
-          AND t.sender_id = public.current_user_sender_id()
-        )
-      )
-    )
-), classified AS (
- SELECT task_projection.*,
-   CASE
-     WHEN planned_at IS NULL THEN 'later'
-     WHEN planned_at <= statement_timestamp() + INTERVAL '60 minutes' THEN 'now'
-     WHEN planned_at::date = CURRENT_DATE THEN 'today'
-     ELSE 'later'
-   END AS urgency
- FROM task_projection
-)
-SELECT classified.*,
- CASE classified.urgency WHEN 'now' THEN 0 WHEN 'today' THEN 1 ELSE 2 END AS urgency_order,
- jsonb_build_array(CASE classified.urgency WHEN 'now' THEN 0 WHEN 'today' THEN 1 ELSE 2 END,
-   -classified.priority::numeric, CASE WHEN classified.planned_at IS NULL THEN 1 ELSE 0 END,
-   COALESCE(extract(epoch FROM classified.planned_at),0), classified.sort_code, classified.id::text) AS smart_order,
- jsonb_build_array(-classified.priority::numeric, classified.sort_code, classified.id::text) AS sort_priority,
- jsonb_build_array(CASE WHEN classified.planned_at IS NULL THEN 1 ELSE 0 END,
-   COALESCE(extract(epoch FROM classified.planned_at),0), classified.sort_code, classified.id::text) AS sort_eta,
- jsonb_build_array(classified.area, classified.sort_code, classified.id::text) AS sort_area,
- CASE WHEN classified.urgency = 'now' THEN 1 ELSE 0 END AS urgency_now,
- CASE WHEN classified.urgency = 'today' THEN 1 ELSE 0 END AS urgency_today,
- CASE WHEN classified.urgency = 'later' THEN 1 ELSE 0 END AS urgency_later,
- NULLIF(btrim(COALESCE(classified.metadata->>'reference', classified.metadata#>>'{customer,reference}', '')), '') AS reference,
- CASE
-   WHEN classified.resource_type = 'route_stop' AND exposed_rr.id IS NOT NULL
-     THEN exposed_rs.stop_kind
-   ELSE NULL
- END AS stop_kind,
- CASE WHEN classified.task_type_key = 'dispatch_exception_review'
-     OR classified.metadata->>'source' = 'console_manual'
-   THEN NULLIF(btrim(classified.metadata->>'subject'), '') END AS subject,
- CASE WHEN classified.task_type_key = 'dispatch_exception_review'
-   THEN NULLIF(btrim(classified.metadata->>'dispatch_exception_reason'), '') END AS dispatch_exception_reason,
- CASE WHEN classified.task_type_key = 'dispatch_exception_review'
-     AND jsonb_typeof(classified.metadata->'allowed_ndr_actions') = 'array'
-   THEN classified.metadata->'allowed_ndr_actions'
-   WHEN classified.metadata->>'source' = 'console_manual'
-     AND jsonb_typeof(classified.metadata->'allowed_actions') = 'array'
-   THEN classified.metadata->'allowed_actions' END AS allowed_actions,
- CASE WHEN classified.task_type_key = 'dispatch_exception_review'
-     AND jsonb_typeof(classified.metadata->'evidence_required') = 'boolean'
-   THEN (classified.metadata->>'evidence_required')::boolean END AS evidence_required,
- CASE WHEN classified.metadata->>'source' = 'console_manual'
-   THEN NULLIF(btrim(classified.metadata->>'description'), '') END AS description
-FROM classified
-LEFT JOIN public.route_stops exposed_rs
-  ON classified.resource_type = 'route_stop'
- AND classified.resource_id = exposed_rs.id
- AND classified.organization_id = exposed_rs.organization_id
- AND (classified.client_id IS NULL OR classified.client_id = exposed_rs.client_id)
-LEFT JOIN public.route_runs exposed_rr
-  ON classified.resource_type = 'route_stop'
- AND exposed_rr.id = exposed_rs.route_run_id
- AND exposed_rr.organization_id = exposed_rs.organization_id
- AND public.route_run_actor_can_read_v1(exposed_rr.organization_id, exposed_rr.id, exposed_rr.driver_user_id);
+ SELECT classified.id,
+    classified.organization_id,
+    classified.client_id,
+    classified.sender_id,
+    classified.task_type_id,
+    classified.resource_type,
+    classified.resource_id,
+    classified.status,
+    classified.status_reason,
+    classified.priority,
+    classified.queue_key,
+    classified.assigned_to,
+    classified.assigned_at,
+    classified.sla_minutes,
+    classified.sla_due_at,
+    classified.started_at,
+    classified.completed_at,
+    classified.canceled_at,
+    classified.workflow_run_id,
+    classified.idempotency_key,
+    classified.version,
+    classified.metadata,
+    classified.created_at,
+    classified.updated_at,
+    classified.task_type_key,
+    classified.sla_breached_at,
+    classified.planned_at,
+    classified.area,
+    classified.sort_code,
+    classified.urgency,
+        CASE classified.urgency
+            WHEN 'now'::text THEN 0
+            WHEN 'today'::text THEN 1
+            ELSE 2
+        END AS urgency_order,
+    jsonb_build_array(
+        CASE classified.urgency
+            WHEN 'now'::text THEN 0
+            WHEN 'today'::text THEN 1
+            ELSE 2
+        END, - classified.priority::numeric,
+        CASE
+            WHEN classified.planned_at IS NULL THEN 1
+            ELSE 0
+        END, COALESCE(EXTRACT(epoch FROM classified.planned_at), 0::numeric), classified.sort_code, classified.id::text) AS smart_order,
+    jsonb_build_array(- classified.priority::numeric, classified.sort_code, classified.id::text) AS sort_priority,
+    jsonb_build_array(
+        CASE
+            WHEN classified.planned_at IS NULL THEN 1
+            ELSE 0
+        END, COALESCE(EXTRACT(epoch FROM classified.planned_at), 0::numeric), classified.sort_code, classified.id::text) AS sort_eta,
+    jsonb_build_array(classified.area, classified.sort_code, classified.id::text) AS sort_area,
+        CASE
+            WHEN classified.urgency = 'now'::text THEN 1
+            ELSE 0
+        END AS urgency_now,
+        CASE
+            WHEN classified.urgency = 'today'::text THEN 1
+            ELSE 0
+        END AS urgency_today,
+        CASE
+            WHEN classified.urgency = 'later'::text THEN 1
+            ELSE 0
+        END AS urgency_later,
+    NULLIF(btrim(COALESCE(classified.metadata ->> 'reference'::text, classified.metadata #>> '{customer,reference}'::text[], ''::text)), ''::text) AS reference,
+        CASE
+            WHEN classified.resource_type = 'route_stop'::text AND exposed_rr.id IS NOT NULL THEN exposed_rs.stop_kind
+            ELSE NULL::text
+        END AS stop_kind,
+        CASE
+            WHEN classified.task_type_key = 'dispatch_exception_review'::text OR (classified.metadata ->> 'source'::text) = 'console_manual'::text THEN NULLIF(btrim(classified.metadata ->> 'subject'::text), ''::text)
+            ELSE NULL::text
+        END AS subject,
+        CASE
+            WHEN classified.task_type_key = 'dispatch_exception_review'::text THEN NULLIF(btrim(classified.metadata ->> 'dispatch_exception_reason'::text), ''::text)
+            ELSE NULL::text
+        END AS dispatch_exception_reason,
+        CASE
+            WHEN classified.task_type_key = 'dispatch_exception_review'::text AND jsonb_typeof(classified.metadata -> 'allowed_ndr_actions'::text) = 'array'::text THEN classified.metadata -> 'allowed_ndr_actions'::text
+            WHEN (classified.metadata ->> 'source'::text) = 'console_manual'::text AND jsonb_typeof(classified.metadata -> 'allowed_actions'::text) = 'array'::text THEN classified.metadata -> 'allowed_actions'::text
+            ELSE NULL::jsonb
+        END AS allowed_actions,
+        CASE
+            WHEN classified.task_type_key = 'dispatch_exception_review'::text AND jsonb_typeof(classified.metadata -> 'evidence_required'::text) = 'boolean'::text THEN (classified.metadata ->> 'evidence_required'::text)::boolean
+            ELSE NULL::boolean
+        END AS evidence_required,
+        CASE
+            WHEN (classified.metadata ->> 'source'::text) = 'console_manual'::text THEN NULLIF(btrim(classified.metadata ->> 'description'::text), ''::text)
+            ELSE NULL::text
+        END AS description
+   FROM classified
+     LEFT JOIN public.route_stops exposed_rs ON classified.resource_type = 'route_stop'::text AND classified.resource_id = exposed_rs.id AND classified.organization_id = exposed_rs.organization_id AND (classified.client_id IS NULL OR classified.client_id = exposed_rs.client_id)
+     LEFT JOIN public.route_runs exposed_rr ON classified.resource_type = 'route_stop'::text AND exposed_rr.id = exposed_rs.route_run_id AND exposed_rr.organization_id = exposed_rs.organization_id AND public.route_run_actor_can_read_v1(exposed_rr.organization_id, exposed_rr.id, exposed_rr.driver_user_id);
 
 
 DO $settings$

@@ -118,6 +118,7 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/operate/fleet/vehicles', 'fleet.read'),
   ('/operate/tracking-map', 'shipments.read'),
   ('/platform/access', 'access_policy.read'),
+  ('/platform/account', 'organizations.read'),
   ('/platform/alerts', 'alerts.read'),
   ('/platform/auth-email', 'settings.read'),
   ('/platform/commands', 'audit_log.read'),
@@ -127,9 +128,14 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/platform/labels', 'labels.read'),
   ('/platform/mobile-policy', 'settings.read'),
   ('/platform/onboarding-readiness', 'settings.read'),
+  ('/platform/organization-settings', 'settings.read'),
   ('/platform/organizations', 'organizations.read'),
+  ('/platform/plans', 'saas_plans.read'),
   ('/platform/records', 'settings.read'),
   ('/platform/release-proof', 'settings.read'),
+  ('/platform/releases', NULL),
+  ('/platform/subscription', 'saas_billing.read'),
+  ('/platform/tenants', 'organizations.read'),
   ('/platform/users', 'users.read'),
   ('/platform/warehouse', 'warehouse.read'),
   ('/support/cases', 'support.read'),
@@ -170,6 +176,7 @@ SELECT results_eq($$SELECT address, capability FROM menu_items WHERE scope_id IS
   ('/portal/operations/pickups/waves', 'shipments.read'),
   ('/portal/operations/public-tracking-requests', 'shipments.read'),
   ('/portal/operations/routes', 'routes.read'),
+  ('/portal/releases', NULL),
   ('/portal/resources/addresses', 'addresses.read'),
   ('/portal/resources/basket_items', 'baskets.read'),
   ('/portal/resources/basket_transitions', 'baskets.read'),
@@ -205,7 +212,11 @@ SELECT is_empty($$
   SELECT DISTINCT app, address, capability FROM menu_items
    WHERE scope_id IS NULL AND capability IS NOT NULL AND capability NOT IN (
      SELECT held FROM jsonb_array_elements(public.resolve_settings_merged('access_control_policy', 'global', NULL)->'roles') role
-      CROSS JOIN LATERAL jsonb_array_elements_text(role->'capability_keys') held)$$,
+      CROSS JOIN LATERAL jsonb_array_elements_text(role->'capability_keys') held
+     UNION
+     SELECT permission.value FROM public.rbac_role_template_permissions held
+       JOIN public.rbac_role_templates template ON template.id = held.role_template_id AND template.key = 'super_admin'
+       JOIN public.lookup_values permission ON permission.id = held.permission_id)$$,
   'every menu item names a capability some role holds');
 CREATE TEMP TABLE added_pages AS SELECT unnest(ARRAY['/operate/amend-cancel', '/operate/tracking-map', '/operate/exceptions',
   '/workflows/overlaps', '/insights/reporting', '/insights/traces', '/insights/ui-events', '/platform/records',

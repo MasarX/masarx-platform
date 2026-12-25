@@ -213,6 +213,8 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'shipments.create',          // Portal senders and client admins; console staff use shipments.write
   'client_invoices.read',      // Portal: a client's or sender's own invoices; staff use billing.read
   'client_statements.read',    // Portal: their own cash and payouts; staff use cod.read and settlements.read
+  'client_team.manage',        // Portal: a client admin's own team; staff use users.write
+  'client_updates.manage',     // Portal: a client admin's own update address; staff use webhooks.write
   'agreements.read',           // see ALIAS_MAP for `service_offerings.read`
   'agreements.write',          // canonical for service_offerings + branches surfaces
   'api_routes.read',           // backend ingress observability internal

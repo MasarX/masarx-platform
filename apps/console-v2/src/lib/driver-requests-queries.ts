@@ -53,9 +53,11 @@ export function useReviewDriverPaper() {
 }
 
 /** Kept under the task lists, so whatever refreshes those refreshes this too. */
+export const STOP_HANDOVER_REQUESTS = ['list', 'tasks', 'stop_handover'];
+
 export function useStopHandoverRequests(routeRunId: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['list', 'tasks', 'stop_handover', routeRunId],
+    queryKey: [...STOP_HANDOVER_REQUESTS, routeRunId],
     queryFn: () => source.listStopHandoverRequests(routeRunId),
     enabled,
   });

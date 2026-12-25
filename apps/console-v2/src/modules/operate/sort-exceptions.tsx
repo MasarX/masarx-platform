@@ -21,7 +21,7 @@ import { NUMERIC_DATE_TIME, fill, useI18n } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
 import { localizedLookupLabel } from '@/lib/lookup-label';
 import { useCompleteResourceList } from '@/lib/queries';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { ExceptionQueueTabs } from './exception-queue-tabs';
 import { compactReferenceToken } from './shipment-display';
 import './sort-exceptions.css';

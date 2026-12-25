@@ -25,7 +25,7 @@ import { useCompleteResourceList, useResource, useResourceList } from '@/lib/que
 import { pushUrlParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { ViewTabs } from '@/modules/customers/view-tabs';
 import { asRecord, firstText } from '@/modules/operate/shipment-display';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import '@/modules/operate/sort-exceptions.css';
 import { CHANGE_SOURCE, SupportTabs } from './support-tabs';
 

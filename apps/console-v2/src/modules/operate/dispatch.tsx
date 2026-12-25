@@ -84,6 +84,7 @@ import {
   type RouteRunAssignTarget,
 } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
+import { STOP_HANDOVER_REQUESTS } from '@/lib/driver-requests-queries';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 
 import {
@@ -166,9 +167,6 @@ export * from './dispatch-model';
 const NO_RUNS: RouteRunRow[] = [];
 const NO_STOPS: RouteStopRow[] = [];
 const NO_RUN_IDS: string[] = [];
-const REASSIGN_REQUEST_TASKS = {
-  filter: { task_type_key: 'dispatch_exception_review', resource_type: 'route_stop' },
-};
 // Matches AppShell.tsx, shell.css, components.css and DESIGN.md phone breakpoint.
 const PHONE_QUERY = '(max-width: 720px)';
 export type DispatchPhonePane = 'runs' | 'stops' | 'map' | 'limits' | 'history';
@@ -304,12 +302,6 @@ export function DispatchModule() {
   const stopReassignEventsQuery = useCompleteResourceList<RouteStopReassignEventRow>(
     'route_stop_reassignment_events',
     undefined,
-    readQueryOptions,
-  );
-  // Drivers' requests to hand a stop over. Every other task is read with the stops of the selected run.
-  const reassignRequestsQuery = useCompleteResourceList<RouteStopTaskRow>(
-    'tasks',
-    REASSIGN_REQUEST_TASKS,
     readQueryOptions,
   );
 
@@ -642,7 +634,6 @@ export function DispatchModule() {
     (runAssignQuery.isError ? runAssignQuery.error : null) ??
     (runAssignEventsQuery.isError ? runAssignEventsQuery.error : null) ??
     (stopReassignEventsQuery.isError ? stopReassignEventsQuery.error : null) ??
-    (reassignRequestsQuery.isError ? reassignRequestsQuery.error : null) ??
     (activeShipmentRowsQuery.isError ? activeShipmentRowsQuery.error : null) ??
     (activeShipmentContactsQuery.isError ? activeShipmentContactsQuery.error : null) ??
     (activeRouteStopTasksQuery.isError ? activeRouteStopTasksQuery.error : null);
@@ -828,7 +819,6 @@ export function DispatchModule() {
     runAssignQuery.isFetching ||
     runAssignEventsQuery.isFetching ||
     stopReassignEventsQuery.isFetching ||
-    reassignRequestsQuery.isFetching ||
     activeShipmentRowsQuery.isFetching ||
     activeRouteStopTasksQuery.isFetching;
   const activeDispatchGateFingerprint = useMemo(
@@ -930,6 +920,7 @@ export function DispatchModule() {
 
   const refreshDispatchFromCanonical = useCallback(async (options?: { toast?: boolean; throwOnError?: boolean }) => {
     void refetchFigures();
+    void queryClient.invalidateQueries({ queryKey: STOP_HANDOVER_REQUESTS });
     try {
       const [
         runsResult,
@@ -938,7 +929,6 @@ export function DispatchModule() {
         runAssignResult,
         runAssignEventsResult,
         stopReassignEventsResult,
-        reassignRequestsResult,
         activeShipmentsResult,
         activeRouteStopTasksResult,
       ] = await Promise.all([
@@ -948,7 +938,6 @@ export function DispatchModule() {
         runAssignQuery.refetch(),
         runAssignEventsQuery.refetch(),
         stopReassignEventsQuery.refetch(),
-        reassignRequestsQuery.refetch(),
         activeShipmentRowsQuery.refetch(),
         activeRouteStopTasksQuery.refetch(),
       ]);
@@ -958,7 +947,6 @@ export function DispatchModule() {
         runAssignResult,
         runAssignEventsResult,
         stopReassignEventsResult,
-        reassignRequestsResult,
         activeShipmentsResult,
         activeRouteStopTasksResult,
       ].find((result) => result.error)?.error;
@@ -978,10 +966,10 @@ export function DispatchModule() {
       return null;
     }
   }, [
+    queryClient,
     runAssignEventsQuery,
     runAssignQuery,
     runDirectoryQuery,
-    reassignRequestsQuery,
     refetchActiveStops,
     activeShipmentRowsQuery,
     activeRouteStopTasksQuery,

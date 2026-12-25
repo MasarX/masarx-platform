@@ -100,8 +100,8 @@ SELECT is((SELECT r - 'support_case_id' - 'created_at' FROM jsonb_array_elements
 RESET ROLE;
 
 -- The recipient page does not report the request.
-INSERT INTO public.tracking_sessions (organization_id, client_id, sender_id, shipment_id, status, token_hash, expires_at)
-VALUES (pg_temp.id('org'), pg_temp.id('client'), pg_temp.id('sender'), pg_temp.id('new1'), 'active', crypt('pcr-token', gen_salt('bf', 4)), now() + interval '1 day');
+INSERT INTO public.tracking_sessions (organization_id, client_id, sender_id, shipment_id, status, token, expires_at)
+VALUES (pg_temp.id('org'), pg_temp.id('client'), pg_temp.id('sender'), pg_temp.id('new1'), 'active', 'pcr-token', now() + interval '1 day');
 SELECT is((SELECT jsonb_build_array(r->'ok', r #> '{tracking,request}') FROM public.public_tracking_session_v1('{"session_token":"pcr-token","ip_hash":"pcr"}') r), '[true, null]'::jsonb, 'the recipient is not shown the cancellation request');
 
 -- A reviewer without shipments.write.

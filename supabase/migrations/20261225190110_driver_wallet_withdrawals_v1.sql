@@ -718,7 +718,8 @@ DECLARE
 BEGIN
   FOR v_log IN
     SELECT dl.id, dl.organization_id, dl.resource_id, dl.correlation_id, dl."timestamp" AS requested_at,
-      (dl.decision_inputs->>'actor_user_id')::uuid AS driver_user_id, dl.decision_inputs->>'amount_sar' AS amount
+      (dl.decision_inputs->>'actor_user_id')::uuid AS driver_user_id, dl.decision_inputs->>'amount_sar' AS amount,
+      upper(COALESCE(NULLIF(btrim(dl.decision_inputs->>'currency'), ''), 'SAR')) AS currency
     FROM public.decision_log dl
     JOIN public.organizations o ON o.id = dl.organization_id
     WHERE dl.decision_category = 'fieldops_wallet_withdraw'
@@ -738,7 +739,7 @@ BEGIN
       'actor_system', 'migration:20261225190110_driver_wallet_withdrawals_v1.sql',
       'context', jsonb_build_object('organization_id', v_log.organization_id),
       'metadata', jsonb_build_object(
-        'requested_amount', v_log.amount::numeric, 'currency', 'SAR', 'requested_by_user_id', v_log.driver_user_id,
+        'requested_amount', v_log.amount::numeric, 'currency', v_log.currency, 'requested_by_user_id', v_log.driver_user_id,
         'request_only', TRUE, 'request_id', v_log.resource_id, 'decision_log_id', v_log.id)));
     UPDATE public.tasks SET created_at = v_log.requested_at WHERE id = v_task_id;
     v_count := v_count + 1;

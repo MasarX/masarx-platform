@@ -432,7 +432,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.client_updates_rotate_key_v1(jsonb)', '{authenticated}', 'reviewed: status updates page; client_updates.manage for the own client, or operator clients.read or clients.write', 'postgres'),
   ('public.client_updates_save_v1(jsonb)', '{authenticated}', 'reviewed: Portal status updates page; client_updates.manage for the own client', 'postgres'),
   ('public.client_updates_test_v1(jsonb)', '{authenticated}', 'reviewed: status updates page; client_updates.manage for the own client, or operator clients.read or clients.write', 'postgres'),
-  ('public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.close_route_run_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.close_workflow_run(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.commercial_agreement_terms_validate_ref()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),

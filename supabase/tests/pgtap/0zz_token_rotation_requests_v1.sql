@@ -54,7 +54,9 @@ CREATE FUNCTION pg_temp.request(p_who text, p_reason text DEFAULT 'The token was
     jsonb_build_object('source_id', '5a170610-0a00-4000-8000-000000000051', 'reason', p_reason));
 $f$;
 CREATE FUNCTION pg_temp.newest() RETURNS uuid LANGUAGE sql AS $f$
-  SELECT id FROM public.token_rotation_requests ORDER BY created_at DESC, id LIMIT 1;
+  -- One transaction gives every request the same time, so the one still open counts as the newest.
+  SELECT id FROM public.token_rotation_requests
+   ORDER BY created_at DESC, (completed_at IS NULL AND status <> 'refused') DESC, reviewed_at DESC NULLS LAST, id LIMIT 1;
 $f$;
 CREATE FUNCTION pg_temp.review(p_who text, p_decision text, p_note text DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS $f$
   SELECT pg_temp.call(p_who, 'ui_review_token_rotation_v1',
