@@ -219,8 +219,9 @@ BEGIN
     FOREACH v_cap IN ARRAY v_expanded LOOP
       -- Self-service rights that work only for a client or sender account are not held by the staff who invite
       -- that account. The scope check above has already confined the account to a client the inviter may reach.
-      CONTINUE WHEN (p_scope_type = 'client' AND v_cap IN ('shipments.create', 'client_team.manage', 'client_updates.manage'))
-        OR (p_scope_type = 'sender' AND v_cap IN ('shipments.create', 'customer_shipment_changes.request'));
+      CONTINUE WHEN (p_scope_type IN ('client', 'sender') AND v_cap IN ('shipments.create', 'customer_shipment_changes.request',
+          'pickups.request', 'client_statements.read', 'client_invoices.read'))
+        OR (p_scope_type = 'client' AND v_cap IN ('client_team.manage', 'client_updates.manage'));
       IF NOT COALESCE((SELECT allowed FROM public.access_eval_capability_v1(
         v_policy, v_cap, v_scope_type, v_scope_id, p_actor.id, p_actor.user_type)), FALSE) THEN
         RAISE EXCEPTION 'tenant_user_invite:capability_escalation' USING ERRCODE = '42501';
