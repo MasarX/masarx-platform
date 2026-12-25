@@ -10,7 +10,7 @@ describe("new address input", () => {
     ["https://maps.google.com/?q=24.7136,46.6753"],
     // The dropped pin wins over the centre of the view.
     ["https://www.google.com/maps/place/X/@24.1,46.1,17z/data=!3d24.7136!4d46.6753"],
-    ["https://www.google.com/maps/search/24.7136,+46.6753".replace("+", "%20")],
+    ["https://www.google.com/maps/search/24.7136,%2046.6753"],
   ])("reads a place from %s", (input) => {
     expect(parsePin(input)).toEqual({ lat: 24.7136, lng: 46.6753 });
   });
