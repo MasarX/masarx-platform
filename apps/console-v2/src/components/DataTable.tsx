@@ -1886,87 +1886,89 @@ export function DataTable<T extends Record<string, unknown> = Record<string, unk
             data-group-key={String(key)}
           >
             <td colSpan={colCount}>
-              <button
-                type="button"
-                className="dt-group-toggle"
-                aria-label={collapsed ? t('shell.table.expandGroup') : t('shell.table.collapseGroup')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCollapsedGroups((prev) => {
-                    const next = new Set(prev);
-                    if (collapsed) next.delete(String(key));
-                    else next.add(String(key));
-                    return next;
-                  });
-                }}
-              >
-                {collapsed ? '▸' : '▾'}
-              </button>
-              {allowSelection ? (
-                <input
-                  type="checkbox"
-                  aria-label={t('shell.table.selectGroup')}
-                  className="dt-group-check"
-                  checked={allSelectedInGroup}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    setSelected((prev) => {
+              <div className="dt-group-cell">
+                <button
+                  type="button"
+                  className="dt-group-toggle"
+                  aria-label={collapsed ? t('shell.table.expandGroup') : t('shell.table.collapseGroup')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollapsedGroups((prev) => {
                       const next = new Set(prev);
-                      if (e.target.checked) {
-                        group.forEach((r) =>
-                          next.add(rowKeyOf(r, processed.indexOf(r)))
-                        );
-                      } else {
-                        group.forEach((r) =>
-                          next.delete(rowKeyOf(r, processed.indexOf(r)))
-                        );
-                      }
+                      if (collapsed) next.delete(String(key));
+                      else next.add(String(key));
                       return next;
                     });
                   }}
-                />
-              ) : null}
-              <span className="dt-group-name">
-                <span
-                  style={{
-                    color: 'var(--ink-3)',
-                    fontSize: '11px',
-                    marginInlineEnd: '6px',
-                  }}
                 >
-                  {columnLabel(groupBy)}
+                  {collapsed ? '▸' : '▾'}
+                </button>
+                {allowSelection ? (
+                  <input
+                    type="checkbox"
+                    aria-label={t('shell.table.selectGroup')}
+                    className="dt-group-check"
+                    checked={allSelectedInGroup}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) {
+                          group.forEach((r) =>
+                            next.add(rowKeyOf(r, processed.indexOf(r)))
+                          );
+                        } else {
+                          group.forEach((r) =>
+                            next.delete(rowKeyOf(r, processed.indexOf(r)))
+                          );
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                ) : null}
+                <span className="dt-group-name">
+                  <span
+                    style={{
+                      color: 'var(--ink-3)',
+                      fontSize: '11px',
+                      marginInlineEnd: '6px',
+                    }}
+                  >
+                    {columnLabel(groupBy)}
+                  </span>
+                  <span className="mono" style={{ fontWeight: 600 }}>
+                    {formatGroupKey(groupBy, key, group[0]!)}
+                  </span>
                 </span>
-                <span className="mono" style={{ fontWeight: 600 }}>
-                  {formatGroupKey(groupBy, key, group[0]!)}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="dt-group-agg mono"
-                title={t('shell.table.cycleAgg')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setGroupAggMode((m) =>
-                    m === 'count' ? 'sum' : m === 'sum' ? 'avg' : 'count'
-                  );
-                }}
-              >
-                {aggLabel}
-              </button>
-              <div style={{ flex: 1 }} />
-              {groupActions.length ? (
                 <button
                   type="button"
-                  className="dt-group-menu"
-                  title={t('shell.table.groupActions')}
+                  className="dt-group-agg mono"
+                  title={t('shell.table.cycleAgg')}
                   onClick={(e) => {
                     e.stopPropagation();
-                    openGroupActionsMenu(key, group);
+                    setGroupAggMode((m) =>
+                      m === 'count' ? 'sum' : m === 'sum' ? 'avg' : 'count'
+                    );
                   }}
                 >
-                  ⋯
+                  {aggLabel}
                 </button>
-              ) : null}
+                <div style={{ flex: 1 }} />
+                {groupActions.length ? (
+                  <button
+                    type="button"
+                    className="dt-group-menu"
+                    title={t('shell.table.groupActions')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openGroupActionsMenu(key, group);
+                    }}
+                  >
+                    ⋯
+                  </button>
+                ) : null}
+              </div>
             </td>
           </tr>
         );

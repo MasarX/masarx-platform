@@ -23,7 +23,7 @@
 // the typed query/API/data-source hooks. `provision_rbac_roles_from_templates_v1`
 // remains the template provisioning path.
 
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useMemo, useState, type ReactNode } from 'react';
 import { PageHeader } from '@/components/PageHeader';
 import { RoleName } from '@/components/RoleName';
 import { ScopePill } from '@/components/ScopePill';
@@ -63,10 +63,13 @@ import { readAuthorizedConsoleScopeOverride } from '@/lib/scope-url';
 import { fill, fillNodes, useFmtFields, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatRoleName, roleDisplayName, type RoleNameSource } from '@masarx/config';
 import { buildMatrixRoles, matrixPermissions, serverLevel, type AccessDecision, type MatrixRole, type PolicyDenyRule, type PolicyRoleRule } from './access-matrix';
-import { AccessLadder, AccessRoleMatrix, AccessWhy, type MatrixPerson } from './access-role-matrix';
+import { AccessLadder, AccessRoleMatrix, type MatrixPerson } from './access-role-matrix';
 import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
 import { ModuleTabPanel, ModuleTabs, type ModuleTab } from './module-tabs';
+
+// The reason opens from a cell of the table, so it loads on demand.
+const AccessWhy = lazy(() => import('./access-why').then((m) => ({ default: m.AccessWhy })));
 
 interface PolicyCapability {
   key: string;
@@ -1035,34 +1038,36 @@ export function AccessModule() {
       title: formatCapabilityLabel(permission, { titleCase: true }, t),
       size: 'lg',
       body: (
-        <AccessWhy
-          role={role}
-          permission={permission}
-          decision={decision}
-          steps={scopePath}
-          winner={winningScopeType}
-          holders={(assignmentsQuery.data?.rows ?? [])
-            .filter((assignment) => assignment.role_id === row?.id && !assignment.revoked_at)
-            .map(
-              (assignment) =>
-                assignment.user_full_name ?? assignment.user_email ?? t('platformAccess.accessModule.assignedUser'),
-            )}
-          people={people}
-          waiting={
-            (grantRequestsQuery.data?.rows ?? []).filter(
-              (request) => request.capability_key === permission && request.status === 'pending',
-            ).length
-          }
-          onRequest={() => {
-            drawer.close();
-            requestCapability(permission);
-          }}
-          onOpenRole={row ? () => openRoleDrawer(row) : null}
-          onOpenRequests={() => {
-            drawer.close();
-            setTab('requests');
-          }}
-        />
+        <Suspense fallback={<StateView kind="loading" />}>
+          <AccessWhy
+            role={role}
+            permission={permission}
+            decision={decision}
+            steps={scopePath}
+            winner={winningScopeType}
+            holders={(assignmentsQuery.data?.rows ?? [])
+              .filter((assignment) => assignment.role_id === row?.id && !assignment.revoked_at)
+              .map(
+                (assignment) =>
+                  assignment.user_full_name ?? assignment.user_email ?? t('platformAccess.accessModule.assignedUser'),
+              )}
+            people={people}
+            waiting={
+              (grantRequestsQuery.data?.rows ?? []).filter(
+                (request) => request.capability_key === permission && request.status === 'pending',
+              ).length
+            }
+            onRequest={() => {
+              drawer.close();
+              requestCapability(permission);
+            }}
+            onOpenRole={row ? () => openRoleDrawer(row) : null}
+            onOpenRequests={() => {
+              drawer.close();
+              setTab('requests');
+            }}
+          />
+        </Suspense>
       ),
     });
   };
