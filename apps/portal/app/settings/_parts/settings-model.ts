@@ -1,3 +1,5 @@
+import { CONTACT_KINDS, contactHref, type ContactKind } from "../../_kit/support-contacts";
+
 /** The server hides secrets with this word and refuses a change that still carries it. */
 export const HIDDEN = "REDACTED";
 
@@ -39,6 +41,28 @@ export const GROUP_ORDER = [
 
 export function settingGroup(category: string) {
   return GROUPS.find(([, pattern]) => pattern.test(category))?.[0] ?? "system";
+}
+
+/** Support contacts always get their three rows, first, so the first one can be added without the code view. */
+export function withContactRows(category: string, value: unknown): unknown {
+  if (category !== "support_policy" || !isRecord(value)) return value;
+  const { portal_contacts: saved, ...rest } = value;
+  return {
+    portal_contacts: {
+      ...Object.fromEntries(CONTACT_KINDS.map((kind) => [kind, ""])),
+      ...(isRecord(saved) ? saved : {}),
+    },
+    ...rest,
+  };
+}
+
+/** The contacts that are filled in but cannot be opened as a link. */
+export function badContacts(category: string, value: unknown): ContactKind[] {
+  if (category !== "support_policy") return [];
+  return CONTACT_KINDS.filter((kind) => {
+    const entry = valueAt(value, ["portal_contacts", kind]);
+    return entry !== undefined && !(typeof entry === "string" && !entry.trim()) && !contactHref(kind, entry);
+  });
 }
 
 export type Path = (string | number)[];

@@ -326,7 +326,10 @@
     "blocked": {
       "notRead": "The current values must load before you can send a change.",
       "badCode": "This code cannot be read. Fix it before you send.",
-      "hidden": "Some values are hidden. Type them again before you send, or they would be lost."
+      "hidden": "Some values are hidden. Type them again before you send, or they would be lost.",
+      "whatsapp": "Write the WhatsApp number with its country code, such as +966.",
+      "phone": "Check the phone number.",
+      "email": "Check the email address."
     },
     "provider": {
       "set": "The printing service is set up.",
@@ -535,7 +538,7 @@
       "shipment_promise_policy": "Promised delivery time",
       "status_theme_policy": "Status colors",
       "sunlight_mode_policy": "Bright light display",
-      "support_policy": "Support",
+      "support_policy": "Support and contacts",
       "tabular_import_policy": "File imports",
       "task_completion_effects_policy": "After a task is done",
       "task_ops_session_policy": "Driver sessions",
@@ -650,9 +653,17 @@
       "backoff_seconds": "Wait (seconds)",
       "batch_size": "Batch size",
       "branches": "Branches",
-      "fallback_title": "Title when nothing else is set"
+      "fallback_title": "Title when nothing else is set",
+      "portal_contacts": "Support contacts",
+      "whatsapp": "WhatsApp",
+      "phone": "Phone",
+      "email": "Email"
     },
-    "mine": "See what you can do"
+    "mine": "See what you can do",
+    "contactsHint": {
+      "organization": "Shown on the Support page. Leave one empty to hide it.",
+      "other": "Shown on the Support page. Leave all three empty to show the organization’s contacts."
+    }
   },
   "setup": {
     "title": "Setup",
