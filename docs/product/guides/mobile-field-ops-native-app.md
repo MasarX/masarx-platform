@@ -194,6 +194,7 @@ Release requires an online connection and accepts Latin, Arabic-Indic and extend
 
 ## Security model (enterprise)
 - No service-role secrets on device.
+- Android backup is off, and Android 12+ device transfer copies nothing (`plugins/with-fieldops-android-no-backup.js`), so the offline database stays on the phone.
 - All reads/writes via authenticated user JWT + RLS + SECURITY DEFINER RPCs with least-privilege grants.
 - Cash drops require the effective `cash_drop.write` capability. Any attached photo must have a caller-owned registration and Storage object. New routed drops require evidence from the caller's assigned route. The cash readback also checks photo ownership for existing receipts.
 - Wallet withdrawals require `finance.withdrawal.request` and use the caller's balance. The standard FieldOps money-driver policy includes that capability and `kyc.write` for onboarding. Scoped policy denials take precedence.
