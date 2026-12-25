@@ -1,40 +1,32 @@
-// Mobile V2 Bay Board screen — pixel-faithful port of design source
-// flow-loader.jsx ScrBayBoard. Loader-side dock overview: one card per
-// bay with letter tile, driver + route line, tone-coded status chip,
-// and (when loading) an accent-fill progress bar at the bottom.
-//
-// Bays + statuses arrive as data props — caller resolves them from the
-// canonical bay registry / shift state. No bay literals here.
+// Bays: one row per bay with who is loading there and how full the van is.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
-import { createFieldOpsText } from "./mobile-v2-text";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
 import {
-  formatFieldOpsTemplate,
-  getStrings,
-  resolveDirectionForLocale,
-  resolveLocaleCode,
-} from "./i18n";
+  HkBar,
+  HkEmpty,
+  HkList,
+  HkPills,
+  HkRow,
+  HkScreen,
+  HkTile,
+  hkText,
+  useHkLocale,
+} from "./mobile-v2-hub-kit";
 import { formatMobileV2Bay } from "./mobile-v2-ops-helpers";
-import { FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
-
-const Text = createFieldOpsText(NativeText);
+import { FxChip, FxLtrText } from "./mobile-v2-primitives";
+import type { MobileV2Theme } from "./mobile-v2-themes";
 
 export type MobileV2BayStatus = "free" | "loading" | "waiting" | "maint";
 
 export interface MobileV2BayEntry {
   readonly id: string;
-  readonly driver: string;
+  /** Null when no driver is at the bay. */
+  readonly driver: string | null;
   readonly route: string | null;
+  /** Shown under the name when there is no route, e.g. how many parcels wait. */
+  readonly note?: string;
   readonly status: MobileV2BayStatus;
   readonly pct: number;
 }
@@ -42,14 +34,15 @@ export interface MobileV2BayEntry {
 export interface MobileV2BayBoardScreenProps {
   readonly theme: MobileV2Theme;
   readonly bays: ReadonlyArray<MobileV2BayEntry>;
+  readonly onOpenBay?: (id: string) => void;
   readonly locale?: string;
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const BAY_STATUS_TONE: Readonly<Record<MobileV2BayStatus, "success" | "info" | "warning" | "neutral">> =
+const BAY_STATUS_TONE: Readonly<Record<MobileV2BayStatus, "success" | "accent" | "warning" | "neutral">> =
   Object.freeze({
     free: "success",
-    loading: "info",
+    loading: "accent",
     waiting: "warning",
     maint: "neutral",
   });
@@ -57,131 +50,56 @@ const BAY_STATUS_TONE: Readonly<Record<MobileV2BayStatus, "success" | "info" | "
 export function MobileV2BayBoardScreen(
   props: MobileV2BayBoardScreenProps,
 ): React.ReactElement {
-  const { theme } = props;
-  const themeCtx = useOptionalMobileV2Theme();
-  const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
-  const locale = resolveLocaleCode(displayLocale);
-  const strings = getStrings(locale);
+  const { theme, bays } = props;
+  const { locale, strings, num, fill } = useHkLocale(props.locale);
   const copy = strings.bayBoardScreen;
-  const writingDirection = resolveDirectionForLocale(locale);
+  const [filter, setFilter] = React.useState<"all" | "loading" | "free">("all");
+  const shown = filter === "all" ? bays : bays.filter((b) => b.status === filter);
+  const pill = (key: typeof filter) => ({
+    key,
+    label: fill(key === "all" ? strings.trips.tabAll : copy[key], { count: num(key === "all" ? bays.length : bays.filter((b) => b.status === key).length) }),
+    active: filter === key,
+    onPress: () => setFilter(key),
+  });
+  if (bays.length === 0) {
+    return (
+      <HkScreen theme={theme} locale={props.locale} style={props.style}>
+        <HkEmpty theme={theme} icon="package" title={copy.emptyBays} />
+      </HkScreen>
+    );
+  }
   return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          rowGap: MOBILE_V2_SPACING.xl,
-          paddingBottom: 96,
-        }}
-      >
-        {props.bays.map((b) => {
-          const tone = BAY_STATUS_TONE[b.status];
-          const bayDisplay = formatMobileV2Bay(b.id, displayLocale);
-          return (
-            <FxCard key={b.id} theme={theme} padding={14}>
-              <FxRow gap={MOBILE_V2_SPACING["2xl"]} align="center">
-                {/* Letter tile */}
-                <View
-                  style={{
-                    width: 46,
-                    height: 46,
-                    borderRadius: 12,
-                    backgroundColor: theme.surfaceAlt,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <FxLtrText
-                    style={{
-                      fontSize: 20,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                      color: theme.ink,
-                    }}
-                  >
-                    {bayDisplay}
-                  </FxLtrText>
-                </View>
-
-                <FxCol gap={3} style={{ flex: 1, minWidth: 0 }}>
-                  <FxRow justify="space-between" align="center" gap={MOBILE_V2_SPACING.md}>
-                    <Text
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        writingDirection,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {formatFieldOpsTemplate(
-                        strings.loaderScan.bay,
-                        { bay: bayDisplay },
-                        displayLocale,
-                      )}
-                    </Text>
-                    <FxChip theme={theme} tone={tone} dense>
-                      {b.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus[b.status]}
-                    </FxChip>
-                  </FxRow>
-                  <Text
-                    style={{
-                      fontSize: 11.5,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {b.route !== null
-                      ? formatFieldOpsTemplate(
-                          strings.lookupScreen.metaPair,
-                          { primary: b.driver, secondary: b.route },
-                          displayLocale,
-                        )
-                      : b.driver}
-                  </Text>
-                  {b.status === "loading" ? (
-                    <View
-                      style={{
-                        height: 5,
-                        backgroundColor: theme.surfaceAlt,
-                        borderRadius: 3,
-                        marginTop: 4,
-                        overflow: "hidden",
-                      }}
-                    >
-                      <View
-                        style={{
-                          height: "100%",
-                          width: `${Math.max(0, Math.min(100, b.pct))}%`,
-                          backgroundColor: theme.accent,
-                        }}
-                      />
-                    </View>
-                  ) : null}
-                </FxCol>
-              </FxRow>
-            </FxCard>
-          );
-        })}
-
-        {props.bays.length === 0 ? (
-          <FxCard theme={theme} padding={24}>
-            <Text
-              style={{
-                textAlign: "center",
-                fontSize: 12,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-              }}
-            >
-              {copy.emptyBays}
-            </Text>
-          </FxCard>
-        ) : null}
-      </ScrollView>
-    </View>
+    <HkScreen theme={theme} locale={props.locale} style={props.style}>
+      <HkPills theme={theme} items={[pill("all"), pill("loading"), pill("free")]} />
+      {shown.length === 0 ? null : (
+        <HkList theme={theme}>
+          {shown.map((b) => {
+            const bay = formatMobileV2Bay(b.id, locale);
+            const status = b.status === "loading" ? strings.trips.stage.loading : strings.warehouseStatus[b.status];
+            return (
+              <HkRow
+                key={b.id}
+                theme={theme}
+                lead={<HkTile theme={theme} text={bay} size={46} tone={b.status === "loading" ? "accent" : "neutral"} />}
+                title={b.driver ?? (b.status === "maint" ? copy.closed : copy.noVan)}
+                titleTone={b.driver === null ? "muted" : "ink"}
+                sub={b.route ?? b.note}
+                subCode={b.route !== null}
+                below={b.status !== "loading" ? undefined : (
+                  <View style={{ alignSelf: "stretch", flexDirection: "row", alignItems: "center", columnGap: 8, marginTop: 3 }}>
+                    <View style={{ flex: 1 }}><HkBar theme={theme} pct={b.pct} /></View>
+                    <FxLtrText style={{ ...hkText(theme).code, fontSize: 12, color: theme.ink }}>{`${num(b.pct)}%`}</FxLtrText>
+                  </View>
+                )}
+                right={<FxChip theme={theme} tone={BAY_STATUS_TONE[b.status]} dense>{status}</FxChip>}
+                chevron={props.onOpenBay !== undefined}
+                onPress={props.onOpenBay === undefined ? undefined : () => props.onOpenBay?.(b.id)}
+                accessibilityLabel={fill(strings.sortationScreen.openBayA11y, { id: bay, label: status })}
+              />
+            );
+          })}
+        </HkList>
+      )}
+    </HkScreen>
   );
 }

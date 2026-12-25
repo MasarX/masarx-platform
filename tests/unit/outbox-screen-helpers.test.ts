@@ -8,7 +8,7 @@ import { hasDeadEntries } from "../../apps/fieldops/src/screens/outbox-screen-he
 
 describe("OutboxScreen — branded empty-state copy", () => {
   test("title and description are short, branded, and human-readable", () => {
-    expect(EN_STRINGS.outbox.emptyTitle).toBe("All caught up");
+    expect(EN_STRINGS.outbox.emptyTitle).toBe("All sent");
     expect(EN_STRINGS.outbox.emptyDescription).toBe(
       "Actions you take offline appear here until synced."
     );

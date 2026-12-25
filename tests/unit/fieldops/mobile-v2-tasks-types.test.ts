@@ -353,7 +353,7 @@ describe("deriveMobileV2TaskMetaLabel", () => {
   });
 
   test("queued-writes count is the last fallback", () => {
-    expect(deriveMobileV2TaskMetaLabel(task({ queued: 3 }))).toBe("3 queued");
+    expect(deriveMobileV2TaskMetaLabel(task({ queued: 3 }))).toBe("3 waiting to send");
   });
 
   test("returns null when no meta signal is present", () => {

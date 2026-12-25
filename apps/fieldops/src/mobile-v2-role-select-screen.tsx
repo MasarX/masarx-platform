@@ -16,6 +16,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { StatusText } from "./mobile-status-announcement";
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import {
@@ -25,17 +26,11 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
 } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AkFooter, AkGroup, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxLtrText } from "./mobile-v2-primitives";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_FONT_MONO, MOBILE_V2_FONT_SANS, MOBILE_V2_TYPE_WEIGHTS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -50,14 +45,18 @@ export interface MobileV2RoleSelectScreenProps {
   readonly theme: MobileV2Theme;
   readonly availableRoles: ReadonlyArray<MobileV2RoleOption>;
   readonly selectedRoleId: string | null;
-  /** Display name for "Start shift as <X>" CTA — typically the picked option's title. */
+  /** Display name for the "Continue as <X>" CTA — typically the picked option's title. */
   readonly startCtaLabel?: string;
   /** Signed-in user summary rendered at the bottom: "<Employee ID> · <Name>". */
   readonly employeeId: string;
   readonly displayName: string;
   readonly locale?: string;
+  /** The choice is being saved. */
+  readonly busy?: boolean;
+  readonly errorMessage?: string | null;
   readonly onSelect: (id: string) => void;
   readonly onStart: () => void;
+  readonly onSignOut?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -70,7 +69,8 @@ export function MobileV2RoleSelectScreen(
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).roleSelectScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const valid = selectedRoleId !== null && selectedRoleId.length > 0;
+  const text = akText(theme, writingDirection);
+  const valid = selectedRoleId !== null && selectedRoleId.length > 0 && props.busy !== true;
   const multiRole = availableRoles.length > 1;
   const headingText = multiRole ? copy.headingMulti : copy.headingSingle;
   const subtitleText = multiRole ? copy.subtitleMulti : copy.subtitleSingle;
@@ -85,49 +85,20 @@ export function MobileV2RoleSelectScreen(
       : copy.startShift;
 
   return (
-    <View
-      style={[
-        {
-          flex: 1,
-          backgroundColor: theme.bg,
-          paddingHorizontal: MOBILE_V2_SPACING["6xl"],
-          paddingTop: MOBILE_V2_SPACING["6xl"],
-          paddingBottom: MOBILE_V2_SPACING["5xl"],
-        },
-        props.style,
-      ]}
-    >
-      {/* In-body header — design ScrRoleSelect (flow-auth.jsx:165-167)
-          renders the title + subtitle inside the screen body, not an
-          app bar: 22px/700 heading, -0.4 tracking, 13px muted subtitle. */}
-      <Text
-        style={{
-          fontSize: 22,
-          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-          letterSpacing: -0.4,
-          color: theme.ink,
-          fontFamily: MOBILE_V2_FONT_SANS,
-          writingDirection,
-        }}
-      >
-        {headingText}
-      </Text>
-      <Text
-        style={{
-          fontSize: 13,
-          color: theme.muted,
-          fontFamily: MOBILE_V2_FONT_SANS,
-          marginTop: MOBILE_V2_SPACING.sm,
-          writingDirection,
-        }}
-      >
-        {subtitleText}
-      </Text>
+    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
       <ScrollView
-        style={{ flex: 1, marginTop: 20 }}
-        contentContainerStyle={{ rowGap: MOBILE_V2_SPACING.xl, paddingBottom: MOBILE_V2_SPACING["4xl"] }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 36, paddingBottom: 24, rowGap: 12 }}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={{ rowGap: 8, marginBottom: 8 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ ...text.title, fontSize: 24, lineHeight: 32, fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold }}
+          >
+            {headingText}
+          </Text>
+          <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20 }}>{subtitleText}</Text>
+        </View>
         {availableRoles.map((r) => {
           const on = r.id === selectedRoleId;
           return (
@@ -142,105 +113,61 @@ export function MobileV2RoleSelectScreen(
                 displayLocale,
               )}
             >
-              <FxCard theme={theme} accent={on}>
-                <FxRow gap={14}>
-                  <View
-                    style={{
-                      width: 44,
-                      height: 44,
-                      borderRadius: 12,
-                      backgroundColor: on ? theme.accent : theme.accentSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon
-                      name={r.icon}
-                      size={22}
-                      color={on ? theme.accentInk : theme.accent}
-                    />
-                  </View>
-                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 15,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        writingDirection,
-                      }}
-                    >
-                      {r.title}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        writingDirection,
-                      }}
-                    >
-                      {r.sub}
-                    </Text>
-                  </FxCol>
-                  {on ? (
-                    <FxChip theme={theme} tone="accent" dense icon="check">
-                      {copy.selected}
-                    </FxChip>
-                  ) : (
-                    <FxIcon name="chevron-right" size={18} color={theme.muted} />
-                  )}
-                </FxRow>
-              </FxCard>
+              <AkGroup theme={theme} accent={on}>
+                <AkRow
+                  theme={theme}
+                  dir={writingDirection}
+                  leading={<AkTile theme={theme} size={44} icon={r.icon} tone="accent" />}
+                  title={r.title}
+                  sub={r.sub}
+                  chevron
+                  style={{ minHeight: 76 }}
+                />
+              </AkGroup>
             </Pressable>
           );
         })}
       </ScrollView>
 
-      <FxButton
-        theme={theme}
-        variant={valid ? "primary" : "soft"}
-        full
-        size="lg"
-        iconRight="arrow-right"
-        disabled={!valid}
-        onPress={() => valid && props.onStart()}
-        accessibilityLabel={startCtaText}
-      >
-        {startCtaText}
-      </FxButton>
-      <Text
-        style={{
-          fontSize: 11,
-          color: theme.muted,
-          fontFamily: MOBILE_V2_FONT_SANS,
-          textAlign: "center",
-          marginTop: MOBILE_V2_SPACING.xl,
-          writingDirection,
-        }}
-      >
-        {copy.signedInAsPrefix}{" "}
-        <Text
-          style={{
-            color: theme.ink,
-            fontFamily: MOBILE_V2_FONT_MONO,
-            fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-            writingDirection,
-          }}
+      <AkFooter theme={theme}>
+        {props.errorMessage ? (
+          <StatusText politeness="assertive" style={{ ...text.sub, color: theme.danger, textAlign: "auto" }}>
+            {props.errorMessage}
+          </StatusText>
+        ) : null}
+        <FxButton
+          theme={theme}
+          variant={valid ? "primary" : "soft"}
+          full
+          size="lg"
+          iconRight="chevron-right"
+          disabled={!valid}
+          onPress={() => valid && props.onStart()}
+          accessibilityLabel={startCtaText}
         >
-          <FxLtrText
-            style={{
-              color: theme.ink,
-              fontFamily: MOBILE_V2_FONT_MONO,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-            }}
+          {props.busy === true ? copy.saving : startCtaText}
+        </FxButton>
+        {props.onSignOut !== undefined ? (
+          <FxButton
+            theme={theme}
+            variant="ghost"
+            full
+            icon="logout"
+            onPress={props.onSignOut}
+            accessibilityLabel={getStrings(locale).more.signOut}
           >
-            {props.employeeId}
-          </FxLtrText>
-          {" · "}
-          {isolateFieldOpsValue(props.displayName, displayLocale)}
-        </Text>
-      </Text>
+            {getStrings(locale).more.signOut}
+          </FxButton>
+        ) : null}
+        {props.displayName.length > 0 ? (
+          <Text style={{ ...text.sub, textAlign: "center", fontFamily: MOBILE_V2_FONT_SANS }}>
+            {isolateFieldOpsValue(props.displayName, displayLocale)}{" "}
+            <FxLtrText style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO, fontSize: 13 }}>
+              {props.employeeId}
+            </FxLtrText>
+          </Text>
+        ) : null}
+      </AkFooter>
     </View>
   );
 }

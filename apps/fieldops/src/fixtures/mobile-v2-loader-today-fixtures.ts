@@ -45,7 +45,7 @@ export const MOBILE_V2_PREVIEW_LOADER_TODAY = Object.freeze({
   // sample copy (preview mode `?v2=preview`) and are NEVER presented as
   // live loader-session data. When a loader-wave table ships, the
   // resolver populates these and the hook passes them through.
-  waveLabel: "Bay B · Wave 3 · 06:40",
+  waveLabel: "Bay B, wave 3",
   bay: "B-04",
   routeLabel: "RT-2026-0502-A",
   cutOff: "07:30",

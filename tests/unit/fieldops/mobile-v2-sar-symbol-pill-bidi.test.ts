@@ -136,8 +136,9 @@ describe("#2063: SAR currency display never emits missing-glyph U+FDFC", () => {
     expect(cashText).not.toContain(U_FDFC);
     expect(screen.getByText("\u2068SAR\u2069")).toBeTruthy();
     expect(screen.getByText("\u2068١٬٢٤٠ SAR\u2069 · مطابق")).toBeTruthy();
-    expect(screen.getAllByText("المتوقع: \u2068١٬٢٤٠ SAR\u2069 · الفرق: \u2068\u061c+٠\u2069")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "إرسال إيداع النقد · \u2068١٬٢٤٠ SAR\u2069" })).toBeTruthy();
+    expect(screen.getByText("المتوقع \u2068١٬٢٤٠ SAR\u2069")).toBeTruthy();
+    expect(screen.getByText("المتوقع \u2068١٬٢٤٠ SAR\u2069، الفرق \u2068\u061c+٠\u2069")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "تسليم \u2068١٬٢٤٠ SAR\u2069" })).toBeTruthy();
     cashDrop.unmount();
 
     const ledger = render(
@@ -261,17 +262,5 @@ describe("#2063: Cash Drop & COD Ledger Arabic expected-amount pill bidi order",
     const enNode = screen.getByText(enPill);
     expect(enNode.getAttribute("dir")).toBe("ltr");
     expect(enNode.textContent).toBe("\u20681,240 SAR\u2069 expected");
-  });
-
-  test("preview shell isolates both Cash Drop and COD Ledger header expected-amount pills", () => {
-    const previewSource = fs
-      .readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-preview-screen.tsx"), "utf8")
-      .replace(/\r\n/g, "\n");
-    expect(previewSource).toContain(
-      'strings.cashDrop.expectedAmount.replace("{amount}", () =>\n        isolateFieldOpsValue(formatMobileV2CurrencyCompact(liveCashDrop.expectedSar, liveCashDropCurrency, { locale: ctx.locale })),',
-    );
-    expect(previewSource).toContain(
-      'strings.cashDrop.expectedAmount.replace("{amount}", () => isolateFieldOpsValue(liveCodLedgerExpectedLabel))',
-    );
   });
 });

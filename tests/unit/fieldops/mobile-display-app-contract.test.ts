@@ -293,9 +293,8 @@ describe("FieldOps display integration contract", () => {
     expect(source).not.toContain("styles.connectivityBanner");
     expect(v2Shell).toContain("const shellStrings = getStrings(resolveLocaleCode(ctx.locale)).shell;");
     expect(v2Shell).toContain("<StatusAnnouncer message={state.label} />");
-    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count).replace');
-    expect(v2ShellHelpers).toContain("strings.syncingCount.replace");
-    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count).replace');
+    expect(v2ShellHelpers).toContain('selectFieldOpsPluralForm(strings, "savedChanges", locale ?? "en", count)');
+    expect(v2ShellHelpers).toContain("strings.bannerLabel.replace");
     expect(source).toContain("Alert.alert(strings.alerts.drivingLockedTitle, strings.alerts.drivingLockedMessage)");
     expect(source).toContain("[drivingSafetyState, navBlockedWhileDriving, navigationItems, selectedId, strings.alerts.drivingLockedTitle]");
     expect(source).toContain("{strings.detail[channel]}");
@@ -363,17 +362,19 @@ describe("current connectivity banner accessibility", () => {
       ["en-SA", EN_STRINGS.shell, "3"],
       ["ar-SA", AR_STRINGS.shell, "٣"],
     ] as const) {
+      const changes = shell.savedChangesFew.replace("{count}", expectedCount);
+      const labelled = (status: string) => shell.bannerLabel.replace("{status}", status).replace("{changes}", changes);
       const offline = resolveSyncBannerState({ online: false, syncing: false, queueCount: 3 }, shell, locale);
       expect(offline.visible).toBe(true);
-      expect(offline.label).toBe(shell.pendingOfflineFew.replace("{count}", expectedCount));
+      expect(offline.label).toBe(labelled(shell.offline));
 
       const syncing = resolveSyncBannerState({ online: true, syncing: true, queueCount: 3 }, shell, locale);
       expect(syncing.visible).toBe(true);
-      expect(syncing.label).toBe(shell.syncingCount.replace("{count}", expectedCount));
+      expect(syncing.label).toBe(labelled(shell.bannerSending));
 
       const pending = resolveSyncBannerState({ online: true, syncing: false, queueCount: 3 }, shell, locale);
       expect(pending.visible).toBe(true);
-      expect(pending.label).toBe(shell.pendingSyncFew.replace("{count}", expectedCount));
+      expect(pending.label).toBe(labelled(shell.bannerWaiting));
     }
   });
 });

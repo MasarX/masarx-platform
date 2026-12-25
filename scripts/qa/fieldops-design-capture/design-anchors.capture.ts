@@ -62,7 +62,6 @@ const DESIGN_ANCHORS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   // `SHEETS` convention so `derivePairs` auto-couples them. sh-pod and
   // sh-fail are intentionally omitted — they have no impl gallery sheet
   // counterpart (POD/Fail are inline driver chain, not modal sheets).
-  ["sh-cash", "sheet-cash-drop"],
   ["sh-break", "sheet-break"],
   ["sh-inc", "sheet-incident"],
   ["sh-ret", "sheet-return"],

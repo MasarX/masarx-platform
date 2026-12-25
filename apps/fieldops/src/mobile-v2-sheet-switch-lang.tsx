@@ -17,7 +17,6 @@ import { FxIcon } from "./mobile-v2-icon";
 import { MobileV2BottomSheet } from "./mobile-v2-bottom-sheet";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
 import {
-  MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
@@ -118,20 +117,13 @@ export function MobileV2SwitchLangSheet(
                     {l.nativeLabel}
                   </Text>
                 )}
-                {/* Caption mirrors design SSOT `flow-extras.jsx` SheetSwitchLang
-                    line 749 which renders `{l.id} · {l.dir.toUpperCase()}` in
-                    the mono caption — the locale id (en-SA / ar-SA / ur-PK) is
-                    what's shown beneath the native-script label, not the
-                    English label. Keeping mono font matches FX_MONO usage. */}
-                <FxLtrText
-                  style={{
-                    fontSize: 10.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {`${l.id} · ${l.dir.toUpperCase()}`}
-                </FxLtrText>
+                {locale !== "ar" && l.label !== l.nativeLabel ? (
+                  <FxLtrText
+                    style={{ fontSize: 11, color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS }}
+                  >
+                    {l.label}
+                  </FxLtrText>
+                ) : null}
               </View>
               {on ? (
                 <FxChip theme={theme} tone="accent" dense>

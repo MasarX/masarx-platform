@@ -32,19 +32,14 @@ import {
   IllustrationOffline,
   IllustrationOutboxClear,
 } from "../../../apps/fieldops/src/illustrations";
-import { formatClockTime } from "../../../apps/fieldops/src/mobile-outbox-aging";
 import { getTokensForTheme } from "../../../apps/fieldops/src/mobile-theme";
 import { ThemeProvider } from "../../../apps/fieldops/src/mobile-theme-context";
 import {
   MOBILE_V2_DEFAULT_DISPLAY_PREFS,
   type MobileV2LocaleCode,
 } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
-import {
-  MobileV2InboxScreen,
-  type MobileV2InboxChatMessage,
-  type MobileV2InboxChatQuickReply,
-  type MobileV2InboxNotification,
-} from "../../../apps/fieldops/src/mobile-v2-inbox-screen";
+import type { MobileV2Inbox } from "../../../apps/fieldops/src/mobile-v2-driver-comms";
+import { MobileV2InboxScreen } from "../../../apps/fieldops/src/mobile-v2-inbox-screen";
 import { formatMobileV2Number } from "../../../apps/fieldops/src/mobile-v2-ops-helpers";
 import {
   MobileV2PreShiftChecklistScreen,
@@ -193,224 +188,54 @@ describe("FieldOps i18n catalog parity for final V2 screens, blocker, Skeleton, 
 });
 
 describe("MobileV2InboxScreen localization (#302)", () => {
-  const fixedNow = Date.parse("2026-05-17T12:00:00Z");
-  const enNotifs: ReadonlyArray<MobileV2InboxNotification> = [
-    {
-      id: "n1",
-      category: "sla",
-      title: "Stop SLA warning",
-      body: "Deliver within the promised window.",
-      atMs: Date.parse("2026-05-17T11:55:00Z"),
-      read: false,
-    },
-    {
-      id: "n2",
-      category: "route",
-      title: "Route updated",
-      body: "One stop added near hub.",
-      atMs: Date.parse("2026-05-17T11:40:00Z"),
-      read: true,
-    },
-  ];
-  const arNotifs: ReadonlyArray<MobileV2InboxNotification> = [
-    {
-      id: "n1",
-      category: "sla",
-      title: "تنبيه مهلة التسليم",
-      body: "سلّم الشحنة ضمن الفترة المحددة.",
-      atMs: Date.parse("2026-05-17T11:55:00Z"),
-      read: false,
-    },
-    {
-      id: "n2",
-      category: "route",
-      title: "تم تحديث المسار",
-      body: "أُضيفت محطة جديدة بالقرب من المركز.",
-      atMs: Date.parse("2026-05-17T11:40:00Z"),
-      read: true,
-    },
-  ];
-  const enChat: ReadonlyArray<MobileV2InboxChatMessage> = [
-    {
-      id: "m1",
-      who: "dispatch",
-      atMs: Date.parse("2026-05-17T09:15:00Z"),
-      body: "Proceed to bay two.",
-      pending: false,
-    },
-    {
-      id: "m2",
-      who: "me",
-      atMs: Date.parse("2026-05-17T09:18:00Z"),
-      body: "On my way.",
-      pending: true,
-    },
-  ];
-  const arChat: ReadonlyArray<MobileV2InboxChatMessage> = [
-    {
-      id: "m1",
-      who: "dispatch",
-      atMs: Date.parse("2026-05-17T09:15:00Z"),
-      body: "توجّه إلى الرصيف الثاني.",
-      pending: false,
-    },
-    {
-      id: "m2",
-      who: "me",
-      atMs: Date.parse("2026-05-17T09:18:00Z"),
-      body: "في طريقي الآن.",
-      pending: true,
-    },
-  ];
-  const enQuickReplies: ReadonlyArray<MobileV2InboxChatQuickReply> = [
-    { id: "qr1", label: "Arrived" },
-  ];
-  const arQuickReplies: ReadonlyArray<MobileV2InboxChatQuickReply> = [
-    { id: "qr1", label: "وصلت" },
-  ];
+  const inbox = (rtl: boolean): MobileV2Inbox => ({
+    unreadCount: 1,
+    items: [
+      {
+        id: "n1",
+        topicLabelEn: "Vehicle problem",
+        topicLabelAr: "مشكلة في المركبة",
+        body: rtl ? "شاحنة بديلة في الطريق." : "A van is on the way.",
+        atMs: Date.parse("2026-05-17T11:55:00Z"),
+        read: false,
+      },
+      {
+        id: "n2",
+        topicLabelEn: "Running late",
+        topicLabelAr: "التأخر عن الموعد",
+        body: rtl ? "أبلغنا العميل." : "We told the customer.",
+        atMs: Date.parse("2026-05-17T11:40:00Z"),
+        read: true,
+      },
+    ],
+  });
 
   test.each([
-    ["en-SA", EN_STRINGS.inboxScreen, "ltr", false, false, "Online · usually replies in 1 min"],
-    ["ar-SA", AR_STRINGS.inboxScreen, "rtl", true, false, "متصل · يرد عادة خلال دقيقة واحدة"],
-    ["ar-AE", AR_STRINGS.inboxScreen, "rtl", true, true, "متصل · يرد عادة خلال دقيقة واحدة"],
-  ] as const)(
-    "localizes tabs, unread labels, chat status, queued timestamps, quick replies, and empty states in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedOnline) => {
-      jest.spyOn(Date, "now").mockReturnValue(fixedNow);
-      const notifs = assertNoLatin ? arNotifs : enNotifs;
-      const chat = assertNoLatin ? arChat : enChat;
-      const quickReplies = assertNoLatin ? arQuickReplies : enQuickReplies;
+    ["en-SA", EN_STRINGS, "ltr", "Vehicle problem", "Running late", false],
+    ["ar-SA", AR_STRINGS, "rtl", "مشكلة في المركبة", "التأخر عن الموعد", true],
+    ["ar-AE", AR_STRINGS, "rtl", "مشكلة في المركبة", "التأخر عن الموعد", false],
+  ] as const)("localizes replies, unread labels, ages and the empty state in %s", (locale, strings, dir, unread, read, arabicDigits) => {
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-05-17T12:00:00Z"));
+    const copy = strings.inboxScreen;
+    const rtl = dir === "rtl";
+    const props = { theme, locale, timeZone: "Asia/Riyadh", busy: false, onMarkRead: () => undefined, onMessageDispatch: () => undefined };
+    const view = renderIn(locale, React.createElement(MobileV2InboxScreen, { ...props, inbox: inbox(rtl) }));
+    const joined = collectVisibleAndAccessibleText().join(" ");
+    expect(view.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
+    expect(joined).toContain(formatFieldOpsTemplate(copy.unreadNotificationA11y, { title: unread }, locale));
+    expect(joined).toContain(read);
+    expect(joined).toContain(copy.markAllRead);
+    expect(joined).toContain(strings.supportSheet.title);
+    if (rtl) expect(untranslatedLatin()).toEqual([]);
+    expect(ARABIC_INDIC.test(joined)).toBe(arabicDigits);
+    view.unmount();
 
-      // 1. Notifications tab (explicit locale prop)
-      const notifView = renderIn(
-        locale,
-        React.createElement(MobileV2InboxScreen, {
-          theme,
-          locale,
-          timeZone: "Asia/Riyadh",
-          activeTab: "notif",
-          notifications: notifs,
-          chat,
-          chatOnline: true,
-          chatQuickReplies: quickReplies,
-        }),
-      );
-      const notifText = collectVisibleAndAccessibleText();
-      expect(notifText).toContain(copy.tabs.notif);
-      expect(notifText).toContain(copy.tabs.chat);
-      expect(notifText).toContain(copy.tabs.broadcast);
-      expect(notifText).toContain(
-        formatFieldOpsTemplate(copy.unreadNotificationA11y, { title: notifs[0]!.title }, locale),
-      );
-      expect(notifText).toContain(notifs[1]!.title);
-      expect(notifView.container.querySelector("[lang]")?.getAttribute("dir")).toBe(dir);
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      }
-      if (assertLatinDigits) {
-        expect(notifText.join(" ")).not.toMatch(ARABIC_INDIC);
-      }
-      notifView.unmount();
-
-      // 2. Chat tab online (context locale fallback without explicit locale prop)
-      const chatView = renderIn(
-        locale,
-        React.createElement(MobileV2InboxScreen, {
-          theme,
-          timeZone: "Asia/Riyadh",
-          activeTab: "chat",
-          notifications: notifs,
-          chat,
-          chatOnline: true,
-          chatQuickReplies: quickReplies,
-        }),
-      );
-      const chatText = collectVisibleAndAccessibleText();
-      const expectedQueuedTime = formatFieldOpsTemplate(
-        copy.chatTimeQueued,
-        { time: formatClockTime(chat[1]!.atMs, locale, "Asia/Riyadh") },
-        locale,
-      );
-      const expectedQuickReplyA11y = formatFieldOpsTemplate(
-        copy.quickReplyA11y,
-        { label: quickReplies[0]!.label },
-        locale,
-      );
-      expect(chatText).toContain(expectedOnline);
-      expect(chatText).toContain(expectedQueuedTime);
-      expect(chatText).toContain(expectedQuickReplyA11y);
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      }
-      if (assertLatinDigits) {
-        expect(chatText.join(" ")).not.toMatch(ARABIC_INDIC);
-      } else if (assertNoLatin) {
-        expect(chatText.join(" ")).toMatch(ARABIC_INDIC);
-      }
-      chatView.unmount();
-
-      // 3. Chat tab offline + empty chat
-      const offlineView = renderIn(
-        locale,
-        React.createElement(MobileV2InboxScreen, {
-          theme,
-          locale,
-          timeZone: "Asia/Riyadh",
-          activeTab: "chat",
-          notifications: [],
-          chat: [],
-          chatOnline: false,
-          chatQuickReplies: [],
-        }),
-      );
-      const offlineText = collectVisibleAndAccessibleText();
-      expect(offlineText).toContain(copy.offlineStatus);
-      expect(offlineText).toContain(copy.emptyChat);
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      }
-      offlineView.unmount();
-
-      // 4. Empty broadcasts + empty notifications tabs
-      const emptyBroadcastView = renderIn(
-        locale,
-        React.createElement(MobileV2InboxScreen, {
-          theme,
-          locale,
-          timeZone: "Asia/Riyadh",
-          activeTab: "broadcast",
-          notifications: [],
-          chat: [],
-          chatOnline: true,
-          chatQuickReplies: [],
-        }),
-      );
-      expect(collectVisibleAndAccessibleText()).toContain(copy.emptyBroadcasts);
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      }
-      emptyBroadcastView.unmount();
-
-      const emptyNotifView = renderIn(
-        locale,
-        React.createElement(MobileV2InboxScreen, {
-          theme,
-          locale,
-          timeZone: "Asia/Riyadh",
-          activeTab: "notif",
-          notifications: [],
-          chat: [],
-          chatOnline: true,
-          chatQuickReplies: [],
-        }),
-      );
-      expect(collectVisibleAndAccessibleText()).toContain(copy.emptyNotifications);
-      if (assertNoLatin) {
-        expect(untranslatedLatin()).toEqual([]);
-      }
-      emptyNotifView.unmount();
-    },
-  );
+    renderIn(locale, React.createElement(MobileV2InboxScreen, { ...props, inbox: { unreadCount: 0, items: [] } }));
+    const empty = collectVisibleAndAccessibleText();
+    expect(empty).toContain(copy.empty);
+    expect(empty).not.toContain(copy.markAllRead);
+    if (rtl) expect(untranslatedLatin()).toEqual([]);
+  });
 });
 
 describe("Runtime blocker copy helper and screen localization (#302)", () => {
@@ -486,27 +311,24 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
   const enItems: ReadonlyArray<MobileV2ChecklistItem> = [
     { id: "brakes", label: "Brakes", sub: "Pedal firm" },
     { id: "lights", label: "Lights", sub: "Headlamps clear" },
+    { id: "a", label: "A", sub: "" },
+    { id: "b", label: "B", sub: "" },
   ];
   const arItems: ReadonlyArray<MobileV2ChecklistItem> = [
     { id: "brakes", label: "المكابح", sub: "استجابة ثابتة" },
     { id: "lights", label: "المصابيح", sub: "إضاءة واضحة" },
+    { id: "a", label: "أ", sub: "" },
+    { id: "b", label: "ب", sub: "" },
   ];
 
   test.each([
-    ["en-SA", EN_STRINGS.checklistScreen, "ltr", false, false, "80"],
-    ["ar-SA", AR_STRINGS.checklistScreen, "rtl", true, false, "٨٠"],
-    ["ar-AE", AR_STRINGS.checklistScreen, "rtl", true, true, "80"],
+    ["en-SA", EN_STRINGS.checklistScreen, "ltr", false, false],
+    ["ar-SA", AR_STRINGS.checklistScreen, "rtl", true, false],
+    ["ar-AE", AR_STRINGS.checklistScreen, "rtl", true, true],
   ] as const)(
-    "localizes checklist labels, percentage callout, and incomplete/ready CTA in %s",
-    (locale, copy, dir, assertNoLatin, assertLatinDigits, expectedPercent) => {
+    "localizes checklist labels, the count left, and the done CTA in %s",
+    (locale, copy, dir, assertNoLatin, assertLatinDigits) => {
       const items = assertNoLatin ? arItems : enItems;
-      const expectedWhyBody = formatFieldOpsTemplate(
-        copy.whyBody,
-        { percent: formatMobileV2Number(80, locale) },
-        locale,
-      );
-      expect(expectedWhyBody).toContain(expectedPercent);
-
       // Incomplete state (context fallback)
       const incompleteView = renderIn(
         locale,
@@ -516,13 +338,14 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
           checkedIds: ["brakes"],
           onToggle: jest.fn(),
           onConfirm: jest.fn(),
+          onReportProblem: jest.fn(),
         }),
       );
       const incompleteText = collectVisibleAndAccessibleText();
-      expect(incompleteText).toContain(copy.whyTitle);
-      expect(incompleteText).toContain(expectedWhyBody);
-      expect(incompleteText).toContain(copy.incompleteCta);
-      expect(incompleteText).toContain(copy.incompleteA11y);
+      expect(incompleteText).toContain(copy.reportProblem);
+      expect(incompleteText).toContain(
+        formatFieldOpsTemplate(copy.checksLeftFew, { count: formatMobileV2Number(3, locale) }, locale),
+      );
       expect(incompleteText).toContain(
         formatFieldOpsTemplate(copy.itemA11y, { label: items[0]!.label, sub: items[0]!.sub }, locale),
       );
@@ -544,14 +367,13 @@ describe("MobileV2PreShiftChecklistScreen localization (#302)", () => {
           theme,
           locale,
           items,
-          checkedIds: ["brakes", "lights"],
+          checkedIds: ["brakes", "lights", "a", "b"],
           onToggle: jest.fn(),
           onConfirm: jest.fn(),
         }),
       );
       const readyText = collectVisibleAndAccessibleText();
-      expect(readyText).toContain(copy.confirmCta);
-      expect(readyText).toContain(copy.confirmA11y);
+      expect(readyText).toContain(copy.doneCta);
       if (assertNoLatin) {
         expect(untranslatedLatin()).toEqual([]);
       }
@@ -598,12 +420,10 @@ describe("MobileV2RoleSelectScreen localization (#302)", () => {
       const expectedCta = formatFieldOpsTemplate(copy.startShiftAs, { role: roles[0]!.title }, locale);
       expect(multiText).toContain(copy.headingMulti);
       expect(multiText).toContain(copy.subtitleMulti);
-      expect(multiText).toContain(copy.selected);
       expect(multiText).toContain(expectedCta);
       expect(multiText).toContain(
         formatFieldOpsTemplate(copy.roleOptionA11y, { title: roles[0]!.title, sub: roles[0]!.sub }, locale),
       );
-      expect(multiText.join(" ")).toContain(copy.signedInAsPrefix);
       expect(multiText.join(" ")).toContain(isolateFieldOpsValue(displayName, locale));
       const ltrNodes = Array.from(multiView.container.querySelectorAll('[dir="ltr"]:not([lang])')).map(
         (el) => el.textContent,

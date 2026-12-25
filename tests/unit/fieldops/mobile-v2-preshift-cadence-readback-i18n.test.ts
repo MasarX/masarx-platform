@@ -104,11 +104,11 @@ describe("formatFieldOpsCleaningCadence (#2493)", () => {
     ["en-SA", 0, "every shift"],
     ["en-SA", -4, "every shift"],
     ["en-SA", Number.NaN, "every shift"],
-    ["en-SA", 1, "every 1h"],
-    ["en-SA", 2, "every 2h"],
-    ["en-SA", 6, "every 6h"],
-    ["en-SA", 24, "every 24h"],
-    ["en-SA", 100, "every 100h"],
+    ["en-SA", 1, "every hour"],
+    ["en-SA", 2, "every 2 hours"],
+    ["en-SA", 6, "every 6 hours"],
+    ["en-SA", 24, "every 24 hours"],
+    ["en-SA", 100, "every 100 hours"],
     ["ar-SA", 0, "كل وردية"],
     ["ar-SA", -4, "كل وردية"],
     ["ar-SA", Number.NaN, "كل وردية"],
@@ -178,22 +178,22 @@ describe("MobileV2PreShiftGateScreen & MobileV2CleaningScreen cadence and readba
   test.each([
     [
       "en-SA",
-      "Cadences set by your hub admin · photos every 1d, cleaning every 24h.",
-      "Shift saved - Cleared",
+      "Photos every day, cleaning every 24 hours.",
+      "Checks saved: Cleared",
       false,
       false,
     ],
     [
       "ar-SA",
-      "الجدول الزمني يحدده مشرف المركز · الصور كل يوم، والتنظيف \u2068كل \u2068٢٤\u2069 ساعة\u2069.",
-      "تم حفظ الوردية - \u2068معتمد\u2069",
+      "الصور كل يوم، والنظافة \u2068كل \u2068٢٤\u2069 ساعة\u2069.",
+      "حُفظت الفحوصات: \u2068معتمد\u2069",
       true,
       false,
     ],
     [
       "ar-AE",
-      "الجدول الزمني يحدده مشرف المركز · الصور كل يوم، والتنظيف \u2068كل \u206824\u2069 ساعة\u2069.",
-      "تم حفظ الوردية - \u2068معتمد\u2069",
+      "الصور كل يوم، والنظافة \u2068كل \u206824\u2069 ساعة\u2069.",
+      "حُفظت الفحوصات: \u2068معتمد\u2069",
       true,
       true,
     ],
@@ -242,9 +242,9 @@ describe("MobileV2PreShiftGateScreen & MobileV2CleaningScreen cadence and readba
   );
 
   test.each([
-    ["en-SA", "every shift", "Shift saved - Blocked (health check)", "Shift saved - Recorded", false],
-    ["ar-SA", "كل وردية", "تم حفظ الوردية - \u2068محظور (الإقرار الصحي)\u2069", "تم حفظ الوردية - \u2068مسجَّل\u2069", true],
-    ["ar-AE", "كل وردية", "تم حفظ الوردية - \u2068محظور (الإقرار الصحي)\u2069", "تم حفظ الوردية - \u2068مسجَّل\u2069", true],
+    ["en-SA", "every shift", "Checks saved: Blocked (health check)", "Checks saved: Recorded", false],
+    ["ar-SA", "كل وردية", "حُفظت الفحوصات: \u2068محظور (الإقرار الصحي)\u2069", "حُفظت الفحوصات: \u2068مسجَّل\u2069", true],
+    ["ar-AE", "كل وردية", "حُفظت الفحوصات: \u2068محظور (الإقرار الصحي)\u2069", "حُفظت الفحوصات: \u2068مسجَّل\u2069", true],
   ] as const)(
     "localizes preview fixture every-shift cadence, blocked_health, and unknown readback fallback in %s",
     (locale, expectedCleaning, expectedBlocked, expectedFallback, assertNoLatin) => {
@@ -311,9 +311,9 @@ describe("MobileV2PreShiftGateScreen & MobileV2CleaningScreen cadence and readba
   );
 
   test.each([
-    ["en-SA", "2 items logged - Cleared", "2 items logged - Recorded", false, false],
-    ["ar-SA", "تم تسجيل عنصرين - \u2068معتمد\u2069", "تم تسجيل عنصرين - \u2068مسجَّل\u2069", true, false],
-    ["ar-AE", "تم تسجيل عنصرين - \u2068معتمد\u2069", "تم تسجيل عنصرين - \u2068مسجَّل\u2069", true, true],
+    ["en-SA", "Cleaning saved: 2 items, Cleared", "Cleaning saved: 2 items, Recorded", false, false],
+    ["ar-SA", "حُفظت النظافة: بندان، \u2068معتمد\u2069", "حُفظت النظافة: بندان، \u2068مسجَّل\u2069", true, false],
+    ["ar-AE", "حُفظت النظافة: بندان، \u2068معتمد\u2069", "حُفظت النظافة: بندان، \u2068مسجَّل\u2069", true, true],
   ] as const)(
     "MobileV2CleaningScreen uses shared readback state formatter for cleared and unknown states in %s",
     (locale, expectedCleared, expectedFallback, assertNoLatin, assertLatinDigits) => {

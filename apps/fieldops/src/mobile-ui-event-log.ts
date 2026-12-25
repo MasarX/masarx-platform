@@ -22,7 +22,6 @@ function coerceText(value: unknown): string | null {
     const trimmed = value.trim();
     return trimmed || null;
   }
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
 }
 

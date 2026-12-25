@@ -1,10 +1,9 @@
 // Mobile V2 Cash Drop screen — pixel-faithful port of design source
 // flow-network-extras.jsx ScrCashDrop. Driver drops collected COD at
-// the hub safe: hero card with direct numeric keypad input (counted
-// vs expected + variance), one-tap Reset to expected above compact
-// ±10/±50/±100 quick-adjust chips, variance card that appears only
-// when counted ≠ expected (supervisor name + envelope photo capture),
-// and submit CTA that flips success ↔ primary based on variance.
+// the hub safe: a counted card with direct number entry and the difference
+// from the expected amount, a note counter or ±10/±50/±100 steps, one-tap
+// Set to expected, an approval card only when the count is short or over
+// (supervisor name + envelope photo), and a pinned hand-over button.
 //
 // The cash-drop resolver supplies the expected amount and currency.
 
@@ -13,6 +12,7 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   Text as NativeText,
   TextInput,
@@ -23,12 +23,15 @@ import {
 import { createFieldOpsText, resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
-import { FxButton, FxCard, FxCol, FxRow } from "./mobile-v2-primitives";
+import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
+import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkRow, AkSegments, akText } from "./mobile-v2-account-kit";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxIcon } from "./mobile-v2-icon";
-import { getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
+  MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
@@ -98,13 +101,12 @@ export interface MobileV2CashDropScreenProps {
 
 const ADJUST_DELTAS: ReadonlyArray<number> = Object.freeze([-100, -50, -10, 10, 50, 100]);
 
-const SECTION_HEAD_STYLE = {
-  fontSize: 10,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  letterSpacing: 0.8,
-  textTransform: "uppercase" as const,
-  fontFamily: MOBILE_V2_FONT_SANS,
-};
+/** Notes in circulation, largest first. Any other currency is typed as a total. */
+const CASH_NOTES: Readonly<Record<string, ReadonlyArray<number>>> = Object.freeze({
+  SAR: Object.freeze([500, 200, 100, 50, 20, 10, 5]),
+  AED: Object.freeze([1000, 500, 200, 100, 50, 20, 10, 5]),
+});
+const NO_NOTES: Readonly<Record<number, number>> = Object.freeze({});
 
 // Device time as on main; #1653 owns this site's time format.
 function formatCashDropSubmittedAt(value: string | null | undefined, justNow: string): string {
@@ -112,6 +114,36 @@ function formatCashDropSubmittedAt(value: string | null | undefined, justNow: st
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return justNow;
   return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function NoteStep(props: {
+  readonly theme: MobileV2Theme;
+  readonly icon: "minus" | "plus";
+  readonly label: string;
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+}): React.ReactElement {
+  const { theme } = props;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      style={{
+        width: MIN_TOUCH_TARGET_PX,
+        height: MIN_TOUCH_TARGET_PX,
+        borderRadius: MOBILE_V2_RADII.button,
+        borderWidth: 1,
+        borderColor: theme.borderStrong,
+        backgroundColor: theme.surfaceAlt,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <FxIcon name={props.icon} size={20} color={props.disabled === true ? theme.mutedSoft : theme.ink} />
+    </Pressable>
+  );
 }
 
 export function MobileV2CashDropScreen(
@@ -151,9 +183,14 @@ export function MobileV2CashDropScreen(
     }
   }, [countedSar, displayLocale, formattedCounted, isCountedFocused]);
 
+  const notes = CASH_NOTES[currency ?? ""];
+  const [entryMode, setEntryMode] = React.useState<"notes" | "total">("notes");
+  const [noteCounts, setNoteCounts] = React.useState(NO_NOTES);
+
   const handleCountedTextChange = React.useCallback(
     (raw: string): void => {
       setCountedDraft(raw);
+      setNoteCounts(NO_NOTES);
       const parsed = parseMobileV2CashInput(raw);
       if (parsed !== null) {
         lastEmittedCountedRef.current = parsed;
@@ -174,13 +211,18 @@ export function MobileV2CashDropScreen(
   }, [countedSar, formattedCounted]);
 
   const applyExternalCounted = React.useCallback(
-    (next: number): void => {
+    (next: number, nextNotes = NO_NOTES): void => {
+      setNoteCounts(nextNotes);
       lastEmittedCountedRef.current = next;
       setCountedDraft(formatCountedInputValue(next));
       onCountedChange(next);
     },
     [formatCountedInputValue, onCountedChange],
   );
+  const changeNote = (note: number, by: number): void => {
+    const next = { ...noteCounts, [note]: Math.max(0, (noteCounts[note] ?? 0) + by) };
+    applyExternalCounted((notes ?? []).reduce((sum, value) => sum + value * (next[value] ?? 0), 0), next);
+  };
   const signedAmount = (amount: number) =>
     isolateFieldOpsValue(formatMobileV2Amount(amount === 0 ? 0 : amount, displayLocale, { signDisplay: "always", useGrouping: false, exact: true }));
   const currencyAmount = (amount: number, code: string) =>
@@ -201,6 +243,11 @@ export function MobileV2CashDropScreen(
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = React.useRef<{ takePictureAsync?: (options?: Record<string, unknown>) => Promise<unknown> } | null>(null);
   const captureBusy = props.photoCaptureBusy === true;
+  const direction = resolveDirectionForLocale(locale);
+  const text = akText(theme, direction);
+  const submitBlocked = hasVariance &&
+    (props.supervisorName.trim().length === 0 || props.photoCaptured !== true);
+  const showNotes = notes !== undefined && entryMode === "notes";
   const captureLabel = captureBusy ? copy.registeringEnvelopePhoto : copy.captureEnvelopePhoto;
   const captureError = props.photoCaptureError ?? cameraError;
   const photoStatusId = props.photoArtifactId ?? lastDrop?.photoId ?? null;
@@ -232,6 +279,7 @@ export function MobileV2CashDropScreen(
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
+        imageType: "jpg",
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
@@ -259,11 +307,7 @@ export function MobileV2CashDropScreen(
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          rowGap: MOBILE_V2_SPACING.lg,
-          paddingBottom: 96,
-        }}
+        contentContainerStyle={AK_SCREEN}
       >
         {currency === null ? (
           <FxCard theme={theme}>
@@ -283,29 +327,11 @@ export function MobileV2CashDropScreen(
           </FxCard>
         ) : (
           <>
-            {/* Chrome hero: counted */}
-            <View
-              style={{
-                backgroundColor: theme.chrome,
-                borderRadius: 22,
-                padding: MOBILE_V2_SPACING["3xl"],
-              }}
-            >
-              <FxCol gap={MOBILE_V2_SPACING.xs}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.onChrome,
-                    opacity: 0.7,
-                    letterSpacing: 0.6,
-                    textTransform: "uppercase",
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {copy.counted}
-                </Text>
-                <FxRow gap={MOBILE_V2_SPACING.sm} align="flex-end">
+            <AkGroup theme={theme} accent>
+              <View style={{ padding: 14, rowGap: 10 }}>
+                <AkLabel theme={theme} dir={direction}>{copy.counted}</AkLabel>
+                {/* LTR row, so the amount and its currency keep one order in both languages. */}
+                <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 10, direction: "ltr" }}>
                   <TextInput
                     value={countedDraft}
                     onChangeText={handleCountedTextChange}
@@ -324,80 +350,96 @@ export function MobileV2CashDropScreen(
                       {
                         flex: 1,
                         minWidth: 0,
-                        fontSize: 46,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                        minHeight: MIN_TOUCH_TARGET_PX,
+                        fontSize: 36,
+                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                         fontFamily: MOBILE_V2_FONT_MONO,
-                        color: theme.onChrome,
-                        letterSpacing: -1.5,
+                        color: theme.ink,
                         paddingVertical: 0,
                         paddingHorizontal: 0,
                         borderBottomWidth: 2,
-                        borderBottomColor: isCountedFocused ? theme.accent : theme.muted,
+                        borderBottomColor: isCountedFocused ? theme.accent : theme.borderStrong,
                         writingDirection: "ltr",
-                        textAlign: resolveDirectionForLocale(locale) === "rtl" ? "right" : "left",
+                        textAlign: direction === "rtl" ? "right" : "left",
                       },
                       countedDraft,
                       "—",
                     )}
                   />
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      color: theme.onChrome,
-                      opacity: 0.6,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      paddingBottom: 6,
-                    }}
-                  >
+                  <Text style={{ ...text.title, fontSize: 18, lineHeight: 24, color: theme.muted }}>
                     {isolateFieldOpsValue(resolveMobileV2CurrencySymbol(currency))}
                   </Text>
+                </View>
+                <FxRow justify="space-between" align="center" gap={10} wrap>
+                  <Text style={text.sub}>
+                    {formatFieldOpsTemplate(copy.expectedLine, { amount: currencyAmount(expectedSar, currency) }, displayLocale)}
+                  </Text>
+                  {notCounted ? null : (
+                    <FxChip theme={theme} tone={hasVariance ? "warning" : "success"} icon={hasVariance ? "alert" : "check"}>
+                      {hasVariance
+                        ? (variance < 0 ? copy.shortBy : copy.overBy).replace("{amount}", () => currencyAmount(Math.abs(variance), currency))
+                        : copy.matches}
+                    </FxChip>
+                  )}
                 </FxRow>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.onChrome,
-                    opacity: 0.7,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection: resolveDirectionForLocale(locale),
-                  }}
-                >
-                  {expectedAndVariance(expectedSar, notCounted ? null : variance, currency)}
-                </Text>
-              </FxCol>
-            </View>
+              </View>
+            </AkGroup>
 
-            {/* Adjust counted: prominent one-tap expected action above compact quick-adjust chips */}
-            <FxCard theme={theme} padding={14}>
-              <Text
-                style={[
-                  SECTION_HEAD_STYLE,
-                  { color: theme.muted, marginBottom: MOBILE_V2_SPACING.md },
-                ]}
-              >
-                {copy.adjustCounted}
-              </Text>
-              <FxButton
+            {notes !== undefined ? (
+              <AkSegments
                 theme={theme}
-                variant={notCounted || hasVariance ? "outline-accent" : "ghost"}
-                size="md"
-                icon="refresh"
-                full
-                onPress={() => applyExternalCounted(expectedSar)}
-                accessibilityLabel={copy.resetToExpected}
-                style={{ marginBottom: MOBILE_V2_SPACING.md }}
-              >
-                {copy.resetToExpected}
-              </FxButton>
-              <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
+                activeKey={entryMode}
+                onSelect={(key) => setEntryMode(key === "total" ? "total" : "notes")}
+                segments={[
+                  { key: "notes", label: copy.countNotes, icon: "cash" },
+                  { key: "total", label: copy.typeTotal, icon: "sig" },
+                ]}
+              />
+            ) : null}
+
+            {showNotes ? (
+              <AkGroup theme={theme}>
+                {notes.map((note) => {
+                  const noteLabel = currencyAmount(note, currency);
+                  const count = noteCounts[note] ?? 0;
+                  return (
+                    <View
+                      key={note}
+                      style={{ minHeight: 56, paddingHorizontal: 14, paddingVertical: 5, flexDirection: "row", alignItems: "center", columnGap: 12 }}
+                    >
+                      <Text style={{ ...text.title, flex: 1, fontFamily: MOBILE_V2_FONT_MONO }}>{noteLabel}</Text>
+                      <NoteStep
+                        theme={theme}
+                        icon="minus"
+                        disabled={count === 0}
+                        label={copy.removeNote.replace("{note}", () => noteLabel)}
+                        onPress={() => changeNote(note, -1)}
+                      />
+                      <FxLtrText style={{ ...text.value, fontSize: 18, minWidth: 24, textAlign: "center" }}>
+                        {formatMobileV2Amount(count, displayLocale)}
+                      </FxLtrText>
+                      <NoteStep
+                        theme={theme}
+                        icon="plus"
+                        label={copy.addNote.replace("{note}", () => noteLabel)}
+                        onPress={() => changeNote(note, 1)}
+                      />
+                    </View>
+                  );
+                })}
+              </AkGroup>
+            ) : (
+              <FxRow gap={8} align="center" wrap>
                 {ADJUST_DELTAS.map((delta) => {
                   const amount = signedAmount(delta);
                   return (
                     <FxButton
                       key={delta}
                       theme={theme}
-                      variant="soft"
-                      size="sm"
+                      variant="ghost"
+                      size="md"
                       mono
+                      style={{ flexGrow: 1, flexBasis: "30%" }}
                       onPress={() =>
                         applyExternalCounted(applyMobileV2CashAdjust(countedSar ?? 0, delta))
                       }
@@ -408,121 +450,72 @@ export function MobileV2CashDropScreen(
                   );
                 })}
               </FxRow>
-            </FxCard>
+            )}
+            <FxButton
+              theme={theme}
+              variant="ghost"
+              size="md"
+              icon="refresh"
+              full
+              onPress={() => applyExternalCounted(expectedSar)}
+              accessibilityLabel={copy.resetToExpected}
+            >
+              {copy.resetToExpected}
+            </FxButton>
           </>
         )}
 
         {lastDrop && savedLines ? (
-          <FxCard theme={theme} padding={14}>
-            <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
-              <View
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 17,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: theme.successSoft,
-                }}
-              >
-                <FxIcon name="check" size={18} color={theme.success} />
-              </View>
-              <FxCol gap={4} style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={{
-                    fontSize: 13,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    color: theme.ink,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                  }}
-                >
-                  {copy.latestSaved}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.inkSoft,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection: resolveDirectionForLocale(locale),
-                  }}
-                >
-                  {copy.savedAmountAndState
-                    .replace("{amount}", () => currencyAmount(lastDrop.actualSar, lastDropCurrency))
-                    .replace("{state}", () => savedLines.state)}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection: resolveDirectionForLocale(locale),
-                  }}
-                >
-                  {expectedAndVariance(lastDrop.expectedSar, lastDrop.varianceSar, lastDropCurrency)}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                  }}
-                >
-                  {savedLines.decision}
-                </Text>
-                {savedPhotoId ? (
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.success,
-                      fontFamily: MOBILE_V2_FONT_MONO,
-                    }}
-                  >
-                    {copy.envelopePhotoId.replace("{id}", () =>
-                      isolateFieldOpsValue(shortFieldOpsId(savedPhotoId)))}
+          <AkGroup theme={theme}>
+            <AkRow
+              theme={theme}
+              dir={direction}
+              icon="check"
+              tone="success"
+              title={copy.latestSaved}
+              sub={copy.savedAmountAndState
+                .replace("{amount}", () => currencyAmount(lastDrop.actualSar, lastDropCurrency))
+                .replace("{state}", () => savedLines.state)}
+              below={
+                <>
+                  <Text style={text.sub}>
+                    {expectedAndVariance(lastDrop.expectedSar, lastDrop.varianceSar, lastDropCurrency)}
                   </Text>
-                ) : null}
-              </FxCol>
-            </FxRow>
-          </FxCard>
+                  <Text style={{ ...text.sub, fontSize: 12 }}>{savedLines.decision}</Text>
+                  {savedPhotoId ? (
+                    <Text style={{ ...text.sub, fontSize: 12, color: theme.success }}>
+                      {copy.envelopePhotoId.replace("{id}", () =>
+                        isolateFieldOpsValue(shortFieldOpsId(savedPhotoId)))}
+                    </Text>
+                  ) : null}
+                </>
+              }
+            />
+          </AkGroup>
         ) : null}
 
         {showEvidenceCapture ? (
           <View
             style={{
-              borderRadius: 18,
-              borderColor: showVariance ? theme.warning : theme.border,
+              borderRadius: MOBILE_V2_RADII.card,
+              borderColor: showVariance ? theme.warning : theme.borderStrong,
               borderWidth: 1,
-              backgroundColor: showVariance ? theme.warningSoft : theme.surface,
+              backgroundColor: theme.surface,
               padding: 14,
+              rowGap: 10,
             }}
           >
             {showVariance ? (
               <>
-                <FxRow gap={MOBILE_V2_SPACING.md} align="flex-start">
-                  <FxIcon name="alert" size={20} color={theme.warning} />
-                  <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                        color: theme.warning,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {copy.approvalRequired}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11.5,
-                        color: theme.warning,
-                        opacity: 0.85,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                      }}
-                    >
-                      {copy.approvalInstructions}
-                    </Text>
-                  </FxCol>
-                </FxRow>
+                <AkRow
+                  theme={theme}
+                  dir={direction}
+                  icon="alert"
+                  tone="warning"
+                  title={copy.approvalRequired}
+                  sub={copy.approvalInstructions}
+                  style={{ paddingHorizontal: 0, paddingVertical: 0 }}
+                />
                 <TextInput
                   value={props.supervisorName}
                   onChangeText={props.onSupervisorChange}
@@ -533,16 +526,16 @@ export function MobileV2CashDropScreen(
                   maxLength={64}
                   accessibilityLabel={copy.supervisorName}
                   style={{
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderColor: theme.warning,
+                    minHeight: 48,
+                    paddingHorizontal: 14,
+                    borderColor: theme.borderStrong,
                     borderWidth: 1,
-                    borderRadius: 10,
-                    fontSize: 13,
+                    borderRadius: MOBILE_V2_RADII.button,
+                    fontSize: 15,
                     fontFamily: MOBILE_V2_FONT_SANS,
-                    marginTop: MOBILE_V2_SPACING.md,
-                    backgroundColor: theme.surface,
+                    backgroundColor: theme.surfaceAlt,
                     color: theme.ink,
+                    textAlign: direction === "rtl" ? "right" : "left",
                   }}
                 />
               </>
@@ -550,13 +543,12 @@ export function MobileV2CashDropScreen(
             <FxButton
               theme={theme}
               variant="soft"
-              size="sm"
+              size="md"
               full
               icon="camera"
               disabled={captureBusy || props.onCapturePhoto === undefined}
               onPress={() => { void handlePhotoPress(); }}
               accessibilityLabel={captureLabel}
-              style={showVariance ? { marginTop: MOBILE_V2_SPACING.sm } : undefined}
             >
               {captureLabel}
             </FxButton>
@@ -623,7 +615,7 @@ export function MobileV2CashDropScreen(
                   <FxIcon name="alert" size={16} color={theme.danger} />
                   <Text
                     style={{
-                      fontSize: 11.5,
+                      fontSize: 12,
                       color: theme.danger,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       lineHeight: 17,
@@ -638,57 +630,29 @@ export function MobileV2CashDropScreen(
             ) : null}
           </View>
         ) : null}
-
-        {/* Submit — P1 audit fix: when variance is non-zero, both
-            supervisor name AND envelope photo are required before submit
-            is enabled. */}
-        {currency !== null && (() => {
-          const submitBlocked =
-            hasVariance &&
-            (props.supervisorName.trim().length === 0 || props.photoCaptured !== true);
-          return (
-            <>
-              <FxButton
-                theme={theme}
-                variant={hasVariance ? "primary" : "success"}
-                full
-                size="lg"
-                icon="check"
-                disabled={submitBlocked || notCounted}
-                onPress={props.onSubmit}
-                accessibilityLabel={submitLabel}
-              >
-                {submitLabel}
-              </FxButton>
-              {notCounted ? (
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    textAlign: "center",
-                    marginTop: MOBILE_V2_SPACING.xs,
-                  }}
-                >
-                  {copy.countedEmpty}
-                </Text>
-              ) : submitBlocked ? (
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: theme.warning,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    textAlign: "center",
-                    marginTop: MOBILE_V2_SPACING.xs,
-                  }}
-                >
-                  {copy.submissionRequirements}
-                </Text>
-              ) : null}
-            </>
-          );
-        })()}
       </ScrollView>
+      {currency === null ? null : (
+        <AkFooter theme={theme}>
+          <FxButton
+            theme={theme}
+            variant={hasVariance ? "primary" : "success"}
+            full
+            size="lg"
+            icon="check"
+            // A difference needs the supervisor's name and the envelope photo first.
+            disabled={submitBlocked || notCounted}
+            onPress={props.onSubmit}
+            accessibilityLabel={submitLabel}
+          >
+            {submitLabel}
+          </FxButton>
+          {notCounted || submitBlocked ? (
+            <Text style={{ ...text.sub, textAlign: "center" }}>
+              {notCounted ? copy.countedEmpty : copy.submissionRequirements}
+            </Text>
+          ) : null}
+        </AkFooter>
+      )}
     </KeyboardAvoidingView>
   );
 }

@@ -15,10 +15,9 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
   selectFieldOpsPluralForm,
-  type FieldOpsStrings,
 } from "./i18n";
-import { FxButton, FxCard, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
-import { FxIcon } from "./mobile-v2-icon";
+import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import { FxButton, FxChip, FxCol, FxRow } from "./mobile-v2-primitives";
 import {
   formatMobileV2CurrencyCompact,
   formatMobileV2Number,
@@ -26,13 +25,7 @@ import {
   shortFieldOpsId,
 } from "./mobile-v2-ops-helpers";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
-import {
-  MOBILE_V2_FONT_MONO,
-  MOBILE_V2_FONT_SANS,
-  MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_WEIGHTS,
-  type MobileV2Theme,
-} from "./mobile-v2-themes";
+import { MOBILE_V2_TYPE_WEIGHTS, type MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
 
@@ -77,23 +70,6 @@ export interface MobileV2ReturnsScreenProps {
   readonly style?: StyleProp<ViewStyle>;
 }
 
-const SECTION_HEAD_STYLE = {
-  fontSize: 10,
-  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-  letterSpacing: 0.8,
-  textTransform: "uppercase" as const,
-  fontFamily: MOBILE_V2_FONT_SANS,
-  paddingHorizontal: MOBILE_V2_SPACING.xs,
-};
-
-function resolveStopUnit(
-  count: number,
-  displayLocale: string,
-  copy: FieldOpsStrings["returnsScreen"],
-): string {
-  return selectFieldOpsPluralForm(copy, "stopUnit", displayLocale, count);
-}
-
 export function MobileV2ReturnsScreen(
   props: MobileV2ReturnsScreenProps,
 ): React.ReactElement {
@@ -103,354 +79,139 @@ export function MobileV2ReturnsScreen(
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).returnsScreen;
   const writingDirection = resolveDirectionForLocale(locale);
-  const failParcels = failed.reduce((n, s) => n + s.parcels, 0);
-  const rtoParcels = returned.reduce((n, s) => n + s.parcels, 0);
-  const totalStops = failed.length + returned.length;
-  const totalParcels = failParcels + rtoParcels;
-  const formattedTotalStops = formatMobileV2Number(totalStops, displayLocale);
-  const stopsUnit = resolveStopUnit(totalStops, displayLocale, copy);
-  const heroScanHint = formatFieldOpsTemplate(
-    copy.heroScanHint,
-    { parcels: formatMobileV2ParcelCount(totalParcels, displayLocale) },
-    displayLocale,
-  );
+  const text = akText(theme, writingDirection);
+  // Only what is still on the vehicle; returned parcels are listed below.
+  const parcelsToReturn = failed.reduce((n, s) => n + s.parcels, 0);
+  const parcelUnit = selectFieldOpsPluralForm(copy, "parcelUnit", displayLocale, parcelsToReturn);
+  const heroScanHint = selectFieldOpsPluralForm(copy, "heroScanHint", displayLocale, failed.length)
+    .replace("{count}", () => formatMobileV2Number(failed.length, displayLocale));
   const codAmountLabel = formatMobileV2CurrencyCompact(props.codCollected, props.currency, {
     locale: displayLocale,
   });
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["3xl"],
-          rowGap: MOBILE_V2_SPACING["3xl"],
-          paddingBottom: 96,
-        }}
-      >
-        {/* Chrome hero */}
-        <View
-          style={{
-            backgroundColor: theme.chrome,
-            borderRadius: 22,
-            padding: MOBILE_V2_SPACING["3xl"],
-          }}
-        >
-          <FxRow justify="space-between" align="flex-start" gap={MOBILE_V2_SPACING.lg}>
-            <FxCol gap={MOBILE_V2_SPACING.xs} style={{ flex: 1, minWidth: 0 }}>
-              <Text
-                style={{
-                  fontSize: 11,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  letterSpacing: 0.6,
-                  textTransform: "uppercase",
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.bringBackToHub}
-              </Text>
-              <FxRow gap={6} align="flex-end">
-                <Text
-                  style={{
-                    fontSize: 32,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    color: theme.onChrome,
-                    letterSpacing: -1,
-                    writingDirection,
-                  }}
-                >
-                  {formattedTotalStops}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 18,
-                    color: theme.onChrome,
-                    opacity: 0.45,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    paddingBottom: 4,
-                    writingDirection,
-                  }}
-                >
-                  {stopsUnit}
-                </Text>
-              </FxRow>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.onChrome,
-                  opacity: 0.7,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {heroScanHint}
-              </Text>
-            </FxCol>
-            <FxButton
-              theme={theme}
-              variant="primary"
-              size="sm"
-              icon="scan"
-              onPress={props.onScanPress}
-              accessibilityLabel={copy.scanParcelA11y}
-            >
-              {copy.scan}
-            </FxButton>
-          </FxRow>
-        </View>
-
-        {/* Failed delivery section */}
+      <ScrollView contentContainerStyle={AK_SCREEN}>
         {failed.length > 0 ? (
-          <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
-              {formatFieldOpsTemplate(
-                copy.failedDeliveryHeading,
-                { count: formatMobileV2Number(failed.length, displayLocale) },
-                displayLocale,
-              )}
-            </Text>
-            <FxCol gap={MOBILE_V2_SPACING.sm}>
-              {failed.map((s) => (
-                <FxCard key={s.id} theme={theme} padding={0}>
-                  <FxRow
-                    gap={MOBILE_V2_SPACING.md}
-                    align="center"
-                    style={{ paddingHorizontal: 14, paddingVertical: 12 }}
-                  >
-                    <View
-                      style={{
-                        width: 36,
-                        height: 36,
-                        borderRadius: 10,
-                        backgroundColor: theme.warningSoft,
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          color: theme.warning,
-                          fontFamily: MOBILE_V2_FONT_MONO,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                          fontSize: 13,
-                          writingDirection,
-                        }}
-                      >
-                        {formatMobileV2Number(s.seq, displayLocale)}
-                      </Text>
-                    </View>
-                    <FxCol gap={2} style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        style={{
-                          fontSize: 13.5,
-                          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                          color: theme.ink,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {s.customer}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          color: theme.muted,
-                          fontFamily: MOBILE_V2_FONT_SANS,
-                          writingDirection,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {s.addr}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 10.5,
-                          color: theme.muted,
-                          fontFamily: MOBILE_V2_FONT_MONO,
-                          writingDirection,
-                        }}
-                        numberOfLines={1}
-                      >
-                        {formatFieldOpsTemplate(
-                          copy.failedStopMeta,
-                          {
-                            parcels: formatMobileV2ParcelCount(s.parcels, displayLocale),
-                            reason: s.failReason,
-                          },
-                          displayLocale,
-                        )}
-                      </Text>
-                    </FxCol>
-                    <FxButton
-                      theme={theme}
-                      variant="primary"
-                      size="sm"
-                      icon="check"
-                      onPress={() => props.onMarkReturned(s.id)}
-                      disabled={props.returningStopId === s.id}
-                      accessibilityLabel={formatFieldOpsTemplate(
-                        copy.markReturnedA11y,
-                        { customer: s.customer },
-                        displayLocale,
-                      )}
-                    >
-                      {props.returningStopId === s.id ? copy.saving : copy.markReturned}
-                    </FxButton>
-                  </FxRow>
-                </FxCard>
-              ))}
-            </FxCol>
-          </FxCol>
+          <AkGroup theme={theme}>
+            <View style={{ padding: 14, rowGap: 6 }}>
+              <AkLabel theme={theme} dir={writingDirection}>{copy.bringBackToHub}</AkLabel>
+              <FxRow gap={6} align="flex-end">
+                <Text style={{ ...text.value, fontSize: 32, lineHeight: 38 }}>
+                  {formatMobileV2Number(parcelsToReturn, displayLocale)}
+                </Text>
+                <Text style={{ ...text.sub, fontSize: 14, paddingBottom: 5 }}>{parcelUnit}</Text>
+              </FxRow>
+              <Text style={text.sub}>{heroScanHint}</Text>
+            </View>
+          </AkGroup>
         ) : null}
 
-        {/* Returned section */}
-        {returned.length > 0 ? (
-          <FxCol gap={MOBILE_V2_SPACING.lg}>
-            <Text style={[SECTION_HEAD_STYLE, { color: theme.muted, writingDirection }]}>
-              {formatFieldOpsTemplate(
-                copy.returnedHeading,
-                { count: formatMobileV2Number(returned.length, displayLocale) },
-                displayLocale,
-              )}
-            </Text>
-            <FxCard theme={theme} padding={0}>
-              {returned.map((s, idx) => (
-                <FxRow
-                  key={s.id}
-                  gap={MOBILE_V2_SPACING.md}
-                  align="center"
-                  style={{
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                    borderBottomColor: theme.border,
-                    borderBottomWidth: idx === returned.length - 1 ? 0 : 1,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 8,
-                      backgroundColor: theme.successSoft,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <FxIcon name="check" size={14} color={theme.success} />
-                  </View>
-                  <FxCol gap={1} style={{ flex: 1, minWidth: 0 }}>
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
-                        color: theme.ink,
-                        fontFamily: MOBILE_V2_FONT_SANS,
-                        writingDirection,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {s.customer}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: theme.muted,
-                        fontFamily: MOBILE_V2_FONT_MONO,
-                        writingDirection,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {formatFieldOpsTemplate(
-                        copy.returnedStopMeta,
-                        {
-                          id: s.id,
-                          parcels: formatMobileV2ParcelCount(s.parcels, displayLocale),
-                        },
-                        displayLocale,
-                      )}
-                    </Text>
-                  </FxCol>
-                  <Text
-                    style={{
-                      fontSize: 10.5,
-                      color: theme.muted,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {copy.returnedBadge}
+        {failed.length > 0 ? (
+          <AkLabel theme={theme} dir={writingDirection}>
+            {formatFieldOpsTemplate(
+              copy.failedDeliveryHeading,
+              { count: formatMobileV2Number(failed.length, displayLocale) },
+              displayLocale,
+            )}
+          </AkLabel>
+        ) : null}
+        {failed.length > 0 ? (
+          <AkGroup theme={theme}>
+            {failed.map((s) => (
+              <AkRow
+                key={s.id}
+                theme={theme}
+                dir={writingDirection}
+                leading={<AkTile theme={theme} tone="warning">{formatMobileV2Number(s.seq, displayLocale)}</AkTile>}
+                title={s.customer}
+                titleLines={1}
+                sub={<Text style={text.sub} numberOfLines={1}>{s.addr}</Text>}
+                below={(
+                  <Text style={{ ...text.sub, fontSize: 12, color: theme.inkSoft, fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold }} numberOfLines={2}>
+                    {formatFieldOpsTemplate(
+                      copy.failedStopMeta,
+                      {
+                        parcels: formatMobileV2ParcelCount(s.parcels, displayLocale),
+                        reason: s.failReason,
+                      },
+                      displayLocale,
+                    )}
                   </Text>
-                </FxRow>
-              ))}
-            </FxCard>
-          </FxCol>
+                )}
+                right={(
+                  <FxButton
+                    theme={theme}
+                    variant="soft"
+                    size="md"
+                    onPress={() => props.onMarkReturned(s.id)}
+                    disabled={props.returningStopId === s.id}
+                    accessibilityLabel={formatFieldOpsTemplate(
+                      copy.markReturnedA11y,
+                      { customer: s.customer },
+                      displayLocale,
+                    )}
+                    style={{ borderWidth: 1, borderColor: theme.borderStrong }}
+                  >
+                    {props.returningStopId === s.id ? copy.saving : copy.markReturned}
+                  </FxButton>
+                )}
+              />
+            ))}
+          </AkGroup>
+        ) : null}
+
+        {returned.length > 0 ? (
+          <AkLabel theme={theme} dir={writingDirection}>
+            {formatFieldOpsTemplate(
+              copy.returnedHeading,
+              { count: formatMobileV2Number(returned.length, displayLocale) },
+              displayLocale,
+            )}
+          </AkLabel>
+        ) : null}
+        {returned.length > 0 ? (
+          <AkGroup theme={theme}>
+            {returned.map((s) => (
+              <AkRow
+                key={s.id}
+                theme={theme}
+                dir={writingDirection}
+                icon="check"
+                tone="success"
+                title={s.customer}
+                titleLines={1}
+                sub={formatFieldOpsTemplate(
+                  copy.returnedStopMeta,
+                  { id: s.id, parcels: formatMobileV2ParcelCount(s.parcels, displayLocale) },
+                  displayLocale,
+                )}
+                right={<FxChip theme={theme} tone="success">{copy.returnedBadge}</FxChip>}
+              />
+            ))}
+          </AkGroup>
         ) : null}
 
         {/* Same-context confirmation for the latest returned stop */}
         {props.latestReturn !== undefined && props.latestReturn !== null ? (
-          <FxCard theme={theme} padding={MOBILE_V2_SPACING["3xl"]} accent>
-            <FxRow gap={MOBILE_V2_SPACING.lg} align="flex-start">
-              <View
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  backgroundColor: theme.successSoft,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name="check" size={16} color={theme.success} />
-              </View>
-              <FxCol gap={MOBILE_V2_SPACING.sm} style={{ flex: 1, minWidth: 0 }}>
-                <FxRow gap={MOBILE_V2_SPACING.sm} align="center" wrap>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      color: theme.ink,
-                      fontFamily: MOBILE_V2_FONT_SANS,
-                      writingDirection,
-                    }}
-                  >
-                    {copy.latestReturnSaved}
-                  </Text>
-                  <FxChip theme={theme} tone="success" dense>
-                    {copy.returnedBadge}
-                  </FxChip>
-                </FxRow>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_SANS,
-                    writingDirection,
-                  }}
-                  numberOfLines={2}
-                >
-                  {formatFieldOpsTemplate(
-                    copy.latestReturnSummary,
-                    {
-                      customer: props.latestReturn.customer,
-                      returnedId: props.latestReturn.returnedId,
-                      parcels: formatMobileV2ParcelCount(props.latestReturn.parcels, displayLocale),
-                    },
-                    displayLocale,
-                  )}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 10.5,
-                    color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
-                    writingDirection,
-                  }}
-                  numberOfLines={1}
-                >
+          <AkGroup theme={theme} accent>
+            <AkRow
+              theme={theme}
+              dir={writingDirection}
+              icon="check"
+              tone="success"
+              title={copy.latestReturnSaved}
+              sub={formatFieldOpsTemplate(
+                copy.latestReturnSummary,
+                {
+                  customer: props.latestReturn.customer,
+                  returnedId: props.latestReturn.returnedId,
+                  parcels: formatMobileV2ParcelCount(props.latestReturn.parcels, displayLocale),
+                },
+                displayLocale,
+              )}
+              below={(
+                <Text style={{ ...text.sub, fontSize: 12 }}>
                   {formatFieldOpsTemplate(
                     copy.latestReturnDecision,
                     {
@@ -460,58 +221,23 @@ export function MobileV2ReturnsScreen(
                     displayLocale,
                   )}
                 </Text>
-              </FxCol>
-            </FxRow>
-          </FxCard>
+              )}
+              right={<FxChip theme={theme} tone="success">{copy.returnedBadge}</FxChip>}
+            />
+          </AkGroup>
         ) : null}
 
-        {/* Empty state */}
         {failed.length === 0 && returned.length === 0 ? (
-          <FxCard theme={theme} padding={20}>
-            <FxCol gap={MOBILE_V2_SPACING.md} style={{ alignItems: "center" }}>
-              <View
-                style={{
-                  width: 48,
-                  height: 48,
-                  borderRadius: 14,
-                  backgroundColor: theme.successSoft,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <FxIcon name="check" size={22} color={theme.success} />
-              </View>
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                  color: theme.ink,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  writingDirection,
-                }}
-              >
-                {copy.emptyTitle}
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: theme.muted,
-                  fontFamily: MOBILE_V2_FONT_SANS,
-                  textAlign: "center",
-                  writingDirection,
-                }}
-              >
-                {copy.emptyBody}
-              </Text>
-            </FxCol>
-          </FxCard>
+          <FxCol gap={10} style={{ alignItems: "center", paddingVertical: 32 }}>
+            <AkTile theme={theme} size={48} icon="check" tone="success" />
+            <Text style={text.title}>{copy.emptyTitle}</Text>
+            <Text style={{ ...text.sub, textAlign: "center" }}>{copy.emptyBody}</Text>
+          </FxCol>
         ) : null}
 
-        {/* Divider + cash drop */}
-        <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 4 }} />
         <FxButton
           theme={theme}
-          variant="soft"
+          variant="ghost"
           full
           icon="cash"
           onPress={props.onCashDropPress}
@@ -520,6 +246,19 @@ export function MobileV2ReturnsScreen(
           {formatFieldOpsTemplate(copy.cashDropCta, { amount: codAmountLabel }, displayLocale)}
         </FxButton>
       </ScrollView>
+      <AkFooter theme={theme}>
+        <FxButton
+          theme={theme}
+          variant="primary"
+          size="lg"
+          full
+          icon="scan"
+          onPress={props.onScanPress}
+          accessibilityLabel={copy.scanParcelA11y}
+        >
+          {copy.scan}
+        </FxButton>
+      </AkFooter>
     </View>
   );
 }

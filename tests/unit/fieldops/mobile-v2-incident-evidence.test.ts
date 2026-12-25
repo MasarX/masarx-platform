@@ -982,6 +982,6 @@ describe("FieldOps V2 stop incident history UI copy & Arabic/English localizatio
     expect(joined).toContain("صورة الدليل ٢");
     expect(joined).toContain("تلف الطرد");
     expect(joined).toContain("حادث في المحطة");
-    expect(joined).toContain("المحطة \u2068MX-991\u2069 · أرفق دليل الموقع وأكّد مع التوزيع");
+    expect(joined).toContain("المحطة \u2068MX-991\u2069");
   });
 });

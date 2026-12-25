@@ -103,6 +103,8 @@ function tenantPolicy(display: Record<string, unknown>): MobileDisplayPolicy {
 function collectElementProps(node: React.ReactNode): MockElementProps[] {
   if (Array.isArray(node)) return node.flatMap(collectElementProps);
   if (!React.isValidElement<MockElementProps>(node)) return [];
+  // The account kit's rows are read as drawn.
+  if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectElementProps((node.type as (props: unknown) => React.ReactNode)(node.props));
   return [node.props, ...collectElementProps(node.props.children)];
 }
 
@@ -117,7 +119,6 @@ function moreScreenProps(ctx: ThemeContext, onSignOut?: () => void) {
     activeRole: "driver",
     availableRoles: ["driver"],
     onSelectRole: () => undefined,
-    capabilities: [],
     online: true,
     outbox: [],
     userName: "Test Driver",

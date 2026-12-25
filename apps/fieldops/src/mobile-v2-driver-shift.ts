@@ -150,6 +150,9 @@ export function mobileV2DriverShiftCloseMatchesReadback(
 
 export function mobileV2DriverShiftReadinessAllowsStart(
   requirements: MobileV2DriverShiftReadinessRequirements | null | undefined,
+  // The gate clears against a route or an open shift. A driver with neither must be
+  // able to open the shift first, or the two would wait for each other.
+  hasRoute = true,
 ): boolean {
   if (requirements === null || requirements === undefined) return false;
   return (
@@ -160,7 +163,7 @@ export function mobileV2DriverShiftReadinessAllowsStart(
       requirements.cleaningRequired === false ||
       requirements.cleaningAttested === true
     ) &&
-    requirements.preShiftCleared === true
+    (!hasRoute || requirements.preShiftCleared === true)
   );
 }
 

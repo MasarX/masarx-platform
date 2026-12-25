@@ -29,10 +29,12 @@ describe("FieldOps native E2E selectors", () => {
       "utf8"
     );
     const controlSource = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-drawer-close-button.tsx"), "utf8");
+    const signInSource = fs.readFileSync(path.resolve(__dirname, "../../../apps/fieldops/src/mobile-v2-sign-in-screen.tsx"), "utf8");
+    expect(appSource).toContain("<SignInScreen");
     expect(appSource).toContain("<FieldOpsDrawerCloseButton");
     for (const key of Object.keys(FIELDOPS_NATIVE_E2E_TEST_IDS)) {
-      expect(appSource + controlSource).toContain(`FIELDOPS_NATIVE_E2E_TEST_IDS.${key}`);
+      expect(appSource + controlSource + signInSource).toContain(`FIELDOPS_NATIVE_E2E_TEST_IDS.${key}`);
     }
-    expect(appSource).toContain("fieldOpsSignInMethodTestId(candidate)");
+    expect(signInSource).toContain("fieldOpsSignInMethodTestId(candidate)");
   });
 });

@@ -57,15 +57,15 @@ describe("resolveFxChipColors", () => {
 });
 
 describe("resolveFxChipTypography", () => {
-  test("default chip uses sans + size=11", () => {
+  test("default chip uses sans + size=12", () => {
     const out = resolveFxChipTypography({});
-    expect(out.fontSize).toBe(11);
+    expect(out.fontSize).toBe(12);
     expect(out.fontFamily).toContain("Geist");
   });
 
   test("dense chip uses smaller size", () => {
     const out = resolveFxChipTypography({ dense: true });
-    expect(out.fontSize).toBe(10);
+    expect(out.fontSize).toBe(11);
     expect(out.minHeight).toBeLessThan(resolveFxChipTypography({}).minHeight);
   });
 
@@ -118,7 +118,7 @@ describe("resolveFxButtonColors", () => {
     expect(resolveFxButtonColors(HIVIS, "outline-danger").foreground).toBe(HIVIS.danger);
   });
 
-  test("soft renders the design's neutral tokens (surfaceAlt bg + ink fg + transparent border)", () => {
+  test("soft renders the design's neutral tokens (surfaceAlt bg + ink fg + strong border)", () => {
     // U-m: the design `soft` variant (_kit.jsx:281) is a low-emphasis
     // NEUTRAL button — `{ bg: surfaceAlt, fg: ink, bd: transparent }`.
     // It must NOT be accent-tinted (that collapsed primary/secondary
@@ -127,7 +127,7 @@ describe("resolveFxButtonColors", () => {
       expect(resolveFxButtonColors(theme, "soft")).toEqual({
         background: theme.surfaceAlt,
         foreground: theme.ink,
-        border: "transparent",
+        border: theme.borderStrong,
       });
       // Explicitly not the accent fill the old impl used.
       expect(resolveFxButtonColors(theme, "soft").background).not.toBe(theme.accentSoft);
@@ -157,8 +157,8 @@ describe("resolveFxButtonGeometry", () => {
     expect(out.height).toBe(46);
   });
 
-  test("sm is smaller (36)", () => {
-    expect(resolveFxButtonGeometry("sm").height).toBe(36);
+  test("sm is the touch minimum (44)", () => {
+    expect(resolveFxButtonGeometry("sm").height).toBe(44);
   });
 
   test("lg is larger (54)", () => {
@@ -184,7 +184,7 @@ describe("resolveFxCardStyle", () => {
   test("default uses surface + border + 14 padding + 14 radius", () => {
     const out = resolveFxCardStyle(LIGHT);
     expect(out.background).toBe(LIGHT.surface);
-    expect(out.border).toBe(LIGHT.border);
+    expect(out.border).toBe(LIGHT.borderStrong);
     expect(out.padding).toBe(14);
     expect(out.borderRadius).toBe(14);
   });
@@ -199,7 +199,7 @@ describe("resolveFxCardStyle", () => {
     // left-only strip.
     expect(resolveFxCardStyle(LIGHT, { accent: true }).border).toBe(LIGHT.accent);
     expect(resolveFxCardStyle(DARK, { accent: true }).border).toBe(DARK.accent);
-    expect(resolveFxCardStyle(LIGHT).border).toBe(LIGHT.border);
+    expect(resolveFxCardStyle(LIGHT).border).toBe(LIGHT.borderStrong);
   });
 
   test("custom padding respected when non-negative", () => {
@@ -297,20 +297,20 @@ describe("resolveFxStatusDotColor", () => {
 });
 
 describe("resolveFxSectionHeadStyle", () => {
-  test("uppercase + size 10 + bold + muted color", () => {
+  test("uppercase + size 11 + medium + muted color", () => {
     const out = resolveFxSectionHeadStyle(DARK);
-    expect(out.fontSize).toBe(10);
-    expect(out.fontWeight).toBe("700");
+    expect(out.fontSize).toBe(11);
+    expect(out.fontWeight).toBe("500");
     expect(out.textTransform).toBe("uppercase");
     expect(out.color).toBe(DARK.muted);
   });
 });
 
 describe("resolveFxStickyActionStyle", () => {
-  test("uses theme.bg + border + muted sub", () => {
+  test("uses the surface + strong border + muted sub", () => {
     const out = resolveFxStickyActionStyle(HIVIS);
-    expect(out.background).toBe(HIVIS.bg);
-    expect(out.borderTop).toBe(HIVIS.border);
+    expect(out.background).toBe(HIVIS.surface);
+    expect(out.borderTop).toBe(HIVIS.borderStrong);
     expect(out.subColor).toBe(HIVIS.muted);
   });
 });

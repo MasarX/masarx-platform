@@ -96,7 +96,6 @@ import { MobileV2WalletScreen } from "./mobile-v2-wallet-screen";
 import { MOBILE_V2_PREVIEW_WALLET } from "./fixtures/mobile-v2-wallet-fixtures";
 import {
   MobileV2InboxScreen,
-  type MobileV2InboxTab,
 } from "./mobile-v2-inbox-screen";
 import { MobileV2PhoneFrame } from "./mobile-v2-phone-frame";
 import { FxAppBar, ScreenShell } from "./mobile-v2-shell";
@@ -105,6 +104,7 @@ import { MobileV2RiderTodayScreen } from "./mobile-v2-rider-today-screen";
 import { MobileV2SupervisorScreen } from "./mobile-v2-supervisor-screen";
 import { MobileV2ProfileScreen } from "./mobile-v2-profile-screen";
 
+import type { MobileV2BreakState } from "./mobile-v2-driver-comms";
 import { MobileV2BreakSheet } from "./mobile-v2-sheet-break";
 import { MobileV2IncidentSheet } from "./mobile-v2-sheet-incident";
 import {
@@ -126,11 +126,6 @@ import {
   MobileV2NotifPrefsSheet,
   type MobileV2NotifChannel,
 } from "./mobile-v2-sheet-notif-prefs";
-import {
-  MobileV2ReturnSheet,
-  type MobileV2ReturnType,
-} from "./mobile-v2-sheet-return";
-import { MobileV2CashDropSheet } from "./mobile-v2-sheet-cash-drop";
 
 // PREVIEW/DEV FIXTURES — same import-line gate as PreviewBody.
 import {
@@ -150,8 +145,6 @@ import {
   MOBILE_V2_PREVIEW_TRANSFER_PARCELS,
   MOBILE_V2_PREVIEW_TRANSFER_BAYS,
   MOBILE_V2_PREVIEW_SUPPORT_TOPICS,
-  MOBILE_V2_PREVIEW_SUPPORT_CHAT_MESSAGES,
-  MOBILE_V2_PREVIEW_SUPPORT_QUICK_REPLIES,
   MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES,
   MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME,
   MOBILE_V2_PREVIEW_RESCHEDULE_WINDOWS,
@@ -486,7 +479,7 @@ function PreShiftGateDemo({
   const [health, setHealth] = React.useState(seed.healthOk);
   // Wire the canonical pre-shift gate mutation hook so the gallery
   // audit observes the gate-pass submit lifecycle. Production routes
-  // through callRpcOrEnqueue to pass_fieldops_pre_shift_gate_v1.
+  // through callRpcOrEnqueue to pass_fieldops_pre_shift_gate_v2.
   const submit = useFieldopsPassPreShiftGateMutation();
   return (
     <MobileV2PreShiftGateScreen
@@ -504,6 +497,7 @@ function PreShiftGateDemo({
         submit.mutate({
           p_shift_id: seed.shiftId,
           p_health_ok: health,
+          p_checked_item_ids: [],
         });
       }}
     />
@@ -693,12 +687,6 @@ function PickupDetailDemo({ theme }: { readonly theme: MobileV2Theme }): React.R
       onGo={() => {
         /* gallery preview — no-op */
       }}
-      onCall={() => {
-        /* gallery preview — no-op */
-      }}
-      onWhatsApp={() => {
-        /* gallery preview — no-op */
-      }}
       onScanParcel={() => {
         /* gallery preview — no-op */
       }}
@@ -732,8 +720,6 @@ function TripsDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEle
 
 const MORE_DEMO_THEMES: ReadonlyArray<MobileV2ThemeKey> = Object.freeze(["light", "dark", "hivis"]);
 const MORE_DEMO_ROLES: ReadonlyArray<string> = Object.freeze(["driver", "loader", "rider", "supervisor"]);
-const MORE_DEMO_CAPS: ReadonlyArray<string> = Object.freeze(["scan", "pod", "route", "outbox"]);
-
 function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const [activeThemeKey, setActiveThemeKey] = React.useState<MobileV2ThemeKey>("hivis");
   const [activeRole, setActiveRole] = React.useState("driver");
@@ -748,7 +734,6 @@ function MoreDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly l
       activeRole={activeRole}
       availableRoles={MORE_DEMO_ROLES}
       onSelectRole={setActiveRole}
-      capabilities={MORE_DEMO_CAPS}
       online
       outbox={MOBILE_V2_PREVIEW_MORE_OUTBOX}
       userName={MOBILE_V2_PREVIEW_USER.name}
@@ -780,7 +765,6 @@ function PodDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEleme
       policy={MOBILE_V2_POD_DEFAULT_POLICY}
       hasCod
       customerName="Khalid Al-Otaibi"
-      customerPhone="+966 50 123 4567"
       codAmount={250}
       failSheetOpen={false}
       onCloseFailSheet={() => {
@@ -876,8 +860,6 @@ function MapDemo({
   locale,
 }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
   const seed = React.useMemo(() => buildMobileV2PreviewRoute(locale, null), [locale]);
-  const [follow, setFollow] = React.useState(true);
-  const [traffic, setTraffic] = React.useState(true);
   return (
     <MobileV2MapScreen
       theme={theme}
@@ -887,29 +869,13 @@ function MapDemo({
       alerts={seed.mapAlerts}
       upcoming={seed.mapUpcoming}
       active={seed.mapActive}
-      followEnabled={follow}
-      trafficEnabled={traffic}
       locale={locale}
       // The active-stop COD chip renders `<amount> ﷼` via
       // `formatMobileV2CurrencyCompact` (SAR → U+FDFC) — the canonical
       // FieldOps Mobile V2 design symbol (`flow-route.jsx` renders
       // `{s.cod} ﷼`). No currency-word override; production cutover
       // keeps the symbol row-driven via `mobile_wallet_locale_policy`.
-      onToggleFollow={() => setFollow((f) => !f)}
-      onToggleTraffic={() => setTraffic((t) => !t)}
-      onOptimize={() => {
-        /* no-op */
-      }}
-      onOpenList={() => {
-        /* no-op */
-      }}
       onSelectStop={() => {
-        /* no-op */
-      }}
-      onCallActive={() => {
-        /* no-op */
-      }}
-      onMessageActive={() => {
         /* no-op */
       }}
       onOpenActive={() => {
@@ -920,28 +886,24 @@ function MapDemo({
 }
 
 function InboxDemo({ theme, locale }: { readonly theme: MobileV2Theme; readonly locale: string }): React.ReactElement {
-  const seed = MOBILE_V2_PREVIEW_INBOX;
-  const [tab, setTab] = React.useState<MobileV2InboxTab>(seed.activeTab);
   return (
     <MobileV2InboxScreen
       theme={theme}
       locale={locale}
       timeZone={null}
-      activeTab={tab}
-      notifications={seed.notifications}
-      chat={seed.chat}
-      chatOnline={seed.chatOnline}
-      chatQuickReplies={seed.chatQuickReplies}
-      onSelectTab={setTab}
-      onSelectNotification={() => {
+      inbox={MOBILE_V2_PREVIEW_INBOX}
+      busy={false}
+      onMarkRead={() => {
         /* no-op */
       }}
-      onSelectQuickReply={() => {
+      onMessageDispatch={() => {
         /* no-op */
       }}
     />
   );
 }
+
+const galleryNoop = (): void => undefined;
 
 function SettingsDemo({
   theme,
@@ -954,6 +916,15 @@ function SettingsDemo({
       notifications={seed.notifications}
       shift={seed.shift}
       account={seed.account}
+      onOpenLanguage={galleryNoop}
+      onOpenPermissions={galleryNoop}
+      onOpenNotifications={galleryNoop}
+      onOpenBreak={galleryNoop}
+      onOpenCashDrop={galleryNoop}
+      onOpenIncident={galleryNoop}
+      onOpenSupport={galleryNoop}
+      onOpenHelp={galleryNoop}
+      onSignOut={galleryNoop}
     />
   );
 }
@@ -1020,12 +991,14 @@ function ProfileDemo({
       accountId={seed.accountId}
       appVersion={seed.appVersion}
       currency={seed.currency}
-      onEditProfile={() => {
-        /* no-op in gallery */
-      }}
-      onOpenAvatar={() => {
-        /* no-op in gallery */
-      }}
+      kycVerified
+      onEditProfile={galleryNoop}
+      onOpenAvatar={galleryNoop}
+      onOpenQr={galleryNoop}
+      onOpenShift={galleryNoop}
+      onOpenHelp={galleryNoop}
+      onOpenAbout={galleryNoop}
+      onSignOut={galleryNoop}
     />
   );
 }
@@ -1035,38 +1008,42 @@ function ProfileDemo({
 // the audit can compare each sheet's visual contract against the design
 // source without needing to navigate to a parent screen.
 
-function BreakSheetDemo({
-  theme,
-  visible,
-  onClose,
-}: {
-  readonly theme: MobileV2Theme;
-  readonly visible: boolean;
-  readonly onClose: () => void;
-}): React.ReactElement {
-  const [started, setStarted] = React.useState<number | undefined>(undefined);
+function BreakSheetDemo(p: SheetDemoChild & { readonly locale: string }): React.ReactElement {
+  const [running, setRunning] = React.useState<MobileV2BreakState["running"]>(null);
   const [now, setNow] = React.useState<number>(Date.now());
   React.useEffect(() => {
-    if (!visible || started === undefined) return undefined;
+    if (!p.visible || running === null) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [visible, started]);
+  }, [p.visible, running]);
   return (
     <MobileV2BreakSheet
-      theme={theme}
-      visible={visible}
-      onClose={onClose}
-      durationMin={30}
-      // Aligned to design canvas s-sheet-break artboard subtitle copy:
-      // "30 min after 4h driving" (KSA labour policy snapshot).
-      mandatoryAfterMin={240}
-      ongoingStartedAt={started}
-      nowMs={now}
-      onStart={() => {
-        setStarted(Date.now());
-        setNow(Date.now());
+      theme={p.theme}
+      visible={p.visible}
+      onClose={p.onClose}
+      state={{
+        enabled: true,
+        durationOptionsMin: [15, 30, 45],
+        defaultDurationMin: 30,
+        mandatoryAfterMin: 300,
+        dueAtMs: 0,
+        clockOffsetMs: 0,
+        running,
       }}
-      onEnd={() => setStarted(undefined)}
+      nowMs={now}
+      locale={p.locale}
+      timeZone={null}
+      online
+      busy={false}
+      errorMessage={null}
+      onStart={(minutes) => {
+        setNow(Date.now());
+        setRunning({ startedAtMs: Date.now(), durationMin: minutes });
+      }}
+      onEnd={() => setRunning(null)}
+      onRetry={() => {
+        /* no-op */
+      }}
     />
   );
 }
@@ -1137,7 +1114,7 @@ function SwitchLangSheetDemo(p: SheetDemoChild): React.ReactElement {
   );
 }
 
-function SupportSheetDemo(p: SheetDemoChild): React.ReactElement {
+function SupportSheetDemo(p: SheetDemoChild & { readonly locale: string }): React.ReactElement {
   const [topic, setTopic] = React.useState<string | null>(null);
   const [message, setMessage] = React.useState("");
   return (
@@ -1145,24 +1122,23 @@ function SupportSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      // Design-parity: render the post-handoff dispatch chat state. The
-      // topic-picker contract remains wired so production cutover can
-      // toggle `mode` via `mobile_support_topics_policy.entry_state`.
-      mode="chat"
-      chatMessages={MOBILE_V2_PREVIEW_SUPPORT_CHAT_MESSAGES}
-      quickReplies={MOBILE_V2_PREVIEW_SUPPORT_QUICK_REPLIES}
       topics={MOBILE_V2_PREVIEW_SUPPORT_TOPICS}
+      topicsFailed={false}
+      onRetryTopics={() => {
+        /* no-op */
+      }}
       selectedTopicId={topic}
       message={message}
+      online
+      busy={false}
+      errorMessage={null}
+      locale={p.locale}
       onSelectTopic={setTopic}
       onMessageChange={setMessage}
       onSubmit={() => {
         setTopic(null);
         setMessage("");
         p.onClose();
-      }}
-      onCallSupport={() => {
-        /* no-op */
       }}
     />
   );
@@ -1176,10 +1152,7 @@ function ReassignSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      stopRef="MX-2026-04421-021"
-      // Design-parity: lead with customer name + action verb; reason
-      // field is captured post-handoff by dispatch.
-      subtitle={`${MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME} · pick a nearby driver`}
+      stopRef={MOBILE_V2_PREVIEW_REASSIGN_CUSTOMER_NAME}
       showReason={false}
       candidates={MOBILE_V2_PREVIEW_REASSIGN_CANDIDATES}
       selectedDriverId={drv}
@@ -1239,11 +1212,6 @@ function ReceiveSheetDemo(p: SheetDemoChild): React.ReactElement {
       theme={p.theme}
       visible={p.visible}
       onClose={p.onClose}
-      // Subtitle aligned with the design canvas `sh-recv` artboard
-      // ("Line-haul · scan all parcels"). Demonstrates the caller-
-      // controlled subtitle prop introduced for production-state
-      // flexibility.
-      subtitle="Line-haul · scan all parcels"
       supplier={supplier}
       onSupplierChange={setSupplier}
       expectedCount={expected}
@@ -1434,84 +1402,6 @@ function NotifPrefsSheetDemo(p: SheetDemoChild): React.ReactElement {
   );
 }
 
-// Aligned to design canvas s-sheet-return artboard: four customer-return
-// reasons mirroring SheetReturn ScrSheetReturn (wrong size/model, damaged
-// on arrival, customer changed mind, duplicate / wrong order). The sheet
-// contract requires a non-null icon name; design renders only the radio
-// circle, so icons stay subdued via the unselected muted tone.
-const SAMPLE_RETURN_TYPES: ReadonlyArray<MobileV2ReturnType> = Object.freeze([
-  Object.freeze({ id: "wrong-size", label: "Wrong size / model", icon: "package" as const }),
-  Object.freeze({ id: "damaged", label: "Damaged on arrival", icon: "alert" as const }),
-  Object.freeze({ id: "changed-mind", label: "Customer changed mind", icon: "refresh" as const }),
-  Object.freeze({ id: "duplicate", label: "Duplicate / wrong order", icon: "x" as const }),
-]);
-
-function ReturnSheetDemo(p: SheetDemoChild): React.ReactElement {
-  const [type, setType] = React.useState<string | null>(null);
-  const [photo, setPhoto] = React.useState(false);
-  const [note, setNote] = React.useState("");
-  return (
-    <MobileV2ReturnSheet
-      theme={p.theme}
-      visible={p.visible}
-      onClose={p.onClose}
-      // orderRef omitted for design-parity: SheetReturn artboard shows the
-      // subtitle "Pick up reverse parcel · back to shelf" without an order
-      // prefix (the parent screen identifies the parcel via Stop detail).
-      orderRef=""
-      returnTypes={SAMPLE_RETURN_TYPES}
-      selectedTypeId={type}
-      photoCaptured={photo}
-      note={note}
-      // Design-parity flags: the canvas SheetReturn artboard omits per-row
-      // reason icons and the optional dispatch-note textarea, so the audit
-      // gallery preview opts out via these props. The canvas snapshot
-      // shows the empty-form unready state (soft CTA, no reason selected,
-      // no photo) so the preview no longer forces ready; the sheet
-      // emits a constant "Accept return · seal & scan" label matching
-      // the design source. Production cutover keeps all three surfaces
-      // (icon hint + dispatch note + state-driven readiness).
-      reasonIconEnabled={false}
-      noteEnabled={false}
-      onSelectType={setType}
-      onTogglePhoto={() => setPhoto((b) => !b)}
-      onNoteChange={setNote}
-      onConfirm={() => {
-        setType(null);
-        setPhoto(false);
-        setNote("");
-        p.onClose();
-      }}
-    />
-  );
-}
-
-function CashDropSheetDemo(p: SheetDemoChild): React.ReactElement {
-  // Seeded to the design-canvas SheetCashDrop artboard state
-  // (state.cod.collected = 0 → "Expected 0", numberpad at 0, not-ready)
-  // so the design-vs-impl pixel-diff compares the same lifecycle point.
-  const [counted, setCounted] = React.useState("0");
-  const [photo, setPhoto] = React.useState(false);
-  const [cashier, setCashier] = React.useState("");
-  return (
-    <MobileV2CashDropSheet
-      theme={p.theme}
-      visible={p.visible}
-      onClose={p.onClose}
-      expectedSar={0}
-      currency={MOBILE_V2_PREVIEW_COD_LEDGER.currency}
-      countedValue={counted}
-      onCountedChange={setCounted}
-      requirePhoto
-      requireCounterSig
-      photoCaptured={photo}
-      onCapturePhoto={() => setPhoto((b) => !b)}
-      cashierId={cashier}
-      onCashierIdChange={setCashier}
-      onSubmit={p.onClose}
-    />
-  );
-}
 
 interface SheetDemoChild {
   readonly theme: MobileV2Theme;
@@ -1563,10 +1453,10 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // Title mirrors design SSOT ScrRoleSelect (flow-auth.jsx:166) which
   // pluralises based on `roles.length>1`. With both driver+loader roles
   // available in design's app-store auth seed, the canvas renders
-  // "Pick your roles" — not the parenthetical "(s)" placeholder.
+  // "Pick your role" — not the parenthetical "(s)" placeholder.
   // `bare` — design ScrRoleSelect renders its own in-body 22px header +
   // subtitle, so the screen owns its chrome (no ScreenShell app bar).
-  { id: "role-select", section: "Auth", label: "Role select", title: "Pick your roles", sub: "Select one to start. Switch any time from the side menu.", bare: true, render: (t) => <RoleSelectDemo theme={t} /> },
+  { id: "role-select", section: "Auth", label: "Role select", title: "Pick your role", sub: "You can switch any time from the side menu.", bare: true, render: (t) => <RoleSelectDemo theme={t} /> },
   // Sub matches design canvas s-checklist artboard: "2-min vehicle + safety check".
   { id: "checklist", section: "Onboarding", label: "Pre-shift checklist", title: "Pre-shift checklist", sub: "2-min vehicle + safety check", back: true, render: (t) => <ChecklistDemo theme={t} /> },
   { id: "kyc-docs", section: "Onboarding", label: "KYC · docs", title: "Identity & documents", sub: "Step 1 of 4 · KYC", back: true, render: (t) => <KycDocsDemo theme={t} /> },
@@ -1629,7 +1519,7 @@ const GALLERY_ENTRIES: ReadonlyArray<GalleryEntry> = Object.freeze([
   // Design SSOT ScrInbox (flow-extras.jsx:806) renders sub as
   // `{state.inbox.filter(n=>!n.read).length} unread` — count-driven.
   // Fixture seeds 2 unread notifications (n-1 route, n-2 sla).
-  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "2 unread", back: true, render: (t, l) => <InboxDemo theme={t} locale={l} /> },
+  { id: "inbox", section: "System", label: "Inbox", title: "Inbox", sub: "1 new", back: true, render: (t, l) => <InboxDemo theme={t} locale={l} /> },
   { id: "sync-queue", section: "System", label: "Sync queue", title: "Sync queue", sub: "Pending writes · outbox", back: true, render: (t) => <SyncQueueDemo theme={t} /> },
   { id: "more", section: "System", label: "More", title: "More", sub: "Theme · roles · support tools · sign out", back: true, render: (t, l) => <MoreDemo theme={t} locale={l} /> },
   // Sub omitted to match design canvas s-settings artboard (no AppBar sub).
@@ -1650,8 +1540,6 @@ const SHEET_IDS = Object.freeze([
   "eod-recon",
   "permissions",
   "notif-prefs",
-  "return",
-  "cash-drop",
 ] as const);
 type SheetId = (typeof SHEET_IDS)[number];
 
@@ -1675,8 +1563,6 @@ const SHEET_META: ReadonlyArray<SheetMeta> = Object.freeze([
   { id: "eod-recon", label: "EOD recon", icon: "cash", tone: "info" },
   { id: "permissions", label: "Permissions", icon: "shield", tone: "neutral" },
   { id: "notif-prefs", label: "Notif prefs", icon: "info", tone: "neutral" },
-  { id: "return", label: "Return", icon: "package", tone: "warning" },
-  { id: "cash-drop", label: "Cash drop", icon: "cash", tone: "accent" },
 ]);
 
 function readQueryParam(name: string): string | null {
@@ -2015,7 +1901,7 @@ function GalleryBody(): React.ReactElement {
                 home-indicator nav pill — matching the design FxSheet, which
                 is inset:0 of the screen content, not the whole device. */}
             {sheetId === "break" ? (
-              <BreakSheetDemo theme={theme} visible={true} onClose={closeSheet} />
+              <BreakSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "incident" ? (
               <IncidentSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
@@ -2024,7 +1910,7 @@ function GalleryBody(): React.ReactElement {
               <SwitchLangSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "support" ? (
-              <SupportSheetDemo theme={theme} visible={true} onClose={closeSheet} />
+              <SupportSheetDemo theme={theme} locale={ctx.locale} visible={true} onClose={closeSheet} />
             ) : null}
             {sheetId === "reassign" ? (
               <ReassignSheetDemo theme={theme} visible={true} onClose={closeSheet} />
@@ -2049,12 +1935,6 @@ function GalleryBody(): React.ReactElement {
             ) : null}
             {sheetId === "notif-prefs" ? (
               <NotifPrefsSheetDemo theme={theme} visible={true} onClose={closeSheet} />
-            ) : null}
-            {sheetId === "return" ? (
-              <ReturnSheetDemo theme={theme} visible={true} onClose={closeSheet} />
-            ) : null}
-            {sheetId === "cash-drop" ? (
-              <CashDropSheetDemo theme={theme} visible={true} onClose={closeSheet} />
             ) : null}
           </MobileV2PhoneFrame>
         </FxCard>

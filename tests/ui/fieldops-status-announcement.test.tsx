@@ -4,7 +4,7 @@
 // iOS, which has no live regions, gets one explicit announcement when the message
 // appears or changes, and none when it clears.
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StatusText } from "../../apps/fieldops/src/mobile-status-announcement";
 import { ToastHost } from "../../apps/fieldops/src/mobile-v2-shell";
 import { MobileV2RouteScreen } from "../../apps/fieldops/src/mobile-v2-route-screen";
@@ -98,6 +98,23 @@ describe("FieldOps status messages render through it", () => {
     expect(announce.mock.calls).toEqual([[toast.message]]);
   });
 
+  test("a shell toast leaves on time while its screen keeps rendering", () => {
+    jest.useFakeTimers();
+    try {
+      const toast = { id: "toast-timer", message: "Synthetic toast", durationMs: 1000 };
+      const dismissed = jest.fn();
+      const host = () => <ToastHost theme={theme} toast={toast} onDismiss={() => dismissed()} />;
+      const view = render(host());
+      for (let step = 0; step < 4; step += 1) {
+        act(() => { jest.advanceTimersByTime(300); });
+        view.rerender(host());
+      }
+      expect(dismissed).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("Route announces politely when no stop matches the view", () => {
     Platform.OS = "ios";
     render(
@@ -159,12 +176,11 @@ describe("FieldOps status messages render through it", () => {
   });
 
   test("the sign-in error is assertive and its wait text is polite", () => {
-    // App.tsx needs the whole native runtime to render, so this reads its sign-in markup.
     const fs = require("fs");
     const path = require("path");
     const ts = require("typescript");
-    const file = path.resolve(__dirname, "../../apps/fieldops/App.tsx");
-    const source = ts.createSourceFile("App.tsx", fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const file = path.resolve(__dirname, "../../apps/fieldops/src/mobile-v2-sign-in-screen.tsx");
+    const source = ts.createSourceFile("mobile-v2-sign-in-screen.tsx", fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const found: Record<string, string> = {};
     const visit = (node: any) => {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "StatusText") {
