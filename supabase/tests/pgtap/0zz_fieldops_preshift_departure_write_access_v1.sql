@@ -49,6 +49,9 @@ DECLARE
   v_shift_a UUID := gen_random_uuid();
   v_shift_b UUID := gen_random_uuid();
 
+  v_a_id TEXT := v_org_a::text || '/kyc/a-id.jpg';
+  v_a_license TEXT := v_org_a::text || '/kyc/a-lic.jpg';
+  v_a_istimara TEXT := v_org_a::text || '/kyc/a-ist.jpg';
   v_a_front TEXT := v_org_a::text || '/vehicle-photos/a-front.jpg';
   v_a_rear TEXT := v_org_a::text || '/vehicle-photos/a-rear.jpg';
   v_a_rear_alt TEXT := v_org_a::text || '/vehicle-photos/a-rear-alt.jpg';
@@ -342,6 +345,22 @@ BEGIN
   INSERT INTO storage.objects (bucket_id, name, owner, metadata)
   VALUES ('fieldops-evidence', v_a_hijack, v_driver_b, '{"mimetype":"image/jpeg"}'::jsonb);
 
+  -- Driver A's onboarding writers require both registration and Storage ownership.
+  WITH kyc_artifacts AS (
+    INSERT INTO public.artifacts (
+      organization_id, storage_bucket, storage_key, created_by_user_id, source_system, metadata
+    )
+    SELECT v_org_a, 'fieldops-evidence', evidence.path, v_driver_a, 'fieldops_mobile_v2', evidence.metadata
+    FROM (VALUES
+      (v_a_id,       '{"artifact_kind":"identity","doc_key":"idDoc"}'::jsonb),
+      (v_a_license,  '{"artifact_kind":"identity","doc_key":"licenseDoc"}'::jsonb),
+      (v_a_istimara, '{"artifact_kind":"identity","document_type":"istimara"}'::jsonb)
+    ) AS evidence(path, metadata)
+    RETURNING storage_bucket, storage_key, created_by_user_id
+  )
+  INSERT INTO storage.objects (bucket_id, name, owner)
+  SELECT storage_bucket, storage_key, created_by_user_id FROM kyc_artifacts;
+
   ----------------------------------------------------------------------------
   -- Section 2: Unauthenticated / no auth.uid() denied (assertions 10..13)
   ----------------------------------------------------------------------------
@@ -569,9 +588,9 @@ BEGIN
   );
 
   -- Seed Driver A onboarding docs + vehicle so pre-shift clearance can run in Section 5
-  PERFORM public.submit_fieldops_kyc_doc_v1('idDoc', 'kyc/a-id.jpg', gen_random_uuid());
-  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', 'kyc/a-lic.jpg', gen_random_uuid());
-  PERFORM public.submit_fieldops_kyc_vehicle_v1('KSA-1234', 'VIN12345678', '2026', 'Hiace', 'kyc/a-ist.jpg', gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_doc_v1('idDoc', v_a_id, gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_doc_v1('licenseDoc', v_a_license, gen_random_uuid());
+  PERFORM public.submit_fieldops_kyc_vehicle_v1('KSA-1234', 'VIN12345678', '2026', 'Hiace', v_a_istimara, gen_random_uuid());
 
   -- 42: Driver A happy path vehicle photos
   v_resp := api.submit_fieldops_vehicle_photos_v1(

@@ -2,6 +2,7 @@ import type { UiCommandDefinition } from "@masarx/api";
 import type { OutboxEntry, OutboxSyncResult } from "@masarx/mobile-core";
 import { classifyOutboxErrorText, normalizeOutboxDisplay } from "@masarx/mobile-core";
 import type { FieldOpsStrings } from "./i18n";
+import { isRouteLoadNotPlannedError } from "./mobile-route-load-refusal";
 
 const text = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const record = (value: unknown): Record<string, unknown> =>
@@ -109,12 +110,14 @@ export function describeMobileOutboxEntry(entry: OutboxEntry, strings: FieldOpsS
   const targetLabel = display?.targetLabel || displayTarget || (count > 1 ? copy.selectedCount(count) : contextTarget || copy.noTarget);
   const error = text(entry.last_error);
   const category = classifyOutboxErrorText(error);
+  const routeLoadClosed = isRouteLoadNotPlannedError(error);
   let status = copy.unknown, detail = copy.unknownDetail;
   if (entry.status === "queued") { status = copy.queued; detail = copy.queuedDetail; }
   else if (entry.status === "in_flight") { status = copy.inFlight; detail = copy.inFlightDetail; }
   else if (entry.status === "succeeded") { status = copy.synced; detail = copy.syncedReceipt; }
   else if (entry.status === "failed" || entry.status === "dead") {
-    if (category === "auth") { status = copy.auth; detail = copy.authDetail; }
+    if (routeLoadClosed) { status = copy.routeLoadClosed; detail = copy.routeLoadClosedDetail; }
+    else if (category === "auth") { status = copy.auth; detail = copy.authDetail; }
     else if (category === "permission") { status = copy.permission; detail = copy.permissionDetail; }
     else if (category === "conflict") { status = copy.conflict; detail = copy.conflictDetail; }
     else if (category === "network") { status = copy.unavailable; detail = copy.unavailableDetail; }
@@ -122,7 +125,7 @@ export function describeMobileOutboxEntry(entry: OutboxEntry, strings: FieldOpsS
     else if (/recovered stale/i.test(error)) { status = copy.recovered; detail = copy.recoveredDetail; }
     else { status = copy.retry; detail = entry.next_attempt_at ? copy.retryAt(entry.next_attempt_at) : copy.retryDetail; }
   }
-  if (entry.status === "dead") detail = copy.deadDetail;
+  if (entry.status === "dead" && !routeLoadClosed) detail = copy.deadDetail;
   const attempts = Number.isSafeInteger(entry.attempt_count) && entry.attempt_count >= 0 ? entry.attempt_count : 0;
   const lines = [copy.queueReference(entry.id), copy.attempts(attempts),
     entry.updated_at ? copy.lastUpdate(entry.updated_at) : null].filter(Boolean) as string[];

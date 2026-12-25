@@ -31,6 +31,13 @@ BEGIN
     'tenant'
   );
 
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], NULL);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id)
+  SELECT v_org, v_user, r.id
+    FROM public.rbac_roles r
+   WHERE r.organization_id = v_org AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
+
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';

@@ -312,15 +312,85 @@ async function seed(db, values, stage, browser) {
   }
   const [driverA, driverB, failedDeliveryDriver, damageHoldDriver] = drivers;
   return {
-    organizationId, branchId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode,
+    organizationId, branchId, clientId, senderId, operatorUserId, drivers: [driverA, driverB], policies, handoverMode,
     loader, warehouseLoader, otherLoader,
     failedDeliveryDriver, damageHoldDriver, rider, riderPickup, supervisor,
     otherPickup: otherPickup ? { trackingNumber: otherPickup.trackingNumber, routeStopId: otherPickup.routeStopId } : undefined,
   };
 }
 
+async function seedHubPickup({ organizationId, branchId, clientId, senderId }, parcelCount = 1) {
+  const values = connection();
+  const { Client } = require('pg');
+  const { createClient } = require('@supabase/supabase-js');
+  const { createUser, setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const service = createClient(values.SUPABASE_URL, values.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { id: actor, email, password } = await createFieldOpsAccount(service, 'Synthetic Counter Operator');
+  const db = new Client({ connectionString: values.DATABASE_URL, connectionTimeoutMillis: 15_000, query_timeout: 15_000 });
+  await db.connect();
+  try {
+    await db.query('BEGIN');
+    await createUser(db, organizationId, email, { id: actor, userType: 'ops_admin', rbacTemplateKey: 'warehouse_operator' });
+    await db.query('INSERT INTO public.branch_memberships(branch_id,user_id,role_key) VALUES ($1,$2,$3)',
+      [branchId, actor, 'warehouse_operator']);
+    await db.query(`UPDATE public.branches SET metadata = COALESCE(metadata,'{}') || '{"pickup_enabled":true}' WHERE id = $1`, [branchId]);
+    // Branch intake resolves an active warehouse location; give the generated branch the Returns QC location
+    // that warehouse onboarding provisions.
+    await db.query(`INSERT INTO public.warehouse_locations(organization_id,branch_id,code,name,location_type,is_active)
+      VALUES ($1,$2,'returns-qc','Returns QC','returns_qc',true) ON CONFLICT (branch_id, code) DO NOTHING`,
+    [organizationId, branchId]);
+    const recipient = randomUUID();
+    const provider = randomUUID();
+    const mapping = randomUUID();
+    const shipment = randomUUID();
+    const customer = 'Synthetic Pickup Recipient ' + parcelCount;
+    // Recipients are unique per client phone; each seeded pickup takes the next free fictional 555-01XX number.
+    const { rows: [{ phone }] } = await db.query(`SELECT $2::text || n::text AS phone FROM generate_series(100, 199) AS n
+      WHERE NOT EXISTS (SELECT 1 FROM public.recipients r WHERE r.client_id = $1
+        AND r.phone_number_normalized = public.normalize_phone_number($2::text || n::text))
+      ORDER BY n LIMIT 1`, [clientId, ['+1', '202', '555', '0'].join('')]);
+    await db.query('INSERT INTO public.recipients(id,organization_id,client_id,name,phone_number) VALUES ($1,$2,$3,$4,$5)',
+      [recipient, organizationId, clientId, customer, phone]);
+    await db.query("INSERT INTO public.providers(id,organization_id,name,provider_type) VALUES ($1,$2,'Synthetic SMS','comms')",
+      [provider, organizationId]);
+    await db.query(`INSERT INTO public.mapping_configs(id,mapping_type,mapping_key,mapping_config,mapping_version)
+      VALUES ($1,'provider_response',$2,'{"success_path":"$.ok","field_mappings":{}}',1)`, [mapping, 'hub-' + mapping]);
+    await db.query(`INSERT INTO public.operation_templates
+      (provider_id,handler_key,operation_name,method,url_template,mapping_config_id,call_type,body_template)
+      VALUES ($1,'outbound_http','hub_sms','POST','https://example.invalid/send',$2,'comms_sms',$3)`,
+      [provider, mapping, { to: '{{recipient_phone}}', message: '{{message_text}}' }]);
+    const tracking = 'hub-' + shipment;
+    await db.query(`INSERT INTO public.shipments
+      (id,organization_id,client_id,sender_id,recipient_id,tracking_number,service_type,status,metadata,box_count)
+      VALUES ($1,$2,$3,$4,$5,$6,'delivery','pending',$7,$8)`, [shipment, organizationId, clientId, senderId, recipient, tracking,
+      { recipient_delivery_option: { option: 'branch_pickup', branch_id: branchId } }, parcelCount]);
+    await setAuthContext(db, actor, { organization_id: organizationId });
+    const { rows: [receipt] } = await db.query('SELECT * FROM api.record_scan_event_v1($1)', [{
+      organization_id: organizationId, client_id: clientId, branch_id: branchId, shipment_id: shipment,
+      scan_type: 'return_to_branch_intake', barcode: tracking, idempotency_key: tracking,
+      metadata: { source: 'console_v2.returned_to_branch.intake_scan' },
+    }]);
+    assert(receipt?.created, 'Record synthetic shipment intake');
+    await db.query('RESET ROLE');
+    const { rows: [pickup] } = await db.query(`SELECT h.id, oc.id AS job_id,
+      public.fieldops_hub_pickup_dispatch_body_v1(oc.id,oc.body)->>'message' AS message
+      FROM public.fieldops_hub_pickups h JOIN public.outbound_calls oc ON oc.id = h.outbound_call_id
+      WHERE h.shipment_id = $1 AND h.client_id = $2`, [shipment, clientId]);
+    const code = /[0-9]{6}$/.exec(pickup?.message || '')?.[0];
+    assert(code, 'Read the synthetic dispatched message');
+    // Simulate provider acceptance in the disposable database.
+    await db.query("UPDATE public.outbound_calls SET status = 'completed' WHERE id = $1", [pickup.job_id]);
+    await db.query('COMMIT');
+    return { actor, email, password, customer, queueId: pickup.id, code };
+  } finally {
+    await db.end();
+  }
+}
+
 async function onboardDrivers(db, { organizationId, drivers }, stage) {
-  const { setAuthContext } = require('../../tests/integration/helpers/tenant-utils');
+  const { setAuthContext, withFixtureAdminContext } = require('../../tests/integration/helpers/tenant-utils');
   const docKeys = { national_id: 'idDoc', iqama: 'iqamaDoc', driving_licence: 'licenseDoc' };
   for (const driver of drivers) {
     await setAuthContext(db, driver.id, { organization_id: organizationId });
@@ -337,9 +407,14 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
       const { rows: [{ value }] } = await db.query(sql, [...params, randomUUID()]);
       assert.equal(value.ok, true);
     };
-    const proof = () => 'fieldops-ci/' + driver.id + '/' + randomUUID() + '.jpg';
-    const registerEvidence = async (folder) => {
+    const registerEvidence = async (folder, metadata) => {
       const storageKey = `${organizationId}/${folder}/${randomUUID()}.jpg`;
+      if (metadata?.artifact_kind === 'identity') {
+        await withFixtureAdminContext(db, async (fixtureDb) => {
+          await fixtureDb.query(`INSERT INTO storage.objects (bucket_id, name, owner)
+            VALUES ('fieldops-evidence', $1, $2)`, [storageKey, driver.id]);
+        });
+      }
       const { rows: [registered] } = await db.query(
         'SELECT * FROM api.register_mobile_artifact_v1($1::jsonb)',
         [JSON.stringify({
@@ -348,6 +423,7 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
           storage_key: storageKey,
           mime_type: 'image/jpeg',
           size_bytes: 1024,
+          metadata,
           source_system: 'fieldops_mobile_v2',
         })],
       );
@@ -359,13 +435,15 @@ async function onboardDrivers(db, { organizationId, drivers }, stage) {
     const { policy, requirements } = await readback();
     stage('submit generated driver documents');
     for (const key of policy.required_documents.map(kind => docKeys[kind]).filter(Boolean)) {
-      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, proof()]);
+      const storageKey = await registerEvidence('kyc', { artifact_kind: 'identity', doc_key: key });
+      await write('SELECT api.submit_fieldops_kyc_doc_v1($1, $2, $3) AS value', [key, storageKey]);
     }
 
     stage('submit generated vehicle registration');
     const vehicleRef = randomBytes(8).toString('hex').toUpperCase();
+    const istimara = await registerEvidence('kyc', { artifact_kind: 'identity', document_type: 'istimara' });
     await write('SELECT api.submit_fieldops_kyc_vehicle_v1($1, $2, $3, $4, $5, $6) AS value',
-      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', proof()]);
+      ['CI-' + vehicleRef.slice(0, 6), 'C' + vehicleRef, '2026', 'Fixture vehicle', istimara]);
 
     stage('submit generated vehicle angle photos');
     const photos = {};
@@ -479,7 +557,7 @@ async function main() {
   }
 }
 
-module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason };
+module.exports = { connection, fieldopsPolicyCategories, fixtureDirectory, reason, seedHubPickup };
 
 if (require.main === module) main().catch(error => {
   console.error('FieldOps fixture: cleanup failed: ' + failureClass(error));

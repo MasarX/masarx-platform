@@ -2964,7 +2964,7 @@ export function ShipmentContextPanel({
 }
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
-  const { fmtDateTime } = useI18n();
+  const { t, fmtDateTime } = useI18n();
   const { data, isLoading, error } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
   if (error) return <StateView kind="error" hint={(error as Error).message} />;
@@ -2982,6 +2982,21 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
         const isPending =
           (lookupRow('shipment_timeline_status', row.status ?? '') as { metadata?: { is_pending?: boolean } } | null)
             ?.metadata?.is_pending === true;
+        const { action_kind: actionKind, failure_reason: failureReason, device_queued_at: queuedAt,
+          server_rejected_at: rejectedAt } = asRecord(row.metadata) ?? {};
+        let action = row.action;
+        let detail = row.detail;
+        if (row.event_type === 'fieldops_outbox_discard_accepted'
+          && typeof actionKind === 'string' && typeof failureReason === 'string'
+          && typeof queuedAt === 'string' && typeof rejectedAt === 'string') {
+          action = t('shipments.outboxDiscard.title');
+          detail = fill(t('shipments.outboxDiscard.detail'), {
+            action: t(`shipments.outboxDiscard.actions.${actionKind}`),
+            reason: t(`shipments.outboxDiscard.reasons.${failureReason}`),
+            queued: fmtDateTime(queuedAt),
+            failed: fmtDateTime(rejectedAt),
+          });
+        }
         return (
           <div key={`${row.time}-${i}`} className={`timeline__row ${isPending ? 'is-pending' : ''}`}>
             <span className="timeline__node" />
@@ -2989,8 +3004,8 @@ function TimelineTab({ shipmentId }: { shipmentId: string }) {
               {fmtDateTime(row.time, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </span>
             <div className="timeline__body">
-              <div className="timeline__action">{row.action}</div>
-              <div className="timeline__detail">{row.detail}</div>
+              <div className="timeline__action">{action}</div>
+              <div className="timeline__detail">{detail}</div>
             </div>
           </div>
         );

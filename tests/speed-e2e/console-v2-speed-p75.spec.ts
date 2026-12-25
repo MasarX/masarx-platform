@@ -48,7 +48,7 @@ for (const [route, readySelector] of Object.entries(navigationTargets)) {
       await expect(main.locator(readySelector).first()).toBeVisible();
     } else {
       await main.getByRole("button", { name: "Request change", exact: true }).click();
-      await expect(page.getByRole("dialog", { name: "Request a change" })).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Request settings change" })).toBeVisible();
     }
 
     await expect.poll(() => page.evaluate(() =>
