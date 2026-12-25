@@ -1281,7 +1281,14 @@ export function ReviewQueueModule() {
         }
         return true;
       } catch (err) {
-        pushToast(t('workflowReviewQueue.reviewQueueModule.taskActionCouldNot'), 'danger');
+        pushToast(
+          t(
+            String((err as Error)?.message).includes('settings_override_changed')
+              ? 'settingsOverrides.failed.changed'
+              : 'workflowReviewQueue.reviewQueueModule.taskActionCouldNot',
+          ),
+          'danger',
+        );
         return false;
       }
     },
