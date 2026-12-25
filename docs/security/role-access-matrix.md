@@ -44,7 +44,7 @@ The [Edge Function registry][edge-registry] lists every function's `auth_mode`, 
 
 | Gateway mode | Boundary and caller | Repository evidence |
 | --- | --- | --- |
-| `supabase_jwt` | The Supabase gateway verifies a JWT. The handler still checks the caller and requested operation. Examples include `api-caller`, `label-renderer`, `metrics-echo-test` and `integration-plugin-studio`. | [Registry and deploy partition][edge-registry-test], [renderer bearer and claims checks][renderer-auth] and [DEV inventory probe tests][edge-probe] |
+| `supabase_jwt` | The Supabase gateway verifies a JWT. The handler still checks the caller and requested operation. Examples include `api-caller`, `label-renderer`, `metrics-echo-test`, `integration-connection-oauth` and `integration-plugin-studio`. | [Registry and deploy partition][edge-registry-test], [renderer bearer and claims checks][renderer-auth] and [DEV inventory probe tests][edge-probe] |
 | `public_no_jwt` | The gateway skips JWT verification. Each protected handler authorizes its caller, for example the signed `webhook-receiver` request or the scoped `public-shipment-tracking` session. The registry records environment restrictions such as DEV-only `outbound-probe-ack`. | [Registry and deploy partition][edge-registry-test], [receiver entry point][receiver-auth], [tracking proof sessions][tracking-proof] and [DEV inventory probe tests][edge-probe] |
 
 The registry and probe cover gateway mode and inventory. Individual handler assertions establish the specific allow and deny cases named in the matrix. In particular, the probe is a read-only startup check.
