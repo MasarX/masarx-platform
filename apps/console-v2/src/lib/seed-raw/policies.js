@@ -209,6 +209,7 @@ export const settings_versions = [
   { id: 'sv_380', category: 'tenant_phone_country_code', scope_type: 'global', scope_id: 'global', value: { iso_code: 'SA', e164_prefix: '+966' }, version: 1, status: 'active' },
 
   { id: 'sv_381', category: 'organization_sign_in_policy', scope_type: 'global', scope_id: 'global', value: { allowed_email_domains: [] }, version: 1, status: 'active' },
+  { id: 'sv_384', category: 'tax_number_policy', scope_type: 'global', scope_id: 'global', value: { pattern: '^[0-9A-Za-z][0-9A-Za-z ./-]{2,48}[0-9A-Za-z]$', countries: { SA: { pattern: '^3[0-9]{13}3$', hint: { en: 'Saudi VAT numbers have 15 digits and start and end with 3.', ar: 'الرقم الضريبي السعودي مكوّن من 15 رقمًا، يبدأ بالرقم 3 وينتهي به.' } } } }, version: 1, status: 'active' },
   { id: 'sv_382', category: 'shipment_created_notification_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, enabled: true, channel: 'sms', priority: 80, max_retries: 3, message_template: 'Your shipment {{tracking_number}} is ready. Track it here: {{tracking_link}}' }, version: 1, status: 'active' },
   { id: 'sv_383', category: 'comms_scheduling_policy', scope_type: 'global', scope_id: 'global', value: { version: 1, templates: {}, default_timezone: 'UTC' }, version: 1, status: 'active' },
 

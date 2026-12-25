@@ -93,6 +93,7 @@ const messages: CatalogShape<typeof English> = {
       tenant_phone_country_code: 'بلد الهاتف',
       organization_business_profile: 'بيانات الشركة',
       organization_sign_in_policy: 'من يمكنه الانضمام',
+      tax_number_policy: 'التحقق من الرقم الضريبي',
       shipment_created_notification_policy: 'رسالة الشحنة الجديدة',
       comms_scheduling_policy: 'توقيت الرسائل',
       alert_dispatch_policy: 'إرسال التنبيهات',

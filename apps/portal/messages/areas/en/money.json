@@ -149,6 +149,8 @@
       "adjustment": "Correction",
       "tax": "Tax"
     },
+    "sellerVat": "Seller VAT number",
+    "buyerVat": "Buyer VAT number",
     "sums": {
       "subtotal": "Subtotal",
       "tax": "Tax",

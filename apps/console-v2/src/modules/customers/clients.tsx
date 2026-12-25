@@ -38,6 +38,7 @@ import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, englishTCount, fill, useFmtList, useFmtNumber, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { contractState, useFmtDate } from './customer-dates';
+import { ClientTaxNumber } from './ClientTaxNumber';
 import { ViewTabs } from './view-tabs';
 import { ClientStatusUpdates } from './ClientStatusUpdates';
 
@@ -435,6 +436,8 @@ export function ClientsModule() {
               }
             }}
           />
+
+          <ClientTaxNumber clientId={r.id} />
 
           <div className="section-eyebrow" style={{ marginTop: 12 }}>{t('clients.settings')}</div>
           <KvGrid rows={objectSummaryRows(r.settings_override, 'client-setting', t, tCount)} />

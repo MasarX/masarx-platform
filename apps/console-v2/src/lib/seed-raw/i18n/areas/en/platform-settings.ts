@@ -91,6 +91,7 @@ const messages = {
       tenant_phone_country_code: 'Phone country',
       organization_business_profile: 'Company details',
       organization_sign_in_policy: 'Who can join',
+      tax_number_policy: 'Tax number check',
       shipment_created_notification_policy: 'New shipment message',
       comms_scheduling_policy: 'Message timing',
       alert_dispatch_policy: 'Alert delivery',
