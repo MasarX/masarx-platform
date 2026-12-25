@@ -226,6 +226,7 @@ export function ShipmentDetail({
         }}
         title={
           <bdi
+            className="inline-block max-w-full align-top"
             data-evidence-mask="record-id"
             data-testid={names.recipient ? undefined : NUMBER_ID}
           >
