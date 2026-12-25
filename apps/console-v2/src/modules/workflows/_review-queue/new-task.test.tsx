@@ -5,7 +5,8 @@ import { renderWithProviders } from '@/test/render';
 import * as source from '@/lib/data-source/manual-tasks';
 import ar from '@/lib/seed-raw/i18n/areas/ar/manual-tasks';
 import en from '@/lib/seed-raw/i18n/areas/en/manual-tasks';
-import { NewTaskDrawer, ReturnToQueue } from './new-task';
+import { NewTaskDrawer } from './new-task';
+import { ReturnToQueue } from './return-to-queue';
 
 const words = en.manualTasks;
 const people = [{ id: 'usr_1', name: 'Sample Person' }];

@@ -44,7 +44,9 @@ const INDEX_BUDGET = 80;
 // absorbing accidental regressions. Live-mode tree-shake invariant unchanged
 // (budget 0 when VITE_USE_SEED=false; any leftover seed graph is still a
 // regression in live cutover).
-const SEED_CHUNK_BUDGET = 610;
+//
+// 2026-12-25: 610 -> 650 KB for the example rows and copy of the screens added that day (see messages- below).
+const SEED_CHUNK_BUDGET = 650;
 
 // Baseline bundle-policy unblock (2026-07-06): current Console V2 includes
 // required first-tenant operational surfaces plus large lazy-loaded runtimes
@@ -76,8 +78,10 @@ const BUDGETS = {
   'vendor-react-': 190, // react, react-dom and scheduler; was inside index-
   'tanstack-': 120, // vendor chunk (unchanged across modes)
   // One language each, loaded before the first render; was 66 files of up to 60 KB.
-  'messages-en-': 540,
-  'messages-ar-': 740,
+  // 2026-12-25: 540/740 -> 600/825 for the words of the screens added that day (marketplace requests and contracts,
+  // automation listings, background work, exceptions, driver requests and others). Their code loads with each screen.
+  'messages-en-': 600,
+  'messages-ar-': 825,
   ...BASELINE_CHUNK_BUDGETS,
   // Resource registry — grows with canonical resource catalog (~1800+ LOC).
   // W11+ added paired projection views (v_settlement_batch_summary,

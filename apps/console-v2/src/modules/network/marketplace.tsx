@@ -74,19 +74,12 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readFocusParam, readUrlParam, useUrlSource } from '@/lib/url-params';
 import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 import { RUNNING_CONTRACT } from '@/lib/marketplace-contracts-queries';
-import {
-  ChangeContractDialog,
-  EndContractDialog,
-  WithdrawAwardDialog,
-} from './_marketplace-contracts/contract-actions';
-import { ContractRoom } from './_marketplace-contracts/contract-room';
-import { SettlementsTab } from './_marketplace-contracts/settlements-tab';
-import { PartnersTab } from './_marketplace/partners-tab';
-import { PoolsTab } from './_marketplace/pools-tab';
-import { ProviderTab } from './_marketplace/provider-tab';
+import { DeferredDialog } from '@/components/DeferredDialog';
+import { DeferredView } from '@/components/DeferredView';
 import { LIVE_OFFER, OPEN, toneOf } from './_marketplace/records';
-import { RequestCreateDialog } from './_marketplace/request-create';
-import { AwardFromList, RequestWorkspace } from './_marketplace/request-workspace';
+
+const loadContractViews = () => import('./_marketplace-contracts/views');
+const loadRequestViews = () => import('./_marketplace/views');
 
 // ────────── Domain row shapes ──────────
 //
@@ -1772,7 +1765,11 @@ export function MarketplaceModule() {
       title: t('marketplaceContracts.contract'),
       size: 'lg',
       deepLink: `/network/marketplace?tab=contracts&focus=${encodeURIComponent(contract.id)}`,
-      body: <ContractRoom contractId={contract.id} />,
+      body: (
+        <DeferredView load={loadContractViews}>
+          {(views) => <views.ContractRoom contractId={contract.id} />}
+        </DeferredView>
+      ),
     });
   }
 
@@ -1825,7 +1822,9 @@ export function MarketplaceModule() {
           ) : null}
         </div>
         <KvGrid rows={kvRows} />
-        <ContractRoom contractId={c.id} />
+        <DeferredView load={loadContractViews}>
+          {(views) => <views.ContractRoom contractId={c.id} />}
+        </DeferredView>
 
         <div className="section-eyebrow">{t('marketplace.section.lifecycle')}</div>
         <div
@@ -1892,13 +1891,17 @@ export function MarketplaceModule() {
       size: 'lg',
       deepLink: `/network/marketplace?tab=requests&focus=${encodeURIComponent(requestId)}`,
       body: (
-        <RequestWorkspace
-          key={requestId}
-          requestId={requestId}
-          organizationId={tenantId}
-          currency={tenantCurrencyIso}
-          items={items}
-        />
+        <DeferredView load={loadRequestViews}>
+          {(views) => (
+            <views.RequestWorkspace
+              key={requestId}
+              requestId={requestId}
+              organizationId={tenantId}
+              currency={tenantCurrencyIso}
+              items={items}
+            />
+          )}
+        </DeferredView>
       ),
     });
   }
@@ -2993,7 +2996,9 @@ export function MarketplaceModule() {
             />
           ) : null}
 
-          {activeTab === 'settlements' ? <SettlementsTab /> : null}
+          {activeTab === 'settlements' ? (
+            <DeferredView load={loadContractViews}>{(views) => <views.SettlementsTab />}</DeferredView>
+          ) : null}
 
           {activeTab === 'requests' ? (
             <DataTable<RequestView>
@@ -3009,17 +3014,29 @@ export function MarketplaceModule() {
             />
           ) : null}
 
-          {activeTab === 'pools' ? <PoolsTab organizationId={tenantId} onOpenRequest={openRequest} /> : null}
+          {activeTab === 'pools' ? (
+            <DeferredView load={loadRequestViews}>
+              {(views) => <views.PoolsTab organizationId={tenantId} onOpenRequest={openRequest} />}
+            </DeferredView>
+          ) : null}
           {activeTab === 'provider' ? (
-            <ProviderTab
-              organizationId={tenantId}
-              organizationName={scope.tenant?.label ?? ''}
-              currency={tenantCurrencyIso}
-              onOpenRequest={openRequest}
-            />
+            <DeferredView load={loadRequestViews}>
+              {(views) => (
+                <views.ProviderTab
+                  organizationId={tenantId}
+                  organizationName={scope.tenant?.label ?? ''}
+                  currency={tenantCurrencyIso}
+                  onOpenRequest={openRequest}
+                />
+              )}
+            </DeferredView>
           ) : null}
           {activeTab === 'partners' ? (
-            <PartnersTab organizationId={tenantId} onRequest={(partner) => setCreatingFor([partner])} />
+            <DeferredView load={loadRequestViews}>
+              {(views) => (
+                <views.PartnersTab organizationId={tenantId} onRequest={(partner) => setCreatingFor([partner])} />
+              )}
+            </DeferredView>
           ) : null}
 
           {activeTab === 'reputation' ? (
@@ -3059,32 +3076,52 @@ export function MarketplaceModule() {
       {drawer.node}
       {modal.node}
       {lifecycle?.kind === 'award' ? (
-        <WithdrawAwardDialog awardId={lifecycle.id} name={lifecycle.name} onClose={() => setLifecycle(null)} />
+        <DeferredDialog load={loadContractViews} onClose={() => setLifecycle(null)}>
+          {(views) => (
+            <views.WithdrawAwardDialog awardId={lifecycle.id} name={lifecycle.name} onClose={() => setLifecycle(null)} />
+          )}
+        </DeferredDialog>
       ) : null}
       {lifecycle?.kind === 'change' ? (
-        <ChangeContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+        <DeferredDialog load={loadContractViews} onClose={() => setLifecycle(null)}>
+          {(views) => (
+            <views.ChangeContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+          )}
+        </DeferredDialog>
       ) : null}
       {lifecycle?.kind === 'end' ? (
-        <EndContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+        <DeferredDialog load={loadContractViews} onClose={() => setLifecycle(null)}>
+          {(views) => (
+            <views.EndContractDialog contractId={lifecycle.id} onClose={() => setLifecycle(null)} />
+          )}
+        </DeferredDialog>
       ) : null}
       {awarding ? (
-        <AwardFromList
-          requestId={awarding.request_id}
-          offerId={awarding.id}
-          currency={tenantCurrencyIso}
-          onClose={() => setAwarding(null)}
-        />
+        <DeferredDialog load={loadRequestViews} onClose={() => setAwarding(null)}>
+          {(views) => (
+            <views.AwardFromList
+              requestId={awarding.request_id}
+              offerId={awarding.id}
+              currency={tenantCurrencyIso}
+              onClose={() => setAwarding(null)}
+            />
+          )}
+        </DeferredDialog>
       ) : null}
       {creatingFor ? (
-        <RequestCreateDialog
-          organizationId={tenantId}
-          pool={creatingFor}
-          onClose={() => setCreatingFor(null)}
-          onCreated={(id, title) => {
-            setActiveTab('requests');
-            openRequest(id, title);
-          }}
-        />
+        <DeferredDialog load={loadRequestViews} onClose={() => setCreatingFor(null)}>
+          {(views) => (
+            <views.RequestCreateDialog
+              organizationId={tenantId}
+              pool={creatingFor}
+              onClose={() => setCreatingFor(null)}
+              onCreated={(id, title) => {
+                setActiveTab('requests');
+                openRequest(id, title);
+              }}
+            />
+          )}
+        </DeferredDialog>
       ) : null}
     </div>
   );

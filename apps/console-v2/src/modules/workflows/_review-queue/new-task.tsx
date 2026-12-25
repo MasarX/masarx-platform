@@ -1,14 +1,13 @@
-// new-task.tsx: the form that adds a task by hand, and the button that puts an assigned task back in its queue.
+// new-task.tsx: the form that adds a task by hand.
 import { useId, useState, type FormEvent } from 'react';
 import { Button } from '@/components/Button';
 import { Drawer } from '@/components/Drawer';
-import { Modal } from '@/components/Modal';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import { CAP } from '@/lib/capabilities';
 import { zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { fill, useI18n } from '@/lib/i18n';
-import { useCreateManualTask, useManualTaskOptions, useReturnTaskToQueue } from '@/lib/manual-tasks-queries';
+import { useCreateManualTask, useManualTaskOptions } from '@/lib/manual-tasks-queries';
 import { refusalKey } from '@/lib/refusal';
 import { useReviewWords } from './words';
 
@@ -223,74 +222,5 @@ export function NewTaskDrawer({
     >
       {body}
     </Drawer>
-  );
-}
-
-export function ReturnToQueue({
-  taskId,
-  revision,
-  person,
-  disabled,
-  title,
-  onReturned,
-}: {
-  taskId: string;
-  /** Changes with every change to the task, so a later return is a new one and a retry is not. */
-  revision: string;
-  person: string;
-  disabled: boolean;
-  title?: string;
-  onReturned: (taskEventId: string | null) => Promise<unknown> | void;
-}) {
-  const { t } = useI18n();
-  const [asking, setAsking] = useState(false);
-  const back = useReturnTaskToQueue();
-
-  async function send() {
-    try {
-      const eventId = await back.mutateAsync({
-        taskId,
-        idempotencyKey: `console-review-queue:unassign:${taskId}:${revision}`,
-      });
-      await onReturned(eventId);
-      setAsking(false);
-      pushToast(t('manualTasks.returned'), 'good');
-    } catch (failure) {
-      pushToast(t(refusalKey(failure, 'manualTasks.errors', [], 'returnFailed')), 'danger');
-    }
-  }
-
-  return (
-    <>
-      <button
-        type="button"
-        className="btn btn--sm btn--ghost"
-        disabled={disabled}
-        title={title}
-        onClick={() => setAsking(true)}
-      >
-        {t('manualTasks.returnToQueue')}
-      </button>
-      {asking ? (
-        <Modal
-          open
-          title={t('manualTasks.returnTitle')}
-          onClose={() => setAsking(false)}
-          footer={
-            <>
-              <Button label={t('manualTasks.cancel')} kind="ghost" onClick={() => setAsking(false)} />
-              <Button
-                label={t('manualTasks.returnToQueue')}
-                kind="primary"
-                disabled={back.isPending}
-                onClick={() => void send()}
-              />
-            </>
-          }
-        >
-          <p>{fill(t('manualTasks.returnBody'), { person })}</p>
-        </Modal>
-      ) : null}
-    </>
   );
 }

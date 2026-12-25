@@ -53,12 +53,17 @@ import {
   type SavedView,
 } from './_review-queue/views';
 import { KeyHints } from './_review-queue/key-hints';
-import { NewTaskDrawer, ReturnToQueue } from './_review-queue/new-task';
+import { DeferredDialog } from '@/components/DeferredDialog';
+import { DeferredView } from '@/components/DeferredView';
+import { ReturnToQueue } from './_review-queue/return-to-queue';
 import { useReviewWords } from './_review-queue/words';
-import { RescheduleProposal } from './_review-queue/reschedule-proposal';
 import { useWorkflowWord } from './_shared/words';
 import { NARROW_QUERY, useMedia } from './_shared/use-media';
 import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+
+const loadRescheduleProposal = () => import('./_review-queue/reschedule-proposal');
+const loadBulkResult = () => import('./_review-queue/bulk-result');
+const loadNewTask = () => import('./_review-queue/new-task');
 
 type FilterId = 'mine' | 'queue' | 'all' | 'breach' | 'snoozed';
 type SortMode = 'sla_due' | 'priority' | 'created';
@@ -2763,7 +2768,11 @@ export function ReviewQueueModule() {
                   >
                     <bdi>{item.description || words.help(taskTypeValue(item))}</bdi>
                   </div>
-                  {activeTaskTerminal ? null : <RescheduleProposal key={item.id} task={item} />}
+                  {!activeTaskTerminal && item.metadata?.proposal_kind === 'route_stop_reschedule_v1' ? (
+                    <DeferredView load={loadRescheduleProposal}>
+                      {({ RescheduleProposal }) => <RescheduleProposal key={item.id} task={item} />}
+                    </DeferredView>
+                  ) : null}
                   <div className="wf-insp__section-eyebrow">
                     {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
                   </div>
@@ -3097,83 +3106,34 @@ export function ReviewQueueModule() {
         </section>
       ) : null}
       {bulkTaskReadback ? (
-        <section
-          className="wf-rq-bulkbar"
-          data-testid="wf-rq-bulk-readback"
-          aria-label={t('workflowReviewQueue.reviewQueueModule.bulkTaskActionSaved')}
-          style={{
-            bottom: selected.size > 0 ? '58px' : '16px',
-            alignItems: 'flex-start',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
-            <Chip label={t('workflowReviewQueue.reviewQueueModule.bulkActionResult')} kind="info" size="xs" />
-            <Chip
-              label={bulkTaskReadbackComplete ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData') : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')}
-              kind={bulkTaskReadbackComplete ? 'good' : 'warn'}
-              size="xs"
+        <DeferredView load={loadBulkResult}>
+          {({ BulkResult }) => (
+            <BulkResult
+              result={bulkTaskReadback}
+              complete={bulkTaskReadbackComplete}
+              action={bulkTaskActionLabel(bulkTaskReadback.kind)}
+              raised={selected.size > 0}
+              who={who}
+              onDismiss={() => setBulkTaskReadback(null)}
             />
-            <span className="mono" style={{ fontWeight: 700 }}>
-              {bulkTaskActionLabel(bulkTaskReadback.kind)}
-            </span>
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.confirmedActivity'), { length: String(bulkTaskReadback.confirmedTaskIds.length), total: String(bulkTaskReadback.total), length2: String(bulkTaskReadback.taskEventIds.length), total2: String(bulkTaskReadback.total) })}
-            </span>
-            <div style={{ flex: 1 }} />
-            <button
-              type="button"
-              className="btn btn--sm btn--ghost"
-              onClick={() => setBulkTaskReadback(null)}
-            >
-              {t('workflowReviewQueue.reviewQueueModule.dismiss')}
-            </button>
-          </div>
-          <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-            {t('workflowReviewQueue.reviewQueueModule.tasksConfirmed')}
-          </div>
-          {bulkTaskReadback.taskEventIds.length > 0 ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {t('workflowReviewQueue.reviewQueueModule.activityRecorded')}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedAssignedTo ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), {
-                expectedAssignedTo: who(bulkTaskReadback.expectedAssignedTo),
-              })}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedStatus ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), {
-                expectedStatus: words.label('task_status', bulkTaskReadback.expectedStatus),
-              })}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedSnoozeUntil ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), {
-                value: bulkTaskReadback.confirmedSnoozeUntil
-                  ? fmtDateTime(bulkTaskReadback.confirmedSnoozeUntil)
-                  : t('workflowReviewQueue.reviewQueueModule.pending'),
-              })}
-            </div>
-          ) : null}
-        </section>
+          )}
+        </DeferredView>
       ) : null}
       {narrow ? null : <KeyHints />}
       {creatingTask ? (
-        <NewTaskDrawer
-          people={usersList.map((row) => ({ id: row.id, name: personOption(row) }))}
-          onClose={() => setCreatingTask(false)}
-          onCreated={(taskId) => {
-            setCreatingTask(false);
-            setActiveFilter('all');
-            setActiveTaskId(taskId);
-          }}
-        />
+        <DeferredDialog load={loadNewTask} onClose={() => setCreatingTask(false)}>
+          {(views) => (
+            <views.NewTaskDrawer
+              people={usersList.map((row) => ({ id: row.id, name: personOption(row) }))}
+              onClose={() => setCreatingTask(false)}
+              onCreated={(taskId) => {
+                setCreatingTask(false);
+                setActiveFilter('all');
+                setActiveTaskId(taskId);
+              }}
+            />
+          )}
+        </DeferredDialog>
       ) : null}
       {modal.node}
       {viewMenu.node}

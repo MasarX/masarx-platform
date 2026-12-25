@@ -6,7 +6,7 @@
 // branch lives, so a passing spy here proves the mutation reaches the seam
 // regardless of in-memory vs Supabase mode.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeAll, describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -27,6 +27,9 @@ beforeEach(() => {
 // ============================================================================
 
 describe('MarketplaceModule · Phase C2 mutation wiring', () => {
+  // The award dialog loads when it is opened; load it once here so the first test does not wait for it.
+  beforeAll(() => import('../_marketplace/views'));
+
   it('Award offer dispatches marketplace_award_offer_v1 with { offer_id }', async () => {
     const user = userEvent.setup();
     const awardSpy = vi.spyOn(apiMod, 'marketplace_award_offer_v1');
