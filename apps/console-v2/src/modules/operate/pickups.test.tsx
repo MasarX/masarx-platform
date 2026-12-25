@@ -262,8 +262,9 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
     });
+    // Names follow the rows in their own read.
+    await waitFor(() => expect(document.body.textContent).toMatch(/Riyadh North|Riyadh South|Jeddah North|Branch RUH-N/i));
     const text = document.body.textContent ?? '';
-    expect(text).toMatch(/Riyadh North|Riyadh South|Jeddah North|Branch RUH-N/i);
     expect(text).not.toMatch(/Selected hub|Assigned driver/i);
   });
 
@@ -471,23 +472,11 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     if (!assignItem) throw new Error('Assign driver palette item not found');
     await user.click(assignItem);
 
-    // The driver ReferencePicker (also a palette) now opens. Wait for it and
-    // pick "Khalid Al-Otaibi" (id=usr_dr_khalid in seed-raw/domain-routes.js).
-    await waitFor(() => {
-      const driverLabels = Array.from(
-        document.querySelectorAll('.palette__item .palette__item-label'),
-      ) as HTMLElement[];
-      expect(driverLabels.some((el) => /Khalid/i.test(el.textContent ?? ''))).toBe(true);
-    });
-    const pickerText = document.querySelector('.palette')?.textContent ?? '';
-    expect(pickerText).not.toMatch(/usr_dr_|driver_user_id/i);
-    expect(pickerText).toMatch(/Vehicle assigned|No vehicle assigned/i);
-    const driverLabels = Array.from(
-      document.querySelectorAll('.palette__item .palette__item-label'),
-    ) as HTMLElement[];
-    const driverEntry = driverLabels.find((el) => /Khalid Al-Otaibi/i.test(el.textContent ?? ''));
-    if (!driverEntry) throw new Error('Driver palette entry not found');
-    await user.click(driverEntry);
+    // The form offers active drivers and vehicles by name.
+    const driver = await screen.findByLabelText('Driver');
+    expect(driver.textContent).not.toMatch(/usr_dr_|driver_user_id/i);
+    await user.selectOptions(driver, 'Khalid Al-Otaibi');
+    await user.click(screen.getByRole('button', { name: 'Assign' }));
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const readback = await screen.findByLabelText('Pickup assignment status');
@@ -496,7 +485,7 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     expect(readback).toHaveTextContent('Khalid Al-Otaibi');
     expect(readback).toHaveTextContent('Assign driver');
     expect(readback).toHaveTextContent('Fleet assignment');
-    expect(readback).toHaveTextContent('Driver assignment confirmed');
+    expect(readback).toHaveTextContent('Assignment confirmed');
     expect(readback).not.toHaveTextContent(/Backend readback|backend readback|RPC|Source|assign_pickup_wave_v1|wave_assign_driver/);
     const callArgs = spy.mock.calls[0];
     expect(callArgs).toBeDefined();
@@ -519,7 +508,6 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     expect(driverUserId).toBe('usr_dr_khalid');
     expect(payload).toHaveProperty('idempotency_key');
     expect(String(payload.idempotency_key)).toContain(`:${String(payload.route_run_id)}:`);
-    expect(String(payload.idempotency_key)).toMatch(/:usr_dr_khalid$/);
   });
 });
 

@@ -51,6 +51,7 @@ import {
 } from './_review-queue/views';
 import { KeyHints } from './_review-queue/key-hints';
 import { useReviewWords } from './_review-queue/words';
+import { RescheduleProposal } from './_review-queue/reschedule-proposal';
 import { useWorkflowWord } from './_shared/words';
 import { NARROW_QUERY, useMedia } from './_shared/use-media';
 import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
@@ -2666,6 +2667,7 @@ export function ReviewQueueModule() {
                   >
                     <bdi>{item.description || words.help(taskTypeValue(item))}</bdi>
                   </div>
+                  {activeTaskTerminal ? null : <RescheduleProposal key={item.id} task={item} />}
                   <div className="wf-insp__section-eyebrow">
                     {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
                   </div>
