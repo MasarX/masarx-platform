@@ -226,6 +226,7 @@ import {
 } from "./mobile-v2-loader-session";
 import { emitMobileV2TraceEvent } from "./mobile-v2-trace-context";
 import { MobileV2DrivingLockScreen } from "./mobile-v2-driving-lock-screen";
+import { resolveMobileV2DrivingLockNextStop, useMobileV2DrivingLock } from "./mobile-v2-driving-lock";
 import {
   DEFAULT_MOBILE_DRIVER_SAFETY_POLICY,
   DEFAULT_MOBILE_MAP_POLICY,
@@ -1044,20 +1045,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [loaderActionKey, setLoaderActionKey] = React.useState<string>(
     MOBILE_V2_LOADER_DEFAULT_POLICY.defaultAction,
   );
-  const [drivingLockKph, setDrivingLockKph] = React.useState(() => {
-    if (typeof window !== "undefined" && typeof window.location !== "undefined") {
-      try {
-        const speed = new URL(window.location.href).searchParams.get("speed");
-        if (speed !== null) {
-          const n = Number(speed);
-          if (Number.isFinite(n) && n >= 0) return n;
-        }
-      } catch {
-        // ignore
-      }
-    }
-    return 0;
-  });
+  const drivingLock = useMobileV2DrivingLock(activeRole);
   const [pickupsQuery, setPickupsQuery] = React.useState("");
   const [pickupsTab, setPickupsTab] = React.useState<MobileV2PickupsTab>("pending");
   const [activePickupId, setActivePickupId] = React.useState<string | null>(null);
@@ -4734,13 +4722,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     [selectTab],
   );
 
-  // P0 audit fix: driving lock threshold must come from
-  // driver_safety_policy (ladder-resolved). Use DEFAULT for preview; real
-  // app reads via resolve_driver_safety_policy on session bootstrap. The
-  // previous hardcode of 25kph violated the AGENTS.md mobile policy
-  // contract and disagreed with V1's safer 8kph baseline.
-  const lockThresholdKph = DEFAULT_MOBILE_DRIVER_SAFETY_POLICY.lockThresholdKph;
-  const drivingLocked = drivingLockKph >= lockThresholdKph;
+  const drivingLocked = drivingLock.locked;
 
   const contactlessTenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
   const contactlessUserId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
@@ -4844,30 +4826,39 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
 
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
+    const nextStop = routeRpc.data?.today.activeStop ?? null;
+    const nextRow = routeRows.find((row) => row.id === nextStop?.id);
     return (
       <MobileV2DrivingLockScreen
         theme={ctx.theme}
         locale={ctx.locale}
-        currentSpeedKph={drivingLockKph}
-        thresholdKph={lockThresholdKph}
-        nextStop={{
-          tracking: "DLX-784521",
-          addressLine1: strings.drivingLockScreen.exampleAddress,
-          etaMinutes: 22,
-          distanceKm: 1.4,
-          window: formatFieldOpsTemplate(strings.taskControls.timeRange, { start: formatMobileV2WallClock("12:00", ctx.locale), end: formatMobileV2WallClock("14:00", ctx.locale) }, ctx.locale),
-        }}
+        currentSpeedKph={drivingLock.speedKph}
+        thresholdKph={drivingLock.thresholdKph}
+        nextStop={resolveMobileV2DrivingLockNextStop(routeRpc.data, ctx.locale)}
+        mapStops={routeRows.map((row) => ({ ...row, active: row.id === nextStop?.id }))}
         onNavigate={() =>
-          // B1 fix: real maps intent to the next stop (allowed while
-          // moving — navigation is the one safe action in driving lock).
           runIntent(
-            () => openMobileV2Maps(strings.drivingLockScreen.exampleAddress),
-            { success: strings.shell.openingNavigation },
+            () =>
+              nextRow?.latitude != null && nextRow.longitude != null
+                ? openMobileV2Url(buildMobileV2MapsUrlFromCoords(nextRow.latitude, nextRow.longitude))
+                : openMobileV2Maps(nextStop?.address),
+            { success: strings.shell.openingNavigation, missing: strings.stop.noAddress },
           )
         }
         onSafetyBypass={() => {
-          setDrivingLockKph(0);
-          setToast({ id: `bypass-${Date.now()}`, message: strings.drivingLockScreen.bypassRecorded, kind: "warning" });
+          const { speedKph, thresholdKph } = drivingLock;
+          drivingLock.bypass();
+          void logRouteIntentEvent({
+            event_type: "mobile_driving_lock_bypass",
+            captured_at: new Date().toISOString(),
+            metadata: { app: "fieldops", platform: Platform.OS, speed_kph: speedKph, threshold_kph: thresholdKph, route_run_id: activeRouteRunId },
+          })
+            .then((readback) => readback.status !== "retryable_failure" || isShowcase, () => false)
+            .then((recorded) => setToast({
+              id: `bypass-${Date.now()}`,
+              message: recorded ? strings.drivingLockScreen.bypassRecorded : strings.drivingLockScreen.bypassNotRecorded,
+              kind: "warning",
+            }));
         }}
       />
     );

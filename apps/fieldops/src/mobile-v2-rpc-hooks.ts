@@ -1631,7 +1631,8 @@ export function projectMobileV2TodaySummary(
   rows: ReadonlyArray<MobileV2RouteStop>,
 ): MobileV2TodaySummary {
   const open = rows.filter((r) => r.status !== "done" && r.status !== "failed");
-  const active = open.find((r) => r.status === "current") ?? open[0] ?? null;
+  // A partly delivered stop is finished: it is never the next stop.
+  const active = open.find((r) => r.status === "current") ?? open.find((r) => r.status !== "partial") ?? null;
   const lastEta = open.length > 0 ? open[open.length - 1].sla : "—";
   const codTotals = totalMobileV2CodByCurrency(open.map((r) => ({ currency: r.codCurrency ?? null, amount: r.cod })));
   const codUnrecordedCount = open.filter((r) => r.cod > 0 && r.codCurrency == null).length;
@@ -5443,6 +5444,7 @@ const FIELDOPS_POLICY_RPCS = {
   delivery_slot_policy: "resolve_delivery_slot_policy_v1",
   mobile_support_policy: "resolve_mobile_support_policy_v1",
   communication_policy: "resolve_communication_policy",
+  driver_safety_policy: "resolve_driver_safety_policy",
 } as const;
 
 type FieldopsPolicyCategory = keyof typeof FIELDOPS_POLICY_RPCS;
