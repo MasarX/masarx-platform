@@ -529,7 +529,7 @@ BEGIN
   IF v_value IS DISTINCT FROM v_row.value THEN
     PERFORM public.upsert_settings_value_v1(
       'saas_onboarding_policy', 'global', NULL::uuid, v_value,
-      'migration:20261225180200_inherit_platform_settings_v1.sql', v_row.schema_version,
+      'migration:20261226180200_inherit_platform_settings_v1.sql', v_row.schema_version,
       'New organizations, clients and senders store their access policy and inherit the rest');
   END IF;
 END;

@@ -8,6 +8,7 @@ import { formatUiError } from "@masarx/ui/client";
 import { ActionButton, ActionLink, Card, Chip, Icon, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal } from "../../_kit/client";
 import { canAskSupport, REQUESTS } from "../requests/_parts/requests";
+import { CONTACT_KINDS, contactHref } from "../../_kit/support-contacts";
 
 type Answer = { key: string; links: { to: string; label: string }[]; when: boolean };
 
@@ -47,12 +48,14 @@ export function Support({ signedIn }: { signedIn: boolean }) {
         actions={
           signedIn ? (
             <>
+              {can("system.write") ? <ActionLink href={href("/settings/request?category=support_policy")} icon="edit">{t("contact.edit")}</ActionLink> : null}
               {can("support.read") ? <ActionLink href={href(REQUESTS)} data-testid="portal-help-requests">{t("yourRequests")}</ActionLink> : null}
               {canAskSupport(scopeType, can) ? <ActionLink href={href(`${REQUESTS}/new`)} kind="main" icon="plus" data-testid="portal-help-request-new">{t("newRequest")}</ActionLink> : null}
             </>
           ) : <ActionLink href={href("/")} kind="main" icon="user">{t("signIn")}</ActionLink>
         }
       />
+      {signedIn ? <Contacts /> : null}
       {signedIn && can("shipments.read") ? <OpenRequests canAsk={asks} canReview={can("manual_review.resolve")} /> : null}
       <Card title={t("answers")} flush data-testid="portal-help-answers">
         <div className="divide-y divide-ui-border/60 border-t border-ui-border/60">
@@ -75,6 +78,41 @@ export function Support({ signedIn }: { signedIn: boolean }) {
         </div>
       </Card>
     </Screen>
+  );
+}
+
+const CONTACT_ICONS = { whatsapp: "chat", phone: "phone", email: "mail" } as const;
+
+/** Ways to reach a person. Nothing shows until the organization has set one, or when they cannot be read. */
+function Contacts() {
+  const t = useTranslations("portal.support.contact");
+  const { data } = useQuery({
+    queryKey: ["portal-support-contacts"],
+    queryFn: async () => (await createUiClient().rpc<Record<string, unknown> | null>("ui_support_contacts_v1")) ?? {},
+  });
+  const contacts = CONTACT_KINDS.flatMap((kind) => {
+    const link = contactHref(kind, data?.[kind]);
+    return link ? [{ kind, link, text: String(data?.[kind]).trim() }] : [];
+  });
+  if (!contacts.length) return null;
+  return (
+    <Card title={t("title")} flush data-testid="portal-help-contacts">
+      <ul className="divide-y divide-ui-border/60 border-t border-ui-border/60">
+        {contacts.map(({ kind, link, text }) => (
+          <li key={kind}>
+            <a
+              href={link}
+              {...(kind === "whatsapp" ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+              className="flex min-h-[48px] items-center gap-3 px-4 py-2.5 text-ui-ink no-underline hover:bg-ui-highlight/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent"
+            >
+              <Icon name={CONTACT_ICONS[kind]} className="text-ui-subtle" />
+              <span className="min-w-0 flex-1 font-medium">{t(kind)}</span>
+              <bdi dir="ltr" className="min-w-0 break-all text-ui-muted">{text}</bdi>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

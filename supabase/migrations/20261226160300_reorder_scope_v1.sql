@@ -1,6 +1,6 @@
 -- Reordering rows checked the capability but not whose rows they were. A client administrator could renumber the steps of
 -- another tenant's workflow template, or of a shared template that every tenant runs. The template write rule of
--- 20261225151000 now decides it, and any later reorderable resource is closed until it has a rule of its own.
+-- 20261226151000 now decides it, and any later reorderable resource is closed until it has a rule of its own.
 --
 -- No signature, grant or data changes. The prior release keeps working; it sees 42501 where it could write out of scope.
 BEGIN;

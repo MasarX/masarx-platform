@@ -1027,7 +1027,7 @@ BEGIN
               - ARRAY(SELECT jsonb_array_elements_text(v_added->(r->>'key')))) || (v_added->(r->>'key')))
           ELSE r END ORDER BY position)
         FROM jsonb_array_elements(v_setting.value->'resources') WITH ORDINALITY AS entries(r, position))),
-      'migration:20261225161000_list_reads_own_tenant_first_v1.sql', v_setting.schema_version,
+      'migration:20261226161000_list_reads_own_tenant_first_v1.sql', v_setting.schema_version,
       'Show loaded and closed stop counts in the route directory, and load scans in the stop list');
   END LOOP;
   DELETE FROM public.settings_cache WHERE cache_key LIKE 'ui_read_registry:%';

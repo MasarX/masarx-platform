@@ -524,7 +524,7 @@ SELECT public.upsert_settings_value_v1(
   p_scope_id := s.scope_id,
   p_value := COALESCE(s.cached_value, '{}'::jsonb)
     || '{"require_public_flag": true, "fallback_when_empty": false}'::jsonb,
-  p_system_actor := 'migration:20261225160400_driver_approval_and_public_clients_scope_v1.sql',
+  p_system_actor := 'migration:20261226160400_driver_approval_and_public_clients_scope_v1.sql',
   p_schema_version := 1,
   p_change_reason := 'Show only clients that agreed to be public references'
 )
