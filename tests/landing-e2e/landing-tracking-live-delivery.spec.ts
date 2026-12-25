@@ -65,6 +65,14 @@ test.describe("landing tracking live delivery", () => {
       await expect(card.locator('[role="status"]')).toHaveText(live);
       await expect(card.locator("[data-track-courier-privacy]")).toBeVisible();
       await expect(card.locator("[data-track-courier-notice]")).toBeHidden();
+      // The map scrolls under the sticky header, not over it.
+      await page.addStyleTag({ content: "* { pointer-events: auto !important; }" }); // Leaflet tiles ignore hit tests otherwise.
+      const headerIsOnTop = await card.locator("[data-track-courier-map-frame]").evaluate((frame) => {
+        window.scrollBy({ top: frame.getBoundingClientRect().top + 40, behavior: "instant" });
+        const box = frame.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(box.left + box.width / 2, 20)?.closest(".header"));
+      });
+      expect(headerIsOnTop).toBe(true);
     }
 
     expect(sessionBodies).toEqual([{ session_token: "sess-live-406" }, { session_token: "sess-live-406" }]);
