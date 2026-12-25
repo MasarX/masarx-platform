@@ -21,6 +21,7 @@ import {
 } from '@/lib/marketplace-queries';
 import { calendarDateInstant, isCalendarDate } from '@/lib/date-input';
 import { DATE_ONLY, ViewTabs } from '../_network-labels';
+import { WithdrawAwardDialog } from '../_marketplace-contracts/contract-actions';
 import { AudienceDialog, poolOf } from './audience';
 import { FINISH_CAPS, FinishDialog } from './finish-dialog';
 import { OfferDialog, type OfferMode } from './offer-dialog';
@@ -54,7 +55,8 @@ type Tab = 'offers' | 'partners' | 'work' | 'history';
 type Dialog =
   | { kind: 'post' | 'change' | 'close' | 'discard' | 'expire' | 'reopen' }
   | { kind: 'offer'; mode: OfferMode; offer: Rec }
-  | { kind: 'finish'; work: Rec };
+  | { kind: 'finish'; work: Rec }
+  | { kind: 'withdrawAward'; award: Rec };
 
 /** Request details as rows, in the words and formats of the app language. */
 function useDetailRows() {
@@ -84,16 +86,22 @@ function useDetailRows() {
 }
 
 export function PriceHint({ kindKey, details = {} }: { kindKey: string; details?: Rec }) {
-  const { t, tCount, fmtNumber } = useI18n();
+  const { t, tCount } = useI18n();
+  const words = useMarketWords();
   const query = usePriceSuggestion(kindKey, details);
-  const { average_total_amount: average, offer_count: count } = rec(query.data?.observations);
+  const {
+    average_total_amount: average,
+    offer_count: count,
+    currency,
+    rate_basis,
+  } = rec(query.data?.observations);
   if (!query.isSuccess) return null;
   const known = average !== null && average !== undefined && Number.isFinite(Number(average));
   return (
     <p style={quiet}>
       {known
         ? fill(t('marketplaceRequests.price.average'), {
-            price: fmtNumber(Number(average), { maximumFractionDigits: 2 }),
+            price: words.price({ amount: average, currency, rate_basis }),
             offers: tCount('marketplaceRequests.price.offers', Number(count) || 0),
           })
         : t('marketplaceRequests.price.none')}
@@ -392,9 +400,21 @@ export function RequestWorkspace({
         </div>
       ) : null}
       {waiting ? (
-        <p role="status" style={quiet}>
-          {fill(t('marketplaceRequests.award.waiting'), { name: nameOf(waiting.supplier_organization_id) })}
-        </p>
+        <div style={bar}>
+          <p role="status" style={quiet}>
+            {fill(t('marketplaceRequests.award.waiting'), {
+              name: nameOf(waiting.supplier_organization_id),
+            })}
+          </p>
+          {own ? (
+            <Button
+              label={t('marketplaceContracts.withdrawAward.open')}
+              kind="ghost"
+              capability={CAP.MARKETPLACE_AWARDS_WRITE}
+              onClick={() => setDialog({ kind: 'withdrawAward', award: waiting })}
+            />
+          ) : null}
+        </div>
       ) : null}
       {facts.length ? <KvGrid rows={facts} /> : null}
 
@@ -550,6 +570,13 @@ export function RequestWorkspace({
           requestId={requestId}
           subject={nameOf(dialog.offer.supplier_organization_id)}
           currency={currency}
+          onClose={close}
+        />
+      ) : null}
+      {dialog?.kind === 'withdrawAward' ? (
+        <WithdrawAwardDialog
+          awardId={str(dialog.award.id)}
+          name={nameOf(dialog.award.supplier_organization_id)}
           onClose={close}
         />
       ) : null}

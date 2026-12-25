@@ -31,15 +31,7 @@ type Dialog =
   | { kind: 'availability'; row: Rec };
 type Row = Rec & { id: string; title: string };
 
-function JoinDialog({
-  name: start,
-  onPending,
-  onClose,
-}: {
-  name: string;
-  onPending: () => void;
-  onClose: () => void;
-}) {
+function JoinDialog({ name: start, onClose }: { name: string; onClose: () => void }) {
   const { t } = useI18n();
   const words = useMarketWords();
   const [name, setName] = useState(start);
@@ -60,7 +52,6 @@ function JoinDialog({
         join.mutate(name.trim(), {
           onSuccess: (result) => {
             const pending = result.status !== 'approved';
-            if (pending) onPending();
             pushToast(
               t(`marketplaceRequests.join.${pending ? 'pending' : 'done'}`),
               pending ? 'info' : 'good',
@@ -274,7 +265,6 @@ export function ProviderTab({
   const query = useWorkboard(canRead);
   const [view, setView] = useState<View | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [asked, setAsked] = useState(false);
   const [now] = useState(() => Date.now());
   const board = query.data ?? {};
   const names = useOrganizationNames(
@@ -295,13 +285,17 @@ export function ProviderTab({
   const close = () => setDialog(null);
   const profile = rec(board.participant_profile);
   if (!profile.id) {
-    // Only offered without a profile: joining again would approve a suspended partner.
+    // The server keeps the request to join, so it is still known after a reload.
+    const joining = str(rec(board.join_request).status);
+    const asked = joining === 'pending';
     return (
       <>
         <StateView
           kind="empty"
           title={t('marketplaceRequests.join.title')}
-          hint={t(`marketplaceRequests.join.${asked ? 'pending' : 'note'}`)}
+          hint={t(
+            `marketplaceRequests.join.${asked ? 'pending' : joining === 'rejected' ? 'declined' : 'note'}`,
+          )}
           action={
             asked ? undefined : (
               <Button
@@ -313,9 +307,7 @@ export function ProviderTab({
             )
           }
         />
-        {dialog?.kind === 'join' ? (
-          <JoinDialog name={organizationName} onPending={() => setAsked(true)} onClose={close} />
-        ) : null}
+        {dialog?.kind === 'join' ? <JoinDialog name={organizationName} onClose={close} /> : null}
       </>
     );
   }

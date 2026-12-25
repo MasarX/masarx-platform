@@ -83,19 +83,12 @@ Object.assign(lookups, {
     { value: 'cancelled', label: 'Cancelled', tone: 'danger', rank: 20, metadata: { allowed_actions: [] } },
     { value: 'completed', label: 'Completed', tone: 'neutral', rank: 30, metadata: { allowed_actions: [] } },
   ],
-  // E2 closure (P1 #1) — `metadata.allowed_actions` declares which mutation
-  // buttons may render for a contract row in the canonical lifecycle. Replaces
-  // inline `c.status === 'draft'` literal at marketplace.tsx:1821. The FE
-  // surfaces Activate / Renegotiate / Terminate per row metadata. The
-  // Activate button is gated on `'activate'` membership; Renegotiate +
-  // Terminate are surfaced for non-terminal contract rows because both flows
-  // mutate via the same canonical respond_v1 RPC seam.
   marketplace_contract_status: [
-    { value: 'draft', label: 'Draft', tone: 'info', rank: 10, metadata: { is_active_lifecycle: false, allowed_actions: ['activate', 'renegotiate', 'terminate'] } },
-    { value: 'active', label: 'Active', tone: 'good', rank: 20, is_default: true, metadata: { is_active_lifecycle: true, allowed_actions: ['renegotiate', 'terminate'] } },
-    { value: 'expiring_soon', label: 'Expiring soon', tone: 'warn', rank: 30, metadata: { is_active_lifecycle: true, allowed_actions: ['renegotiate', 'terminate'] } },
-    { value: 'expired', label: 'Expired', tone: 'neutral', rank: 40, metadata: { is_active_lifecycle: false, allowed_actions: [] } },
-    { value: 'terminated', label: 'Terminated', tone: 'danger', rank: 50, metadata: { is_active_lifecycle: false, allowed_actions: [] } },
+    { value: 'draft', label: 'Draft', tone: 'info', rank: 10, metadata: { is_active_lifecycle: false } },
+    { value: 'active', label: 'Active', tone: 'good', rank: 20, is_default: true, metadata: { is_active_lifecycle: true } },
+    { value: 'expiring_soon', label: 'Expiring soon', tone: 'warn', rank: 30, metadata: { is_active_lifecycle: true } },
+    { value: 'expired', label: 'Expired', tone: 'neutral', rank: 40, metadata: { is_active_lifecycle: false } },
+    { value: 'terminated', label: 'Terminated', tone: 'danger', rank: 50, metadata: { is_active_lifecycle: false } },
   ],
   marketplace_request_status: [
     { value: 'open', label: 'Open', tone: 'info', rank: 10, is_default: true, metadata: { is_open: true } },

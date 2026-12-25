@@ -4,7 +4,11 @@ const liveRpc = vi.hoisted(() => vi.fn());
 vi.mock('../../data-source', () => ({ liveRpc, seed: {}, sleep: () => Promise.resolve() }));
 
 import {
+  marketplace_award_withdraw_v1,
+  marketplace_contract_change_propose_v1,
+  marketplace_contract_change_respond_v1,
   marketplace_contract_room_v1,
+  marketplace_contract_terminate_v1,
   marketplace_dispute_workspace_v1,
   marketplace_settlement_finalize_v1,
   marketplace_settlement_reverse_v1,
@@ -23,6 +27,38 @@ describe('marketplace contract calls', () => {
     expect(liveRpc.mock.calls).toEqual([
       ['marketplace_contract_room_v1', { p_contract_id: 'c-1' }],
       ['marketplace_dispute_workspace_v1', { p_dispute_id: 'd-1' }],
+    ]);
+  });
+
+  it('names the parameters each award and contract action takes', async () => {
+    answers({ ok: true }, { ok: true }, { ok: true }, { ok: true });
+    await marketplace_award_withdraw_v1({ award_id: 'a-1', reason: 'Wrong day' });
+    await marketplace_contract_terminate_v1({ contract_id: 'c-1', reason: 'No vans' });
+    await marketplace_contract_change_propose_v1({
+      contract_id: 'c-1',
+      amount: 120,
+      notes: null,
+      reason: 'More stops',
+    });
+    await marketplace_contract_change_respond_v1({
+      contract_id: 'c-1',
+      change_id: 'ch-1',
+      decision: 'approve',
+    });
+    expect(liveRpc.mock.calls).toEqual([
+      ['marketplace_award_withdraw_v1', { p_award_id: 'a-1', p_reason: 'Wrong day', p_metadata: source }],
+      [
+        'marketplace_contract_terminate_v1',
+        { p_contract_id: 'c-1', p_reason: 'No vans', p_metadata: source },
+      ],
+      [
+        'marketplace_contract_change_propose_v1',
+        { p_contract_id: 'c-1', p_amount: 120, p_notes: null, p_reason: 'More stops' },
+      ],
+      [
+        'marketplace_contract_change_respond_v1',
+        { p_contract_id: 'c-1', p_change_id: 'ch-1', p_decision: 'approve' },
+      ],
     ]);
   });
 

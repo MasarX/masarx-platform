@@ -302,6 +302,8 @@ export const marketplaceDemo = {
       observations: {
         offer_count: amounts.length,
         average_total_amount: amounts.length ? total / amounts.length : null,
+        currency: 'SAR',
+        rate_basis: null,
       },
     });
   },
@@ -335,6 +337,7 @@ export const marketplaceDemo = {
   marketplace_provider_workboard_v1: (): Rec =>
     ok({
       participant_profile: partner.profile,
+      join_request: null,
       visible_requests: partner.requests,
       offers: partner.offers,
       awards: partner.awards,

@@ -124,6 +124,120 @@ export async function marketplace_organization_names_v1(ids: string[]): Promise<
   return live ? (live.data ?? {}) : seedNames(ids);
 }
 
+const SOURCE = { source: 'console-v2/network/marketplace' };
+/** The server changes or ends a contract only from one of these. */
+export const RUNNING_CONTRACT = ['active', 'materialized', 'executing'];
+
+/** The requester takes an award back while the partner has not answered. */
+export function marketplace_award_withdraw_v1(args: { award_id: string; reason: string }): Promise<Json> {
+  return call(
+    'marketplace_award_withdraw_v1',
+    { p_award_id: args.award_id, p_reason: args.reason, p_metadata: SOURCE },
+    () => {
+      const award = seedRow('marketplace_awards', args.award_id);
+      if (!award) return refused('award_not_found');
+      if (award.status !== 'pending_acceptance') return refused('award_not_pending');
+      const at = new Date().toISOString();
+      Object.assign(award, {
+        status: 'revoked',
+        metadata: { withdraw_reason: args.reason, withdrawn_at: at },
+      });
+      Object.assign(seedRow('marketplace_offers', award.offer_id) ?? {}, { status: 'submitted' });
+      Object.assign(seedRow('marketplace_requests', award.request_id) ?? {}, {
+        status: 'negotiation',
+        awarded_offer_id: null,
+      });
+      return { ok: true, id: award.id, status: 'revoked' };
+    },
+  );
+}
+
+/** Either company ends a contract whose work is not finished. */
+export function marketplace_contract_terminate_v1(args: {
+  contract_id: string;
+  reason: string;
+}): Promise<Json> {
+  return call(
+    'marketplace_contract_terminate_v1',
+    { p_contract_id: args.contract_id, p_reason: args.reason, p_metadata: SOURCE },
+    () => {
+      const contract = seedRow('marketplace_contracts', args.contract_id);
+      if (!contract) return refused('contract_not_found');
+      const work = rows('marketplace_work_packages').filter((row) => row.contract_id === contract.id);
+      if (
+        !RUNNING_CONTRACT.includes(String(contract.status)) ||
+        work.some((row) => ['completed', 'settled'].includes(String(row.status)))
+      )
+        return refused('contract_not_active');
+      const at = new Date().toISOString();
+      for (const row of work) Object.assign(row, { status: 'cancelled', cancelled_at: at });
+      Object.assign(contract, {
+        status: 'terminated',
+        cancelled_at: at,
+        pending_change: null,
+        metadata: {
+          ...(contract.metadata as Json),
+          termination: { at, reason: args.reason, by_organization_id: contract.requester_organization_id },
+        },
+      });
+      return { ok: true, id: contract.id, status: 'terminated' };
+    },
+  );
+}
+
+/** Asks the other company for another price or other notes. Nothing changes until it agrees. */
+export function marketplace_contract_change_propose_v1(args: {
+  contract_id: string;
+  amount: number | null;
+  notes: string | null;
+  reason: string;
+}): Promise<Json> {
+  return call(
+    'marketplace_contract_change_propose_v1',
+    { p_contract_id: args.contract_id, p_amount: args.amount, p_notes: args.notes, p_reason: args.reason },
+    () => {
+      const contract = seedRow('marketplace_contracts', args.contract_id);
+      if (!contract) return refused('contract_not_found');
+      if (!RUNNING_CONTRACT.includes(String(contract.status))) return refused('contract_not_active');
+      if (contract.pending_change) return refused('change_already_pending');
+      contract.pending_change = {
+        id: `change_${Date.now()}`,
+        amount: args.amount,
+        notes: args.notes,
+        reason: args.reason,
+        proposed_by_organization_id: contract.requester_organization_id,
+        proposed_at: new Date().toISOString(),
+      };
+      return { ok: true, id: contract.id, pending_change: contract.pending_change };
+    },
+  );
+}
+
+/** The other company agrees or declines; the one that asked can only take it back. */
+export function marketplace_contract_change_respond_v1(args: {
+  contract_id: string;
+  change_id: string;
+  decision: 'approve' | 'reject' | 'withdraw';
+}): Promise<Json> {
+  return call(
+    'marketplace_contract_change_respond_v1',
+    { p_contract_id: args.contract_id, p_change_id: args.change_id, p_decision: args.decision },
+    () => {
+      const contract = seedRow('marketplace_contracts', args.contract_id);
+      const change = contract?.pending_change as Json | null | undefined;
+      if (!contract || change?.id !== args.change_id) return refused('change_not_pending');
+      if (args.decision === 'approve') {
+        if (change.amount != null) {
+          (seed.marketplace_contract_amounts as Json)[String(contract.id)] = change.amount;
+        }
+        if (change.notes) contract.terms = change.notes;
+      }
+      contract.pending_change = null;
+      return { ok: true, id: contract.id, change_id: args.change_id };
+    },
+  );
+}
+
 function applyInMemory(work: Json, reversed: boolean, reason?: string): void {
   const at = new Date().toISOString();
   const amount = (seed.marketplace_contract_amounts as Json)[String(work.contract_id)];
@@ -137,6 +251,7 @@ function applyInMemory(work: Json, reversed: boolean, reason?: string): void {
   const status = reversed ? 'completed' : 'settled';
   Object.assign(work, {
     status,
+    ...(reversed ? { settlement_reversed_at: at } : {}),
     metadata: {
       ...(work.metadata as Json),
       ...(reversed

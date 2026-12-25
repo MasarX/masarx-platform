@@ -4,6 +4,7 @@ import * as adapter from './data-source/marketplace-contracts';
 import { MarketplaceRefusal } from './data-source/marketplace-contracts';
 
 export { MarketplaceRefusal };
+export { RUNNING_CONTRACT } from './data-source/marketplace-contracts';
 export type { Json } from './data-source/marketplace-contracts';
 
 const ROOM = 'marketplace_contract_room';
@@ -94,3 +95,24 @@ export function useReverseSettlement() {
     onSettled: () => void refreshMarketplaceContracts(client),
   });
 }
+
+/** Awards and contracts also show in the request, the partner board and the offer, award and event lists. */
+function useContractWrite<Input>(write: (input: Input) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSettled: () => {
+      void refreshMarketplaceContracts(client);
+      void client.invalidateQueries({ queryKey: ['marketplace_work'] });
+      for (const resource of ['marketplace_offers', 'marketplace_awards', 'marketplace_events'])
+        void client.invalidateQueries({ queryKey: ['list', resource] });
+    },
+  });
+}
+
+export const useWithdrawAward = () => useContractWrite(adapter.marketplace_award_withdraw_v1);
+export const useTerminateContract = () => useContractWrite(adapter.marketplace_contract_terminate_v1);
+export const useProposeContractChange = () =>
+  useContractWrite(adapter.marketplace_contract_change_propose_v1);
+export const useRespondContractChange = () =>
+  useContractWrite(adapter.marketplace_contract_change_respond_v1);

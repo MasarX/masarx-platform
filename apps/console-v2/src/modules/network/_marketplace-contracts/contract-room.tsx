@@ -30,6 +30,7 @@ import {
   settlementHref,
   useContractNames,
 } from './parts';
+import { ContractActions, PendingChange } from './contract-actions';
 import { SettleAction } from './settle-action';
 
 export function ContractRoom({ contractId }: { contractId: string }) {
@@ -61,6 +62,10 @@ function Terms({ room }: { room: Json }) {
   const price = agreedPrice(room);
   const amount = price ? fmtCurrency(price.amount, price.currency) : t('marketplaceContracts.noAmount');
   const serviceDay = text(record(record(room.request).request_details).service_date);
+  const ended = text(contract.status) === 'terminated';
+  const termination = record(record(contract.metadata).termination);
+  const endedBy =
+    termination.by_organization_id === contract.supplier_organization_id ? names.partner : names.customer;
   const values: Array<[string, string]> = [
     ['customer', names.customer],
     ['partner', names.partner],
@@ -84,6 +89,8 @@ function Terms({ room }: { room: Json }) {
     ['terms.paid', word(contract.settlement_mode_key)],
     ['terms.reason', text(record(room.award).award_reason)],
     ['terms.notes', text(terms.notes)],
+    ['terms.endedBy', termination.at && ended ? endedBy : ''],
+    ['terms.endReason', ended ? text(termination.reason) : ''],
   ];
   const rows: KvRow[] = values
     .filter(([, value]) => value)
@@ -131,8 +138,10 @@ function RoomBody({ room }: { room: Json }) {
 
   return (
     <div>
+      <PendingChange room={room} />
       <Section title={t('marketplaceContracts.terms.title')}>
         <Terms room={room} />
+        <ContractActions room={room} />
       </Section>
       <Section title={t('marketplaceContracts.milestones.title')}>
         <Milestones room={room} />

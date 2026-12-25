@@ -10,18 +10,25 @@ const orgOf = (participantId) => `org_${participantId}`;
 // The statuses the server moves a contract through once its work is done.
 lookups.marketplace_contract_status.push(
   {
+    value: 'executing',
+    label: 'In progress',
+    tone: 'info',
+    rank: 25,
+    metadata: { is_active_lifecycle: true },
+  },
+  {
     value: 'completed',
     label: 'Completed',
     tone: 'good',
     rank: 60,
-    metadata: { is_active_lifecycle: false, allowed_actions: [] },
+    metadata: { is_active_lifecycle: false },
   },
   {
     value: 'settled',
     label: 'Settled',
     tone: 'good',
     rank: 70,
-    metadata: { is_active_lifecycle: false, allowed_actions: [] },
+    metadata: { is_active_lifecycle: false },
   },
 );
 Object.assign(lookups, {
@@ -46,6 +53,20 @@ for (const contract of marketplace_contracts) {
     ownership_mode_key: 'origin_tenant',
   });
 }
+
+// The partner asked for another price while its pilot week runs.
+const pilot = marketplace_contracts.find((row) => row.id === 'mctr_702');
+Object.assign(pilot, {
+  status: 'executing',
+  pending_change: {
+    id: 'mchg_702',
+    amount: 10400,
+    notes: null,
+    reason: 'Two extra stops each day',
+    proposed_by_organization_id: pilot.supplier_organization_id,
+    proposed_at: '2026-04-25T10:00:00Z',
+  },
+});
 
 export const marketplace_contract_amounts = {
   mctr_701: 126000,
@@ -74,6 +95,7 @@ function workPackage(id, contractId, title, status, completedAt, metadata = {}) 
     materialized_at: contract.activated_at,
     completed_at: completedAt,
     cancelled_at: null,
+    settlement_reversed_at: metadata.settlement_reversal?.reversed_at ?? null,
     created_at: contract.activated_at,
     updated_at: completedAt ?? contract.activated_at,
   };
