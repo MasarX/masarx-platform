@@ -81,6 +81,8 @@ const messages = {
       '/platform/config': 'Configuration',
       '/platform/access': 'Access control',
       '/platform/organizations': 'Organizations',
+      '/platform/tenants': 'Tenants',
+      '/platform/account': 'Account',
       '/platform/onboarding-readiness': 'Onboarding readiness',
       '/platform/mobile-policy': 'Mobile policy',
       '/platform/labels': 'Label Designer & templates',

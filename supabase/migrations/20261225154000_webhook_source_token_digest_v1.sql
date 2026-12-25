@@ -119,7 +119,7 @@ BEGIN
       ws.organization_id,
       ws.sender_id,
       s.client_id,
-      ws.enabled,
+      ws.enabled AND public.organization_access_open_v1(ws.organization_id),
       ws.mapping_config_id
   FROM public.webhook_sources ws
   LEFT JOIN public.senders s ON s.id = ws.sender_id

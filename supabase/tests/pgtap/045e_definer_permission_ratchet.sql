@@ -24,6 +24,10 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Runs only the guarded manual send (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
   ('assert_account_manager_v1',
    'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261225155000_session_revocation_takes_effect_v1.sql:135).'),
+  ('assert_platform_staff_v1',
+   'Requires platform scope and the capability, and raises on denial (20261225150000_tenant_lifecycle_and_support_access_v1.sql).'),
+  ('assert_own_tenant_v1',
+   'Requires a tenant user with the capability outside a support session, and raises on denial (20261225150000_tenant_lifecycle_and_support_access_v1.sql).'),
   ('user_has_permission_v1',
    'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
   ('user_has_capability_v1',
@@ -65,6 +69,8 @@ INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.workflow_run_paused_v1(uuid)',
+   'Answers only for runs of the caller''s own organization, or any run for platform staff.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 
