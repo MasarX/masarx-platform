@@ -19,7 +19,8 @@ const lines = [];
 const counts = [];
 for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
   const value = process.env[variable];
-  if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN') {
+  // Production must have it: without it, email invitations fail.
+  if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
     // Leave the secret unset: the receiver then denies cross-origin preflights, and no empty value reaches `secrets set`.
     // shortcut: an origin set by an earlier deploy stays until removed with `secrets unset`; add that step if an environment drops its Console V2 origin.
     counts.push(`${variable}: 0 origin(s)`);
