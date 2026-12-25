@@ -201,6 +201,8 @@ export const navigation = {
           capabilities: ['organizations.read', 'tenant_signup_requests.read'],
           required_scope_type: 'platform',
         },
+        { key: 'saas-subscription', label: 'Plan & billing', icon: 'wallet', route: '/platform/subscription', capability: 'saas_billing.read' },
+        { key: 'saas-plans', label: 'Plans & subscriptions', icon: 'layers', route: '/platform/plans', capability: 'saas_plans.read', required_scope_type: 'platform' },
         { key: 'onboarding-readiness', label: 'Onboarding readiness', icon: 'check', route: '/platform/onboarding-readiness', capability: 'settings.read' },
         { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.write' },
         { key: 'labels', label: 'Label Designer & templates', icon: 'file', route: '/platform/labels', capability: 'labels.read' },

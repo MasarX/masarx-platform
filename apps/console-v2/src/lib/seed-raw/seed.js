@@ -324,6 +324,7 @@ export const dev_roles = [
       // (invoices.refund). Mirrors the canonical access_control_policy_core
       // grants on public.billing_invoices / public.billing_invoice_lines /
       // public.billing_invoice_events for the operator role.
+      'saas_billing.read', 'saas_billing.write',
       'billing.read', 'billing.write',
       'invoices.send', 'invoices.refund',
       // CLAIM-CATALOG-OFFERINGS (Wave 2) — ops_admin owns the service catalog
