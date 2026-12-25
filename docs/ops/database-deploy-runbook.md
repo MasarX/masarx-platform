@@ -9,6 +9,8 @@ Use [Deploy dev](../../.github/workflows/deploy.yml) for the dry run and [Nightl
 3. Compare the dry-run SHA with the current remote `main` tip. If it moved, repeat the dry run and review the new plan. Dispatch Nightly full suite from `main` with `expected_sha` set to the reviewed commit. The workflow passes its tested SHA to the apply guard, which refuses the run if `main` moves before it can apply.
 4. Wait for the deploy summary. Verify the database job and every configured downstream surface, and account for any skipped or failed job. Use the migration evidence in the database summary to confirm the apply. Follow recovery when the database job fails.
 
+A target that has not applied the pg_net retirement keeps one wake receipt a minute, and the retirement refuses to run while any remain. For DEV, `scripts/deploy/drain-pg-net.sh` stops the deploy before the push if an outbound job still waits for a legacy result. Otherwise it applies the migrations before the retirement, waits for the last request, expires the receipts with the existing retention job and lets the full push continue.
+
 ## Recover from an unsuccessful apply
 
 1. Keep the apply guard in place while investigating. Record the failing run, commit, and migration evidence from its summary.
