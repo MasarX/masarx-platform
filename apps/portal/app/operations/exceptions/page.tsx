@@ -1,16 +1,9 @@
-import { withPortalConfig } from "../../app-context";
-import { PortalExceptionInboxPage } from "./exception-inbox-page";
+import { portalPage } from "../../_kit/portal-page";
+import { exceptionOptions, firstExceptionList } from "../../resources/_parts/areas";
+import { ResourceScreen } from "../../resources/_parts/resource-screen";
+import type { SearchParams } from "../../resources/_parts/resource-spec";
 
-type PageProps = {
-  searchParams: Record<string, string | string[] | undefined>;
-};
-
-export default withPortalConfig<PageProps>(
-  ({ appBasePath, appKey }, { searchParams }) => (
-    <PortalExceptionInboxPage
-      appBasePath={appBasePath}
-      appKey={appKey}
-      searchParams={searchParams}
-    />
-  )
-);
+export default portalPage<{ searchParams: SearchParams }>((context, { searchParams }) => {
+  const key = firstExceptionList(context, searchParams.lane);
+  return <ResourceScreen context={context} resourceKey={key} searchParams={searchParams} options={exceptionOptions(context, key, "/operations/exceptions")} />;
+});

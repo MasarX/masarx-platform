@@ -25,7 +25,7 @@ SELECT is(
      FROM public.settings_versions AS sv
     WHERE sv.category = 'access_control_policy'
       AND sv.change_reason = 'Grant money drivers withdrawal requests and self KYC'),
-  ARRAY['migration:20261225102500_fieldops_money_kyc_access_v1.sql'],
+  ARRAY['migration:20261225107600_fieldops_money_kyc_access_v1.sql'],
   'All replayed money-driver policy versions name their source migration'
 );
 

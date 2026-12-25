@@ -7,8 +7,9 @@ import { fetchUserContext } from "./utils/role-matrix";
 import {
   resolveResourceActionTargetWithSample,
   resolveResourceKeysForUser,
+  usesOperatorTable,
 } from "./utils/core-resource";
-import { ensureBulkActionVisible, selectFirstTableRow } from "./utils/table-actions";
+import { ensureBulkActionVisible, selectFirstTableRow, expectNoOperatorActions } from "./utils/table-actions";
 
 const demoContext = loadDemoContext();
 const strict = isStrictE2EEnv();
@@ -147,6 +148,11 @@ for (const config of appConfigs) {
               `No rows available for ${target.resourceKey} in ${config.label}.`
             );
           }
+          return;
+        }
+
+        if (!usesOperatorTable(config.app, target.resourceKey)) {
+          await expectNoOperatorActions(page, config.tableTestIdPrefix);
           return;
         }
 

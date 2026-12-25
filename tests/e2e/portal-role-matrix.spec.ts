@@ -62,6 +62,8 @@ test.describe("portal role matrix navigation", () => {
         scopeType: context.me?.access_scope?.scope_type ?? null,
         scopeId: context.me?.access_scope?.scope_id ?? null,
         organizationId: context.me?.org?.id ?? null,
+        hidesBlocked: true,
+        ownPages: { [`${portalBasePath}/resources/labels`]: `${portalBasePath}/labels` },
       });
     });
   }

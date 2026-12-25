@@ -12,6 +12,7 @@ for (const resource of ["recipients", "shipments"]) {
       provisionGeneratedIdentity("client_admin", { label: "portal-resource-import" }),
     );
 
+    let mayCreate = false;
     await test.step("Verify server read and write capabilities", async () => {
       const supabase = createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
         auth: { persistSession: false, autoRefreshToken: false },
@@ -29,6 +30,7 @@ for (const resource of ["recipients", "shipments"]) {
       const capabilities = resolveCapabilitySet(data?.capabilities);
       expect(hasCapability(capabilities, `${resource}.read`), `${resource}.read`).toBe(true);
       expect(hasCapability(capabilities, `${resource}.write`), `${resource}.write`).toBe(false);
+      mayCreate = hasCapability(capabilities, `${resource}.create`);
     });
 
     await test.step("Sign in to the Portal", () => gotoEnsuringSignedIn({
@@ -44,12 +46,16 @@ for (const resource of ["recipients", "shipments"]) {
       await expect(state).toBeVisible();
       const stateId = await state.getAttribute("data-testid");
       expect(stateId, `Portal ${resource} landed at ${stateId}`).toBe("portal-resource-ready");
-      await expect(page.getByTestId("portal-resource-ready")).toBeVisible();
+      await expect(page.getByTestId("portal-resource-table")).toHaveAttribute("data-state", /^(ready|empty)$/);
     });
 
-    await test.step("Check there are zero Import buttons", async () => {
-      const buttons = page.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true });
-      await expect(buttons).toHaveCount(0);
+    await test.step("Check the way into an import", async () => {
+      const main = page.getByRole("main");
+      // Whoever may create shipments may also upload a file of them; nothing else can be imported without write access.
+      const mayUpload = resource === "shipments" && mayCreate;
+      await expect(main.locator('a[href*="/imports"]')).toHaveCount(mayUpload ? 1 : 0);
+      await expect(main.getByTestId("portal-resource-import")).toHaveCount(0);
+      await expect(main.getByRole("button", { name: /^(Import|استيراد)$/, includeHidden: true })).toHaveCount(0);
     });
   });
 }

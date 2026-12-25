@@ -1,0 +1,793 @@
+{
+  "title": "Operations",
+  "list": "List",
+  "record": "Record",
+  "details": "Details",
+  "technical": "Technical details",
+  "yes": "Yes",
+  "no": "No",
+  "none": "None",
+  "open": "Open full page",
+  "close": "Close",
+  "cancel": "Cancel",
+  "download": "Download",
+  "import": "Import",
+  "home": "Home",
+  "moreLists": "More lists",
+  "showAll": "Show all",
+  "narrowed": "This list shows only part of the records.",
+  "searchPage": "Search this page",
+  "items": "{count, plural, one {# item} other {# items}}",
+  "photo": "Photo {number}",
+  "file": "Open file {number}",
+  "belongs": "What belongs to this record",
+  "actions": "Actions",
+  "actionsFor": "Actions for {count, plural, one {# record} other {# records}}",
+  "actionsFailed": "Actions could not be loaded. Reload the page to use them.",
+  "confirmAction": "This applies to the selected records.",
+  "denied": "You can’t open this page. Ask your administrator if you need it.",
+  "signedOut": "Your session ended. Sign in again to continue.",
+  "signIn": "Sign in",
+  "tryAgain": "Try again",
+  "slow": "This is taking too long. Try again, or narrow the list with a filter.",
+  "failed": "We could not load this page.",
+  "askedFor": "List asked for",
+  "unknown": "Page not found",
+  "unknownText": "There is no list with this name. Check the address or start from the menu.",
+  "unknownWithSuggestions": "There is no list with this name. Did you mean one of these?",
+  "notFound": "This record was not found. It may have been removed, or you may not have access to it.",
+  "backToList": "Back to the list",
+  "views": {
+    "all": "All",
+    "moving": "On the way",
+    "planned": "Planned",
+    "finished": "Finished"
+  },
+  "routes": {
+    "title": "Routes",
+    "route": "Route",
+    "kinds": "Routes, plans and stops",
+    "rules": "Planning rules",
+    "noDriver": "No driver",
+    "late": "Late",
+    "none": "No routes yet."
+  },
+  "plans": {
+    "plan": "Plan"
+  },
+  "stops": {
+    "openAll": "Open all stops",
+    "title": "Stop",
+    "stop": "Stop {number}",
+    "list": "Stops",
+    "none": "This route has no stops yet.",
+    "failed": "We could not load the stops.",
+    "progress": "{done} of {total} stops done"
+  },
+  "exceptions": {
+    "title": "Exceptions",
+    "kinds": "Kinds of exception",
+    "what": "What happened",
+    "other": "Needs review",
+    "due": "Due",
+    "overdue": "Overdue",
+    "owner": "Owner",
+    "nobody": "Nobody",
+    "note": "Note",
+    "none": "Nothing needs attention here.",
+    "zones": "In {actual}, belongs in {expected}"
+  },
+  "assign": {
+    "driver": "Assign driver",
+    "change": "Change driver",
+    "moveStops": "Move stops",
+    "title": "Who takes this route?",
+    "stopsTitle": "Move {count, plural, one {# stop} other {# stops}} to",
+    "who": "Who takes it?",
+    "ours": "Our driver",
+    "partner": "Partner",
+    "driverField": "Driver",
+    "vehicle": "Vehicle",
+    "noVehicle": "No vehicle",
+    "choose": "Choose",
+    "chooseDriver": "Choose a driver.",
+    "choosePartner": "Choose a partner.",
+    "optional": "optional",
+    "otherPartner": "Another partner",
+    "partnerName": "Partner name",
+    "typePartner": "Enter the partner's name.",
+    "partnerBoxes": "Boxes they can take",
+    "reason": "Reason for the change",
+    "typeReason": "Say why this run is changing hands.",
+    "notes": "Note",
+    "save": "Assign",
+    "done": "Assigned.",
+    "failed": "This was not assigned. Check the choices and try again.",
+    "optionsFailed": "We could not load drivers and partners."
+  },
+  "edit": {
+    "open": "Edit",
+    "title": "Edit details",
+    "saved": "Changes saved.",
+    "failed": "Your changes were not saved. Try again.",
+    "empty": "Not set",
+    "yes": "Yes",
+    "no": "No",
+    "number": "Enter a number.",
+    "reference": "Enter the full record number."
+  },
+  "sections": {
+    "Payment collection": "Payment",
+    "Proof of delivery": "Proof of delivery",
+    "Actual assignment": "Where it is",
+    "Expected assignment": "Where it should be",
+    "Delivery handover": "Handover",
+    "Device": "Device",
+    "Summary": "Summary",
+    "Revocation": "Access removed",
+    "Activity": "Activity",
+    "Shipment": "Shipment",
+    "Ownership": "Owner"
+  },
+  "resources": {
+    "task_events": "History",
+    "notifications": "Notifications",
+    "vehicles": "Vehicles",
+    "shipments": "Shipments",
+    "proof_of_delivery": "Proof of delivery",
+    "routes": "Routes",
+    "route_plans": "Plans",
+    "route_stops": "Stops",
+    "zones": "Zones",
+    "zone_districts": "Districts in zones",
+    "return_to_branch_shipments": "Returned to branch",
+    "user_devices": "Driver devices",
+    "warehouse_transfer_items": "Shipments in transfers",
+    "handling_units": "Cages and pallets",
+    "scan_events": "Scans",
+    "baskets": "Sorting baskets",
+    "basket_items": "Shipments in baskets",
+    "basket_transitions": "Basket history",
+    "dispatch_exception_review": "All open",
+    "unassigned_exceptions": "No owner",
+    "dispatch_exception_review_mine": "Mine",
+    "sla_deadline_alerts": "Overdue",
+    "mis_sort_exceptions": "Wrong basket",
+    "wrong_zone_exceptions": "Wrong zone",
+    "shipment_actions": "Shipment history",
+    "shipment_boxes": "Boxes",
+    "shipment_reference_numbers": "Shipment references",
+    "recipients": "Recipients",
+    "addresses": "Addresses",
+    "clients": "Clients",
+    "senders": "Senders",
+    "branches": "Branches",
+    "users": "People",
+    "tasks": "Tasks",
+    "labels": "Labels",
+    "label_jobs": "Label jobs",
+    "manual_review_tasks": "Reviews",
+    "workflow_runs": "Runs"
+  },
+  "columns": {
+    "metadata": "Extra data",
+    "created_by": "Created by",
+    "updated_by": "Changed by",
+    "event_type": "Event",
+    "scope_type": "Applies to",
+    "enabled": "On",
+    "email": "Email",
+    "category": "Category",
+    "occurred_at": "Time",
+    "kind": "Kind",
+    "client_label": "Client",
+    "sender_label": "Sender",
+    "branch_label": "Branch",
+    "source_label": "Source",
+    "started_at": "Started",
+    "finished_at": "Finished",
+    "method": "Method",
+    "key": "Key",
+    "full_name": "Name",
+    "display_name": "Name",
+    "provider_name": "Provider",
+    "error_message": "What went wrong",
+    "error_reason": "What went wrong",
+    "last_error_message": "Last error",
+    "reviewed_at": "Reviewed",
+    "reviewed_by": "Reviewed by",
+    "label": "Name",
+    "title": "Title",
+    "currency": "Currency",
+    "duration_ms": "Milliseconds",
+    "provider_type": "Provider type",
+    "direction": "Direction",
+    "submitted_at": "Sent",
+    "channel": "Channel",
+    "is_terminal": "Final step",
+    "timestamp": "Time",
+    "source": "Source",
+    "recipient_id": "Recipient",
+    "opened_at": "Opened",
+    "closed_at": "Closed",
+    "resolved_at": "Resolved",
+    "reason": "Reason",
+    "locale": "Language",
+    "timezone": "Time zone",
+    "processed_at": "Processed",
+    "sort_order": "Order",
+    "value": "Value",
+    "review_decision": "Decision",
+    "organization_name": "Company",
+    "phone": "Phone",
+    "branch_type": "Branch type",
+    "effective_from": "Valid from",
+    "effective_to": "Valid until",
+    "label_type": "Label type",
+    "user_type": "User type",
+    "published_at": "Published",
+    "issued_at": "Issued",
+    "window_start_at": "From",
+    "window_end_at": "Until",
+    "event": "Event",
+    "from_status": "Before",
+    "to_status": "After",
+    "actor_system": "Made by system",
+    "ops_session_id": "Session",
+    "task_id": "Task",
+    "invoice_id": "Invoice",
+    "operation_name": "Action",
+    "version": "Version",
+    "sent_at": "Sent",
+    "delivered_at": "Delivered",
+    "failed_at": "Failed",
+    "city": "City",
+    "district": "District",
+    "country": "Country",
+    "line1": "Street",
+    "line2": "Floor or unit",
+    "postal_code": "Postal code",
+    "province": "Region",
+    "brand_name": "Brand",
+    "plate_number": "Plate",
+    "weight": "Weight",
+    "amount": "Amount",
+    "status": "Status",
+    "driver_user_id": "Driver",
+    "vehicle_id": "Vehicle",
+    "branch_id": "Branch",
+    "planned_date": "Date",
+    "planned_start_at": "Starts",
+    "planned_end_at": "Ends",
+    "route_run_id": "Route",
+    "route_plan_id": "Plan",
+    "shipment_id": "Shipment",
+    "client_id": "Client",
+    "shipment_client_id": "Client",
+    "sender_id": "Sender",
+    "assigned_to": "Owner",
+    "assigned_at": "Assigned",
+    "created_at": "Created",
+    "updated_at": "Last change",
+    "completed_at": "Finished",
+    "canceled_at": "Canceled",
+    "destination_address": "Address",
+    "cod_amount": "Cash to collect",
+    "stop_kind": "Type",
+    "sequence_order": "Order",
+    "zone_id": "Zone",
+    "actual_zone_id": "Zone now",
+    "expected_zone_id": "Right zone",
+    "actual_sort_branch_id": "Branch now",
+    "expected_sort_branch_id": "Right branch",
+    "basket_id": "Basket",
+    "detected_at": "Found",
+    "transfer_id": "Transfer",
+    "warehouse_transfer_id": "Transfer",
+    "handling_unit_id": "Cage or pallet",
+    "actor_user_id": "Person",
+    "user_id": "Person",
+    "added_by_user_id": "Added by",
+    "requested_by_user_id": "Requested by",
+    "created_by_user_id": "Created by",
+    "captured_at": "Scanned",
+    "received_at": "Received",
+    "scan_type": "Scan",
+    "barcode": "Barcode",
+    "checkpoint_key": "Checkpoint",
+    "solved_at": "Planned at",
+    "sla_due_at": "Due",
+    "status_reason": "Reason",
+    "device_label": "Device",
+    "device_platform": "System",
+    "app_version": "App version",
+    "last_seen_at": "Last seen",
+    "revoked_at": "Access removed",
+    "unit_type": "Type",
+    "code": "Code",
+    "name": "Name",
+    "slug": "Short name",
+    "description": "Description",
+    "is_active": "In use",
+    "notes": "Notes",
+    "tracking_number": "Tracking number",
+    "dispatched_at": "Left",
+    "reconciled_at": "Counted",
+    "planned_dispatch_at": "Leaves",
+    "planned_receive_at": "Arrives",
+    "transfer_code": "Transfer",
+    "from_branch_id": "From",
+    "to_branch_id": "To",
+    "received_shipment_count": "Received",
+    "damaged_shipment_count": "Damaged",
+    "missing_shipment_count": "Missing",
+    "unmanifested_shipment_count": "Not on the list",
+    "basket_type": "Type",
+    "state": "Status",
+    "current_count": "Inside",
+    "capacity_count": "Fits",
+    "expires_at": "Ends",
+    "exception_reason": "What happened",
+    "route_run_status": "Route status",
+    "added_at": "Added",
+    "removed_at": "Removed",
+    "changed_at": "Changed",
+    "changed_by": "Changed by",
+    "previous_state": "Before",
+    "new_state": "After",
+    "shipment_status": "Status",
+    "review_status": "Review",
+    "resolution_action": "Decision",
+    "next_action": "Next step",
+    "dispatch_exception_reason": "What happened",
+    "intake_captured_at": "Arrived",
+    "service_type": "Service",
+    "queue_key": "Queue",
+    "priority": "Priority",
+    "sla_minutes": "Time allowed (min)",
+    "sla_breached_at": "Went overdue",
+    "task_type_key": "Task",
+    "resource_type": "About",
+    "canonical_district_id": "District",
+    "resource_id": "Shipment",
+    "os_version": "System version"
+  },
+  "words": {
+    "address_invalid": "Wrong address",
+    "address_issue": "Wrong address",
+    "driver_unavailable": "No driver available",
+    "vehicle_unavailable": "No vehicle available",
+    "customer_not_available": "Nobody answered",
+    "sender_not_ready": "Sender was not ready",
+    "no_show": "Nobody was there",
+    "package_not_ready": "Boxes were not ready",
+    "vehicle_breakdown": "Vehicle broke down",
+    "capacity_exceeded": "Too many boxes",
+    "safety_issue": "Not safe",
+    "weather": "Weather",
+    "open": "Open",
+    "assigned": "Assigned",
+    "pending": "Waiting",
+    "in_progress": "On the way",
+    "completed": "Finished",
+    "canceled": "Cancelled",
+    "cancelled": "Cancelled",
+    "planned": "Planned",
+    "failed": "Failed",
+    "closed": "Closed",
+    "active": "Active",
+    "inactive": "Not in use",
+    "suspended": "Suspended",
+    "draft": "Draft",
+    "created": "Created",
+    "submitted": "Being planned",
+    "solved": "Order ready",
+    "frozen": "Locked",
+    "published": "Published",
+    "applied": "Applied",
+    "executing": "On the way",
+    "archived": "Archived",
+    "accepted": "Accepted",
+    "acknowledged": "Seen",
+    "refused": "Refused",
+    "delivered": "Delivered",
+    "returned": "Returned",
+    "skipped": "Skipped",
+    "damaged": "Damaged",
+    "missing": "Missing",
+    "in_transit": "On the way",
+    "received": "Received",
+    "reconciled": "Counted",
+    "in_use": "In use",
+    "available": "Available",
+    "full": "Full",
+    "empty": "Empty",
+    "retired": "Retired",
+    "expired": "Expired",
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "return": "Return",
+    "hub": "Branch",
+    "shipment": "Shipment",
+    "route_stop": "Stop",
+    "dispatch": "Dispatch",
+    "dispatch_exception_review": "Exception review",
+    "access_restricted": "Could not enter the building",
+    "address_incorrect": "Wrong address",
+    "address_not_found": "Address not found",
+    "business_closed": "Business closed",
+    "customer_refused": "Refused at the door",
+    "no_answer": "Nobody answered",
+    "other": "Other",
+    "package_damaged": "Damaged",
+    "package_lost": "Box missing",
+    "partial_delivery": "Delivered in part",
+    "payment_issue": "Cash does not match",
+    "phone_unreachable": "Phone unreachable",
+    "pickup_not_ready": "Pickup not ready",
+    "quantity_mismatch": "Wrong number of boxes",
+    "sender_unavailable": "Sender not available",
+    "wrong_zone": "Wrong zone",
+    "wrong_route": "Wrong route",
+    "wrong_branch": "Wrong branch",
+    "wrong_service": "Wrong service",
+    "wrong_priority": "Wrong priority",
+    "wrong_basket": "Wrong basket",
+    "reattempt": "Try again",
+    "reschedule": "Reschedule",
+    "hold_at_branch": "Hold at the branch",
+    "return_to_sender": "Return to sender",
+    "cancel": "Cancel the shipment",
+    "sealed": "Sealed",
+    "bag": "Bag",
+    "cage": "Cage",
+    "pallet": "Pallet",
+    "tote": "Tote",
+    "box": "Box",
+    "container": "Container",
+    "android": "Android",
+    "ios": "iPhone",
+    "web": "Web",
+    "low": "Low",
+    "normal": "Normal",
+    "high": "High",
+    "urgent": "Urgent",
+    "dispatch_reschedule_pickup": "Set a new pickup time",
+    "dispatch_pickup_escalation_review": "Supervisor review",
+    "load": "Load",
+    "unload": "Unload",
+    "sort": "Sort",
+    "intake": "Intake",
+    "departure": "Departure",
+    "arrival": "Arrival",
+    "receive": "Receive",
+    "route_load": "Loaded on the route",
+    "proof": "Proof",
+    "return_to_branch_intake": "Returned to the branch"
+  },
+  "inputs": {
+    "resolution_action": "What happens next?",
+    "resolution_notes": "Note",
+    "barcode": "Barcode",
+    "handling_unit_code": "Cage or pallet code",
+    "ops_session_id": "Work session number",
+    "route_stop_id": "Stop number",
+    "device_id": "Device number",
+    "task_id": "Task number",
+    "notes": "Note",
+    "override_reason": "Why keep it in another zone?",
+    "requested_zone_id": "Zone to keep it in",
+    "refusal_reason": "Why?",
+    "response_notes": "Note",
+    "received_shipment_count": "Received",
+    "damaged_shipment_count": "Damaged",
+    "missing_shipment_count": "Missing",
+    "unmanifested_shipment_count": "Not on the list",
+    "reconcile_notes": "Note",
+    "target_driver_id": "Driver",
+    "reason": "Reason",
+    "slot_date": "New date",
+    "exception_reason": "What happened?",
+    "exception_notes": "Note",
+    "summary": "What happened?",
+    "incident_type": "Type"
+  },
+  "placeholders": {
+    "resolution_action": "Choose",
+    "barcode": "Scan or type",
+    "requested_zone_id": "The zone it is in now"
+  },
+  "commands": {
+    "dispatch_exception_review": {
+      "complete": {
+        "label": "Resolve",
+        "text": "The choice is recorded on the shipment and the exception is closed.",
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
+      }
+    },
+    "dispatch_exception_review_mine": {
+      "complete": {
+        "label": "Resolve",
+        "text": "The choice is recorded on the shipment and the exception is closed.",
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
+      }
+    },
+    "sla_deadline_alerts": {
+      "complete": {
+        "label": "Resolve",
+        "text": "The choice is recorded on the shipment and the exception is closed.",
+        "title": "Resolve this exception",
+        "titleMany": "Resolve {count} exceptions",
+        "done": "{count, plural, one {Exception resolved.} other {# exceptions resolved.}}"
+      }
+    },
+    "unassigned_exceptions": {
+      "claim": {
+        "label": "Take it",
+        "done": "{count, plural, one {It is yours now.} other {# are yours now.}}",
+        "title": "Take this exception?",
+        "titleMany": "Take {count} exceptions?",
+        "text": "You become the owner, so nobody else works on it."
+      }
+    },
+    "mis_sort_exceptions": {
+      "resolve_reassign": {
+        "label": "Move to the right basket",
+        "text": "The shipment leaves this basket and goes to the one it belongs in.",
+        "title": "Move this shipment?",
+        "titleMany": "Move {count} shipments?",
+        "done": "{count, plural, one {Shipment moved.} other {# shipments moved.}}"
+      }
+    },
+    "wrong_zone_exceptions": {
+      "resolve_reassign": {
+        "label": "Move to the right zone",
+        "text": "The shipment leaves this basket and goes to its own zone.",
+        "title": "Move this shipment?",
+        "titleMany": "Move {count} shipments?",
+        "done": "{count, plural, one {Shipment moved.} other {# shipments moved.}}"
+      },
+      "request_zone_override": {
+        "label": "Ask to keep the zone",
+        "text": "A manager reviews your request before the zone changes.",
+        "title": "Keep it in another zone?",
+        "titleMany": "Keep {count} shipments in another zone?",
+        "done": "Request sent."
+      }
+    },
+    "route_plans": {
+      "solve_sequence": {
+        "label": "Find the best order",
+        "text": "The stops of this plan are put in a new order.",
+        "title": "Reorder the stops?",
+        "titleMany": "Reorder the stops of {count} plans?",
+        "done": "{count, plural, one {Order requested. The plan updates when it is ready.} other {Order requested for # plans.}}"
+      },
+      "publish": {
+        "label": "Publish",
+        "text": "The plan is locked and drivers can see it.",
+        "title": "Publish this plan?",
+        "titleMany": "Publish {count} plans?",
+        "done": "{count, plural, one {Plan published.} other {# plans published.}}"
+      }
+    },
+    "route_runs": {
+      "acknowledge_assignment": {
+        "label": "Mark as seen",
+        "text": "The driver has seen this route.",
+        "title": "Mark this route as seen?",
+        "done": "Marked as seen."
+      },
+      "accept_assignment": {
+        "label": "Accept",
+        "text": "The driver takes this route.",
+        "title": "Accept this route?",
+        "done": "Route accepted."
+      },
+      "refuse_assignment": {
+        "label": "Refuse",
+        "text": "The route needs another driver after this.",
+        "title": "Refuse this route?",
+        "done": "Route refused."
+      }
+    },
+    "routes": {
+      "scan_load": {
+        "label": "Scan a box",
+        "text": "Records one box as loaded on this route.",
+        "title": "Scan a box onto this route",
+        "done": "Box loaded."
+      },
+      "confirm_departure": {
+        "label": "Confirm departure",
+        "text": "The route leaves only when every box is scanned.",
+        "title": "Confirm departure?",
+        "done": "Departure confirmed."
+      }
+    },
+    "route_stops": {
+      "request_reassignment": {
+        "label": "Ask for another driver",
+        "text": "A dispatcher reviews the request.",
+        "title": "Ask for another driver"
+      }
+    },
+    "warehouse_transfers": {
+      "dispatch": {
+        "label": "Send",
+        "text": "The branch is asked to pack it. It leaves when it is scanned out.",
+        "title": "Send this transfer?",
+        "titleMany": "Send {count} transfers?",
+        "done": "{count, plural, one {Sent for packing.} other {# transfers sent for packing.}}"
+      },
+      "scan_departure": {
+        "label": "Scan out",
+        "text": "Records what leaves the branch.",
+        "title": "Scan what is leaving",
+        "done": "Departure recorded."
+      },
+      "scan_arrival": {
+        "label": "Receive",
+        "text": "Records what arrived at the branch.",
+        "title": "Scan what arrived",
+        "done": "Arrival recorded. Count what came in next."
+      },
+      "reconcile_destination": {
+        "label": "Count",
+        "text": "Missing and damaged shipments are followed up after this.",
+        "title": "How many arrived?",
+        "done": "Count saved."
+      }
+    },
+    "user_devices": {
+      "revoke": {
+        "label": "Remove access",
+        "text": "The driver app stops working on this device until it is signed in again.",
+        "title": "Remove this device?",
+        "titleMany": "Remove {count} devices?",
+        "done": "{count, plural, one {Access removed.} other {Access removed from # devices.}}"
+      }
+    },
+    "return_to_branch": {
+      "reinduct": {
+        "label": "Send out again",
+        "text": "The shipment goes back into sorting for a new attempt.",
+        "title": "Send this shipment out again?"
+      },
+      "escalate": {
+        "label": "Ask for a review",
+        "text": "A manager decides what happens next.",
+        "title": "Ask for a review?"
+      }
+    },
+    "tasks": {
+      "open": {
+        "label": "Open task"
+      },
+      "complete": {
+        "label": "Finish"
+      },
+      "exception": {
+        "label": "Report a problem"
+      },
+      "en_route": {
+        "label": "On the way"
+      },
+      "arrived": {
+        "label": "Arrived"
+      },
+      "close_route": {
+        "label": "Close route"
+      },
+      "transition": {
+        "label": "Change status"
+      },
+      "report_incident": {
+        "label": "Report an incident"
+      },
+      "propose_route_stop_reschedule": {
+        "label": "Suggest another time"
+      },
+      "accept_route_stop_reschedule": {
+        "label": "Accept the new time"
+      }
+    },
+    "shipments": {
+      "print_labels": {
+        "label": "Print labels"
+      },
+      "edit": {
+        "label": "Edit"
+      },
+      "resort": {
+        "label": "Sort again"
+      },
+      "update_geocode": {
+        "label": "Find the address again"
+      },
+      "delete": {
+        "label": "Cancel shipments"
+      },
+      "reschedule": {
+        "label": "Change the date"
+      }
+    },
+    "marketplace": {
+      "counter": {
+        "label": "Counter offer"
+      },
+      "release": {
+        "label": "Release"
+      },
+      "reopen": {
+        "label": "Reopen"
+      },
+      "expire": {
+        "label": "End now"
+      },
+      "submit_offer": {
+        "label": "Send an offer"
+      },
+      "accept_award": {
+        "label": "Accept"
+      },
+      "reject_award": {
+        "label": "Reject"
+      },
+      "complete_work": {
+        "label": "Finish the work"
+      },
+      "finalize_settlement": {
+        "label": "Finalize the settlement"
+      },
+      "reverse_settlement": {
+        "label": "Reverse the settlement"
+      },
+      "publish_availability": {
+        "label": "Publish availability"
+      }
+    }
+  },
+  "openShipment": "Open shipment",
+  "shipmentOf": "Shipment",
+  "unnamed": {
+    "record": "Record {code}",
+    "branch": "Branch {code}",
+    "user": "Colleague {code}",
+    "client": "Client {code}",
+    "sender": "Sender {code}",
+    "zone": "Zone {code}",
+    "shipment": "Shipment {code}",
+    "route": "Route {code}",
+    "transfer": "Transfer {code}",
+    "recipient": "Recipient {code}",
+    "unit": "Cage {code}",
+    "vehicle": "Vehicle {code}"
+  },
+  "run": {
+    "done": "{count, plural, one {Done.} other {Done for # records.}}",
+    "waiting": "{count, plural, one {Sent to a manager for approval.} other {# sent to a manager for approval.}}",
+    "failed": "This did not work. Try again.",
+    "blocked": "Your delivery rules do not allow this here. Choose another step.",
+    "notScanned": "Some boxes on this route are not scanned yet.",
+    "taken": "{count, plural, one {Someone else already took it.} other {Someone else already took # of these.}}",
+    "partly": "{count} of {total} did not go through.",
+    "notDone": "Not done",
+    "progress": "{done} of {total}",
+    "loading": "Loading",
+    "choicesFailed": "We could not load the choices.",
+    "optional": "optional",
+    "needed": "Fill this in.",
+    "chooseNeeded": "Choose what happens next.",
+    "scanNeeded": "Scan or type a barcode.",
+    "numberNeeded": "Enter a whole number.",
+    "listed": "{count, plural, one {# shipment on the list} other {# shipments on the list}}",
+    "scanned": "{count, plural, one {# box scanned. Last one:} other {# boxes scanned. Last one:}}",
+    "nothingForAll": "Nothing here can be done for all of these at once. Choose records that are at the same step.",
+    "packedWait": "Packed. You can scan it out in about a minute."
+  }
+}

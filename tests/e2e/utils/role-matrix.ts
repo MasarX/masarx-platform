@@ -137,8 +137,14 @@ export async function assertNavigationMatches(params: {
   scopeType?: string | null;
   scopeId?: string | null;
   organizationId?: string | null;
+  /** The Portal lists only pages the person can open; the Console lists the others as unavailable. */
+  hidesBlocked?: boolean;
+  /** Menu addresses the app opens at a page of their own. */
+  ownPages?: Record<string, string>;
 }) {
   const {
+    hidesBlocked,
+    ownPages = {},
     page,
     basePath,
     sections,
@@ -174,6 +180,13 @@ export async function assertNavigationMatches(params: {
         !href || Boolean(item.disabled_reason) || missingCapability || scopeBlocked;
 
       const navigationItem = sectionNav.getByTestId(`navigation-item-${item.id}`);
+      const menuScopes = (item as { menu_scopes?: string[] | null }).menu_scopes;
+      const searchOnly = Array.isArray(menuScopes) &&
+        !menuScopes.includes(scopeType === "global" ? "platform" : scopeType ?? "");
+      if (hidesBlocked && (shouldDisable || searchOnly)) {
+        await expect(navigationItem).toHaveCount(0);
+        continue;
+      }
       await expect(navigationItem).toBeVisible();
       if (shouldDisable) {
         await expect(navigationItem).toHaveAttribute("aria-disabled", "true");
@@ -181,7 +194,8 @@ export async function assertNavigationMatches(params: {
         continue;
       }
 
-      const expectedHref = normalizeNavHref(href, basePath);
+      const plainHref = normalizeNavHref(href, basePath);
+      const expectedHref = ownPages[plainHref] ?? plainHref;
       await expect(navigationItem).not.toHaveAttribute("aria-disabled", "true");
       const link = navigationItem.getByRole("link");
       await expect(link).toBeVisible();

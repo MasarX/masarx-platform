@@ -1,0 +1,51 @@
+{
+  "title": "Support",
+  "signIn": "Sign in",
+  "answers": "Answers",
+  "questions": {
+    "signIn": "I cannot sign in. What do I do?",
+    "track": "Where is my shipment?",
+    "change": "How do I change the delivery day or address?",
+    "changeStaff": "How do I change a shipment?",
+    "review": "Where do I answer change requests?",
+    "cancel": "Can I cancel a shipment?",
+    "failed": "What do I do after a failed delivery?",
+    "proof": "Where is the proof of delivery?",
+    "labels": "How do I print labels?",
+    "create": "How do I create shipments?"
+  },
+  "texts": {
+    "signIn": "Ask the person who manages your organization’s account to add you or reset your access.",
+    "track": "Enter one or more tracking numbers or order references.",
+    "change": "Open the shipment and choose Change delivery. Your delivery company checks the request, and you see the answer on the same screen.",
+    "changeStaff": "Open the shipment to change its details, day or address, or to cancel or return it. If a change is closed, the screen says why.",
+    "review": "Open Delivery changes, compare what was asked with the shipment, then apply or reject.",
+    "cancel": "Not from the Portal. Ask your delivery company, best before the shipment is picked up.",
+    "failed": "Open the shipment to see what happened. If a new day or address is possible, Change delivery offers it.",
+    "proof": "Open the delivered shipment. Photos and signatures are there when the driver took them.",
+    "labels": "Select the labels, then Print or Download PDF. All of them open in one file.",
+    "create": "Create one at a time, or upload a file with many."
+  },
+  "links": {
+    "track": "Track",
+    "shipments": "Shipments",
+    "changes": "Delivery changes",
+    "trouble": "Needs attention",
+    "delivered": "Delivered shipments",
+    "labels": "Labels",
+    "create": "New shipment",
+    "upload": "Upload a file"
+  },
+  "open": {
+    "title": "Open requests",
+    "none": "No open requests.",
+    "failed": "We could not load your requests.",
+    "checking": "Being checked",
+    "types": {
+      "reschedule_date": "New delivery day",
+      "location_change": "New address"
+    },
+    "all": "All {count} open requests",
+    "more": "{count, plural, one {And # more} other {And # more}}"
+  }
+}

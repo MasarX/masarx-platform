@@ -149,6 +149,7 @@ export function MobileV2HubPickupScreen(
               return (
                 <Pressable
                   key={q.id}
+                  testID={`mobile-v2-hub-pickup-${q.id}`}
                   onPress={() => props.onSelect(q.id)}
                   accessibilityRole="button"
                   accessibilityLabel={fill(copy.selectCustomerA11y, { customer: q.customer })}

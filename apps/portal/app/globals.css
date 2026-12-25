@@ -3,3 +3,60 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* The shared sign-in and authenticator forms, set as one plain card. */
+@layer components {
+  .portal-gate {
+    @apply mx-auto w-full max-w-sm lg:mt-16;
+  }
+  .portal-gate > section {
+    @apply rounded-2xl border border-ui-border bg-ui-surface p-6 shadow-none;
+  }
+  .portal-gate [data-testid$="-sign-in"] section {
+    @apply border-0 bg-transparent p-0;
+  }
+  .portal-gate [data-testid$="-sign-in"] > div:first-child {
+    @apply mb-4;
+  }
+  .portal-gate h1 {
+    @apply text-2xl;
+  }
+  .portal-gate [data-testid$="-sign-in"] h1 + p,
+  .portal-gate form:has(input[type="password"]) button[type="submit"] + span {
+    @apply hidden;
+  }
+  .portal-gate form :is(label, .text-xs) {
+    @apply text-sm tracking-normal;
+  }
+  /* Says again what the title says. */
+  .portal-gate [data-testid$="-auth-required"] > p {
+    @apply hidden;
+  }
+  .portal-gate form [role="radiogroup"] {
+    @apply grid grid-cols-2 gap-2;
+  }
+  .portal-gate form [role="radiogroup"] label {
+    @apply rounded-[var(--ui-radius-control)] border-ui-border-strong;
+  }
+  .portal-gate form [role="radiogroup"] label:has(:checked) {
+    @apply border-ui-accent bg-ui-accent-soft text-ui-accent-soft-ink;
+  }
+  .portal-gate input {
+    @apply border-ui-border-field;
+  }
+  .portal-gate form button[type="submit"] {
+    @apply min-h-[44px] w-full;
+  }
+}
+
+/* One arrow for every list to choose from, drawn the same in all browsers and on the reading side's end. */
+:is([data-testid^="portal-app-shell"], .portal-gate, [role="dialog"]) select:not([multiple], [size]) {
+  appearance: none;
+  padding-inline-end: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23708779' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+}
+[dir="rtl"] :is([data-testid^="portal-app-shell"], .portal-gate, [role="dialog"]) select:not([multiple], [size]) {
+  background-position: left 0.75rem center;
+}

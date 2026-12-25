@@ -51,12 +51,15 @@ export function provisionCustomerShipmentChangeReviewFixtures(): FixtureSummary 
 }
 
 export async function approveShipmentChange(page: Page, app: "console" | "portal", caseId: string) {
+  const approve = page.getByTestId(`${app}-customer-shipment-changes-review-approve`);
+  // The Portal asks once more before it applies the change.
+  if (app === "portal") await approve.click();
   const [response] = await Promise.all([
     page.waitForResponse((result) =>
       result.request().method() === "POST" &&
       new URL(result.url()).pathname.endsWith("/rpc/public_tracking_review_request_v1"),
     ),
-    page.getByTestId(`${app}-customer-shipment-changes-review-approve`).click(),
+    (app === "portal" ? page.getByTestId("portal-customer-shipment-changes-review-confirm-submit") : approve).click(),
   ]);
   // Report the decision without logging the shipment snapshot.
   expect(response.status()).toBe(200);

@@ -56,29 +56,43 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
     const basePath = surface === "portal" ? getPortalBasePath() : getConsoleBasePath();
     const prefix = `${surface}-shipment-amend-cancel`;
     const route = `${basePath}/operations/shipment-amend-cancel`;
+    // The Portal shows one change at a time, chosen first.
+    const choose = async () => {
+      if (surface === "portal") await page.getByTestId(`${prefix}-choose-${operation}`).check();
+    };
     if (operation === "cancel") {
       await page.goto(`${route}?shipment_id=${blocked}`);
+      await choose();
       const blockedForm = page.getByTestId(`${prefix}-cancel-form`);
       await expect(blockedForm, "Expired cancellation shows the policy window").toContainText(
-        `Cancellation is only allowed in the first ${windowHours} hours after the shipment is created.`,
+        surface === "portal"
+          ? `Cancelling is only possible in the first ${windowHours} hours after the shipment is created.`
+          : `Cancellation is only allowed in the first ${windowHours} hours after the shipment is created.`,
       );
       await expect(blockedForm.getByTestId(`${prefix}-cancel-submit`), "Expired cancellation is disabled").toBeDisabled();
     }
 
     await page.goto(`${route}?shipment_id=${allowed}`);
     await expect(page.getByTestId(`${prefix}-panel`), "Eligible shipment shows the change panel").toBeVisible();
+    await choose();
     const marker = `Shipment browser test ${randomUUID()}`;
     await page.getByTestId(`${prefix}-${operation === "modify" ? "modify-special-instructions" : "cancel-reason"}`).fill(marker);
 
     const submit = page.getByTestId(`${prefix}-${operation}-submit`);
     await expect(submit, "Eligible shipment allows submission").toBeEnabled();
+    let send = submit;
+    if (surface === "portal" && operation === "cancel") {
+      await submit.click();
+      send = page.getByTestId(`${prefix}-confirm-submit`);
+      await expect(send, "Cancelling asks first").toBeVisible();
+    }
     const [response] = await Promise.all([
       page.waitForResponse((candidate) => {
         const url = new URL(candidate.url());
         return url.origin === new URL(appOrigin).origin && url.pathname === route &&
           candidate.request().method() === "POST" && Boolean(candidate.request().headers()["next-action"]);
       }, { timeout: 10_000 }),
-      submit.click(),
+      send.click(),
     ]);
     expect(response.status(), "Shipment server action returned an HTTP error").toBe(200);
     expect(await response.finished(), "Shipment server action completed").toBeNull();
@@ -107,7 +121,9 @@ export async function exerciseShipmentChange(page: Page, testInfo: TestInfo, sur
     const actor = `${surface}.shipment_amend_cancel`;
     expect(audit.rows, "Exactly one audit action identifies the submitting surface and user").toEqual([{ performed_by_system: actor, source: actor, surface, user_id: userId, scope_type: "tenant" }]);
     await expect(page.getByTestId(`${prefix}-success`), "The shipment change reports completion in the UI").toContainText(
-      operation === "modify" ? "Shipment modify completed." : "Shipment soft-cancel completed.",
+      surface === "portal"
+        ? (operation === "modify" ? "Details saved." : "Shipment cancelled.")
+        : (operation === "modify" ? "Shipment modify completed." : "Shipment soft-cancel completed."),
     );
   } finally {
     await pool.end();

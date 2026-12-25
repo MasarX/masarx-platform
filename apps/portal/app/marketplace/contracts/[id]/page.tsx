@@ -1,15 +1,8 @@
-import { MarketplaceContractRoomPage } from "../../../_components/marketplace-contract-room-page";
-import { withPortalConfig } from "../../../app-context";
+import { portalPage } from "../../../_kit/portal-page";
+import { ContractDetail } from "../_parts/contract-detail";
 
 type PageProps = {
   params: { id: string };
 };
 
-export default withPortalConfig<PageProps>(({ appBasePath }, { params }) => (
-  <MarketplaceContractRoomPage
-    appBasePath={appBasePath}
-    contractId={params.id}
-    contractsHref={`${appBasePath}/marketplace/contracts`}
-    testIdPrefix="portal-marketplace-contract-room"
-  />
-));
+export default portalPage<PageProps>((_context, { params }) => <ContractDetail contractId={params.id} />);

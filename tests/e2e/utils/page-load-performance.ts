@@ -167,7 +167,7 @@ function definePageLoadPerformanceTests(config: PageLoadConfig) {
         try {
           if (config.label === "portal" && targetLabel === "resource list") {
             await test.step("Check populated shipment list", async () => {
-              await expect(page.getByTestId("portal-resource-row-0")).toBeVisible();
+              await expect(page.getByTestId("portal-resource-table").locator("tbody tr")).toHaveCount(SEEDED_SHIPMENTS);
             });
           }
           await test.step("Check page load budget", () => {
@@ -256,7 +256,8 @@ export function definePortalPageLoadPerformanceTests() {
       {
         label: "resource list",
         href: `${baseUrl}${withResourceListLimit(resourcePath)}`,
-        readySelector: '[data-testid="portal-resource-ready"]',
+        // The list reads its rows in the browser, so the page counts as ready once they show.
+        readySelector: '[data-testid="portal-resource-table"][data-state="ready"]',
       },
     ],
   });

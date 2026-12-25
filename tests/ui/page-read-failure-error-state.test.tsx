@@ -19,7 +19,7 @@ import {
   useWorkflowTriggerContextLookups,
   WorkflowTriggerContextPatchControls,
 } from "../../packages/ui/src/workflow-trigger-context-patch-controls";
-import ProviderRouteError from "../../apps/portal/app/marketplace/provider/error";
+import { RouteErrorPage as ProviderRouteError } from "../../packages/ui/src/route-error-page";
 import OrganizationRequestsRouteError from "../../apps/console/app/organizations/requests/error";
 import { CodReconciliationPage } from "../../packages/ui/src/cod-reconciliation-page";
 import { getVerifiedAccessToken } from "@masarx/auth";

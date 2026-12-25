@@ -3,12 +3,6 @@ import { loadDemoContext } from "./utils/demo-accounts";
 import { signInWithPassword } from "./utils/auth";
 import { getPortalBasePath } from "./utils/base-paths";
 import {
-  openWorkflowTemplateStudioWithDisconnect,
-  wheelZoomWorkflowTemplateFlowCanvas,
-  workflowStepEnabledLabel,
-  workflowStepEditorCloseLabel,
-} from "./utils/workflow-studio";
-import {
   captureFullPageIfEnabled,
   focusWithTab,
   resolveEvidencePath,
@@ -96,10 +90,12 @@ test.describe("portal workflow studio screenshots", () => {
     ).toBeVisible();
     if (!(await templatesReady.isVisible())) return;
 
-    await openWorkflowTemplateStudioWithDisconnect({
-      page,
-      basePath,
-      testIdPrefix: "portal",
+    // A row opens in a side panel and puts its id in the address.
+    await page.locator("table tbody tr button[aria-expanded]").first().click();
+    await page.waitForURL((url) => Boolean(url.searchParams.get("open")));
+    const templateId = new URL(page.url()).searchParams.get("open")!;
+    await page.goto(`${basePath}/workflows/templates/${encodeURIComponent(templateId)}`, {
+      waitUntil: "domcontentloaded",
     });
 
     await expect(
@@ -242,358 +238,30 @@ test.describe("portal workflow studio screenshots", () => {
     if (await flowTab.isVisible()) {
       await flowTab.click({ timeout: 20_000 });
     }
-    const paletteSearch = page.locator(
-      '[data-testid="portal-workflow-template-studio-steps-flow-palette-search"]'
-    );
-    if (await paletteSearch.isVisible()) {
-      await paletteSearch.scrollIntoViewIfNeeded();
-      await expect(paletteSearch).toBeVisible({ timeout: 20_000 });
-
-      const paletteList = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-palette-list"]'
-      );
-      await expect(paletteList).toBeVisible({ timeout: 20_000 });
-
-      const paletteReady = paletteList
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-palette-item-"]'
-        )
-        .first()
-        .or(paletteList.getByText("No matching operations."))
-        .or(paletteList.getByText("Operation library unavailable."));
-
-      await expect(paletteReady).toBeVisible({ timeout: 20_000 });
+    const flow = page.getByTestId("portal-workflow-template-studio-steps-flow");
+    if (await flow.isVisible()) {
       await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow.png");
-
-      const flowCanvasScroll = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-canvas-scroll"]'
-      );
-      if (await flowCanvasScroll.isVisible()) {
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-        const focusedCanvas = await focusWithTab(page, flowCanvasScroll);
-        if (focusedCanvas) {
-          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-canvas-focused.png");
-          const firstFlowStepCard = page
-            .locator(
-              '[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]'
-            )
-            .first();
-          if (await firstFlowStepCard.isVisible()) {
-            const focusedStep = await focusWithTab(page, firstFlowStepCard, 20);
-            if (focusedStep) {
-              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-step-focused.png");
-            }
-          }
-        }
-      }
-
-      // Shared or active templates are read-only without system.write, matching the server write policy.
-      const templateReadOnly =
-        (await page
-          .locator('[data-testid="portal-workflow-template-studio-steps-flow-read-only"]')
-          .count()) > 0;
-      const connectFrom = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-connect-from-"]'
-        )
-        .first();
-      const connectTo = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-connect-to-"]'
-        )
-        .nth(1);
-      if (templateReadOnly) {
-        if (await connectFrom.isVisible()) {
-          await expect(connectFrom).toHaveAttribute("draggable", "false");
-        }
-        await expect(
-          page.locator(
-            '[data-testid^="portal-workflow-template-studio-steps-flow-step-clear-next-"]'
-          )
-        ).toHaveCount(0);
-      } else if ((await connectFrom.isVisible()) && (await connectTo.isVisible())) {
-        await connectFrom.scrollIntoViewIfNeeded();
-        await connectFrom.focus();
-        await page.keyboard.press("Enter");
-        await expect(connectTo).toBeEnabled({ timeout: 20_000 });
-        await connectTo.focus();
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-connect-keyboard.png");
-        await page.keyboard.press("Escape");
-        await expect(connectTo).toBeDisabled({ timeout: 20_000 });
-      }
-
-      const zoomOut = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-zoom-out"]'
-      );
-      const zoomValue = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-zoom-value"]'
-      );
-      if (await zoomValue.isVisible()) {
-        await zoomValue.hover({ timeout: 20_000 });
-        await expect(page.getByRole("tooltip")).toBeVisible({ timeout: 10_000 });
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-zoom-shortcuts.png");
-        await page.mouse.move(0, 0);
-      }
-      if (await zoomOut.isVisible()) {
-        await zoomOut.click({ timeout: 20_000 });
-        await expect(zoomValue).toHaveText("90%");
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-zoomed.png");
-        if (await zoomValue.isEnabled()) {
-          await zoomValue.click({ timeout: 20_000 });
-          await expect(zoomValue).toHaveText("100%");
-        }
-      }
-
-      const wheelZoomed = await wheelZoomWorkflowTemplateFlowCanvas({
-        page,
-        testIdPrefix: "portal",
-        deltaY: -120,
-      });
-      if (wheelZoomed) {
-        await expect(zoomValue).toHaveText("110%");
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-wheel-zoomed.png");
-        if (await zoomValue.isEnabled()) {
-          await zoomValue.click({ timeout: 20_000 });
-          await expect(zoomValue).toHaveText("100%");
-        }
-      }
-
-      const disconnectButton = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-step-clear-next-"]'
-        )
-        .first();
-      if (await disconnectButton.isVisible()) {
-        const disconnectTestId = await disconnectButton.getAttribute("data-testid");
-        if (disconnectTestId) {
-          await disconnectButton.click({ timeout: 20_000 });
-          const confirmDialog = page.locator(
-            `[data-testid="${disconnectTestId}-confirm-dialog"]`
-          );
-          await expect(confirmDialog).toBeVisible({ timeout: 20_000 });
-          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-disconnect-confirm.png");
-          const confirmSubmit = page.locator(
-            `[data-testid="${disconnectTestId}-confirm-submit"]`
-          );
-          const undoButton = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-undo"]'
-          );
-          const redoButton = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-redo"]'
-          );
-          if (await confirmSubmit.isVisible()) {
-            await confirmSubmit.click({ timeout: 20_000 });
-            await expect(confirmDialog).toBeHidden({ timeout: 20_000 });
-            if (await undoButton.isVisible()) {
-              await expect(undoButton).toBeEnabled({ timeout: 20_000 });
-              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-routing-undo.png");
-              await undoButton.click({ timeout: 20_000 });
-              await expect(redoButton).toBeEnabled({ timeout: 20_000 });
-              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-routing-redo.png");
-            }
-          } else {
-            await page.keyboard.press("Escape");
-            await expect(confirmDialog).toBeHidden({ timeout: 20_000 });
-          }
-        }
-      }
-
-      const flowStepCard = page
-        .locator(
-          '[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]'
-        )
-        .first();
+      const flowStepCard = page.locator('[data-testid^="portal-workflow-template-studio-steps-flow-step-card-"]').first();
       if (await flowStepCard.isVisible()) {
+        if (await focusWithTab(page, flowStepCard, 40)) {
+          await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-step-focused.png");
+        }
         await flowStepCard.click({ timeout: 20_000 });
-        const flowStepEditorDrawer = page.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-drawer"]'
-        );
-        await expect(flowStepEditorDrawer).toBeVisible({ timeout: 20_000 });
-        const operationInput = page.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-operation"]'
-        );
-        await expect(operationInput).toBeVisible({ timeout: 20_000 });
-        await expect(operationInput).toHaveValue(/\S+/, { timeout: 20_000 });
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow.png");
-
-        const enabledCheckbox = flowStepEditorDrawer.getByRole("checkbox", {
-          name: workflowStepEnabledLabel(),
+        const panel = page.getByTestId("portal-workflow-template-studio-steps-list-panel");
+        await expect(panel).toBeVisible({ timeout: 20_000 });
+        await panel.getByTestId("portal-workflow-template-studio-steps-list-rules").evaluate((element) => {
+          if (element instanceof HTMLDetailsElement) element.open = true;
         });
-        await expect(enabledCheckbox).toBeVisible({ timeout: 20_000 });
-        if (templateReadOnly) {
-          await expect(enabledCheckbox).toBeDisabled();
-          await expect(
-            page.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-save"]'
-            )
-          ).toBeDisabled();
-          await page.keyboard.press("Escape");
-          await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
-        } else if (await enabledCheckbox.isVisible()) {
-          const initialEnabled = await enabledCheckbox.isChecked();
-          await enabledCheckbox.setChecked(!initialEnabled);
-
-          const saveStepButton = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-step-editor-save"]'
-          );
-          if (await saveStepButton.isVisible()) {
-            if (await saveStepButton.isEnabled({ timeout: 20_000 })) {
-              await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save.png");
-              await saveStepButton.click({ timeout: 20_000 });
-              await expect(saveStepButton).toBeEnabled({ timeout: 20_000 });
-              const closeButton = flowStepEditorDrawer.getByRole("button", {
-                name: workflowStepEditorCloseLabel(),
-                exact: true,
-              });
-              await expect(closeButton).toBeVisible({ timeout: 20_000 });
-              await expect(closeButton).toBeEnabled({ timeout: 20_000 });
-              await closeButton.click({ timeout: 20_000 });
-              await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
-
-              const undoButton = page.locator(
-                '[data-testid="portal-workflow-template-studio-steps-flow-undo"]'
-              );
-              const redoButton = page.locator(
-                '[data-testid="portal-workflow-template-studio-steps-flow-redo"]'
-              );
-              if (await undoButton.isVisible()) {
-                await expect(undoButton).toBeEnabled({ timeout: 20_000 });
-                await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save-undo.png");
-                await undoButton.click({ timeout: 20_000 });
-                await expect(redoButton).toBeEnabled({ timeout: 20_000 });
-                await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow-save-redo.png");
-              }
-            } else {
-              await page.keyboard.press("Escape");
-              await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
-            }
-          }
-        } else {
-          await page.keyboard.press("Escape");
-          await expect(flowStepEditorDrawer).toBeHidden({ timeout: 20_000 });
-        }
+        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-step-editor-flow.png");
       }
-
-      const triggersOpen = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-open"]'
-      );
-      if (await triggersOpen.isVisible()) {
-        await triggersOpen.click({ timeout: 20_000 });
-        await expect(
-          page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-drawer"]'
-          )
-        ).toBeVisible({ timeout: 20_000 });
-        await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-triggers-drawer.png");
-        await page.keyboard.press("Escape");
-        await expect(
-          page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-triggers-card-drawer"]'
-          )
-        ).toBeHidden({ timeout: 20_000 });
-      }
-
-      const runPreviewSelect = page.locator(
-        '[data-testid="portal-workflow-template-studio-steps-flow-run-preview-select"]'
-      );
-      if (await runPreviewSelect.isVisible()) {
-        if (await runPreviewSelect.isEnabled()) {
-          const values = await runPreviewSelect
-            .locator("option")
-            .evaluateAll((options) =>
-              options.map((option) => option.getAttribute("value") || "")
-            );
-          const selected = values.find((value) => value.trim().length > 0);
-          if (selected) {
-            await runPreviewSelect.selectOption(selected);
-          }
-        }
+      const runSelect = page.getByTestId("portal-workflow-template-studio-steps-list-run");
+      if (await runSelect.isVisible()) {
+        await runSelect.selectOption({ index: 1 });
         await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-preview.png");
-
-        const runInspectorOpen = page.locator(
-          '[data-testid="portal-workflow-template-studio-steps-flow-run-preview-inspect"]'
-        );
-        if (await runInspectorOpen.isVisible()) {
-          await runInspectorOpen.click({ timeout: 20_000 });
-           await expect(
-             page.locator(
-               '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-drawer"]'
-             )
-           ).toBeVisible({ timeout: 20_000 });
-           await expect(
-             page.locator(
-               '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-provenance"]'
-             )
-           ).toBeVisible({ timeout: 20_000 });
-           await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector.png");
-
-          const runInspectorLogsPanel = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs"]'
-          );
-          if (await runInspectorLogsPanel.isVisible()) {
-            await runInspectorLogsPanel.scrollIntoViewIfNeeded();
-            const logsTabSimple = runInspectorLogsPanel.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-tab-simple"]'
-            );
-            if (await logsTabSimple.isVisible()) {
-              await logsTabSimple.click({ timeout: 20_000 });
-            }
-
-            const simpleStep = runInspectorLogsPanel
-              .locator(
-                '[data-testid^="portal-workflow-template-studio-steps-flow-run-inspector-logs-simple-step-"]'
-              )
-              .first();
-            const simpleEmpty = runInspectorLogsPanel.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-simple-empty"]'
-            );
-            await expect(simpleEmpty.or(simpleStep)).toBeVisible({ timeout: 20_000 });
-            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-logs-simple.png");
-          }
-
-          const runInspectorStepCard = page
-            .locator(
-              '[data-testid^="portal-workflow-template-studio-steps-flow-run-inspector-step-card-"]'
-            )
-            .first();
-          if (await runInspectorStepCard.isVisible()) {
-            await runInspectorStepCard.evaluate((element) => {
-              if (element instanceof HTMLElement) element.click();
-            });
-            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-step-filter.png");
-          }
-
-          const runInspectorLogsAdvancedTab = page.locator(
-            '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-tab-advanced"]'
-          );
-          if (await runInspectorLogsAdvancedTab.isVisible()) {
-            await runInspectorLogsAdvancedTab.click({ timeout: 20_000 });
-            await expect(
-              page.locator(
-                '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-filter-search"]'
-              )
-            ).toBeVisible({ timeout: 20_000 });
-            await expect(
-              page.locator(
-                '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-action-copy-json"]'
-              )
-            ).toBeVisible({ timeout: 20_000 });
-            await expect(
-              page.locator(
-                '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-logs-action-download-json"]'
-              )
-            ).toBeVisible({ timeout: 20_000 });
-            await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-steps-flow-run-inspector-logs-advanced.png");
-          }
-
-          await page.keyboard.press("Escape");
-          await expect(
-            page.locator(
-              '[data-testid="portal-workflow-template-studio-steps-flow-run-inspector-drawer"]'
-            )
-          ).toBeHidden({ timeout: 20_000 });
-        }
       }
+      await page.getByTestId("portal-workflow-template-studio-steps-flow-starts").click({ timeout: 20_000 });
+      await expect(page.getByTestId("portal-workflow-template-studio-triggers-ready")).toBeVisible({ timeout: 20_000 });
+      await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-triggers.png");
     }
 
     const builderTab = page.locator(
