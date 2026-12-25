@@ -60,3 +60,13 @@ export function isRetriableSupabaseError(error: unknown) {
 
   return false;
 }
+
+/**
+ * Right after sign-in, the data API can check a new token against a clock that is about a minute behind
+ * and refuse it as issued in the future. Nothing has run at that point, so the same call is safe to repeat.
+ */
+export function isTokenTooNewError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return code === "PGRST303" && typeof message === "string" && /issued at future/i.test(message);
+}
