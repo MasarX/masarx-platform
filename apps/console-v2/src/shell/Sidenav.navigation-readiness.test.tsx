@@ -69,6 +69,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'API request intake', routePath: '/insights/api-gateway', iconName: 'gauge' },
   { label: 'Support cases', routePath: '/support/cases', iconName: 'message' },
   { label: 'Organizations & requests', routePath: '/platform/organizations', iconName: 'building' },
+  { label: 'Tenants', routePath: '/platform/tenants', iconName: 'layers' },
   { label: 'Users', routePath: '/platform/users', iconName: 'user' },
   { label: 'Access control', routePath: '/platform/access', iconName: 'shield' },
   { label: 'Configuration', routePath: '/platform/config', iconName: 'settings' },

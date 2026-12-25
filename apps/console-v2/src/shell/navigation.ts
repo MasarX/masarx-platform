@@ -121,6 +121,8 @@ export const ROUTE_ICONS = {
   '/platform/config': 'settings',
   '/platform/access': 'shield',
   '/platform/organizations': 'building',
+  '/platform/tenants': 'layers',
+  '/platform/account': 'database',
   '/platform/onboarding-readiness': 'check',
   '/platform/mobile-policy': 'shield',
   '/platform/labels': 'file',
