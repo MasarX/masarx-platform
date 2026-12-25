@@ -223,7 +223,6 @@
     "exceljs": "^4.4.0",
     "jszip": "3.10.2",
     "leaflet": "^1.9.4",
-    "lottie-web": "^5.12.2",
     "postgres": "3.4.9",
     "react-day-picker": "^10.0.2"
   },

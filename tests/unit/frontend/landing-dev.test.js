@@ -18,7 +18,7 @@ const intake = {
   LANDING_TRACKING_ENDPOINT: `${devUrl}/tracking`,
 };
 
-// Expected <form> count per landing route; track/ also has the delivery-options, delivery-feedback and contact forms.
+// Expected count per landing route of forms that send data; track/ also has the delivery-options, delivery-feedback and contact forms.
 const formCounts = { "": 4, "track/": 7, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
 
 function withBuild(env, check) {
@@ -63,7 +63,7 @@ for (const env of ["dev", "stg", "prod"]) {
         for (const route of Object.keys(formCounts)) {
           const html = read(`${prefix}${route}index.html`);
           assert.equal(html.includes('<meta name="robots" content="noindex, nofollow">'), expected);
-          const forms = [...html.matchAll(/<form\b/g)];
+          const forms = [...html.matchAll(/<form\b(?![^>]*method="get")/g)];
           const notices = [...html.matchAll(
             /<div class="dev-form-wrap">\s*<p id="(dev-form-notice-\d+)" class="dev-form-notice" data-i18n="dev_form_notice">([^<]+)<\/p>\s*<form\b[^>]*aria-describedby="\1"[^>]*>[\s\S]*?<\/form>\s*<\/div>/g
           )];
@@ -108,7 +108,7 @@ test("dev builds with all endpoints empty and disables every form", () => {
     for (const prefix of ["", "ar/"]) {
       for (const route of Object.keys(formCounts)) {
         const html = read(`${prefix}${route}index.html`);
-        const forms = [...html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/g)];
+        const forms = [...html.matchAll(/<form\b(?![^>]*method="get")[^>]*>([\s\S]*?)<\/form>/g)];
         assert.equal(forms.length, formCounts[route]);
         for (const [, contents] of forms) {
           assert.match(contents, /^<fieldset class="dev-form-disabled" disabled>[\s\S]*<\/fieldset>$/);

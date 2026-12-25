@@ -499,7 +499,6 @@
     "tests/unit/landing-email-placeholders.test.js": 0.612,
     "tests/unit/landing-focus-contrast.test.js": 0.151,
     "tests/unit/landing-form-missing-endpoint.test.js": 1.255,
-    "tests/unit/landing-reveal-focus.test.js": 1.087,
     "tests/unit/landing-runtime-patching.test.ts": 0.245,
     "tests/unit/landing-toggle-state.test.js": 0.295,
     "tests/unit/landing-tracking-delivery-options.test.js": 6.303,
