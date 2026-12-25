@@ -76,12 +76,19 @@ type NodeProps = {
   readonly style?: { readonly writingDirection?: string };
 };
 
+// The rows are drawn by FxListRow, so read what it renders.
+function listRow(node: React.ReactElement): React.ReactNode {
+  return typeof node.type === "function" && node.type.name === "FxListRow"
+    ? (node.type as (props: unknown) => React.ReactNode)(node.props)
+    : null;
+}
+
 function collectNodeProps(node: React.ReactNode): NodeProps[] {
   if (node === null || node === undefined || typeof node === "boolean") return [];
   if (typeof node === "string" || typeof node === "number") return [];
   if (Array.isArray(node)) return node.flatMap(collectNodeProps);
   if (React.isValidElement<NodeProps>(node)) {
-    return [node.props, ...collectNodeProps(node.props.children)];
+    return [node.props, ...collectNodeProps(node.props.children), ...collectNodeProps(listRow(node))];
   }
   return [];
 }
@@ -91,7 +98,7 @@ function collectText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(collectText).join("");
   if (React.isValidElement<{ readonly children?: React.ReactNode }>(node)) {
-    return collectText(node.props.children);
+    return collectText(node.props.children) + (listRow(node) === null ? "" : collectText(listRow(node)));
   }
   return "";
 }
@@ -231,7 +238,7 @@ describe("MobileV2StopScreen held parcel rendering (#1767)", () => {
     expect(collectText(reasonNode?.children)).toBe("Hold reason: Crushed");
     expect(nodes.find((n) => n.testID === `mobile-v2-stop-parcel-hold-reason-${UNHELD_PARCEL.id}`)).toBeUndefined();
     expect(text).toContain("on hold");
-    expect(text).toContain("scan to verify");
+    expect(text).toContain("Scan at door");
   });
 
   test("renders held state and hold reason in Arabic with RTL direction", () => {

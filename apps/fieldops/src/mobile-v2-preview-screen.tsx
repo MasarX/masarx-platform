@@ -36,7 +36,6 @@ import {
   FxCol,
   FxIconButton,
   FxRow,
-  FxStatusDot,
 } from "./mobile-v2-primitives";
 import {
   AppDrawer,
@@ -112,7 +111,7 @@ import {
 } from "./mobile-v2-theme-context";
 import { MobileV2TasksScreen, type MobileV2TasksDataState } from "./mobile-v2-tasks-screen";
 import { MobileV2LoginScreen, type MobileV2LoginStep } from "./mobile-v2-login-screen";
-import { isMobileV2RpcAccessDenied, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
+import { isMobileV2RpcAccessDenied, isMobileV2WriteQueued, useFieldopsTasksRpc } from "./mobile-v2-rpc-hooks";
 import { useMobileV2DriverComms } from "./mobile-v2-driver-comms-panel";
 import {
   filterMobileV2TasksByQuery,
@@ -136,12 +135,14 @@ import {
   MobileV2PodScreen,
   type MobileV2PodScanParcel,
 } from "./mobile-v2-pod-screen";
+import { MobileV2DeliveredScreen, type MobileV2DeliveredReceipt } from "./mobile-v2-delivered-screen";
 import {
   buildMobileV2PodCloseoutEvidence,
   buildMobileV2PodFailureEvidence,
 } from "./mobile-v2-pod-closeout-evidence";
 import {
   MOBILE_V2_HANDOVER_MODE_CATEGORY,
+  MOBILE_V2_PREVIEW_HANDOVER_MODES,
   resolveMobileV2PodProofRefusal,
 } from "./mobile-v2-pod-handover";
 import {
@@ -436,6 +437,10 @@ import {
   getMobileV2TaskFilterFieldLabel,
   getMobileV2TaskFilterOptionLabel,
   getMobileV2TaskGroupLabel,
+  formatMobileV2ListCount,
+  formatMobileV2ListSubtitle,
+  getMobileV2GroupHint,
+  getMobileV2TaskSortHint,
   getMobileV2TaskSortLabel,
   getMobileV2TaskViewName,
   projectMobileV2PickupMap,
@@ -617,6 +622,8 @@ import {
 } from "./mobile-v2-route-saved-views";
 import {
   createFieldOpsTimeFormatter,
+  formatFieldOpsDay,
+  formatFieldOpsSubmittedTime,
   formatFieldOpsList,
   formatFieldOpsRoleSwitched,
   formatFieldOpsTemplate,
@@ -1315,17 +1322,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     + (routeCodOnly ? 1 : 0)
     + (routeFragileOnly ? 1 : 0)
     + (routeReattemptOnly ? 1 : 0);
-  // Design ScrTasks subtitle (flow-tasks.jsx:492): "<rows> of <tasks>
-  // for <role> · <sort>" — rows is the live filtered count, tasks the
-  // full queue, sort the active saved-view sort.
   const tasksSubtitle = React.useMemo<string>(() => {
     const all = tasksRpcState.kind === "ready" ? tasksRpcState.tasks : [];
-    return strings.header.tasksSub
-      .replace("{visible}", () => formatMobileV2Number(tasksViewResult.rows.length, ctx.locale))
-      .replace("{total}", () => formatMobileV2Number(all.length, ctx.locale))
-      .replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
-      .replace("{sort}", () => getMobileV2TaskSortLabel(tasksSortKey, strings).toLowerCase());
-  }, [tasksRpcState, tasksViewResult, activeRole, localeCode, tasksSortKey, strings, ctx.locale]);
+    return formatMobileV2ListSubtitle({
+      visible: tasksViewResult.rows.length,
+      total: all.length,
+      noun: "taskCount",
+      sort: getMobileV2TaskSortHint(tasksSortKey, strings),
+      strings,
+      locale: ctx.locale,
+    });
+  }, [tasksRpcState, tasksViewResult, tasksSortKey, strings, ctx.locale]);
   const [sortationInductedBoost, setSortationInductedBoost] = React.useState<number>(0);
   // Wave number resolved via mobile_sortation_policy in production;
   // exposed here so the subtitle can render "Cross-dock induction · Wave N".
@@ -2752,7 +2759,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const submitPodProof = (
     outcome: "delivered" | "failed" | "partial",
     evidence: Record<string, unknown>,
-    onRecorded: () => void,
+    onRecorded: (waitingToSend: boolean) => void,
     expectedProofKeys?: ReadonlyArray<string>,
     expectedPartialParcelCodes?: ReadonlyArray<string>,
   ): void => {
@@ -2768,7 +2775,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       if (isShowcase) {
         // `?v2=preview` showcase — no live client; the design canvas
         // records the outcome optimistically on-device.
-        onRecorded();
+        onRecorded(!online);
       } else {
         // Native shell with a non-persisted stop id — the real stop row
         // never resolved. Surface honest guidance; never fabricate a
@@ -2858,11 +2865,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               });
               return;
             }
-            onRecorded();
+            onRecorded(false);
           }).finally(() => setPodReadbackPending(false));
         },
         onError: (err) => {
           setPodReadbackPending(false);
+          if (isMobileV2WriteQueued(err)) {
+            onRecorded(true);
+            return;
+          }
           // #984, #1757: a known refusal gets its translated recovery text, any
           // other error the translated generic one; a refused mode also
           // reloads the list to choose again.
@@ -2877,6 +2888,19 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       },
     );
   };
+
+  const [delivered, setDelivered] = React.useState<{
+    readonly stopTaskId: string;
+    readonly receipt: MobileV2DeliveredReceipt;
+  } | null>(null);
+  const showDelivered = activeTabId === "mobile-pod" && delivered !== null && delivered.stopTaskId === activeStopTaskId;
+  const nextStopAfterDelivery = showDelivered
+    ? routeRows.find((row) => row.id !== activeStopTaskId && ["current", "pending", "sla"].includes(row.status)) ?? null
+    : null;
+  // The confirmation belongs to this visit; leaving it returns the stop to its own screen.
+  React.useEffect(() => {
+    if (activeTabId !== "mobile-pod") setDelivered(null);
+  }, [activeTabId]);
 
   // Live reads use scoped policy RPCs. The gallery uses its preview defaults.
   const podPolicyQuery = useFieldopsPolicy({
@@ -4836,6 +4860,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const headerStep = (step: number, label: string): string =>
     strings.header.stepSub.replace("{step}", () => headerNumber(step)).replace("{steps}", () => headerNumber(4)).replace("{label}", () => label);
 
+  const podFullScreen = activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined
+    && (showDelivered || !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)));
+
   // After every hook: these states come and go while the shell stays mounted.
   if (drivingLocked) {
     const nextStop = routeRpc.data?.today.activeStop ?? null;
@@ -4905,7 +4932,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       <ScreenShell
         // The POD wizard renders its own per-step app-bar — suppress the
         // shell's bar on that tab so two headers do not stack.
-        hideAppBar={activeTabId === "mobile-pod" && !routeReadDenied && stopDetailRpc.data !== undefined}
+        hideAppBar={podFullScreen}
+        hideTabs={podFullScreen}
         title={
           routeReadDenied ? routeReadAccess.title : accountHeader !== null ? accountHeader.title : hub.screen !== null ? hub.screen.title : activeTabId === "mobile-stop"
             ? // Design ScrStopDetail (flow-route.jsx:318) titles the app
@@ -4990,18 +5018,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                                                         // onTitlePress below open the Saved Views sheet.
                                                                         : getMobileV2TaskViewName(tasksActiveView.id, tasksActiveView.name, strings)
         }
-        // F8/F10 app-bar title affordances — Tasks / Route render the
-        // saved-view EMOJI glyph INLINE with the name (no icon-disk box),
-        // and the whole title is a pressable that opens the Saved Views
-        // sheet. Mirrors design ScrTasks "⚡ Smart inbox ⌄" / ScrRoute
-        // "🛣 My route ⌄".
-        titleEmoji={
-          activeTabId === "mobile-tasks"
-            ? tasksActiveView.emoji
-            : activeTabId === "mobile-route"
-              ? routeActiveView.emoji
-              : undefined
-        }
+        // Tasks and Route: the whole title opens the Saved views sheet.
         titleDropdown={
           activeTabId === "mobile-tasks" || activeTabId === "mobile-route"
         }
@@ -5024,14 +5041,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               // "<visible stops> of <total stops> · <sort label>". The
               // visible count + sort label are now LIVE — they reflect
               // the active saved view's filter + sort (F8/F9).
-              (routeRpc.data === undefined ? "" : strings.header.routeSub.replace("{visible}", () => headerNumber(routeViewResult.rows.length)).replace("{total}", () => headerNumber(routeTotalStops)).replace("{sort}", () => getMobileV2RouteSortLabel(routeSortKey, strings).toLowerCase()))
+              (routeRpc.data === undefined ? "" : formatMobileV2ListSubtitle({
+                visible: routeViewResult.rows.length,
+                total: routeTotalStops,
+                noun: "stopCount",
+                sort: getMobileV2RouteSortLabel(routeSortKey, strings).toLowerCase(),
+                strings,
+                locale: ctx.locale,
+              }))
             : activeTabId === "mobile-map"
-              ? // E2: map subtitle is resolver-driven (route id +
-                // pending count from projectMobileV2RouteMap). Distance
-                // is omitted — no live route-distance resolver yet.
-                (routeRpc.data === undefined ? "" : [formatMobileV2HeaderCode(routeMapView.routeId, "RUN"), strings.header.pending.replace("{count}", () => headerNumber(routeMapView.pendingCount))]
-                  .filter((seg) => seg.length > 0)
-                  .join(" · "))
+              ? // Distance is omitted: no live route-distance resolver yet.
+                (routeRpc.data === undefined ? "" : selectFieldOpsPluralForm(strings.header, "stopsLeft", ctx.locale, routeMapView.pendingCount).replace("{count}", () => headerNumber(routeMapView.pendingCount)))
               : activeTabId === "mobile-pickups"
             ? (pickupsRpc.data === undefined ? "" : (() => {
                 // In a done/total ratio the noun agrees with the total (#1270).
@@ -5161,7 +5181,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                                             ? (supervisorQueueRpc.data === undefined ? "" : [strings.supervisorQueue.pending.replace("{count}", supervisorPendingCount), liveSupervisorQueue.supervisorName]
                                                 .filter((seg) => seg.length > 0)
                                                 .join(" · "))
-                                            : strings.header.defaultSub.replace("{theme}", () => strings.header.themeNames[ctx.themeKey]).replace("{role}", () => resolveFieldOpsWorkRoleLabel(activeRole, localeCode))
+                                            : activeTabId === "mobile-today"
+                                              ? formatFieldOpsDay(new Date(), ctx.locale, props.timeZone)
+                                              : resolveFieldOpsWorkRoleLabel(activeRole, localeCode)
         }
         onBack={
           // Demo-parity fix: only true detail / sub-flow screens show
@@ -5366,12 +5388,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               {supervisorPendingCount}
             </FxChip>
             )
-          ) : (
-            <FxRow gap={6} align="center">
-              {activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null}
-              <FxStatusDot theme={ctx.theme} kind="current" size={8} />
-            </FxRow>
-          )
+          ) : activeTabId === "mobile-today" || activeTabId === "mobile-more" ? comms.inboxBell : null
         }
         online={online}
         // B3 fix: the sync banner's transient "Syncing N…" state must
@@ -6534,6 +6551,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setRouteSearch("");
               setActiveTabId("mobile-route");
             }}
+            onReportProblem={() => openIncidentSheet(null)}
+            onMessageDispatch={comms.inbox?.messageDispatch}
             onContinueStop={(id) => {
               // Live stop ids are task ids (`stop:<uuid>`); the stop tab keys on the uuid.
               setActiveStopId(id.startsWith("stop:") ? id.slice("stop:".length) : id);
@@ -6876,20 +6895,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 hub.scanBay ?? (liveLoaderToday.bay.length > 0 ? liveLoaderToday.bay : undefined),
             }}
             recentScans={loaderScans}
-            onSimulateScan={() => {
-              // F4 fix: simulated scans synthesize a tracking number, so
-              // they must NEVER reach a production induction. In the
-              // `?v2=preview` showcase the scan area populates the demo
-              // list; in the production native shell it surfaces honest
-              // guidance — real scanning is the device camera/handheld.
-              if (!isShowcase) {
-                setToast({
-                  id: `loader-scan-${Date.now()}`,
-                  message: strings.loaderScan.deviceScanner,
-                  kind: "info",
-                });
-                return;
-              }
+            // F4 fix: a sample scan makes up a tracking number, so only the
+            // `?v2=preview` showcase gets one; the live app opens the camera.
+            onSimulateScan={!isShowcase ? undefined : () => {
               const next = loaderScans.length + 1;
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
               setLoaderScans([
@@ -7164,6 +7172,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 });
             }}
           />
+        ) : showDelivered && delivered !== null ? (
+          <MobileV2DeliveredScreen
+            theme={ctx.theme}
+            strings={strings}
+            locale={ctx.locale}
+            receipt={delivered.receipt}
+            next={nextStopAfterDelivery}
+            onGoToNext={() => {
+              if (nextStopAfterDelivery === null) return;
+              setActiveStopId(nextStopAfterDelivery.id.replace(/^stop:/, ""));
+              setActiveTabId("mobile-stop");
+            }}
+            onBackToTasks={() => setActiveTabId("mobile-tasks")}
+          />
         ) : activeTabId === "mobile-pod" && !isMobileV2StopClosedState(resolveMobileV2StopCloseoutState(liveStop.closeout, activeStopTerminalState)) ? (
           <MobileV2StopDetailStateView
             theme={ctx.theme}
@@ -7179,7 +7201,6 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             policy={activePodPolicy}
             hasCod={(liveStop.cod?.amount ?? 0) > 0}
             customerName={liveStop.customerName}
-            customerPhone={liveStop.customerPhone}
             onCallCustomer={liveStop.customerPhone ? () => runIntent(() => openMobileV2Call(liveStop.customerPhone), {
               success: strings.pod.callingCustomer,
               missing: strings.pod.noCustomerPhone,
@@ -7205,9 +7226,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }
             initialArtifacts={activePodCapturedArtifacts}
             submitting={submitProofMutation.isPending || podReadbackPending}
-            handoverModes={handoverModes}
-            handoverModesLoading={handoverModeRows.isLoading}
-            handoverModesFailed={handoverModeRows.isError}
+            handoverModes={isShowcase ? MOBILE_V2_PREVIEW_HANDOVER_MODES : handoverModes}
+            handoverModesLoading={!isShowcase && handoverModeRows.isLoading}
             handoverModesOffline={!online}
             onRetryHandoverModes={() => { void handoverModeRows.refetch(); }}
             // Showcase stops carry only the mapped stopType.
@@ -7242,14 +7262,24 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     tenderedAmount: commitContext.codTenderedAmount,
                   },
                 }),
-                () => {
+                (waitingToSend) => {
                   clearActivePodArtifacts();
-                  setToast({
-                    id: `pod-commit-${Date.now()}`,
-                    message: commitContext.outcome === "partial" ? strings.pod.partialCommitted : strings.pod.proofCommitted,
-                    kind: commitContext.outcome === "partial" ? "warning" : "success",
+                  const cash = liveStop.cod?.amount ?? 0;
+                  setDelivered({
+                    stopTaskId: activeStopTaskId,
+                    receipt: {
+                      customer: liveStop.customerName,
+                      time: formatFieldOpsSubmittedTime(new Date().toISOString(), ctx.locale, props.timeZone ?? null),
+                      parcels: commitContext.outcome === "partial" ? commitContext.scanCodes.length : liveStop.parcels.length,
+                      parcelsExpected: commitContext.outcome === "partial" ? liveStop.parcels.length : null,
+                      cash: commitContext.outcome === "delivered" && cash > 0 && commitContext.methods.includes("cod")
+                        ? livePodCurrency === null
+                          ? formatMobileV2Amount(cash, ctx.locale)
+                          : formatMobileV2CurrencyCompact(cash, livePodCurrency, { locale: ctx.locale })
+                        : null,
+                      waitingToSend,
+                    },
                   });
-                  setActiveTabId("mobile-stop");
                 },
                 commitContext.methods.filter((method) =>
                   liveStop.proofChecklist.some((checkpoint) => checkpoint.key === method),
@@ -7269,10 +7299,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                   context: failContext,
                   capturedAt: new Date().toISOString(),
                 }),
-                () => {
+                (waitingToSend) => {
                   setToast({
                     id: `fail-${reason.code}-${Date.now()}`,
-                    message: formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
+                    message: waitingToSend ? strings.pod.savedOnPhone : formatFieldOpsTemplate(strings.pod.deliveryFailedReason, { reason: resolveMobileV2PodFailReasonLabel(reason, strings) }, ctx.locale),
                     kind: reason.escalate ? "danger" : "warning",
                   });
                   setPodFailSheetOpen(false);
@@ -7550,6 +7580,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setActiveStopId(stopId);
               setActiveTabId("mobile-stop");
             }}
+            onNavigateActive={routeMapView.active === null ? undefined : () => {
+              const address = routeMapView.active?.address ?? "";
+              return runIntent(
+                () => openMobileV2Maps(address),
+                { success: strings.shell.openingNavigation, missing: strings.stop.noAddress },
+                { eventType: "mobile_route_navigate", metadata: { provider: "device_default", address } },
+              );
+            }}
             onOpenActive={() => {
               const activeId = routeMapView.active?.id;
               if (activeId === undefined) return;
@@ -7577,10 +7615,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             precomputedGroups={tasksViewResult.groups}
             precomputedTasks={tasksViewResult.rows}
             filterLabel={
-              tasksFilterCount > 0 ? `${strings.tasksScreen.filters} · ${formatMobileV2Number(tasksFilterCount, ctx.locale)}` : strings.tasksScreen.filters
+              tasksFilterCount > 0 ? strings.route.filtersCount.replace("{count}", () => formatMobileV2Number(tasksFilterCount, ctx.locale)) : strings.tasksScreen.filters
             }
             filterActive={tasksFilterCount > 0}
-            groupLabel={`${strings.taskControls.group}: ${getMobileV2TaskGroupLabel(tasksGroupKey, strings)}`}
+            groupLabel={getMobileV2TaskGroupLabel(tasksGroupKey, strings)}
             sortLabel={getMobileV2TaskSortLabel(tasksSortKey, strings)}
             onTaskPress={(task) => {
               if (task.type === "pickup" || task.action === "pickup" || task.task_id.startsWith("pickup:")) {
@@ -7771,6 +7809,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           setIncidentVerifiedReadback(null);
           setIncidentCaptureError(null);
         }}
+        onCall={(phone) =>
+          runIntent(() => openMobileV2Call(phone), {
+            success: formatFieldOpsTemplate(strings.shell.calling, { name: phone }, ctx.locale),
+          })
+        }
         types={activeIncidentTypes}
         typesState={resolveMobileV2IncidentTypesState(
           isStopIncidentSheet
@@ -8039,10 +8082,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           name: getMobileV2TaskViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: formatFieldOpsTemplate(strings.savedViewsSheet.viewSummary, {
-            group: getMobileV2TaskGroupLabel(v.group, strings).toLowerCase(),
-            sort: getMobileV2TaskSortLabel(v.sort, strings).toLowerCase(),
-          }, ctx.locale),
+          count: tasksRpcState.kind === "ready"
+            ? formatMobileV2Number(applyMobileV2TaskFilters(tasksRpcState.tasks, v.filters).length, ctx.locale)
+            : undefined,
+          summary: strings.savedViewsSheet.viewSummary
+            .replace("{group}", () => getMobileV2GroupHint(v.group, getMobileV2TaskGroupLabel(v.group, strings), strings))
+            .replace("{sort}", () => getMobileV2TaskSortHint(v.sort, strings)),
         }))}
         activeId={tasksActiveViewId}
         onPick={(id) => {
@@ -8071,6 +8116,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         }))}
         filters={tasksFilters}
         activeCount={tasksFilterCount}
+        resultLabel={formatMobileV2ListCount("taskCount", tasksViewResult.rows.length, strings, ctx.locale)}
         onChange={setTasksFilters}
         onApply={() => setTasksSheet(null)}
       />
@@ -8109,10 +8155,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           name: getMobileV2RouteViewName(v.id, v.name, strings),
           emoji: v.emoji,
           builtin: v.builtin,
-          summary: formatFieldOpsTemplate(strings.savedViewsSheet.viewSummary, {
-            group: getMobileV2RouteGroupLabel(v.group, strings).toLowerCase(),
-            sort: getMobileV2RouteSortLabel(v.sort, strings).toLowerCase(),
-          }, ctx.locale),
+          summary: strings.savedViewsSheet.viewSummary
+            .replace("{group}", () => getMobileV2GroupHint(v.group, getMobileV2RouteGroupLabel(v.group, strings), strings))
+            .replace("{sort}", () => getMobileV2RouteSortLabel(v.sort, strings).toLowerCase()),
         }))}
         activeId={routeActiveViewId}
         canDelete={(id) => isMobileV2CustomRouteView({ id })}
@@ -8161,6 +8206,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           reattempt: routeReattemptOnly ? true : undefined,
         }}
         activeCount={routeFilterCount}
+        resultLabel={formatMobileV2ListCount("stopCount", routeViewResult.rows.length, strings, ctx.locale)}
         onChange={(next) => {
           const status = next.status;
           setRouteStatusFilter(Array.isArray(status) ? status : []);

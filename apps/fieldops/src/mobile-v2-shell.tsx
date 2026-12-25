@@ -147,8 +147,6 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
     hasOnMenu: typeof props.onMenu === "function",
   });
   const accent = props.accent === true;
-  const padTop = props.dense === true ? MOBILE_V2_SPACING.lg : MOBILE_V2_SPACING.xl;
-  const padBottom = props.dense === true ? MOBILE_V2_SPACING.xl : MOBILE_V2_SPACING["3xl"];
   const fg = accent ? theme.onChrome : theme.ink;
   const subFg = accent ? theme.onChrome : theme.muted;
   const bg = accent ? theme.chrome : theme.surface;
@@ -162,9 +160,9 @@ export function FxAppBar(props: FxAppBarProps): React.ReactElement {
       style={{
         backgroundColor: bg,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-        paddingTop: padTop,
-        paddingBottom: padBottom,
-        borderBottomWidth: StyleSheet.hairlineWidth,
+        minHeight: 64,
+        paddingVertical: MOBILE_V2_SPACING.lg,
+        borderBottomWidth: 1,
         borderBottomColor: borderColor,
         flexDirection: "row",
         alignItems: "center",
@@ -329,7 +327,7 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
   if (!state.visible) return null;
   const bg = state.kind === "syncing" ? theme.infoSoft : theme.warningSoft;
   const fg = state.kind === "syncing" ? theme.info : theme.warning;
-  const icon: MobileV2IconName = state.kind === "syncing" ? "sync" : "wifi-off";
+  const icon: MobileV2IconName = state.kind === "syncing" ? "sync" : state.kind === "waiting" ? "cloud-up" : "cloud-off";
   return (
     <Pressable
       onPress={props.onPress}
@@ -339,13 +337,11 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
       accessibilityLiveRegion="polite"
       style={{
         backgroundColor: bg,
+        minHeight: MIN_TOUCH_TARGET_PX,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-        paddingVertical: MOBILE_V2_SPACING.lg,
         flexDirection: "row",
         alignItems: "center",
         columnGap: MOBILE_V2_SPACING.lg,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: theme.border,
       }}
     >
       <StatusAnnouncer message={state.label} />
@@ -354,23 +350,24 @@ export function SyncBanner(props: SyncBannerProps): React.ReactElement | null {
         style={{
           color: fg,
           fontFamily: MOBILE_V2_FONT_SANS,
-          fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+          fontSize: MOBILE_V2_TYPE_SIZES.body,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
           flex: 1,
         }}
       >
-        {state.label}
+        {state.status}
       </Text>
       <Text
         style={{
           color: fg,
-          fontFamily: MOBILE_V2_FONT_MONO,
-          fontSize: MOBILE_V2_TYPE_SIZES.chip,
+          fontFamily: MOBILE_V2_FONT_SANS,
+          fontSize: MOBILE_V2_TYPE_SIZES.body,
           fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
         }}
       >
-        {shellStrings.queuedRequests.replace("{count}", formatMobileV2Number(state.count, ctx.locale))}
+        {state.changes}
       </Text>
+      <FxIcon name="chevron-right" size={14} color={fg} />
     </Pressable>
   );
 }
@@ -411,12 +408,10 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
       style={{
         flexDirection: "row",
         backgroundColor: theme.surface,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: theme.border,
-        // Design BottomTabs (app-shell.jsx:153) has no bar padding — each
-        // tab owns its 8px-top / 6px-bottom inset. Bar padding here made
-        // the impl tab bar 12px taller and lifted every tab-root screen's
-        // nav labels (element-diff dy-8).
+        borderTopWidth: 1,
+        borderTopColor: theme.borderStrong,
+        paddingHorizontal: MOBILE_V2_SPACING.sm,
+        paddingVertical: MOBILE_V2_SPACING.md,
       }}
       accessibilityRole="tablist"
     >
@@ -437,33 +432,27 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             accessibilityState={{ selected: active }}
             style={{
               flex: 1,
+              minWidth: 0,
+              minHeight: 52,
               alignItems: "center",
               justifyContent: "center",
-              // design BottomTabs tab padding: 8px top / 6px bottom.
-              paddingTop: MOBILE_V2_SPACING.lg,
-              paddingBottom: MOBILE_V2_SPACING.md,
-              rowGap: MOBILE_V2_SPACING.xs,
+              rowGap: MOBILE_V2_SPACING.sm,
             }}
           >
             <View style={{ position: "relative" }}>
               {tab.icon !== null ? (
-                // Design BottomTabs (app-shell.jsx:158) overrides the
-                // FxIcon stroke to 2.2 active / 1.8 inactive.
-                <FxIcon name={tab.icon} size={20} color={fg} stroke={active ? 2.2 : 1.8} />
+                <FxIcon name={tab.icon} size={21} color={fg} />
               ) : null}
               {badgeCount > 0 ? (
                 <View
                   style={{
-                    // Design BottomTabs badge (app-shell.jsx:160):
-                    // 14×14, radius 7, offset top -4 / right -8, 3px
-                    // horizontal padding — matched here for nav-bar parity.
                     position: "absolute",
-                    top: -4,
-                    right: -8,
-                    minWidth: 14,
-                    height: 14,
-                    paddingHorizontal: 3,
-                    borderRadius: 7,
+                    top: -7,
+                    start: 15,
+                    minWidth: 18,
+                    height: 18,
+                    paddingHorizontal: 5,
+                    borderRadius: 9,
                     backgroundColor: theme.accent,
                     alignItems: "center",
                     justifyContent: "center",
@@ -476,7 +465,7 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
                       fontFamily: MOBILE_V2_FONT_MONO,
                       fontSize: 11,
                       fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                      lineHeight: 12,
+                      lineHeight: 14,
                     }}
                   >
                     {badgeCount > 99 ? `${formatMobileV2Number(99, ctx.locale)}+` : formatMobileV2Number(badgeCount, ctx.locale)}
@@ -486,13 +475,10 @@ export function BottomTabs(props: BottomTabsProps): React.ReactElement | null {
             </View>
             <Text
               style={{
-                // Design BottomTabs label (app-shell.jsx:162) is a
-                // constant fontSize 10 / fontWeight 600 — only the color
-                // changes with the active state, not the weight.
                 color: fg,
                 fontFamily: MOBILE_V2_FONT_SANS,
                 fontSize: MOBILE_V2_TYPE_SIZES.chipDense,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                fontWeight: active ? MOBILE_V2_TYPE_WEIGHTS.semibold : MOBILE_V2_TYPE_WEIGHTS.medium,
               }}
               numberOfLines={1}
             >
@@ -635,7 +621,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                         accessibilityRole="button"
                         accessibilityLabel={strings.more.switchRole.replace("{role}", () => roleLabel)}
                         accessibilityState={{ selected }}
-                        hitSlop={4}
+                        style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
                       >
                         <FxChip theme={theme} tone={selected ? "accent" : "neutral"}>
                           {roleLabel}
@@ -654,7 +640,6 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                 style={{
                   paddingHorizontal: MOBILE_V2_SPACING["4xl"],
                   paddingVertical: MOBILE_V2_SPACING["2xl"],
-                  rowGap: MOBILE_V2_SPACING.lg,
                 }}
               >
                 <Text
@@ -682,7 +667,7 @@ export function AppDrawer(props: AppDrawerProps): React.ReactElement | null {
                       flexDirection: "row",
                       alignItems: "center",
                       columnGap: MOBILE_V2_SPACING["2xl"],
-                      paddingVertical: MOBILE_V2_SPACING.md,
+                      minHeight: MIN_TOUCH_TARGET_PX,
                     }}
                   >
                     {item.icon !== null ? (
@@ -878,6 +863,8 @@ export interface ScreenShellProps {
    * shell does not stack a second header above it.
    */
   readonly hideAppBar?: boolean;
+  /** For a step-by-step screen with its own main button, such as the delivery steps. */
+  readonly hideTabs?: boolean;
 
   readonly online?: boolean;
   readonly syncing?: boolean;
@@ -931,7 +918,7 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
           <ToastHost theme={ctx.theme} toast={props.toast} onDismiss={props.onDismissToast} />
         ) : null}
       </View>
-      {props.tabs !== undefined ? (
+      {props.tabs !== undefined && props.hideTabs !== true ? (
         <BottomTabs
           theme={ctx.theme}
           visibleSections={props.tabs.visibleSections}

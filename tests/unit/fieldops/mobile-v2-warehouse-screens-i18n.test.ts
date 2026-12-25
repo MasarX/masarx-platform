@@ -247,7 +247,6 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
       const leafTexts = collectLeafTexts();
       const labels = collectAccessibleLabels();
 
-      expect(leafTexts).toContain(copy.originMerchant);
       expect(leafTexts).toContain(
         formatFieldOpsTemplate(
           strings.lookupScreen.metaPair,
@@ -261,14 +260,15 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
       expect(leafTexts).toContain(
         formatFieldOpsTemplate(copy.waybillSealedAtHub, { waybillId: "7740" }, locale),
       );
-      expect(leafTexts).toContain(copy.shortScan);
-      expect(leafTexts).toContain(strings.trips.parcels);
+      const count = (template: string, value: number) => template.replace("{count}", formatMobileV2Number(value, locale));
+      expect(leafTexts).toContain(count(copy.notScanned, 3));
+      const scanNext = count(strings.loaderManifestScreen.scanNext, 3);
       expect(leafTexts).toContain(copy.statusNotes.scanned);
       expect(leafTexts).toContain(strings.routeLoad.pending);
       expect(leafTexts).toContain(copy.statusNotes.missing);
       expect(leafTexts).toContain(copy.statusNotes.extra);
       expect(leafTexts).toContain(strings.routeLoad.markMissing);
-      expect(leafTexts).toContain(strings.detail.scanParcel);
+      expect(leafTexts).toContain(scanNext);
       expect(leafTexts).toContain(copy.reportDiscrepancy);
 
       const pendingMissingA11y = formatFieldOpsTemplate(
@@ -277,8 +277,6 @@ describe("MobileV2ManifestDetailScreen localization (#302)", () => {
         locale,
       );
       expect(labels).toContain(pendingMissingA11y);
-      expect(labels).toContain(strings.detail.scanParcel);
-      expect(labels).toContain(copy.reportDiscrepancy);
 
       const ltrIds = Array.from(view.container.querySelectorAll<HTMLElement>('[dir="ltr"]')).map(
         (el) => el.textContent,

@@ -369,7 +369,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069 · \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("الخطوة \u2068١\u2069 من \u2068١\u2069، \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     expect(screen.getByRole("button", { name: "الطرد \u2068١\u2069 \u2068TEST-PCL-908/B\u2069" })).toBeTruthy();
     cleanup();
 
@@ -390,7 +390,7 @@ describe("FieldOps screens isolate mixed-direction values in Arabic (#1225)", ()
         onSubmitFail: noop,
       }),
     );
-    expect(screen.getByText("المستلم: \u2068Test-42 (Area 1)\u2069")).toBeTruthy();
+    expect(screen.getByText("\u2068Test-42 (Area 1)\u2069")).toBeTruthy();
     cleanup();
 
     render(

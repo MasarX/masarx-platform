@@ -47,21 +47,19 @@ const FAMILIES: readonly Family[] = [
   ["header", "returnsReturned", COUNT,
     ["0 مرتجعات", "مرتجعة واحدة", "مرتجعتان", "3 مرتجعات", "11 مرتجعة", "100 مرتجعة"],
     ["1 returned", "2 returned"]],
-  ["shell", "pendingOffline", COUNT,
-    ["0 معلّقات · غير متصل", "معلّقة واحدة · غير متصل", "معلّقتان · غير متصل", "3 معلّقات · غير متصل", "11 معلّقة · غير متصل", "100 معلّقة · غير متصل"],
-    ["1 pending · offline", "2 pending · offline"]],
-  ["shell", "pendingSync", COUNT,
-    ["0 معلّقات · مزامنة", "معلّقة واحدة · مزامنة", "معلّقتان · مزامنة", "3 معلّقات · مزامنة", "11 معلّقة · مزامنة", "100 معلّقة · مزامنة"],
-    ["1 pending · sync", "2 pending · sync"]],
+  ["shell", "savedChanges", COUNT,
+    ["0 تغييرات محفوظة", "تغيير واحد محفوظ", "تغييران محفوظان", "3 تغييرات محفوظة", "11 تغييرًا محفوظًا", "100 تغيير محفوظ"],
+    ["1 change saved", "2 changes saved"]],
   ["shell", "tabPending", (count) => ({ label: "Tab", count: String(count) }),
     ["Tab، 0 معلّقات", "Tab، معلّقة واحدة", "Tab، معلّقتان", "Tab، 3 معلّقات", "Tab، 11 معلّقة", "Tab، 100 معلّقة"],
     ["Tab, 1 pending", "Tab, 2 pending"]],
-  ["today", "pendingCount", COUNT, PENDING, ["1 pending", "2 pending"]],
+  ["today", "pendingCount", COUNT,
+    ["بقي 0", "بقيت واحدة", "بقيت اثنتان", "بقي 3", "بقي 11", "بقي 100"],
+    ["1 to go", "2 to go"]],
+  ["header", "stopsLeft", COUNT,
+    ["بقيت 0 محطات", "بقيت محطة واحدة", "بقيت محطتان", "بقيت 3 محطات", "بقيت 11 محطة", "بقيت 100 محطة"],
+    ["1 stop left", "2 stops left"]],
   ["today", "failedCount", COUNT, FAILED, ["1 failed", "2 failed"]],
-  ["loaderScan", "stickyPending", COUNT, PENDING, ["1 pending", "2 pending"]],
-  ["loaderScan", "stickyActions", COUNT,
-    ["0 إجراءات مفعّلة", "إجراء واحد مفعّل", "إجراءان مفعّلان", "3 إجراءات مفعّلة", "11 إجراءً مفعّلًا", "100 إجراء مفعّل"],
-    ["1 action enabled", "2 actions enabled"]],
   ["more", "outboxFailed", COUNT, FAILED, ["1 failed", "2 failed"]],
   ["header", "outboxActive", COUNT, ACTIVE, ["1 active", "2 active"]],
   ["taskFiltersSheet", "activeSubtitle", COUNT, ACTIVE, ["1 active", "2 active"]],
@@ -87,9 +85,6 @@ const FAMILIES: readonly Family[] = [
   ["eor", "mismatchUnit", COUNT,
     ["/0 غير مطابقات", "/1 غير مطابقة", "/2 غير مطابقتان", "/3 غير مطابقات", "/11 غير مطابقة", "/100 غير مطابقة"],
     ["/1 mismatch", "/2 mismatches"]],
-  ["loaderScan", "actionsHeading", (count) => ({ enabled: "1", total: String(count) }),
-    ["الإجراءات · 1/0 مفعّلة للمركز", "الإجراءات · 1/1 مفعّل للمركز", "الإجراءات · 1/2 مفعّلان للمركز", "الإجراءات · 1/3 مفعّلة للمركز", "الإجراءات · 1/11 مفعّلًا للمركز", "الإجراءات · 1/100 مفعّل للمركز"],
-    ["Actions · 1/1 enabled for hub", "Actions · 1/2 enabled for hub"]],
   ["transferSheet", "parcelsSelectedHeading", (count) => ({ progress: `1/${count}` }),
     ["الطرود · 1/0 محدّدة", "الطرود · 1/1 محدّد", "الطرود · 1/2 محدّدان", "الطرود · 1/3 محدّدة", "الطرود · 1/11 محدّدًا", "الطرود · 1/100 محدّد"],
     ["Parcels · 1/1 selected", "Parcels · 1/2 selected"]],
@@ -100,8 +95,7 @@ const FAMILIES: readonly Family[] = [
 
 // Each caller picks its family's form from the count it shows.
 const CALLERS: ReadonlyArray<readonly [string, string]> = [
-  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "pendingOffline", locale ?? "en", count)'],
-  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "pendingSync", locale ?? "en", count)'],
+  ["src/mobile-v2-shell-helpers.ts", 'selectFieldOpsPluralForm(strings, "savedChanges", locale ?? "en", count)'],
   ["src/mobile-v2-shell.tsx", 'selectFieldOpsPluralForm(shellStrings, "tabPending", ctx.locale, badgeCount)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "pickupsSub", ctx.locale, expected)'],
   ["src/mobile-v2-preview-screen.tsx", 'selectFieldOpsPluralForm(strings.header, "returnsFailed", ctx.locale, liveReturns.failed.length)'],
@@ -111,9 +105,6 @@ const CALLERS: ReadonlyArray<readonly [string, string]> = [
   ["src/mobile-v2-more-screen.tsx", 'selectFieldOpsPluralForm(t, "outboxFailed", displayLocale, failedCount)'],
   ["src/mobile-v2-today-screen.tsx", 'selectFieldOpsPluralForm(t, "pendingCount", locale, props.pending)'],
   ["src/mobile-v2-today-screen.tsx", 'selectFieldOpsPluralForm(t, "failedCount", locale, props.failed)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "stickyPending", resolveLocaleCode(props.locale), pendingScanCount)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "stickyActions", resolveLocaleCode(props.locale), enabledActions.length)'],
-  ["src/mobile-v2-loader-scan-screen.tsx", 'selectFieldOpsPluralForm(copy, "actionsHeading", resolveLocaleCode(props.locale), policy.actions.length)'],
   ["src/mobile-v2-sheet-incident.tsx", 'selectFieldOpsPluralForm(copy, "evidenceAttachedCount", displayLocale, maxEvidenceItems)'],
   ["src/mobile-v2-eor-screen.tsx", 'selectFieldOpsPluralForm(copy, "mismatchUnit", displayLocale, lastRecon.mismatchCount)'],
   ["src/mobile-v2-sheet-receive.tsx", 'selectFieldOpsPluralForm(copy, "missingChip", displayLocale, props.missingCount)'],
@@ -161,16 +152,10 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       strings.today.pendingFailed
         .replace("{pending}", render(strings, "today", "pendingCount", locale, pending))
         .replace("{failed}", render(strings, "today", "failedCount", locale, failed));
-    expect(today(AR_STRINGS, "ar", 3, 1)).toBe("3 معلّقات · فاشلة واحدة");
-    expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 failed");
+    expect(today(AR_STRINGS, "ar", 3, 1)).toBe("بقي 3، فاشلة واحدة");
+    expect(today(EN_STRINGS, "en", 2, 1)).toBe("2 to go, 1 failed");
 
     // The loader sticky bar joins its mode and both counts with lookupScreen.metaPair.
-    const sticky = (strings: FieldOpsStrings, locale: string, pending: number, actions: number) =>
-      strings.lookupScreen.metaPair
-        .replace("{primary}", render(strings, "loaderScan", "stickyPending", locale, pending))
-        .replace("{secondary}", render(strings, "loaderScan", "stickyActions", locale, actions));
-    expect(sticky(AR_STRINGS, "ar", 2, 11)).toBe("معلّقتان · 11 إجراءً مفعّلًا");
-    expect(sticky(EN_STRINGS, "en", 2, 1)).toBe("2 pending · 1 action enabled");
   });
 
   test("the sync banner names each category with FieldOps digits", () => {
@@ -178,16 +163,16 @@ describe("FieldOps fixed-form count messages pick a CLDR category (#1270)", () =
       resolveSyncBannerState({ online: false, syncing: false, queueCount: count }, strings.shell, locale).label;
     const arabic = [1, 2, 3, 11, 100].map((count) => offline(count, "ar-SA", AR_STRINGS));
     expect(arabic).toEqual([
-      "معلّقة واحدة · غير متصل",
-      "معلّقتان · غير متصل",
-      "٣ معلّقات · غير متصل",
-      "١١ معلّقة · غير متصل",
-      "١٠٠ معلّقة · غير متصل",
+      "غير متصل، تغيير واحد محفوظ",
+      "غير متصل، تغييران محفوظان",
+      "غير متصل، ٣ تغييرات محفوظة",
+      "غير متصل، ١١ تغييرًا محفوظًا",
+      "غير متصل، ١٠٠ تغيير محفوظ",
     ]);
     for (const label of arabic) expect(label).not.toMatch(/[0-9]/);
     expect(resolveSyncBannerState({ online: true, syncing: false, queueCount: 2 }, AR_STRINGS.shell, "ar-SA").label)
-      .toBe("معلّقتان · مزامنة");
-    expect([1, 2].map((count) => offline(count, "en-SA", EN_STRINGS))).toEqual(["1 pending · offline", "2 pending · offline"]);
+      .toBe("لم تُرسل بعد، تغييران محفوظان");
+    expect([1, 2].map((count) => offline(count, "en-SA", EN_STRINGS))).toEqual(["Offline, 1 change saved", "Offline, 2 changes saved"]);
   });
 
   test.each(CALLERS)("%s: %s picks the form from its count", (file, call) => {

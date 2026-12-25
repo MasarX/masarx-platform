@@ -19,6 +19,32 @@ export function resolveMobileV2HandoverMode(
   return modes.find((mode) => mode.isDefault === true)?.value ?? null;
 }
 
+// The labels the lookup ships with. A row still carrying its shipped label shows
+// this app's own words; a label the tenant changed is shown as written.
+const SHIPPED_MODES: Readonly<Record<string, readonly [string, keyof FieldOpsStrings["pod"], keyof FieldOpsStrings["pod"]]>> = {
+  named_recipient: ["Named Recipient", "modeRecipient", "modeRecipientSub"],
+  recipient_class: ["Recipient Class", "modeReception", "modeReceptionSub"],
+  safe_drop: ["Safe Drop", "modeSafePlace", "modeSafePlaceSub"],
+  locker: ["Locker", "modeLocker", "modeLockerSub"],
+  mailroom: ["Mailroom", "modeMailroom", "modeMailroomSub"],
+};
+
+/** The shipped list, for the showcase only. */
+export const MOBILE_V2_PREVIEW_HANDOVER_MODES: ReadonlyArray<MobileV2LookupValue> = Object.entries(SHIPPED_MODES)
+  .map(([value, [label]]) => ({ value, label, ...(value === "named_recipient" ? { isDefault: true as const } : {}), metadata: {} }));
+
+export function localizeMobileV2HandoverModes(
+  modes: ReadonlyArray<MobileV2LookupValue>,
+  strings: FieldOpsStrings["pod"],
+): ReadonlyArray<MobileV2LookupValue> {
+  return modes.map((mode) => {
+    const shipped = Object.hasOwn(SHIPPED_MODES, mode.value) ? SHIPPED_MODES[mode.value] : undefined;
+    return shipped !== undefined && mode.label === shipped[0]
+      ? { ...mode, label: strings[shipped[1]], description: strings[shipped[2]] }
+      : mode;
+  });
+}
+
 /** Policy steps, plus the signature step when the chosen mode requires one. */
 export function resolveMobileV2PodSteps(input: {
   readonly methods: ReadonlyArray<MobileV2PodMethod>;

@@ -70,6 +70,13 @@ type NodeProps = {
   readonly onPress?: () => void;
 };
 
+// The rows are drawn by FxListRow, so read what it renders.
+function listRow(node: React.ReactElement): React.ReactNode {
+  return typeof node.type === "function" && node.type.name === "FxListRow"
+    ? (node.type as (props: unknown) => React.ReactNode)(node.props)
+    : null;
+}
+
 function collectNodeProps(node: React.ReactNode): NodeProps[] {
   if (node === null || node === undefined || typeof node === "boolean") return [];
   if (typeof node === "string" || typeof node === "number") return [];
@@ -77,7 +84,7 @@ function collectNodeProps(node: React.ReactNode): NodeProps[] {
   if (typeof node === "object" && "props" in node) {
     const props = (node as { readonly props?: NodeProps }).props;
     if (props === undefined) return [];
-    return [props, ...collectNodeProps(props.children)];
+    return [props, ...collectNodeProps(props.children), ...collectNodeProps(listRow(node as React.ReactElement))];
   }
   return [];
 }
@@ -123,7 +130,7 @@ function renderStop(
 
 // A proof tap opens capture, so the row is a button whose label carries the read-back status.
 function proofRow(nodes: NodeProps[]): NodeProps | undefined {
-  return nodes.find((n) => n.accessibilityLabel?.startsWith("Capture photo at door, ") === true);
+  return nodes.find((n) => n.accessibilityLabel?.startsWith("Photo at the door, ") === true && n.accessibilityRole !== undefined);
 }
 
 describe("MobileV2StopScreen parcel and proof status (#602)", () => {
@@ -136,7 +143,7 @@ describe("MobileV2StopScreen parcel and proof status (#602)", () => {
     const nodes = renderStop(readback("pending", "pending"));
 
     expect(nodes.map((n) => n.accessibilityLabel)).toContain("Parcel TEST-BOX-01 pending");
-    expect(proofRow(nodes)).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Capture photo at door, Pending" });
+    expect(proofRow(nodes)).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Photo at the door, Pending" });
     expect(proofRow(nodes)?.accessibilityState?.checked).toBeUndefined();
   });
 
@@ -144,7 +151,7 @@ describe("MobileV2StopScreen parcel and proof status (#602)", () => {
     const nodes = renderStop(readback("scanned", "done"));
 
     expect(nodes.map((n) => n.accessibilityLabel)).toContain("Parcel TEST-BOX-01 scanned");
-    expect(proofRow(nodes)).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Capture photo at door, Done" });
+    expect(proofRow(nodes)).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Photo at the door, Done" });
     expect(proofRow(nodes)?.accessibilityState?.checked).toBeUndefined();
   });
 
@@ -159,7 +166,7 @@ describe("MobileV2StopScreen parcel and proof status (#602)", () => {
   });
 
   test("parcel rows are buttons without a checked state", () => {
-    const parcel = renderStop(readback("scanned", "done")).find((n) => n.accessibilityLabel === "Parcel TEST-BOX-01 scanned");
+    const parcel = renderStop(readback("scanned", "done")).find((n) => n.accessibilityLabel === "Parcel TEST-BOX-01 scanned" && n.accessibilityRole !== undefined);
 
     expect(parcel?.accessibilityRole).toBe("button");
     expect(parcel?.accessibilityState?.checked).toBeUndefined();
@@ -173,7 +180,7 @@ describe("MobileV2StopScreen parcel and proof status (#602)", () => {
     row?.onPress?.();
 
     expect(onProofPress).toHaveBeenCalledWith("photo");
-    expect(proofRow(renderStop(stop, { onProofPress }))?.accessibilityLabel).toBe("Capture photo at door, Pending");
+    expect(proofRow(renderStop(stop, { onProofPress }))?.accessibilityLabel).toBe("Photo at the door, Pending");
   });
 });
 

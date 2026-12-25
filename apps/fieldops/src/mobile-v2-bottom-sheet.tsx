@@ -23,7 +23,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
+  Text as NativeText,
   View,
   type StyleProp,
   type ViewStyle,
@@ -50,7 +50,10 @@ import {
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
 } from "./mobile-v2-themes";
+import { createFieldOpsText } from "./mobile-v2-text";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+
+const Text = createFieldOpsText(NativeText);
 
 export interface MobileV2BottomSheetProps {
   readonly theme: MobileV2Theme;
@@ -320,7 +323,7 @@ export function MobileV2BottomSheet(
                       color: theme.ink,
                       fontFamily: MOBILE_V2_FONT_SANS,
                       fontSize: MOBILE_V2_TYPE_SIZES.sheetTitle,
-                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     }}
                   >
                     {props.title}
@@ -347,7 +350,7 @@ export function MobileV2BottomSheet(
                   44x44 around it (#2177); no fill or radius. */}
               <FxIconButton
                 icon="x"
-                iconSize={MOBILE_V2_SPACING["4xl"]}
+                iconSize={20}
                 slot={MOBILE_V2_DIMENSIONS.sheetCloseTile}
                 color={theme.ink}
                 accessibilityLabel={a11y.closeSheet}
@@ -366,7 +369,7 @@ export function MobileV2BottomSheet(
               // padding — its sheet bodies each own their side inset. The impl
               // applies the 14px side inset once here, so bodies stay
               // inset-free; a child opts into full-bleed with a -14px margin.
-              paddingTop: MOBILE_V2_SPACING.xl,
+              paddingTop: MOBILE_V2_SPACING["3xl"],
               paddingBottom: MOBILE_V2_SPACING["3xl"],
               paddingHorizontal: MOBILE_V2_SPACING["3xl"],
               rowGap: MOBILE_V2_SPACING.lg,

@@ -88,7 +88,7 @@ test("the Arabic stop renders parcel and proof labels in RTL even with an Englis
     />,
     "مسح جميع الطرود",
   );
-  expect(screen.getByText("رمز التحقق مطلوب")).toBeInTheDocument();
+  expect(screen.getByText("الرمز مطلوب")).toBeInTheDocument();
 });
 
 test("Arabic proof of delivery renders the scan and handover controls in RTL", () => {
@@ -105,7 +105,7 @@ test("Arabic proof of delivery renders the scan and handover controls in RTL", (
       onCommit={noop}
       onSubmitFail={noop}
     />,
-    "مسح الرمز الشريطي للطرد",
+    "مسح الطرود",
   );
-  expect(screen.getByRole("radiogroup", { name: "طريقة التسليم" })).toBeInTheDocument();
+  expect(screen.getByTestId("mobile-v2-pod-handover")).toBeInTheDocument();
 });

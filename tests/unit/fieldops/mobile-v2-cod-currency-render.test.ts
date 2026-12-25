@@ -64,7 +64,7 @@ test.each([
     /Currency not recorded/,
     "Ask dispatch to record the currency before collecting cash.",
     "Ask dispatch to resolve the missing collection currency.",
-    "Tendered 42.5",
+    "Received 42.5",
     "42.5",
   ],
   [
@@ -72,14 +72,15 @@ test.each([
     /لم تُسجَّل العملة/,
     "اطلب من فريق التوزيع تسجيل العملة قبل تحصيل المبلغ نقدًا.",
     "اطلب من فريق التوزيع معالجة غياب عملة التحصيل.",
-    "المبلغ المدفوع ٤٢٫٥",
+    "المستلَم ٤٢٫٥",
     "٤٢٫٥",
   ],
 ] as const)("shows dispatch recovery in the COD step and saved stop in %s", (locale, status, podRecovery, stopRecovery, tendered, amount) => {
   const pod = renderCodStep(locale, null);
   expect(screen.getByText(status)).toBeTruthy();
   expect(screen.getByText(podRecovery)).toBeTruthy();
-  expect(screen.getAllByText(amount)).toHaveLength(2);
+  // Due, received, and the exact-amount button.
+  expect(screen.getAllByText(amount)).toHaveLength(3);
   expect(screen.getByRole("button", { name: tendered })).toBeTruthy();
   pod.unmount();
 
@@ -114,8 +115,8 @@ test.each([
 });
 
 test.each([
-  ["en-SA", "Tendered 42.5 $"],
-  ["ar-SA", "المبلغ المدفوع ٤٢٫٥ $"],
+  ["en-SA", "Received 42.5 $"],
+  ["ar-SA", "المستلَم ٤٢٫٥ $"],
 ])("uses the recorded stop currency for tendering when it differs from policy in %s (#1726)", (locale, label) => {
   renderCodStep(locale, "USD");
 

@@ -229,7 +229,7 @@ test("a scan started from a bay goes into that bay, and back returns to it", asy
   fireEvent.change(input, { target: { value: "PCL-77" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText("PCL-77");
-  await press("Submit scans");
+  await press("Save 1 scan");
   await waitFor(() => expect(sent("induct_fieldops_parcel_v1")).toHaveLength(1));
   expect(sent("induct_fieldops_parcel_v1")[0]).toMatchObject({ p_bay: "B", p_tracking_number: "PCL-77" });
   await press("Shell back");
@@ -289,7 +289,7 @@ test("the load list marks a parcel missing and opens the scanner for loading", a
   }]));
   await waitFor(() => expect(sent("resolve_fieldops_loader_manifest_v1").length).toBe(2));
   await press("Scan next, 1 left");
-  await title("Loader · Scan");
+  await title("Scan");
   await press("Shell back");
   await title("Manifest");
 });
@@ -347,13 +347,13 @@ test("trip detail opens the trip's own parcels, where one can be marked missing 
   await title("Manifest");
   expect(await screen.findByText("PCL-9")).toBeTruthy();
   // The scanner loads the person's own route, which this trip is not.
-  expect(screen.queryByRole("button", { name: "Scan parcel" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Scan next/ })).toBeNull();
   await press("Mark PCL-9 missing");
   await waitFor(() => expect(sent("ui_record_route_load_action_v1")).toHaveLength(1));
   expect(sent("ui_record_route_load_action_v1")[0]).toMatchObject({ p_input: {
     route_run_id: "trip-1", actor_user_id: USER, organization_id: ORG, action: "mark_missing", route_stop_id: "stop-9", shipment_box_id: "box-9",
   } });
-  await press("Report manifest discrepancy");
+  await press("Report difference");
   fireEvent.change(await screen.findByRole("textbox"), { target: { value: "One box is open" } });
   await press("Send report");
   await screen.findByText("Report sent");

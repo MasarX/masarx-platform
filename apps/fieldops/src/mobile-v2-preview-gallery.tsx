@@ -768,7 +768,6 @@ function PodDemo({ theme }: { readonly theme: MobileV2Theme }): React.ReactEleme
       policy={MOBILE_V2_POD_DEFAULT_POLICY}
       hasCod
       customerName="Khalid Al-Otaibi"
-      customerPhone="+966 50 123 4567"
       codAmount={250}
       failSheetOpen={false}
       onCloseFailSheet={() => {

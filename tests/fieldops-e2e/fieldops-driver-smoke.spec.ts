@@ -1471,16 +1471,18 @@ async function registerProofArtifact(page: Page, button: Locator) {
 async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string) {
   const { pod, stop } = EN_STRINGS;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const next = button(pod.captureContinue);
+  const next = (step: string) => button(pod.captureContinue.replace('{step}', step));
   await button(stop.startDelivery).click();
+  await page.getByTestId('mobile-v2-pod-handover').click();
   await page.getByRole('radio', { name: mode.label, exact: true }).click();
+  await button(pod.handoverUse).click();
   await button(pod.confirmAllParcels).click();
-  await next.click();
+  await next(pod.methodPhoto).click();
 
   await page.getByRole('button', { name: pod.capturePhotoA11y, exact: true }).click();
   await expect(page.locator('video')).toHaveJSProperty('readyState', 4);
   const photo = await registerProofArtifact(page, button(pod.captureEvidence));
-  await next.click();
+  await next(pod.methodSig).click();
 
   const pad = page.getByText(pod.signHere, { exact: true }).locator('../..');
   await pad.scrollIntoViewIfNeeded();
@@ -1492,7 +1494,7 @@ async function captureDeliveryProof(page: Page, mode: HandoverMode, otp: string)
   await page.mouse.move(x + width * 0.75, y + height * 0.6, { steps: 5 });
   await page.mouse.up();
   const signature = await registerProofArtifact(page, button(pod.registerSignature));
-  await next.click();
+  await next(pod.methodOtp).click();
   await page.getByRole('textbox', { name: EN_STRINGS.podOtp.label, exact: true }).fill(otp);
   await expect(button(pod.commit)).toBeEnabled();
   return { photo, signature };
@@ -1568,7 +1570,8 @@ test.describe('driver B delivery proof', () => {
               shipment_action_id: expect.stringMatching(opaqueId),
             }));
           }
-          await visibleProof(page, expected, !denied);
+          if (denied) await visibleProof(page, expected, false);
+          else await expect(page.getByText(EN_STRINGS.delivered.title, { exact: true })).toBeVisible();
 
           await page.reload();
           const after = await openProofStop(page, driver);
@@ -1623,7 +1626,7 @@ test('failed delivery keeps the driver reason and audit record after reload', { 
         await page.getByRole('textbox', { name: EN_STRINGS.pod.failedNoteLabel }).fill(note);
         const [response] = await Promise.all([
           page.waitForResponse(rpc(proofRpc)),
-          page.getByRole('button', { name: EN_STRINGS.pod.submitFail, exact: true }).click(),
+          page.getByRole('button', { name: EN_STRINGS.pod.submitFail.replace('{reason}', () => EN_STRINGS.pod.reasonRecipientUnavailable), exact: true }).click(),
         ]);
         const result = await responseRow(response);
         evidence.proof = result;
@@ -1879,7 +1882,7 @@ test.describe('rider delivery proof', () => {
       expect(response.ok(), 'rider proof submission succeeded').toBe(true);
       const receipt = await responseRow(response);
       expect(receipt).toMatchObject({ ok: true, state: 'done', stop_id: rider.routeStopId });
-      await expect(page.getByRole('button', { name: EN_STRINGS.stop.deliveryCompleted, exact: true })).toBeVisible();
+      await expect(page.getByText(EN_STRINGS.delivered.title, { exact: true })).toBeVisible();
 
       const [activeRole] = await Promise.all([page.waitForResponse(rpc('auth_get_active_role_v1')), page.reload()]);
       expect(activeRole.ok(), 'persisted rider role read succeeded').toBe(true);

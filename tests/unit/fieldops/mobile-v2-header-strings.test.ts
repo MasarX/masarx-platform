@@ -145,9 +145,9 @@ function openTab(id: string): void {
 
 describe("FieldOps header subtitles follow the display locale (#1760)", () => {
   test.each([
-    ["en-SA", /^[0-9]+ of [0-9]+ for /, /[٠-٩]/, "Settings · support tools"],
-    ["ar-SA", /^[٠-٩]+ من [٠-٩]+ لدور /, /[0-9]/, "الإعدادات · أدوات الدعم"],
-    ["ar-AE", /^[0-9]+ من [0-9]+ لدور /, /[٠-٩]/, "الإعدادات · أدوات الدعم"],
+    ["en-SA", /^[0-9]+ tasks, /, /[٠-٩]/, "Settings · support tools"],
+    ["ar-SA", /^[٠-٩]+ مهام، /, /[0-9]/, "الإعدادات · أدوات الدعم"],
+    ["ar-AE", /^[0-9]+ مهام، /, /[٠-٩]/, "الإعدادات · أدوات الدعم"],
   ] as const)("%s: the Tasks counts and the More subtitle", (locale, tasksSub, otherDigits, moreSub) => {
     const view = renderPreview(locale);
     const tasks = latestShell();

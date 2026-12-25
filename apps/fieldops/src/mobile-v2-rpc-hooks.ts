@@ -817,6 +817,13 @@ export function isRetryableRpcError(error: unknown, responseStatus?: number): bo
  * Jest is not possible: the Expo app pins React 19 while the root test
  * env runs React 18).
  */
+const queuedOfflineErrors = new WeakSet<object>();
+
+/** True when the failed write is stored on the phone and will be sent again when it is online. */
+export function isMobileV2WriteQueued(error: unknown): boolean {
+  return typeof error === "object" && error !== null && queuedOfflineErrors.has(error);
+}
+
 export async function callRpcOrEnqueue(
   ctx: MobileV2RpcContext,
   rpcName: string,
@@ -841,6 +848,7 @@ export async function callRpcOrEnqueue(
       // logged but never masks the original RPC error.
       try {
         await outbox.enqueue({ rpc: rpcName, args: params });
+        if (typeof error === "object" && error !== null) queuedOfflineErrors.add(error);
         emitMobileV2TraceEvent("rpc.outbox.enqueued", { rpc: rpcName });
       } catch (enqueueError) {
         emitMobileV2TraceEvent("rpc.outbox.enqueue_failed", {

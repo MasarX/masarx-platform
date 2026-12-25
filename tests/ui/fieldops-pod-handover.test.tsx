@@ -52,9 +52,11 @@ test.each([
 ])("a mode that needs no signature commits with the default mode and no signature (%s)", (locale, strings) => {
   const onCommit = jest.fn();
   render(pod(onCommit, locale, [photo]));
+  fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
   expect(screen.getByRole("radio", { name: modes[0].label })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: modes[1].label })).toBeInTheDocument();
   expect(screen.getByText(strings.handoverRequires.replace("{list}", strings.methodPhoto))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: strings.handoverUse }));
 
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
   expect(onCommit).toHaveBeenCalledTimes(1);
@@ -70,10 +72,12 @@ test("a signature-required mode adds the signature step and blocks the commit un
   const onCommit = jest.fn();
   const view = render(pod(onCommit, "en-SA", [photo]));
 
+  fireEvent.click(screen.getByTestId("mobile-v2-pod-handover"));
   fireEvent.click(screen.getByRole("radio", { name: modes[1].label }));
   expect(screen.getByText(strings.handoverRequires.replace("{list}", `${strings.methodPhoto}, ${strings.methodSig}`)))
     .toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: strings.captureContinue }));
+  fireEvent.click(screen.getByRole("button", { name: EN_STRINGS.pod.handoverUse }));
+  fireEvent.click(screen.getByRole("button", { name: strings.captureContinue.replace("{step}", strings.methodSig) }));
 
   fireEvent.click(screen.getByRole("button", { name: strings.commit }));
   expect(onCommit).not.toHaveBeenCalled();
@@ -97,7 +101,6 @@ test("a failed mode list explains itself, offers a reload and blocks the commit"
     <MobileV2PodScreen
       theme={MOBILE_V2_THEMES.light}
       policy={{ ...MOBILE_V2_POD_DEFAULT_POLICY, methods: ["photo"] }}
-      handoverModesFailed
       onRetryHandoverModes={onRetry}
       initialArtifacts={[photo]}
       failSheetOpen={false}

@@ -27,6 +27,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   callRpcOrEnqueue,
+  isMobileV2WriteQueued,
   drainMobileV2Outbox,
   isMissingRpcError,
   newIdempotencyKey,
@@ -184,7 +185,10 @@ describe("callRpcOrEnqueue — offline submit enqueues the write", () => {
       const params = { ...args, p_idempotency_key: newIdempotencyKey() };
       const ctx = ctxWith(offlineSupabase(), outbox);
 
-      await expect(callRpcOrEnqueue(ctx, rpc, params)).rejects.toThrow(rpc);
+      const failure: unknown = await callRpcOrEnqueue(ctx, rpc, params).catch((error: unknown) => error);
+      expect(String(failure)).toContain(rpc);
+      // The screen can say "saved, will send online" instead of "not saved".
+      expect(isMobileV2WriteQueued(failure)).toBe(true);
 
       expect(outbox.calls).toHaveLength(1);
       const enqueued = outbox.calls[0];
@@ -258,13 +262,13 @@ describe("callRpcOrEnqueue — deterministic failures surface without enqueue", 
     async (_label, message) => {
       const outbox = createOutboxSpy();
       const ctx = ctxWith(makeRpcSupabase(() => ({ data: null, error: { message } })), outbox);
-      await expect(
-        callRpcOrEnqueue(ctx, "submit_fieldops_kyc_doc_v1", {
-          p_doc_key: "national_id",
-          p_storage_path: "kyc/nid.jpg",
-          p_idempotency_key: newIdempotencyKey(),
-        }),
-      ).rejects.toThrow();
+      const failure: unknown = await callRpcOrEnqueue(ctx, "submit_fieldops_kyc_doc_v1", {
+        p_doc_key: "national_id",
+        p_storage_path: "kyc/nid.jpg",
+        p_idempotency_key: newIdempotencyKey(),
+      }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(isMobileV2WriteQueued(failure)).toBe(false);
       await jest.advanceTimersByTimeAsync(0);
       expect(outbox.calls).toHaveLength(0);
     },

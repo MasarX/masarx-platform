@@ -59,10 +59,6 @@ const EXEMPT: Readonly<Record<string, { count: number; reason: string }>> = {
     count: 2,
     reason: "icon tile inside the role card, which is the tap target",
   },
-  "mobile-v2-sheet-task-filters.tsx": {
-    count: 1,
-    reason: "track width of the 44x26 design switch, not a floor",
-  },
 };
 
 function findMatches(text: string): string[] {

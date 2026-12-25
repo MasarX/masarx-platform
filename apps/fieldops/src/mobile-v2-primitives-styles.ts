@@ -7,6 +7,7 @@
 // FxAvatar/FxMetric/FxSectionHead/FxStatusDot/FxStickyAction. Token names and
 // values match the source verbatim.
 
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -82,7 +83,7 @@ export function resolveFxChipTypography(input: {
     fontFamily: input.mono === true ? MOBILE_V2_FONT_MONO : MOBILE_V2_FONT_SANS,
     paddingHorizontal: dense ? MOBILE_V2_SPACING.lg : MOBILE_V2_SPACING.xl,
     paddingVertical: dense ? MOBILE_V2_SPACING.xs : MOBILE_V2_SPACING.sm,
-    minHeight: dense ? 18 : 22,
+    minHeight: dense ? 20 : 24,
   };
 }
 
@@ -121,14 +122,8 @@ export function resolveFxButtonColors(
     case "primary":
       return { background: theme.accent, foreground: theme.accentInk, border: theme.accent };
     case "soft":
-      // U-m: the design `soft` variant (_kit.jsx:281) is a low-emphasis
-      // NEUTRAL button — `{ bg: surfaceAlt, fg: ink, bd: transparent }`.
-      // It is the design's "not-ready"/secondary treatment (e.g.
-      // `variant={ready?'danger':'soft'}`), distinct from `primary`. A
-      // prior accentSoft/accent (yellow-tinted) mapping collapsed the
-      // design's primary/secondary contrast; this restores the neutral
-      // design tokens so every `soft` call site matches the canvas.
-      return { background: theme.surfaceAlt, foreground: theme.ink, border: "transparent" };
+      // Neutral secondary button, distinct from the accent `primary`.
+      return { background: theme.surfaceAlt, foreground: theme.ink, border: theme.borderStrong };
     case "outline-accent":
       return { background: "transparent", foreground: theme.accent, border: theme.accent };
     case "outline-danger":
@@ -162,14 +157,15 @@ export function resolveFxButtonGeometry(size: FxButtonSize): FxButtonGeometry {
       return {
         height: 54,
         paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-        fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
+        fontSize: MOBILE_V2_TYPE_SIZES.metricInline,
         iconSize: 20,
         gap: MOBILE_V2_SPACING.lg,
         borderRadius: MOBILE_V2_RADII.button,
       };
     case "sm":
       return {
-        height: 36,
+        // Small in type and padding only: every button keeps the 44 px touch height.
+        height: MIN_TOUCH_TARGET_PX,
         paddingHorizontal: MOBILE_V2_SPACING["2xl"],
         fontSize: MOBILE_V2_TYPE_SIZES.body,
         iconSize: 16,
@@ -209,7 +205,7 @@ export function resolveFxCardStyle(
     // U-p: the design `FxCard` (_kit.jsx:310) renders a full 1px border —
     // `border: 1px solid ${accent ? t.accent : t.border}` — so an accent
     // card carries the accent colour on ALL four sides, not a left strip.
-    border: input.accent === true ? theme.accent : theme.border,
+    border: input.accent === true ? theme.accent : theme.borderStrong,
     padding: typeof input.padding === "number" && input.padding >= 0 ? input.padding : 14,
     borderRadius: MOBILE_V2_RADII.card,
   };
@@ -348,7 +344,7 @@ export function resolveFxSectionHeadStyle(theme: MobileV2Theme): FxSectionHeadSt
   return {
     color: theme.muted,
     fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
-    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
     letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.sectionHead,
     textTransform: "uppercase",
   };
@@ -369,8 +365,8 @@ export interface FxStickyActionStyle {
 
 export function resolveFxStickyActionStyle(theme: MobileV2Theme): FxStickyActionStyle {
   return {
-    background: theme.bg,
-    borderTop: theme.border,
+    background: theme.surface,
+    borderTop: theme.borderStrong,
     subColor: theme.muted,
     paddingHorizontal: MOBILE_V2_SPACING["4xl"],
     paddingTop: MOBILE_V2_SPACING["2xl"],

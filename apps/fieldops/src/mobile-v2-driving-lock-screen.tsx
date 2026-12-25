@@ -6,6 +6,7 @@
 // explicit safety bypass is logged via decision_log."
 
 import * as React from "react";
+import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
@@ -24,7 +25,6 @@ import {
   MOBILE_V2_FONT_SANS,
   MOBILE_V2_RADII,
   MOBILE_V2_SPACING,
-  MOBILE_V2_TYPE_LETTER_SPACING,
   MOBILE_V2_TYPE_SIZES,
   MOBILE_V2_TYPE_WEIGHTS,
   type MobileV2Theme,
@@ -90,6 +90,14 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
     fontFamily: MOBILE_V2_FONT_SANS,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
   } as const;
+  const labelStyle = {
+    color: theme.muted,
+    fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
+    fontFamily: MOBILE_V2_FONT_MONO,
+    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  } as const;
   const monoBold = {
     fontFamily: MOBILE_V2_FONT_MONO,
     fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
@@ -97,44 +105,22 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* Hazard banner */}
       <View
         style={{
           backgroundColor: theme.danger,
+          minHeight: 60,
           paddingHorizontal: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING["3xl"],
-          paddingBottom: MOBILE_V2_SPACING["3xl"],
+          paddingVertical: MOBILE_V2_SPACING["2xl"],
           flexDirection: "row",
           alignItems: "center",
-          columnGap: MOBILE_V2_SPACING.lg,
+          columnGap: MOBILE_V2_SPACING["2xl"],
         }}
         accessibilityRole="alert"
       >
-        <FxIcon name="shield" size={26} color="#FFFFFF" stroke={2.2} />
+        <FxIcon name="shield" size={26} color={theme.dangerInk} stroke={2.2} />
         <View style={{ flex: 1 }}>
-          <Text
-            style={{
-              ...sansSemibold,
-              color: "#FFFFFF",
-              fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.appBarTitle,
-              writingDirection,
-              textAlign,
-            }}
-          >
-            {copy.hazardTitle}
-          </Text>
-          <Text
-            style={{
-              fontFamily: MOBILE_V2_FONT_MONO,
-              color: "rgba(255,255,255,0.85)",
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              marginTop: 2,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              writingDirection,
-              textAlign,
-            }}
-          >
+          <Text style={{ ...sansSemibold, color: theme.dangerInk, fontSize: 17 }}>{copy.hazardTitle}</Text>
+          <Text style={{ color: theme.dangerInk, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {lockLabel}
           </Text>
         </View>
@@ -157,13 +143,12 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
         </View>
       )}
 
-      {/* Next-stop card */}
       <View
         style={{
           marginHorizontal: MOBILE_V2_SPACING["4xl"],
           marginBottom: MOBILE_V2_SPACING["4xl"],
           backgroundColor: theme.surface,
-          borderColor: theme.borderStrong,
+          borderColor: theme.accent,
           borderWidth: 1,
           borderRadius: MOBILE_V2_RADII.card,
           padding: MOBILE_V2_SPACING["3xl"],
@@ -171,67 +156,32 @@ export function MobileV2DrivingLockScreen(props: MobileV2DrivingLockProps): Reac
         }}
       >
         {nextStop !== null ? <>
-        <FxRow gap={MOBILE_V2_SPACING.md} align="center">
-          <FxIcon name="pin" size={18} color={theme.accent} />
-          <Text
-            style={{
-              ...sansSemibold,
-              color: theme.muted,
-              fontSize: MOBILE_V2_TYPE_SIZES.sectionHead,
-              letterSpacing: 0.8,
-              textTransform: "uppercase",
-              writingDirection,
-            }}
-          >
-            {copy.nextStop}
-          </Text>
-          <View style={{ flex: 1 }} />
-          <FxLtrText style={{ ...monoBold, color: theme.accent, fontSize: MOBILE_V2_TYPE_SIZES.bodyStrong }}>
+        <FxRow gap={MOBILE_V2_SPACING.md} align="center" justify="space-between">
+          <Text style={{ ...labelStyle, color: theme.accent }}>{copy.nextStop}</Text>
+          <FxLtrText style={{ color: theme.muted, fontFamily: MOBILE_V2_FONT_MONO, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {nextStop.tracking}
           </FxLtrText>
         </FxRow>
-
-        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 22, writingDirection, textAlign }}>
+        <Text style={{ ...sansSemibold, color: theme.ink, fontSize: 24, writingDirection, textAlign }}>
           {nextStop.addressLine1}
         </Text>
-
         {arrival !== "" ? (
           <View>
-            <Text
-              style={{
-                color: theme.muted,
-                fontSize: MOBILE_V2_TYPE_SIZES.chip,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                writingDirection,
-                textAlign,
-              }}
-            >
-              {copy.etaLabel}
-            </Text>
-            <Text style={{ ...monoBold, color: theme.ink, fontSize: 28, writingDirection, textAlign }}>
-              {arrival}
-            </Text>
+            <Text style={{ ...labelStyle, writingDirection, textAlign }}>{copy.etaLabel}</Text>
+            <Text style={{ ...monoBold, color: theme.ink, fontSize: 34, writingDirection, textAlign }}>{arrival}</Text>
           </View>
         ) : null}
-
         <FxButton theme={theme} variant="primary" full size="lg" icon="navigate" onPress={props.onNavigate}>
           {copy.navigate}
         </FxButton>
         </> : null}
-
-        <Pressable onPress={props.onSafetyBypass} accessibilityRole="button" accessibilityLabel={copy.safetyBypassA11y}>
-          <Text
-            style={{
-              textAlign: "center",
-              color: theme.mutedSoft,
-              fontFamily: MOBILE_V2_FONT_SANS,
-              fontSize: MOBILE_V2_TYPE_SIZES.chip,
-              fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
-              letterSpacing: MOBILE_V2_TYPE_LETTER_SPACING.chip,
-              textTransform: "uppercase",
-              writingDirection,
-            }}
-          >
+        <Pressable
+          onPress={props.onSafetyBypass}
+          accessibilityRole="button"
+          accessibilityLabel={copy.safetyBypassA11y}
+          style={{ minHeight: MIN_TOUCH_TARGET_PX, justifyContent: "center" }}
+        >
+          <Text style={{ textAlign: "center", color: theme.muted, fontFamily: MOBILE_V2_FONT_SANS, fontSize: MOBILE_V2_TYPE_SIZES.body }}>
             {copy.safetyBypassNotice}
           </Text>
         </Pressable>

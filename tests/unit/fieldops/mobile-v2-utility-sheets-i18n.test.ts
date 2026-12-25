@@ -507,7 +507,7 @@ describe("MobileV2SavedViewsSheet localization (#302, #1530)", () => {
     ["ar-SA", AR_STRINGS.savedViewsSheet, "rtl", true],
     ["ar-AE", AR_STRINGS.savedViewsSheet, "rtl", true],
   ] as const)(
-    "renders localized saved-views copy, built-in badge, and a11y label in %s",
+    "renders localized saved-views copy, view summary, and a11y label in %s",
     (locale, copy, dir, assertNoLatin) => {
       const views = assertNoLatin ? arViews : enViews;
       const view = renderIn(
@@ -526,7 +526,7 @@ describe("MobileV2SavedViewsSheet localization (#302, #1530)", () => {
       const values = collectVisibleAndAccessibleText();
       expect(values).toContain(copy.title);
       expect(values).toContain(copy.subtitle);
-      expect(values).toContain(copy.builtInBadge);
+      expect(values).toContain(views[0]!.summary);
       expect(values).toContain(
         formatFieldOpsTemplate(copy.savedViewA11y, { name: views[0]!.name }, locale),
       );

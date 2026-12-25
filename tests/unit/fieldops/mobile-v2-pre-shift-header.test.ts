@@ -482,7 +482,7 @@ describe("MobileV2PreviewScreen live app-bar subtitles omit raw UUIDs (#2576)", 
 
     act(() => latestShell().tabs.onPressTab({ id: "mobile-map", label: "Live route" }));
     const mapSub = latestShell().sub ?? "";
-    expect(mapSub).toContain("RUN-4F8C9A");
+    expect(mapSub).toBe("0 stops left");
     expect(mapSub).not.toMatch(RAW_UUID_RE);
 
     act(() => latestShell().tabs.onPressTab({ id: "mobile-pickups", label: "Pickups" }));

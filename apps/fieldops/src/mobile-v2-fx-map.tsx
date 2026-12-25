@@ -143,6 +143,50 @@ function buildCoordinateRoutePath(pins: readonly CanvasPin[]): string | null {
     .join(" ");
 }
 
+/** The yellow route over a dark casing, so it stays visible on the light map too. */
+function RouteLine(props: { readonly theme: MobileV2Theme; readonly d: string; readonly width: number }): React.ReactElement {
+  const line = { d: props.d, fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
+  return (
+    <G>
+      <Path {...line} stroke={props.theme.chrome} strokeWidth={props.width + 4} />
+      <Path {...line} stroke={props.theme.mapRoute} strokeWidth={props.width} />
+    </G>
+  );
+}
+
+function StopPin(props: {
+  readonly theme: MobileV2Theme;
+  readonly pin: CanvasPin;
+  readonly r: number;
+  readonly label: string;
+}): React.ReactElement {
+  const { theme, pin, r } = props;
+  return (
+    <G>
+      <Circle cx={pin.x} cy={pin.y} r={r + (pin.active ? 5 : 3)} fill={theme.chrome} />
+      <Circle
+        cx={pin.x}
+        cy={pin.y}
+        r={r + (pin.active ? 2 : 0)}
+        fill={pin.active ? theme.mapRoute : theme.chrome}
+        stroke={theme.mapRoute}
+        strokeWidth={2.5}
+      />
+      <SvgText
+        x={pin.x}
+        y={pin.y + 5}
+        textAnchor="middle"
+        fontSize={r}
+        fontWeight="bold"
+        fill={pin.active ? theme.chrome : theme.onChrome}
+        fontFamily={MOBILE_V2_FONT_MONO}
+      >
+        {props.label}
+      </SvgText>
+    </G>
+  );
+}
+
 /** Route map canvas: only real coordinates place a pin, a cluster or the line between stops. */
 export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
   const { theme } = props;
@@ -180,24 +224,18 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </Pattern>
           </Defs>
           <Rect width="380" height="200" fill="url(#gridmini)" />
-          {routePath !== null ? <Path
-            d={routePath}
-            stroke={theme.mapRoute}
-            strokeWidth={3.5}
-            fill="none"
-            strokeLinecap="round"
-          /> : null}
+          {routePath !== null ? <RouteLine theme={theme} d={routePath} width={4} /> : null}
           {clusters.map((cluster) => (
             <G key={cluster.key}>
               <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.mapRoute} opacity={0.2} />
-              <Circle cx={cluster.x} cy={cluster.y} r={11} fill={theme.surface} stroke={theme.mapRoute} strokeWidth={2} />
+              <Circle cx={cluster.x} cy={cluster.y} r={11} fill={theme.chrome} stroke={theme.mapRoute} strokeWidth={2} />
               <SvgText
                 x={cluster.x}
                 y={cluster.y + 4}
                 textAnchor="middle"
                 fontSize={10}
                 fontWeight="bold"
-                fill={theme.ink}
+                fill={theme.onChrome}
                 fontFamily={MOBILE_V2_FONT_MONO}
               >
                 {formatMobileV2Number(cluster.count, props.locale)}
@@ -205,28 +243,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
             </G>
           ))}
           {pins.map((pin) => (
-            <G key={pin.id}>
-              {pin.active ? <Circle cx={pin.x} cy={pin.y} r={18} fill={theme.accent} opacity={0.18} /> : null}
-              <Circle
-                cx={pin.x}
-                cy={pin.y}
-                r={11}
-                fill={theme.surface}
-                stroke={pin.active ? theme.accent : theme.mapRoute}
-                strokeWidth={pin.active ? 3 : 2.25}
-              />
-              <SvgText
-                x={pin.x}
-                y={pin.y + 4}
-                textAnchor="middle"
-                fontSize={10}
-                fontWeight="bold"
-                fill={theme.ink}
-                fontFamily={MOBILE_V2_FONT_MONO}
-              >
-                {pinLabel(pin.seq)}
-              </SvgText>
-            </G>
+            <StopPin key={pin.id} theme={theme} pin={pin} r={12} label={pinLabel(pin.seq)} />
           ))}
         </Svg>
       </View>
@@ -254,24 +271,18 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
         </Defs>
         <Rect width="380" height="600" fill="url(#grid)" />
           {/* Route polyline */}
-        {routePath !== null ? <Path
-          d={routePath}
-          stroke={theme.mapRoute}
-          strokeWidth={4}
-          fill="none"
-          strokeLinecap="round"
-        /> : null}
+        {routePath !== null ? <RouteLine theme={theme} d={routePath} width={5} /> : null}
         {clusters.map((cluster) => (
           <G key={cluster.key}>
             <Circle cx={cluster.x} cy={cluster.y} r={22} fill={theme.mapRoute} opacity={0.2} />
-            <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.surface} stroke={theme.mapRoute} strokeWidth={2.5} />
+            <Circle cx={cluster.x} cy={cluster.y} r={16} fill={theme.chrome} stroke={theme.mapRoute} strokeWidth={2.5} />
             <SvgText
               x={cluster.x}
               y={cluster.y + 5}
               textAnchor="middle"
               fontSize={12}
               fontWeight="bold"
-              fill={theme.ink}
+              fill={theme.onChrome}
               fontFamily={MOBILE_V2_FONT_MONO}
             >
               {formatMobileV2Number(cluster.count, props.locale)}
@@ -280,28 +291,7 @@ export function MobileV2FxMap(props: MobileV2FxMapProps): React.ReactElement {
         ))}
         {/* Numbered stops from the resolver-backed route projection. */}
         {pins.map((s, index) => (
-          <G key={`${s.id}-${index}`}>
-            {s.active ? <Circle cx={s.x} cy={s.y} r={22} fill={theme.accent} opacity={0.18} /> : null}
-            <Circle
-              cx={s.x}
-              cy={s.y}
-              r={14}
-              fill={theme.surface}
-              stroke={s.active ? theme.accent : theme.mapRoute}
-              strokeWidth={s.active ? 3 : 2.5}
-            />
-            <SvgText
-              x={s.x}
-              y={s.y + 5}
-              textAnchor="middle"
-              fontSize={13}
-              fontWeight="bold"
-              fill={theme.ink}
-              fontFamily={MOBILE_V2_FONT_MONO}
-            >
-              {pinLabel(s.seq)}
-            </SvgText>
-          </G>
+          <StopPin key={`${s.id}-${index}`} theme={theme} pin={s} r={15} label={pinLabel(s.seq)} />
         ))}
       </Svg>
     </View>

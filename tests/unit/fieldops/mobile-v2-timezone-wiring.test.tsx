@@ -284,7 +284,7 @@ test.each([
         await screen.findByText(etaText);
 
         await openScreen("Today");
-        const etaLabel = await screen.findByText("ETA finish");
+        const etaLabel = await screen.findByText("Finish");
         expect(within(etaLabel.parentElement!).getByText(etaText)).toBeTruthy();
 
         await openScreen("Lookup");

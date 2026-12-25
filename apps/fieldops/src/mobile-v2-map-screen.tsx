@@ -100,6 +100,8 @@ export interface MobileV2MapScreenProps {
   readonly onRecordLocation?: () => void;
   readonly onSelectStop?: (id: string) => void;
   readonly onOpenActive?: () => void;
+  /** Opens the device's map app at the active stop's address. */
+  readonly onNavigateActive?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
 
@@ -112,15 +114,14 @@ function MapBtn(props: {
 }): React.ReactElement {
   const { theme: t } = props;
   const isActive = props.active === true;
-  // #2177: the 40px bordered tile sits in a 44x44 tap box.
   return (
     <FxIconButton
       icon={props.icon}
       iconSize={18}
-      slot={40}
+      slot={MIN_TOUCH_TARGET_PX}
       tile={{
         backgroundColor: isActive ? t.accent : t.surface,
-        borderColor: isActive ? t.accent : t.border,
+        borderColor: isActive ? t.accent : t.borderStrong,
         borderRadius: 12,
       }}
       color={isActive ? t.accentInk : t.ink}
@@ -148,7 +149,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
       ? formatFieldOpsTemplate(strings.stop.distanceKm, { km: formatMobileV2Number(distanceKm, props.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }, props.locale)
       : null;
   const joinKnown = (parts: ReadonlyArray<string | null>): string =>
-    parts.filter((part) => part !== null && part !== "").join(" · ");
+    parts.filter((part) => part !== null && part !== "").join(resolveLocaleCode(props.locale) === "ar" ? "، " : ", ");
   const formatStopSeq = (seq: number): string | null =>
     seq > 0
       ? formatFieldOpsTemplate(strings.stop.stopSeq, { seq: formatMobileV2Number(seq, props.locale) }, props.locale)
@@ -179,15 +180,6 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      {/* In-body header strip stripped — the gallery / host ScreenShell now
-          renders the title ("Live route") and subtitle (routeId · pending ·
-          km left) via FxAppBar. The "Open list" Pressable (FxIcon "list")
-          used to live in this header; the host should re-surface it via the
-          AppBar `right` prop (wires to props.onOpenList). */}
-
-      {/* Native V2 route map surface.
-          Resolver-backed coordinates drive pins when present; fixed anchors
-          remain only when the route has no mappable coordinate readback. */}
       <View style={{ flex: 1, backgroundColor: theme.mapBg }}>
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
           <MobileV2FxMap
@@ -333,38 +325,33 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                     )
                   : s.customer}
                 style={{
-                  // Design canvas FxMap carousel card uses content-box
-                  // sizing with minWidth:128 + padding 10/10 + border 1/1,
-                  // so the rendered card is 128 + 20 + 2 = 150. RN is
-                  // border-box, so the literal minWidth carries the full
-                  // box to keep the card pitch matching the design.
-                  minWidth: 150,
+                  minWidth: 132,
                   backgroundColor: theme.surface,
-                  borderColor: isActive ? theme.accent : theme.border,
+                  borderColor: isActive ? theme.accent : theme.borderStrong,
                   borderWidth: 1,
                   borderRadius: 12,
                   paddingHorizontal: 10,
-                  paddingVertical: 8,
+                  paddingVertical: 10,
+                  rowGap: 2,
                 }}
               >
                 <Text
                   style={{
                     fontSize: 11,
-                    color: theme.muted,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                    color: isActive ? theme.accent : theme.muted,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
                     letterSpacing: 0.5,
-                    fontFamily: MOBILE_V2_FONT_SANS,
+                    fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {joinKnown([formatStopSeq(s.seq)?.toUpperCase() ?? null, s.sla])}
+                  {formatStopSeq(s.seq)?.toUpperCase() ?? s.sla}
                 </Text>
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                     color: theme.ink,
                     fontFamily: MOBILE_V2_FONT_SANS,
-                    marginTop: 2,
                   }}
                   numberOfLines={1}
                 >
@@ -372,12 +359,12 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 </Text>
                 <Text
                   style={{
-                    fontSize: 11,
+                    fontSize: MOBILE_V2_TYPE_SIZES.caption,
                     color: theme.muted,
-                    fontFamily: MOBILE_V2_FONT_MONO,
+                    fontFamily: MOBILE_V2_FONT_SANS,
                   }}
                 >
-                  {joinKnown([formatEta(s.etaMin), formatDistance(s.distanceKm)])}
+                  {joinKnown([formatEta(s.etaMin), formatDistance(s.distanceKm)]) || (s.seq > 0 ? s.sla : "")}
                 </Text>
               </Pressable>
             );
@@ -393,13 +380,13 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                   style={{
                     fontSize: 11,
                     color: theme.accent,
-                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.medium,
                     letterSpacing: 0.6,
                     textTransform: "uppercase",
-                    fontFamily: MOBILE_V2_FONT_SANS,
+                    fontFamily: MOBILE_V2_FONT_MONO,
                   }}
                 >
-                  {joinKnown([formatStopSeq(active.seq), active.sla])}
+                  {formatStopSeq(active.seq)}
                 </Text>
                 <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ flexShrink: 1 }}>
                   {active.cod > 0 ? (
@@ -413,6 +400,16 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                       {formatEta(active.etaMin)}
                     </FxChip>
                   ) : null}
+                  <Text
+                    style={{
+                      fontSize: 15,
+                      color: theme.ink,
+                      fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                      fontFamily: MOBILE_V2_FONT_MONO,
+                    }}
+                  >
+                    {active.sla}
+                  </Text>
                 </FxRow>
               </FxRow>
               {active.cod > 0 && codCurrency === null ? (
@@ -422,7 +419,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               ) : null}
               <Text
                 style={{
-                  fontSize: 15,
+                  fontSize: 17,
                   fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
                   color: theme.ink,
                   fontFamily: MOBILE_V2_FONT_SANS,
@@ -433,7 +430,7 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
               </Text>
               <Text
                 style={{
-                  fontSize: 12,
+                  fontSize: MOBILE_V2_TYPE_SIZES.body,
                   color: theme.muted,
                   fontFamily: MOBILE_V2_FONT_SANS,
                   marginTop: 2,
@@ -516,6 +513,17 @@ export function MobileV2MapScreen(props: MobileV2MapScreenProps): React.ReactEle
                 </View>
               ) : null}
               <FxRow gap={MOBILE_V2_SPACING.lg} style={{ marginTop: MOBILE_V2_SPACING["2xl"] }}>
+                {props.onNavigateActive !== undefined ? (
+                  <FxIconButton
+                    icon="navigate"
+                    iconSize={20}
+                    slot={MIN_TOUCH_TARGET_PX}
+                    tile={{ backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong, borderRadius: 12 }}
+                    color={theme.ink}
+                    accessibilityLabel={strings.detail.navigate}
+                    onPress={props.onNavigateActive}
+                  />
+                ) : null}
                 <FxButton
                   theme={theme}
                   variant="ghost"

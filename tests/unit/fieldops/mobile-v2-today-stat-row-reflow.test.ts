@@ -137,15 +137,15 @@ describe("FieldOps V2 Today stat row at 320 dp (#1300)", () => {
       // No line limit, so an amount is never cut off with an ellipsis.
       expect(amount.getAttribute("data-lines")).toBeNull();
     }
-    // No text size change.
-    for (const amount of amounts) expect(styleOf(amount).fontSize).toBe(14);
+    // The amounts keep the size of the other two values in the row.
+    for (const amount of amounts) expect(styleOf(amount).fontSize).toBe(16);
   });
 
   test("with one currency, the COD due line shows the single total as before", () => {
     const container = renderToday({});
     const amount = amountText(container, formatMobileV2CurrencyCompact(1250, "SAR"));
     expect(amount.textContent).toBe(formatMobileV2CurrencyCompact(1250, "SAR"));
-    expect(styleOf(amount).fontSize).toBe(14);
+    expect(styleOf(amount).fontSize).toBe(16);
     expect(styleOf(statRow(amount)).flexWrap).toBe("wrap");
   });
 });

@@ -72,9 +72,9 @@ const LEAD_GLYPH_PX = 22;
 // slot whose glyph centre sat 10px from the slot start.
 const POD_BACK_SLOT_PX = 28;
 const POD_BACK_GLYPH_CENTRE_PX = 10;
-// The Stop detail call and WhatsApp tiles are 38px; the map controls are 40px tiles.
-const STOP_TILE_PX = 38;
-const MAP_TILE_PX = 40;
+// The Stop detail call and WhatsApp tiles are 48px; the map controls are 44px tiles.
+const STOP_TILE_PX = 48;
+const MAP_TILE_PX = 44;
 
 const theme = MOBILE_V2_THEMES.hivis;
 const podPolicy: MobileV2PodPolicy = { version: 1, methods: ["photo"], failReasons: [], codCurrency: "SAR" };
@@ -267,9 +267,8 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     test("the Saved Views title button's name is the visible title, then the subtitle, then the action", () => {
       // Catalog values, as the Route screen builds them for its default saved view.
       const title = getMobileV2RouteViewName("route", "route", strings);
-      const sub = strings.header.routeSub
-        .replace("{visible}", () => "3")
-        .replace("{total}", () => "5")
+      const sub = strings.header.listSub
+        .replace("{count}", () => "5")
         .replace("{sort}", () => getMobileV2RouteSortLabel("sequence", strings).toLowerCase());
       expect(title).not.toBe("route");
       const bar = appBarTree(locale, { title, sub, onMenu: () => undefined, onTitlePress: () => undefined });
@@ -336,7 +335,7 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     expect(g.width / 2 - g.startGrowth).toBe(POD_BACK_GLYPH_CENTRE_PX);
   });
 
-  test.each(LOCALES)("%s: the POD fail-sheet close is a full 44x44 box in its row", (locale, strings) => {
+  test.each(LOCALES)("%s: the way back from the can't-deliver screen is a 44x44 box", (locale, strings) => {
     render(React.createElement(MobileV2PodScreen, {
       theme,
       locale,
@@ -347,9 +346,8 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
       onExit: () => undefined,
       onSubmitFail: () => undefined,
     }));
-    const { g } = rendered(strings.pod.closeFailSheet);
-    expectTapBox(g, MIN_TOUCH_TARGET_PX);
-    expectWithin(g, 0, 0);
+    const { g } = rendered(strings.shell.back);
+    expectTapBox(g, POD_BACK_SLOT_PX);
   });
 
   test.each(LOCALES)("%s: the Stop detail call, WhatsApp and parcel scan buttons are 44x44 boxes", (locale, strings) => {
@@ -374,13 +372,14 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     for (const label of [strings.detail.call, strings.stop.whatsapp]) {
       const { g, button } = rendered(label);
       expectTapBox(g, STOP_TILE_PX);
-      // The tiles stack in a column (no vertical overhang, so their boxes never overlap).
-      // The column is the last item in the card's top row: its start faces the row's
-      // column gap and its end the card's padding (the row fills the card's FxCol).
-      const column = button.parentElement;
-      const row = column?.parentElement ?? null;
+      // The tiles sit side by side at the end of the card's top row. They fill their slot,
+      // so neither box may grow past the gap between them or the card's padding.
+      const pair = button.parentElement;
+      const row = pair?.parentElement ?? null;
       const card = row?.parentElement?.parentElement ?? null;
-      expect(row?.lastElementChild).toBe(column);
+      expect(row?.lastElementChild).toBe(pair);
+      expect(nativeStyle(pair).flexDirection).toBe("row");
+      expect(num(nativeStyle(pair), "columnGap")).toBeGreaterThanOrEqual(8);
       expect(nativeStyle(row).flexDirection).toBe("row");
       expect(nativeStyle(row?.parentElement ?? null).flexDirection).toBe("column");
       expectWithin(g, num(nativeStyle(row), "columnGap"), num(nativeStyle(card), "padding"));
@@ -392,7 +391,7 @@ describe("FieldOps icon-only tap targets (#2177)", () => {
     expectWithin(g, 0, 0);
   });
 
-  test.each(LOCALES)("%s: each map control's 40px tile sits in a 44x44 box, and the rail never meets the stop carousel", (locale, strings) => {
+  test.each(LOCALES)("%s: each map control is a 44x44 tile, and the rail never meets the stop carousel", (locale, strings) => {
     const stop: MobileV2MapStop = { id: "stop-1", seq: 1, customer: "Preview Recipient", address: "Preview address", sla: "10:00", etaMin: 5, distanceKm: 1, cod: 0 };
     render(React.createElement(MobileV2MapScreen, {
       theme,

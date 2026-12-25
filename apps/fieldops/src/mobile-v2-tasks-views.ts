@@ -18,7 +18,8 @@ import type {
 import type { MobileV2RouteStop } from "./mobile-v2-route-screen";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import type { MobileV2MapAlert, MobileV2MapStop } from "./mobile-v2-map-screen";
-import { createFieldOpsTimeFormatter, EN_STRINGS, type FieldOpsStrings } from "./i18n";
+import { createFieldOpsTimeFormatter, EN_STRINGS, selectFieldOpsPluralForm, type FieldOpsStrings } from "./i18n";
+import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 
 // ===========================================================================
 // Label keys — every visible label resolves from `strings.taskViews` so
@@ -134,6 +135,48 @@ export function getMobileV2TaskFilterOptionLabel(
   strings: FieldOpsStrings = EN_STRINGS,
 ): string {
   return lookupTaskViews(TASK_OPTION_LABEL_KEY, value, value, strings);
+}
+
+/** The sort as a phrase after a comma, such as "most urgent first". */
+export function getMobileV2TaskSortHint(key: MobileV2TaskSortKey, strings: FieldOpsStrings = EN_STRINGS): string {
+  return key === "smart" ? strings.taskViews.sortSmartHint : getMobileV2TaskSortLabel(key, strings).toLowerCase();
+}
+
+/** "By urgency", or the no-groups label as it is. */
+export function getMobileV2GroupHint(key: string, label: string, strings: FieldOpsStrings = EN_STRINGS): string {
+  return key === "none" ? label : strings.taskViews.groupBy.replace("{group}", () => label.toLowerCase());
+}
+
+/** "6 tasks" or "12 stops" in the plural form of the count. */
+export function formatMobileV2ListCount(
+  noun: "taskCount" | "stopCount",
+  count: number,
+  strings: FieldOpsStrings,
+  locale: string,
+): string {
+  return selectFieldOpsPluralForm(strings.taskViews, noun, locale, count)
+    .replace("{count}", () => formatMobileV2Number(count, locale));
+}
+
+/** App-bar line under a list title: "6 tasks, most urgent first", or "4 of 6, …" when narrowed. */
+export function formatMobileV2ListSubtitle(input: {
+  readonly visible: number;
+  readonly total: number;
+  readonly noun: "taskCount" | "stopCount";
+  readonly sort: string;
+  readonly strings: FieldOpsStrings;
+  readonly locale: string;
+}): string {
+  const { strings, locale } = input;
+  if (input.visible === input.total) {
+    return strings.header.listSub
+      .replace("{count}", () => formatMobileV2ListCount(input.noun, input.total, strings, locale))
+      .replace("{sort}", () => input.sort);
+  }
+  return strings.header.listSubFiltered
+    .replace("{visible}", () => formatMobileV2Number(input.visible, locale))
+    .replace("{total}", () => formatMobileV2Number(input.total, locale))
+    .replace("{sort}", () => input.sort);
 }
 
 /** Localized name of a built-in task saved view; custom views keep their own name. */

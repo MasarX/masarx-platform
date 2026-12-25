@@ -280,7 +280,7 @@ describe("FieldOps shell titles in English and Arabic (#1964)", () => {
     ["mobile-trip-detail", "Trip", "الرحلة", "الرحلة"],
     ["mobile-trip-nav", "Live nav", "الملاحة المباشرة", "الملاحة المباشرة"],
     ["mobile-sortation", "Sortation", "الفرز", "الفرز"],
-    ["mobile-lookup", "Track shipment", "تتبع الشحنة", "تتبع الشحنة"],
+    ["mobile-lookup", "Find a shipment", "البحث عن شحنة", "البحث عن شحنة"],
     ["mobile-today", "Hello, Khalid", "مرحبًا، Khalid", "مرحبًا، Khalid"],
     ["mobile-pre-shift", "Before you start", "قبل أن تبدأ", "قبل أن تبدأ"],
     ["mobile-cleaning", "Vehicle cleaning", "تنظيف المركبة", "تنظيف المركبة"],
