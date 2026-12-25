@@ -56,6 +56,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires tenant scope in the organization of the stored row and the named token change capability, and raises on denial (20261225190610_token_rotation_requests_v1.sql).'),
   ('client_team_actor_v1',
    'Requires an active client user with client_team.manage on the caller''s own client, and raises on denial (20261225190400_client_team_v1.sql).'),
+  ('client_team_writer_v1',
+   'Runs client_team_actor_v1 before and after it takes the lock of the caller''s own client (20261225190400_client_team_v1.sql).'),
   ('client_updates_client_v1',
    'Requires client_updates.manage on the caller''s own client, or clients.read or clients.write in the caller''s tenant, and raises on denial (20261225190420_client_updates_self_service_v1.sql).'),
   ('ui_get_manual_task_options_v1',
