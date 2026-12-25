@@ -140,8 +140,8 @@ test("the opted-in Console host redirects legacy pages with their query and leav
         ["/", "/"],
         ["/dashboard", "/"],
         ["/overview", "/"],
-        ["/operations/customer-shipment-changes", "/support/cases"],
-        ["/operations/public-tracking-requests", "/support/cases"],
+        ["/operations/customer-shipment-changes", "/support/cases?view=changes"],
+        ["/operations/public-tracking-requests", "/support/cases?view=changes"],
         ["/signin", "/login"],
         ["/integrations/plugins/new", "/integrations/plugin-studio"],
         ["/integrations/plugins/demo/versions/v1", "/integrations/catalog"],
@@ -152,7 +152,7 @@ test("the opted-in Console host redirects legacy pages with their query and leav
         assert.equal(rule.permanent, false);
         const query = { focus: ["first", "second"], q: "a+b" };
         const result = prepareDestination({ destination: rule.destination, params, query, appendParamsToQuery: false });
-        assert.deepEqual({ ...result.parsedDestination.query }, query);
+        assert.deepEqual({ ...result.parsedDestination.query }, { ...query, ...Object.fromEntries(new URL(rule.destination).searchParams) });
       }
       const { LEGACY_RESOURCE_REDIRECTS } = require("./apps/console-v2/src/lib/legacy-routes.ts");
       for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS)) {

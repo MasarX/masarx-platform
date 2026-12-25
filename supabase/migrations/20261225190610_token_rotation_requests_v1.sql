@@ -78,7 +78,7 @@ ALTER TABLE public.token_rotation_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.token_rotation_requests FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.token_rotation_requests TO postgres;
 -- The browser has no grant on the table. The policy states the read rule of the functions below.
-CREATE POLICY token_rotation_requests_read ON public.token_rotation_requests FOR SELECT TO authenticated
+CREATE POLICY token_rotation_requests_read ON public.token_rotation_requests FOR SELECT TO authenticated, ui_rpc_executor
   USING (organization_id = (SELECT public.current_user_org_id())
     AND (SELECT public.current_user_scope_type()) = 'tenant'
     AND (SELECT public.user_has_capability_v1('token_rotation.read')));

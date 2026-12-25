@@ -63,16 +63,16 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ui_saved_view_defaults TO p
 
 -- The browser has no grant on the tables. These rows state the same rule as the functions below, so a later grant
 -- cannot open another person's view.
-CREATE POLICY ui_saved_views_own ON public.ui_saved_views FOR ALL TO authenticated
+CREATE POLICY ui_saved_views_own ON public.ui_saved_views FOR ALL TO authenticated, ui_rpc_executor
   USING (user_id = (SELECT auth.uid()) AND organization_id = (SELECT public.current_user_org_id()))
   WITH CHECK (user_id = (SELECT auth.uid()) AND organization_id = (SELECT public.current_user_org_id())
     AND NOT is_shared);
-CREATE POLICY ui_saved_views_shared ON public.ui_saved_views FOR SELECT TO authenticated
+CREATE POLICY ui_saved_views_shared ON public.ui_saved_views FOR SELECT TO authenticated, ui_rpc_executor
   USING (is_shared
     AND organization_id = (SELECT public.current_user_org_id())
     AND scope_type = (SELECT public.current_user_scope_type())
     AND scope_id IS NOT DISTINCT FROM (SELECT public.current_user_scope_id()));
-CREATE POLICY ui_saved_view_defaults_own ON public.ui_saved_view_defaults FOR ALL TO authenticated
+CREATE POLICY ui_saved_view_defaults_own ON public.ui_saved_view_defaults FOR ALL TO authenticated, ui_rpc_executor
   USING (user_id = (SELECT auth.uid())) WITH CHECK (user_id = (SELECT auth.uid()));
 -- Server jobs keep the usual row access. They have no grant on the tables either.
 CREATE POLICY ui_saved_views_service ON public.ui_saved_views FOR ALL TO service_role USING (true) WITH CHECK (true);
