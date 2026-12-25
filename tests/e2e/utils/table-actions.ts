@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { waitForPortalList } from "./portal-list";
 
 async function selectFirstOption(select: ReturnType<Page["locator"]>) {
   const values = await select.locator("option").evaluateAll((options) =>
@@ -289,6 +290,7 @@ export async function ensureBulkActionVisible(params: {
   testIdPrefix: string;
 }) {
   const { page, actionKey, testIdPrefix } = params;
+  await waitForPortalList(page, testIdPrefix);
   const bulkActionsTestIdPrefix = resolveBulkActionsTestIdPrefix(testIdPrefix);
   let container = page.locator(`[data-testid="${bulkActionsTestIdPrefix}"]`);
   if ((await container.count()) === 0) {

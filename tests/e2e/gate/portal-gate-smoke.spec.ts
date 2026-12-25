@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { loadDemoContext } from "../utils/demo-accounts";
 import { getPortalBasePath } from "../utils/base-paths";
 import { isStrictE2EEnv } from "../utils/env";

@@ -109,19 +109,11 @@ test.describe("portal workflow studio smoke", () => {
         return;
       }
 
-      const templatesPropertiesButton = page.getByRole("button", {
-        name: /Properties/i,
-      });
-      if (await templatesPropertiesButton.isVisible()) {
-        await templatesPropertiesButton.click({ timeout: 20_000 });
-        const columnsSearch = page.getByTestId("table-columns-search");
-        await expect(columnsSearch).toBeVisible({ timeout: 20_000 });
-
-        await templatesPropertiesButton.click({ timeout: 20_000 });
-        if (await columnsSearch.isVisible()) {
-          await page.keyboard.press("Escape");
-        }
-      }
+      await page.getByRole("button", { name: "Columns", exact: true }).click({ timeout: 20_000 });
+      const lastChanged = page.getByRole("menu").getByText("Last changed", { exact: true });
+      await expect(lastChanged).toBeVisible({ timeout: 20_000 });
+      await page.keyboard.press("Escape");
+      await expect(lastChanged).toBeHidden({ timeout: 20_000 });
 
       const { templateId } = await createWorkflowTemplateDraftViaUi({
         page,
