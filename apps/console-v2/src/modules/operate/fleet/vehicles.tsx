@@ -1453,7 +1453,7 @@ function AssignmentsTab({
           items: drivers as unknown as Array<Record<string, unknown>>,
           display: (r) => {
             const d = r as DriverRow;
-            return d.user_full_name ?? d.name ?? d.user_id ?? d.id;
+            return d.user_full_name ?? d.name ?? t('dispatch.driverFallback');
           },
           value: (r) => {
             const d = r as DriverRow;

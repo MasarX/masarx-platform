@@ -299,18 +299,18 @@ function resourceKeys(...values: Array<string | null | undefined>): string[] {
   );
 }
 
-function driverDisplayName(driver: DriverProfileRow): string {
+function driverDisplayName(driver: DriverProfileRow, t: Translate): string {
   return (
     driver.user_full_name ??
     driver.name ??
     driver.user_email ??
     driver.driver_code ??
-    driver.id
+    t('dispatch.driverFallback')
   );
 }
 
-function driverInitials(driver: DriverProfileRow): string {
-  const label = driverDisplayName(driver);
+function driverInitials(driver: DriverProfileRow, t: Translate): string {
+  const label = driverDisplayName(driver, t);
   const parts = label
     .split(/[\s.@_-]+/)
     .map((part) => part.trim())
@@ -484,8 +484,8 @@ export function DriversModule() {
     () =>
       ((driversQ.data?.rows ?? []) as DriverProfileRow[]).map((driver) => ({
         ...driver,
-        name: driverDisplayName(driver),
-        initials: driver.initials ?? driverInitials(driver),
+        name: driverDisplayName(driver, t),
+        initials: driver.initials ?? driverInitials(driver, t),
         license_number: driver.license_number ?? '—',
         license_class: driver.license_class ?? '—',
         license_expires_at: driver.license_expires_at ?? null,
@@ -497,7 +497,7 @@ export function DriversModule() {
         compliance_score:
           typeof driver.compliance_score === 'number' ? driver.compliance_score : null,
       })),
-    [driversQ.data?.rows],
+    [driversQ.data?.rows, t],
   );
   const driverRelationFilters = useMemo(
     () =>
@@ -1264,13 +1264,13 @@ function DriverDrawerBody({
     };
     return {
       ...displayMerged,
-      name: driverDisplayName(displayMerged),
-      initials: backend.initials ?? driver.initials ?? driverInitials(displayMerged),
+      name: driverDisplayName(displayMerged, t),
+      initials: backend.initials ?? driver.initials ?? driverInitials(displayMerged, t),
       license_number: backend.license_number ?? driver.license_number ?? '—',
       license_class: backend.license_class ?? driver.license_class ?? '—',
       license_expires_at: backend.license_expires_at ?? driver.license_expires_at ?? null,
     };
-  }, [driver, driverQ.data]);
+  }, [driver, driverQ.data, t]);
   const handleChanged = async () => {
     await Promise.all([
       driverQ.refetch(),

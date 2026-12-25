@@ -902,14 +902,14 @@ function WavesTab({
         mono: true,
         sortable: true,
         filterable: true,
-        searchText: (row: PickupWaveRow) => waveDisplayLabel(row, t),
+        searchText: (row: PickupWaveRow) => formatRunDisplayId(row.route_run_id || row.id),
         render: (_raw: unknown, row: PickupWaveRow) => phone ? (
             <PhoneRow
               title={<bdi>{row.branch_label}</bdi>}
               sub={<><bdi>{row.driver_label}</bdi> · {tCount('pickups.boxCount', row.total_box_count ?? 0)}</>}
               side={<LookupChip category="pickup_wave_status" value={row.status} />}
             />
-          ) : <bdi>{waveDisplayLabel(row, t)}</bdi>,
+          ) : <bdi>{formatRunDisplayId(row.route_run_id || row.id)}</bdi>,
       },
       { key: 'branch_label', label: t('pickups.columns.hub'), sortable: true, filterable: true },
       { key: 'driver_label', label: t('pickups.columns.driver'), sortable: true, filterable: true },

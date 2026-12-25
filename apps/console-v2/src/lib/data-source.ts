@@ -10443,9 +10443,9 @@ export function pickupRequestsSeed(): Record<string, unknown>[] {
 // (branch name, driver name) are deferred to G1 paired registry projection.
 export function pickupWavesSeed(): Record<string, unknown>[] {
   return [
-    { id: 'pwv_221', route_run_id: '00000000-0000-4000-8000-000000000221', branch_id: 'RUH-N', driver_user_id: 'Khalid Al-Otaibi', pickup_stop_count: 4, total_box_count: 67, status: 'in_progress' },
-    { id: 'pwv_220', route_run_id: '00000000-0000-4000-8000-000000000220', branch_id: 'RUH-S', driver_user_id: 'Tariq Al-Mutairi', pickup_stop_count: 3, total_box_count: 38, status: 'completed' },
-    { id: 'pwv_219', route_run_id: '00000000-0000-4000-8000-000000000219', branch_id: 'JED-N', driver_user_id: '', pickup_stop_count: 5, total_box_count: 88, status: 'planned' },
+    { id: 'pwv_221', route_run_id: '22100000-0000-4000-8000-000000000221', branch_id: 'RUH-N', driver_user_id: 'Khalid Al-Otaibi', pickup_stop_count: 4, total_box_count: 67, status: 'in_progress' },
+    { id: 'pwv_220', route_run_id: '22000000-0000-4000-8000-000000000220', branch_id: 'RUH-S', driver_user_id: 'Tariq Al-Mutairi', pickup_stop_count: 3, total_box_count: 38, status: 'completed' },
+    { id: 'pwv_219', route_run_id: '21900000-0000-4000-8000-000000000219', branch_id: 'JED-N', driver_user_id: '', pickup_stop_count: 5, total_box_count: 88, status: 'planned' },
   ];
 }
 // W17-3: `api.pickup_failures_list_v1` (line 350-…) returns `shipment_id,
