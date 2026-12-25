@@ -336,7 +336,7 @@ WITH r AS (
   INSERT INTO recipients (id, organization_id, client_id, name, phone_number, created_at, updated_at)
   SELECT gen_random_uuid(), organization_id, client_id, 'pgtap-reply-queue', recipient_phone, now(), now()
   FROM pgtap_comms_reply_queue_ids
-  ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL AND owner_sender_id IS NULL
+  ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL
   DO UPDATE SET updated_at = now()
   RETURNING id, client_id, organization_id
 ), s AS (

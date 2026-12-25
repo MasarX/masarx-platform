@@ -65,6 +65,13 @@ CREATE FUNCTION pg_temp.create_sql(p_metadata JSONB, p_extra TEXT DEFAULT '') RE
   SELECT format('SELECT api.ui_create_shipment_v1(p_metadata => %L::jsonb%s)', p_metadata, p_extra);
 $$;
 
+CREATE FUNCTION pg_temp.opt_outs(p_client UUID, p_phone TEXT) RETURNS BOOLEAN[] LANGUAGE sql AS $$
+  SELECT array_agg(COALESCE(p.opted_out, FALSE))
+    FROM public.recipients r
+    LEFT JOIN public.recipient_preferences p ON p.recipient_id = r.id AND p.channel = 'whatsapp'
+   WHERE r.client_id = p_client AND r.phone_number = p_phone;
+$$;
+
 CREATE FUNCTION pg_temp.portal_sender_shipment_create_checks()
 RETURNS SETOF TEXT
 LANGUAGE plpgsql
@@ -102,6 +109,8 @@ DECLARE
   v_before TEXT;
   v_rows INT;
   v_case RECORD;
+  v_shared UUID;
+  v_owned UUID;
 BEGIN
   v_base := jsonb_build_object(
     'recipient', jsonb_build_object('name', 'Recipient  One', 'phone', '0500004401', 'email', 'one@example.invalid'),
@@ -375,6 +384,60 @@ BEGIN
        LEFT JOIN public.recipient_channel_sessions session ON session.recipient_id = r.id AND session.channel = 'whatsapp'
       WHERE r.client_id = v_client AND r.phone_number = '+966500004401'),
     'opt-in and reply window apply to all recipient rows with the number');
+
+  -- 10. An opt-out holds for the number, whichever row it is recorded on and whichever row comes later.
+  RETURN NEXT is(
+    (SELECT array_agg(DISTINCT (owner_sender_id IS NULL) = (phone_number_normalized IS NOT NULL)) FROM public.recipients WHERE client_id = v_client),
+    ARRAY[TRUE], 'only client-wide rows hold the client-wide phone key');
+  PERFORM public.set_recipient_opt_out(v_recipient.id, 'whatsapp', TRUE);
+  RETURN NEXT is(pg_temp.opt_outs(v_client, '+966500004401'), ARRAY[TRUE, TRUE, TRUE, TRUE],
+    'an opt-out on one sender''s row reaches the shared row and the other senders');
+  PERFORM public.set_recipient_opt_out(v_recipient.id, 'whatsapp', FALSE);
+  SELECT id INTO v_shared FROM public.recipients WHERE client_id = v_client AND name = 'Shared recipient';
+  PERFORM public.set_recipient_opt_out(v_shared, 'WhatsApp', TRUE);
+  RETURN NEXT is(pg_temp.opt_outs(v_client, '+966500004401'), ARRAY[TRUE, TRUE, TRUE, TRUE],
+    'an opt-out on the shared row reaches every sender''s row');
+  RETURN NEXT ok(
+    (public.should_skip_outbound_call_for_opt_out('comms_whatsapp', v_ship.id, '{}'::jsonb)->>'skip')::BOOLEAN,
+    'a message for the sender''s shipment is held back');
+
+  INSERT INTO public.recipients (organization_id, client_id, name, phone_number, owner_sender_id)
+  VALUES (v_org, v_client, 'Owned first', '+966500004402', v_sender) RETURNING id INTO v_owned;
+  PERFORM public.set_recipient_opt_out(v_owned, 'whatsapp', TRUE);
+  INSERT INTO public.recipients (organization_id, client_id, name, phone_number)
+  VALUES (v_org, v_client, 'Shared later', '+966500004402') RETURNING id INTO v_shared;
+  INSERT INTO public.recipients (organization_id, client_id, name, phone_number, owner_sender_id)
+  VALUES (v_org, v_client, 'Sibling later', '+966500004402', v_sibling_sender),
+         (v_org, v_client, 'Moves to the number', '+966500004403', v_sibling_sender);
+  RETURN NEXT is(pg_temp.opt_outs(v_client, '+966500004402'), ARRAY[TRUE, TRUE, TRUE],
+    'shared and sibling rows added after an owned opt-out start opted out');
+  RETURN NEXT is(pg_temp.opt_outs(v_client, '+966500004403'), ARRAY[FALSE], 'another number is unaffected');
+  PERFORM public.set_recipient_opt_out((SELECT id FROM public.recipients WHERE client_id = v_client AND phone_number = '+966500004403'), 'whatsapp', FALSE);
+  UPDATE public.recipients SET phone_number = '+966500004402' WHERE client_id = v_client AND phone_number = '+966500004403';
+  RETURN NEXT is(pg_temp.opt_outs(v_client, '+966500004402'), ARRAY[TRUE, TRUE, TRUE, TRUE],
+    'a row whose phone changes to an opted-out number is opted out');
+
+  INSERT INTO public.recipients (organization_id, client_id, name, phone_number)
+  VALUES (v_org, v_client, 'Shared again', '+966500004402')
+  ON CONFLICT (client_id, phone_number_normalized) WHERE phone_number_normalized IS NOT NULL
+  DO UPDATE SET updated_at = now()
+  RETURNING id INTO v_owned;
+  RETURN NEXT is(v_owned, v_shared, 'the client-wide phone key still resolves to the one shared row');
+  RETURN NEXT throws_ok(
+    format('INSERT INTO public.recipients (organization_id, client_id, name, phone_number) VALUES (%L, %L, ''Duplicate'', ''+966500004402'')', v_org, v_client),
+    '23505', NULL, 'and still refuses a second shared row');
+
+  -- 11. A phone search finds shipments held by owned rows, inside the caller's scope only.
+  PERFORM pg_temp.act_as(v_operator);
+  RETURN NEXT ok(
+    ARRAY[v_ship.id, (v_sibling_result->>'shipment_id')::UUID, (v_operator_result->>'shipment_id')::UUID]
+      <@ public.ui_search_shipment_identifier_ids_v1(ARRAY['+966 50 000 4401']),
+    'staff find shared and sender-owned recipients by phone');
+  PERFORM pg_temp.act_as(v_sibling_user);
+  RETURN NEXT ok(
+    public.ui_search_shipment_identifier_ids_v1(ARRAY['+966500004401']) @> ARRAY[(v_sibling_result->>'shipment_id')::UUID]
+      AND NOT public.ui_search_shipment_identifier_ids_v1(ARRAY['+966500004401']) @> ARRAY[v_ship.id],
+    'a sender finds its own shipment by phone and not another sender''s');
 END;
 $test$;
 

@@ -273,7 +273,7 @@ REVOKE ALL ON FUNCTION public.shipment_import_execute_own_row_v1(public.tabular_
 -- 3) Wire the helpers into the current importer functions.
 -------------------------------------------------------------------------------
 
-CREATE FUNCTION pg_temp.replace_in_function(p_signature TEXT, p_before TEXT, p_after TEXT)
+CREATE OR REPLACE FUNCTION pg_temp.replace_in_function(p_signature TEXT, p_before TEXT, p_after TEXT)
 RETURNS VOID
 LANGUAGE plpgsql
 AS $function$
@@ -447,7 +447,5 @@ SELECT pg_temp.replace_in_function('public.tabular_import_write_shipment_v1(json
   END IF;
 
   IF v_shipment_id IS NULL AND v_client IS NOT NULL THEN$after$);
-
-DROP FUNCTION pg_temp.replace_in_function(TEXT, TEXT, TEXT);
 
 COMMIT;

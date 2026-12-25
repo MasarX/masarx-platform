@@ -108,6 +108,8 @@ $grant_shipment_create$;
 -------------------------------------------------------------------------------
 -- 2) Recipients entered for one sender stay that sender's.
 --    The client-wide phone match would hand a sender the name and email another sender recorded.
+--    phone_number_normalized stays the client-wide match key, unique per client, so it is NULL on a
+--    sender's own rows. Code that must see every row for a number compares normalize_phone_number(phone_number).
 -------------------------------------------------------------------------------
 
 ALTER TABLE public.recipients
@@ -116,14 +118,28 @@ ALTER TABLE public.recipients
 COMMENT ON COLUMN public.recipients.owner_sender_id
   IS 'Sender that entered this recipient while creating a shipment. NULL for recipients shared by the whole client.';
 
-CREATE UNIQUE INDEX uq_recipients_client_phone_shared
-  ON public.recipients (client_id, phone_number_normalized)
-  WHERE phone_number_normalized IS NOT NULL AND owner_sender_id IS NULL;
-DROP INDEX public.uq_recipients_client_phone_number_normalized;
+CREATE OR REPLACE FUNCTION public.recipients_set_phone_normalized_trg()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $function$
+BEGIN
+  NEW.phone_number_normalized := CASE
+    WHEN NEW.owner_sender_id IS NULL THEN public.normalize_phone_number(NEW.phone_number)
+  END;
+  RETURN NEW;
+END;
+$function$;
 
-CREATE INDEX idx_recipients_client_phone_owner
-  ON public.recipients (client_id, phone_number_normalized, owner_sender_id)
-  WHERE phone_number_normalized IS NOT NULL;
+CREATE OR REPLACE TRIGGER trg_recipients_set_phone_normalized
+BEFORE INSERT OR UPDATE OF phone_number, owner_sender_id ON public.recipients
+FOR EACH ROW
+EXECUTE FUNCTION public.recipients_set_phone_normalized_trg();
+
+COMMENT ON COLUMN public.recipients.phone_number_normalized
+  IS 'Digits of phone_number for recipients shared by the whole client; NULL when owner_sender_id is set.';
+
+CREATE INDEX idx_recipients_any_phone
+  ON public.recipients (public.normalize_phone_number(phone_number), client_id);
 CREATE INDEX idx_recipients_owner_sender
   ON public.recipients (owner_sender_id)
   WHERE owner_sender_id IS NOT NULL;
@@ -135,23 +151,39 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path TO public, extensions, pg_temp
 AS $function$
+DECLARE
+  v_number CONSTANT TEXT := public.normalize_phone_number(NEW.phone_number);
 BEGIN
+  -- Waits for an opt-out in progress on the number, and makes a later one wait for this row.
+  PERFORM 1
+     FROM public.recipients r
+    WHERE r.client_id = NEW.client_id
+      AND public.normalize_phone_number(r.phone_number) = v_number
+      AND r.id <> NEW.id
+    ORDER BY r.id
+      FOR SHARE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
   INSERT INTO public.recipient_preferences (recipient_id, channel, is_primary, language, opted_out, opted_out_at)
   SELECT DISTINCT ON (p.channel) NEW.id, p.channel, FALSE, NEW.preferred_language, TRUE, p.opted_out_at
     FROM public.recipients r
     JOIN public.recipient_preferences p ON p.recipient_id = r.id AND p.opted_out
    WHERE r.client_id = NEW.client_id
-     AND r.phone_number_normalized = NEW.phone_number_normalized
+     AND public.normalize_phone_number(r.phone_number) = v_number
      AND r.id <> NEW.id
    ORDER BY p.channel, p.opted_out_at DESC NULLS LAST
-  ON CONFLICT (recipient_id, channel) DO NOTHING;
+  ON CONFLICT (recipient_id, channel) DO UPDATE
+  SET opted_out = TRUE, opted_out_at = EXCLUDED.opted_out_at, updated_at = now()
+  WHERE NOT recipient_preferences.opted_out;
 
   INSERT INTO public.recipient_channel_sessions (recipient_id, channel, last_inbound_at)
   SELECT NEW.id, session.channel, max(session.last_inbound_at)
     FROM public.recipients r
     JOIN public.recipient_channel_sessions session ON session.recipient_id = r.id
    WHERE r.client_id = NEW.client_id
-     AND r.phone_number_normalized = NEW.phone_number_normalized
+     AND public.normalize_phone_number(r.phone_number) = v_number
      AND r.id <> NEW.id
    GROUP BY session.channel
   ON CONFLICT (recipient_id, channel) DO NOTHING;
@@ -161,8 +193,8 @@ $function$;
 REVOKE ALL ON FUNCTION public.recipients_copy_channel_state_trg() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE TRIGGER trg_recipients_copy_channel_state
-AFTER INSERT ON public.recipients
-FOR EACH ROW WHEN (NEW.phone_number_normalized IS NOT NULL)
+AFTER INSERT OR UPDATE OF phone_number ON public.recipients
+FOR EACH ROW
 EXECUTE FUNCTION public.recipients_copy_channel_state_trg();
 
 DO $patch$
@@ -172,7 +204,18 @@ DECLARE
 BEGIN
   FOR v_patch IN
     SELECT * FROM (VALUES
-      ('public.set_recipient_opt_out(uuid,text,boolean)',
+      ('public.set_recipient_opt_out(uuid,text,boolean)', 1,
+       '  v_language := COALESCE(v_language, ''en'');',
+       E'  v_language := COALESCE(v_language, ''en'');\n\n'
+       '  PERFORM 1\n'
+       '     FROM public.recipients target\n'
+       '     JOIN public.recipients same_number\n'
+       '       ON same_number.client_id = target.client_id\n'
+       '      AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)\n'
+       '    WHERE target.id = p_recipient_id\n'
+       '    ORDER BY same_number.id\n'
+       '      FOR NO KEY UPDATE OF same_number;'),
+      ('public.set_recipient_opt_out(uuid,text,boolean)', 1,
        E'    updated_at = now();\nEND;',
        E'    updated_at = now();\n\n'
        '  -- The same number can have a client-wide row and one per sender.\n'
@@ -182,12 +225,12 @@ BEGIN
        '    FROM public.recipients target\n'
        '    JOIN public.recipients same_number\n'
        '      ON same_number.client_id = target.client_id\n'
-       '     AND same_number.phone_number_normalized = target.phone_number_normalized\n'
+       '     AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)\n'
        '     AND same_number.id <> target.id\n'
        '   WHERE target.id = p_recipient_id\n'
        '  ON CONFLICT (recipient_id, channel) DO UPDATE\n'
        '  SET opted_out = EXCLUDED.opted_out, opted_out_at = EXCLUDED.opted_out_at, updated_at = now();\nEND;'),
-      ('public.touch_recipient_channel_session(uuid,text,timestamptz)',
+      ('public.touch_recipient_channel_session(uuid,text,timestamptz)', 1,
        E'      updated_at = v_now;\nEND;',
        E'      updated_at = v_now;\n\n'
        '  -- The same number can have a client-wide row and one per sender.\n'
@@ -196,7 +239,7 @@ BEGIN
        '    FROM public.recipients target\n'
        '    JOIN public.recipients same_number\n'
        '      ON same_number.client_id = target.client_id\n'
-       '     AND same_number.phone_number_normalized = target.phone_number_normalized\n'
+       '     AND public.normalize_phone_number(same_number.phone_number) = public.normalize_phone_number(target.phone_number)\n'
        '     AND same_number.id <> target.id\n'
        '   WHERE target.id = p_recipient_id\n'
        '  ON CONFLICT (recipient_id, channel) DO UPDATE\n'
@@ -205,17 +248,31 @@ BEGIN
        '        EXCLUDED.last_inbound_at\n'
        '      ),\n'
        '      updated_at = v_now;\nEND;'),
-      -- Client-wide intake keeps matching client-wide recipients only.
-      ('public.ui_create_manual_shipment_intake_v1(jsonb)',
-       '       AND r.phone_number_normalized = v_new_recipient_phone_normalized',
-       E'       AND r.phone_number_normalized = v_new_recipient_phone_normalized\n       AND r.owner_sender_id IS NULL'),
-      ('workflow_handlers.process_api_gateway_shipment_create_v1(public.outbound_calls,jsonb,public.api_gateway_requests,public.api_routes)',
+      -- Messages and searches by number reach every row for it. The oldest row keeps an open reply session.
+      ('public.enqueue_comms_whatsapp(uuid,text,text,uuid,uuid,jsonb)', 1,
+       'AND phone_number_normalized = v_recipient_norm',
+       'AND public.normalize_phone_number(phone_number) = v_recipient_norm'),
+      ('public.send_comms_reply_core_impl(uuid,uuid,jsonb,uuid)', 1,
+       E'AND phone_number_normalized = v_recipient\n         ORDER BY created_at DESC\n',
+       E'AND public.normalize_phone_number(phone_number) = v_recipient\n         ORDER BY created_at, id\n'),
+      ('public.send_comms_reply_core_impl(uuid,uuid,jsonb,uuid)', 2,
+       'AND r.phone_number_normalized = v_recipient',
+       'AND public.normalize_phone_number(r.phone_number) = v_recipient'),
+      ('public.ui_search_shipment_identifier_ids_v1(text[])', 1,
+       'AND r.phone_number_normalized = nq.phone_normalized',
+       'AND public.normalize_phone_number(r.phone_number) = nq.phone_normalized'),
+      -- Client-wide intake that compares phone_number itself keeps to client-wide recipients.
+      ('workflow_handlers.execute_logistics_customer_migration_v1(public.workflow_run_steps,public.workflow_runs,jsonb)', 1,
+       'AND r.phone_number = v_phone_number',
+       E'AND r.phone_number = v_phone_number\n              AND r.owner_sender_id IS NULL'),
+      ('workflow_handlers.process_api_gateway_shipment_create_v1(public.outbound_calls,jsonb,public.api_gateway_requests,public.api_routes)', 1,
        E'    WHERE client_id = v_client\n      AND organization_id = v_org\n      AND (\n        phone_number = v_recipient_phone_e164',
        E'    WHERE client_id = v_client\n      AND organization_id = v_org\n      AND owner_sender_id IS NULL\n      AND (\n        phone_number = v_recipient_phone_e164')
-    ) AS patches(signature, before_text, after_text)
+    ) AS patches(signature, expected, before_text, after_text)
   LOOP
     v_definition := pg_get_functiondef(v_patch.signature::regprocedure);
-    IF (length(v_definition) - length(replace(v_definition, v_patch.before_text, ''))) <> length(v_patch.before_text) THEN
+    IF (length(v_definition) - length(replace(v_definition, v_patch.before_text, '')))
+       <> v_patch.expected * length(v_patch.before_text) THEN
       RAISE EXCEPTION 'recipient phone lookup changed in %', v_patch.signature;
     END IF;
     EXECUTE replace(v_definition, v_patch.before_text, v_patch.after_text);
@@ -378,7 +435,7 @@ BEGIN
       (1,
        E'      SELECT r.id\n        INTO v_recipient_id\n        FROM public.recipients r\n       WHERE r.client_id = v_client\n         AND r.phone_number_normalized = v_recipient_phone_normalized\n       ORDER BY',
        E'      -- A sender''s own entry is reused only when it says the same thing.\n'
-       '      SELECT r.id\n        INTO v_recipient_id\n        FROM public.recipients r\n       WHERE r.client_id = v_client\n         AND r.phone_number_normalized = v_recipient_phone_normalized\n'
+       '      SELECT r.id\n        INTO v_recipient_id\n        FROM public.recipients r\n       WHERE r.client_id = v_client\n         AND public.normalize_phone_number(r.phone_number) = v_recipient_phone_normalized\n'
        '         AND r.owner_sender_id IS NOT DISTINCT FROM v_owner_sender\n'
        '         AND (v_owner_sender IS NULL OR (\n'
        '           r.name = v_recipient_name AND r.email IS NOT DISTINCT FROM v_recipient_email\n'
@@ -389,9 +446,6 @@ BEGIN
       (1,
        E'        ''pending'',\n        v_recipient_email\n      )',
        E'        ''pending'',\n        v_recipient_email,\n        v_owner_sender\n      )'),
-      (1,
-       E'         WHERE r.client_id = v_client\n           AND r.phone_number_normalized = v_recipient_phone_normalized\n         ORDER BY',
-       E'         WHERE r.client_id = v_client\n           AND r.phone_number_normalized = v_recipient_phone_normalized\n           AND r.owner_sender_id IS NULL\n         ORDER BY'),
       (1,
        E'    UPDATE public.shipments\n       SET recipient_id = COALESCE(',
        E'    IF v_reject_existing AND v_operation IN (''reused'', ''reused_client_reference'') THEN\n'
