@@ -145,6 +145,26 @@ describe('RoutePlansModule', () => {
     });
   });
 
+  it('selects every due shipment for the new plan at once', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(supabase, 'rpc').mockResolvedValue(
+      ['a', 'b'].map((id, index) => ({
+        shipment_id: `shp_test_${id}`,
+        client_id: 'client_test',
+        tracking_number: `TEST-${id}`,
+        sequence_order: index + 1,
+      })),
+    );
+    renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
+    await user.click(await screen.findByRole('button', { name: /New plan/ }));
+    const all = await screen.findByRole('checkbox', { name: 'Select all shipments' });
+    await user.click(all);
+    expect(all).toBeChecked();
+    expect(screen.getByText('Shipments to plan (2 selected)')).toBeInTheDocument();
+    await user.click(all);
+    expect(screen.getByText('Shipments to plan (0 selected)')).toBeInTheDocument();
+  });
+
   it('bulk action bar exposes the 4 lifecycle actions when rows are selected', async () => {
     const user = userEvent.setup();
     renderWithProviders(<RoutePlansModule />, { capabilities: ['all'] });
