@@ -49,6 +49,9 @@ const capabilityLabelsEn = {
   console_metadata: {
     read: "console metadata read",
   },
+  customer_shipment_changes: {
+    request: "requesting shipment changes",
+  },
   devices: {
     write: "device management",
   },
@@ -164,6 +167,7 @@ const capabilityLabelsEn = {
     write: "settlement update",
   },
   shipments: {
+    create: "shipment creation",
     read: "shipment access",
     write: "shipment update",
   },

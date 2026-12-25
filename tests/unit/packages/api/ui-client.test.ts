@@ -27,6 +27,22 @@ describe("UI edge client response handling", () => {
     }));
   });
 
+  test("shipment create sends recipient and cod only when given", async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { status: "shipment_created" }, error: null });
+    const client = createUiClientFromSupabase({ rpc } as unknown as SupabaseClient);
+    const recipient = { name: "Recipient One", phone: "0500004401" };
+    const cod = { amount: 150.5 };
+
+    await client.createShipment({ clientReferenceNumber: "ORDER-1", recipient, cod, destinationAddress: { line1: "7", city: "Riyadh" } });
+    await client.createShipment({ metadata: { note: "kept" } });
+
+    expect(rpc).toHaveBeenNthCalledWith(1, "ui_create_shipment_v1", expect.objectContaining({
+      p_client_reference_number: "ORDER-1",
+      p_metadata: { recipient, cod, destination_address: { line1: "7", city: "Riyadh" } },
+    }));
+    expect(rpc).toHaveBeenNthCalledWith(2, "ui_create_shipment_v1", expect.objectContaining({ p_metadata: { note: "kept" } }));
+  });
+
   afterEach(() => jest.restoreAllMocks());
 
   test.each([401, 503])("rejects HTTP %s with a non-JSON response", async (status) => {
