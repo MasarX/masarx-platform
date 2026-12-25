@@ -1,22 +1,13 @@
-// integrations/plugin-studio.tsx — 4-stage authoring loop for integration plugins.
+// integrations/plugin-studio.tsx: adds an integration plugin in four guided steps.
 //
-// CLAIM-INTEGRATIONS-WORKFLOWS-WIRING (Wave 12 W12-2 — INTEGRATIONS P0 #3
-// closure): the `integration-plugin-studio` edge function exposes 4 endpoints
-// (parse → infer → preview → save) which the operator walks through to onboard
-// a new integration plugin from a curl command, OpenAPI document, or webhook
-// sample payload.
-//
-// Backed by:
-//   - supabase/functions/integration-plugin-studio/index.ts (edge fn SSOT)
-//   - api.plugin_studio_parse_v1 / infer / preview / save (data-source seam)
-//   - capability gates: integration_plugins.write (Parse/Infer/Save buttons),
-//     mappings.write (Preview/Save for tabular/webhook artifacts),
-//     integration_plugins.write (Save when artifact=integration_plugin)
-//
-// Each stage's output feeds the next stage's input, so the `normalized_contract`
-// flows through unchanged once produced; `mapping_config` accumulates edits
-// from the operator between Infer and Preview; `review` (diagnostics + save
-// modes) gates the Save button — blocking diagnostics make Save fail-closed.
+// The `integration-plugin-studio` edge function has 4 endpoints: parse, infer, preview, save.
+// Each step runs its own call when the user moves on, and shows the result beside the input:
+//   1 Paste a sample   -> parse, then infer
+//   2 Match the fields -> infer again on request, then preview
+//   3 Preview          -> preview again on request; blocking review items stop the flow
+//   4 Save             -> save, then read the saved plugin back from the catalog
+// Every call needs integration_plugins.write. After parse the source text is redacted, and
+// only the redacted text is sent to the later calls.
 
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
@@ -24,17 +15,31 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { KvGrid } from '@/components/KvGrid';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
 import * as api from '@/lib/api';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
-import {
-  redactIntegrationSourceTextForDisplay,
-} from './secret-redaction';
+import { redactIntegrationSecretText, redactIntegrationSourceTextForDisplay } from './secret-redaction';
 import { fill, useI18n } from '@/lib/i18n';
+import { GuidedStep, GuidedSteps } from './GuidedSteps';
+import { MatchedFields, ReviewItems } from './PluginStudioPanels';
 
-type Stage = 'idle' | 'parsing' | 'parsed' | 'inferring' | 'inferred' | 'previewing' | 'previewed' | 'saving' | 'saved' | 'error';
+const M = 'integrationsPluginStudio.pluginStudioModule';
+const K = 'integrationsPluginStudio.guided';
+
+type Stage =
+  | 'idle'
+  | 'parsing'
+  | 'parsed'
+  | 'inferring'
+  | 'inferred'
+  | 'previewing'
+  | 'previewed'
+  | 'saving'
+  | 'saved'
+  | 'error';
 
 interface StudioSourceTypeRow {
   value: string;
@@ -77,9 +82,16 @@ function studioText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+/** Drops the leading system code (`edge.some_service.failed: `) and any secret from an error. */
+function studioErrorText(err: unknown, fallback: string): string {
+  const message = (err as Error)?.message;
+  if (!message) return fallback;
+  return redactIntegrationSecretText(message.replace(/^[a-z0-9_]+(\.[a-z0-9_]+)+:\s*/i, '')) || fallback;
+}
+
 function studioRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : {};
 }
 
@@ -96,10 +108,10 @@ function savedPluginResourceFromSaveResult(
     pluginId: studioText(result.plugin_id),
     pluginVersionId: studioText(result.plugin_version_id) ?? studioText(result.version_id),
     reportId:
-      studioText(report.mapping_operation_report_id)
-      ?? studioText(report.operation_report_id)
-      ?? studioText(report.report_id)
-      ?? studioText(report.id),
+      studioText(report.mapping_operation_report_id) ??
+      studioText(report.operation_report_id) ??
+      studioText(report.report_id) ??
+      studioText(report.id),
     workflowMode: studioText(workflowBinding.mode),
     workflowIntent: studioText(workflowBinding.intent),
     workflowTemplateName: studioText(workflowBinding.template_name),
@@ -109,7 +121,9 @@ function savedPluginResourceFromSaveResult(
 function normalizeLookupOrder<T extends { value: string; label?: string; rank?: number }>(rows: T[]): T[] {
   return [...rows]
     .filter((row) => row.value)
-    .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || (a.label ?? a.value).localeCompare(b.label ?? b.value));
+    .sort(
+      (a, b) => (a.rank ?? 999) - (b.rank ?? 999) || (a.label ?? a.value).localeCompare(b.label ?? b.value),
+    );
 }
 // Cycle E P1 #12 closure (AGENTS.md §2 ZERO HARDCODING + §4 SSOT): the
 // source-type taxonomy (curl/openapi/webhook_sample/manual) and the
@@ -126,7 +140,7 @@ type SourceType = string;
 type PluginKind = string;
 
 export function PluginStudioModule() {
-  const { t, tCount } = useI18n();
+  const { t, tCount, fmtNumber } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const identity = useIdentity();
@@ -158,8 +172,7 @@ export function PluginStudioModule() {
     return normalizeLookupOrder((api.getLookups('plugin_studio_source_type') ?? []) as StudioSourceTypeRow[]);
   }, [sourceTypeLookupQuery.data]);
   const defaultSourceType = sourceTypeRows[0]?.value ?? '';
-  const defaultSample =
-    (sourceTypeRows.find((r) => r.value === defaultSourceType)?.metadata?.sample) ?? '';
+  const defaultSample = sourceTypeRows.find((r) => r.value === defaultSourceType)?.metadata?.sample ?? '';
   const [sourceType, setSourceType] = useState<SourceType>(defaultSourceType);
   const [sourceText, setSourceText] = useState<string>(defaultSample);
   // pluginKind taxonomy — the studio's semantic 'api' (outbound) vs
@@ -174,11 +187,12 @@ export function PluginStudioModule() {
     if (liveRows.length > 0) return liveRows;
     return normalizeLookupOrder((api.getLookups('plugin_studio_plugin_kind') ?? []) as StudioPluginKindRow[]);
   }, [pluginKindLookupQuery.data]);
-  const defaultPluginKind =
-    pluginKindRows.find((r) => r.is_default)?.value ?? '';
+  const defaultPluginKind = pluginKindRows.find((r) => r.is_default)?.value ?? '';
   const [pluginKind, setPluginKind] = useState<PluginKind>(defaultPluginKind);
   const [pluginName, setPluginName] = useState<string>('');
 
+  const [step, setStep] = useState(0);
+  const [moved, setMoved] = useState(false);
   const [stage, setStage] = useState<Stage>('idle');
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
@@ -193,11 +207,10 @@ export function PluginStudioModule() {
   useEffect(() => {
     if (!sourceType && defaultSourceType) {
       setSourceType(defaultSourceType);
+      // Only with the first source type, so a cleared box stays empty for the next paste.
+      setSourceText((current) => current || defaultSample);
     }
-    if (!sourceText && defaultSample) {
-      setSourceText(defaultSample);
-    }
-  }, [defaultSample, defaultSourceType, sourceText, sourceType]);
+  }, [defaultSample, defaultSourceType, sourceType]);
 
   useEffect(() => {
     if (!pluginKind && defaultPluginKind) {
@@ -208,12 +221,9 @@ export function PluginStudioModule() {
   const artifact: api.PluginStudioArtifact = 'integration_plugin';
   const blockingCount = review?.review_summary?.blocking_count ?? 0;
   const recommendedSaveMode = saveModes?.recommended ?? null;
-  const savedResource = useMemo(
-    () => savedPluginResourceFromSaveResult(saveResult),
-    [saveResult],
-  );
+  const savedResource = useMemo(() => savedPluginResourceFromSaveResult(saveResult), [saveResult]);
 
-  function buildSourcePayload(): unknown {
+  function buildSourcePayload(text: string = sourceText): unknown {
     // Cycle F-R Integrations P1-1 closure (AGENTS.md §2 ZERO HARDCODING +
     // §4 SSOT): wrap/parse behavior reads from the canonical
     // `plugin_studio_source_type[<sourceType>].metadata.payload_mode`
@@ -223,19 +233,19 @@ export function PluginStudioModule() {
     const sourceTypeRow = sourceTypeRows.find((r) => r.value === sourceType);
     const payloadMode = sourceTypeRow?.metadata?.payload_mode;
     if (payloadMode === 'wrap_curl') {
-      return { curl: sourceText };
+      return { curl: text };
     }
     if (payloadMode === 'parse_json') {
       try {
-        return JSON.parse(sourceText);
+        return JSON.parse(text);
       } catch {
         // Fall through — the edge fn surfaces a structured parse error.
-        return sourceText;
+        return text;
       }
     }
     // Fail-loud: missing canonical payload_mode → surface raw text so the
     // edge fn returns a structured error and operators see the seed gap.
-    return sourceText;
+    return text;
   }
 
   function resetDownstream() {
@@ -261,9 +271,7 @@ export function PluginStudioModule() {
       'mapping_operation_reports',
     ];
     await Promise.all(
-      resources.map((resource) =>
-        queryClient.invalidateQueries({ queryKey: ['list', resource] }),
-      ),
+      resources.map((resource) => queryClient.invalidateQueries({ queryKey: ['list', resource] })),
     );
     const requestedAt = new Date().toISOString();
     if (!resource.pluginId) {
@@ -301,19 +309,16 @@ export function PluginStudioModule() {
         page_size: 50,
       }),
     ]);
-    const plugin =
-      pluginResult.status === 'fulfilled' ? pluginResult.value : null;
-    const directory =
-      directoryResult.status === 'fulfilled' ? directoryResult.value : null;
-    const versions =
-      versionsResult.status === 'fulfilled' ? versionsResult.value.rows ?? [] : [];
+    const plugin = pluginResult.status === 'fulfilled' ? pluginResult.value : null;
+    const directory = directoryResult.status === 'fulfilled' ? directoryResult.value : null;
+    const versions = versionsResult.status === 'fulfilled' ? (versionsResult.value.rows ?? []) : [];
     const version = resource.pluginVersionId
-      ? versions.find((row) => row.id === resource.pluginVersionId) ?? null
+      ? (versions.find((row) => row.id === resource.pluginVersionId) ?? null)
       : null;
     const error =
       [pluginResult, directoryResult, versionsResult]
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-        .map((result) => result.reason instanceof Error ? result.reason.message : String(result.reason))
+        .map((result) => studioErrorText(result.reason, t(`${M}.catalogConfirmationPending`)))
         .join(' | ') || null;
     setCatalogReadback({
       pluginId: resource.pluginId,
@@ -323,8 +328,7 @@ export function PluginStudioModule() {
       versionVisible: Boolean(version),
       pluginStatus: studioText(plugin?.status),
       directoryStatus:
-        studioText(directory?.latest_version_status)
-        ?? studioText(directory?.active_version_status),
+        studioText(directory?.latest_version_status) ?? studioText(directory?.active_version_status),
       versionStatus: studioText(version?.status),
       requestedAt,
       error,
@@ -343,8 +347,8 @@ export function PluginStudioModule() {
     navigate({ to: '/integrations/catalog' });
   }
 
-  async function runParse() {
-    if (!ensureStudioBackend(t('integrationsPluginStudio.pluginStudioModule.parseBlocked'))) return;
+  async function runParse(): Promise<{ contract: api.PluginStudioNormalizedContract; text: string } | null> {
+    if (!ensureStudioBackend(t('integrationsPluginStudio.pluginStudioModule.parseBlocked'))) return null;
     const sourcePayload = buildSourcePayload();
     const safeSourceText = redactIntegrationSourceTextForDisplay(sourceText);
     setStage('parsing');
@@ -365,19 +369,35 @@ export function PluginStudioModule() {
       setContract(res.normalized_contract);
       setMappingSuggestion(res.mapping_suggestion);
       setStage('parsed');
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.parsedContract'), { plugin_kind: String(res.normalized_contract.plugin_kind) }), 'good');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.parsedContract'), {
+          plugin_kind: kindText(String(res.normalized_contract.plugin_kind)),
+        }),
+        'good',
+      );
+      return { contract: res.normalized_contract, text: safeSourceText };
     } catch (err) {
       if (safeSourceText !== sourceText) setSourceText(safeSourceText);
-      const message = (err as Error)?.message ?? t('integrationsPluginStudio.pluginStudioModule.parseFailedNoDetail');
+      const message = studioErrorText(
+        err,
+        t('integrationsPluginStudio.pluginStudioModule.parseFailedNoDetail'),
+      );
       setErrMsg(message);
       setStage('error');
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.parseFailed'), { message: String(message) }), 'danger');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.parseFailed'), { message: String(message) }),
+        'danger',
+      );
+      return null;
     }
   }
 
-  async function runInfer() {
+  async function runInfer(
+    parsed: api.PluginStudioNormalizedContract | null = contract,
+    text: string = sourceText,
+  ) {
     if (!ensureStudioBackend(t('integrationsPluginStudio.pluginStudioModule.inferBlocked'))) return;
-    if (!contract) {
+    if (!parsed) {
       pushToast(t('integrationsPluginStudio.pluginStudioModule.runParseFirst'), 'warn');
       return;
     }
@@ -387,9 +407,9 @@ export function PluginStudioModule() {
     try {
       const res = await api.plugin_studio_infer_v1({
         source_type: sourceType,
-        source_payload: buildSourcePayload(),
-        normalized_contract: contract,
-        plugin_kind: contract.plugin_kind,
+        source_payload: buildSourcePayload(text),
+        normalized_contract: parsed,
+        plugin_kind: parsed.plugin_kind,
         organization_id: activeOrganizationId,
       });
       setContract(res.normalized_contract);
@@ -397,22 +417,31 @@ export function PluginStudioModule() {
       setOutboundSuggestions(res.outbound_suggestions);
       setStage('inferred');
       const fieldCount = Array.isArray((res.mapping_suggestion as { fields?: unknown[] }).fields)
-        ? ((res.mapping_suggestion as { fields: unknown[] }).fields.length)
+        ? (res.mapping_suggestion as { fields: unknown[] }).fields.length
         : 0;
-      pushToast(tCount('integrationsPluginStudio.pluginStudioModule.inferredMappingField', fieldCount), 'good');
+      pushToast(
+        tCount('integrationsPluginStudio.pluginStudioModule.inferredMappingField', fieldCount),
+        'good',
+      );
     } catch (err) {
-      const message = (err as Error)?.message ?? t('integrationsPluginStudio.pluginStudioModule.inferFailedNoDetail');
+      const message = studioErrorText(
+        err,
+        t('integrationsPluginStudio.pluginStudioModule.inferFailedNoDetail'),
+      );
       setErrMsg(message);
       setStage('error');
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.inferFailed'), { message: String(message) }), 'danger');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.inferFailed'), { message: String(message) }),
+        'danger',
+      );
     }
   }
 
-  async function runPreview() {
-    if (!ensureStudioBackend(t('integrationsPluginStudio.pluginStudioModule.previewBlocked'))) return;
+  async function runPreview(): Promise<boolean> {
+    if (!ensureStudioBackend(t('integrationsPluginStudio.pluginStudioModule.previewBlocked'))) return false;
     if (!contract || !mappingSuggestion) {
       pushToast(t('integrationsPluginStudio.pluginStudioModule.runParseInferFirst'), 'warn');
-      return;
+      return false;
     }
     setStage('previewing');
     setErrMsg(null);
@@ -435,15 +464,26 @@ export function PluginStudioModule() {
         fill(t('integrationsPluginStudio.pluginStudioModule.previewBlockingWarningCoercion'), {
           blocking: String(blocking),
           warning_count: String(res.review.review_summary.warning_count),
-          coercions: tCount('integrationsPluginStudio.pluginStudioModule.coercionCount', res.review.review_summary.coercion_count),
+          coercions: tCount(
+            'integrationsPluginStudio.pluginStudioModule.coercionCount',
+            res.review.review_summary.coercion_count,
+          ),
         }),
         tone,
       );
+      return true;
     } catch (err) {
-      const message = (err as Error)?.message ?? t('integrationsPluginStudio.pluginStudioModule.previewFailedNoDetail');
+      const message = studioErrorText(
+        err,
+        t('integrationsPluginStudio.pluginStudioModule.previewFailedNoDetail'),
+      );
       setErrMsg(message);
       setStage('error');
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.previewFailed'), { message: String(message) }), 'danger');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.previewFailed'), { message: String(message) }),
+        'danger',
+      );
+      return false;
     }
   }
 
@@ -454,7 +494,10 @@ export function PluginStudioModule() {
       return;
     }
     if (blockingCount > 0) {
-      pushToast(tCount('integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReview', blockingCount), 'danger');
+      pushToast(
+        tCount('integrationsPluginStudio.pluginStudioModule.cannotSaveBlockingReview', blockingCount),
+        'danger',
+      );
       return;
     }
     if (!recommendedSaveMode) {
@@ -480,24 +523,75 @@ export function PluginStudioModule() {
       setSaveResult(res);
       setStage('saved');
       void refreshSavedPluginCatalog(saved);
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.savedMode'), { save_mode: String(res.save_mode) }), 'good');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.savedMode'), {
+          save_mode: saveModeText(res.save_mode),
+        }),
+        'good',
+      );
     } catch (err) {
-      const message = (err as Error)?.message ?? t('integrationsPluginStudio.pluginStudioModule.saveFailedNoDetail');
+      const message = studioErrorText(
+        err,
+        t('integrationsPluginStudio.pluginStudioModule.saveFailedNoDetail'),
+      );
       setErrMsg(message);
       setStage('error');
-      pushToast(fill(t('integrationsPluginStudio.pluginStudioModule.saveFailed'), { message: String(message) }), 'danger');
+      pushToast(
+        fill(t('integrationsPluginStudio.pluginStudioModule.saveFailed'), { message: String(message) }),
+        'danger',
+      );
     }
   }
 
-  const stageChips = useMemo(() => {
-    const order: Array<{ key: string; label: string; reached: boolean; current: boolean }> = [
-      { key: 'parse', label: '1 · Parse', reached: !!contract, current: stage === 'parsing' },
-      { key: 'infer', label: '2 · Infer', reached: !!outboundSuggestions.length || (!!mappingSuggestion && stage !== 'parsed' && stage !== 'parsing'), current: stage === 'inferring' },
-      { key: 'preview', label: '3 · Preview', reached: !!review, current: stage === 'previewing' },
-      { key: 'save', label: '4 · Save', reached: !!saveResult, current: stage === 'saving' },
-    ];
-    return order;
-  }, [contract, mappingSuggestion, outboundSuggestions, review, saveResult, stage]);
+  function goTo(next: number) {
+    setMoved(true);
+    setErrMsg(null);
+    setStep(next);
+  }
+
+  function clearWork() {
+    setStage('idle');
+    setErrMsg(null);
+    setContract(null);
+    setMappingSuggestion(null);
+    setOutboundSuggestions([]);
+    resetDownstream();
+  }
+
+  function startAgain() {
+    clearWork();
+    setSourceType(defaultSourceType);
+    setSourceText(defaultSample);
+    setPluginKind(defaultPluginKind);
+    setPluginName('');
+    goTo(0);
+  }
+
+  async function readSample() {
+    if (contract) {
+      goTo(1);
+      return;
+    }
+    const parsed = await runParse();
+    if (!parsed) return;
+    setMoved(true);
+    setStep(1);
+    // This call still sees the text from before the redaction, so it gets the redacted text.
+    await runInfer(parsed.contract, parsed.text);
+  }
+
+  async function openPreview() {
+    if (review || (await runPreview())) goTo(2);
+  }
+
+  const busy = stage === 'parsing' || stage === 'inferring' || stage === 'previewing' || stage === 'saving';
+  const locked = liveBackendUnavailable || busy;
+  const canSave = Boolean(review) && blockingCount === 0 && Boolean(recommendedSaveMode);
+  const kindText = (value: string) =>
+    t(`${K}.kind.${value}`, pluginKindRows.find((row) => row.value === value)?.label ?? value);
+  const sourceTypeText = (value: string) =>
+    t(`${K}.source.${value}`, sourceTypeRows.find((row) => row.value === value)?.label ?? value);
+  const saveModeText = (value: string) => t(`${K}.mode.${value}`, value);
 
   if (!canRead) {
     return (
@@ -507,11 +601,6 @@ export function PluginStudioModule() {
           eyebrow={t('integrationsPluginStudio.pluginStudioModule.integrations')}
           titleAccent={t('integrationsPluginStudio.pluginStudioModule.titleAccent')}
           titlePlain={t('integrationsPluginStudio.pluginStudioModule.titlePlain')}
-          pills={[
-            <span key="src" className="chip chip--xs mono">
-              {t('integrationsPluginStudio.pluginStudioModule.integrationPluginStudioParse')}
-            </span>,
-          ]}
         />
         <StateView
           kind="denied"
@@ -521,6 +610,369 @@ export function PluginStudioModule() {
       </div>
     );
   }
+
+  const back = (to: number) => <Button label={t(`${K}.back`)} disabled={busy} onClick={() => goTo(to)} />;
+
+  const pasteStep = (
+    <GuidedStep
+      key="paste"
+      title={t(`${K}.stepPaste`)}
+      hint={t(`${K}.stepPasteHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          <span />
+          <Button
+            label={stage === 'parsing' ? t(`${K}.reading`) : t(`${K}.nextMatch`)}
+            kind="primary"
+            capability={CAP.INTEGRATION_PLUGINS_WRITE}
+            onClick={() => void readSample()}
+            disabled={locked}
+          />
+        </>
+      }
+    >
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+          gap: '0 16px',
+        }}
+      >
+        <label className="field">
+          <span className="field__label">{t(`${M}.sourceType`)}</span>
+          <select
+            value={sourceType}
+            disabled={busy}
+            onChange={(e) => {
+              // Each source type row carries its own sample (`metadata.sample`).
+              const next = e.target.value as SourceType;
+              setSourceType(next);
+              setSourceText(sourceTypeRows.find((r) => r.value === next)?.metadata?.sample ?? '');
+              clearWork();
+            }}
+          >
+            {sourceTypeRows.map((s) => (
+              <option key={s.value} value={s.value}>
+                {sourceTypeText(s.value)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field__label">{t(`${M}.pluginKind`)}</span>
+          <select
+            value={pluginKind}
+            disabled={busy}
+            onChange={(e) => {
+              setPluginKind(e.target.value);
+              clearWork();
+            }}
+          >
+            {pluginKindRows.map((k) => (
+              <option key={k.value} value={k.value}>
+                {kindText(k.value)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field__label">{t(`${M}.pluginNameOptional`)}</span>
+          <input
+            placeholder={t(`${M}.eGExamplecourierKsa`)}
+            value={pluginName}
+            disabled={busy}
+            onChange={(e) => setPluginName(e.target.value)}
+          />
+        </label>
+      </div>
+      <label className="field">
+        <span className="field__label">{t(`${M}.sourcePayload`)}</span>
+        <textarea
+          rows={14}
+          className="mono"
+          dir="ltr"
+          value={sourceText}
+          disabled={busy}
+          onChange={(e) => {
+            setSourceText(e.target.value);
+            clearWork();
+          }}
+        />
+      </label>
+    </GuidedStep>
+  );
+
+  const matchStep = (
+    <GuidedStep
+      key="match"
+      title={t(`${K}.stepMatch`)}
+      hint={t(`${K}.stepMatchHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {back(0)}
+          <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+            <Button
+              label={stage === 'inferring' ? t(`${K}.finding`) : t(`${K}.findAgain`)}
+              iconName="refresh"
+              capability={CAP.INTEGRATION_PLUGINS_WRITE}
+              onClick={() => void runInfer()}
+              disabled={locked || !contract}
+            />
+            <Button
+              label={stage === 'previewing' ? t(`${M}.previewing`) : t(`${K}.nextPreview`)}
+              kind="primary"
+              capability={CAP.INTEGRATION_PLUGINS_WRITE}
+              onClick={() => void openPreview()}
+              disabled={locked || !mappingSuggestion}
+            />
+          </span>
+        </>
+      }
+    >
+      {stage === 'inferring' ? (
+        <StateView kind="loading" />
+      ) : (
+        <MatchedFields suggestion={mappingSuggestion} outbound={outboundSuggestions} />
+      )}
+    </GuidedStep>
+  );
+
+  const previewStep = (
+    <GuidedStep
+      key="preview"
+      title={t(`${K}.stepPreview`)}
+      hint={t(`${K}.stepPreviewHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {back(1)}
+          <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 8 }}>
+            <Button
+              label={stage === 'previewing' ? t(`${M}.previewing`) : t(`${K}.previewAgain`)}
+              iconName="refresh"
+              capability={CAP.INTEGRATION_PLUGINS_WRITE}
+              onClick={() => void runPreview()}
+              disabled={locked || !mappingSuggestion}
+            />
+            <Button
+              label={t(`${K}.nextSave`)}
+              kind="primary"
+              onClick={() => goTo(3)}
+              disabled={locked || !canSave}
+            />
+          </span>
+        </>
+      }
+    >
+      <section aria-label={t(`${M}.previewReview`)} data-testid="plugin-studio-review">
+        {review ? (
+          <ReviewItems
+            review={review}
+            saveModeText={recommendedSaveMode ? saveModeText(recommendedSaveMode) : null}
+          />
+        ) : (
+          <StateView kind="empty" title={t(`${M}.noPreviewYet`)} />
+        )}
+      </section>
+    </GuidedStep>
+  );
+
+  const saveStep = (
+    <GuidedStep
+      key="save"
+      title={t(`${K}.stepSave`)}
+      hint={saveResult ? undefined : t(`${K}.stepSaveHint`)}
+      focusTitle={moved}
+      footer={
+        <>
+          {saveResult ? <span /> : back(2)}
+          {saveResult ? (
+            <Button label={t(`${K}.addAnother`)} onClick={startAgain} disabled={busy} />
+          ) : (
+            <Button
+              label={
+                stage === 'saving'
+                  ? t(`${M}.saving`)
+                  : recommendedSaveMode
+                    ? fill(t(`${M}.saveWithMode`), { mode: saveModeText(recommendedSaveMode) })
+                    : t(`${M}.save`)
+              }
+              iconName="check"
+              kind="primary"
+              capability={CAP.INTEGRATION_PLUGINS_WRITE}
+              onClick={() => void runSave()}
+              disabled={locked || !canSave}
+            />
+          )}
+        </>
+      }
+    >
+      <section aria-label={t(`${M}.saveResult`)} data-testid="plugin-studio-save-result">
+        {saveResult ? (
+          <>
+            <p role="status" style={{ margin: 0 }}>
+              <strong>{t(`${M}.saveConfirmationRecorded`)}</strong>
+              <br />
+              {t(`${M}.thePluginReviewAnd`)}
+            </p>
+            <div
+              className="card"
+              style={{
+                display: 'grid',
+                gap: '8px',
+                margin: '6px 0 8px',
+                padding: '10px 12px',
+              }}
+              data-testid="plugin-studio-save-readback"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <Chip
+                  label={fill(t('integrationsPluginStudio.pluginStudioModule.saved'), {
+                    save_mode: saveModeText(saveResult.save_mode),
+                  })}
+                  kind="good"
+                  size="xs"
+                />
+                {savedResource.pluginId ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.pluginSaved')}
+                    kind="good"
+                    size="xs"
+                  />
+                ) : null}
+                {savedResource.pluginVersionId ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.versionSaved')}
+                    kind="good"
+                    size="xs"
+                  />
+                ) : null}
+                {savedResource.reportId ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.reviewSaved')}
+                    kind="good"
+                    size="xs"
+                  />
+                ) : null}
+                {savedResource.workflowIntent ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.workflowPrepared')}
+                    kind="info"
+                    size="xs"
+                  />
+                ) : null}
+                {savedResource.workflowTemplateName ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.templateReady')}
+                    kind="info"
+                    size="xs"
+                  />
+                ) : null}
+                {savedResource.workflowMode ? (
+                  <Chip
+                    label={t('integrationsPluginStudio.pluginStudioModule.bindingReady')}
+                    kind="info"
+                    size="xs"
+                  />
+                ) : null}
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <Button
+                  label={t('integrationsPluginStudio.pluginStudioModule.openSavedPlugin')}
+                  iconName="grid"
+                  kind="primary"
+                  capability={CAP.INTEGRATION_PLUGINS_READ}
+                  onClick={() => void openSavedPluginCatalog()}
+                />
+                <Button
+                  label={t('integrationsPluginStudio.pluginStudioModule.refreshCatalogConfirmation')}
+                  iconName="refresh"
+                  kind="ghost"
+                  capability={CAP.INTEGRATION_PLUGINS_READ}
+                  onClick={() => void refreshSavedPluginCatalog()}
+                />
+              </div>
+              {catalogReadback ? (
+                <div
+                  data-testid="plugin-studio-catalog-readback"
+                  aria-label={t('integrationsPluginStudio.pluginStudioModule.catalogConfirmation')}
+                  className="state__hint"
+                  style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--ink-3)' }}
+                >
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Chip
+                      label={
+                        catalogReadback.pluginVisible &&
+                        catalogReadback.directoryVisible &&
+                        (!catalogReadback.pluginVersionId || catalogReadback.versionVisible)
+                          ? t('integrationsPluginStudio.pluginStudioModule.catalogConfirmed')
+                          : t('integrationsPluginStudio.pluginStudioModule.catalogConfirmationPending')
+                      }
+                      kind={
+                        catalogReadback.pluginVisible &&
+                        catalogReadback.directoryVisible &&
+                        (!catalogReadback.pluginVersionId || catalogReadback.versionVisible)
+                          ? 'good'
+                          : 'warn'
+                      }
+                      size="xs"
+                    />
+                    <span>
+                      {fill(t('integrationsPluginStudio.pluginStudioModule.plugin'), {
+                        value: String(
+                          catalogReadback.pluginVisible
+                            ? t('integrationsPluginStudio.pluginStudioModule.available')
+                            : t('integrationsPluginStudio.pluginStudioModule.updating'),
+                        ),
+                      })}
+                    </span>
+                    <span>
+                      {fill(t('integrationsPluginStudio.pluginStudioModule.version'), {
+                        value: String(
+                          catalogReadback.versionVisible
+                            ? t('integrationsPluginStudio.pluginStudioModule.available')
+                            : t('integrationsPluginStudio.pluginStudioModule.updating'),
+                        ),
+                      })}
+                    </span>
+                    <span>
+                      {fill(t('integrationsPluginStudio.pluginStudioModule.directory'), {
+                        value: String(
+                          catalogReadback.directoryVisible
+                            ? t('integrationsPluginStudio.pluginStudioModule.available')
+                            : t('integrationsPluginStudio.pluginStudioModule.updating'),
+                        ),
+                      })}
+                    </span>
+                  </div>
+                  {catalogReadback.error ? (
+                    <span style={{ color: 'var(--danger)' }}>{catalogReadback.error}</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </>
+        ) : (
+          <KvGrid
+            rows={[
+              {
+                key: 'warnings',
+                label: t(`${K}.warnings`),
+                value: fmtNumber(review?.review_summary.warning_count ?? 0),
+              },
+              {
+                key: 'mode',
+                label: t(`${K}.savedAs`),
+                value: recommendedSaveMode ? saveModeText(recommendedSaveMode) : t(`${M}.noSaveMode`),
+              },
+            ]}
+          />
+        )}
+      </section>
+    </GuidedStep>
+  );
 
   return (
     <div className="page">
@@ -534,374 +986,106 @@ export function PluginStudioModule() {
             {t('integrationsPluginStudio.pluginStudioModule.guidedIntegrationSetup')}
           </span>,
           <span key="mode" className="chip chip--xs">
-            {seedDiagnosticsEnabled ? t('integrationsPluginStudio.pluginStudioModule.reviewChecks') : t('integrationsPluginStudio.pluginStudioModule.hostedConfirmation')}
+            {seedDiagnosticsEnabled
+              ? t('integrationsPluginStudio.pluginStudioModule.reviewChecks')
+              : t('integrationsPluginStudio.pluginStudioModule.hostedConfirmation')}
           </span>,
+        ]}
+        actions={[
+          <Button
+            key="again"
+            label={t(`${K}.startAgain`)}
+            iconName="refresh"
+            kind="ghost"
+            disabled={busy}
+            onClick={startAgain}
+          />,
         ]}
       />
 
-      <div
-        style={{
-          display: 'flex',
-          gap: '8px',
-          padding: '12px 16px',
-          borderBottom: '1px solid var(--line)',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-        }}
-        data-testid="plugin-studio-stage-chips"
-      >
-        {stageChips.map((chip) => (
-          <Chip
-            key={chip.key}
-            label={chip.label}
-            kind={chip.current ? 'info' : chip.reached ? 'good' : 'neutral'}
-            size="xs"
-          />
-        ))}
-        {errMsg ? (
-          <span className="mono" style={{ fontSize: '11px', color: 'var(--danger)' }} data-testid="plugin-studio-error">
-            {errMsg}
-          </span>
-        ) : null}
+      <div data-testid="plugin-studio-stage-chips">
+        <GuidedSteps
+          label={t(`${K}.steps`)}
+          current={step}
+          onSelect={goTo}
+          steps={[
+            { label: t(`${K}.stepPaste`), open: !busy, done: Boolean(contract) },
+            { label: t(`${K}.stepMatch`), open: !busy && Boolean(contract), done: Boolean(review) },
+            { label: t(`${K}.stepPreview`), open: !busy && Boolean(review), done: canSave },
+            { label: t(`${K}.stepSave`), open: !busy && canSave, done: Boolean(saveResult) },
+          ]}
+        />
       </div>
       {liveBackendUnavailable ? (
         <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
           <StateView
             kind="error"
-            title={t('integrationsPluginStudio.pluginStudioModule.hostedConfirmationRequired')}
-            hint={t('integrationsPluginStudio.pluginStudioModule.connectTheHostedIntegration')}
+            title={t(`${M}.hostedConfirmationRequired`)}
+            hint={t(`${M}.connectTheHostedIntegration`)}
           />
         </div>
       ) : null}
-
-      <div
-        style={{
-          flex: 1,
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          minHeight: 0,
-          overflow: 'hidden',
-        }}
-      >
-        {/* LEFT — source editor + actions */}
-        <div
-          style={{
-            padding: '16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px',
-            borderRight: '1px solid var(--line)',
-            overflow: 'auto',
-          }}
+      {errMsg ? (
+        <p
+          role="alert"
+          style={{ margin: '12px 16px 0', color: 'var(--danger-ink)' }}
+          data-testid="plugin-studio-error"
         >
-          <label className="eyebrow" htmlFor="plugin-studio-source-type">
-            {t('integrationsPluginStudio.pluginStudioModule.sourceType')}
-          </label>
-          <select
-            id="plugin-studio-source-type"
-            className="field"
-            value={sourceType}
-            onChange={(e) => {
-              const next = e.target.value as SourceType;
-              setSourceType(next);
-              // Cycle E P1 #12 closure: sample payload reads from the
-              // canonical `plugin_studio_source_type[next].metadata.sample`
-              // row. No inline SAMPLE_BY_SOURCE Record.
-              const nextSample =
-                sourceTypeRows.find((r) => r.value === next)?.metadata?.sample ?? '';
-              setSourceText(nextSample);
-              setStage('idle');
-              setContract(null);
-              setMappingSuggestion(null);
-              setOutboundSuggestions([]);
-              resetDownstream();
-            }}
-          >
-            {sourceTypeRows.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label ?? s.value}
-              </option>
-            ))}
-          </select>
+          <bdi>{errMsg}</bdi>
+        </p>
+      ) : null}
 
-          <label className="eyebrow" htmlFor="plugin-studio-kind">
-            {t('integrationsPluginStudio.pluginStudioModule.pluginKind')}
-          </label>
-          <select
-            id="plugin-studio-kind"
-            className="field"
-            value={pluginKind}
-            onChange={(e) => setPluginKind(e.target.value)}
-          >
-            {pluginKindRows.map((k) => (
-              <option key={k.value} value={k.value}>
-                {/* Cycle E2 P2 closure: option label resolves through the
-                    canonical row's label + optional metadata.hint (no inline
-                    'api (outbound HTTP)' / 'webhook (inbound)' literals). */}
-                {k.label ?? k.value}
-                {k.metadata?.hint ? ` (${k.metadata.hint})` : ''}
-              </option>
-            ))}
-          </select>
-
-          <label className="eyebrow" htmlFor="plugin-studio-name">
-            {t('integrationsPluginStudio.pluginStudioModule.pluginNameOptional')}
-          </label>
-          <input
-            id="plugin-studio-name"
-            className="field"
-            placeholder={t('integrationsPluginStudio.pluginStudioModule.eGExamplecourierKsa')}
-            value={pluginName}
-            onChange={(e) => setPluginName(e.target.value)}
-          />
-
-          <label className="eyebrow" htmlFor="plugin-studio-source">
-            {t('integrationsPluginStudio.pluginStudioModule.sourcePayload')}
-          </label>
-          <textarea
-            id="plugin-studio-source"
-            rows={14}
-            className="wf-code-block wf-code-block--editable"
-            style={{
-              width: '100%',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '11.5px',
-            }}
-            value={sourceText}
-            onChange={(e) => setSourceText(e.target.value)}
-          />
-
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Button
-              label={stage === 'parsing' ? t('integrationsPluginStudio.pluginStudioModule.parsing') : t('integrationsPluginStudio.pluginStudioModule.parse')}
-              iconName="play"
-              kind="primary"
-              capability={CAP.INTEGRATION_PLUGINS_WRITE}
-              onClick={() => void runParse()}
-              disabled={liveBackendUnavailable || stage === 'parsing' || stage === 'inferring' || stage === 'previewing' || stage === 'saving'}
-            />
-            <Button
-              label={stage === 'inferring' ? t('integrationsPluginStudio.pluginStudioModule.inferring') : t('integrationsPluginStudio.pluginStudioModule.inferMapping')}
-              iconName="git"
-              kind={contract ? 'primary' : 'ghost'}
-              capability={CAP.INTEGRATION_PLUGINS_WRITE}
-              onClick={() => void runInfer()}
-              disabled={liveBackendUnavailable || !contract || stage === 'parsing' || stage === 'inferring' || stage === 'previewing' || stage === 'saving'}
-            />
-            <Button
-              label={stage === 'previewing' ? t('integrationsPluginStudio.pluginStudioModule.previewing') : t('integrationsPluginStudio.pluginStudioModule.preview')}
-              iconName="eye"
-              kind={mappingSuggestion ? 'primary' : 'ghost'}
-              capability={CAP.INTEGRATION_PLUGINS_WRITE}
-              onClick={() => void runPreview()}
-              disabled={liveBackendUnavailable || !mappingSuggestion || stage === 'parsing' || stage === 'inferring' || stage === 'previewing' || stage === 'saving'}
-            />
-            <Button
-              label={stage === 'saving' ? t('integrationsPluginStudio.pluginStudioModule.saving') : recommendedSaveMode ? fill(t('integrationsPluginStudio.pluginStudioModule.saveWithMode'), { mode: recommendedSaveMode }) : t('integrationsPluginStudio.pluginStudioModule.save')}
-              iconName="check"
-              kind="primary"
-              capability={CAP.INTEGRATION_PLUGINS_WRITE}
-              onClick={() => void runSave()}
-              disabled={
-                !review
-                || liveBackendUnavailable
-                || blockingCount > 0
-                || !recommendedSaveMode
-                || stage === 'parsing'
-                || stage === 'inferring'
-                || stage === 'previewing'
-                || stage === 'saving'
-              }
-            />
-          </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 16, padding: 16 }}>
+        <div style={{ flex: '3 1 420px', minWidth: 0, maxWidth: '100%' }}>
+          {[pasteStep, matchStep, previewStep, saveStep][step]}
         </div>
-
-        {/* RIGHT — staged outputs */}
-        <div
-          style={{
-            padding: '16px',
-            overflow: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-          }}
-        >
-          <section aria-label={t('integrationsPluginStudio.pluginStudioModule.normalizedContract')} data-testid="plugin-studio-contract">
-            <div className="eyebrow">{t('integrationsPluginStudio.pluginStudioModule.normalizedContract')}</div>
-            {contract ? (
-              <StateView
-                kind="empty"
-                title={t('integrationsPluginStudio.pluginStudioModule.contractPrepared')}
-                hint={t('integrationsPluginStudio.pluginStudioModule.theIntegrationContractWas')}
-              />
-            ) : (
-              <StateView kind="empty" title={t('integrationsPluginStudio.pluginStudioModule.noContractYet')} hint={t('integrationsPluginStudio.pluginStudioModule.clickParseToNormalize')} />
-            )}
-          </section>
-
-          <section aria-label={t('integrationsPluginStudio.pluginStudioModule.mappingSuggestion')} data-testid="plugin-studio-mapping">
-            <div className="eyebrow">{t('integrationsPluginStudio.pluginStudioModule.mappingSuggestion')}</div>
-            {mappingSuggestion ? (
-              <StateView
-                kind="empty"
-                title={t('integrationsPluginStudio.pluginStudioModule.mappingSuggestionPrepared')}
-                hint={t('integrationsPluginStudio.pluginStudioModule.theSuggestedMappingWas')}
-              />
-            ) : (
-              <StateView kind="empty" title={t('integrationsPluginStudio.pluginStudioModule.noMappingYet')} hint={t('integrationsPluginStudio.pluginStudioModule.clickInferMappingAfter')} />
-            )}
-            {outboundSuggestions.length ? (
-              <>
-                <div className="eyebrow" style={{ marginTop: '8px' }}>
-                  {fill(t('integrationsPluginStudio.pluginStudioModule.outboundOperations'), { length: String(outboundSuggestions.length) })}
-                </div>
-                <StateView
-                  kind="empty"
-                  title={t('integrationsPluginStudio.pluginStudioModule.outboundSuggestionsPrepared')}
-                  hint={t('integrationsPluginStudio.pluginStudioModule.outboundOperationSuggestionsAre')}
-                />
-              </>
-            ) : null}
-          </section>
-
-          <section aria-label={t('integrationsPluginStudio.pluginStudioModule.previewReview')} data-testid="plugin-studio-review">
-            <div className="eyebrow">{t('integrationsPluginStudio.pluginStudioModule.previewReview')}</div>
-            {review ? (
-              <>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '4px 0' }}>
-                  <Chip
-                    label={fill(t('integrationsPluginStudio.pluginStudioModule.blocking'), { blocking_count: String(review.review_summary.blocking_count) })}
-                    kind={review.review_summary.blocking_count > 0 ? 'danger' : 'good'}
-                    size="xs"
-                  />
-                  <Chip
-                    label={fill(t('integrationsPluginStudio.pluginStudioModule.warning'), { warning_count: String(review.review_summary.warning_count) })}
-                    kind={review.review_summary.warning_count > 0 ? 'warn' : 'neutral'}
-                    size="xs"
-                  />
-                  <Chip
-                    label={tCount('integrationsPluginStudio.pluginStudioModule.coercionCount', review.review_summary.coercion_count)}
-                    kind={review.review_summary.coercion_count > 0 ? 'info' : 'neutral'}
-                    size="xs"
-                  />
-                  {recommendedSaveMode ? (
-                    <Chip label={fill(t('integrationsPluginStudio.pluginStudioModule.saveMode'), { recommendedSaveMode: String(recommendedSaveMode) })} kind="info" size="xs" />
-                  ) : (
-                    <Chip label={t('integrationsPluginStudio.pluginStudioModule.noSaveMode')} kind="danger" size="xs" />
-                  )}
-                </div>
-                {review.diagnostics.length ? (
-                  <StateView
-                    kind="error"
-                    title={t('integrationsPluginStudio.pluginStudioModule.reviewItemsFound')}
-                    hint={t('integrationsPluginStudio.pluginStudioModule.resolveTheBlockingAnd')}
-                  />
-                ) : (
-                  <div className="state__hint">{t('integrationsPluginStudio.pluginStudioModule.noReviewItemsPreview')}</div>
-                )}
-              </>
-            ) : (
-              <StateView kind="empty" title={t('integrationsPluginStudio.pluginStudioModule.noPreviewYet')} hint={t('integrationsPluginStudio.pluginStudioModule.clickPreviewAfterInfer')} />
-            )}
-          </section>
-
-          <section aria-label={t('integrationsPluginStudio.pluginStudioModule.saveResult')} data-testid="plugin-studio-save-result">
-            <div className="eyebrow">{t('integrationsPluginStudio.pluginStudioModule.saveResult')}</div>
-            {saveResult ? (
-              <>
-                <div
-                  className="card"
-                  style={{
-                    display: 'grid',
-                    gap: '8px',
-                    margin: '6px 0 8px',
-                    padding: '10px 12px',
-                  }}
-                  data-testid="plugin-studio-save-readback"
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <Chip label={fill(t('integrationsPluginStudio.pluginStudioModule.saved'), { save_mode: String(saveResult.save_mode) })} kind="good" size="xs" />
-                    {savedResource.pluginId ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.pluginSaved')} kind="good" size="xs" />
-                    ) : null}
-                    {savedResource.pluginVersionId ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.versionSaved')} kind="good" size="xs" />
-                    ) : null}
-                    {savedResource.reportId ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.reviewSaved')} kind="good" size="xs" />
-                    ) : null}
-                    {savedResource.workflowIntent ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.workflowPrepared')} kind="info" size="xs" />
-                    ) : null}
-                    {savedResource.workflowTemplateName ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.templateReady')} kind="info" size="xs" />
-                    ) : null}
-                    {savedResource.workflowMode ? (
-                      <Chip label={t('integrationsPluginStudio.pluginStudioModule.bindingReady')} kind="info" size="xs" />
-                    ) : null}
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <Button
-                      label={t('integrationsPluginStudio.pluginStudioModule.openSavedPlugin')}
-                      iconName="grid"
-                      kind="primary"
-                      capability={CAP.INTEGRATION_PLUGINS_READ}
-                      onClick={() => void openSavedPluginCatalog()}
-                    />
-                    <Button
-                      label={t('integrationsPluginStudio.pluginStudioModule.refreshCatalogConfirmation')}
-                      iconName="refresh"
-                      kind="ghost"
-                      capability={CAP.INTEGRATION_PLUGINS_READ}
-                      onClick={() => void refreshSavedPluginCatalog()}
-                    />
-                  </div>
-                  {catalogReadback ? (
-                    <div
-                      data-testid="plugin-studio-catalog-readback"
-                      aria-label={t('integrationsPluginStudio.pluginStudioModule.catalogConfirmation')}
-                      className="state__hint"
-                      style={{ display: 'grid', gap: '4px', fontSize: '11px', color: 'var(--ink-3)' }}
-                    >
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                        <Chip
-                          label={
-                            catalogReadback.pluginVisible
-                              && catalogReadback.directoryVisible
-                              && (!catalogReadback.pluginVersionId || catalogReadback.versionVisible)
-                              ? t('integrationsPluginStudio.pluginStudioModule.catalogConfirmed')
-                              : t('integrationsPluginStudio.pluginStudioModule.catalogConfirmationPending')
-                          }
-                          kind={
-                            catalogReadback.pluginVisible
-                              && catalogReadback.directoryVisible
-                              && (!catalogReadback.pluginVersionId || catalogReadback.versionVisible)
-                              ? 'good'
-                              : 'warn'
-                          }
-                          size="xs"
-                        />
-                        <span>{fill(t('integrationsPluginStudio.pluginStudioModule.plugin'), { value: String(catalogReadback.pluginVisible ? t('integrationsPluginStudio.pluginStudioModule.available') : t('integrationsPluginStudio.pluginStudioModule.updating')) })}</span>
-                        <span>{fill(t('integrationsPluginStudio.pluginStudioModule.version'), { value: String(catalogReadback.versionVisible ? t('integrationsPluginStudio.pluginStudioModule.available') : t('integrationsPluginStudio.pluginStudioModule.updating')) })}</span>
-                        <span>{fill(t('integrationsPluginStudio.pluginStudioModule.directory'), { value: String(catalogReadback.directoryVisible ? t('integrationsPluginStudio.pluginStudioModule.available') : t('integrationsPluginStudio.pluginStudioModule.updating')) })}</span>
-                      </div>
-                      {catalogReadback.error ? (
-                        <span style={{ color: 'var(--danger)' }}>{catalogReadback.error}</span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <StateView
-                  kind="empty"
-                  title={t('integrationsPluginStudio.pluginStudioModule.saveConfirmationRecorded')}
-                  hint={t('integrationsPluginStudio.pluginStudioModule.thePluginReviewAnd')}
-                />
-              </>
-            ) : (
-              <StateView kind="empty" title={t('integrationsPluginStudio.pluginStudioModule.notSavedYet')} hint={t('integrationsPluginStudio.pluginStudioModule.clickSaveAfterA')} />
-            )}
-          </section>
-        </div>
+        <aside className="card" aria-label={t(`${K}.thisPlugin`)} style={{ flex: '1 1 280px', minWidth: 0 }}>
+          <h2 style={{ margin: '0 0 8px', fontSize: 14 }}>{t(`${K}.thisPlugin`)}</h2>
+          <KvGrid
+            rows={[
+              {
+                key: 'name',
+                label: t(`${K}.name`),
+                value: pluginName.trim() ? <bdi>{pluginName.trim()}</bdi> : t(`${K}.noName`),
+              },
+              { key: 'kind', label: t(`${M}.pluginKind`), value: kindText(pluginKind) },
+              { key: 'source', label: t(`${M}.sourceType`), value: sourceTypeText(sourceType) },
+              {
+                key: 'sample',
+                label: t(`${K}.sample`),
+                value: (
+                  <span data-testid="plugin-studio-contract">
+                    {contract ? t(`${M}.contractPrepared`) : t(`${K}.sampleNotRead`)}
+                  </span>
+                ),
+              },
+            ]}
+          />
+          {step > 0 ? (
+            <details open={step === 1}>
+              <summary style={{ marginTop: 8, fontSize: 12.5, cursor: 'pointer' }}>
+                {t(`${K}.theirSample`)}
+              </summary>
+              <p className="state__hint">{t(`${K}.secretsHidden`)}</p>
+              <pre
+                className="wf-code-block"
+                dir="ltr"
+                tabIndex={0}
+                aria-label={t(`${K}.theirSample`)}
+                data-testid="plugin-studio-sample"
+                style={{
+                  margin: 0,
+                  maxHeight: 320,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {sourceText}
+              </pre>
+            </details>
+          ) : null}
+        </aside>
       </div>
     </div>
   );

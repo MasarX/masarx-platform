@@ -15,8 +15,8 @@ interface ImportCancelReasonFormProps {
 export function ImportCancelReasonForm({
   jobId,
   jobStatus,
-  entityLabel = 'Job',
-  bodyText = 'Cancelling stops the active import job and saves the operator reason with the job.',
+  entityLabel,
+  bodyText,
   onClose,
   onSubmit,
 }: ImportCancelReasonFormProps) {
@@ -44,7 +44,7 @@ export function ImportCancelReasonForm({
   return (
     <div data-testid="imports-cancel-modal">
       <p className="state__hint">
-        {bodyText}
+        {bodyText ?? t('platformImportsCancel.importCancelReasonForm.whatHappens')}
       </p>
       {error ? (
         <StateView
@@ -56,15 +56,15 @@ export function ImportCancelReasonForm({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '128px 1fr',
+          gridTemplateColumns: 'minmax(80px, 128px) minmax(0, 1fr)',
           gap: 10,
           alignItems: 'center',
           padding: '0 4px',
           marginTop: 8,
         }}
       >
-        <span className="mono">{entityLabel}</span>
-        <span className="mono">{jobId}</span>
+        <span className="mono">{entityLabel ?? t('platformImportsCancel.importCancelReasonForm.job')}</span>
+        <bdi className="mono" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{jobId}</bdi>
         <span className="mono">{t('platformImportsCancel.importCancelReasonForm.currentStatus')}</span>
         <span>{jobStatus || '-'}</span>
         <label className="mono" htmlFor="import-cancel-reason">{t('platformImportsCancel.importCancelReasonForm.reason')}</label>

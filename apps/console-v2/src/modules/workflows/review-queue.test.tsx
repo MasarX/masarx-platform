@@ -467,7 +467,7 @@ describe('ReviewQueueModule', () => {
       expect(within(readback).getByText(/^Claim$/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Task confirmed/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
-      expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+      expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
       const timeline = await screen.findByTestId('wf-rq-audit-activity');
       expect(within(timeline).getByText(/Assigned - Task event/i)).toBeInTheDocument();
     } finally {
@@ -548,7 +548,7 @@ describe('ReviewQueueModule', () => {
       await user.click(screen.getByRole('button', { name: /^\+ Assign$/i }));
       expect(screen.queryByText('User selection is not available')).not.toBeInTheDocument();
       const picker = screen.getByRole('combobox', { name: /Assign review task user/i });
-      expect(within(picker).getByRole('option', { name: /usr_ops_admin_layla/i })).toBeInTheDocument();
+      expect(within(picker).getByRole('option', { name: /Layla Bin Saeed/i })).toBeInTheDocument();
     } finally {
       listSpy.mockRestore();
       tasksSpy.mockRestore();
@@ -611,18 +611,22 @@ describe('ReviewQueueModule', () => {
       await user.click(screen.getByRole('button', { name: /^Assign$/i }));
 
       await waitFor(() => {
-        expect(assignSpy).toHaveBeenCalledWith(expect.objectContaining({
-          task_id: 'tsk_2902',
-          assigned_to: pickedAssignee,
-        }));
-        expect(screen.getByText(pickedAssignee)).toBeInTheDocument();
+        expect(assignSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            task_id: 'tsk_2902',
+            assigned_to: pickedAssignee,
+          }),
+        );
+        expect(
+          within(document.querySelector('.wf-rq-detail') as HTMLElement).getByText('Layla Bin Saeed'),
+        ).toBeInTheDocument();
       });
       const readback = await screen.findByTestId('wf-rq-task-readback');
       expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
       expect(within(readback).getByText(/^Assign$/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Task confirmed/i)).toBeInTheDocument();
       expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
-      expect(within(readback).getByText(new RegExp(`Assignment confirmed ${pickedAssignee}`, 'i'))).toBeInTheDocument();
+      expect(within(readback).getByText(/Assignment confirmed Layla Bin Saeed/i)).toBeInTheDocument();
       const timeline = await screen.findByTestId('wf-rq-audit-activity');
       expect(within(timeline).getByText(/Assigned - Task event/i)).toBeInTheDocument();
     } finally {
@@ -675,7 +679,7 @@ describe('ReviewQueueModule', () => {
       expect(screen.queryByTestId('wf-rq-action-resolve')).toBeNull();
       const primaryAction = screen.getByRole('button', { name: /^No task action$/i });
       expect(primaryAction).toBeDisabled();
-      expect(primaryAction).toHaveAttribute('title', 'No row-allowed task action is available');
+      expect(primaryAction).toHaveAttribute('title', 'No action is allowed for this task');
       await user.click(primaryAction);
 
       await waitFor(() => {
@@ -1254,7 +1258,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(within(readback).getByText(/^Claim$/i)).toBeInTheDocument();
         expect(within(readback).getByText(/confirmed 2\/2\s+\|\s+activity 2\/2/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+        expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
         expect(selectedTaskIds.length).toBeGreaterThan(0);
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
@@ -1403,7 +1407,7 @@ describe('ReviewQueueModule', () => {
 
         await user.click(reassign);
         const picker = await screen.findByRole('combobox', { name: /Reassign selected review tasks user/i });
-        expect(within(picker).getByRole('option', { name: /usr_admin_rashed/i })).toBeInTheDocument();
+        expect(within(picker).getByRole('option', { name: /Rashed Al-Otaibi/i })).toBeInTheDocument();
         expect(screen.queryByText(/User selection is not available/i)).not.toBeInTheDocument();
       } finally {
         listSpy.mockRestore();
@@ -1450,7 +1454,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(within(readback).getByText(/^Reassign driver$/i)).toBeInTheDocument();
         expect(within(readback).getByText(/confirmed 2\/2\s+\|\s+activity 2\/2/i)).toBeInTheDocument();
-        expect(within(readback).getByText(/Assignment confirmed usr_admin_rashed/i)).toBeInTheDocument();
+        expect(within(readback).getByText(/Assignment confirmed Rashed Al-Otaibi/i)).toBeInTheDocument();
         expect(selectedTaskIds.length).toBeGreaterThan(0);
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
@@ -1573,7 +1577,7 @@ describe('ReviewQueueModule', () => {
         expect(within(readback).getByText(/Tasks confirmed/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Activity recorded/i)).toBeInTheDocument();
         expect(within(readback).getByText(/Status confirmed snoozed/i)).toBeInTheDocument();
-        expect(within(readback).getByText(new RegExp(`Wake time confirmed ${backendSnoozeUntil.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))).toBeInTheDocument();
+        expect(within(readback).getByText(/Wake time confirmed (?!.*T\d\d:).*\d/)).toBeInTheDocument();
         expect(screen.queryByText('1 selected')).toBeNull();
         expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Snoozed 1 task\b/i), 'good');
       } finally {

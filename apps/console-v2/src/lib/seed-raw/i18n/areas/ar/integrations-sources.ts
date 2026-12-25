@@ -21,7 +21,7 @@ const messages: CatalogShape<typeof English> = {
     },
     sourceLifecycleChip: {
       archived: 'مؤرشف',
-      open: 'فتح',
+      open: 'مفتوح',
     },
     sourcesModule: {
       tokenHandoffIsUnavailable: 'تسليم الرمز غير متاح في جلسة المتصفح هذه. انسخ الرمز يدويًا.',
@@ -70,9 +70,6 @@ const messages: CatalogShape<typeof English> = {
       archiveSource: 'أرشفة المصدر',
       externalIntake: 'الاستقبال الخارجي',
       youDoNotHave: 'ليس لديك صلاحية لعرض مصادر الاستقبال.',
-      sourceList: 'قائمة المصادر',
-      healthSummary: 'ملخص السلامة',
-      accessControlled: 'وصول مضبوط',
       useThisOnce: 'استخدمه مرة واحدة في الاستقبال الخارجي > اختبار استقبال Webhook أو استقبال طلبات API. لن يُعرض مرة أخرى.',
       titleAccent: 'المصادر',
       tokenStateUnavailable: 'حالة الرمز غير متاحة',

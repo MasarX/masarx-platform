@@ -51,7 +51,6 @@ import { Chip } from '@/components/Chip';
 import { ScopePill } from '@/components/ScopePill';
 import { KPICard } from '@/components/KPICard';
 import { Button } from '@/components/Button';
-import { Sparkline } from '@/components/Sparkline';
 import { ExpiryChip } from '@/components/ExpiryChip';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
@@ -67,14 +66,15 @@ import {
   useRefreshMarketplaceReputation,
 } from '@/lib/queries';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { englishT, englishTCount, fill, useI18n, useT, type Translate } from '@/lib/i18n';
+import { englishT, englishTCount, fill, useI18n, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { pushToast } from '@/components/toastStore';
 import { getLookups, lookupRow } from '@/lib/api';
-import type { ChipKind } from '@/components/Chip';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
+import { readUrlParam, useUrlSource } from '@/lib/url-params';
+import { DATE_ONLY, NetworkChip, TrendLine, ViewTabs, useNetworkLabel, useOpenFocusedRow } from './_network-labels';
 
 // ────────── Domain row shapes ──────────
 //
@@ -455,18 +455,11 @@ function payloadOf(
   return {};
 }
 
-function marketplaceDetailLabel(key: string): string {
-  return key
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase());
-}
-
-function marketplaceDetailValue(value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
+function marketplaceDetailValue(key: string, value: unknown, t: Translate = englishT, tCount: TranslateCount = englishTCount): string {
   if (value == null || value === '') return t('marketplace.detail.notProvided');
   if (typeof value === 'boolean') return value ? t('common.yes') : t('common.no');
   if (typeof value === 'number') return String(value);
-  if (typeof value === 'string') return value.replace(/[_-]+/g, ' ');
+  if (typeof value === 'string') return key === 'id' || key.endsWith('_id') ? value : value.replace(/_+/g, ' ');
   if (typeof value === 'object') return formatPayloadCount(value, tCount);
   return String(value);
 }
@@ -709,48 +702,6 @@ interface ReputationEventRow extends Record<string, unknown> {
   payload?: Record<string, unknown>;   // → marketplace_reputation_events.payload
 }
 
-// ────────── Canonical-tone chip helper ──────────
-//
-// Marketplace lifecycle tone palettes (offer / award / contract / request)
-// are sourced strictly from the canonical `lookups` SSOT — no inline
-// `*_TONE` Records. AGENTS.md §2 (ZERO HARDCODING) + §4 (SSOT).
-// Missing canonical rows render a danger-toned "missing" chip so the gap
-// is visible to operators rather than silently masked by a neutral
-// fallback. `labelOverride` lets a callsite keep an FE-prefixed label
-// (e.g. `offer: awarded`) while still resolving the tone from canonical.
-function CanonicalChip({
-  category,
-  value,
-  className,
-  labelOverride,
-}: {
-  category: string;
-  value: string;
-  className?: string;
-  labelOverride?: string;
-}) {
-  const t = useT();
-  const row = lookupRow(category, value);
-  if (!row) {
-    return (
-      <Chip
-        label={fill(t('marketplace.chip.missing'), { category, value })}
-        kind="danger"
-        size="xs"
-        className={className}
-      />
-    );
-  }
-  return (
-    <Chip
-      label={labelOverride ?? row.label}
-      kind={(row.tone as ChipKind | undefined) ?? 'neutral'}
-      size="xs"
-      className={className}
-    />
-  );
-}
-
 // W27 Cycle D Network closure (P1 #3): reputation score → tone bands
 // resolve from canonical `marketplace_reputation_policy` settings policy
 // (sv_430). The function now accepts the resolved thresholds object;
@@ -810,6 +761,17 @@ function daysUntil(iso: string | undefined, now: Date = new Date()): number | nu
 // ledger (offer_submitted / award_received / award_cancelled /
 // reputation_recomputed / dispute_opened). Earlier the events seed shipped
 // with no FE consumer; the new tab closes that gap.
+// Saved views name the columns these replaced.
+const PARTNER_COLUMN_KEYS = { participant_id: 'partner_name', status: 'status_label' };
+const REQUEST_COLUMN_KEYS = { request_kind: 'kind_label', status: 'status_label' };
+const EVENT_COLUMN_KEYS = { participant_id: 'partner_name', event_type: 'event_label' };
+
+/** Hides an action only when the status row lists its actions and this is not one of them. */
+function actionNotAllowed(category: string, status: string | undefined, action: string): boolean {
+  const allowed = status ? lookupRow(category, status)?.metadata?.['allowed_actions'] : undefined;
+  return Array.isArray(allowed) && !allowed.includes(action);
+}
+
 const TABS = ['offers', 'awards', 'contracts', 'requests', 'reputation', 'events'] as const;
 type TabId = (typeof TABS)[number];
 
@@ -829,7 +791,8 @@ const TAB_LABEL_KEYS: Record<TabId, string> = {
 export function MarketplaceModule() {
   const { scope } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, fmtNumber, fmtCurrency, fmtDateTime, tCount } = useI18n();
+  const { t, locale, fmtNumber, fmtCurrency, fmtDateTime, tCount } = useI18n();
+  const label = useNetworkLabel();
   const drawer = useDrawer();
   const modal = useModal();
   const canRead = useCapability(CAP.MARKETPLACE_READ);
@@ -871,6 +834,13 @@ export function MarketplaceModule() {
   const contractExpiryWarnDays = marketplaceHealthThresholds?.contract_expiry_warn_days ?? null;
 
   const [activeTab, setActiveTab] = useState<TabId>('offers');
+  const urlTab = readUrlParam('tab', useUrlSource());
+  const [appliedUrlTab, setAppliedUrlTab] = useState<string | null>(null);
+  if (urlTab !== appliedUrlTab) {
+    setAppliedUrlTab(urlTab);
+    const tab = TABS.find((candidate) => candidate === urlTab);
+    if (tab) setActiveTab(tab);
+  }
 
   // ── Reads (registry-driven, fail-closed) ───────────────────────────────
   const offersQuery = useResourceList<OfferRow>('marketplace_offers');
@@ -1088,6 +1058,26 @@ export function MarketplaceModule() {
     return map;
   }, [participants]);
 
+  const partnerName = useCallback(
+    (id: string): string => {
+      const profile = participantProfileById.get(id);
+      return (
+        profile?.display_name || profile?.legal_name || participantById.get(id)?.name || id || '—'
+      );
+    },
+    [participantProfileById, participantById],
+  );
+
+  /** The tenant's own name for a request kind; Arabic reads the catalog first. */
+  function requestKindLabel(key: string): string {
+    const stored = requestKindByKey.get(key)?.label;
+    if (locale !== 'ar' && stored) return stored;
+    return t(`networkLabels.marketplace_request_kind.${key}`, stored || label('marketplace_request_kind', key));
+  }
+
+  const metricScore = (metric: string, value: number) =>
+    `${label('reputation_metric', metric)}: ${fmtNumber(value)}`;
+
   // Reputation history per participant — snapshots are sorted by date asc so
   // the rightmost sparkline point is the latest score.
   // W19-1 — bucketed by canonical `participant_profile_id`
@@ -1229,10 +1219,10 @@ export function MarketplaceModule() {
     (offer: OfferRow) => {
       awardMut
         .mutateAsync({ offer_id: offer.id })
-        .then(() => pushToast(fill(t('marketplace.toast.awarded'), { offer: offer.id, participant: offerParticipantIdOf(offer) }), 'good'))
+        .then(() => pushToast(fill(t('marketplace.toast.awarded'), { offer: offer.id, participant: partnerName(offerParticipantIdOf(offer)) }), 'good'))
         .catch(() => pushToast(t('marketplace.toast.awardFailed'), 'danger'));
     },
-    [awardMut, t],
+    [awardMut, partnerName, t],
   );
 
   // Cancel-award: backend canonical action is `marketplace_award_respond_v1` with
@@ -1339,21 +1329,18 @@ export function MarketplaceModule() {
             {
               key: 'participant_id',
               label: t('marketplace.field.bidder'),
-              value: offerParticipantId || '—',
-              mono: true,
+              value: partnerName(offerParticipantId),
             },
             { key: 'lane', label: t('marketplace.field.lane'), value: offerLane || '—' },
             {
               key: 'price',
               label: t('marketplace.field.price'),
               value: offerPrice == null ? '—' : fmtCurrency(offerPrice, offerCurrency),
-              mono: true,
             },
             {
               key: 'valid_until',
               label: t('marketplace.field.validUntil'),
               value: offerValidUntil ? fmtDateTime(offerValidUntil) : '—',
-              mono: true,
             },
           ]}
         />
@@ -1398,9 +1385,7 @@ export function MarketplaceModule() {
           className="state__hint"
           style={{ margin: 0, fontSize: 12, lineHeight: 1.4 }}
         >
-          {t('marketplace.cancelAward.hintBefore')}<bdi>{awardParticipantId || '—'}</bdi>
-          {t('marketplace.cancelAward.hintAfter')}{' '}
-          <code className="mono">terminated</code>.{/* i18n-literal-ok: contract status token */}
+          {fill(t('marketplace.cancelAward.hint'), { name: partnerName(awardParticipantId) })}
         </p>
         <label
           style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11 }}
@@ -1486,7 +1471,7 @@ export function MarketplaceModule() {
               const value = kindKeyOf(k);
               return (
                 <option key={value} value={value}>
-                  {k.label}
+                  {requestKindLabel(value)}
                 </option>
               );
             })}
@@ -1533,7 +1518,7 @@ export function MarketplaceModule() {
                   request_kind_key: kindKey,
                   request_details: { lane: lane || 'unspecified' },
                 })
-                .then(() => pushToast(fill(t('marketplace.toast.requestOpened'), { kind: kindKey }), 'good'))
+                .then(() => pushToast(fill(t('marketplace.toast.requestOpened'), { kind: requestKindLabel(kindKey) }), 'good'))
                 .catch(() => pushToast(t('marketplace.toast.requestFailed'), 'danger'));
               modal.close();
             }}
@@ -1599,7 +1584,7 @@ export function MarketplaceModule() {
           >
             {disputeKinds.map((kind) => (
               <option key={kind.value} value={kind.value}>
-                {kind.label}
+                {label('dispute_kind', kind.value)}
               </option>
             ))}
             {disputeKinds.length === 0 ? <option value="general">{t('marketplace.dispute.general')}</option> : null}
@@ -1704,25 +1689,22 @@ export function MarketplaceModule() {
       { key: 'id', label: t('marketplace.field.offerNo'), value: o.id, mono: true },
       { key: 'request_id', label: t('marketplace.field.request'), value: o.request_id, mono: true },
       { key: 'lane', label: t('marketplace.field.lane'), value: offerLane || '—' },
-      { key: 'participant_id', label: t('marketplace.field.bidder'), value: offerParticipantId || '—', mono: true },
+      { key: 'participant_id', label: t('marketplace.field.bidder'), value: partnerName(offerParticipantId), },
       {
         key: 'price',
         label: t('marketplace.field.price'),
         value: offerPrice == null ? '—' : fmtCurrency(offerPrice, offerCurrency),
-        mono: true,
       },
       {
         key: 'valid_until',
         label: t('marketplace.field.validUntil'),
         value: offerValidUntil ? fmtDateTime(offerValidUntil) : '—',
-        mono: true,
       },
-      { key: 'status', label: t('marketplace.field.status'), value: o.status ?? '—', mono: true },
+      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_offer_status', o.status) },
       {
         key: 'submitted_at',
         label: t('marketplace.field.submitted'),
         value: o.submitted_at ? fmtDateTime(o.submitted_at) : '—',
-        mono: true,
       },
     ];
 
@@ -1730,7 +1712,12 @@ export function MarketplaceModule() {
     // `qty` so existing view-saved sorts/filters keep working (`qtyOf` reads
     // `payload.qty`).
     const itemColumns: Array<DataTableColumn<RequestItemRow>> = [
-      { key: 'item_kind', label: t('marketplace.field.itemKind'), mono: true, sortable: true },
+      {
+        key: 'item_kind',
+        label: t('marketplace.field.itemKind'),
+        sortable: true,
+        render: (raw) => label('marketplace_item_kind', String(raw ?? '')),
+      },
       {
         key: 'qty',
         label: t('marketplace.field.qty'),
@@ -1755,14 +1742,10 @@ export function MarketplaceModule() {
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
           {o.status ? (
-            <CanonicalChip
-              category="marketplace_offer_status"
-              value={o.status}
-              labelOverride={fill(t('marketplace.chip.offer'), { status: o.status })}
-            />
+            <NetworkChip category="marketplace_offer_status" value={o.status} />
           ) : null}
           {days != null && offerExpiryWarnDays != null && days <= offerExpiryWarnDays ? (
-            <ExpiryChip expiresAt={o.valid_until ?? null} prefix={t('marketplace.expiry.valid')} size="xs" />
+            <ExpiryChip expiresAt={offerValidUntil ?? null} prefix={t('marketplace.expiry.valid')} size="xs" />
           ) : null}
         </div>
         <KvGrid rows={kvRows} />
@@ -1837,26 +1820,23 @@ export function MarketplaceModule() {
       {
         key: 'participant_id',
         label: t('marketplace.field.participant'),
-        value: awardParticipantId || '—',
-        mono: true,
+        value: partnerName(awardParticipantId),
       },
       {
         key: 'awarded_at',
         label: t('marketplace.field.awarded'),
         value: awardedAt ? fmtDateTime(awardedAt) : '—',
-        mono: true,
       },
       { key: 'awarded_by', label: t('marketplace.field.awardedBy'), value: awardedByDisplay },
       // W17-2 — `terms_summary` resolved from canonical award_terms jsonb.
       { key: 'terms_summary', label: t('marketplace.field.terms'), value: termsSummaryOf(a) || '—' },
-      { key: 'status', label: t('marketplace.field.status'), value: a.status ?? '—', mono: true },
+      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_award_status', a.status) },
     ];
     if (awardCancelledAt) {
       kvRows.push({
         key: 'cancelled_at',
         label: t('marketplace.field.cancelled'),
         value: fmtDateTime(awardCancelledAt),
-        mono: true,
       });
       kvRows.push({
         key: 'cancellation_reason',
@@ -1878,11 +1858,7 @@ export function MarketplaceModule() {
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
           {a.status ? (
-            <CanonicalChip
-              category="marketplace_award_status"
-              value={a.status}
-              labelOverride={fill(t('marketplace.chip.award'), { status: a.status })}
-            />
+            <NetworkChip category="marketplace_award_status" value={a.status} />
           ) : null}
           {/* W18-3 — lane resolved via canonical terms.lane jsonb. */}
           {offer ? (() => {
@@ -1961,22 +1937,19 @@ export function MarketplaceModule() {
       {
         key: 'participant_id',
         label: t('marketplace.field.participant'),
-        value: contractParticipantId || '—',
-        mono: true,
+        value: partnerName(contractParticipantId),
       },
       {
         key: 'started_at',
         label: t('marketplace.field.started'),
         value: contractStartedAt ? fmtDateTime(contractStartedAt) : '—',
-        mono: true,
       },
       {
         key: 'ends_at',
         label: t('marketplace.field.ends'),
         value: contractEndsAt ? fmtDateTime(contractEndsAt) : '—',
-        mono: true,
       },
-      { key: 'status', label: t('marketplace.field.status'), value: c.status ?? '—', mono: true },
+      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_contract_status', c.status) },
       { key: 'terms', label: t('marketplace.field.terms'), value: c.terms ?? '—' },
     ];
 
@@ -1993,11 +1966,7 @@ export function MarketplaceModule() {
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
           {c.status ? (
-            <CanonicalChip
-              category="marketplace_contract_status"
-              value={c.status}
-              labelOverride={fill(t('marketplace.chip.contract'), { status: c.status })}
-            />
+            <NetworkChip category="marketplace_contract_status" value={c.status} />
           ) : null}
           {days != null && contractExpiryWarnDays != null && days <= contractExpiryWarnDays ? (
             <ExpiryChip expiresAt={contractEndsAt ?? null} prefix={t('marketplace.expiry.ends')} size="xs" />
@@ -2102,7 +2071,6 @@ export function MarketplaceModule() {
     // shadows (`request_kind_key` / `published_at` / `request_details`);
     // fall back to FE aliases for legacy seed rows.
     const requestKind = requestKindKeyOf(r);
-    const kindMeta = requestKindByKey.get(requestKind);
     const requestOpenedAt = openedAtOf(r);
     const requestPayload = payloadOf(r);
 
@@ -2111,7 +2079,7 @@ export function MarketplaceModule() {
       {
         key: 'request_kind',
         label: t('marketplace.field.kind'),
-        value: kindMeta?.label ?? requestKind ?? '—',
+        value: requestKind ? requestKindLabel(requestKind) : '—',
       },
       {
         key: 'lane',
@@ -2124,9 +2092,8 @@ export function MarketplaceModule() {
         key: 'opened_at',
         label: t('marketplace.field.opened'),
         value: requestOpenedAt ? fmtDateTime(requestOpenedAt) : '—',
-        mono: true,
       },
-      { key: 'status', label: t('marketplace.field.status'), value: r.status ?? '—', mono: true },
+      { key: 'status', label: t('marketplace.field.status'), value: label('marketplace_request_status', r.status) },
       {
         key: 'response_count',
         label: t('marketplace.field.bidsReceived'),
@@ -2140,7 +2107,12 @@ export function MarketplaceModule() {
     // W18-3 — `qty` resolved from canonical payload jsonb; column key stays
     // `qty` so existing view-saved sorts/filters keep working.
     const itemColumns: Array<DataTableColumn<RequestItemRow>> = [
-      { key: 'item_kind', label: t('marketplace.field.itemKind'), mono: true, sortable: true },
+      {
+        key: 'item_kind',
+        label: t('marketplace.field.itemKind'),
+        sortable: true,
+        render: (raw) => label('marketplace_item_kind', String(raw ?? '')),
+      },
       {
         key: 'qty',
         label: t('marketplace.field.qty'),
@@ -2158,7 +2130,13 @@ export function MarketplaceModule() {
     // back to "—" when no offer pricing is set.
     const bidColumns: Array<DataTableColumn<OfferRow>> = [
       { key: 'id', label: t('marketplace.field.offerNo'), mono: true, sortable: true },
-      { key: 'participant_id', label: t('marketplace.field.bidder'), mono: true, sortable: true },
+      {
+        key: 'participant_id',
+        label: t('marketplace.field.bidder'),
+        sortable: true,
+        searchText: (row) => partnerName(offerParticipantIdOf(row)),
+        render: (_raw, row) => <bdi>{partnerName(offerParticipantIdOf(row))}</bdi>,
+      },
       {
         key: 'price',
         label: t('marketplace.field.price'),
@@ -2170,17 +2148,22 @@ export function MarketplaceModule() {
           const o = row as OfferRow;
           const p = priceOf(o);
           if (p == null) return <span>—</span>;
-          return <span className="mono">{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</span>;
+          return <bdi>{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</bdi>;
         },
       },
-      { key: 'valid_until', label: t('marketplace.field.validUntil'), format: 'datetime', sortable: true },
+      {
+        key: 'valid_until',
+        label: t('marketplace.field.validUntil'),
+        sortable: true,
+        render: (_raw, row) => dateCell(validUntilOf(row), true),
+      },
       {
         key: 'status',
         label: t('marketplace.field.status'),
         sortable: true,
         render: (raw) => {
           const v = raw == null ? null : String(raw);
-          return v ? <CanonicalChip category="marketplace_offer_status" value={v} labelOverride={v} /> : <span>—</span>;
+          return <NetworkChip category="marketplace_offer_status" value={v} />;
         },
       },
     ];
@@ -2198,13 +2181,9 @@ export function MarketplaceModule() {
         >
           <ScopePill scopeType="tenant" scopeId={tenantId} />
           {r.status ? (
-            <CanonicalChip
-              category="marketplace_request_status"
-              value={r.status}
-              labelOverride={fill(t('marketplace.chip.request'), { status: r.status })}
-            />
+            <NetworkChip category="marketplace_request_status" value={r.status} />
           ) : null}
-          {kindMeta ? <Chip label={kindMeta.label} kind="info" size="xs" /> : null}
+          {requestKind ? <Chip label={requestKindLabel(requestKind)} kind="info" size="xs" /> : null}
         </div>
         <KvGrid rows={kvRows} />
 
@@ -2277,25 +2256,22 @@ export function MarketplaceModule() {
     const latest = history[history.length - 1];
 
     const kvRows: KvRow[] = [
-      { key: 'participant_id', label: t('marketplace.field.participant'), value: participantId, mono: true },
-      { key: 'name', label: t('marketplace.field.name'), value: profile?.display_name ?? participant?.name ?? participantId },
+      { key: 'participant_id', label: t('marketplace.field.participantId'), value: participantId, mono: true },
+      { key: 'name', label: t('marketplace.field.name'), value: partnerName(participantId) },
       {
         key: 'kind',
         label: t('marketplace.field.kind'),
-        value: profile?.participant_type_key ?? participant?.kind ?? '—',
-        mono: true,
+        value: label('participant_type', profile?.participant_type_key ?? participant?.kind),
       },
       {
         key: 'status',
         label: t('marketplace.field.status'),
-        value: profile?.status ?? '—',
-        mono: true,
+        value: label('marketplace_participant_status', profile?.status),
       },
       {
         key: 'compliance_state',
         label: t('marketplace.field.compliance'),
-        value: profile?.compliance_state ?? participant?.compliance ?? '—',
-        mono: true,
+        value: label('marketplace_participant_compliance_state', profile?.compliance_state ?? participant?.compliance),
       },
       {
         key: 'score',
@@ -2304,7 +2280,6 @@ export function MarketplaceModule() {
           latest?.score != null
             ? fill(t('marketplace.value.outOf100'), { n: fmtNumber(latest.score) })
             : '—',
-        mono: true,
       },
       {
         key: 'snapshot_at',
@@ -2314,7 +2289,6 @@ export function MarketplaceModule() {
           const at = snapshotAtOf(latest);
           return at ? fmtDateTime(at) : '—';
         })(),
-        mono: true,
       },
       {
         key: 'samples',
@@ -2326,13 +2300,11 @@ export function MarketplaceModule() {
         key: 'memberships',
         label: t('marketplace.field.members'),
         value: fill(t('marketplace.value.activeOfTotal'), { active: fmtNumber(activeMemberships.length), total: fmtNumber(profileMemberships.length) }),
-        mono: true,
       },
       {
         key: 'capabilities',
         label: t('marketplace.field.capabilities'),
         value: fill(t('marketplace.value.activeOfTotal'), { active: fmtNumber(activeCapabilities.length), total: fmtNumber(profileCapabilities.length) }),
-        mono: true,
       },
       {
         key: 'verification',
@@ -2357,7 +2329,6 @@ export function MarketplaceModule() {
           }).length;
           return fill(t('marketplace.value.verificationCounts'), { approved: fmtNumber(approvedCount), pending: fmtNumber(pendingCount) });
         })(),
-        mono: true,
       },
     ];
 
@@ -2370,7 +2341,7 @@ export function MarketplaceModule() {
         sortable: true,
         render: (_raw, row) => {
           const v = snapshotAtOf(row as ReputationSnapshot);
-          return v ? <span className="mono">{fmtDateTime(v)}</span> : <span>—</span>;
+          return v ? <bdi>{fmtDateTime(v)}</bdi> : <span>—</span>;
         },
       },
       {
@@ -2386,8 +2357,22 @@ export function MarketplaceModule() {
     // W13-4 — per-event reputation ledger columns
     const reputationEventColumns: Array<DataTableColumn<ReputationEventRow>> = [
       { key: 'occurred_at', label: t('marketplace.field.when'), format: 'datetime', sortable: true },
-      { key: 'event_type', label: t('marketplace.field.event'), mono: true, sortable: true, filterable: true },
-      { key: 'metric_key', label: t('marketplace.field.metric'), mono: true, sortable: true, filterable: true },
+      {
+        key: 'event_type',
+        label: t('marketplace.field.event'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => label('marketplace_event_type', row.event_type),
+        render: (_raw, row) => label('marketplace_event_type', row.event_type),
+      },
+      {
+        key: 'metric_key',
+        label: t('marketplace.field.metric'),
+        sortable: true,
+        filterable: true,
+        searchText: (row) => label('reputation_metric', row.metric_key),
+        render: (_raw, row) => label('reputation_metric', row.metric_key),
+      },
       {
         key: 'score_delta',
         label: t('marketplace.field.delta'),
@@ -2400,7 +2385,7 @@ export function MarketplaceModule() {
           if (n == null || !Number.isFinite(n)) return <span>—</span>;
           const tone = n > 0 ? 'good' : n < 0 ? 'danger' : 'neutral';
           const sign = n > 0 ? '+' : '';
-          return <Chip label={`${sign}${n}`} kind={tone} size="xs" className="mono" />;
+          return <Chip label={<bdi>{`${sign}${fmtNumber(n)}`}</bdi>} kind={tone} size="xs" className="mono" />;
         },
       },
       {
@@ -2423,7 +2408,12 @@ export function MarketplaceModule() {
     // inline ternary tone branch with a `<CanonicalChip>` that renders a
     // loud `(missing)` chip when the canonical row is absent.
     const verificationColumns: Array<DataTableColumn<VerificationRecordRow>> = [
-      { key: 'document_type_key', label: t('marketplace.field.document'), mono: true, sortable: true },
+      {
+        key: 'document_type_key',
+        label: t('marketplace.field.document'),
+        sortable: true,
+        render: (raw) => label('marketplace_document_type', String(raw ?? '')),
+      },
       {
         key: 'status',
         label: t('marketplace.field.status'),
@@ -2433,16 +2423,12 @@ export function MarketplaceModule() {
           const v = raw == null ? null : String(raw);
           if (!v) return <span>—</span>;
           return (
-            <CanonicalChip
-              category="marketplace_verification_status"
-              value={v}
-              labelOverride={v}
-            />
+            <NetworkChip category="marketplace_verification_status" value={v} />
           );
         },
       },
-      { key: 'issued_at', label: t('marketplace.field.issued'), format: 'date', sortable: true },
-      { key: 'expires_at', label: t('marketplace.field.expires'), format: 'date', sortable: true },
+      { key: 'issued_at', label: t('marketplace.field.issued'), sortable: true, render: (raw) => dateCell(raw, true) },
+      { key: 'expires_at', label: t('marketplace.field.expires'), sortable: true, render: (raw) => dateCell(raw, true) },
     ];
 
     // W13-1 — reads breakdown via canonical metadata path (no top-level field).
@@ -2470,33 +2456,15 @@ export function MarketplaceModule() {
           <ScopePill scopeType="tenant" scopeId={tenantId} />
           {latest ? (
             <Chip
-              label={fill(t('marketplace.chip.score'), { score: String(latest.score) })}
+              label={fill(t('marketplace.chip.score'), { score: fmtNumber(Number(latest.score ?? 0)) })}
               kind={reputationTone(Number(latest.score ?? 0), reputationThresholds)}
               size="xs"
               className="mono"
             />
           ) : null}
-          {profile?.status ? (() => {
-            const row = lookupRow('marketplace_participant_status', profile.status);
-            if (!row) {
-              return (
-                <Chip
-                  label={fill(t('marketplace.chip.missing'), { category: 'marketplace_participant_status', value: profile.status })}
-                  kind="danger"
-                  size="xs"
-                  className="mono"
-                />
-              );
-            }
-            return (
-              <Chip
-                label={fill(t('marketplace.chip.status'), { status: profile.status })}
-                kind={row.tone as ChipKind}
-                size="xs"
-                className="mono"
-              />
-            );
-          })() : null}
+          {profile?.status ? (
+            <NetworkChip category="marketplace_participant_status" value={profile.status} />
+          ) : null}
         </div>
         <KvGrid rows={kvRows} />
 
@@ -2512,13 +2480,7 @@ export function MarketplaceModule() {
               }}
             >
               {breakdownEntries.map(([key, value]) => (
-                <Chip
-                  key={key}
-                  label={`${key.replace(/_/g, ' ')}: ${value}`}
-                  kind="neutral"
-                  size="xs"
-                  className="mono"
-                />
+                <Chip key={key} label={metricScore(key, value)} kind="neutral" size="xs" />
               ))}
             </div>
           </>
@@ -2536,32 +2498,14 @@ export function MarketplaceModule() {
                 padding: '0 14px',
               }}
             >
-              {profileCapabilities.map((c) => {
-                const status = c.status;
-                const row = status
-                  ? lookupRow('marketplace_capability_status', status)
-                  : null;
-                if (!status || !row) {
-                  return (
-                    <Chip
-                      key={c.id}
-                      label={fill(t('marketplace.chip.capabilityMissing'), { capability: c.capability_key, status: status ?? '—' })}
-                      kind="danger"
-                      size="xs"
-                      className="mono"
-                    />
-                  );
-                }
-                return (
-                  <Chip
-                    key={c.id}
-                    label={`${c.capability_key} · ${status}`}
-                    kind={row.tone as ChipKind}
-                    size="xs"
-                    className="mono"
-                  />
-                );
-              })}
+              {profileCapabilities.map((c) => (
+                <NetworkChip
+                  key={c.id}
+                  category="marketplace_capability_status"
+                  value={c.status || 'unknown'}
+                  prefix={label('marketplace_capability_key', c.capability_key.replace(/\./g, '_'))}
+                />
+              ))}
             </div>
           </>
         ) : null}
@@ -2601,18 +2545,18 @@ export function MarketplaceModule() {
                 // marker so seed gaps stay visible.
                 const wdName =
                   wd != null
-                    ? (lookupRow('weekday_short', String(wd))?.label as string | undefined) ?? `wd${wd}`
+                    ? label('weekday_short', String(wd))
                     : null;
-                const label =
+                const slotLabel =
                   wdName && hr != null
-                    ? `${wdName} ${String(hr).padStart(2, '0')}:00${cap != null ? fill(t('marketplace.availability.cap'), { cap }) : ''}`
+                    ? `${wdName} ${String(hr).padStart(2, '0')}:00${cap != null ? fill(t('marketplace.availability.cap'), { cap: fmtNumber(cap) }) : ''}`
                     : (w.starts_at && w.ends_at)
                       ? `${fmtDateTime(w.starts_at)} → ${fmtDateTime(w.ends_at)}`
                       : fill(t('marketplace.availability.slot'), { n: i + 1 });
                 return (
                   <Chip
                     key={String(w.id ?? `${participantId}_${i}`)}
-                    label={label}
+                    label={slotLabel}
                     kind="info"
                     size="xs"
                     className="mono"
@@ -2683,7 +2627,7 @@ export function MarketplaceModule() {
     );
 
     drawer.open({
-      title: fill(t('marketplace.drawer.reputation'), { name: profile?.display_name ?? participant?.name ?? participantId }),
+      title: fill(t('marketplace.drawer.reputation'), { name: partnerName(participantId) }),
       size: 'lg',
       deepLink: `/network/marketplace?tab=reputation&focus=${encodeURIComponent(
         participantId
@@ -2692,592 +2636,457 @@ export function MarketplaceModule() {
     });
   }
 
-  // ── Tab columns ────────────────────────────────────────────────────────
-  // W18-3 — `lane`/`price`/`currency` columns resolved via canonical
-  // terms/pricing jsonb. Column keys stay stable so DataTable view-saved
-  // sorts/filters keep working; render functions read through
-  // `laneOf` / `priceOf` / `currencyOf`.
-  // W19-1 — `participant_id` and `valid_until` column reads now flow
-  // through the canonical column shadows
-  // (`supplier_participant_profile_id` / `expires_at`) via
-  // `offerParticipantIdOf` / `validUntilOf`. The DataTable column key
-  // stays stable so view-saved sorts/filters keep working — the resolver
-  // returns the canonical value when present, the FE alias otherwise.
-  const offerColumns = useMemo<Array<DataTableColumn<OfferRow>>>(
-    () => [
-      { key: 'id', label: t('marketplace.field.offerNo'), mono: true, sortable: true },
-      {
-        key: 'participant_id',
-        label: t('marketplace.field.bidder'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = offerParticipantIdOf(row as OfferRow);
-          if (!v) return <span>—</span>;
-          return (
-            <a
-              href={`/network/partners?focus=${encodeURIComponent(v)}`}
-              className="mono"
-              onClick={(e) => e.stopPropagation()}
-              style={{ color: 'var(--accent)', textDecoration: 'none' }}
-            >
-              {v}
-            </a>
-          );
-        },
-      },
-      {
-        key: 'lane',
-        label: t('marketplace.field.lane'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const o = row as OfferRow;
-          const reqPayload = payloadOf(requestById.get(o.request_id));
-          const reqLane = typeof reqPayload.lane === 'string' ? reqPayload.lane : undefined;
-          const v = laneOf(o, reqLane);
-          return v ? <span>{v}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'price',
-        label: t('marketplace.field.price'),
-        mono: true,
-        align: 'right',
-        sortable: true,
-        type: 'number',
-        render: (_raw, row) => {
-          const o = row as OfferRow;
-          const p = priceOf(o);
-          if (p == null) return <span>—</span>;
-          return <span className="mono">{fmtCurrency(p, currencyOf(o, tenantCurrencyIso))}</span>;
-        },
-      },
-      {
-        key: 'currency',
-        label: t('marketplace.field.currency'),
-        mono: true,
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => <span className="mono">{currencyOf(row as OfferRow, tenantCurrencyIso)}</span>,
-      },
-      {
-        key: 'valid_until',
-        label: t('marketplace.field.validUntil'),
-        sortable: true,
-        render: (_raw, row) => {
-          const v = validUntilOf(row as OfferRow);
-          if (!v) return <span>—</span>;
-          const days = daysUntil(v);
-          return (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span className="mono">{fmtDateTime(v)}</span>
-              {days != null && offerExpiryWarnDays != null && days <= offerExpiryWarnDays ? (
-                <ExpiryChip expiresAt={v} size="xs" />
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
-        key: 'status',
-        label: t('marketplace.field.status'),
-        sortable: true,
-        filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? <CanonicalChip category="marketplace_offer_status" value={v} labelOverride={v} /> : <span>—</span>;
-        },
-      },
-    ],
-    // W27 Cycle E closure (P2 #7) — `offerExpiryWarnDays` is read inside the
-    // `valid_until` render closure; include it in deps so the column re-memos
-    // once the canonical `marketplace_health_policy` resolves.
-    [t, fmtDateTime, fmtCurrency, requestById, tenantCurrencyIso, offerExpiryWarnDays]
-  );
+  const partnerColumn = <T extends { partner_id: string; partner_name: string }>(
+    label: string,
+  ): DataTableColumn<T> => ({
+    key: 'partner_name',
+    label,
+    sortable: true,
+    filterable: true,
+    render: (_raw, row) =>
+      row.partner_id ? (
+        <a
+          href={`/network/partners?focus=${encodeURIComponent(row.partner_id)}`}
+          onClick={(e) => e.stopPropagation()}
+          style={{ color: 'var(--accent)', textDecoration: 'none' }}
+        >
+          <bdi>{row.partner_name}</bdi>
+        </a>
+      ) : (
+        <span>—</span>
+      ),
+  });
 
-  // W19-1 — award columns now resolve `participant_id` / `awarded_at` /
-  // `awarded_by` through canonical column shadows
-  // (`supplier_participant_profile_id` / `created_at` / `awarded_by_user_id`).
-  const awardColumns = useMemo<Array<DataTableColumn<AwardRow>>>(
-    () => [
-      {
-        key: 'id',
-        label: t('marketplace.field.awardNo'),
-        mono: true,
-        sortable: true,
-      },
-      { key: 'offer_id', label: t('marketplace.field.offer'), mono: true, sortable: true, filterable: true },
-      {
-        key: 'participant_id',
-        label: t('marketplace.field.participant'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = awardParticipantIdOf(row as AwardRow);
-          if (!v) return <span>—</span>;
-          return (
-            <a
-              href={`/network/partners?focus=${encodeURIComponent(v)}`}
-              className="mono"
-              onClick={(e) => e.stopPropagation()}
-              style={{ color: 'var(--accent)', textDecoration: 'none' }}
-            >
-              {v}
-            </a>
-          );
-        },
-      },
-      {
-        key: 'awarded_at',
-        label: t('marketplace.field.awarded'),
-        sortable: true,
-        render: (_raw, row) => {
-          const v = awardedAtOf(row as AwardRow);
-          return v ? <span className="mono">{fmtDateTime(v)}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'awarded_by',
-        label: t('marketplace.field.awardedBy'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const a = row as AwardRow;
-          const v = a.awarded_by ?? a.awarded_by_user_id;
-          return v ? <span>{v}</span> : <span>—</span>;
-        },
-      },
-      // W17-2 — `terms_summary` resolved from canonical award_terms jsonb.
-      {
-        key: 'terms_summary',
-        label: t('marketplace.field.terms'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = termsSummaryOf(row as AwardRow);
-          return v ? <span>{v}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'status',
-        label: t('marketplace.field.status'),
-        sortable: true,
-        filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? <CanonicalChip category="marketplace_award_status" value={v} labelOverride={v} /> : <span>—</span>;
-        },
-      },
-    ],
-    [t, fmtDateTime]
-  );
+  const statusColumn = <T extends { status?: string }>(category: string): DataTableColumn<T> => ({
+    key: 'status_label',
+    phone: 'status',
+    label: t('marketplace.field.status'),
+    sortable: true,
+    filterable: true,
+    render: (_raw, row) => <NetworkChip category={category} value={row.status} />,
+  });
 
-  // W19-1 — contract columns now resolve `participant_id` / `started_at`
-  // / `ends_at` through canonical column shadows
-  // (`supplier_participant_profile_id` / `activated_at` /
-  // `completed_at`|`cancelled_at`).
-  const contractColumns = useMemo<Array<DataTableColumn<ContractRow>>>(
-    () => [
-      // W17-2 — `contract_no` resolved from canonical metadata jsonb.
-      {
-        key: 'contract_no',
-        label: t('marketplace.field.contractNo'),
-        mono: true,
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = contractNoOf(row as ContractRow);
-          return <span className="mono">{v || row.id}</span>;
-        },
-      },
-      {
-        key: 'participant_id',
-        label: t('marketplace.field.participant'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = contractParticipantIdOf(row as ContractRow);
-          if (!v) return <span>—</span>;
-          return (
-            <a
-              href={`/network/partners?focus=${encodeURIComponent(v)}`}
-              className="mono"
-              onClick={(e) => e.stopPropagation()}
-              style={{ color: 'var(--accent)', textDecoration: 'none' }}
-            >
-              {v}
-            </a>
-          );
-        },
-      },
-      {
-        key: 'started_at',
-        label: t('marketplace.field.started'),
-        sortable: true,
-        render: (_raw, row) => {
-          const v = startedAtOf(row as ContractRow);
-          return v ? <span className="mono">{fmtDateTime(v)}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'ends_at',
-        label: t('marketplace.field.ends'),
-        sortable: true,
-        render: (_raw, row) => {
-          const v = endsAtOf(row as ContractRow);
-          if (!v) return <span>—</span>;
-          const days = daysUntil(v);
-          const withinContractExpiryWindow =
-            days != null &&
-            contractExpiryWarnDays != null &&
-            days <= contractExpiryWarnDays;
-          return (
-            <div
-              style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-              data-testid={
-                withinContractExpiryWindow ? 'contract-aging-chip-host' : undefined
-              }
-            >
-              <span className="mono">{fmtDateTime(v)}</span>
-              {withinContractExpiryWindow ? (
-                <ExpiryChip expiresAt={v} size="xs" />
-              ) : null}
-            </div>
-          );
-        },
-      },
-      {
-        key: 'status',
-        label: t('marketplace.field.status'),
-        sortable: true,
-        filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? (
-            <CanonicalChip category="marketplace_contract_status" value={v} labelOverride={v} />
+  const dateCell = (value: unknown, dateOnly = false) =>
+    value ? (
+      <bdi>
+        {dateOnly ? fmtDateTime(String(value), DATE_ONLY) : fmtDateTime(String(value))}
+      </bdi>
+    ) : (
+      <span>—</span>
+    );
+
+  const countCell = (value: unknown) => <bdi className="mono">{fmtNumber(Number(value) || 0)}</bdi>;
+
+  /** Days left, shown only inside the warning window so each date stands alone in its cell. */
+  const timeLeftColumn = <T extends { days_left: number | null }>(
+    dateOf: (row: T) => string | undefined,
+    warnDays: number | null,
+    testId?: string,
+  ): DataTableColumn<T> => ({
+    key: 'days_left',
+    label: t('marketplace.field.timeLeft'),
+    type: 'number',
+    sortable: true,
+    render: (_raw, row) =>
+      row.days_left != null && warnDays != null && row.days_left <= warnDays ? (
+        <span data-testid={testId}>
+          {row.days_left < 0 ? (
+            <Chip label={label('marketplace_offer_status', 'expired')} kind="danger" size="xs" />
           ) : (
-            <span>—</span>
-          );
-        },
-      },
-    ],
-    // W27 Cycle E closure (P2 #7) — `contractExpiryWarnDays` is read inside
-    // the `ends_at` render closure; include it in deps so the column
-    // re-memos once the canonical policy resolves (otherwise the data-testid
-    // host stays unset for the whole test window, see marketplace.test.tsx
-    // "shows the aging chip" wait-for).
-    [t, fmtDateTime, contractExpiryWarnDays]
-  );
+            <ExpiryChip expiresAt={dateOf(row) ?? null} size="xs" />
+          )}
+        </span>
+      ) : (
+        <span>—</span>
+      ),
+  });
 
-  // W19-1 — request columns now resolve `request_kind` / `opened_at`
-  // through canonical column shadows (`request_kind_key` / `published_at`).
-  const requestColumns = useMemo<Array<DataTableColumn<RequestRow>>>(
-    () => [
-      { key: 'id', label: t('marketplace.field.requestNo'), mono: true, sortable: true },
-      {
-        key: 'request_kind',
-        label: t('marketplace.field.kind'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = requestKindKeyOf(row as RequestRow);
-          if (!v) return <span>—</span>;
-          const meta = requestKindByKey.get(v);
-          return <Chip label={meta?.label ?? v} kind="info" size="xs" />;
-        },
-      },
-      // W17-2 — `opener` resolved from canonical request_details jsonb.
-      {
-        key: 'opener',
-        label: t('marketplace.field.openedBy'),
-        sortable: true,
-        filterable: true,
-        render: (_raw, row) => {
-          const v = openerOf(row as RequestRow);
-          return v ? <span>{v}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'opened_at',
-        label: t('marketplace.field.opened'),
-        sortable: true,
-        render: (_raw, row) => {
-          const v = openedAtOf(row as RequestRow);
-          return v ? <span className="mono">{fmtDateTime(v)}</span> : <span>—</span>;
-        },
-      },
-      {
-        key: 'items_count',
-        label: t('marketplace.field.items'),
-        align: 'right',
-        sortable: true,
-        type: 'number',
-        render: (_raw, row) => {
-          const count = (itemsByRequest.get(row.id) ?? []).length;
-          return <span className="mono">{fmtNumber(count)}</span>;
-        },
-      },
-      {
-        key: 'status',
-        label: t('marketplace.field.status'),
-        sortable: true,
-        filterable: true,
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          return v ? (
-            <CanonicalChip category="marketplace_request_status" value={v} labelOverride={v} />
-          ) : (
-            <span>—</span>
-          );
-        },
-      },
-      // W13-1 — derive bid count from canonical marketplace_offers list per
-      // request_id (no row-level alias on RequestRow). Sort/filter operate on
-      // the projected key.
-      {
-        key: 'response_count',
-        label: t('marketplace.field.bids'),
-        align: 'right',
-        sortable: false,
-        mono: true,
-        render: (_raw, row) => {
-          const count = (offersByRequest.get(row.id) ?? []).length;
-          return <span className="mono">{fmtNumber(count)}</span>;
-        },
-      },
-    ],
-    [t, fmtNumber, fmtDateTime, itemsByRequest, offersByRequest, requestKindByKey]
-  );
+  const offerRows = offers.map((offer) => {
+    const requestLane = payloadOf(requestById.get(offer.request_id)).lane;
+    const partnerId = offerParticipantIdOf(offer);
+    const validUntil = validUntilOf(offer);
+    return {
+      ...offer,
+      partner_id: partnerId,
+      partner_name: partnerName(partnerId),
+      lane: laneOf(offer, typeof requestLane === 'string' ? requestLane : undefined),
+      price: priceOf(offer),
+      currency: currencyOf(offer, tenantCurrencyIso),
+      valid_until: validUntil,
+      days_left: daysUntil(validUntil),
+      status_label: label('marketplace_offer_status', offer.status),
+    };
+  });
+  type OfferView = (typeof offerRows)[number];
+  const offerColumns: Array<DataTableColumn<OfferView>> = [
+    { key: 'id', label: t('marketplace.field.offerNo'), mono: true, sortable: true },
+    partnerColumn(t('marketplace.field.bidder')),
+    {
+      key: 'lane',
+      label: t('marketplace.field.lane'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => (row.lane ? <bdi>{row.lane}</bdi> : <span>—</span>),
+    },
+    {
+      key: 'price',
+      phone: 'detail',
+      label: t('marketplace.field.price'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: (_raw, row) =>
+        row.price == null ? (
+          <span>—</span>
+        ) : (
+          <bdi>{fmtCurrency(row.price, row.currency)}</bdi>
+        ),
+    },
+    {
+      key: 'currency',
+      label: t('marketplace.field.currency'),
+      mono: true,
+      sortable: true,
+      filterable: true,
+      hidden: true,
+    },
+    {
+      key: 'valid_until',
+      label: t('marketplace.field.validUntil'),
+      sortable: true,
+      render: (raw) => dateCell(raw, true),
+    },
+    timeLeftColumn((row) => row.valid_until, offerExpiryWarnDays),
+    statusColumn('marketplace_offer_status'),
+  ];
 
-  // Reputation tab — derive a per-participant aggregate row plus a sparkline.
-  // The shape is bespoke; the table renders inline because each row contains
-  // a Sparkline node and breakdown chips that DataTable can render via
-  // `render` columns.
-  type ReputationRow = {
-    participant_id: string;
-    name: string;
-    score: number | null;
-    snapshot_at?: string;
-    history: number[];
-    breakdown?: Record<string, number>;
+  const awardRows = awards.map((award) => {
+    const partnerId = awardParticipantIdOf(award);
+    return {
+      ...award,
+      partner_id: partnerId,
+      partner_name: partnerName(partnerId),
+      awarded_at: awardedAtOf(award),
+      awarded_by: award.awarded_by ?? award.awarded_by_user_id,
+      terms_summary: termsSummaryOf(award),
+      status_label: label('marketplace_award_status', award.status),
+    };
+  });
+  type AwardView = (typeof awardRows)[number];
+  const awardColumns: Array<DataTableColumn<AwardView>> = [
+    { key: 'id', label: t('marketplace.field.awardNo'), mono: true, sortable: true },
+    partnerColumn(t('marketplace.field.participant')),
+    {
+      key: 'offer_id',
+      label: t('marketplace.field.offer'),
+      mono: true,
+      sortable: true,
+      filterable: true,
+    },
+    {
+      key: 'awarded_at',
+      label: t('marketplace.field.awarded'),
+      sortable: true,
+      render: (raw) => dateCell(raw),
+    },
+    {
+      key: 'awarded_by',
+      label: t('marketplace.field.awardedBy'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi>{raw ? String(raw) : '—'}</bdi>,
+    },
+    {
+      key: 'terms_summary',
+      label: t('marketplace.field.terms'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <span>{raw ? String(raw) : '—'}</span>,
+    },
+    statusColumn('marketplace_award_status'),
+  ];
+
+  const contractRows = contracts.map((contract) => {
+    const partnerId = contractParticipantIdOf(contract);
+    const endsAt = endsAtOf(contract);
+    return {
+      ...contract,
+      partner_id: partnerId,
+      partner_name: partnerName(partnerId),
+      contract_no: contractNoOf(contract) || contract.id,
+      started_at: startedAtOf(contract),
+      ends_at: endsAt,
+      days_left: daysUntil(endsAt),
+      status_label: label('marketplace_contract_status', contract.status),
+    };
+  });
+  type ContractView = (typeof contractRows)[number];
+  const contractColumns: Array<DataTableColumn<ContractView>> = [
+    {
+      key: 'contract_no',
+      label: t('marketplace.field.contractNo'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi className="mono">{String(raw)}</bdi>,
+    },
+    partnerColumn(t('marketplace.field.participant')),
+    {
+      key: 'started_at',
+      label: t('marketplace.field.started'),
+      sortable: true,
+      render: (raw) => dateCell(raw, true),
+    },
+    {
+      key: 'ends_at',
+      label: t('marketplace.field.ends'),
+      sortable: true,
+      render: (raw) => dateCell(raw, true),
+    },
+    timeLeftColumn((row) => row.ends_at, contractExpiryWarnDays, 'contract-aging-chip-host'),
+    statusColumn('marketplace_contract_status'),
+  ];
+
+  const requestRows = requests.map((request) => {
+    const lane = payloadOf(request).lane;
+    return {
+      ...request,
+      kind_label: requestKindLabel(requestKindKeyOf(request)),
+      lane: typeof lane === 'string' ? lane : '',
+      opener: openerOf(request),
+      opened_at: openedAtOf(request),
+      items_count: itemsByRequest.get(request.id)?.length ?? 0,
+      response_count: offersByRequest.get(request.id)?.length ?? 0,
+      status_label: label('marketplace_request_status', request.status),
+    };
+  });
+  type RequestView = (typeof requestRows)[number];
+  const requestColumns: Array<DataTableColumn<RequestView>> = [
+    { key: 'id', label: t('marketplace.field.requestNo'), mono: true, sortable: true },
+    {
+      key: 'kind_label',
+      label: t('marketplace.field.kind'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <Chip label={String(raw)} kind="info" size="xs" />,
+    },
+    {
+      key: 'lane',
+      label: t('marketplace.field.lane'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi>{raw ? String(raw) : '—'}</bdi>,
+    },
+    {
+      key: 'opener',
+      label: t('marketplace.field.openedBy'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi>{raw ? String(raw) : '—'}</bdi>,
+    },
+    {
+      key: 'opened_at',
+      label: t('marketplace.field.opened'),
+      sortable: true,
+      render: (raw) => dateCell(raw),
+    },
+    {
+      key: 'items_count',
+      label: t('marketplace.field.items'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: countCell,
+    },
+    {
+      key: 'response_count',
+      label: t('marketplace.field.bids'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: countCell,
+    },
+    statusColumn('marketplace_request_status'),
+  ];
+
+  const reputationRows = reputationParticipantIds.map((pid) => {
+    const history = reputationByParticipant.get(pid) ?? [];
+    const last = history[history.length - 1];
+    return {
+      id: pid,
+      participant_id: pid,
+      name: partnerName(pid),
+      score: last?.score ?? null,
+      snapshot_at: snapshotAtOf(last),
+      history: history.map((s) => Number(s.score ?? 0)).filter((n) => Number.isFinite(n)),
+      breakdown: breakdownOf(last),
+    };
+  });
+  type ReputationRow = (typeof reputationRows)[number] & Record<string, unknown>;
+  const reputationColumns: Array<DataTableColumn<ReputationRow>> = [
+    {
+      key: 'name',
+      label: t('marketplace.field.participant'),
+      sortable: true,
+      filterable: true,
+      render: (raw) => <bdi style={{ fontWeight: 600 }}>{String(raw ?? '—')}</bdi>,
+    },
+    {
+      key: 'participant_id',
+      label: t('marketplace.field.participantId'),
+      mono: true,
+      sortable: true,
+      hidden: true,
+    },
+    {
+      key: 'score',
+      label: t('marketplace.field.latest'),
+      align: 'right',
+      sortable: true,
+      type: 'number',
+      render: (raw) => {
+        const n = raw == null ? null : Number(raw);
+        if (n == null || !Number.isFinite(n)) return <span>—</span>;
+        return (
+          <Chip
+            label={fmtNumber(n)}
+            kind={reputationTone(n, reputationThresholds)}
+            size="xs"
+            className="mono"
+          />
+        );
+      },
+    },
+    {
+      key: 'history',
+      label: t('marketplace.field.trend'),
+      sortable: false,
+      render: (_raw, row) => {
+        const values = row.history;
+        if (values.length === 0) {
+          return <span style={{ color: 'var(--ink-2)' }}>{t('marketplace.value.noData')}</span>;
+        }
+        const tone = reputationTone(values[values.length - 1] ?? 0, reputationThresholds);
+        return (
+          <div
+            data-testid="reputation-sparkline-host"
+            data-participant-id={row.participant_id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              color: REPUTATION_TONE_COLOR[tone],
+            }}
+          >
+            <TrendLine values={values} />
+          </div>
+        );
+      },
+    },
+    {
+      key: 'breakdown',
+      label: t('marketplace.field.breakdown'),
+      sortable: false,
+      render: (_raw, row) => {
+        const entries = Object.entries(row.breakdown);
+        if (entries.length === 0) return <span>—</span>;
+        return (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {entries.slice(0, 4).map(([metric, value]) => (
+              <Chip key={metric} label={metricScore(metric, value)} kind="neutral" size="xs" />
+            ))}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'snapshot_at',
+      label: t('marketplace.field.updated'),
+      sortable: true,
+      format: 'datetime',
+    },
+  ];
+
+  const eventRows = marketplaceEvents
+    .map((event) => {
+      const partnerId = String(event.participant_id ?? event.participant_profile_id ?? '');
+      return {
+        ...event,
+        partner_id: partnerId,
+        partner_name: partnerName(partnerId),
+        event_label: label('marketplace_event_type', event.event_type),
+      };
+    })
+    .sort((a, b) => (Date.parse(b.occurred_at ?? '') || 0) - (Date.parse(a.occurred_at ?? '') || 0));
+  type EventView = (typeof eventRows)[number];
+  const eventColumns: Array<DataTableColumn<EventView>> = [
+    {
+      key: 'occurred_at',
+      label: t('marketplace.field.when'),
+      format: 'datetime',
+      sortable: true,
+    },
+    partnerColumn(t('marketplace.field.participant')),
+    {
+      key: 'event_label',
+      label: t('marketplace.field.event'),
+      sortable: true,
+      filterable: true,
+      render: (_raw, row) => (
+        <NetworkChip category="marketplace_event_type" value={row.event_type} />
+      ),
+    },
+    {
+      key: 'payload',
+      label: t('marketplace.field.requestDetails'),
+      sortable: false,
+      render: (raw) => {
+        const entries = raw && typeof raw === 'object' ? Object.entries(raw) : [];
+        if (entries.length === 0) return <span>—</span>;
+        return (
+          <span style={{ fontSize: 11 }}>
+            {entries.slice(0, 3).map(([key, value], index) => (
+              <span key={key}>
+                {index > 0 ? ' · ' : ''}
+                {label('marketplace_event_field', key)}:{' '}
+                <bdi>{marketplaceDetailValue(key, value, t, tCount)}</bdi>
+              </span>
+            ))}
+            {entries.length > 3
+              ? fill(t('marketplace.value.more'), { n: fmtNumber(entries.length - 3) })
+              : ''}
+          </span>
+        );
+      },
+    },
+  ];
+
+  const tabCounts: Record<TabId, number> = {
+    offers: offers.length,
+    awards: awards.length,
+    contracts: contracts.length,
+    requests: requests.length,
+    reputation: reputationRows.length,
+    events: marketplaceEvents.length,
   };
 
-  const reputationRows = useMemo<ReputationRow[]>(() => {
-    return reputationParticipantIds.map((pid) => {
-      const history = reputationByParticipant.get(pid) ?? [];
-      const last = history[history.length - 1];
-      // W14-8 — canonical SSOT first: prefer
-      // `marketplace_participant_profiles.display_name` (and legal_name
-      // fallback) before consulting the deprecated flat `participants`
-      // roster. The flat roster only resolves names for legacy ids that
-      // have not migrated to the canonical four-table graph yet.
-      const profile = participantProfileById.get(pid);
-      const participant = participantById.get(pid);
-      const resolvedName =
-        profile?.display_name ??
-        profile?.legal_name ??
-        participant?.name ??
-        pid;
-      return {
-        participant_id: pid,
-        name: resolvedName,
-        score: last?.score ?? null,
-        // W19-1 — `snapshot_at` resolved via canonical `updated_at` shadow
-        // through `snapshotAtOf(last)` so the projected reputation row
-        // surfaces the canonical timestamp when present.
-        snapshot_at: snapshotAtOf(last),
-        history: history
-          .map((s) => Number(s.score ?? 0))
-          .filter((n) => Number.isFinite(n)),
-        // W13-1 — reads breakdown via canonical metadata path (no top-level field).
-        breakdown: breakdownOf(last),
-      };
-    });
-  }, [reputationParticipantIds, reputationByParticipant, participantProfileById, participantById]);
-
-  const reputationColumns = useMemo<Array<DataTableColumn<ReputationRow & Record<string, unknown>>>>(
-    () => [
-      {
-        key: 'name',
-        label: t('marketplace.field.participant'),
-        sortable: true,
-        filterable: true,
-        render: (raw, row) => (
-          <span>
-            <span style={{ fontWeight: 600 }}>{String(raw ?? '—')}</span>
-            <span
-              className="mono"
-              style={{ color: 'var(--ink-2)', marginLeft: 6, fontSize: 10 }}
-            >
-              {row.participant_id as string}
-            </span>
-          </span>
-        ),
-      },
-      {
-        key: 'score',
-        label: t('marketplace.field.latest'),
-        align: 'right',
-        mono: true,
-        sortable: true,
-        type: 'number',
-        render: (raw) => {
-          const n = raw == null ? null : Number(raw);
-          if (n == null || !Number.isFinite(n)) return <span>—</span>;
-          return (
-            <Chip label={`${n}`} kind={reputationTone(n, reputationThresholds)} size="xs" className="mono" />
-          );
-        },
-      },
-      {
-        key: 'history',
-        label: t('marketplace.field.trend'),
-        sortable: false,
-        render: (_raw, row) => {
-          const values = (row.history as number[] | undefined) ?? [];
-          if (values.length === 0) {
-            return (
-              <span className="mono" style={{ color: 'var(--ink-2)' }}>
-                {t('marketplace.value.noData')}
-              </span>
-            );
-          }
-          const last = values[values.length - 1] ?? 0;
-          const tone = reputationTone(last, reputationThresholds);
-          return (
-            <div
-              data-testid="reputation-sparkline-host"
-              data-participant-id={String(row.participant_id ?? '')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                color: REPUTATION_TONE_COLOR[tone],
-              }}
-            >
-              <Sparkline values={values} width={84} height={22} />
-            </div>
-          );
-        },
-      },
-      {
-        key: 'breakdown',
-        label: t('marketplace.field.breakdown'),
-        sortable: false,
-        render: (_raw, row) => {
-          const bd = (row.breakdown as Record<string, number> | undefined) ?? {};
-          const entries = Object.entries(bd);
-          if (entries.length === 0) return <span>—</span>;
-          return (
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-              {entries.slice(0, 4).map(([k, v]) => (
-                <Chip
-                  key={k}
-                  label={`${k.replace(/_/g, ' ')}:${v}`}
-                  kind="neutral"
-                  size="xs"
-                  className="mono"
-                />
-              ))}
-            </div>
-          );
-        },
-      },
-      {
-        key: 'snapshot_at',
-        label: t('marketplace.field.updated'),
-        sortable: true,
-        format: 'datetime',
-      },
-    ],
-    [t, reputationThresholds]
+  // A `?focus=` address opens its row once everything the drawer shows has loaded.
+  const canFocus =
+    canRead &&
+    !isLoading &&
+    !requestItemsQuery.isLoading &&
+    !participantProfilesQuery.isLoading &&
+    !participantsQuery.isLoading &&
+    !reputationQuery.isLoading;
+  useOpenFocusedRow(offers, openOfferDrawer, canFocus && activeTab === 'offers');
+  useOpenFocusedRow(awards, openAwardDrawer, canFocus && activeTab === 'awards');
+  useOpenFocusedRow(contracts, openContractDrawer, canFocus && activeTab === 'contracts');
+  useOpenFocusedRow(requests, openRequestDrawer, canFocus && activeTab === 'requests');
+  useOpenFocusedRow(
+    reputationRows,
+    (row) => openReputationDrawer(row.id),
+    canFocus && activeTab === 'reputation',
   );
 
-  // W13-4 — Events tab columns (canonical marketplace_events ledger).
-  const eventColumns = useMemo<Array<DataTableColumn<MarketplaceEventRow>>>(
-    () => [
-      { key: 'occurred_at', label: t('marketplace.field.when'), format: 'datetime', sortable: true },
-      {
-        key: 'participant_id',
-        label: t('marketplace.field.participant'),
-        sortable: true,
-        filterable: true,
-        render: (raw, row) => {
-          const v = String(
-            raw ?? row.participant_profile_id ?? '',
-          );
-          if (!v) return <span>—</span>;
-          return (
-            <a
-              href={`/network/partners?focus=${encodeURIComponent(v)}`}
-              className="mono"
-              onClick={(e) => e.stopPropagation()}
-              style={{ color: 'var(--accent)', textDecoration: 'none' }}
-            >
-              {v}
-            </a>
-          );
-        },
-      },
-      {
-        key: 'event_type',
-        label: t('marketplace.field.event'),
-        mono: true,
-        sortable: true,
-        filterable: true,
-        // W27 Cycle E closure (P1 #3) — event chip tone resolves from
-        // canonical `marketplace_event_type` lookup
-        // (network-marketplace.js Object.assign extension). Replaces the
-        // inline substring-based tone heuristic
-        // (`startsWith('award_')`/`includes('cancel'|'reputation'|'dispute')`).
-        // Missing canonical rows render a loud `(missing)` chip so the seed
-        // gap is visible to operators rather than masked by neutral default.
-        render: (raw) => {
-          const v = raw == null ? null : String(raw);
-          if (!v) return <span>—</span>;
-          return (
-            <CanonicalChip
-              category="marketplace_event_type"
-              value={v}
-              labelOverride={v}
-              className="mono"
-            />
-          );
-        },
-      },
-      {
-        key: 'payload',
-        label: t('marketplace.field.requestDetails'),
-        sortable: false,
-        render: (raw) => {
-          if (!raw || typeof raw !== 'object') return <span>—</span>;
-          const entries = Object.entries(raw as Record<string, unknown>);
-          if (entries.length === 0) return <span>—</span>;
-          return (
-            <span className="mono" style={{ fontSize: 11 }}>
-              {entries
-                .slice(0, 3)
-                .map(([k, v]) => `${marketplaceDetailLabel(k)}: ${marketplaceDetailValue(v, t, tCount)}`)
-                .join(' · ')}
-              {entries.length > 3 ? fill(t('marketplace.value.more'), { n: entries.length - 3 }) : ''}
-            </span>
-          );
-        },
-      },
-    ],
-    [t, tCount],
-  );
-
-  const eventRows = useMemo<MarketplaceEventRow[]>(() => {
-    return [...marketplaceEvents].sort((a, b) => {
-      const da = Date.parse(a.occurred_at ?? '') || 0;
-      const db = Date.parse(b.occurred_at ?? '') || 0;
-      return db - da;
-    });
-  }, [marketplaceEvents]);
-
-  // ─────────────────── Render ───────────────────
   if (!canRead) {
     return (
       <div className="page">
@@ -3305,13 +3114,6 @@ export function MarketplaceModule() {
         titlePlain={t('marketplace.header.plain')}
         pills={[
           <ScopePill key="scope" scopeType="tenant" scopeId={tenantId} />,
-          <Chip
-            key="src"
-            label="marketplace_*" // i18n-literal-ok: resource key family
-            kind="neutral"
-            size="xs"
-            className="mono"
-          />,
         ]}
         actions={[
           <Button
@@ -3388,32 +3190,24 @@ export function MarketplaceModule() {
             />
           </div>
 
-          <div
-            className="dt-toolbar"
-            style={{ borderBottom: '1px solid var(--line)' }}
-            role="tablist"
-            aria-label={t('marketplace.tabs.aria')}
-          >
-            {TABS.map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab}
-                className={`dt-tb-view-tab ${activeTab === tab ? 'is-active' : ''}`}
-                onClick={() => setActiveTab(tab)}
-                data-testid={`marketplace-tab-${tab}`}
-              >
-                {t(TAB_LABEL_KEYS[tab])}
-              </button>
-            ))}
-          </div>
+          <ViewTabs
+            tabs={TABS.map((tab) => ({
+              key: tab,
+              label: t(TAB_LABEL_KEYS[tab]),
+              count: tabCounts[tab],
+              testId: `marketplace-tab-${tab}`,
+            }))}
+            active={activeTab}
+            onChange={setActiveTab}
+            ariaLabel={t('marketplace.tabs.aria')}
+          />
 
           {activeTab === 'offers' ? (
-            <DataTable<OfferRow>
+            <DataTable<OfferView>
               columns={offerColumns}
-              rows={offers}
+              rows={offerRows}
               viewKey="marketplace_offers"
+              legacyColumnKeyMap={PARTNER_COLUMN_KEYS}
               entityKind="marketplace_offer"
               onRowClick={openOfferDrawer}
               rowDeepLink={(r) =>
@@ -3432,10 +3226,11 @@ export function MarketplaceModule() {
           ) : null}
 
           {activeTab === 'awards' ? (
-            <DataTable<AwardRow>
+            <DataTable<AwardView>
               columns={awardColumns}
-              rows={awards}
+              rows={awardRows}
               viewKey="marketplace_awards"
+              legacyColumnKeyMap={PARTNER_COLUMN_KEYS}
               entityKind="marketplace_award"
               onRowClick={openAwardDrawer}
               rowDeepLink={(r) =>
@@ -3447,6 +3242,8 @@ export function MarketplaceModule() {
                   icon: 'close',
                   kind: 'danger',
                   capability: CAP.MARKETPLACE_WRITE,
+                  hidden: (row) =>
+                    actionNotAllowed('marketplace_award_status', row.status, 'cancel'),
                   onClick: (row) => openCancelAwardModal(row),
                 },
               ]}
@@ -3454,10 +3251,11 @@ export function MarketplaceModule() {
           ) : null}
 
           {activeTab === 'contracts' ? (
-            <DataTable<ContractRow>
+            <DataTable<ContractView>
               columns={contractColumns}
-              rows={contracts}
+              rows={contractRows}
               viewKey="marketplace_contracts"
+              legacyColumnKeyMap={PARTNER_COLUMN_KEYS}
               entityKind="marketplace_contract"
               onRowClick={openContractDrawer}
               rowDeepLink={(r) =>
@@ -3469,12 +3267,16 @@ export function MarketplaceModule() {
                   icon: 'check',
                   kind: 'primary',
                   capability: CAP.MARKETPLACE_WRITE,
+                  hidden: (row) =>
+                    actionNotAllowed('marketplace_contract_status', row.status, 'activate'),
                   onClick: (row) => onActivateContract(row),
                 },
                 {
                   label: t('marketplace.action.renegotiate'),
                   icon: 'edit',
                   capability: CAP.MARKETPLACE_WRITE,
+                  hidden: (row) =>
+                    actionNotAllowed('marketplace_contract_status', row.status, 'renegotiate'),
                   onClick: (row) => onRenegotiateContract(row),
                 },
                 {
@@ -3482,6 +3284,8 @@ export function MarketplaceModule() {
                   icon: 'close',
                   kind: 'danger',
                   capability: CAP.MARKETPLACE_WRITE,
+                  hidden: (row) =>
+                    actionNotAllowed('marketplace_contract_status', row.status, 'terminate'),
                   onClick: (row) => onTerminateContract(row),
                 },
               ]}
@@ -3489,10 +3293,11 @@ export function MarketplaceModule() {
           ) : null}
 
           {activeTab === 'requests' ? (
-            <DataTable<RequestRow>
+            <DataTable<RequestView>
               columns={requestColumns}
-              rows={requests}
+              rows={requestRows}
               viewKey="marketplace_requests"
+              legacyColumnKeyMap={REQUEST_COLUMN_KEYS}
               entityKind="marketplace_request"
               onRowClick={openRequestDrawer}
               rowDeepLink={(r) =>
@@ -3502,9 +3307,9 @@ export function MarketplaceModule() {
           ) : null}
 
           {activeTab === 'reputation' ? (
-            <DataTable<ReputationRow & Record<string, unknown>>
+            <DataTable<ReputationRow>
               columns={reputationColumns}
-              rows={reputationRows as Array<ReputationRow & Record<string, unknown>>}
+              rows={reputationRows}
               viewKey="marketplace_reputation"
               entityKind="marketplace_reputation"
               onRowClick={(row) => openReputationDrawer(String(row.participant_id))}
@@ -3520,10 +3325,11 @@ export function MarketplaceModule() {
             eventRows.length === 0 ? (
               <StateView kind="empty" hint={t('marketplace.state.noEvents')} />
             ) : (
-              <DataTable<MarketplaceEventRow>
+              <DataTable<EventView>
                 columns={eventColumns}
                 rows={eventRows}
                 viewKey="marketplace_events"
+                legacyColumnKeyMap={EVENT_COLUMN_KEYS}
                 entityKind="marketplace_event"
                 rowDeepLink={(r) =>
                   `/network/marketplace?tab=events&focus=${encodeURIComponent(r.id)}`

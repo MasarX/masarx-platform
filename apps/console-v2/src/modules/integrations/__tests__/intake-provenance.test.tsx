@@ -8,7 +8,7 @@
 //   - domain_events { resource_type, resource_id, workflow_run_id, event_type='shipment.*' }
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import { renderWithProviders } from '@/test/render';
@@ -326,8 +326,26 @@ function paletteItemByLabel(label: string): HTMLElement {
   return item as HTMLElement;
 }
 
+const TAB_NAMES = { refused: /^Refused/, leads: /^Website leads/ } as const;
+
+async function openTab(tab: keyof typeof TAB_NAMES): Promise<void> {
+  fireEvent.click(await screen.findByRole('tab', { name: TAB_NAMES[tab] }));
+}
+
+/** Mapping, size, replay and workflow run are hidden until the operator asks for them. */
+function showEveryColumn(): void {
+  const keys = ['mapping_config_id', 'payload_size', 'replay_count', 'workflow_run_id'];
+  localStorage.setItem('console-v2.columns.webhook_inbox', '1');
+  localStorage.setItem('demo-v2.view.webhook_inbox', JSON.stringify({
+    activeViewId: 'default',
+    views: { default: { name: 'Default', cols: Object.fromEntries(keys.map((key) => [key, { hidden: false }])) } },
+  }));
+}
+
 describe('IntakeModule · provenance enrichment', () => {
   beforeEach(() => {
+    localStorage.clear();
+    showEveryColumn();
     window.history.replaceState({}, '', '/integrations/intake');
     const realList = api.ui_list_resource_v1;
     const realGet = api.ui_get_resource_v1;
@@ -446,8 +464,8 @@ describe('IntakeModule · provenance enrichment', () => {
 
   it('renders marketing lead intake from the canonical lead projection with lineage', async () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('leads');
 
-    expect(await screen.findByText('Marketing lead intake - recent')).toBeInTheDocument();
     expect(await screen.findByText('Acme Live Lead')).toBeInTheDocument();
     expect(screen.getByText('lead@example.com')).toBeInTheDocument();
     expect(screen.getByText(/8a5159f6-5b78-4823-89f0-f38c4cf0cdfc/)).toBeInTheDocument();
@@ -466,7 +484,7 @@ describe('IntakeModule · provenance enrichment', () => {
     expect(screen.getByRole('button', { name: /Open Sources & tokens/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Open Provider credentials/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Open Intake mappings/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Open Inbox failures & replay/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Inbound requests, current step/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Open Test webhook intake/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Open API request intake/i })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /Open Routing rules/i })).toBeNull();
@@ -485,7 +503,7 @@ describe('IntakeModule · provenance enrichment', () => {
 
     await screen.findByRole('toolbar', { name: /External Intake workspace/i });
     expect(screen.getByRole('button', { name: /Open Sources & tokens/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Open Inbox failures & replay/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Inbound requests, current step/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Open Test webhook intake/i })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /Open Routing rules/i })).toBeNull();
     expect(screen.getByRole('button', { name: /Open API request intake/i })).toBeDisabled();
@@ -495,6 +513,7 @@ describe('IntakeModule · provenance enrichment', () => {
 
   it('renders intake status chips from canonical lookup labels instead of unknown fallbacks', async () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('leads');
 
     await waitFor(() => {
       expect(document.querySelectorAll('.dt__table tbody tr').length).toBeGreaterThan(0);
@@ -574,31 +593,53 @@ describe('IntakeModule · provenance enrichment', () => {
     });
   });
 
-  it('keeps the webhook inbox in the primary scroll frame before downstream intake sections', async () => {
+  it('shows one list at a time, with a count on each tab', async () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
 
-    await screen.findByText('Webhook inbox');
-
-    const primaryFrame = document.querySelector('.intake-table-frame--primary') as HTMLElement | null;
-    expect(primaryFrame).toBeTruthy();
-    expect(primaryFrame).toHaveTextContent('Workflow reference');
+    expect(await screen.findByRole('tab', { name: 'Inbox 3' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Refused 4' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Website leads 1' })).toBeInTheDocument();
+    const primaryFrame = document.querySelector('.intake-table-frame--primary') as HTMLElement;
     expect(primaryFrame).toHaveTextContent('Exampleparcel KSA production');
-    expect(primaryFrame?.querySelector('.dt-wrap')).toBeTruthy();
+    expect(document.querySelectorAll('.dt-wrap')).toHaveLength(1);
 
-    const marketingHeading = screen.getByText('Marketing lead intake - recent');
-    expect(
-      primaryFrame!.compareDocumentPosition(marketingHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    await openTab('refused');
+    expect(await screen.findByText('Unresolved source')).toBeInTheDocument();
+    expect(document.querySelectorAll('.dt-wrap')).toHaveLength(1);
+    expect(window.location.search).toBe('?tab=refused');
+  });
+
+  it('opens the tab named in the link, and the inbox when the link names one request', async () => {
+    window.history.replaceState({}, '', '/integrations/intake?tab=leads');
+    const { unmount } = renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    expect(await screen.findByText('Acme Live Lead')).toBeInTheDocument();
+    unmount();
+
+    window.history.replaceState({}, '', '/integrations/intake?tab=leads&inbox_id=wbk_7738');
+    renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    expect(await screen.findByRole('tab', { name: /^Inbox/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows seven inbox columns by default and puts the newest request first', async () => {
+    localStorage.clear();
+    renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await screen.findByText('Exampleparcel KSA production');
+    const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim()).filter(Boolean);
+    expect(headers).toEqual([
+      'When', 'Source', 'Event', 'External reference', 'Receiver outcome', 'Status', 'Shipment', 'Row actions',
+    ]);
+    const rows = Array.from(document.querySelectorAll('.dt__table tbody tr'));
+    expect(rows[0]).toHaveTextContent('Exampleparcel KSA production');
+    expect(rows[2]).toHaveTextContent('Failed mapping source');
   });
 
   it('row action opens the focused workflow run in-place when intake projection has workflow_run_id', async () => {
     const user = userEvent.setup();
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
 
-    await screen.findByText('Webhook inbox');
     await waitFor(() => {
       const tables = document.querySelectorAll('.dt-wrap');
-      expect(tables.length).toBeGreaterThanOrEqual(3);
+      expect(tables.length).toBe(1);
       const inboxTable = Array.from(tables).find((table) =>
         table.textContent?.includes('Workflow reference'),
       ) as HTMLElement | undefined;
@@ -647,7 +688,7 @@ describe('IntakeModule · provenance enrichment', () => {
     );
     for (const button of buttons) {
       expect(button).not.toHaveAttribute('href');
-      expect(button.textContent).toMatch(/Shipment ref/i);
+      expect(button).toHaveAccessibleName(/Shipment ref/i);
       expect(button.textContent).toMatch(/shp_/i);
     }
 
@@ -756,10 +797,11 @@ describe('IntakeModule · provenance enrichment', () => {
   it('renders rejected webhook auth readback from the backend ledger without fake inbox or shipment actions', async () => {
     const user = userEvent.setup();
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     await waitFor(() => {
-      expect(screen.getByText('Rejected webhook requests')).toBeTruthy();
-      expect(screen.getAllByText('Request rejected').length).toBeGreaterThan(0);
+      expect(screen.getByRole('tab', { name: /^Refused/ })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getAllByText('Rejected').length).toBeGreaterThan(0);
       expect(screen.getAllByText('Exampleparcel KSA production').length).toBeGreaterThan(0);
     });
 
@@ -771,7 +813,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
 
     const rejectedRow = Array.from(document.querySelectorAll<HTMLTableRowElement>('tbody tr'))
-      .find((row) => row.textContent?.includes('Request rejected') && row.textContent?.includes('Exampleparcel KSA production'));
+      .find((row) => row.textContent?.includes('Rejected') && row.textContent?.includes('Exampleparcel KSA production'));
     expect(rejectedRow).toBeTruthy();
     await user.click(rejectedRow as HTMLTableRowElement);
 
@@ -820,6 +862,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
 
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     expect(screen.queryByText('disabled-token-live-readback-correlation')).toBeNull();
     await user.click(await screen.findByRole('button', { name: /Refresh rejected webhook requests/i }));
@@ -843,8 +886,8 @@ describe('IntakeModule · provenance enrichment', () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
 
     expect(await screen.findByText('Webhook inbox unavailable')).toBeTruthy();
-    expect(await screen.findByText('Rejected webhook requests')).toBeTruthy();
-    expect(screen.getByText('Unresolved source')).toBeTruthy();
+    await openTab('refused');
+    expect(await screen.findByText('Unresolved source')).toBeTruthy();
     expect(screen.getByText('3d3d3488-0749-43f3-a76c-720310076e17')).toBeTruthy();
   });
 
@@ -892,6 +935,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
 
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     expect(screen.queryByText('disabled-token-auto-readback-correlation')).toBeNull();
     await vi.advanceTimersByTimeAsync(750);
@@ -996,6 +1040,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
 
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     expect(await screen.findByText('No rejected webhook requests')).toBeTruthy();
     expect(screen.getByText(/signature-failed source tokens/i)).toBeTruthy();
@@ -1003,9 +1048,10 @@ describe('IntakeModule · provenance enrichment', () => {
 
   it('lists unresolved webhook token rejections without tenant-filtering them out', async () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     await waitFor(() => {
-      expect(screen.getByText('Rejected webhook requests')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /^Refused/ })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByText('Unresolved source')).toBeTruthy();
       expect(screen.getByText('3d3d3488-0749-43f3-a76c-720310076e17')).toBeTruthy();
     });
@@ -1024,9 +1070,10 @@ describe('IntakeModule · provenance enrichment', () => {
   it('renders retired webhook source-token rejections with resolved source lineage and redacted headers', async () => {
     const user = userEvent.setup();
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     await waitFor(() => {
-      expect(screen.getByText('Rejected webhook requests')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /^Refused/ })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByText('chrome-current-webhook-source-1778436200')).toBeTruthy();
       expect(screen.getByText('00e37288-d101-458c-91a5-a1109a584c44')).toBeTruthy();
     });
@@ -1057,9 +1104,10 @@ describe('IntakeModule · provenance enrichment', () => {
   it('renders webhook HMAC signature rejections with source lineage and redacted signature evidence', async () => {
     const user = userEvent.setup();
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
+    await openTab('refused');
 
     await waitFor(() => {
-      expect(screen.getByText('Rejected webhook requests')).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /^Refused/ })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByText('Console V2 HMAC Source')).toBeTruthy();
     });
 
@@ -1133,7 +1181,7 @@ describe('IntakeModule · provenance enrichment', () => {
     renderWithProviders(<IntakeModule />, { capabilities: ['all'] });
 
     await waitFor(() => {
-      expect(screen.getByText('Webhook inbox')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^Inbox/ })).toBeInTheDocument();
       expect(screen.queryByText(/direct-api-visible-1778709676473/)).toBeNull();
     });
 
@@ -1307,7 +1355,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
     await waitFor(() => {
       expect(document.body).toHaveTextContent('Failed');
-      expect(document.body).toHaveTextContent('force_status');
+      expect(document.body).toHaveTextContent('Status forced');
       expect(document.body).toHaveTextContent('Platform Operator');
     });
   });
@@ -1431,7 +1479,7 @@ describe('IntakeModule · provenance enrichment', () => {
     });
     await waitFor(() => {
       expect(document.body).toHaveTextContent('Ledger update');
-      expect(document.body).toHaveTextContent('retry_as_new_intake');
+      expect(document.body).toHaveTextContent('Sent as a new intake');
       expect(document.body).toHaveTextContent('Platform Operator');
     });
   });
@@ -1495,7 +1543,7 @@ describe('IntakeModule · provenance enrichment', () => {
       },
     });
 
-    await screen.findByText('Webhook inbox');
+    await screen.findByRole('tab', { name: /^Inbox/ });
 
     await waitFor(() => {
       expect(document.body).toHaveTextContent('initial-mount-refetch-1778742200000');
@@ -1600,7 +1648,7 @@ describe('IntakeModule · provenance enrichment', () => {
       await waitFor(() => {
         const drawerText = document.querySelector('.drawer')?.textContent ?? '';
         expect(drawerText).toMatch(/Workflow run/);
-        expect(drawerText).toMatch(/Run ref fallback \(wfr_projected_run_fallback\)/);
+        expect(drawerText).toMatch(/Run ref wfr_projected_run_fallback/);
         expect(drawerText).toMatch(/Succeeded/);
       });
     } finally {

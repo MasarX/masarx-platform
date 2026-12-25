@@ -18,18 +18,16 @@ export function DetailRow({ k, v, mono, danger }: DetailRowProps) {
     <div
       style={{
         display: 'flex',
+        gap: '8px',
         padding: '4px 0',
         borderBottom: '1px solid var(--line)',
         fontSize: '11.5px',
       }}
     >
-      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '120px' }}>
+      <span className="mono" style={{ color: 'var(--ink-3)', minWidth: '120px', direction: 'inherit' }}>
         {k}
       </span>
-      <span
-        className={mono ? 'mono' : undefined}
-        style={danger ? { color: 'var(--danger-ink)' } : undefined}
-      >
+      <span className={mono ? 'mono' : undefined} style={danger ? { color: 'var(--danger-ink)' } : undefined}>
         {v}
       </span>
     </div>
@@ -53,7 +51,7 @@ export function SeamLine({ k, v }: SeamLineProps) {
       }}
     >
       <span style={{ color: 'var(--ink-3)', minWidth: '180px', fontSize: '10.5px' }}>{k}</span>
-      <span>{v}</span>
+      <bdi>{v}</bdi>
     </div>
   );
 }

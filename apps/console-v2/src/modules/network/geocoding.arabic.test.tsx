@@ -35,9 +35,11 @@ describe('GeocodingModule in Arabic', () => {
       expect(screen.getByText(ar.geocoding.kpi.validPct)).toBeInTheDocument();
     }, { timeout: 3000 });
     // The seed addresses use "Olaya St" on every street.
-    const streetCells = await screen.findAllByText(/Olaya St/);
+    const streetCells = await screen.findAllByText(/Olaya St/, { selector: '.dt__table *' });
     expect(chrome().length).toBeGreaterThan(0);
     expect(chrome().flatMap((element) => findUntranslated(element))).toEqual([]);
+
+    expect([...document.querySelectorAll('[role="tablist"], .dt__table tbody .chip')].flatMap((element) => findUntranslated(element))).toEqual([]);
 
     await user.click(streetCells[0]!);
     await waitFor(() => {

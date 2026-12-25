@@ -534,7 +534,7 @@ describe('ZonesModule (CLAIM-NETWORK-ZONES)', () => {
   });
 
   describe('#2306 module timers clear on unmount', () => {
-    it.each(['Suspend zone', 'Restore zone'])(
+    it.each(['Suspend all active', 'Restore all suspended'])(
       'clears the "%s" notice dismiss timer when the module unmounts',
       async (action) => {
         vi.useFakeTimers({ shouldAdvanceTime: true });

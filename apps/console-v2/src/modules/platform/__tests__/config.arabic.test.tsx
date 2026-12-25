@@ -25,14 +25,23 @@ describe('ConfigModule in Arabic', () => {
     expect(findUntranslated(copy)).toEqual([]);
   });
 
+  it('names every setting, group and field in Arabic', async () => {
+    renderWithProviders(<ConfigModule />, { locale: 'ar', capabilities: ['settings.read'] });
+    await screen.findByText(ar.platformConfig.configModule.resolvedValue);
+    const names = screen.getAllByTestId(/^config-cat-/);
+    expect(names.length).toBeGreaterThan(30);
+    expect(names.filter((name) => !/[\u0600-\u06FF]/.test(name.textContent ?? ''))).toEqual([]);
+    expect(findUntranslated(document.body)).toEqual([]);
+  });
+
   it('shows the denied state in Arabic', async () => {
     renderWithProviders(<ConfigModule />, { locale: 'ar', capabilities: [] });
     expect(await screen.findByText(ar.platformConfig.configModule.youDoNotHave)).toBeInTheDocument();
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {
-    expect(englishT('platformConfig.configModule.titlePlain')).toBe('— scope ladder');
-    expect(englishT('platformConfig.configModule.policyResolver')).toBe('Policy resolver');
+    expect(englishT('platformConfig.configModule.resolvedValue')).toBe('Value in use');
+    expect(englishT('platformConfig.configModule.scopeLadder')).toBe('Who decides');
     expect(lookup(ar, 'platformConfig.configModule.titleAccent')).toMatch(/[\u0600-\u06FF]/);
   });
 });

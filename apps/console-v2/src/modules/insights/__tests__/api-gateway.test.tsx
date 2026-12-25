@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { pickGatewayFilter } from './api-gateway-filters.fixtures';
 import { renderWithProviders } from '@/test/render';
 import { ApiGatewayModule } from '../api-gateway';
 import * as api from '@/lib/api';
@@ -91,9 +92,7 @@ describe('ApiGatewayModule', () => {
     // The seed dataset is anchored at 2026-04-25T13:30:00Z, which is older
     // than `Date.now()` in CI runs. So we click "All" to drop the time-range
     // filter before counting rows.
-    const allRangeBtn = document.querySelector('[data-range="all"]') as HTMLButtonElement;
-    expect(allRangeBtn).toBeTruthy();
-    await user.click(allRangeBtn);
+    pickGatewayFilter('Time', 'all');
     // Allow the filtered set to repopulate.
     await waitFor(
       () => {
@@ -106,15 +105,41 @@ describe('ApiGatewayModule', () => {
     const beforeRows = document.querySelectorAll('.dt__table tbody tr').length;
     expect(beforeRows).toBeGreaterThan(0);
     // Click 5xx — this should narrow rows to ≤ before count.
-    const fiveXBtn = document.querySelector('[data-status="5xx"]') as HTMLButtonElement;
-    expect(fiveXBtn).toBeTruthy();
-    await user.click(fiveXBtn);
+    pickGatewayFilter('Status', '5xx');
     await waitFor(() => {
       const afterRows = document.querySelectorAll('.dt__table tbody tr').length;
       // Either fewer rows survive, or empty state takes over (both mean
       // the filter narrowed the set).
       expect(afterRows < beforeRows || screen.queryByText(/No matching requests/)).toBeTruthy();
     });
+  });
+
+  it('shows one filter bar with only the filters the open tab uses', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ApiGatewayModule />, { capabilities: ['all'] });
+    const bar = await screen.findByTestId('api-gateway-filter-bar', undefined, { timeout: 3000 });
+    expect(within(bar).queryByRole('combobox')).toBeNull();
+    await user.click(within(bar).getByRole('button', { name: 'Filter 1' }));
+    for (const label of ['Time', 'Status', 'Route group', 'Source', 'Over the limit only']) {
+      expect(within(bar).getByLabelText(label)).toBeInTheDocument();
+    }
+
+    await user.click(within(bar).getByLabelText('Over the limit only'));
+    expect(within(bar).getByRole('button', { name: 'Filter 2' })).toBeInTheDocument();
+    await user.click(within(bar).getByRole('button', { name: 'Clear all' }));
+    expect(within(bar).getByLabelText('Time')).toHaveValue('all');
+    expect(within(bar).getByLabelText('Over the limit only')).not.toBeChecked();
+
+    await user.click(screen.getByRole('tab', { name: /^Routes/ }));
+    expect(window.location.search).toContain('view=routes');
+    expect(within(screen.getByTestId('api-gateway-filter-bar')).getAllByRole('combobox')).toHaveLength(1);
+    // Each tab keeps its own table: no column of the last tab leaks into this one.
+    const headers = screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim()).filter(Boolean);
+    expect(headers[0]).toBe('Method');
+    expect(headers).not.toContain('Route pack');
+    await user.click(screen.getByRole('tab', { name: /^Sources/ }));
+    expect(screen.queryByTestId('api-gateway-filter-bar')).toBeNull();
+    window.history.replaceState({}, '', '/');
   });
 
   // ── 3. Live-tail toggle starts polling (mock interval) ──────────────────
@@ -147,8 +172,7 @@ describe('ApiGatewayModule', () => {
       () => expect(screen.getByTestId('api-gateway-filter-bar')).toBeTruthy(),
       { timeout: 3000 },
     );
-    const allRangeBtn = document.querySelector('[data-range="all"]') as HTMLButtonElement;
-    await user.click(allRangeBtn);
+    pickGatewayFilter('Time', 'all');
     await waitFor(() => {
       expect(document.querySelector('.dt__table tbody tr')).toBeTruthy();
     });

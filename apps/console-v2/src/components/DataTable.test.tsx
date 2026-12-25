@@ -6,7 +6,7 @@
 // of demo seed shape (zero coupling to seed-raw).
 import { useState } from 'react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test/render';
 import { DataTable, type DataTableColumn } from './DataTable';
@@ -518,6 +518,31 @@ describe('DataTable', () => {
     await user.click(screen.getByRole('button', { name: 'Swap schema' }));
     expect(await screen.findByText('COD')).toBeInTheDocument();
     expect(screen.queryByText('Status')).not.toBeInTheDocument();
+  });
+
+  it('edits a cell on double-click without opening the row, and still opens it on one click', async () => {
+    const user = userEvent.setup();
+    const onRowClick = vi.fn();
+    const onCellEdit = vi.fn(async () => ({ ok: true }));
+    renderWithProviders(
+      <DataTable<{ id: string; name: string }>
+        columns={[{ key: 'name', label: 'Name', editable: true }]}
+        rows={[{ id: 'r1', name: 'Alpha' }]}
+        onRowClick={onRowClick}
+        onCellEdit={onCellEdit}
+      />,
+    );
+
+    await user.dblClick(screen.getByText('Alpha'));
+    const input = await screen.findByDisplayValue('Alpha');
+    await user.clear(input);
+    await user.type(input, 'Bravo{Enter}');
+    await waitFor(() => expect(onCellEdit).toHaveBeenCalledTimes(1));
+    expect(onRowClick).not.toHaveBeenCalled();
+
+    // Exactly one open in total: a row open left over from the double-click would make two.
+    await user.click(await screen.findByText('Bravo'));
+    await waitFor(() => expect(onRowClick).toHaveBeenCalledTimes(1));
   });
 });
 

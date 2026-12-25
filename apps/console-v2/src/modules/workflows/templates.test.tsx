@@ -15,6 +15,8 @@ import { screen, waitFor, fireEvent, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { TemplatesModule } from '@/modules/workflows/templates';
+// The Test tab loads on demand; loading it here keeps its first open fast.
+import '@/modules/workflows/_templates/test-tab';
 import * as apiMod from '@/lib/api';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 
@@ -211,7 +213,7 @@ describe('TemplatesModule (Workflow Studio)', () => {
 
       await waitFor(() => expect(screen.getByText('Template test readback workflow')).toBeInTheDocument());
       await user.click(screen.getByRole('button', { name: /Test run/ }));
-      await user.click(screen.getByRole('button', { name: /^Run$/ }));
+      await user.click(await screen.findByRole('button', { name: /^Run$/ }));
 
       await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
       expect(progressSpy).toHaveBeenCalledWith(workflowRunId);
@@ -726,11 +728,13 @@ describe('TemplatesModule (Workflow Studio)', () => {
       });
 
       await waitFor(() => expect(screen.getAllByText('Restore proof workflow').length).toBeGreaterThan(0));
-      await user.click(await screen.findByRole('button', { name: /^Diff$/ }));
-      await waitFor(() => expect(diffSpy).toHaveBeenCalledWith({
-        workflow_template_id: currentTemplateId,
-        source_workflow_template_id: sourceTemplateId,
-      }));
+      await user.click(await screen.findByRole('button', { name: /^Compare$/ }));
+      await waitFor(() =>
+        expect(diffSpy).toHaveBeenCalledWith({
+          workflow_template_id: currentTemplateId,
+          source_workflow_template_id: sourceTemplateId,
+        }),
+      );
       expect(await screen.findByText('Source trigger')).toBeInTheDocument();
       expect(screen.getAllByText('Current mapping').length).toBeGreaterThan(0);
       await user.click(await screen.findByRole('button', { name: /^Restore to 1$/ }));

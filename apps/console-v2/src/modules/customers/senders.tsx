@@ -10,7 +10,7 @@
 //   • Ladder rank for sender scope is resolved from the canonical `scope_type` lookup (rank 3),
 //     not hardcoded as a string on the page header.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -23,13 +23,15 @@ import { useDrawer, useModal } from '@/hooks/useOverlay';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
-import { getLookups } from '@/lib/api';
+import { getLookups, lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { useFmtDate } from './customer-dates';
+import { ViewTabs } from './view-tabs';
 import { RelatedShipmentsPanel, type CustomerRelatedShipmentRow } from './related-shipments';
 
 // Phase G1 schema-drift fix: dropped fictional `organization_id` (resolved via
@@ -108,6 +110,14 @@ function defaultStatus(): string | null {
 
 function senderLifecycle(status: string | null | undefined): string | null {
   return status ? statusLookup().find((row) => row.value === status)?.metadata?.lifecycle ?? null : null;
+}
+
+type SenderView = 'all' | 'system' | 'notActive';
+
+function senderMatchesView(row: SenderRow, view: SenderView): boolean {
+  if (view === 'system') return row.auto_provisioned;
+  if (view === 'notActive') return senderLifecycle(row.status) !== 'active';
+  return true;
 }
 
 function canSuspendSender(row: SenderRow): boolean {
@@ -201,6 +211,8 @@ export function SendersModule() {
   const t = useT();
   const tCount = useTCount();
   const fmtNumber = useFmtNumber();
+  const fmtDate = useFmtDate();
+  const [view, setView] = useState<SenderView>('all');
   const drawer = useDrawer();
   const modal = useModal();
   const go = useConsoleNavigator();
@@ -285,10 +297,20 @@ export function SendersModule() {
         const client = clientById.get(sender.client_id);
         const client_label = summary?.client_label ?? sender.client_label ?? client?.name ?? sender.client_id;
         const client_slug = summary?.client_slug ?? sender.client_slug ?? client?.slug ?? null;
-        return { ...sender, client_label, client_slug };
+        return { ...sender, client_label, client_slug, active_shipments: summary?.active_shipments };
       }),
     [senders, summaryById, clientById],
   );
+  const viewRows = useMemo(() => displaySenders.filter((row) => senderMatchesView(row, view)), [displaySenders, view]);
+  const viewTabs = (['all', 'system', 'notActive'] as const).map((id) => ({
+    id,
+    label: {
+      all: t('customerViews.all'),
+      system: t('customerViews.senders.createdBySystem'),
+      notActive: t('customerViews.notActive'),
+    }[id],
+    count: displaySenders.filter((row) => senderMatchesView(row, id)).length,
+  }));
   const rank = scopeRank('sender');
   const noClientsVisible = clientsData != null && clients.length === 0;
   const openSenderShipmentsQuery = useResourceList<CustomerRelatedShipmentRow>(
@@ -564,16 +586,21 @@ export function SendersModule() {
         label: t('customers.field.client'),
         // W21: prefer canonical projection client_label when present, fall
         // back to in-memory clientById join for legacy demo paths.
-        value: summary?.client_label
-          ? `${summary.client_label}${summary.client_slug ? ` · ${summary.client_slug}` : ''}`
-          : (client ? `${client.name}${client.slug ? ` · ${client.slug}` : ''}` : s.client_id),
-        mono: true,
+        value: summary?.client_label ?? client?.name ?? s.client_id,
         editable: false,
       },
       { key: 'status', label: t('customers.field.status'), value: s.status, lookup: 'sender_status', editable: false },
       { key: 'suspension_reason', label: t('customers.field.suspensionReason'), value: s.suspension_reason ?? '—', editable: false },
-      { key: 'auto_provisioned', label: t('senders.autoProvisioned'), value: s.auto_provisioned ? t('common.yes') : t('common.no'), editable: false },
-      { key: 'auto_recreate', label: t('senders.autoRecreate'), value: s.auto_recreate ? t('common.yes') : t('common.no'), editable: false },
+      {
+        key: 'auto_provisioned',
+        label: t('customerViews.senders.createdBy'),
+        value: s.auto_provisioned ? t('customerViews.senders.systemDetail') : t('customerViews.senders.person'),
+        editable: false,
+      },
+      ...(summary?.last_shipment_at
+        ? [{ key: 'last_shipment_at', label: t('customerViews.senders.lastShipment'), value: fmtDate(summary.last_shipment_at), editable: false }]
+        : []),
+      { key: 'auto_recreate', label: t('customerViews.senders.recreate'), value: s.auto_recreate ? t('common.yes') : t('common.no'), editable: false },
     ];
 
     drawer.open({
@@ -587,8 +614,6 @@ export function SendersModule() {
       body: (
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            {s.auto_provisioned ? <Chip label={t('senders.chip.autoProvisioned')} kind="neutral" size="xs" /> : null}
-            {rank != null ? <Chip label={fill(t('senders.chip.scopePriority'), { rank })} kind="info" size="xs" /> : null}
             {summary ? (
               <>
                 <Chip
@@ -598,7 +623,7 @@ export function SendersModule() {
                 />
                 {summary.sla_tier_inherited ? (
                   <Chip
-                    label={fill(t('senders.chip.sla'), { tier: summary.sla_tier_inherited })}
+                    label={fill(t('senders.chip.sla'), { tier: lookupRow('sla_tier', summary.sla_tier_inherited)?.label ?? summary.sla_tier_inherited })}
                     kind="neutral"
                     size="xs"
                   />
@@ -717,16 +742,22 @@ export function SendersModule() {
       label: t('customers.field.client'),
       sortable: true,
     },
+    {
+      key: 'active_shipments',
+      label: t('customerViews.senders.activeShipments'),
+      align: 'right',
+      sortable: true,
+      filterable: false,
+      render: (raw) => (raw == null ? '—' : <bdi>{fmtNumber(Number(raw))}</bdi>),
+    },
+    {
+      key: 'auto_provisioned',
+      label: t('customerViews.senders.createdBy'),
+      sortable: true,
+      filterable: false,
+      render: (raw) => (raw ? t('customerViews.senders.system') : t('customerViews.senders.person')),
+    },
     { key: 'status', label: t('customers.field.status'), sortable: true, filterable: true, lookup: 'sender_status', editable: false },
-    { key: 'auto_provisioned', label: t('senders.autoProvisioned'), align: 'right', type: 'boolean', sortable: true, filterable: true },
-  ];
-
-  const pills: ReactNode[] = [
-    <ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />,
-        <Chip key="cap" label={t('senders.capPill')} kind="info" size="xs" />,
-    <span key="seam" className="chip chip--xs mono">
-            {rank != null ? fill(t('senders.pillPriority'), { rank }) : t('senders.pill')}
-    </span>,
   ];
 
   if (!canRead) {
@@ -750,7 +781,7 @@ export function SendersModule() {
       <PageHeader
         moduleKey="senders"
         titlePlain={t('senders.titlePlain')}
-        pills={pills}
+        pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
         actions={[
           <Button
             key="new"
@@ -785,61 +816,65 @@ export function SendersModule() {
       ) : sendersLoading || (tenantId && summaryLoading) ? (
         <StateView kind="loading" />
       ) : (
-        <DataTable<SenderRow>
-          columns={columns}
-          rows={displaySenders}
-          viewKey="senders"
-          entityKind="sender"
-          onRowClick={openSenderDrawer}
-          rowDeepLink={(s) => `/customers/senders?focus=${s.id}`}
-          onCellEdit={async (row, key, val) => {
-            if (key === 'status') {
-              return {
-                ok: false,
-                error: t('senders.statusUseActions'),
-              };
-            }
-            try {
-              await updateMut.mutateAsync({
-                sender_id: row.id,
-                [key]: val,
-              } as { sender_id: string } & Record<string, unknown>);
-              await refetchSenderForReadback(row.id, senderFieldMatches(key, val));
-              return { ok: true };
-            } catch (err) {
-              return { ok: false, error: (err as Error).message };
-            }
-          }}
-          rowActions={[
-            { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openSenderDrawer },
-            { label: t('customers.action.openClient'), icon: 'building', onClick: (s) => go(`/customers/clients?focus=${s.client_id}`) },
-            { label: t('customers.action.viewShipments'), icon: 'package', onClick: (s) => go(`/operate/shipments?sender=${s.id}`) },
-            {
-              label: t('customers.action.reactivate'),
-              icon: 'refresh',
-              capability: WRITE_CAP,
-              disabled: (s) => !canReactivateSender(s),
-              disabledReason: t('senders.onlySuspended'),
-              onClick: async (s) => {
-                try {
-                  await reactivateMut.mutateAsync({ sender_id: s.id });
-                  pushToast(fill(t('customers.msg.reactivated'), { name: s.name }), 'good');
-                } catch (err) {
-                  pushToast((err as Error).message, 'danger');
-                }
+        <>
+          <ViewTabs label={t('customerViews.senders.label')} tabs={viewTabs} value={view} onChange={setView} />
+          <DataTable<SenderRow>
+            columns={columns}
+            rows={viewRows}
+            emptyText={view === 'all' ? undefined : t('customerViews.empty')}
+            viewKey="senders"
+            entityKind="sender"
+            onRowClick={openSenderDrawer}
+            rowDeepLink={(s) => `/customers/senders?focus=${s.id}`}
+            onCellEdit={async (row, key, val) => {
+              if (key === 'status') {
+                return {
+                  ok: false,
+                  error: t('senders.statusUseActions'),
+                };
+              }
+              try {
+                await updateMut.mutateAsync({
+                  sender_id: row.id,
+                  [key]: val,
+                } as { sender_id: string } & Record<string, unknown>);
+                await refetchSenderForReadback(row.id, senderFieldMatches(key, val));
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: (err as Error).message };
+              }
+            }}
+            rowActions={[
+              { label: t('customers.action.openDetail'), icon: 'eye', kind: 'primary', onClick: openSenderDrawer },
+              { label: t('customers.action.openClient'), icon: 'building', onClick: (s) => go(`/customers/clients?focus=${s.client_id}`) },
+              { label: t('customers.action.viewShipments'), icon: 'package', onClick: (s) => go(`/operate/shipments?sender=${s.id}`) },
+              {
+                label: t('customers.action.reactivate'),
+                icon: 'refresh',
+                capability: WRITE_CAP,
+                disabled: (s) => !canReactivateSender(s),
+                disabledReason: t('senders.onlySuspended'),
+                onClick: async (s) => {
+                  try {
+                    await reactivateMut.mutateAsync({ sender_id: s.id });
+                    pushToast(fill(t('customers.msg.reactivated'), { name: s.name }), 'good');
+                  } catch (err) {
+                    pushToast((err as Error).message, 'danger');
+                  }
+                },
               },
-            },
-            {
-              label: t('customers.action.suspend'),
-              icon: 'lock',
-              kind: 'danger',
-              capability: WRITE_CAP,
-              disabled: (s) => !canSuspendSender(s),
-              disabledReason: t('senders.onlyActive'),
-              onClick: openSuspendSender,
-            },
-          ]}
-        />
+              {
+                label: t('customers.action.suspend'),
+                icon: 'lock',
+                kind: 'danger',
+                capability: WRITE_CAP,
+                disabled: (s) => !canSuspendSender(s),
+                disabledReason: t('senders.onlyActive'),
+                onClick: openSuspendSender,
+              },
+            ]}
+          />
+        </>
       )}
 
       {drawer.node}

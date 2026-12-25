@@ -18,6 +18,11 @@ import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 
 const ORIGINAL_LOCATION = window.location.href;
 
+/** Opens the tab that posts to the real webhook receiver. */
+async function openRealTest(): Promise<void> {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Send a real test' }));
+}
+
 describe('WebhookTesterModule (Phase C5 mutations)', () => {
   // W56-E — typed spy helper preserves the precise MockInstance shape returned
   // by vitest without the `<any, any>` widening introduced as a W54-F stopgap.
@@ -84,6 +89,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'], queryClient });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_replay_token');
       await user.click(await screen.findByRole('button', { name: /^Send receiver request/ }));
 
@@ -97,16 +103,13 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
       });
       expect(await screen.findByText('Receiver outcome')).toBeInTheDocument();
       expect(screen.getAllByText('Duplicate replayed').length).toBeGreaterThan(0);
-      expect(screen.getByText(/HTTP 202/)).toBeInTheDocument();
-      expect(screen.getByText(/Idempotency idem-wbk-replay-ui/)).toBeInTheDocument();
+      expect(screen.getByText('202 OK')).toBeInTheDocument();
       expect(screen.getByText('Correlation')).toBeInTheDocument();
-      expect(screen.getByText('idem-wbk-replay-ui')).toBeInTheDocument();
+      expect(screen.getAllByText('idem-wbk-replay-ui').length).toBeGreaterThan(0);
       expect(screen.getByText(/duplicate delivery replayed from original inbox row/)).toBeInTheDocument();
-      await user.click(screen.getByRole('tab', { name: /Response/i }));
-      expect(await screen.findByText('Receiver request confirmation')).toBeInTheDocument();
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('Duplicate replayed');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('202 OK');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('idem-wbk-replay-ui');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('Duplicate replayed');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('202 OK');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('idem-wbk-replay-ui');
       expect(screen.getByLabelText('Receiver response body')).toHaveTextContent('{}');
 
       await waitFor(() => {
@@ -168,6 +171,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_response_replay_token');
       await user.click(await screen.findByRole('button', { name: /^Send receiver request/ }));
 
@@ -177,10 +181,8 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
       expect(await screen.findByText('Receiver outcome')).toBeInTheDocument();
       expect(screen.getAllByText('Duplicate replayed').length).toBeGreaterThan(0);
       expect(screen.queryByText(/^Accepted$/)).not.toBeInTheDocument();
-      await user.click(screen.getByRole('tab', { name: /Response/i }));
-      expect(await screen.findByText('Receiver request confirmation')).toBeInTheDocument();
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('Duplicate replayed');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('202 OK');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('Duplicate replayed');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('202 OK');
     } finally {
       receiverSpy.mockRestore();
       seedModeSpy.mockRestore();
@@ -223,6 +225,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_failure_token');
       await user.click(await screen.findByRole('button', { name: /^Send receiver request/ }));
 
@@ -241,12 +244,10 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
       expect(document.body).toHaveTextContent('api_key=[redacted]');
       expect(document.body).not.toHaveTextContent('terminal-error-bearer');
       expect(document.body).not.toHaveTextContent('terminal-error-api-key');
-      await user.click(screen.getByRole('tab', { name: /Response/i }));
-      expect(await screen.findByText('Receiver request confirmation')).toBeInTheDocument();
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('Terminal failure');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('202 Needs attention');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('not created - failed');
-      expect(screen.getByLabelText('Receiver request confirmation')).toHaveTextContent('idem-wbk-terminal-failure-ui');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('Terminal failure');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('202 Needs attention');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('not created - failed');
+      expect(screen.getByLabelText('Receiver request evidence')).toHaveTextContent('idem-wbk-terminal-failure-ui');
       const responseJson = screen.getByLabelText('Receiver response body');
       expect(responseJson).toHaveTextContent('[redacted]');
       expect(responseJson).toHaveTextContent('keep=value');
@@ -278,6 +279,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_invalid_id_token');
       const idempotency = await screen.findByLabelText(/Idempotency key/i);
       await user.clear(idempotency);
@@ -286,8 +288,8 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
 
       expect(receiverSpy).not.toHaveBeenCalled();
       expect((await screen.findAllByText('Receiver request failed')).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/Idempotency value must be a UUID/i).length).toBeGreaterThan(0);
-      expect(screen.getByLabelText('Receiver request failure details')).toHaveTextContent('not-a-uuid');
+      expect(screen.getAllByText(/key must be a UUID/i).length).toBeGreaterThan(0);
+      expect(screen.getByLabelText('Receiver request failure')).toHaveTextContent('not-a-uuid');
     } finally {
       receiverSpy.mockRestore();
       seedModeSpy.mockRestore();
@@ -307,6 +309,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_pending_token');
       await user.click(await screen.findByRole('button', { name: /^Send receiver request/ }));
 
@@ -386,6 +389,7 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
     try {
       renderWithProviders(<WebhookTesterModule />, { capabilities: ['all'] });
 
+      await openRealTest();
       await user.type(await screen.findByLabelText(/Source token/i), 'src_live_reject_token');
       const idempotency = await screen.findByLabelText(/Idempotency key/i);
       await user.clear(idempotency);
@@ -575,7 +579,6 @@ describe('WebhookTesterModule (Phase C5 mutations)', () => {
       expect(args?.target_status).toBe('failed');
       expect(args?.status).toBeUndefined();
 
-      await user.click(screen.getByRole('tab', { name: /response/i }));
       expect(await screen.findByText(/Inbox outcome change requested/i)).toBeInTheDocument();
       expect(screen.queryByText(/Showing seed\/local simulated response/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/500 ERR/i)).not.toBeInTheDocument();

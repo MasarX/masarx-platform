@@ -11837,7 +11837,6 @@ describe('data-source live backend substrate', () => {
         data: {
           ok: true,
           lookup_definition_id: '00000000-0000-4000-8000-000000000112',
-          category: 'driver_document_type',
           correlation_id: '00000000-0000-4000-8000-000000000113',
         },
         error: null,
@@ -11897,6 +11896,7 @@ describe('data-source live backend substrate', () => {
     expect(client.client_id).toBe('00000000-0000-4000-8000-000000000108');
     expect(offering.service_offering_id).toBe('00000000-0000-4000-8000-000000000110');
     expect(lookup.lookup_definition_id).toBe('00000000-0000-4000-8000-000000000112');
+    expect(lookup.category).toBe('driver_document_type');
   });
 
   it('requires RBAC template provisioning readback through canonical role projections', async () => {

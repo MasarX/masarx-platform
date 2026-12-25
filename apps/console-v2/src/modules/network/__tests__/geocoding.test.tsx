@@ -68,7 +68,7 @@ describe('GeocodingModule (claim H)', () => {
   });
 
   it('renders the geocoding coverage map with the free MapLibre/OpenStreetMap stack', async () => {
-    renderWithProviders(<GeocodingModule />);
+    renderWithProviders(<GeocodingModule />, RASHED_TENANT_RENDER);
 
     await waitFor(() =>
       expect(screen.getByText('Geocoding coverage map')).toBeInTheDocument()
@@ -82,6 +82,26 @@ describe('GeocodingModule (claim H)', () => {
       'https://www.openstreetmap.org/copyright',
     );
     expect(document.querySelector('.maplibre-backdrop')).toHaveAttribute('data-engine', 'maplibre');
+  });
+
+  it('folds the coverage map away when nothing can be plotted', async () => {
+    const realList = apiMod.ui_list_resource_v1;
+    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) =>
+      resource === 'geocodes' ? { rows: [], total: 0, page: 0, page_size: 100 } : realList(resource, opts),
+    );
+    renderWithProviders(<GeocodingModule />);
+    expect(await screen.findByText(/Nothing to plot yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('application', { name: 'Geocoding coverage map' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Geocodes 0' })).toBeInTheDocument();
+  });
+
+  it('lets the operator hide and show a map that has points', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<GeocodingModule />, RASHED_TENANT_RENDER);
+    await user.click(await screen.findByRole('button', { name: 'Hide map' }));
+    expect(screen.queryByRole('application', { name: 'Geocoding coverage map' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show map' }));
+    expect(screen.getByRole('application', { name: 'Geocoding coverage map' })).toBeInTheDocument();
   });
 
   it('tenant-scopes address and geocode reads plus map policy resolution', async () => {
@@ -361,7 +381,7 @@ describe('GeocodingModule (claim H)', () => {
       expect(screen.getByRole('tablist')).toBeInTheDocument()
     );
     // The seed addresses use "Olaya St" suffix on every street.
-    const streetCells = await screen.findAllByText(/Olaya St/);
+    const streetCells = await screen.findAllByText(/Olaya St/, { selector: '.dt__table *' });
     expect(streetCells.length).toBeGreaterThan(0);
     await user.click(streetCells[0]!);
     // Drawer body shows the unique "Inspect policy" eyebrow + "Geocodes for
@@ -406,7 +426,7 @@ describe('GeocodingModule (claim H)', () => {
 
     renderWithProviders(<GeocodingModule />, RASHED_TENANT_RENDER);
 
-    const streetCells = await screen.findAllByText(/Olaya St/);
+    const streetCells = await screen.findAllByText(/Olaya St/, { selector: '.dt__table *' });
     expect(streetCells.length).toBeGreaterThan(0);
     await user.click(streetCells[0]!);
 
@@ -462,7 +482,7 @@ describe('GeocodingModule (claim H)', () => {
 
     renderWithProviders(<GeocodingModule />, RASHED_TENANT_RENDER);
 
-    const streetCells = await screen.findAllByText(/Olaya St/);
+    const streetCells = await screen.findAllByText(/Olaya St/, { selector: '.dt__table *' });
     expect(streetCells.length).toBeGreaterThan(0);
     await user.click(streetCells[0]!);
 

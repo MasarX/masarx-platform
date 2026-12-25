@@ -82,6 +82,8 @@ const messages: CatalogShape<typeof English> = {
     signupDrawerBody: {
       campaignSource: 'مصدر الحملة',
       campaign: 'الحملة',
+      consent: 'الموافقة',
+      consentAt: 'وقت الموافقة',
       channel: 'القناة',
       referrer: 'جهة الإحالة',
       source: 'المصدر',
@@ -114,7 +116,7 @@ const messages: CatalogShape<typeof English> = {
       marketingConsent: 'موافقة تسويقية',
       reviewer: 'المراجع · {reviewer_label}',
       provisioned: 'تمت التهيئة · {approved_organization_label}',
-      decisionAgeS: 'عمر القرار · {decision_age_seconds} ث',
+      decisionAgeS: 'تم القرار {age}',
       marketingContext: 'السياق التسويقي',
       noMarketingContextWas: 'لم يُرسَل سياق تسويقي مع هذا الطلب.',
       decisionHistory: 'سجل القرارات',
@@ -177,10 +179,9 @@ const messages: CatalogShape<typeof English> = {
       createTenantRequest: 'إنشاء طلب مستأجر',
       organizationProfile: 'الملف التعريفي للمؤسسة · {name}',
       platform: 'المنصة',
-      tenantRegistrySignupQueue: 'سجل المستأجرين · قائمة التسجيل',
       newTenantRequest: 'طلب مستأجر جديد',
       tenantSignupReviewRequires: 'تتطلب مراجعة تسجيل المستأجرين نطاق المنصة.',
-      tenants: 'المستأجرون',
+      tenants: 'المؤسسات',
       yourOrganization: 'مؤسستك',
       tenantListRequiresOrganization: 'تتطلب قائمة المستأجرين إذن المؤسسات.',
       tenantScopeRequired: 'نطاق المستأجر مطلوب',
@@ -209,7 +210,7 @@ const messages: CatalogShape<typeof English> = {
       adminEmail: 'بريد المسؤول',
       adminName: 'اسم المسؤول',
       received: 'تاريخ الاستلام',
-      titleAccent: 'المؤسسات',
+      titleAccent: 'المؤسسات والطلبات',
     },
     requestBody: {
       tenantSignupRequestSaved: 'تم حفظ طلب تسجيل المستأجر · {organization_name}',
@@ -218,6 +219,28 @@ const messages: CatalogShape<typeof English> = {
     profileBody: {
       organizationProfileSaved: 'تم حفظ الملف التعريفي للمؤسسة · {name}',
       organizationProfileCouldNot: 'تعذّر حفظ الملف التعريفي للمؤسسة. راجع الملف وحاول مرة أخرى.',
+    },
+    record: {
+      howReady: 'مدى الجاهزية',
+      readinessLoading: 'جارٍ التحقق من الجاهزية',
+      readinessFailed: 'تعذّر تحميل الجاهزية',
+    },
+    signupStatus: {
+      all: 'الكل',
+      pending: 'بانتظار المراجعة',
+      approved: 'معتمد',
+      rejected: 'مرفوض',
+    },
+    attestation: {
+      terms_accepted: 'قبول الشروط',
+      privacy_accepted: 'قبول إشعار الخصوصية',
+      kyc_documents_provided: 'تقديم مستندات النشاط',
+      beneficial_owner_disclosed: 'الإفصاح عن المالك المستفيد',
+    },
+    billingStatus: {
+      active: 'نشط',
+      suspended: 'موقوف',
+      trial: 'تجريبي',
     },
   },
 };

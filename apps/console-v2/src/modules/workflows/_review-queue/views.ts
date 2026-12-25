@@ -122,10 +122,7 @@ export function formatTimeUntilCanonical(
     (a, b) => b.threshold_ms - a.threshold_ms,
   );
   const smallestBucket = sortedBuckets[sortedBuckets.length - 1]!;
-  if (ms < 0) {
-    const value = Math.floor(-ms / smallestBucket.threshold_ms);
-    return `${value}${smallestBucket.label} ${policy.overdue_label}`;
-  }
+  if (ms < 0) return `${formatTimeUntilCanonical(-ms, policy)} ${policy.overdue_label}`;
   for (const bucket of sortedBuckets) {
     if (ms >= bucket.threshold_ms) return `${Math.floor(ms / bucket.threshold_ms)}${bucket.label}`;
   }

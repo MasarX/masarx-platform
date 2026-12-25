@@ -40,7 +40,7 @@ describe('TracesModule in Arabic', () => {
   it.each([
     ['insightsTraces.tracesModule.titlePlain', 'history'],
     ['insightsTraces.eventDrawerBody.event', 'Event: {value}'],
-    ['insightsTraces.workflowRunCard.workflowTemplate', 'Workflow: Recorded · Template: {value}'],
+    ['insightsTraces.workflowRunCard.workflowTemplate', 'Template: {value}'],
     ['insightsTraces.tracesModule.activityReferenceValue', 'Activity reference: {value}'],
   ])('keeps the English copy for %s and has Arabic', (key, english) => {
     expect(englishT(key)).toBe(english);

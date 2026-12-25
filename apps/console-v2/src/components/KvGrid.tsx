@@ -17,7 +17,8 @@ import { CapabilityLock } from './CapabilityLock';
 import { ReferencePicker, type ReferenceSource } from './ReferencePicker';
 import type { ChipKind } from './Chip';
 import { getLookups } from '../lib/api';
-import { useT } from '../lib/i18n';
+import { useI18n } from '../lib/i18n';
+import { localizedLookupLabel } from '../lib/lookup-label';
 import { useCapability } from '../lib/identity';
 
 export interface KvRow {
@@ -54,10 +55,10 @@ function lookupTone(category: string, value: unknown): ChipKind {
   return ((row?.tone as ChipKind | undefined) ?? 'neutral');
 }
 
-function lookupLabel(category: string, value: unknown): string {
+function lookupLabel(category: string, value: unknown, locale: string): string {
   const list = (getLookups(category) || []) as LookupRow[];
   const row = list.find((r) => r.value === value);
-  return row?.label ?? String(value ?? '');
+  return row ? localizedLookupLabel(category, row, locale) : String(value ?? '');
 }
 
 interface PickerState {
@@ -132,7 +133,7 @@ function KvRowView({
   onOpenLookup,
   onOpenReference,
 }: KvRowViewProps) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const allowed = useCapability(row.capability ?? null);
   const editable = !!onEdit && row.editable !== false && (!row.capability || allowed);
 
@@ -162,7 +163,7 @@ function KvRowView({
       />
     );
   } else {
-    valueNode = renderKvValue(row);
+    valueNode = renderKvValue(row, locale);
   }
 
   const valClassName = [
@@ -187,7 +188,7 @@ function KvRowView({
   );
 }
 
-function renderKvValue(r: KvRow): ReactNode {
+function renderKvValue(r: KvRow, locale: string): ReactNode {
   const v = r.value;
   if (v == null || v === '') {
     return (
@@ -197,7 +198,7 @@ function renderKvValue(r: KvRow): ReactNode {
     );
   }
   if (r.lookup) {
-    return <Chip label={lookupLabel(r.lookup, v)} kind={lookupTone(r.lookup, v)} size="xs" />;
+    return <Chip label={lookupLabel(r.lookup, v, locale)} kind={lookupTone(r.lookup, v)} size="xs" />;
   }
   if (isValidElement(v)) return v;
   return <span>{String(v)}</span>;

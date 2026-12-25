@@ -35,11 +35,38 @@ beforeEach(() => {
 });
 
 describe('LookupsModule', () => {
-  it('renders the Reference data page header with operator-safe capability copy', async () => {
+  it('renders the Reference data page header with no internal access wording', async () => {
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
     expect(await screen.findByRole('heading', { name: /Reference data/i })).toBeInTheDocument();
-    expect(screen.getByText(/Reference access · reference update/)).toBeInTheDocument();
+    expect(screen.queryByText(/Reference access/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Lookups & enums/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the plain name first with the code below, in the list and the heading', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read'] });
+    const item = await screen.findByRole('button', { name: /^Client status client_status Locked$/ });
+    await user.click(item);
+    expect(item).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByRole('heading', { name: 'Client status' })).toBeInTheDocument();
+    const headers = [...document.querySelectorAll('.dt__table thead th')].map((th) => th.textContent?.trim());
+    expect(headers.slice(1, 4)).toEqual(['Label', 'Code', 'Tone']);
+    expect(screen.getByText('Good')).toBeInTheDocument();
+  });
+
+  it('finds a list by its plain name and splits editable from locked lists', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read'] });
+    const views = await screen.findByRole('group', { name: 'List views' });
+    const count = (name: RegExp) =>
+      Number(within(views).getByRole('button', { name }).querySelector('bdi')?.textContent);
+    expect(count(/^Editable/) + count(/^Locked/)).toBe(count(/^All/));
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search lists' }), 'client status');
+    expect(screen.getByRole('button', { name: /\bclient_status\b/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\bshipment_status\b/ })).not.toBeInTheDocument();
+    await user.click(within(views).getByRole('button', { name: /^Editable/ }));
+    expect(screen.getByText('No lists found')).toBeInTheDocument();
   });
 
   it('uses reference-data copy in the denied state', async () => {
@@ -53,14 +80,14 @@ describe('LookupsModule', () => {
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read'] });
 
     // First definition is sorted alphabetically; client_status is system-managed and present in the seed.
-    const button = await screen.findByRole('button', { name: /Select client_status/ });
+    const button = await screen.findByRole('button', { name: /\bclient_status\b/ });
     await userEvent.setup().click(button);
 
     await waitFor(() => {
       // Owner chip
-      expect(screen.getByText(/owner · operations/)).toBeInTheDocument();
+      expect(screen.getByText(/owner · Operations/)).toBeInTheDocument();
       // Approval chip
-      expect(screen.getByText(/approval · tier_1/)).toBeInTheDocument();
+      expect(screen.getByText(/approval · Tier 1/)).toBeInTheDocument();
       // System-managed chip
       expect(screen.getByText('system-managed')).toBeInTheDocument();
       // CapabilityLock chip is rendered with the canonical capability string.
@@ -76,7 +103,7 @@ describe('LookupsModule', () => {
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
     // Pick a system-managed category.
-    const sysCat = await screen.findByRole('button', { name: /Select client_status/ });
+    const sysCat = await screen.findByRole('button', { name: /\bclient_status\b/ });
     await user.click(sysCat);
 
     const newVal = screen.getByRole('button', { name: /New value/ });
@@ -92,12 +119,13 @@ describe('LookupsModule', () => {
     const user = userEvent.setup();
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    const newDef = await screen.findByRole('button', { name: /New definition/ });
+    const newDef = await screen.findByRole('button', { name: /New list/ });
     await user.click(newDef);
 
-    expect(await screen.findByLabelText(/Owner role/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Approval policy/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Tenant-extensible/)).toBeInTheDocument();
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByLabelText(/Owner role/)).toBeInTheDocument();
+    expect(dialog.getByLabelText(/Approval policy/)).toBeInTheDocument();
+    expect(dialog.getByLabelText(/Tenant-extensible/)).toBeInTheDocument();
   });
 });
 
@@ -135,7 +163,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     const user = userEvent.setup();
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    const newDef = await screen.findByRole('button', { name: /New definition/ });
+    const newDef = await screen.findByRole('button', { name: /New list/ });
     await user.click(newDef);
 
     const categoryInput = await screen.findByPlaceholderText('e.g. disputes');
@@ -164,7 +192,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
     // Pick a tenant-extensible category — service_offering_status is seeded mutable.
     // (Pick the first definition in the rail that isn't system-managed.)
-    const definitionButton = await screen.findByRole('button', { name: /Select service_offering_status/ });
+    const definitionButton = await screen.findByRole('button', { name: /\bservice_offering_status\b/ });
     await user.click(definitionButton);
 
     const newVal = await screen.findByRole('button', { name: /New value/ });
@@ -203,9 +231,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('New value create shows lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let includeCreatedValue = false;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource !== 'lookup_values' || !includeCreatedValue) return result;
       return {
@@ -242,7 +270,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     window.history.pushState(null, '', '/catalog/lookups');
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    await user.click(await screen.findByRole('button', { name: /Select service_offering_status/ }));
+    await user.click(await screen.findByRole('button', { name: /\bservice_offering_status\b/ }));
     await user.click(await screen.findByRole('button', { name: /New value/ }));
     fireEvent.change(await screen.findByPlaceholderText('e.g. damaged'), { target: { value: 'readback_pilot' } });
     fireEvent.change(await screen.findByPlaceholderText(/Display label/), { target: { value: 'Readback Pilot' } });
@@ -259,10 +287,10 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Promote draft refreshes the visible value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let status = 'draft';
     let effectiveFrom: string | null = null;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -320,7 +348,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     window.history.pushState(null, '', '/catalog/lookups');
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    await user.click(await screen.findByRole('button', { name: /Select readback_value_actions/ }));
+    await user.click(await screen.findByRole('button', { name: /\breadback_value_actions\b/ }));
     const row = (await screen.findByText('promote_readback')).closest('tr') as HTMLElement;
     expect(row).toHaveTextContent('Draft');
     await user.click(within(row).getByRole('button', { name: /Row actions/ }));
@@ -329,7 +357,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     await waitFor(() => {
       const refreshedRow = screen.getByText('promote_readback').closest('tr') as HTMLElement;
       expect(refreshedRow).toHaveTextContent('Active');
-      expect(refreshedRow).toHaveTextContent('2026-05-19T00:00:00.000Z');
+      expect(refreshedRow).toHaveTextContent('May 19, 2026');
     });
     expect(promoteValSpy).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe('/catalog/lookups');
@@ -337,9 +365,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Archive value refreshes the visible value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let status = 'active';
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -396,7 +424,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     window.history.pushState(null, '', '/catalog/lookups');
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    await user.click(await screen.findByRole('button', { name: /Select archive_value_actions/ }));
+    await user.click(await screen.findByRole('button', { name: /\barchive_value_actions\b/ }));
     const row = (await screen.findByText('archive_readback')).closest('tr') as HTMLElement;
     expect(row).toHaveTextContent('Active');
     await user.click(within(row).getByRole('button', { name: /Row actions/ }));
@@ -412,9 +440,9 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Label inline edit refreshes the visible lookup value row from lookup_values backend readback without reload', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
+    const realList = apiMod.ui_list_resource_complete;
     let label = 'Label Readback Original';
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -472,7 +500,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     window.history.pushState(null, '', '/catalog/lookups');
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    await user.click(await screen.findByRole('button', { name: /Select inline_value_actions/ }));
+    await user.click(await screen.findByRole('button', { name: /\binline_value_actions\b/ }));
     const row = (await screen.findByText('label_readback')).closest('tr') as HTMLElement;
     expect(row).toHaveTextContent('Label Readback Original');
     await user.dblClick(within(row).getByText('Label Readback Original'));
@@ -494,8 +522,8 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
 
   it('Value column is immutable and does not open inline edit or call update RPC', async () => {
     const user = userEvent.setup();
-    const realList = apiMod.ui_list_resource_v1;
-    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+    const realList = apiMod.ui_list_resource_complete;
+    vi.spyOn(apiMod, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       const result = await realList(resource, opts);
       if (resource === 'lookup_definitions') {
         return {
@@ -542,7 +570,7 @@ describe('LookupsModule · mutation wiring (Phase C3)', () => {
     window.history.pushState(null, '', '/catalog/lookups');
     renderWithProviders(<LookupsModule />, { capabilities: ['lookups.read', 'lookups.write'] });
 
-    await user.click(await screen.findByRole('button', { name: /Select immutable_value_actions/ }));
+    await user.click(await screen.findByRole('button', { name: /\bimmutable_value_actions\b/ }));
     const row = (await screen.findByText('immutable_value')).closest('tr') as HTMLElement;
     await user.dblClick(within(row).getByText('immutable_value'));
 
@@ -574,17 +602,17 @@ describe('LookupsModule · W14-5 additive-merge invariant', () => {
 
     // service_offering_status — added by catalog-offerings.js
     expect(
-      await screen.findByRole('button', { name: /Select service_offering_status/ }),
+      await screen.findByRole('button', { name: /\bservice_offering_status\b/ }),
     ).toBeInTheDocument();
 
     // vehicle_status — added by fleet-vehicles.js
     expect(
-      await screen.findByRole('button', { name: /Select vehicle_status/ }),
+      await screen.findByRole('button', { name: /\bvehicle_status\b/ }),
     ).toBeInTheDocument();
 
     // marketplace_offer_status — added by network-marketplace.js
     expect(
-      await screen.findByRole('button', { name: /Select marketplace_offer_status/ }),
+      await screen.findByRole('button', { name: /\bmarketplace_offer_status\b/ }),
     ).toBeInTheDocument();
   });
 
@@ -593,11 +621,11 @@ describe('LookupsModule · W14-5 additive-merge invariant', () => {
 
     // shipment_status comes from the base lookups.js export
     expect(
-      await screen.findByRole('button', { name: /Select shipment_status/ }),
+      await screen.findByRole('button', { name: /\bshipment_status\b/ }),
     ).toBeInTheDocument();
     // service_offering_status comes from the additive merge — both must coexist
     expect(
-      await screen.findByRole('button', { name: /Select service_offering_status/ }),
+      await screen.findByRole('button', { name: /\bservice_offering_status\b/ }),
     ).toBeInTheDocument();
   });
 });

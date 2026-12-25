@@ -30,11 +30,10 @@ beforeEach(() => {
 });
 
 describe('ClientsModule', () => {
-  it('renders the Clients page header with canonical capability pill', async () => {
+  it('renders the Clients page header without internal access wording', async () => {
     renderWithProviders(<ClientsModule />, { capabilities: ['clients.read', 'clients.write'] });
     expect(await screen.findByText(/Clients/)).toBeInTheDocument();
-    // Capability chip is row-driven from registry capability strings.
-    expect(screen.getByText(/Client access · client update/)).toBeInTheDocument();
+    expect(screen.queryByText(/Client access|Client registry/)).not.toBeInTheDocument();
   });
 
   it('scopes client and client summary reads to the active tenant lens', async () => {
@@ -97,6 +96,47 @@ describe('ClientsModule', () => {
     expect(await screen.findByText('Client summary unavailable')).toBeInTheDocument();
     expect(screen.getByText('client summary permission denied')).toBeInTheDocument();
     expect(screen.queryByText(/Nothing here yet/i)).not.toBeInTheDocument();
+  });
+
+  it('shows counts and contract warnings in the list and filters by view', async () => {
+    const user = userEvent.setup();
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const client = (id: string, contract_end_date: string | null, status = 'active') => ({
+      id,
+      name: `Client ${id}`,
+      slug: id,
+      status,
+      sla_tier: 'standard',
+      contract_end_date,
+    });
+    const realList = apiMod.ui_list_resource_v1;
+    vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation((async (resource: string, opts?: apiMod.ListOpts) => {
+      const page = (rows: unknown[]) => ({ rows, total: rows.length, page: 0, page_size: 100 });
+      if (resource === 'clients') {
+        return page([client('soon', day(10)), client('late', day(-10)), client('open', null, 'suspended')]);
+      }
+      if (resource === 'client_summary') {
+        return page([{ client_id: 'soon', sender_count: 2, recipient_count: 1234, active_shipments: 41 }]);
+      }
+      return realList(resource, opts);
+    }) as typeof apiMod.ui_list_resource_v1);
+    renderWithProviders(<ClientsModule />, { capabilities: ['clients.read'] });
+
+    const soon = (await screen.findByText('Client soon')).closest('tr')!;
+    expect(soon).toHaveTextContent('Ends soon');
+    expect(within(soon).getByText('41')).toBeInTheDocument();
+    expect(within(soon).getByText('1,234')).toBeInTheDocument();
+    expect(soon).not.toHaveTextContent(day(10));
+    expect(screen.getByText('Client late').closest('tr')).toHaveTextContent('Ended');
+    expect(screen.getByText('Client open').closest('tr')).toHaveTextContent('No end date');
+
+    const views = screen.getByRole('group', { name: 'Client views' });
+    await user.click(within(views).getByRole('button', { name: 'Contract ending 1' }));
+    expect(screen.getByText('Client soon')).toBeInTheDocument();
+    expect(screen.queryByText('Client late')).not.toBeInTheDocument();
+    await user.click(within(views).getByRole('button', { name: 'Not active 1' }));
+    expect(screen.getByText('Client open')).toBeInTheDocument();
+    expect(screen.queryByText('Client soon')).not.toBeInTheDocument();
   });
 
   it('opens a new-client modal and validates required fields', async () => {

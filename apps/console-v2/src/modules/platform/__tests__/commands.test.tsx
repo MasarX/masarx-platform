@@ -30,12 +30,34 @@ describe('CommandsModule', () => {
     const tab = await screen.findByTestId('commands-section-Warehouse');
     fireEvent.click(tab);
     expect(tab.className).toContain('is-active');
+    expect(tab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('command-card-shipments.create')).not.toBeInTheDocument();
+    fireEvent.click(tab);
+    expect(screen.getByTestId('command-card-shipments.create')).toBeInTheDocument();
+  });
+
+  it('narrows the list to commands the user can use, and to automatic ones', async () => {
+    vi.spyOn(api, 'getCommandRegistry').mockReturnValue([
+      { key: 'a.open', label: 'Open to all', section: 'Shipments' },
+      { key: 'b.mine', label: 'Mine', section: 'Shipments', capability: 'audit_log.read', execution: 'rpc' },
+      { key: 'c.locked', label: 'Locked', section: 'Fleet', capability: 'fleet.write' },
+    ]);
+    renderWithProviders(<CommandsModule />, { capabilities: ['audit_log.read'] });
+
+    fireEvent.click(await screen.findByTestId('commands-view-allowed'));
+    expect(screen.getByTestId('command-card-a.open')).toBeInTheDocument();
+    expect(screen.getByTestId('command-card-b.mine')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-card-c.locked')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('commands-view-automatic'));
+    expect(screen.queryByTestId('command-card-a.open')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1/3');
   });
 
   it('fails closed for generic catalog commands and links operators to the owning module', async () => {
     renderWithProviders(<CommandsModule />, { capabilities: ['all'] });
     const card = await screen.findByTestId('command-card-service_offerings.create');
-    expect(within(card).getByText('owner workflow')).toBeInTheDocument();
+    expect(within(card).getByText('Open screen')).toBeInTheDocument();
     expect(within(card).getByTestId('command-owner-service_offerings.create')).toHaveAttribute(
       'href',
       '/catalog/service-offerings',
@@ -60,7 +82,7 @@ describe('CommandsModule', () => {
     renderWithProviders(<CommandsModule />, { capabilities: ['all'] });
 
     const card = await screen.findByTestId('command-card-generic.command');
-    expect(within(card).getByText('owner workflow')).toBeInTheDocument();
+    expect(within(card).getByText('Open screen')).toBeInTheDocument();
     expect(within(card).getByTestId('command-owner-generic.command')).toHaveAttribute(
       'href',
       '/platform/commands',
@@ -73,7 +95,7 @@ describe('CommandsModule', () => {
     const runSpy = vi.spyOn(api, 'runCommand');
     renderWithProviders(<CommandsModule />, { capabilities: ['all'] });
     const card = await screen.findByTestId('command-card-shipments.amend');
-    expect(within(card).getByText('owner workflow')).toBeInTheDocument();
+    expect(within(card).getByText('Open screen')).toBeInTheDocument();
     expect(within(card).getByTestId('command-owner-shipments.amend')).toHaveAttribute(
       'href',
       '/operate/shipments',
@@ -100,9 +122,9 @@ describe('CommandsModule', () => {
     const card = await screen.findByTestId('command-card-workflow_runs.replay');
     expect(within(card).getByText('rpc')).toBeInTheDocument();
     expect(within(card).getByText('progress_workflow_run').parentElement).toHaveTextContent(
-      /^target: progress_workflow_run$/,
+      /^Runs: progress_workflow_run$/,
     );
-    expect(within(card).getByText('owner workflow')).toBeInTheDocument();
+    expect(within(card).getByText('Open screen')).toBeInTheDocument();
     expect(within(card).getByTestId('command-owner-workflow_runs.replay')).toHaveAttribute(
       'href',
       '/workflows/runs',

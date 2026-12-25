@@ -62,6 +62,20 @@ describe('BranchesModule (CLAIM-NETWORK-BRANCHES)', () => {
     expect(within(grid).getByText('Jeddah North · Hub')).toBeInTheDocument();
   });
 
+  it('lists the same branches in a sortable table that opens the drawer', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<BranchesModule />, { capabilities: ['all'] });
+    const cards = within(await screen.findByTestId('branches-grid')).getAllByRole('listitem').length;
+    await user.click(screen.getByRole('tab', { name: 'List' }));
+    expect(screen.queryByTestId('branches-grid')).not.toBeInTheDocument();
+    const table = await screen.findByRole('table');
+    expect(within(table).getAllByRole('row').length).toBe(cards + 1);
+    expect(within(table).getByRole('columnheader', { name: /Capacity used/ })).toBeInTheDocument();
+    expect(table.textContent).not.toContain('(missing)');
+    await user.click(within(table).getByText('Riyadh North · Hub'));
+    expect(await screen.findByRole('tablist', { name: /Branch drawer tabs/i })).toBeInTheDocument();
+  });
+
   it('scopes branch setup reads to the active tenant lens', async () => {
     const realList = api.ui_list_resource_v1;
     const realCompleteList = api.ui_list_resource_complete;
