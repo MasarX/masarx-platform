@@ -37,6 +37,8 @@ import { resolveAppBasePath } from "./app-base-path";
 export type AppKey = "console" | "portal";
 export type AppAuthMode = "required" | "optional";
 export type LoadMessages = (locale: string) => Promise<AbstractIntlMessages>;
+/** The language this person chose, or null for the deployment's own. */
+export type ReadLocale = () => Promise<string | null>;
 type AppTranslator = ReturnType<typeof createTranslator<any>>;
 
 function decodeJwtSubject(token: string | null) {
@@ -180,10 +182,12 @@ export async function createAppContext({
   appKey,
   appBasePath,
   loadMessages,
+  readLocale,
 }: {
   appKey: AppKey;
   appBasePath: string;
   loadMessages: LoadMessages;
+  readLocale?: ReadLocale;
 }): Promise<AppContext> {
   let config: ReturnType<typeof getPublicConfig> | null = null;
   let configError: string | null = null;
@@ -194,7 +198,7 @@ export async function createAppContext({
     configError = error instanceof Error ? error.message : null;
   }
 
-  const locale = config?.locale ?? "en";
+  const locale = (await readLocale?.()) ?? config?.locale ?? "en";
   const isRtl = resolveLocaleDir(locale, getUiDefaults().rtlLocales) === "rtl";
   const messages = await loadMessages(locale);
   const t = createTranslator<any>({ locale, messages: messages as any });
@@ -217,15 +221,18 @@ export async function createAppMetadata({
   appKey,
   appBasePath,
   loadMessages,
+  readLocale,
 }: {
   appKey: AppKey;
   appBasePath: string;
   loadMessages: LoadMessages;
+  readLocale?: ReadLocale;
 }): Promise<Metadata> {
   const { appName, t } = await createAppContext({
     appKey,
     appBasePath,
     loadMessages,
+    readLocale,
   });
   const safeBasePath = resolveSafeAppBasePath(appBasePath);
   const iconHref = safeBasePath ? `${safeBasePath}/icon.svg` : "/icon.svg";
@@ -248,15 +255,18 @@ export async function createAppViewContext({
   appKey,
   appBasePath,
   loadMessages,
+  readLocale,
 }: {
   appKey: AppKey;
   appBasePath: string;
   loadMessages: LoadMessages;
+  readLocale?: ReadLocale;
 }): Promise<AppContext | AppViewContextWithConfig> {
   const baseContext = await createAppContext({
     appKey,
     appBasePath,
     loadMessages,
+    readLocale,
   });
   if (!baseContext.config) {
     return baseContext;
@@ -342,6 +352,7 @@ type RootLayoutParams = {
   appKey: AppKey;
   appBasePath: string;
   loadMessages: LoadMessages;
+  readLocale?: ReadLocale;
   testIdPrefix?: string;
   authMode?: AppAuthMode;
   frame: AppFrame;
@@ -354,6 +365,7 @@ export function createRootLayout({
   appKey,
   appBasePath,
   loadMessages,
+  readLocale,
   testIdPrefix = appKey,
   authMode = "required",
   frame: Frame,
@@ -371,6 +383,7 @@ export function createRootLayout({
       appKey,
       appBasePath,
       loadMessages,
+      readLocale,
     });
 
     if (!context.config) {
@@ -425,6 +438,7 @@ export function createRootLayout({
       <html
         lang={context.locale}
         dir={context.isRtl ? "rtl" : "ltr"}
+        data-ui-locale={readLocale ? context.locale : undefined}
         className={appFontClassName}
       >
         <body>

@@ -31,6 +31,12 @@ describe('route metadata aliases', () => {
       { label: 'API request intake' },
     ]);
 
+    expect(buildRouteBreadcrumbs('/platform/records/tasks')).toEqual([
+      { label: 'Dashboard', to: '/' },
+      { label: 'Platform', to: '/platform/config' },
+      { label: 'All records', to: '/platform/records' },
+    ]);
+
     expect(buildRouteBreadcrumbs('/')).toEqual([{ label: 'Dashboard', to: '/' }]);
   });
 });

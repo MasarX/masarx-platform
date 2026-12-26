@@ -17,6 +17,7 @@ import {
   Screen,
 } from "../../_kit";
 import { usePortal } from "../../_kit/client";
+import { TypedTimeNote } from "../../_kit/typed-time-note";
 import {
   AudienceFields,
   Choices,
@@ -316,6 +317,7 @@ export function RequestForm({
               className={fieldClasses}
             />
           </Field>
+          <TypedTimeNote />
           <AudienceFields
             name="audience"
             value={audience}

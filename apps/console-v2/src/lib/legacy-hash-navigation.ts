@@ -2,6 +2,9 @@ import { resolveLegacyConsoleLocation, type LegacyRedirectPath } from './legacy-
 import { ROUTE_TITLES, type RoutePath } from './route-meta';
 import { consoleSearchOptions, type ConsoleSearch } from './url-params';
 
+/** One records list per registry resource: the only console path with a name in it. */
+const RECORDS_PATH = /^\/platform\/records\/[a-z0-9_-]+$/i;
+
 export interface ConsoleNavigationTarget {
   to: RoutePath | LegacyRedirectPath;
   search: ConsoleSearch;
@@ -25,9 +28,10 @@ export function resolveLegacyHashNavigation(hash: string): ConsoleNavigationTarg
   const fragment = withoutHash.indexOf('#');
   const anchor = fragment === -1 ? '' : withoutHash.slice(fragment + 1);
   const { path, search } = splitPathAndSearch(fragment === -1 ? withoutHash : withoutHash.slice(0, fragment));
-  const target = Object.hasOwn(ROUTE_TITLES, path)
-    ? { to: path as RoutePath, search }
-    : resolveLegacyConsoleLocation(path, search);
+  const target =
+    Object.hasOwn(ROUTE_TITLES, path) || RECORDS_PATH.test(path)
+      ? { to: path as RoutePath, search }
+      : resolveLegacyConsoleLocation(path, search);
   if (!target) return null;
   return {
     to: target.to,

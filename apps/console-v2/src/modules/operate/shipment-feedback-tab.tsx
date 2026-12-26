@@ -10,7 +10,8 @@ import { useCapability } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
 import { supportCaseFollowUpHref } from '@/lib/support-case-prefill';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
-import { isPermissionDeniedError, type Shipment } from './shipments';
+import { isPermissionDeniedError } from './shipment-display';
+import type { Shipment } from './shipments';
 import {
   FEEDBACK_MAX_RATING,
   isLowRating,

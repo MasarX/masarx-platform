@@ -96,7 +96,7 @@
     "date": "Enter a valid date.",
     "order": "This must be after the start.",
     "past": "Choose a time in the future.",
-    "price": "Enter a price of 0 or more.",
+    "price": "Enter a price above zero.",
     "currency": "Enter a 3-letter currency code."
   },
   "audience": {
@@ -387,7 +387,10 @@
     "curated_network_release_blocked": "Your organization does not allow showing requests to all partners. Choose a private pool.",
     "public_release_blocked": "Your organization does not allow public requests. Choose another option.",
     "request_not_cancellable": "This request was already awarded or closed. Reload the page to see where it stands.",
-    "request_changed": "Someone else changed this request while you were looking at it. Close this window and check it again."
+    "request_changed": "Someone else changed this request while you were looking at it. Close this window and check it again.",
+    "request_not_publishable": "Only a draft can be posted. Reload the page to see where this request stands.",
+    "offer_not_open": "This offer was withdrawn, answered or has run out. Ask the partner for a new one.",
+    "amount_invalid": "This price is not valid. It must be above zero."
   },
   "discard": {
     "title": "Discard this draft?",

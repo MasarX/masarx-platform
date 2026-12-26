@@ -50,6 +50,12 @@ import {
   type ShellCommandRouteItem,
 } from './command-routes';
 
+const NOTIFICATION_TIME: Intl.DateTimeFormatOptions = {
+  month: 'short',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+};
 const NAV_PIN_KEY = 'console-v2.nav-pinned';
 // Matches the phone rule in shell.css, where the shown sidenav is an overlay drawer.
 const PHONE_QUERY = '(max-width: 720px)';
@@ -136,7 +142,7 @@ export function AppShell({
   const commandPaletteOpenRef = useRef(false);
   const commandPaletteSessionRef = useRef(0);
   const identity = useIdentity();
-  const { t, locale } = useI18n();
+  const { t, locale, fmtDateTime } = useI18n();
   const { hasCapability, isAuthenticated, isAuthLoading } = identity;
 
   const [flyoutGroup, setFlyoutGroup] = useState<NavSection | null>(null);
@@ -477,8 +483,11 @@ export function AppShell({
   // Reflect pinned states on the DOM element so shell.css cascades resolve.
   // We toggle on .app-shell directly via React data-* props below.
   const notifications = useMemo(
-    () => opsAlertsQuery.data?.rows?.map(notificationFromOpsAlert) ?? DEFAULT_NOTIFICATIONS,
-    [opsAlertsQuery.data?.rows],
+    () =>
+      opsAlertsQuery.data?.rows?.map((row) =>
+        notificationFromOpsAlert(row, (at) => fmtDateTime(at, NOTIFICATION_TIME)),
+      ) ?? DEFAULT_NOTIFICATIONS,
+    [opsAlertsQuery.data?.rows, fmtDateTime],
   );
   const hasUnreadNotifs = notifications.some((n) => n.unread);
 

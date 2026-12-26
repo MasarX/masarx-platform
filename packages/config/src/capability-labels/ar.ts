@@ -25,6 +25,14 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   audit_log: {
     read: "نشاط التدقيق",
   },
+  automation_marketplace: {
+    install: "تثبيت الأتمتة",
+    manage_connections: "إدارة اتصالات الأتمتة",
+    publish: "نشر الأتمتة",
+    read: "سوق الأتمتة",
+    review: "مراجعة الأتمتة",
+    upgrade: "ترقية الأتمتة",
+  },
   baskets: {
     read: "قراءة السلال",
     write: "تحديث السلال",
@@ -36,6 +44,21 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   branches: {
     read: "قراءة الفروع",
     write: "تحديث الفروع",
+  },
+  client_invoices: {
+    read: "فواتير العميل نفسه",
+  },
+  client_statements: {
+    read: "تحصيلات العميل نفسه ودفعاته",
+  },
+  client_api_keys: {
+    manage: "مفاتيح الربط الخاصة بالعميل",
+  },
+  client_team: {
+    manage: "فريق العميل",
+  },
+  client_updates: {
+    manage: "تحديثات الحالة إلى نظام العميل",
   },
   clients: {
     read: "الوصول إلى العملاء",
@@ -119,6 +142,34 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة السوق",
     write: "تحديث السوق",
   },
+  marketplace_requests: {
+    read: "قراءة طلبات السوق",
+    write: "تحديث طلبات السوق",
+  },
+  marketplace_offers: {
+    read: "قراءة عروض السوق",
+    write: "تحديث عروض السوق",
+  },
+  marketplace_awards: {
+    read: "قراءة ترسيات السوق",
+    write: "تحديث ترسيات السوق",
+  },
+  marketplace_contracts: {
+    read: "قراءة عقود السوق",
+    write: "تحديث عقود السوق",
+  },
+  marketplace_work_packages: {
+    read: "قراءة أعمال السوق",
+    write: "تحديث أعمال السوق",
+  },
+  marketplace_participants: {
+    read: "قراءة شركاء السوق",
+    write: "تحديث شركاء السوق",
+  },
+  marketplace_disputes: {
+    read: "قراءة نزاعات السوق",
+    write: "تحديث نزاعات السوق",
+  },
   marketplace_participant_requests: {
     read: "طلبات الشركاء",
     review: "مراجعة طلبات الشركاء",
@@ -135,6 +186,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   },
   pickups: {
     read: "قراءة الاستلامات",
+    request: "طلب استلام الشحنات",
   },
   provider_auth: {
     read: "قراءة مصادقة المزوّدين",
@@ -169,6 +221,7 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
   },
   settings: {
     read: "الوصول إلى الإعدادات",
+    request: "طلب تغيير الإعدادات",
     write: "تحديث الإعدادات",
   },
   settlements: {
@@ -192,9 +245,18 @@ const capabilityLabelsAr: LabelShape<typeof English> = {
     read: "قراءة المهام",
     write: "تحديث المهام",
   },
+  requests: {
+    read: "سجل الطلبات",
+    write: "إلغاء الطلبات وإعادة محاولتها",
+  },
   tenant_signup_requests: {
     read: "طلبات تسجيل المستأجرين",
     review: "مراجعة طلبات تسجيل المستأجرين",
+  },
+  token_rotation: {
+    approve: "الموافقة على تغيير الرموز",
+    read: "سجل تغيير الرموز",
+    request: "طلب تغيير الرموز",
   },
   user_devices: {
     read: "الوصول إلى الأجهزة",

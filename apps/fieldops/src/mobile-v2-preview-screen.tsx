@@ -213,6 +213,7 @@ import {
   getLoaderActionSubmitRpc,
   MOBILE_V2_LOADER_DEFAULT_POLICY,
   parseMobileV2LoaderPolicy,
+  limitLoaderPolicyToSubmittable,
   resolveEffectiveLoaderAction,
   type MobileV2LoaderSessionContext,
   type MobileV2LoaderScanMode,
@@ -304,6 +305,7 @@ import {
   useMobileV2PreShiftChecks,
 } from "./mobile-v2-start-of-day";
 import {
+  describeWalletEntry,
   MobileV2WalletScreen,
   type MobileV2WalletBalance,
   type MobileV2WalletBreakdownRow,
@@ -618,6 +620,7 @@ import {
   type MobileV2IntentResult,
 } from "./mobile-v2-intents";
 import { buildMobileV2MapsUrlFromCoords, composeMobileV2AddressText } from "./mobile-v2-intent-helpers";
+import { MobileV2RunAssignmentCard } from "./mobile-v2-run-assignment";
 import { MobileV2StopReassignSheet, useMobileV2ReassignCandidates } from "./mobile-v2-stop-reassign";
 import { MobileV2MissingRecordView } from "./mobile-v2-missing-record-view";
 import {
@@ -1143,6 +1146,16 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const routeTotalStops = routeRpc.data?.totalStops ?? 0;
   const routeManifestSummary: MobileV2RouteManifestSummary | null =
     routeRpc.data?.manifestSummary ?? null;
+  const assignmentAnswer = routeManifestSummary?.assignmentAnswer;
+  const assignmentEntry = assignmentAnswer === undefined ? null : (
+    <MobileV2RunAssignmentCard
+      key={assignmentAnswer.routeRunId}
+      theme={ctx.theme}
+      locale={ctx.locale}
+      assignment={assignmentAnswer}
+      onToast={(message, kind) => setToast({ id: `assignment-${Date.now()}`, message, kind })}
+    />
+  );
   const previousResolverFocusRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const previousTabId = previousResolverFocusRef.current;
@@ -2971,7 +2984,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     fallback: MOBILE_V2_RESCHEDULE_DEFAULT_POLICY,
   });
   const podPolicy = podPolicyQuery.data ?? MOBILE_V2_POD_DEFAULT_POLICY;
-  const loaderPolicy = loaderPolicyQuery.data ?? MOBILE_V2_LOADER_DEFAULT_POLICY;
+  const loaderPolicy = React.useMemo(
+    () => limitLoaderPolicyToSubmittable(
+      loaderPolicyQuery.data ?? MOBILE_V2_LOADER_DEFAULT_POLICY,
+      pickedLoaderAction,
+    ),
+    [loaderPolicyQuery.data, pickedLoaderAction],
+  );
   const loaderActionKey = resolveMobileV2ScanActionKey(pickedLoaderAction, activeRole, loaderPolicy);
   const damageHoldPolicy = damageHoldPolicyQuery.data ?? MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY;
   const mapPolicy = mapPolicyQuery.data ?? (isShowcase ? DEFAULT_MOBILE_MAP_POLICY : null);
@@ -4891,6 +4910,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     routeRunId: routeRpc.data?.routeRunId ?? null,
     sortEnabled: isLoaderActionEnabled(loaderPolicy, "sort"),
     hasUnsentScans: !isShowcase && loaderScans.some((scan) => !isMobileV2LoaderReadbackScanEntry(scan)),
+    deviceId: registeredDeviceId,
+    online,
     clearScans: () => setLoaderScans([]),
     setScanAction: setLoaderActionKey,
     notify: (message, kind) => setToast({ id: `hub-${Date.now()}`, message, kind }),
@@ -5541,7 +5562,8 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               quickActions={
                 // Added here, not by the server: the previous release treats an unknown tile as Sync.
                 liveLoaderToday.quickActions === null ? null : [
-                  ...liveLoaderToday.quickActions.filter((a) => a.id !== "day-count"),
+                  ...liveLoaderToday.quickActions.filter((a) => a.id !== "day-count" && a.id !== "receiving"),
+                  { id: "receiving", icon: "package", label: "", sub: "" },
                   { id: "day-count", icon: "check-double", label: "", sub: "" },
                 ]
               }
@@ -5552,6 +5574,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 else if (id === "loader-manifest") setActiveTabId("mobile-loader-manifest");
                 else if (id === "bay-board") setActiveTabId("mobile-bay-board");
                 else if (id === "inbound") setActiveTabId("mobile-inbound-dock");
+                else if (id === "receiving") setActiveTabId("mobile-receiving");
                 else if (id === "day-count") hub.openDayCount();
                 else if (id === "hold") setActiveTabId("mobile-hold");
                 else handleManualSync();
@@ -5572,6 +5595,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             <MobileV2RiderTodayScreen
               theme={ctx.theme}
               locale={ctx.locale}
+              assignmentEntry={assignmentEntry}
               greetingName={liveRiderToday.greetingName}
               employeeId={liveRiderToday.employeeId}
               online={liveRiderToday.online}
@@ -5901,6 +5925,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           <MobileV2CashDropScreen
             theme={ctx.theme}
             locale={ctx.locale}
+            timeZone={props.timeZone}
             expectedSar={liveCashDrop.expectedSar}
             countedSar={cashCountedEffective}
             supervisorName={cashSupervisor}
@@ -6325,7 +6350,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       formatFieldOpsTemplate(strings.walletScreen.statementBalance, { amount: walletAmount(liveWallet.wallet.balanceSar) }, ctx.locale),
                       formatFieldOpsTemplate(strings.walletScreen.statementWeek, { amount: walletAmount(liveWallet.wallet.weekToDateSar) }, ctx.locale),
                       ...liveWallet.breakdown.map(
-                        (row) => formatFieldOpsTemplate(strings.walletScreen.statementRow, { label: row.label, meta: row.meta, amount: walletAmount(row.sar) }, ctx.locale),
+                        (row) => formatFieldOpsTemplate(strings.walletScreen.statementRow, { ...describeWalletEntry(row, ctx.locale), amount: walletAmount(row.sar) }, ctx.locale),
                       ),
                     ].join("\n"),
                     strings.walletScreen.statementTitle,
@@ -6521,6 +6546,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             {...selectMobileV2TodayTabProps(routeRpc.data, isShowcase, liveTodayBlockers)}
+            assignmentEntry={assignmentEntry}
             breakEntry={comms.breakEntry}
             onOpenPreShift={() => {
               // Route to the Mobile V2 pre-shift gate only when
@@ -6897,6 +6923,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
               const draft = createMobileV2LoaderBarcodeScanEntry({
                 barcode,
+                time: clock.format(new Date()),
                 existingScans: loaderScans,
                 action: effectiveAction,
                 mode: loaderMode,
@@ -8031,6 +8058,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       <MobileV2DamageHoldSheet
         theme={ctx.theme}
         locale={ctx.locale}
+        timeZone={props.timeZone}
         visible={damageHoldSheetOpen}
         onClose={() => {
           setDamageHoldSheetOpen(false);

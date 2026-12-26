@@ -31,6 +31,9 @@ import type {
   UiShipmentPodAsset,
   UiShipmentTimeline,
   UiSort,
+  UiSavedView,
+  UiSavedViewChange,
+  UiSavedViews,
   UiTableViews,
   MappingStudioResponse,
   UiTrackingRegistry,
@@ -222,6 +225,18 @@ export function createUiClientFromSupabase(
       testRequest: (payload: Record<string, unknown>) => invokeEdgeJson<import("./index").StudioTestSubmission>({ functionName: "integration-plugin-studio", action: "test_request", payload }),
       testStatus: (payload: Record<string, unknown>) => invokeEdgeJson<import("./index").StudioTestStatus>({ functionName: "integration-plugin-studio", action: "test_status", payload }),
     },
+    /** Sends one file to a support case as a message. A refusal rejects with its code as the message. */
+    sendSupportCaseFile: (input: { caseId: string; file: File; body?: string; internal?: boolean; idempotencyKey: string }) => {
+      const form = new FormData();
+      form.set("support_case_id", input.caseId);
+      form.set("idempotency_key", input.idempotencyKey);
+      form.set("body", input.body ?? "");
+      form.set("internal", input.internal ? "true" : "false");
+      form.set("file", input.file, input.file.name);
+      return invokeEdgeJson<{ ok: true; replayed: boolean; support_message_id: string }>({
+        functionName: "support-case-files", action: "send", body: form,
+      });
+    },
     organizationProfile: {
       read: (organizationId: string) => invokeEdgeJson<OrganizationProfileResult>({
         functionName: "organization-profile", action: "read", payload: { organization_id: organizationId },
@@ -343,6 +358,12 @@ export function createUiClientFromSupabase(
         p_scope_type: normalizeUiScopeType(scopeType),
         p_scope_id: scopeId ?? null,
       }),
+    savedViews: (listKey: string) => rpc<UiSavedViews>("ui_saved_views_v1", { p_list_key: listKey }),
+    saveView: (listKey: string, change: UiSavedViewChange) =>
+      rpc<UiSavedView>("ui_save_view_v1", { p_args: { list_key: listKey, ...change } }),
+    deleteView: (viewId: string) => rpc<{ deleted: boolean }>("ui_delete_view_v1", { p_view_id: viewId }),
+    setDefaultView: (listKey: string, viewId: string | null) =>
+      rpc<{ ok: boolean }>("ui_set_default_view_v1", { p_list_key: listKey, p_view_id: viewId }),
     listResource: (
       resource: string,
       filters?: Record<string, unknown>,

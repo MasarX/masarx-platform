@@ -7,6 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError } from "@masarx/ui/client";
 import { ActionButton, ActionLink, Card, Chip, Icon, PageHead, Screen } from "../../_kit";
 import { useFormat, usePortal } from "../../_kit/client";
+import { canAskSupport, REQUESTS } from "../requests/_parts/requests";
 import { CONTACT_KINDS, contactHref } from "../../_kit/support-contacts";
 
 type Answer = { key: string; links: { to: string; label: string }[]; when: boolean };
@@ -16,7 +17,7 @@ export function Support({ signedIn }: { signedIn: boolean }) {
   const t = useTranslations("portal.support");
   const { can, href, scopeType } = usePortal();
   const reads = !signedIn || can("shipments.read");
-  const asks = !signedIn || (scopeType === "sender" && can("customer_shipment_changes.request"));
+  const asks = !signedIn || ((scopeType === "client" || scopeType === "sender") && can("customer_shipment_changes.request"));
   const staff = signedIn && can("shipments.write");
   const creates = !signedIn || can("shipments.create") || can("shipments.write");
 
@@ -45,9 +46,13 @@ export function Support({ signedIn }: { signedIn: boolean }) {
       <PageHead
         title={t("title")}
         actions={
-          !signedIn ? <ActionLink href={href("/")} kind="main" icon="user">{t("signIn")}</ActionLink>
-          : can("system.write") ? <ActionLink href={href("/settings/request?category=support_policy")} icon="edit">{t("contact.edit")}</ActionLink>
-          : null
+          signedIn ? (
+            <>
+              {can("system.write") ? <ActionLink href={href("/settings/request?category=support_policy")} icon="edit">{t("contact.edit")}</ActionLink> : null}
+              {can("support.read") ? <ActionLink href={href(REQUESTS)} data-testid="portal-help-requests">{t("yourRequests")}</ActionLink> : null}
+              {canAskSupport(scopeType, can) ? <ActionLink href={href(`${REQUESTS}/new`)} kind="main" icon="plus" data-testid="portal-help-request-new">{t("newRequest")}</ActionLink> : null}
+            </>
+          ) : <ActionLink href={href("/")} kind="main" icon="user">{t("signIn")}</ActionLink>
         }
       />
       {signedIn ? <Contacts /> : null}

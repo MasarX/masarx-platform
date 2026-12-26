@@ -1550,7 +1550,7 @@ BEGIN
       'direction', 'in',
       'amount', 100,
       'currency', 'SAR',
-      'account_type', 'driver',
+      'account_type', 'driver_wallet',
       'account_id', v_driver,
       'subject_type', 'driver_shift',
       'subject_id', v_run,

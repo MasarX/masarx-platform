@@ -72,7 +72,7 @@ test("a pickup address starts in the organization's country and is sent with it"
   type(words.fields.start, "2026-12-27T10:00");
   fireEvent.click(screen.getByRole("button", { name: words.save }));
   await waitFor(() =>
-    expect(client.rpc).toHaveBeenCalledWith("create_pickup_request_v1", {
+    expect(client.rpc).toHaveBeenCalledWith("portal_pickup_request_v1", {
       p_input: expect.objectContaining({
         origin_address: expect.objectContaining({ country: "MA" }),
       }),

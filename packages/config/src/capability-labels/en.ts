@@ -24,6 +24,14 @@ const capabilityLabelsEn = {
   audit_log: {
     read: "audit activity",
   },
+  automation_marketplace: {
+    install: "automation install",
+    manage_connections: "automation connection management",
+    publish: "automation publishing",
+    read: "automation marketplace",
+    review: "automation review",
+    upgrade: "automation upgrade",
+  },
   baskets: {
     read: "baskets read",
     write: "baskets write",
@@ -35,6 +43,21 @@ const capabilityLabelsEn = {
   branches: {
     read: "branches read",
     write: "branch update",
+  },
+  client_invoices: {
+    read: "client's own invoices",
+  },
+  client_statements: {
+    read: "client's own payouts and collected cash",
+  },
+  client_api_keys: {
+    manage: "own API keys",
+  },
+  client_team: {
+    manage: "own team",
+  },
+  client_updates: {
+    manage: "status updates to the client system",
   },
   clients: {
     read: "client access",
@@ -118,6 +141,34 @@ const capabilityLabelsEn = {
     read: "marketplace read",
     write: "marketplace write",
   },
+  marketplace_requests: {
+    read: "marketplace requests read",
+    write: "marketplace requests write",
+  },
+  marketplace_offers: {
+    read: "marketplace offers read",
+    write: "marketplace offers write",
+  },
+  marketplace_awards: {
+    read: "marketplace awards read",
+    write: "marketplace awards write",
+  },
+  marketplace_contracts: {
+    read: "marketplace contracts read",
+    write: "marketplace contracts write",
+  },
+  marketplace_work_packages: {
+    read: "marketplace work read",
+    write: "marketplace work write",
+  },
+  marketplace_participants: {
+    read: "marketplace partners read",
+    write: "marketplace partners write",
+  },
+  marketplace_disputes: {
+    read: "marketplace disputes read",
+    write: "marketplace disputes write",
+  },
   marketplace_participant_requests: {
     read: "partner application",
     review: "partner application review",
@@ -134,6 +185,7 @@ const capabilityLabelsEn = {
   },
   pickups: {
     read: "pickups read",
+    request: "requesting pickups",
   },
   provider_auth: {
     read: "provider auth read",
@@ -168,6 +220,7 @@ const capabilityLabelsEn = {
   },
   settings: {
     read: "settings access",
+    request: "settings change request",
     write: "settings write",
   },
   settlements: {
@@ -191,9 +244,18 @@ const capabilityLabelsEn = {
     read: "tasks read",
     write: "task update",
   },
+  requests: {
+    read: "request history",
+    write: "cancel and retry requests",
+  },
   tenant_signup_requests: {
     read: "tenant signup",
     review: "tenant signup review",
+  },
+  token_rotation: {
+    approve: "token change approval",
+    read: "token change history",
+    request: "token change request",
   },
   user_devices: {
     read: "device access",

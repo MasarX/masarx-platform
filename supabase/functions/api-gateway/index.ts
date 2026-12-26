@@ -14,6 +14,7 @@ import {
 import { applyCorsHeaders, resolveCorsPolicy } from "./_shared/cors.mjs";
 import { hasReservedInlineOutboundWake, signalInlineOutboundWake } from "./_shared/inline-outbound-wake.mjs";
 import { readApiCallerResult } from "./api-caller-response.mjs";
+import { isClientApiKeyInAddress, isImmediateAction } from "./client-api-key.mjs";
 
 type JsonRecord = Record<string, unknown>;
 const SERVICE_NAME = "api-gateway";
@@ -189,6 +190,9 @@ const parseGatewayUrl = (
 
   if (!token || token.trim().length === 0) {
     return { error: "Missing token", status: 401 };
+  }
+  if (isClientApiKeyInAddress(token, req.headers)) {
+    return { error: "Send the API key in a header", status: 401 };
   }
 
   const forwardedParams = new URLSearchParams(url.searchParams);
@@ -711,7 +715,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const action = (data as any).action as string | undefined;
 
-  if (action === "error" || action === "accepted_async") {
+  if (isImmediateAction(action)) {
     const status = typeof (data as any).status === "number" ? (data as any).status : 500;
     const headersObject = ((data as any).headers ?? {}) as JsonRecord;
     const responseHeaders = addStandardHeaders(buildResponseHeaders(headersObject), intakeCorrelationId, trace, corsHeaders);

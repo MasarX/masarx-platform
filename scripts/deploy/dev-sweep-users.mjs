@@ -451,8 +451,9 @@ export async function provisionSweep(env, recipientDirectory = fileURLToPath(con
     (!role.provisionTenantRole || role.scope === 'tenant') &&
     // shipments.create only adds shipments in the sweep sender's own scope; it cannot change one.
     // customer_shipment_changes.request only opens a review case; it writes no shipment (#2133).
+    // support.write and pickups.request only open a case or a pickup for the sweep sender itself.
     [...role.required, ...role.optional].every(cap =>
-      /^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request)$/.test(cap))), 'role_configuration');
+      /^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request|support\.write|pickups\.request)$/.test(cap))), 'role_configuration');
 
   const protectedAccounts = env.DEV_SWEEP_JOURNEY_PASSWORDS
     ? journeyAccounts(projectRef, env.DEV_SWEEP_JOURNEY_PASSWORDS)

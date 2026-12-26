@@ -249,6 +249,8 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
       awardTerms?: Record<string, unknown> | null;
       expiresAt?: string | null;
       metadata?: Record<string, unknown> | null;
+      /** The offer's `updated_at` as last read; a newer price is refused with `offer_changed`. */
+      expectedUpdatedAt?: string | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_award_offer_v1", {
         p_offer_id: params.offerId,
@@ -256,16 +258,65 @@ export function attachMarketplaceClient(rpc: RpcCaller) {
         p_award_terms: params.awardTerms ?? {},
         p_expires_at: params.expiresAt ?? null,
         p_metadata: params.metadata ?? {},
+        ...(params.expectedUpdatedAt ? { p_expected_updated_at: params.expectedUpdatedAt } : {}),
       }),
     marketplaceRespondToAward: (params: {
       awardId: string;
       decision: string;
       metadata?: Record<string, unknown> | null;
+      /** The award and its offer as last read; a newer award or price is refused with `award_changed`. */
+      expected?: { awardVersion: number; offerUpdatedAt: string | null } | null;
     }) =>
       rpc<MarketplaceRpcResult>("marketplace_award_respond_v1", {
         p_award_id: params.awardId,
         p_decision: params.decision,
         p_metadata: params.metadata ?? {},
+        ...(params.expected
+          ? {
+              p_expected_version: params.expected.awardVersion,
+              p_expected_offer_updated_at: params.expected.offerUpdatedAt,
+            }
+          : {}),
+      }),
+    /** Takes an award back before the partner answers; the request opens for offers again. */
+    marketplaceWithdrawAward: (params: { awardId: string; reason: string }) =>
+      rpc<MarketplaceRpcResult>("marketplace_award_withdraw_v1", {
+        p_award_id: params.awardId,
+        p_reason: params.reason,
+      }),
+    marketplaceTerminateContract: (params: {
+      contractId: string;
+      reason: string;
+      metadata?: Record<string, unknown> | null;
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_terminate_v1", {
+        p_contract_id: params.contractId,
+        p_reason: params.reason,
+        p_metadata: params.metadata ?? {},
+      }),
+    /** Asks the other company for another price or other notes; null keeps what is agreed. */
+    marketplaceProposeContractChange: (params: {
+      contractId: string;
+      amount: number | null;
+      notes: string | null;
+      reason: string;
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_change_propose_v1", {
+        p_contract_id: params.contractId,
+        p_amount: params.amount,
+        p_notes: params.notes,
+        p_reason: params.reason,
+      }),
+    /** The change id is the one on screen: a newer change needs a new look. */
+    marketplaceRespondContractChange: (params: {
+      contractId: string;
+      changeId: string;
+      decision: "approve" | "reject" | "withdraw";
+    }) =>
+      rpc<MarketplaceRpcResult>("marketplace_contract_change_respond_v1", {
+        p_contract_id: params.contractId,
+        p_change_id: params.changeId,
+        p_decision: params.decision,
       }),
     marketplaceMaterializeWorkPackage: (params: {
       workPackageId?: string | null;

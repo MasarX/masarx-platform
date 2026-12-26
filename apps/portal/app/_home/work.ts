@@ -165,6 +165,7 @@ export function countFilters(
 
 /** Opens the list on the rows that were counted, using the list address every Portal list reads. */
 export function workPath(work: Work): string {
+  if (work.key === "cash") return `${work.path}?view=check`;
   if (work.rules || work.key === "offers" || work.key === "requests")
     return work.path;
   const query = Object.entries(work.filters ?? {})

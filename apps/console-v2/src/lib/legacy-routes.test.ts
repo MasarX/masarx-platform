@@ -120,6 +120,25 @@ describe('resolveLegacyConsoleRoute', () => {
     expect(resolveLegacyConsoleRoute('/console/labels/designer')).toBe('/platform/labels');
   });
 
+  it('opens the queue or view that the old page showed, and keeps the rest of the query', () => {
+    expect(resolveLegacyConsoleLocation('/console/operations/exceptions/mis_sort_exceptions', '?page=2')).toEqual({
+      to: '/operate/exceptions',
+      search: '?page=2&queue=mis_sort_exceptions',
+    });
+    for (const page of ['customer-shipment-changes', 'public-tracking-requests']) {
+      expect(resolveLegacyConsoleLocation(`/operations/${page}/`, '?request_outcome=applied')).toEqual({
+        to: '/support/cases',
+        search: '?request_outcome=applied&view=changes',
+      });
+    }
+    expect(hostRedirects.find(({ source }) => source === '/operations/exceptions/:resource')?.destination).toBe(
+      `${legacyOrigin}/operate/exceptions?queue=:resource`,
+    );
+    expect(hostRedirects.find(({ source }) => source === '/operations/public-tracking-requests')?.destination).toBe(
+      `${legacyOrigin}/support/cases?view=changes`,
+    );
+  });
+
   it('fails closed for unknown legacy Console routes', () => {
     expect(resolveLegacyConsoleRoute('/console/unknown/route')).toBeNull();
   });
@@ -320,6 +339,23 @@ describe('Next.js Console route inventory', () => {
     expect(resolveLegacyConsoleRoute(path)).toBeNull();
   });
 
+  it('opens the marketplace tab and contract an old address names', () => {
+    const base = `${legacyOrigin}/network/marketplace`;
+    for (const prefix of ['', '/console']) {
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/contracts/Abc-1`, '?q=kept')).toEqual({
+        to: '/network/marketplace', search: '?q=kept&tab=contracts&focus=Abc-1',
+      });
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/contracts`, '')?.search).toBe('?tab=contracts');
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/settlements`, '')?.search).toBe('?tab=settlements');
+      expect(resolveLegacyConsoleLocation(`${prefix}/marketplace/disputes`, '?id=d-1')).toEqual({
+        to: '/finance/disputes', search: '?id=d-1',
+      });
+    }
+    expect(findHostRedirect('/marketplace/contracts/Abc-1')?.destination).toBe(`${base}?tab=contracts&focus=:id`);
+    expect(findHostRedirect('/marketplace/settlements')?.destination).toBe(`${base}?tab=settlements`);
+    expect(findHostRedirect('/marketplace/disputes')?.destination).toBe(`${legacyOrigin}/finance/disputes`);
+  });
+
   it('only builds temporary redirects with an HTTPS origin', () => {
     expect(hostRedirects.every((rule) => !rule.permanent && !rule.basePath)).toBe(true);
     for (const rule of hostRedirects) {
@@ -332,5 +368,57 @@ describe('Next.js Console route inventory', () => {
     for (const invalid of ['', 'http://console-v2.example', 'https://console-v2.example/login']) {
       expect(() => buildLegacyConsoleHostRedirects(invalid)).toThrow('CONSOLE_V2_ORIGIN');
     }
+  });
+});
+
+describe('old pages whose address names what to open', () => {
+  it('opens the run an old run page showed, keeping its id as written', () => {
+    expect(resolveLegacyConsoleLocation('/console/workflows/runs/Run-7A/', '')).toEqual({
+      to: '/workflows/runs',
+      search: '?focus=Run-7A',
+    });
+    expect(resolveLegacyConsoleLocation('/observability/workflow-runs/run-8', '?from=trace')).toEqual({
+      to: '/workflows/runs',
+      search: '?from=trace&focus=run-8',
+    });
+    expect(resolveLegacyConsoleLocation('/security/token-rotation', '')).toEqual({
+      to: '/platform/access',
+      search: '?tab=token-changes',
+    });
+  });
+
+  it('sends the same pages from the old host', () => {
+    const destination = (source: string) =>
+      hostRedirects.find((redirect) => redirect.source === source)?.destination.replace(legacyOrigin, '');
+    expect(destination('/workflows/runs/:run_id')).toBe('/workflows/runs?focus=:run_id');
+    expect(destination('/observability/workflow-runs/:run_id')).toBe('/workflows/runs?focus=:run_id');
+    expect(destination('/security/token-rotation')).toBe('/platform/access?tab=token-changes');
+  });
+});
+
+describe('automation marketplace pages', () => {
+  it.each([
+    ['/automation/marketplace', '', '?view=browse'],
+    ['/automation/marketplace', '?id=listing-1&detail_open=1', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/listing-1', '', '?view=browse&focus=listing-1'],
+    ['/console/automation/marketplace/listing-1', '', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/connections', '', '?view=connections'],
+    ['/automation/marketplace/connections/manage', '?connection_id=connection-1&oauth_status=connected', '?view=connections&focus=connection-1'],
+    ['/automation/marketplace/install', '?listing_version_id=version-1&target_scope_type=tenant', '?view=browse&version=version-1'],
+    ['/automation/marketplace/installs', '', '?view=installed'],
+    ['/automation/marketplace/installs/manage', '?install_id=install-1', '?view=installed&focus=install-1'],
+    ['/automation/marketplace/publish', '', '?view=browse&action=new'],
+    ['/automation/marketplace/publish', '?listing_id=listing-1', '?view=browse&focus=listing-1'],
+    ['/automation/marketplace/reviews', '?id=review-1&detail_open=1', '?view=reviews&focus=review-1'],
+    ['/automation/marketplace/reviews/decide', '?review_id=review-1', '?view=reviews&focus=review-1'],
+  ])('opens %s%s on its view and record', (path, search, expected) => {
+    expect(resolveLegacyConsoleLocation(path, search)).toEqual({ to: '/integrations/automation', search: expected });
+  });
+
+  it('sends the older host to the V2 page that reads the record from the address', () => {
+    const redirects = buildLegacyConsoleHostRedirects('https://console.example.test');
+    const destination = (source: string) => redirects.find((entry) => entry.source === source)?.destination;
+    expect(destination('/automation/marketplace/:listing_id')).toBe('https://console.example.test/console/automation/marketplace/:listing_id');
+    expect(destination('/automation/marketplace/installs/manage')).toBe('https://console.example.test/console/automation/marketplace/installs/manage');
   });
 });

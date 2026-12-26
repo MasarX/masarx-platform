@@ -36,7 +36,12 @@ export function MyAccess({ person }: { person: AccessPerson }) {
   const t = useTranslations("portal.settings.access");
   const words = useAccessWords();
   const locale = useLocale();
-  const { capabilities, organization, scopeType, timeZone } = usePortal();
+  const {
+    capabilities,
+    organization,
+    scopeType,
+    displayTimeZone: timeZone,
+  } = usePortal();
   const [search, setSearch] = React.useState("");
   const everything = capabilities.includes("*");
   const query = search.trim().toLowerCase();

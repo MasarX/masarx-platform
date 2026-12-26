@@ -6,9 +6,11 @@ import { useTranslations } from "next-intl";
 import type { UiScopeOption } from "@masarx/api";
 import { cn, CopyFieldButton, reportUiEvent } from "@masarx/ui/client";
 import { Drawer, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "../../../../packages/ui/src/drawer";
+import { hasCapability } from "../../../../packages/ui/src/capabilities";
 import { isTrustedUrl } from "../../../../packages/ui/src/url-guard";
 import { clearFormDrafts } from "../../../../packages/ui/src/use-form-draft";
 import { buttonClasses, fieldClasses, Icon } from "../_kit";
+import { LanguageSwitch } from "./language-switch";
 
 export type Account = {
   id: string | null;
@@ -40,9 +42,10 @@ export function useScopeName() {
   );
 }
 
-export function AccountMenu({ account, scopes, onShortcuts }: { account: Account; scopes: UiScopeOption[]; onShortcuts: () => void }) {
+export function AccountMenu({ account, capabilities, scopes, onShortcuts }: { account: Account; capabilities: string[]; scopes: UiScopeOption[]; onShortcuts: () => void }) {
   const t = useTranslations("portal.frame.account");
   const scopeName = useScopeName();
+  const can = (capability: string) => hasCapability(new Set(capabilities), capability);
   const [open, setOpen] = React.useState(false);
   const [scopeError, setScopeError] = React.useState(false);
   const { name, email, signOut, requestAccess } = account;
@@ -127,6 +130,28 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
         ) : null}
 
         <div className="flex flex-col">
+          <Link href="/account" className={row} onClick={() => setOpen(false)}>
+            <Icon name="user" />
+            {t("mine")}
+          </Link>
+          {can("client_team.manage") ? (
+            <Link href="/account/team" className={row} onClick={() => setOpen(false)}>
+              <Icon name="users" />
+              {t("team")}
+            </Link>
+          ) : null}
+          {can("client_updates.manage") ? (
+            <Link href="/account/updates" className={row} onClick={() => setOpen(false)}>
+              <Icon name="plug" />
+              {t("updates")}
+            </Link>
+          ) : null}
+          {can("client_api_keys.manage") ? (
+            <Link href="/account/keys" className={row} onClick={() => setOpen(false)}>
+              <Icon name="workflow" />
+              {t("keys")}
+            </Link>
+          ) : null}
           <Link href="/access" className={row} onClick={() => setOpen(false)}>
             <Icon name="key" />
             {t("access")}
@@ -141,6 +166,7 @@ export function AccountMenu({ account, scopes, onShortcuts }: { account: Account
             <Icon name="message" />
             {t("support")}
           </Link>
+          <LanguageSwitch className="w-full justify-start px-3" />
           <button
             type="button"
             className={cn(row, "max-lg:hidden")}

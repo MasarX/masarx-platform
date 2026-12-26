@@ -20,7 +20,8 @@ import { Icon } from '@/components/Icon';
 import { ScopePill } from '@/components/ScopePill';
 import { StateView } from '@/components/StateView';
 import { pollWhileVisible } from '@/hooks/pollWhileVisible';
-import { useModal } from '@/hooks/useOverlay';
+import { useModal, usePalette } from '@/hooks/useOverlay';
+import { reportSavedView, savedViewItems, savedViewNote } from '@/components/savedViewMenu';
 import { pushToast } from '@/components/toastStore';
 import {
   useTasks,
@@ -32,6 +33,7 @@ import {
   useBulkTransitionTasks,
   refreshFinanceWorkflowReadModels,
 } from '@/lib/queries';
+import { useSavedViews, type SavedListView } from '@/lib/saved-views-queries';
 import { useIdentity, useCapability, useSavedViewKey } from '@/lib/identity';
 import { catalogLabel } from '@/lib/decision-labels';
 import { humanizeToken } from '@/lib/display-text';
@@ -51,10 +53,17 @@ import {
   type SavedView,
 } from './_review-queue/views';
 import { KeyHints } from './_review-queue/key-hints';
+import { DeferredDialog } from '@/components/DeferredDialog';
+import { DeferredView } from '@/components/DeferredView';
+import { ReturnToQueue } from './_review-queue/return-to-queue';
 import { useReviewWords } from './_review-queue/words';
 import { useWorkflowWord } from './_shared/words';
 import { NARROW_QUERY, useMedia } from './_shared/use-media';
 import { fill, useI18n, type FmtList, type Translate } from '@/lib/i18n';
+
+const loadRescheduleProposal = () => import('./_review-queue/reschedule-proposal');
+const loadBulkResult = () => import('./_review-queue/bulk-result');
+const loadNewTask = () => import('./_review-queue/new-task');
 
 type FilterId = 'mine' | 'queue' | 'all' | 'breach' | 'snoozed';
 type SortMode = 'sla_due' | 'priority' | 'created';
@@ -198,6 +207,16 @@ interface TaskActionReadback {
 // pressed state). SSOT lives on the `task_status` lookup row's
 // `metadata.is_snoozed` flag; adding a new snoozed-equivalent status flips a
 // single seed bit instead of touching call sites. AGENTS.md §2/§4/§6.
+/** Finance answers these on the withdrawals list. The server refuses the general task actions for them. */
+function isWithdrawal(task: Task): boolean {
+  return taskTypeValue(task) === 'wallet_withdrawal_request';
+}
+
+// A returned task can go to the same person again. The last change in the key makes that a new assignment.
+function taskRevision(task: Task): string {
+  return typeof task.updated_at === 'string' ? `:${task.updated_at}` : '';
+}
+
 function isTaskSnoozed(status: string): boolean {
   const row = lookupRow('task_status', status) as
     | { metadata?: { is_snoozed?: boolean } }
@@ -696,6 +715,8 @@ interface UserRow {
   id: string;
   full_name?: string | null;
   email?: string | null;
+  status?: string | null;
+  access_scope_type?: string | null;
 }
 
 export function ReviewQueueModule() {
@@ -764,6 +785,14 @@ export function ReviewQueueModule() {
   // body instead of falling through to FE-fictional rows.
   const usersQuery = useResourceList<UserRow>('users', undefined, taskReadQueryOptions);
   const usersList = useMemo<UserRow[]>(() => usersQuery.data?.rows ?? [], [usersQuery.data?.rows]);
+  /** The server gives tasks only to active staff, never to client or sender users. */
+  const staff = useMemo(
+    () =>
+      usersList.filter(
+        (row) => (row.status ?? 'active') === 'active' && !['client', 'sender'].includes(row.access_scope_type ?? '')
+      ),
+    [usersList]
+  );
   /** A person's name. A system actor or an unknown person keeps a short reference. */
   function who(id: unknown): string {
     const raw = stringFromUnknown(id);
@@ -780,7 +809,7 @@ export function ReviewQueueModule() {
   const titleOf = (task: Task) => taskSubject(task) || typeName(task);
   const actionsOf = useCallback(
     (task: Task) =>
-      resolveAllowedActions(task).map((action) => ({
+      (isWithdrawal(task) ? [] : resolveAllowedActions(task)).map((action) => ({
         ...action,
         label: words.label('task_action_kind', action.kind),
       })),
@@ -818,6 +847,7 @@ export function ReviewQueueModule() {
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('mine');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [creatingTask, setCreatingTask] = useState(false);
   // Narrow screens show the list or the open task, never both.
   const [taskOpen, setTaskOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -825,6 +855,8 @@ export function ReviewQueueModule() {
   const [sortMode, setSortMode] = useState<SortMode>('sla_due');
   const savedViewsKey = useSavedViewKey('review-queue');
   const [savedViews, setSavedViews] = useState<SavedView[]>(() => listSavedViews(savedViewsKey));
+  const saved = useSavedViews('review_queue');
+  const viewMenu = usePalette();
   const [bulkTaskReadback, setBulkTaskReadback] = useState<BulkTaskActionReadback | null>(null);
   const [taskActionReadback, setTaskActionReadback] = useState<TaskActionReadback | null>(null);
   // Moves only when a task passes its due time, which is when the "breach" list and count change.
@@ -1112,7 +1144,7 @@ export function ReviewQueueModule() {
         const assigned = await assignTask.mutateAsync({
           task_id: taskRow.id,
           assigned_to: me,
-          idempotency_key: `console-review-queue:claim:${taskRow.id}:${me}`,
+          idempotency_key: `console-review-queue:claim:${taskRow.id}:${me}${taskRevision(taskRow)}`,
           notes: 'Claimed from Console V2 review queue',
         });
         patchTask(taskRow.id, taskReadbackPatch(assigned.task) ?? { assigned_to: me });
@@ -1259,7 +1291,14 @@ export function ReviewQueueModule() {
         }
         return true;
       } catch (err) {
-        pushToast(t('workflowReviewQueue.reviewQueueModule.taskActionCouldNot'), 'danger');
+        pushToast(
+          t(
+            String((err as Error)?.message).includes('settings_override_changed')
+              ? 'settingsOverrides.failed.changed'
+              : 'workflowReviewQueue.reviewQueueModule.taskActionCouldNot',
+          ),
+          'danger',
+        );
         return false;
       }
     },
@@ -1509,7 +1548,7 @@ export function ReviewQueueModule() {
   );
 
   function openAssignPicker(taskRow: Task) {
-    if (usersList.length === 0) {
+    if (staff.length === 0) {
       modal.open({
         title: t('workflowReviewQueue.reviewQueueModule.assignToUser'),
         body: (
@@ -1527,7 +1566,7 @@ export function ReviewQueueModule() {
       });
       return;
     }
-    let pickedId = usersList[0]!.id;
+    let pickedId = staff[0]!.id;
     modal.open({
       title: t('workflowReviewQueue.reviewQueueModule.assignToUser'),
       body: (
@@ -1540,7 +1579,7 @@ export function ReviewQueueModule() {
               pickedId = e.target.value;
             }}
           >
-            {usersList.map((u) => (
+            {staff.map((u) => (
               <option key={u.id} value={u.id}>
                 {personOption(u)}
               </option>
@@ -1560,7 +1599,7 @@ export function ReviewQueueModule() {
                 const assigned = await assignTask.mutateAsync({
                   task_id: taskRow.id,
                   assigned_to: pickedId,
-                  idempotency_key: `console-review-queue:assign:${taskRow.id}:${pickedId}`,
+                  idempotency_key: `console-review-queue:assign:${taskRow.id}:${pickedId}${taskRevision(taskRow)}`,
                   notes: 'Assigned from Console V2 review queue',
                 });
                 patchTask(taskRow.id, taskReadbackPatch(assigned.task) ?? { assigned_to: pickedId });
@@ -1615,7 +1654,7 @@ export function ReviewQueueModule() {
             assignTask.mutateAsync({
               task_id: taskRow.id,
               assigned_to: me,
-              idempotency_key: `console-review-queue:bulk-claim:${taskRow.id}:${me}`,
+              idempotency_key: `console-review-queue:bulk-claim:${taskRow.id}:${me}${taskRevision(taskRow)}`,
               notes: 'Bulk claimed from Console V2 review queue',
             }),
           ),
@@ -1695,7 +1734,7 @@ export function ReviewQueueModule() {
       pushToast(t('workflowReviewQueue.reviewQueueModule.noTasksSelected'), 'info');
       return;
     }
-    if (usersList.length === 0) {
+    if (staff.length === 0) {
       modal.open({
         title: t('workflowReviewQueue.reviewQueueModule.reassignSelectedTo'),
         body: (
@@ -1713,7 +1752,7 @@ export function ReviewQueueModule() {
       });
       return;
     }
-    let pickedId = usersList[0]!.id;
+    let pickedId = staff[0]!.id;
     modal.open({
       title: t('workflowReviewQueue.reviewQueueModule.reassignSelectedTo'),
       body: (
@@ -1726,7 +1765,7 @@ export function ReviewQueueModule() {
               pickedId = e.target.value;
             }}
           >
-            {usersList.map((u) => (
+            {staff.map((u) => (
               <option key={u.id} value={u.id}>
                 {personOption(u)}
               </option>
@@ -1749,7 +1788,7 @@ export function ReviewQueueModule() {
                     assignTask.mutateAsync({
                       task_id: taskRow.id,
                       assigned_to: pickedId,
-                      idempotency_key: `console-review-queue:bulk-reassign:${taskRow.id}:${pickedId}`,
+                      idempotency_key: `console-review-queue:bulk-reassign:${taskRow.id}:${pickedId}${taskRevision(taskRow)}`,
                       notes: 'Bulk reassigned from Console V2 review queue',
                     }),
                   ),
@@ -2013,6 +2052,13 @@ export function ReviewQueueModule() {
                 pushToast(t('workflowReviewQueue.reviewQueueModule.viewNameIsRequired'), 'warn');
                 return;
               }
+              if (saved.data) {
+                const config = { filter: activeFilter, search, sort: sortMode };
+                const change = saved.save({ name: label, config });
+                const done = fill(t('workflowReviewQueue.reviewQueueModule.savedView'), { label });
+                void reportSavedView(t, change, done).then((result) => result && modal.close());
+                return;
+              }
               saveView(savedViewsKey, label, activeFilter, search);
               setSavedViews(listSavedViews(savedViewsKey));
               modal.close();
@@ -2028,6 +2074,23 @@ export function ReviewQueueModule() {
     setActiveFilter(view.filter as FilterId);
     setSearch(view.search);
     setActiveTaskId(null);
+  }
+
+  function applyServerView({ config }: SavedListView) {
+    const filter = FILTERS.find((entry) => entry.id === config.filter)?.id ?? 'all';
+    setActiveFilter(filter);
+    setSearch(typeof config.search === 'string' ? config.search : '');
+    const sort = SORT_MODES.find((entry) => entry.id === config.sort);
+    if (sort) setSortMode(sort.id);
+    setActiveTaskId(null);
+  }
+
+  // Opens the queue with the view this person chose, once.
+  const [hasOpenedView, setHasOpenedView] = useState(false);
+  if (saved.data && !hasOpenedView) {
+    setHasOpenedView(true);
+    const first = saved.data.views.find((view) => view.id === saved.data?.default_view_id);
+    if (first && !focusParam) applyServerView(first);
   }
 
   function removeSavedView(id: string) {
@@ -2349,6 +2412,14 @@ export function ReviewQueueModule() {
         pills={[<ScopePill key="scope" scopeType="tenant" scopeId={scope.tenant?.id} />]}
         actions={[
           <Button
+            key="new-task"
+            label={t('manualTasks.newTask')}
+            iconName="plus"
+            kind="ghost"
+            capability={CAP.TASKS_WRITE}
+            onClick={() => setCreatingTask(true)}
+          />,
+          <Button
             key="bulk-claim"
             label={t('workflowReviewQueue.reviewQueueModule.bulkClaim')}
             iconName="check"
@@ -2394,6 +2465,32 @@ export function ReviewQueueModule() {
             </button>
           );
         })}
+        {(saved.data?.views ?? []).map((view) => (
+          <span key={view.id} style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="wf-rq-filterchip wf-rq-filterchip--saved"
+              title={savedViewNote(t, view, saved.data?.default_view_id === view.id) || undefined}
+              onClick={() => applyServerView(view)}
+            >
+              <bdi>{view.name}</bdi>
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              aria-label={fill(t('savedViews.options'), { name: view.name })}
+              title={fill(t('savedViews.options'), { name: view.name })}
+              onClick={() =>
+                viewMenu.open({
+                  placeholder: view.name,
+                  items: savedViewItems(t, saved, view, () => undefined),
+                })
+              }
+            >
+              <Icon name="chevD" size={10} />
+            </button>
+          </span>
+        ))}
         {savedViews.map((v) => {
           const remove = () => {
             removeSavedView(v.id);
@@ -2669,7 +2766,7 @@ export function ReviewQueueModule() {
                       }}
                     />
                   </div>
-                ) : (
+                ) : isWithdrawal(item) ? null : (
                   <Chip label={t('workflowReviewQueue.reviewQueueModule.noActionsAvailable')} kind="neutral" size="xs" />
                 )}
               </header>
@@ -2688,11 +2785,25 @@ export function ReviewQueueModule() {
                   >
                     <bdi>{item.description || words.help(taskTypeValue(item))}</bdi>
                   </div>
+                  {!activeTaskTerminal && item.metadata?.proposal_kind === 'route_stop_reschedule_v1' ? (
+                    <DeferredView load={loadRescheduleProposal}>
+                      {({ RescheduleProposal }) => <RescheduleProposal key={item.id} task={item} />}
+                    </DeferredView>
+                  ) : null}
                   <div className="wf-insp__section-eyebrow">
                     {t('workflowReviewQueue.reviewQueueModule.allowedActions')}
                   </div>
                   <div className="wf-rq-actions-grid">
-                    {activeTaskActions.length === 0 ? (
+                    {isWithdrawal(item) ? (
+                      <Button
+                        label={t('manualTasks.openWithdrawals')}
+                        kind="ghost"
+                        capability={CAP.FINANCE_READ}
+                        onClick={() =>
+                          navigate({ to: '/finance/settlements', search: { view: 'withdrawals' } as never })
+                        }
+                      />
+                    ) : activeTaskActions.length === 0 ? (
                       <p className="state__hint" style={{ margin: 0 }}>
                         {activeTaskTerminal
                           ? t('workflowReviewQueue.reviewQueueModule.noActionsAvailableFor')
@@ -2768,6 +2879,26 @@ export function ReviewQueueModule() {
                           ? t('workflowReviewQueue.change')
                           : t('workflowReviewQueue.reviewQueueModule.assign2')}
                       </button>
+                      {/* A route decides who drives a stop, so a stop is not returned here. */}
+                      {item.assigned_to && !activeTaskTerminal && taskTypeValue(item) !== 'route_stop_execute' ? (
+                        <ReturnToQueue
+                          key={item.id}
+                          taskId={item.id}
+                          revision={String(item.updated_at ?? item.assigned_to)}
+                          person={who(item.assigned_to)}
+                          disabled={!canWriteTasks}
+                          title={
+                            canWriteTasks
+                              ? undefined
+                              : t('workflowReviewQueue.reviewQueueModule.taskUpdatePermissionRequired')
+                          }
+                          onReturned={() => {
+                            // The saved row now has no owner, so drop what this page remembered about it.
+                            setOverrides(({ [item.id]: _returned, ...rest }) => rest);
+                            return refetchTaskQueueReadback();
+                          }}
+                        />
+                      ) : null}
                     </div>
                     <div className="wf-rq-detail__kv-row">
                       <span className="wf-rq-detail__kv-key">
@@ -2992,74 +3123,37 @@ export function ReviewQueueModule() {
         </section>
       ) : null}
       {bulkTaskReadback ? (
-        <section
-          className="wf-rq-bulkbar"
-          data-testid="wf-rq-bulk-readback"
-          aria-label={t('workflowReviewQueue.reviewQueueModule.bulkTaskActionSaved')}
-          style={{
-            bottom: selected.size > 0 ? '58px' : '16px',
-            alignItems: 'flex-start',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%' }}>
-            <Chip label={t('workflowReviewQueue.reviewQueueModule.bulkActionResult')} kind="info" size="xs" />
-            <Chip
-              label={bulkTaskReadbackComplete ? t('workflowReviewQueue.reviewQueueModule.confirmedFromSavedData') : t('workflowReviewQueue.reviewQueueModule.waitingForSavedData')}
-              kind={bulkTaskReadbackComplete ? 'good' : 'warn'}
-              size="xs"
+        <DeferredView load={loadBulkResult}>
+          {({ BulkResult }) => (
+            <BulkResult
+              result={bulkTaskReadback}
+              complete={bulkTaskReadbackComplete}
+              action={bulkTaskActionLabel(bulkTaskReadback.kind)}
+              raised={selected.size > 0}
+              who={who}
+              onDismiss={() => setBulkTaskReadback(null)}
             />
-            <span className="mono" style={{ fontWeight: 700 }}>
-              {bulkTaskActionLabel(bulkTaskReadback.kind)}
-            </span>
-            <span className="mono" style={{ color: 'var(--ink-3)' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.confirmedActivity'), { length: String(bulkTaskReadback.confirmedTaskIds.length), total: String(bulkTaskReadback.total), length2: String(bulkTaskReadback.taskEventIds.length), total2: String(bulkTaskReadback.total) })}
-            </span>
-            <div style={{ flex: 1 }} />
-            <button
-              type="button"
-              className="btn btn--sm btn--ghost"
-              onClick={() => setBulkTaskReadback(null)}
-            >
-              {t('workflowReviewQueue.reviewQueueModule.dismiss')}
-            </button>
-          </div>
-          <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-            {t('workflowReviewQueue.reviewQueueModule.tasksConfirmed')}
-          </div>
-          {bulkTaskReadback.taskEventIds.length > 0 ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {t('workflowReviewQueue.reviewQueueModule.activityRecorded')}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedAssignedTo ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.assignmentConfirmed'), {
-                expectedAssignedTo: who(bulkTaskReadback.expectedAssignedTo),
-              })}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedStatus ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.statusConfirmed'), {
-                expectedStatus: words.label('task_status', bulkTaskReadback.expectedStatus),
-              })}
-            </div>
-          ) : null}
-          {bulkTaskReadback.expectedSnoozeUntil ? (
-            <div className="mono" style={{ color: 'var(--ink-2)', fontSize: '11px' }}>
-              {fill(t('workflowReviewQueue.reviewQueueModule.wakeTimeConfirmed'), {
-                value: bulkTaskReadback.confirmedSnoozeUntil
-                  ? fmtDateTime(bulkTaskReadback.confirmedSnoozeUntil)
-                  : t('workflowReviewQueue.reviewQueueModule.pending'),
-              })}
-            </div>
-          ) : null}
-        </section>
+          )}
+        </DeferredView>
       ) : null}
       {narrow ? null : <KeyHints />}
+      {creatingTask ? (
+        <DeferredDialog load={loadNewTask} onClose={() => setCreatingTask(false)}>
+          {(views) => (
+            <views.NewTaskDrawer
+              people={staff.map((row) => ({ id: row.id, name: personOption(row) }))}
+              onClose={() => setCreatingTask(false)}
+              onCreated={(taskId) => {
+                setCreatingTask(false);
+                setActiveFilter('all');
+                setActiveTaskId(taskId);
+              }}
+            />
+          )}
+        </DeferredDialog>
+      ) : null}
       {modal.node}
+      {viewMenu.node}
     </div>
   );
   return <SlaClock intervalMs={slaTickMs}>{page}</SlaClock>;

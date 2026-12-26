@@ -53,6 +53,7 @@ const ALL_KINDS: ReadonlyArray<MobileV2SyncEntryKind> = [
   "stop.failed",
   "cash.drop",
   "comm.send",
+  "receive.scan",
   "other",
 ];
 

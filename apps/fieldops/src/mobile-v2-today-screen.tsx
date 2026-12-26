@@ -66,6 +66,8 @@ export interface MobileV2TodayScreenProps {
   readonly codTotals?: ReadonlyArray<MobileV2CodTotal>;
   readonly blockers: ReadonlyArray<MobileV2TodayPreShiftBlocker>;
   readonly activeStop: MobileV2TodayActiveStop | null;
+  /** The route waiting for this driver's answer. */
+  readonly assignmentEntry?: React.ReactNode;
   /** The break row while a shift is open. */
   readonly breakEntry?: React.ReactNode;
   readonly onOpenPreShift?: () => void;
@@ -144,6 +146,8 @@ export function MobileV2TodayScreen(props: MobileV2TodayScreenProps): React.Reac
             </View>
           </Pressable>
         ) : null}
+
+        {props.assignmentEntry}
 
         <FxCard theme={theme}>
           <FxRow justify="space-between" align="center">

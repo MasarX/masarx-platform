@@ -118,15 +118,13 @@ const FE_ONLY_PENDING = Object.freeze(new Set([
   // Follow-up: register `feature_flags.read|write` capabilities.
   'feature_flags.read',
   'feature_flags.write',
-  // CLAIM-NETWORK-MARKETPLACE — `marketplace.read|write` are roll-up surface
-  // gates for the operator console. Backend declares fine-grained
+  // CLAIM-NETWORK-MARKETPLACE — `marketplace.read` is the roll-up surface
+  // gate for the operator console. Backend declares fine-grained
   // marketplace_*.read|write per resource (see
   // 202603071110_marketplace_network_registry_rls_v1.sql) plus action-scoped
   // commands (`marketplace.award`, `marketplace.settle`, etc.).
-  // Follow-up: either register the roll-up `marketplace.read|write` keys or
-  // refactor the FE to gate on the per-resource keys.
+  // Writes gate on the per-resource keys.
   'marketplace.read',
-  'marketplace.write',
   // CLAIM-NETWORK-BRANCHES — branches surface gate. Backend write policy
   // gates on `agreements.write` (202601300340), but the FE intentionally
   // names the surface `branches.read|write` for operator clarity. The read
@@ -213,15 +211,12 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'access_policy.request',
   'addresses.write',           // surface uses addresses.read; writes flow via shipments.write
   'shipments.create',          // Portal senders and client admins; console staff use shipments.write
+  'client_invoices.read',      // Portal: a client's or sender's own invoices; staff use billing.read
+  'client_statements.read',    // Portal: their own cash and payouts; staff use cod.read and settlements.read
+  'client_team.manage',        // Portal: a client admin's own team; staff use users.write
+  'client_updates.manage',     // Portal: a client admin's own update address; staff use webhooks.write
   'agreements.read',           // see ALIAS_MAP for `service_offerings.read`
   'agreements.write',          // canonical for service_offerings + branches surfaces
-  // Surfaced by the Next.js Console. Console V2 hosts no automation marketplace module.
-  'automation_marketplace.install',
-  'automation_marketplace.manage_connections',
-  'automation_marketplace.publish',
-  'automation_marketplace.read',
-  'automation_marketplace.review',
-  'automation_marketplace.upgrade',
   'api_routes.read',           // backend ingress observability internal
   'baskets.read',              // marketplace baskets — internal
   'baskets.write',
@@ -265,10 +260,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   // per-resource keys are RLS-internal.
   'marketplace_awards.read',
   'marketplace_awards.write',
-  'marketplace_contracts.read',
-  'marketplace_contracts.write',
-  'marketplace_disputes.read',
-  'marketplace_disputes.write',
   'marketplace_offers.read',
   'marketplace_offers.write',
   // marketplace_participant_requests.read|review are now surfaced in the FE
@@ -282,14 +273,12 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'marketplace_requests.write',
   'marketplace_verification_records.read',
   'marketplace_verification_records.write',
-  'marketplace_work_packages.read',
   'marketplace_work_packages.write',
   'operation_handlers.write',  // workflow handler internals
   'organizations.write',       // FE surfaces organizations.read; writes are
                                // tenant_signup_requests.review + RPC-level
   'provider_auth.read',        // integrations internals
   'requests.create',           // policy-request flow (FE uses inline UI)
-  'requests.read',             // policy-request flow
   'scan_events.read',          // warehouse + driver mobile
   'scan_events.write',
   'settings.approve',          // FE surfaces settings.write at the surface
@@ -298,7 +287,6 @@ const BACKEND_ONLY_ACCEPTED = Object.freeze(new Set([
   'tasks.complete',            // action-scoped gate used by mobile and RPCs
   'trips.read',                // mobile-only (Field Ops app)
   'token_rotation.approve',    // platform/security-admin only
-  'token_rotation.read',
   'token_rotation.request',
   'usage.read',                // SaaS metering — internal
   'user_devices.read',         // FE uses devices.write surface alias

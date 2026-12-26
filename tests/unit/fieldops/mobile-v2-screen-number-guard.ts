@@ -96,13 +96,10 @@ const PENDING: Readonly<Record<string, { readonly max: number; readonly item: st
   "src/mobile-display-error.ts": { max: 1, item: "#1191 numeric error text" },
   "src/mobile-shell-surface-helpers.ts": { max: 4, item: "#1191 money, value, ETA and priority labels" },
   "src/mobile-v2-driver-signup.ts": { max: 1, item: "#1191 signup error fallback text" },
-  "src/mobile-v2-loader-scan-input.ts": { max: 1, item: "#1191 loader scan time" },
   "src/mobile-v2-reschedule-policy.ts": { max: 2, item: "#1191 reschedule labels" },
   "src/mobile-v2-route-map-location.ts": { max: 1, item: "#1153 stored route_stop_label metadata in buildMobileV2RouteStopStoredLabel (fallback read at :448)" },
   "src/mobile-wallet.ts": { max: 1, item: "#1806 wallet balance amounts shown at App.tsx:8670-8673" },
   "src/mobile-status-announcement.tsx": { max: 1, item: "#1191 iOS status text assembled from numeric children" },
-  "src/mobile-v2-cash-drop-screen.tsx": { max: 1, item: "#1653 device-locale time" },
-  "src/mobile-v2-sheet-damage-hold.tsx": { max: 1, item: "#1653 device-locale time" },
   "src/mobile-v2-preview-gallery.tsx": { max: 3, item: "#1191 English-only audit gallery" },
 };
 

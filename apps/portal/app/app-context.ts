@@ -10,6 +10,7 @@ import {
 } from "../../shared/app-layout";
 import { resolveAppBasePath } from "../../shared/app-base-path";
 import { loadMessages } from "../i18n";
+import { readLocale } from "./_frame/read-locale";
 import { PortalGate } from "./_frame/gate";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,6 +21,7 @@ export async function getPortalAppContext() {
     appKey: "portal",
     appBasePath,
     loadMessages,
+    readLocale,
   });
 }
 

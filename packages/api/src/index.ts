@@ -45,6 +45,8 @@ export type UiMe = {
   access_scope?: UiScope | null;
   locale?: string | null;
   timezone?: string | null;
+  /** The zone the person reads times in; null means the organization's. */
+  personal_timezone?: string | null;
   capabilities?: string[] | null;
   settings_resolution_id?: string | null;
 };
@@ -312,6 +314,30 @@ export type UiTableView = {
   sort?: UiSort | null;
   group_by?: string[] | string | null;
   page_size?: number | null;
+};
+
+/** A list view a person saved. Its config belongs to the list that wrote it. */
+export type UiSavedView = {
+  id: string;
+  name: string;
+  config: Record<string, unknown>;
+  is_shared: boolean;
+  is_own: boolean;
+  owner_name?: string | null;
+};
+
+export type UiSavedViews = {
+  views: UiSavedView[];
+  default_view_id: string | null;
+  can_share: boolean;
+};
+
+/** Fields left out keep what the view has. Without view_id a new view is made. */
+export type UiSavedViewChange = {
+  view_id?: string;
+  name?: string;
+  config?: Record<string, unknown>;
+  shared?: boolean;
 };
 
 export type UiTableViews = {
@@ -600,9 +626,9 @@ export type UiReleaseList = {
   releases: UiRelease[];
 };
 
-export type UiShipmentChangeRequestType = "reschedule_date" | "location_change";
+export type UiShipmentChangeRequestType = "reschedule_date" | "location_change" | "cancel" | "return";
 
-/** What a sender may ask to change on one of their shipments, and what was asked before. */
+/** What a client or sender may ask to change on one of their shipments, and what was asked before. */
 export type UiShipmentChangeRequestStatus = {
   ok: boolean;
   error?: { code?: string | null } | null;
@@ -617,7 +643,7 @@ export type UiShipmentChangeRequestStatus = {
   requests?: {
     support_case_id: string;
     request_type: UiShipmentChangeRequestType;
-    requested_by: "sender" | "recipient";
+    requested_by: "client" | "sender" | "recipient";
     state: "pending_review" | "apply_failed" | "applied" | "rejected";
     requested_value?: {
       requested_date?: string | null;
@@ -626,6 +652,8 @@ export type UiShipmentChangeRequestStatus = {
       landmark?: string | null;
       drop_point?: string | null;
       map_pin?: { lat: number; lng: number } | null;
+      /** Why a cancellation or return was asked for. */
+      reason?: string | null;
     } | null;
     decision_reason?: string | null;
     created_at: string;
@@ -643,6 +671,7 @@ export type UiShipmentChangeRequestInput = {
       request_type: "location_change";
       payload: { address_text: string; short_national_address: string; map_pin: { lat: number; lng: number }; notes?: string };
     }
+  | { request_type: "cancel" | "return"; payload: { reason: string } }
 );
 
 export type UiShipmentChangeRequestResult = {

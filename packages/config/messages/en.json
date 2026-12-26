@@ -22,6 +22,7 @@
       "runtimeAuthConfig": "Runtime authentication configuration ID",
       "expires_at": "Current expiry",
       "oauthReauthRequired": "Reauthorization is required. Start OAuth again to reconnect this connection.",
+      "oauthUnchanged": "The sign-in was not renewed. The connection still works; try again later.",
       "cancel": "Cancel",
       "startOauth": "Authorize OAuth connection",
       "refreshOauth": "Refresh OAuth connection",
@@ -1252,7 +1253,9 @@
           "tenant_integrations_approver": "Tenant Integrations Approver",
           "fieldops_money_driver": "FieldOps Money Driver",
           "super_admin": "Super Admin",
-          "supervisor": "Supervisor"
+          "supervisor": "Supervisor",
+          "client_admin": "Client Admin",
+          "sender_user": "Sender User"
         }
       },
       "media": {

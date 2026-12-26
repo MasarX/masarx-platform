@@ -16,6 +16,8 @@ const messages = {
       noReason: 'No reason was saved.',
     },
     steps: {
+      file: 'File',
+      events: 'Events',
       input: 'Data in',
       output: 'Data out',
       tabs: 'Run details',

@@ -178,8 +178,10 @@ export function createOAuthRoutes(dependencies: Dependencies = {}) {
         p_status: status, p_expires_at: expiresAt, p_status_reason: reason,
       });
       if (result.ok !== true) throw new Error();
+      return result.connection_status;
     };
     let tokens;
+    let grantEnded = false;
     try {
       if (denied) throw new Error();
       const parameters: Record<string, string> = { client_id: binding.client_id };
@@ -191,13 +193,16 @@ export function createOAuthRoutes(dependencies: Dependencies = {}) {
         Object.assign(parameters, { grant_type: "refresh_token", refresh_token: claim.refresh_token });
       }
       const response = await exchange(binding.token_url, parameters);
+      // Only this answer proves that the stored grant is over (RFC 6749, 5.2).
+      grantEnded = operation === "refresh" && [400, 401].includes(response.status) && record(response.body).error === "invalid_grant";
       if (response.status < 200 || response.status >= 300) throw new Error();
       tokens = tokensFrom(response.body, operation === "refresh" ? String(claim.refresh_token) : undefined);
     } catch {
-      try { await finish(null, "reauth_required", null, denied ? "authorization_denied" : "token_exchange_failed"); }
+      let status = "reauth_required";
+      try { if (await finish(null, "reauth_required", null, denied ? "authorization_denied" : grantEnded ? "invalid_grant" : "token_exchange_failed") === "ready") status = "unchanged"; }
       catch { return json("oauth_completion_unconfirmed", 409); }
-      if (operation === "refresh" && wantsJson) return responseJson({ ok: false, connection_id: connectionId, status: "reauth_required" }, 409);
-      return redirect(binding, connectionId, "reauth_required");
+      if (operation === "refresh" && wantsJson) return responseJson({ ok: false, connection_id: connectionId, status }, 409);
+      return redirect(binding, connectionId, status);
     }
     try { await finish(tokens.secret, "ready", new Date(now() + tokens.expiresIn * 1000).toISOString(), null); }
     catch { return json("oauth_completion_unconfirmed", 409); }

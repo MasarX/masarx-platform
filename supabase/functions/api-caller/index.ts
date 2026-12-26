@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { authorizeApiCallerOperation, authorizeEdgeRequest } from "./auth.mjs";
+import { clientSignatureHeaders } from "./client-signature.mjs";
 import { executeBoundedEgress } from "./egress.mjs";
 import { createGuardedProxyFetch } from "./proxy.mjs";
 import { authorizeRendererSend, RENDERER_TOKEN_HEADER } from "./renderer-auth.mjs";
@@ -25,6 +26,7 @@ interface CallRequest {
   method?: HttpMethod;
   headers?: Record<string, string>;
   body?: unknown;
+  signing_secrets?: string[];
   timeout_seconds?: number;
   job_id?: string;
   batch?: number;
@@ -123,7 +125,7 @@ const createWorkerClient = (headers: Record<string, string>) =>
     global: { headers: { ...headers, Authorization: `Bearer ${EDGE_DB_JWT}` }, fetch: fetchWorkerRpc },
   });
 const supabase = SUPABASE_URL && SUPABASE_ANON_KEY && EDGE_DB_JWT
-  ? createWorkerClient({ [RENDERER_TRANSPORT_HEADER]: "1", "x-masarx-hub-pickup-transport": "1" })
+  ? createWorkerClient({ [RENDERER_TRANSPORT_HEADER]: "1", "x-masarx-hub-pickup-transport": "1", "x-masarx-client-signing": "1" })
   : null;
 if (!supabase) {
   logStructured("error", "api_caller.database_jwt_missing", {
@@ -337,10 +339,14 @@ const runFetch = async (
   }
   enforceEgressPolicy(payload, method, timeoutSeconds, requestBody.payloadBytes, egressPolicy);
 
+  const headers = payload.signing_secrets
+    ? { ...payload.headers, ...await clientSignatureHeaders(payload.signing_secrets, requestBody.body) }
+    : payload.headers;
+
   return await executeBoundedEgress({
     url: payload.url,
     method,
-    headers: payload.headers,
+    headers,
     body: requestBody.body,
     timeoutMs,
     policy: egressPolicy,

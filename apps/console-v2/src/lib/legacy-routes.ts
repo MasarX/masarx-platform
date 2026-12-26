@@ -62,6 +62,7 @@ export const LEGACY_RESOURCE_REDIRECTS = {
   templates: record('/workflows/templates', 'drawer', 'workflow_templates'),
   workflow_templates: record('/workflows/templates'),
   workflow_template_steps: record('/workflows/templates'),
+  requests: record('/workflows/requests'),
   runs: record('/workflows/runs', 'drawer', 'workflow_runs'),
   workflow_runs: record('/workflows/runs'),
   workflow_run_steps: record('/workflows/runs'),
@@ -116,16 +117,16 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/access': '/platform/access',
   '/access-policy': '/platform/access',
   '/access-policy/request': '/platform/access',
-  '/automation/marketplace': '/integrations/catalog',
-  '/automation/marketplace/:listing_id': '/integrations/catalog',
-  '/automation/marketplace/connections': '/integrations/credentials',
-  '/automation/marketplace/connections/manage': '/integrations/credentials',
-  '/automation/marketplace/install': '/integrations/catalog',
-  '/automation/marketplace/installs': '/integrations/catalog',
-  '/automation/marketplace/installs/manage': '/integrations/catalog',
-  '/automation/marketplace/publish': '/integrations/catalog',
-  '/automation/marketplace/reviews': '/integrations/catalog',
-  '/automation/marketplace/reviews/decide': '/integrations/catalog',
+  '/automation/marketplace': '/integrations/automation',
+  '/automation/marketplace/:listing_id': '/integrations/automation',
+  '/automation/marketplace/connections': '/integrations/automation',
+  '/automation/marketplace/connections/manage': '/integrations/automation',
+  '/automation/marketplace/install': '/integrations/automation',
+  '/automation/marketplace/installs': '/integrations/automation',
+  '/automation/marketplace/installs/manage': '/integrations/automation',
+  '/automation/marketplace/publish': '/integrations/automation',
+  '/automation/marketplace/reviews': '/integrations/automation',
+  '/automation/marketplace/reviews/decide': '/integrations/automation',
   '/catalog/service-offerings': '/catalog/service-offerings',
   '/commands': '/platform/commands',
   '/commands/shipments.create': '/operate/shipments',
@@ -178,10 +179,10 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/settings/request': '/platform/config',
   '/signin': '/login',
   '/workflows/bindings': '/workflows/bindings',
-  '/workflows/overlaps': '/workflows/templates',
+  '/workflows/overlaps': '/workflows/overlaps',
   '/workflows/queue': '/workflows/review-queue',
   '/workflows/queue/:task_id': '/workflows/review-queue',
-  '/workflows/requests': '/workflows/review-queue',
+  '/workflows/requests': '/workflows/requests',
   '/workflows/runs': '/workflows/runs',
   '/workflows/runs/:run_id': '/workflows/runs',
   '/workflows/tasks': '/workflows/review-queue',
@@ -190,7 +191,41 @@ export const LEGACY_CONSOLE_PAGE_REDIRECTS = {
   '/workflows/templates/new': '/workflows/templates',
 } as const satisfies Record<string, LegacyRedirectPath>;
 
-type LegacyPageRedirect = { to: LegacyRedirectPath; resource?: LegacyConsoleResource };
+type PageSearch = readonly (readonly [key: string, value: string])[];
+
+/** What an old page's address still says once it opens on the new page. A `:name` is the last part of the old path. */
+const LEGACY_PAGE_SEARCH: Partial<Record<keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS, PageSearch>> = {
+  '/marketplace/contracts': [['tab', 'contracts']],
+  '/marketplace/contracts/:id': [['tab', 'contracts'], ['focus', ':id']],
+  '/marketplace/settlements': [['tab', 'settlements']],
+  '/observability/workflow-runs/:run_id': [['focus', ':run_id']],
+  '/operations/customer-shipment-changes': [['view', 'changes']],
+  '/operations/exceptions/:resource': [['queue', ':resource']],
+  '/operations/public-tracking-requests': [['view', 'changes']],
+  '/security/token-rotation': [['tab', 'token-changes']],
+  '/workflows/runs/:run_id': [['focus', ':run_id']],
+};
+
+// The V2 view for each old marketplace page, and the query keys that named its record there.
+const AUTOMATION_PAGES: Record<string, { view: string; record?: string[]; target?: 'version' }> = {
+  '/automation/marketplace': { view: 'browse', record: ['id'] },
+  '/automation/marketplace/:listing_id': { view: 'browse', record: ['id'] },
+  '/automation/marketplace/connections': { view: 'connections', record: ['id'] },
+  '/automation/marketplace/connections/manage': { view: 'connections', record: ['connection_id', 'id'] },
+  '/automation/marketplace/install': { view: 'browse', record: ['listing_version_id'], target: 'version' },
+  '/automation/marketplace/installs': { view: 'installed', record: ['id'] },
+  '/automation/marketplace/installs/manage': { view: 'installed', record: ['install_id', 'id'] },
+  '/automation/marketplace/publish': { view: 'browse', record: ['listing_id'] },
+  '/automation/marketplace/reviews': { view: 'reviews', record: ['id'] },
+  '/automation/marketplace/reviews/decide': { view: 'reviews', record: ['review_id', 'id'] },
+};
+
+type LegacyPageRedirect = {
+  to: LegacyRedirectPath;
+  resource?: LegacyConsoleResource;
+  search?: PageSearch;
+  automationPage?: string;
+};
 
 const exactPageRedirects = new Map<string, LegacyPageRedirect>();
 const parameterizedRedirects: [string, LegacyPageRedirect][] = [];
@@ -207,8 +242,13 @@ for (const resource of Object.keys(LEGACY_RESOURCE_REDIRECTS) as LegacyConsoleRe
 }
 
 for (const [source, to] of Object.entries(LEGACY_CONSOLE_PAGE_REDIRECTS)) {
-  if (source.includes('/:')) parameterizedRedirects.push([source, { to }]);
-  else exactPageRedirects.set(source, { to });
+  const redirect = {
+    to,
+    search: LEGACY_PAGE_SEARCH[source as keyof typeof LEGACY_CONSOLE_PAGE_REDIRECTS],
+    automationPage: Object.hasOwn(AUTOMATION_PAGES, source) ? source : undefined,
+  };
+  if (source.includes('/:')) parameterizedRedirects.push([source, redirect]);
+  else exactPageRedirects.set(source, redirect);
 }
 
 const routePatterns = parameterizedRedirects.map(([source, redirect]) => [source.split('/'), redirect] as const);
@@ -237,10 +277,37 @@ export function resolveLegacyConsoleRoute(path: string): LegacyRedirectPath | nu
   return matchLegacyConsoleRoute(path)?.to ?? null;
 }
 
+function lastPathPart(path: string): string {
+  const part = trimTrailingSlashes(path.trim()).split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+function automationSearch(page: string, path: string, search: string): string {
+  const { view, record = [], target = 'focus' } = AUTOMATION_PAGES[page]!;
+  const old = new URLSearchParams(search);
+  const params = new URLSearchParams({ view });
+  const inPath = page.endsWith('/:listing_id') ? lastPathPart(path) : undefined;
+  const id = inPath || record.map((key) => old.get(key)?.trim()).find(Boolean);
+  if (id) params.set(target, id);
+  else if (page.endsWith('/publish')) params.set('action', 'new');
+  return `?${params}`;
+}
+
 export function resolveLegacyConsoleLocation(path: string, search: string) {
   const redirect = matchLegacyConsoleRoute(path);
   if (!redirect) return null;
-  const { to, resource } = redirect;
+  const { to, resource, automationPage } = redirect;
+  if (automationPage) return { to, search: automationSearch(automationPage, path, search) };
+  if (!resource && redirect.search) {
+    const params = new URLSearchParams(search);
+    // Matching lowercases the path, so read the last part from the original.
+    for (const [key, value] of redirect.search) params.set(key, value.startsWith(':') ? lastPathPart(path) : value);
+    return { to, search: `?${params}` };
+  }
   if (!resource) return { to, search };
 
   const params = new URLSearchParams(search);
@@ -298,7 +365,9 @@ export function buildLegacyConsoleHostRedirects(configuredOrigin = '') {
     // Next forwards the original query to the V2 route that interprets record IDs.
     const target = redirect.resource
       ? `/console${RESOURCE_PAGE_PATTERN.replace(':resource', redirect.resource)}`
-      : redirect.to;
+      : redirect.automationPage
+        ? `/console${redirect.automationPage}`
+        : `${redirect.to}${redirect.search ? `?${redirect.search.map((pair) => pair.join('=')).join('&')}` : ''}`;
 
     return {
       source,

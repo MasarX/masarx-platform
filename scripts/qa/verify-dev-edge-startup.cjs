@@ -13,6 +13,7 @@ const expectedStatus = {
   'label-renderer': [204],
   'label-designer-assets': [204],
   'organization-profile': [204],
+  'support-case-files': [204],
   'ui-resource-download': [204],
   'metrics-echo-test': [403, 404],
   'outbound-probe-ack': [200],
@@ -34,6 +35,7 @@ const expectedStatus = {
   'tenant-user-invite': [204],
   'user-password-reset': [204],
   'integration-plugin-studio': [204],
+  'integration-connection-oauth': [204],
 };
 
 const maxAttempts = 3;

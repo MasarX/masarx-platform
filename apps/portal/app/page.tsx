@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { resolveUiTimeZone } from "../../../packages/ui/src/i18n";
+import { resolveUiDisplayTimeZone } from "../../../packages/ui/src/i18n";
 import { portalPage } from "./_kit/portal-page";
 import { Home } from "./_home/home";
 import {
@@ -18,7 +18,7 @@ export default portalPage(
       ((me?.user as { name?: string | null } | undefined)?.name ?? "")
         .trim()
         .split(/\s+/)[0] ?? "";
-    const part = dayPart(new Date(), resolveUiTimeZone(me));
+    const part = dayPart(new Date(), resolveUiDisplayTimeZone(me));
     return (
       <Home
         greeting={

@@ -68,8 +68,10 @@ import {
 import { pushToast } from '@/components/toastStore';
 import { useIdentity, useCapability } from '@/lib/identity';
 import { CAP } from '@/lib/capabilities';
+import { readUrlParam } from '@/lib/url-params';
 import { ViewTabs } from '@/modules/customers/view-tabs';
 import { SlaClock } from './sla-clock';
+import { SupportTabs, useSupportView } from './support-tabs';
 import { useStackedScroll } from './use-stacked-scroll';
 import { getLookups } from '@/lib/api';
 import type { ChipKind } from '@/components/Chip';
@@ -91,6 +93,7 @@ import {
   type PublicTrackingReviewInfo,
 } from './support-case-format';
 
+const CaseFiles = lazy(() => import('./case-files').then((m) => ({ default: m.CaseFiles })));
 const TagEditor = lazy(() => import('./tag-editor').then((m) => ({ default: m.TagEditor })));
 // The public tracking review and contact panels only show on public tracking cases, so they load on demand.
 const PublicTrackingReviewPanel = lazy(() =>
@@ -807,7 +810,19 @@ function caseInQueue(
 
 // ─── Module ────────────────────────────────────────────────────────────────
 
+const ChangeRequests = lazy(() => import('./change-requests').then((m) => ({ default: m.ChangeRequests })));
+
 export function SupportCasesModule() {
+  const view = useSupportView();
+  if (view === 'cases') return <SupportCasesQueue />;
+  return (
+    <Suspense fallback={<StateView kind="loading" />}>
+      <ChangeRequests />
+    </Suspense>
+  );
+}
+
+function SupportCasesQueue() {
   const { t, tCount } = useI18n();
   const { scope, user } = useIdentity();
   const drawer = useDrawer();
@@ -1057,7 +1072,7 @@ export function SupportCasesModule() {
   const { paneRef: threadPaneRef, scrollIfStacked } = useStackedScroll();
 
   // ─── Active case selection ──────────────────────────────────────────────
-  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(() => readUrlParam('case'));
   const [pendingReadback, setPendingReadback] = useState<PendingSupportReadback | null>(null);
   const [mutationReadback, setMutationReadback] = useState<SupportMutationReadback | null>(null);
   // #2582 — a shipment's low-rating follow-up link opens this form once, pre-linked.
@@ -1105,12 +1120,12 @@ export function SupportCasesModule() {
         setActiveCaseId(first.id);
       }
     }
-    if (activeCaseId && !filteredCases.some((c) => c.id === activeCaseId)) {
+    if (activeCaseId && !casesLoading && !filteredCases.some((c) => c.id === activeCaseId)) {
       // Active case dropped out of view — reset.
       const first = filteredCases[0];
       setActiveCaseId(first ? first.id : null);
     }
-  }, [filteredCases, activeCaseId]);
+  }, [filteredCases, activeCaseId, casesLoading]);
 
   const activeCase: DecoratedSupportCase | null = useMemo(
     () => decoratedCases.find((c) => c.id === activeCaseId) ?? null,
@@ -1616,6 +1631,7 @@ export function SupportCasesModule() {
           titleAccent={t('supportCases.supportCasesModule.cases')}
           titlePlain={t('supportCases.supportCasesModule.triageQueue')}
         />
+        <SupportTabs active="cases" />
         <StateView
           kind="denied"
           capability={CAP.SUPPORT_READ}
@@ -1633,6 +1649,7 @@ export function SupportCasesModule() {
           titlePlain={t('supportCases.supportCasesModule.triageQueue')}
           pills={pills}
         />
+        <SupportTabs active="cases" />
         <StateView kind="loading" />
       </div>
     );
@@ -1690,6 +1707,8 @@ export function SupportCasesModule() {
           />,
         ]}
       />
+
+      <SupportTabs active="cases" />
 
       {mutationReadback ? <SupportMutationReadbackCard readback={mutationReadback} /> : null}
 
@@ -2442,6 +2461,9 @@ function ThreadPane({
             hint: t('supportCases.threadPane.toSendSupportUpdate'),
           }}
         />
+        <Suspense fallback={null}>
+          <CaseFiles key={caseRow.id} caseId={caseRow.id} canAdd={canWrite && !['closed', 'canceled'].includes(caseRow.status)} />
+        </Suspense>
       </div>
     </section>
   );
@@ -2846,22 +2868,6 @@ function DetailDrawerBody({
   const { t, tCount } = useI18n();
   const reviewInfo = publicTrackingReviewInfo(caseRow);
   const contactInfo = publicTrackingContactInfo(caseRow);
-  // W26 — prefer the projection's author_label for the attachment "from"
-  // breadcrumb so the drawer renders the canonical user name resolution
-  // (users.full_name OR actor_system OR 'system') consistently with the
-  // inline thread pane.
-  const allAttachments = useMemo(() => {
-    const out: Array<{ id: string; name: string; href?: string; from: string }> = [];
-    for (const m of messages) {
-      const proj = messageDirectoryById.get(m.id);
-      const from = supportMessageAuthorName(proj?.author_label ?? m.author_name, t);
-      for (const a of m.attachments ?? []) {
-        out.push({ ...a, from });
-      }
-    }
-    return out;
-  }, [messages, messageDirectoryById, t]);
-
   const timelineEvents: TimelineEvent[] = useMemo(
     () =>
       events
@@ -2983,34 +2989,9 @@ function DetailDrawerBody({
             <TimelineLog events={timelineEvents} now={now.toISOString()} />
           </div>
 
-          <h4 className="eyebrow" style={{ marginTop: 14, marginBottom: 6 }}>
-            {t('supportCases.detailDrawerBody.attachments')}
-          </h4>
-          {allAttachments.length === 0 ? (
-            <p className="state__hint" style={{ fontSize: 11 }}>
-              {t('supportCases.detailDrawerBody.noAttachmentsOnThis')}
-            </p>
-          ) : (
-            <ul
-              data-testid="support-detail-attachments"
-              style={{
-                padding: 0,
-                margin: 0,
-                listStyle: 'none',
-                display: 'grid',
-                gap: 4,
-                fontSize: 11,
-              }}
-            >
-              {allAttachments.map((a) => (
-                <li key={a.id}>
-                  <Icon name="file" size={11} />{' '}
-                  <span className="mono">{a.name}</span>{' '}
-                  <span style={{ color: 'var(--ink-3)' }}>· {a.from}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Suspense fallback={null}>
+            <CaseFiles caseId={caseRow.id} />
+          </Suspense>
 
           <h4 className="eyebrow" style={{ marginTop: 14, marginBottom: 6 }}>
             {t('supportCases.detailDrawerBody.tags')}

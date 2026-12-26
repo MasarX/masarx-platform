@@ -124,7 +124,9 @@
   "requests": "Change requests",
   "requestTypes": {
     "reschedule_date": "New delivery date",
-    "location_change": "New address"
+    "location_change": "New address",
+    "cancel": "Cancel shipment",
+    "return": "Return shipment"
   },
   "requestStates": {
     "pending_review": "Waiting for review",
@@ -168,5 +170,6 @@
     "current_location_type": "Current location",
     "updated_at": "Last changed",
     "metadata": "Other data"
-  }
+  },
+  "report": "Report a problem"
 }

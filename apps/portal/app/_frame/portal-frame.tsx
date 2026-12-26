@@ -2,6 +2,7 @@ import type { AppFrame } from "../../../shared/app-layout";
 import { SkipLink } from "@masarx/ui";
 import { Frame } from "./frame";
 import { BrandMark } from "./brand";
+import { LanguageSwitch } from "./language-switch";
 import { ThemeMenu } from "./theme-menu";
 
 const signedLink = (href: string | null, requestId: string | null) => (href ? { href, requestId } : null);
@@ -19,7 +20,10 @@ export const PortalFrame: AppFrame = ({ context, children }) => {
             <BrandMark />
             <bdi className="truncate">{config.appName}</bdi>
           </span>
-          <ThemeMenu />
+          <span className="flex shrink-0 items-center gap-1">
+            <LanguageSwitch />
+            <ThemeMenu />
+          </span>
         </header>
         <main id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col px-4 py-8 focus:outline-none">
           {children}

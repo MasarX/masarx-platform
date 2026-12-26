@@ -9,7 +9,9 @@
   "toList": "All delivery changes",
   "types": {
     "reschedule_date": "New day",
-    "location_change": "New address"
+    "location_change": "New address",
+    "cancel": "Cancel shipment",
+    "return": "Return shipment"
   },
   "channels": {
     "public_tracking": "Recipient, tracking page",
@@ -17,7 +19,8 @@
     "portal": "Portal",
     "whatsapp": "WhatsApp",
     "sms": "SMS",
-    "email": "Email"
+    "email": "Email",
+    "portal_client": "Client"
   },
   "outcomes": {
     "pending_review": "Needs review",
@@ -58,7 +61,7 @@
     "reviewNote": "Review note",
     "note": "Review note",
     "optional": "optional",
-    "noteHint": "The sender sees this note if you reject.",
+    "noteHint": "The person who asked sees this note if you reject.",
     "apply": "Apply change",
     "reject": "Reject",
     "applied": "Change applied to {number}.",
@@ -79,14 +82,25 @@
       "failed": "The decision was not saved. Try again.",
       "unconfirmed": "We could not confirm the result. Reload to see where the request stands.",
       "zone_unmapped": "This address is outside the delivery zones, so the change was not applied.",
-      "slot_unavailable": "That day is no longer open. The change was not applied."
+      "slot_unavailable": "That day is no longer open. The change was not applied.",
+      "shipment_write_required": "You can reject this request, but only someone who may change shipments can apply it.",
+      "moved_on": "The shipment has moved on, so this can no longer be applied.",
+      "return_exists": "This shipment already has a return.",
+      "request_closed": "This request was closed without a decision, so it can no longer be decided."
     },
     "applyErrors": {
       "zone_unmapped": "The last attempt did not work: the address is outside the delivery zones.",
       "slot_unavailable": "The last attempt did not work: that day is no longer open.",
-      "other": "The last attempt to apply this change did not work."
+      "other": "The last attempt to apply this change did not work.",
+      "shipment_write_required": "The last attempt did not work: the reviewer may not change shipments.",
+      "moved_on": "The last attempt did not work: the shipment has moved on.",
+      "return_exists": "The last attempt did not work: this shipment already has a return."
     },
-    "openFull": "Open full page"
+    "openFull": "Open full page",
+    "why": "Why they ask",
+    "noReason": "No reason given.",
+    "cancelEffect": "Applying this cancels the shipment.",
+    "returnEffect": "Applying this creates a return shipment to the sender."
   },
   "history": {
     "title": "History",
@@ -117,7 +131,9 @@
     "what": "What do you want to change?",
     "kinds": {
       "reschedule_date": "New day",
-      "location_change": "New address"
+      "location_change": "New address",
+      "cancel": "Cancel shipment",
+      "return": "Return shipment"
     },
     "blocked": {
       "noDays": "No other day is open for delivery right now.",
@@ -125,7 +141,8 @@
       "status": "Not possible while the shipment is: {status}.",
       "statusUnknown": "Not possible at this stage of the delivery.",
       "disabled": "Your delivery company does not offer this change.",
-      "other": "Not possible for this shipment right now."
+      "other": "Not possible for this shipment right now.",
+      "window": "The time to cancel has passed."
     },
     "day": "Day",
     "currentDay": "Planned now",
@@ -145,7 +162,8 @@
       "address": "Write the new address.",
       "short": "Write four letters and four numbers, like RHNJ7781.",
       "pin": "Paste a map link or numbers like 24.7136, 46.6753.",
-      "pinLink": "This link does not hold the location. Open it, then copy the full link or the numbers."
+      "pinLink": "This link does not hold the location. Open it, then copy the full link or the numbers.",
+      "why": "Write why you ask for this."
     },
     "codes": {
       "invalid_request": "Something here is not accepted. The day may have just closed; check and send again.",
@@ -154,7 +172,8 @@
       "operation_not_allowed": "The shipment has moved on, so this change is no longer possible.",
       "request_already_pending": "A request for this is already being checked.",
       "other": "The request was not accepted. Try again.",
-      "network": "We could not send the request. Check your connection and send again; it will not be sent twice."
+      "network": "We could not send the request. Check your connection and send again; it will not be sent twice.",
+      "reason_required": "Write why you ask for this."
     },
     "earlier": "Earlier requests",
     "states": {
@@ -165,7 +184,15 @@
     },
     "reason": "Reason: {reason}",
     "bySender": "You asked on {time}",
-    "byRecipient": "The recipient asked on {time}"
+    "byRecipient": "The recipient asked on {time}",
+    "why": "Reason",
+    "whyHint": {
+      "cancel": "If it is approved, the shipment is not delivered.",
+      "return": "If it is approved, the shipment comes back to the sender."
+    },
+    "byClient": "Your company asked on {time}",
+    "byTheSender": "The sender asked on {time}",
+    "byYou": "You asked on {time}"
   },
   "edit": {
     "title": "Change shipment",

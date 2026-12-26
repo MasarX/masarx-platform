@@ -139,8 +139,8 @@ SELECT is(
       AND s.scope_type = 'global'
       AND s.scope_id IS NULL
   ),
-  'audit_log.read',
-  'Planning OS navigation is gated by audit_log.read'
+  NULL::text,
+  'Planning OS is not in the menu, because there is no such page'
 );
 
 SELECT is(

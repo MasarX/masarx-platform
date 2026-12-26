@@ -6,6 +6,7 @@ import { formatRelativeTime } from '@masarx/config/relative-time';
 import { formatList, joinFields } from '@masarx/config/list-format';
 import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { useIdentity } from './identity';
+import { useMyTimeZone } from './my-time-zone';
 import { useResolveSettings } from './queries';
 import { reportError } from './telemetry';
 import { englishT, fill, getConsoleCatalog, loadConsoleCatalog, readConsoleLocale, resolveIntlLocale, translateCatalog, type Locale, type Translate } from './i18n-catalog';
@@ -28,9 +29,18 @@ interface I18nCtx {
   setLocale: (l: Locale) => void;
   toggleLocale: () => void;
   t: Translate;
-  /** IANA zone used for date/time display; see TenantTimeZoneSync. */
+  /**
+   * IANA zone of the organization: typed times, business days, cut-offs and periods. See TenantTimeZoneSync.
+   * Forms that take a time show `OrganizationTimeNote` next to it.
+   */
   timeZone: string;
-  /** Date and time in the app locale and display zone; `fields` replaces the default date and time fields. */
+  /** IANA zone the person reads times in: their own choice, else the organization's. For display only. */
+  displayTimeZone: string;
+  /**
+   * Date and time in the app locale; `fields` replaces the default date and time fields. Anything with a clock time
+   * is in the person's zone. A date alone is a day of the organization, so days and periods never shift.
+   * `fields.timeZone` wins, for a time shown next to a typed one.
+   */
   fmtDateTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
   /** Clock time (hours, minutes, seconds) in the app locale; `fields` replaces the default time fields. */
   fmtTime: (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => string;
@@ -45,7 +55,7 @@ interface I18nCtx {
   fmtList: FmtList;
 }
 
-// Display zone, decided here only: the tenant's `tenant_default_timezone.iana`
+// Organization zone, decided here only: the tenant's `tenant_default_timezone.iana`
 // once identity has loaded (TenantTimeZoneSync), else the user's own zone below.
 export const DISPLAY_TIME_ZONE = new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -65,8 +75,10 @@ export function isValidTimeZone(zone: unknown): zone is string {
   }
 }
 
+const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 const Ctx = createContext<I18nCtx | null>(null);
-const TenantTimeZoneCtx = createContext<((zone: string | null) => void) | null>(null);
+const TimeZonesCtx = createContext<{ setTenant: (zone: string | null) => void; setPersonal: (zone: string | null) => void } | null>(null);
 
 // Render never suspends: the entry point loads the first catalog before mounting
 // and setLocale loads the next one before switching. Suspending here varied the
@@ -79,7 +91,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   const intlLocale = useMemo(() => resolveIntlLocale(locale), [locale]);
   const [tenantTimeZone, setTenantTimeZone] = useState<string | null>(null);
+  const [personalTimeZone, setPersonalTimeZone] = useState<string | null>(null);
   const timeZone = tenantTimeZone ?? DISPLAY_TIME_ZONE;
+  const displayTimeZone = personalTimeZone ?? timeZone;
+  const setTimeZones = useMemo(() => ({ setTenant: setTenantTimeZone, setPersonal: setPersonalTimeZone }), []);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -96,12 +111,14 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return '—';
+      const hasClock = !fields || Boolean(fields.hour || fields.minute || fields.second || fields.timeStyle);
+      const dateOnly = typeof iso === 'string' && CALENDAR_DATE.test(iso);
       return new Intl.DateTimeFormat(intlLocale, {
         ...(fields ?? { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
-        timeZone,
+        timeZone: fields?.timeZone ?? (hasClock && !dateOnly ? displayTimeZone : timeZone),
       }).format(d);
     },
-    [intlLocale, timeZone]
+    [intlLocale, timeZone, displayTimeZone]
   );
   const fmtTime = useCallback(
     (iso: string | number | Date, fields?: Intl.DateTimeFormatOptions) => {
@@ -109,15 +126,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       if (Number.isNaN(d.getTime())) return '—';
       return new Intl.DateTimeFormat(intlLocale, {
         ...(fields ?? { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        timeZone,
+        timeZone: fields?.timeZone ?? displayTimeZone,
       }).format(d);
     },
-    [intlLocale, timeZone]
+    [intlLocale, displayTimeZone]
   );
   const fmtTimeRange = useCallback(
     (start?: string | null, end?: string | null) =>
-      formatDateTimeRange(start, end, intlLocale, timeZone, HOUR_MINUTE) ?? '—',
-    [intlLocale, timeZone]
+      formatDateTimeRange(start, end, intlLocale, displayTimeZone, HOUR_MINUTE) ?? '—',
+    [intlLocale, displayTimeZone]
   );
   const fmtCurrency = useCallback(
     (amount: number, currency?: string) => {
@@ -193,6 +210,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       toggleLocale: () => setLocale((requested.current ?? locale) === 'en' ? 'ar' : 'en'),
       t,
       timeZone,
+      displayTimeZone,
       fmtDateTime,
       fmtTime,
       fmtTimeRange,
@@ -202,16 +220,16 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       fmtList,
       tCount,
     }),
-    [locale, dir, setLocale, t, timeZone, fmtDateTime, fmtTime, fmtTimeRange, fmtCurrency, fmtNumber, fmtRelative, fmtList, tCount]
+    [locale, dir, setLocale, t, timeZone, displayTimeZone, fmtDateTime, fmtTime, fmtTimeRange, fmtCurrency, fmtNumber, fmtRelative, fmtList, tCount]
   );
 
   // After every hook, so the hook order is the same on every render.
   if (!catalog) throw new Error(`Console catalog "${locale}" is not loaded; await loadConsoleCatalog("${locale}") before rendering I18nProvider`);
   return (
     <Ctx.Provider value={value}>
-      <TenantTimeZoneCtx.Provider value={setTenantTimeZone}>
+      <TimeZonesCtx.Provider value={setTimeZones}>
         <NextIntlClientProvider locale={locale}>{children}</NextIntlClientProvider>
-      </TenantTimeZoneCtx.Provider>
+      </TimeZonesCtx.Provider>
     </Ctx.Provider>
   );
 }
@@ -261,6 +279,11 @@ export function useFmtTime(): I18nCtx['fmtTime'] {
   return useContext(Ctx)?.fmtTime ?? englishTime;
 }
 
+/** The zone that goes with `useFmtTime`, for grouping times by the day they are shown on. */
+export function useDisplayTimeZone(): string {
+  return useContext(Ctx)?.displayTimeZone ?? DISPLAY_TIME_ZONE;
+}
+
 /** English list for callers outside a component or provider, like `englishT`. */
 export const englishFmtList: I18nCtx['fmtList'] = (items) => formatList(items, 'en');
 
@@ -277,18 +300,24 @@ export function useFmtFields(): (fields: readonly string[], separator: string) =
 
 /**
  * Mount inside IdentityProvider. Once identity has loaded, resolves the active
- * tenant's `tenant_default_timezone` and makes it the display zone. A missing or
- * invalid row, or signing out, falls back to DISPLAY_TIME_ZONE.
+ * tenant's `tenant_default_timezone` as the organization zone, and the person's own
+ * choice as the display zone. A missing or invalid organization row, or signing out,
+ * falls back to DISPLAY_TIME_ZONE; a missing or invalid choice follows the organization.
  */
 export function TenantTimeZoneSync() {
-  const setTenantTimeZone = useContext(TenantTimeZoneCtx);
+  const zones = useContext(TimeZonesCtx);
   const { isAuthenticated, scope, currentTenantId } = useIdentity();
   const tenantId = scope.tenant?.id ?? currentTenantId() ?? null;
   const settingsScope = useMemo(() => (tenantId ? { organization_id: tenantId } : undefined), [tenantId]);
   const policy = useResolveSettings('tenant_default_timezone', settingsScope, { enabled: isAuthenticated });
   const iana = isAuthenticated ? (policy.data?.value as { iana?: unknown } | undefined)?.iana : undefined;
   useEffect(() => {
-    setTenantTimeZone?.(isValidTimeZone(iana) ? iana : null);
-  }, [iana, setTenantTimeZone]);
+    zones?.setTenant(isValidTimeZone(iana) ? iana : null);
+  }, [iana, zones]);
+  const own = useMyTimeZone(isAuthenticated).data;
+  const personal = isAuthenticated && isValidTimeZone(own) ? own : null;
+  useEffect(() => {
+    zones?.setPersonal(personal);
+  }, [personal, zones]);
   return null;
 }

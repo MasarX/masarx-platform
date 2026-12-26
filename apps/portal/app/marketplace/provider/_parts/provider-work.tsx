@@ -12,13 +12,14 @@ import {
   accepted, agreedPrice, FINISHABLE_WORK, isOpenRequest, isolate, isoToWallTime, joinFacts, parseAmount, record, records, splitList, text, wallTimeToIso, type Json,
 } from "../../_partner/records";
 import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, NoAccess, ReadFailed, ShortList, usePriceText, useStatus, useWord } from "../../_partner/shared";
+import { TypedTimeNote } from "../../../_kit/typed-time-note";
 
 const TEST_ID = "portal-marketplace-provider-workboard";
-const CLOSED = ["completed", "settled", "rejected", "cancelled"];
+const CLOSED = ["completed", "settled", "rejected", "cancelled", "terminated"];
 const SCORES = ["5", "4", "3", "2", "1"];
 
 type Dialog =
-  | { kind: "accept" | "decline"; award: Json }
+  | { kind: "accept" | "decline"; award: Json; offer: Json | undefined }
   | { kind: "offer"; request: Json; offer: Json | null }
   | { kind: "withdraw"; request: Json; offer: Json }
   | { kind: "finish"; work: Json }
@@ -169,8 +170,8 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
             </div>
             {mayAnswer ? (
               <div className="flex gap-2 max-md:w-full max-md:[&>*]:flex-1">
-                <ActionButton kind={index === 0 ? "main" : "line"} onClick={() => open({ kind: "accept", award })} data-testid={`${TEST_ID}-award-accept-${text(award.id)}`}>{t("award.accept")}</ActionButton>
-                <ActionButton onClick={() => open({ kind: "decline", award })} data-testid={`${TEST_ID}-award-reject-${text(award.id)}`}>{t("award.decline")}</ActionButton>
+                <ActionButton kind={index === 0 ? "main" : "line"} onClick={() => open({ kind: "accept", award, offer })} data-testid={`${TEST_ID}-award-accept-${text(award.id)}`}>{t("award.accept")}</ActionButton>
+                <ActionButton onClick={() => open({ kind: "decline", award, offer })} data-testid={`${TEST_ID}-award-reject-${text(award.id)}`}>{t("award.decline")}</ActionButton>
               </div>
             ) : null}
           </section>
@@ -303,7 +304,7 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
           description={
             dialog.kind === "accept"
               ? t("award.acceptText", {
-                  price: priceText(agreedPrice({ offer: offerById.get(dialog.award.offer_id), award: dialog.award, request: requestById.get(dialog.award.request_id) })) || t("award.agreedPrice"),
+                  price: priceText(agreedPrice({ offer: dialog.offer, award: dialog.award, request: requestById.get(dialog.award.request_id) })) || t("award.agreedPrice"),
                 })
               : t("award.declineText")
           }
@@ -318,6 +319,10 @@ function Board({ data, names, queryKey }: { data: Json; names: Map<string, strin
                   awardId: text(dialog.award.id),
                   decision: dialog.kind === "accept" ? "accepted" : "rejected",
                   metadata: { source: "portal.marketplace.provider.award_response" },
+                  // What this window showed: another price or a new award since then is refused.
+                  expected: typeof dialog.award.award_version === "number"
+                    ? { awardVersion: dialog.award.award_version, offerUpdatedAt: text(dialog.offer?.updated_at) || null }
+                    : null,
                 })),
               t(dialog.kind === "accept" ? "award.accepted" : "award.declined")
             )
@@ -528,6 +533,7 @@ function AvailabilityDialog({ window: current, onClose, send }: { window: Json |
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t("availability.starts")} htmlFor="availability-starts"><input type="datetime-local" name="starts" required defaultValue={isoToWallTime(current?.starts_at, timeZone)} className={fieldClasses} /></Field>
         <Field label={t("availability.ends")} htmlFor="availability-ends"><input type="datetime-local" name="ends" required defaultValue={isoToWallTime(current?.ends_at, timeZone)} className={fieldClasses} /></Field>
+        <TypedTimeNote className="sm:col-span-2" />
         <Field label={t("availability.status")} htmlFor="availability-status">
           <select name="status" defaultValue={text(current?.availability_status) || "available"} className={fieldClasses}>
             {["available", "unavailable", "reserved"].map((value) => <option key={value} value={value}>{t(`availability.${value}`)}</option>)}

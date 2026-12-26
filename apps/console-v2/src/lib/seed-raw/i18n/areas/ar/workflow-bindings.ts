@@ -243,6 +243,14 @@ const messages: CatalogShape<typeof English> = {
         label: 'الروابط',
         aria: 'روابط سير العمل',
       },
+      versions: {
+        label: 'النسخ الخاصة',
+        aria: 'نسخ سير العمل الخاصة بكم',
+      },
+      actions: {
+        label: 'إجراءات العمل',
+        aria: 'إجراءات العمل التي يمكن أن تبدأ سير عمل',
+      },
       dispatches: {
         label: 'عمليات الإرسال',
         aria: 'سجل إرسال روابط سير العمل',

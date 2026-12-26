@@ -2,7 +2,7 @@
 // real provider stack and exercise:
 //   - Mount renders filters + at least one task.
 //   - Search box filters the list.
-//   - Saved view persists to LocalStorage and reappears as a chip.
+//   - Saved view is kept with the person's list views and reappears as a chip.
 //   - Row-driven action buttons render exactly the kinds in `task.allowed_actions`.
 //   - Snooze keyboard shortcut flips the active task to status="snoozed" with a
 //     persisted `snooze_until` ISO (asserted in the detail-pane scope, not in
@@ -16,6 +16,7 @@ import { ReviewQueueModule } from './review-queue';
 import * as apiMod from '@/lib/api';
 import { qk } from '@/lib/queries';
 import * as toastStore from '@/components/toastStore';
+import { listSavedViews } from '@/lib/data-source/saved-views';
 import { typedSpy, type TypedSpy } from '@/test/helpers/typed-spy';
 import { ownViewKey } from '@/test/helpers/saved-view';
 
@@ -25,6 +26,7 @@ vi.mock('@/lib/supabase', () => ({
 
 beforeEach(() => {
   window.localStorage.removeItem(ownViewKey('review-queue'));
+  window.localStorage.removeItem('console-v2.saved-views');
   document.body.style.pointerEvents = '';
   window.history.pushState(null, '', '/workflows/review-queue');
 });
@@ -157,7 +159,7 @@ describe('ReviewQueueModule', () => {
     });
   });
 
-  it('persists a saved view to localStorage', async () => {
+  it('keeps a saved view with the list views of this person', async () => {
     const user = userEvent.setup();
     await mountAndWait();
     await user.click(screen.getByRole('button', { name: /^All/i }));
@@ -171,11 +173,8 @@ describe('ReviewQueueModule', () => {
     await waitFor(() => {
       expect(screen.getByText(/Active SHP/i)).toBeInTheDocument();
     });
-    // LocalStorage updated.
-    const raw = window.localStorage.getItem(ownViewKey('review-queue'));
-    expect(raw).toBeTruthy();
-    const parsed = JSON.parse(raw!);
-    expect(parsed[0].label).toBe('Active SHP');
+    const { views } = await listSavedViews('console:review_queue');
+    expect(views).toMatchObject([{ name: 'Active SHP', config: { filter: 'all', search: 'shp', sort: 'sla_due' } }]);
   });
 
   it('shows the decision-evidence chip in the detail pane', async () => {
@@ -632,6 +631,43 @@ describe('ReviewQueueModule', () => {
       expect(within(timeline).getByText(/Assigned - Task event/i)).toBeInTheDocument();
     } finally {
       assignSpy.mockRestore();
+      tasksSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+  });
+
+  it('offers only active staff when assigning a task', async () => {
+    const user = userEvent.setup();
+    const realTasks = apiMod.listTasks;
+    const realList = apiMod.ui_list_resource_v1;
+    const tasksSpy = vi.spyOn(apiMod, 'listTasks').mockImplementation(async (filters) =>
+      (await realTasks(filters)).map((row) => (row.id === 'tsk_2902' ? { ...row, status: 'open', assigned_to: null } : row)),
+    );
+    const listSpy = vi.spyOn(apiMod, 'ui_list_resource_v1').mockImplementation(async (resource, opts) => {
+      const result = await realList(resource, opts);
+      if (resource !== 'users') return result;
+      const person = (id: string, status: string, access_scope_type: string) => ({
+        id, status, access_scope_type, full_name: id, email: `${id}@example.test`,
+      });
+      return {
+        ...result,
+        rows: [
+          person('client-person', 'active', 'client'),
+          person('sender-person', 'active', 'sender'),
+          person('left-person', 'suspended', 'tenant'),
+          person('staff-person', 'active', 'tenant'),
+        ],
+      } as typeof result;
+    });
+    try {
+      await mountAndWait();
+      await activateTask(user, 'TSK-2902');
+      const assignButton = screen.getByRole('button', { name: /^\+ Assign$/i });
+      await waitFor(() => expect(assignButton).toBeEnabled());
+      await user.click(assignButton);
+      const picker = screen.getByRole('combobox', { name: /Assign review task user/i });
+      expect(within(picker).getAllByRole('option').map((option) => (option as HTMLOptionElement).value)).toEqual(['staff-person']);
+    } finally {
       tasksSpy.mockRestore();
       listSpy.mockRestore();
     }

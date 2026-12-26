@@ -405,6 +405,7 @@ export interface ShipmentAmendCancelOptions extends Record<string, unknown> {
     reschedule?: ShipmentOperationGuardState;
     address?: ShipmentOperationGuardState;
     cancel?: ShipmentOperationGuardState;
+    return?: ShipmentOperationGuardState;
   };
 }
 export const shipment_amend_cancel_options_v1 = (shipmentId: string): Promise<ShipmentAmendCancelOptions> =>
@@ -2923,7 +2924,7 @@ export const bulk_transition_tasks_v1 = (args: BulkTransitionTasksArgs) =>
 //   • zone_create_v1, zone_district_add_v1, zone_district_remove_v1
 //
 // Capability split (canonical SSOT):
-//   zones.write, marketplace.write, branches.write.
+//   zones.write, branches.write.
 
 // NETWORK — zones lifecycle (canonical Phase B4)
 export interface SuspendZoneArgs extends Record<string, unknown> {
@@ -3090,6 +3091,7 @@ export const marketplace_offer_withdraw_v1 = (args: MarketplaceOfferWithdrawArgs
 export interface MarketplaceAwardOfferArgs extends Record<string, unknown> {
   offer_id: string;
   award_terms?: Record<string, unknown>;
+  expected_updated_at?: string;
   metadata?: Record<string, unknown>;
 }
 export const marketplace_award_offer_v1 = (args: MarketplaceAwardOfferArgs) =>

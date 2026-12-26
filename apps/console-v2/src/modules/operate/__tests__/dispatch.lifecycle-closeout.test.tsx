@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeAll, describe, it, expect, vi } from 'vitest';
 import {
   installDispatchLifecycleMocks,
   openFirstStopMenu,
@@ -27,6 +27,10 @@ function findEnabledCloseout() {
 
 describe('DispatchModule lifecycle wiring', () => {
   installDispatchLifecycleMocks();
+  // The shipment panel loads with its first open; load it here so no test times the module itself.
+  beforeAll(async () => {
+    await import('@/modules/operate/shipments');
+  });
 
   it('exposes failed delivery attempt reasons in the stop closeout modal', async () => {
     clearToasts();

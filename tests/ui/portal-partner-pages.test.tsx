@@ -2,6 +2,8 @@ import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createUiClient } from "@masarx/api";
 import * as kit from "../../apps/portal/messages/areas/en/kit.json";
+import * as kitAr from "../../apps/portal/messages/areas/ar/kit.json";
+import * as contractsAr from "../../apps/portal/messages/areas/ar/contracts.json";
 import * as contracts from "../../apps/portal/messages/areas/en/contracts.json";
 import * as provider from "../../apps/portal/messages/areas/en/provider.json";
 import { PortalContextProvider } from "../../apps/portal/app/_kit/portal-context";
@@ -24,6 +26,11 @@ const client = {
   settingValue: jest.fn(),
   marketplaceContractRoom: jest.fn(),
   marketplaceSettlementFinalize: jest.fn(),
+  marketplaceSettlementReverse: jest.fn(),
+  marketplaceWithdrawAward: jest.fn(),
+  marketplaceTerminateContract: jest.fn(),
+  marketplaceProposeContractChange: jest.fn(),
+  marketplaceRespondContractChange: jest.fn(),
   marketplaceSettlementWorkspace: jest.fn(),
   marketplaceProviderWorkboard: jest.fn(),
   marketplaceRespondToAward: jest.fn(),
@@ -94,6 +101,117 @@ test("an open dispute or a missing permission leaves no approve button", async (
   expect(screen.queryByTestId("portal-marketplace-contract-room-finalize-w1")).toBeNull();
 });
 
+test("the customer is told who can give a settled payment back; the partner does it with a reason", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(room({ status: "settled" }));
+  const customer = show(<ContractDetail contractId={CONTRACT} />);
+  expect(await screen.findByText(/can give this payment back/)).toBeVisible();
+  expect(screen.queryByTestId("portal-marketplace-contract-room-reverse-w1")).toBeNull();
+  customer.unmount();
+  client.marketplaceSettlementReverse.mockResolvedValue({ ok: false, error: { code: "settlement_entries_missing" } });
+  show(<ContractDetail contractId={CONTRACT} />, ALL, { id: "them", name: "Najd Couriers" });
+  fireEvent.click(await screen.findByTestId("portal-marketplace-contract-room-reverse-w1"));
+  fireEvent.change(screen.getByLabelText(contracts.reverse.reason), { target: { value: "Billed twice" } });
+  fireEvent.click(screen.getByTestId("portal-marketplace-contract-room-reverse-submit"));
+  expect(await screen.findByText(contracts.errors.settlement_entries_missing)).toBeVisible();
+  expect(client.marketplaceSettlementReverse).toHaveBeenCalledWith(expect.objectContaining({ workPackageId: "w1", reason: "Billed twice" }));
+});
+
+const DETAIL = "portal-marketplace-contract-room";
+const running = (contract: object = {}, disputes: object[] = []) => {
+  const data = room({ status: "ready" }, disputes);
+  return { ...data, contract: { ...data.contract, award_id: "a1", status: "active", ...contract } };
+};
+const pending = (by: string) => ({ pending_change: { id: "ch1", amount: 950, reason: "Two more stops", proposed_by_organization_id: by } });
+
+test("a change asks for a real difference and a reason, and sends only what changed", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(running());
+  client.marketplaceProposeContractChange.mockResolvedValue({ ok: true });
+  show(<ContractDetail contractId={CONTRACT} />);
+  fireEvent.click(await screen.findByTestId(`${DETAIL}-change-open`));
+  fireEvent.change(screen.getByLabelText(contracts.change.reason), { target: { value: "Two more stops" } });
+  const submit = screen.getByTestId(`${DETAIL}-change-dialog-submit`);
+  fireEvent.click(submit);
+  expect(await screen.findByText(contracts.errors.change_empty)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Price in SAR"), { target: { value: "٩٥٠" } });
+  fireEvent.click(submit);
+  expect(await screen.findByText(contracts.change.done)).toBeVisible();
+  expect(client.marketplaceProposeContractChange).toHaveBeenCalledTimes(1);
+  expect(client.marketplaceProposeContractChange).toHaveBeenCalledWith({ contractId: CONTRACT, amount: 950, notes: null, reason: "Two more stops" });
+});
+
+test("only the other company answers a change, after it has seen the new price", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(running(pending("them")));
+  client.marketplaceRespondContractChange.mockResolvedValue({ ok: false, error: { code: "change_not_pending" } });
+  const other = show(<ContractDetail contractId={CONTRACT} />);
+  fireEvent.click(await screen.findByTestId(`${DETAIL}-change-approve`));
+  expect(client.marketplaceRespondContractChange).not.toHaveBeenCalled();
+  expect(screen.getByTestId(`${DETAIL}-answer`)).toHaveTextContent(/950/);
+  fireEvent.click(screen.getByTestId(`${DETAIL}-answer-submit`));
+  expect(await screen.findByText(contracts.errors.change_not_pending)).toBeVisible();
+  expect(client.marketplaceRespondContractChange).toHaveBeenCalledWith({ contractId: CONTRACT, changeId: "ch1", decision: "approve" });
+  expect(screen.queryByTestId(`${DETAIL}-change-withdraw`)).toBeNull();
+  other.unmount();
+  client.marketplaceContractRoom.mockResolvedValue(running(pending("me")));
+  show(<ContractDetail contractId={CONTRACT} />);
+  expect(await screen.findByTestId(`${DETAIL}-change-withdraw`)).toBeVisible();
+  expect(screen.queryByTestId(`${DETAIL}-change-approve`)).toBeNull();
+  expect(screen.queryByTestId(`${DETAIL}-change-open`)).toBeNull();
+});
+
+test("a contract ends with a reason, but not while a dispute is open or for a reader", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(running());
+  client.marketplaceTerminateContract.mockResolvedValue({ ok: true });
+  const view = show(<ContractDetail contractId={CONTRACT} />);
+  fireEvent.click(await screen.findByTestId(`${DETAIL}-end-open`));
+  fireEvent.change(screen.getByLabelText(contracts.change.reason), { target: { value: "No vans left" } });
+  fireEvent.click(screen.getByTestId(`${DETAIL}-end-submit`));
+  expect(await screen.findByText(contracts.end.done)).toBeVisible();
+  expect(client.marketplaceTerminateContract).toHaveBeenCalledWith(expect.objectContaining({ contractId: CONTRACT, reason: "No vans left" }));
+  view.unmount();
+  client.marketplaceContractRoom.mockResolvedValue(running({}, [{ id: "d1", status: "open" }]));
+  const disputed = show(<ContractDetail contractId={CONTRACT} />);
+  expect(await screen.findByText(contracts.end.disputed)).toBeVisible();
+  expect(screen.queryByTestId(`${DETAIL}-end-open`)).toBeNull();
+  disputed.unmount();
+  client.marketplaceContractRoom.mockResolvedValue(running());
+  show(<ContractDetail contractId={CONTRACT} />, ["marketplace_contracts.read"]);
+  expect(await screen.findByTestId(`${DETAIL}-ready`)).toBeVisible();
+  expect(screen.queryByTestId(`${DETAIL}-end-open`)).toBeNull();
+  expect(screen.queryByTestId(`${DETAIL}-change-open`)).toBeNull();
+});
+
+test("only the customer takes back an award that has no answer yet", async () => {
+  client.marketplaceContractRoom.mockResolvedValue(running({ status: "pending_acceptance" }));
+  client.marketplaceWithdrawAward.mockResolvedValue({ ok: false, error: { code: "award_not_pending" } });
+  const customer = show(<ContractDetail contractId={CONTRACT} />);
+  fireEvent.click(await screen.findByTestId(`${DETAIL}-withdraw-open`));
+  fireEvent.change(screen.getByLabelText(contracts.change.reason), { target: { value: "Plans changed" } });
+  fireEvent.click(screen.getByTestId(`${DETAIL}-withdraw-submit`));
+  expect(await screen.findByText(contracts.errors.award_not_pending)).toBeVisible();
+  expect(client.marketplaceWithdrawAward).toHaveBeenCalledWith({ awardId: "a1", reason: "Plans changed" });
+  customer.unmount();
+  show(<ContractDetail contractId={CONTRACT} />, ALL, { id: "them", name: "Najd Couriers" });
+  expect(await screen.findByText(contracts.waitingForYou)).toBeVisible();
+  expect(screen.queryByTestId(`${DETAIL}-withdraw-open`)).toBeNull();
+});
+
+test("a waiting change and an ended contract read in Arabic", async () => {
+  const arabic = (value: object) => {
+    client.marketplaceContractRoom.mockResolvedValue(value);
+    return renderWithIntl(
+      <PortalContextProvider value={{ basePath: "", userId: "user-1", timeZone: "Asia/Riyadh", organization: { id: "me", name: "Najd" }, scopeType: "tenant", scopeId: null, capabilities: ALL }}><ContractDetail contractId={CONTRACT} /></PortalContextProvider>,
+      { locale: "ar", messages: { portal: { kit: kitAr, contracts: contractsAr } } }
+    );
+  };
+  const waiting = arabic(running(pending("them")));
+  expect(await screen.findByRole("button", { name: contractsAr.change.approve })).toBeVisible();
+  expect(screen.getByRole("button", { name: contractsAr.end.open })).toBeVisible();
+  waiting.unmount();
+  arabic(running({ status: "terminated", metadata: { termination: { by_organization_id: "them", reason: "لا توجد مركبات" } } }));
+  expect(await screen.findByText("لا توجد مركبات")).toBeVisible();
+  expect(screen.getByText(contractsAr.status.terminated)).toBeVisible();
+});
+
 test("a missing contract, a failed read and no access are three different states", async () => {
   client.marketplaceContractRoom.mockResolvedValue({ ok: false, error: { code: "contract_not_found" } });
   const missing = show(<ContractDetail contractId={CONTRACT} />);
@@ -133,6 +251,22 @@ test("only an award that waits for an answer can be answered", async () => {
   expect(client.marketplaceRespondToAward).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId("portal-marketplace-provider-workboard-award-dialog-submit"));
   await waitFor(() => expect(client.marketplaceRespondToAward).toHaveBeenCalledWith(expect.objectContaining({ awardId: "a1", decision: "rejected" })));
+});
+
+test("accepting names the award and the price on screen, and a newer price is not accepted", async () => {
+  client.marketplaceProviderWorkboard.mockResolvedValue({
+    ...board,
+    offers: board.offers.map((offer) => ({ ...offer, updated_at: "v3" })),
+    awards: board.awards.map((award) => ({ ...award, award_version: 2 })),
+  });
+  client.marketplaceRespondToAward.mockResolvedValue({ ok: false, error: { code: "award_changed" } });
+  show(<ProviderWork />);
+  fireEvent.click(await screen.findByTestId("portal-marketplace-provider-workboard-award-accept-a1"));
+  fireEvent.click(screen.getByTestId("portal-marketplace-provider-workboard-award-dialog-submit"));
+  expect(await screen.findByText(contracts.errors.award_changed)).toBeVisible();
+  expect(client.marketplaceRespondToAward).toHaveBeenCalledWith(
+    expect.objectContaining({ awardId: "a1", decision: "accepted", expected: { awardVersion: 2, offerUpdatedAt: "v3" } })
+  );
 });
 
 test("an offer keeps what was typed when the price is wrong, then sends price, currency and terms", async () => {

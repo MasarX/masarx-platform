@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import * as backgroundWork from '@/lib/data-source/background-work';
 import { renderWithProviders } from '@/test/render';
 import { clearToasts, getToasts } from '@/components/toastStore';
 import {
@@ -2133,14 +2134,18 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     expect(drawerText).not.toMatch(/return_to_branch_intake|warehouse_checkpoint|scan_type/i);
   });
 
-  it('Comms tab fires ui_list_resource_v1("comms_attempts")', async () => {
+  it('Comms tab lists the messages of the open shipment', async () => {
     const user = userEvent.setup();
+    const listWork = vi.spyOn(backgroundWork, 'listWork');
     renderWithProviders(<ShipmentsModule />, { capabilities: ['all'] });
     await openFirstShipmentDrawer(user);
     await clickRailTab(user, 'Messages');
     await waitFor(() => {
-      const calls = LIST_SPY.mock.calls.map((c) => c[0]);
-      expect(calls).toContain('comms_attempts');
+      expect(listWork).toHaveBeenCalledWith(
+        'messages',
+        { view: 'all', shipment_id: expect.stringMatching(/.+/) },
+        0,
+      );
     });
   });
 

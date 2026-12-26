@@ -53,6 +53,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'Run history', routePath: '/workflows/runs', iconName: 'history' },
   { label: 'Bindings & triggers', routePath: '/workflows/bindings', iconName: 'git' },
   { label: 'Review queue', routePath: '/workflows/review-queue', iconName: 'check' },
+  { label: 'Requests', routePath: '/workflows/requests', iconName: 'inbox' },
   { label: 'Branches', routePath: '/network/branches', iconName: 'building' },
   { label: 'Zones', routePath: '/network/zones', iconName: 'map' },
   { label: 'Marketplace', routePath: '/network/marketplace', iconName: 'shopping-bag' },
@@ -83,6 +84,7 @@ const CANONICAL_VISIBLE_LINKS = [
   { label: 'Auth email policy', routePath: '/platform/auth-email', iconName: 'lock' },
   { label: 'Release proof', routePath: '/platform/release-proof', iconName: 'shield' },
   { label: 'Commands', routePath: '/platform/commands', iconName: 'cmd' },
+  { label: 'All records', routePath: '/platform/records', iconName: 'database' },
   { label: 'Alerts', routePath: '/platform/alerts', iconName: 'bell' },
   { label: 'Feature flags', routePath: '/platform/feature-flags', iconName: 'flag' },
   { label: 'Releases', routePath: '/platform/releases', iconName: 'history' },
@@ -119,6 +121,7 @@ const WORKFLOWS_CLICK_TARGETS = [
   { label: 'Run history', routePath: '/workflows/runs' },
   { label: 'Bindings & triggers', routePath: '/workflows/bindings' },
   { label: 'Review queue', routePath: '/workflows/review-queue' },
+  { label: 'Requests', routePath: '/workflows/requests' },
 ] as const;
 
 const NETWORK_CLICK_TARGETS = [
@@ -149,6 +152,7 @@ const PLATFORM_CLICK_TARGETS = [
   { label: 'Auth email policy', routePath: '/platform/auth-email' },
   { label: 'Release proof', routePath: '/platform/release-proof' },
   { label: 'Commands', routePath: '/platform/commands' },
+  { label: 'All records', routePath: '/platform/records' },
   { label: 'Alerts', routePath: '/platform/alerts' },
   { label: 'Feature flags', routePath: '/platform/feature-flags' },
   { label: 'Releases', routePath: '/platform/releases' },
@@ -363,7 +367,7 @@ describe('Sidenav readiness navigation contract', () => {
     const user = userEvent.setup();
     renderWithProviders(<Sidenav pinned onTogglePin={() => {}} />, {
       identity: {
-        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read'],
+        capabilities: ['workflows.read', 'workflow_runs.read', 'manual_review.read', 'tasks.read', 'requests.read'],
         user: {
           access_scope_type: 'tenant',
           access_scope_id: null,

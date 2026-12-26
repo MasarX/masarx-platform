@@ -126,7 +126,7 @@ SELECT is(
 
 SELECT is(
   (SELECT count(*)::int FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id WHERE ld.category = 'finance_event_type'),
-  10, 'lookup_values: finance_event_type has 10 rows');
+  11, 'lookup_values: finance_event_type has 11 rows');
 
 SELECT is(
   (SELECT count(*)::int FROM public.lookup_values lv JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id WHERE ld.category = 'settlement_kind'),

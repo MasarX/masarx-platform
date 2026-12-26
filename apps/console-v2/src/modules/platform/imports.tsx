@@ -50,6 +50,7 @@ import {
   useImportJobCancel,
   useResourceImportStudioCancel,
 } from '@/lib/queries';
+import { isTodayInZone } from '@/lib/date-input';
 import { catalogLabel } from '@/lib/decision-labels';
 import { pushToast } from '@/components/toastStore';
 import * as consoleApi from '@/lib/api';
@@ -748,7 +749,7 @@ function ImportFileRunDrawerBody({
 
 export function ImportsModule() {
   const fieldId = useId();
-  const { t, fmtNumber, fmtDateTime, tCount } = useI18n();
+  const { t, fmtNumber, fmtDateTime, tCount, timeZone } = useI18n();
   const listColumns = useMemo(() => importColumns(t, fmtNumber), [t, fmtNumber]);
   const [tab, setTab] = useState<ImportTab>('all');
   const drawer = useDrawer();
@@ -828,10 +829,7 @@ export function ImportsModule() {
   const tabRows = useMemo(() => listRows.filter((row) => inImportTab(row, tab)), [listRows, tab]);
 
   const kpis = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const finishedToday = (row: ImportListRow) =>
-      Boolean(row.finished_at) && Date.parse(row.finished_at ?? '') >= today.getTime();
+    const finishedToday = (row: ImportListRow) => isTodayInZone(row.finished_at, timeZone);
     const total = listRows.length;
     const queued = listRows.filter((row) => row.phase === 'waiting').length;
     const running = listRows.filter((row) => row.phase === 'running').length;
@@ -844,7 +842,7 @@ export function ImportsModule() {
       { key: 'done',      label: t('platformImports.importsModule.completedToday'),value: completedToday, tone: 'good'    as const },
       { key: 'failed',    label: t('platformImports.importsModule.failedToday'),   value: failedToday,    tone: failedToday > 0 ? 'danger' as const : 'neutral' as const },
     ];
-  }, [listRows, t]);
+  }, [listRows, t, timeZone]);
 
   async function refetchImportJobViews() {
     await Promise.all([

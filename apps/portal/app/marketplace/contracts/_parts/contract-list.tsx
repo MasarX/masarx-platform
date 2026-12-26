@@ -7,7 +7,7 @@ import { NoAccess, useStatus } from "../../_partner/shared";
 import { LIST_CAP, useContractDirectory, type ContractRow } from "../../_partner/queries";
 import { text } from "../../_partner/records";
 
-const FINISHED = ["completed", "settled", "rejected", "cancelled"];
+const FINISHED = ["completed", "settled", "rejected", "cancelled", "terminated"];
 
 export function ContractList() {
   const t = useTranslations("portal.contracts");

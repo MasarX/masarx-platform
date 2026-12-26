@@ -27,7 +27,7 @@ import { FxButton, FxCard, FxChip, FxCol, FxLtrText, FxRow } from "./mobile-v2-p
 import { AK_SCREEN, AkFooter, AkGroup, AkLabel, AkRow, AkSegments, akText } from "./mobile-v2-account-kit";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { FxIcon } from "./mobile-v2-icon";
-import { formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import { formatFieldOpsSubmittedTime, formatFieldOpsTemplate, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -78,6 +78,8 @@ export interface MobileV2CashDropScreenProps {
   /** `null`: nothing counted yet. Live mode starts here, never at the expected amount (#600). */
   readonly countedSar: number | null;
   readonly locale?: string;
+  /** Organization time zone (`me.timezone`) for the saved time; UTC when null. */
+  readonly timeZone: string | null;
   readonly supervisorName: string;
   readonly safeLocation: string;
   readonly lastDrop?: MobileV2CashDropLastDrop | null;
@@ -107,14 +109,6 @@ const CASH_NOTES: Readonly<Record<string, ReadonlyArray<number>>> = Object.freez
   AED: Object.freeze([1000, 500, 200, 100, 50, 20, 10, 5]),
 });
 const NO_NOTES: Readonly<Record<number, number>> = Object.freeze({});
-
-// Device time as on main; #1653 owns this site's time format.
-function formatCashDropSubmittedAt(value: string | null | undefined, justNow: string): string {
-  if (!value) return justNow;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return justNow;
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 function NoteStep(props: {
   readonly theme: MobileV2Theme;
@@ -235,7 +229,7 @@ export function MobileV2CashDropScreen(
     : copy.submitWithAmount.replace("{amount}", () => currencyAmount(countedSar, currency));
   const lastDropCurrency = lastDrop?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const savedLines = lastDrop
-    ? resolveSavedCashDropLines(lastDrop, formatCashDropSubmittedAt(lastDrop.submittedAt, strings.eor.justNow), displayLocale)
+    ? resolveSavedCashDropLines(lastDrop, formatFieldOpsSubmittedTime(lastDrop.submittedAt, displayLocale, props.timeZone), displayLocale)
     : null;
   const savedPhotoId = lastDrop?.photoArtifactRegistered === true ? lastDrop.photoId : null;
   const [cameraOpen, setCameraOpen] = React.useState(false);

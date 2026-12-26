@@ -111,8 +111,6 @@ const messages = {
       someEvidenceStreamsAreHidden: 'Some evidence streams are hidden by permission, but available proof is still shown.',
       someEvidenceStreamsAreUnavailable: 'Some evidence streams are unavailable: {message}',
       artifacts: 'Artifacts',
-      copyId: 'Copy ID',
-      artifactIdCopied: 'Artifact ID copied',
       noProofEvidenceRowsFound: 'No proof evidence rows found.',
       notCaptured: 'Not captured',
       noArtifactBundle: 'No artifact bundle',
@@ -591,8 +589,6 @@ const messages = {
       setupIncomplete: 'A provider or message template is missing for this channel.',
       messageQueuedForDelivery: 'Message queued via {channel}.',
       messageCouldNotBeQueued: 'Message could not be queued. Try again.',
-      template: 'Template',
-      noCommsAttemptsRecorded: 'No messages sent yet.',
     },
     labels: {
       labelStatusRefreshed: 'Label status refreshed',

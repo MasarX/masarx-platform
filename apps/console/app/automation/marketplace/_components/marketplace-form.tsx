@@ -61,7 +61,7 @@ export function useMarketplaceAction({ access, appBasePath }: MarketplaceFormPro
     } catch (error) {
       if (current()) {
         const code = error && typeof error === "object" && "code" in error ? error.code : null;
-        const message = t(error instanceof SyntaxError ? "invalidJson" : code === "rpc_outcome_unconfirmed" ? "outcomeUnconfirmed" : code === "oauth_reauth_required" ? "oauthReauthRequired" : "actionFailed");
+        const message = t(error instanceof SyntaxError ? "invalidJson" : code === "rpc_outcome_unconfirmed" ? "outcomeUnconfirmed" : code === "oauth_reauth_required" ? "oauthReauthRequired" : code === "oauth_unchanged" ? "oauthUnchanged" : "actionFailed");
         setFeedback({ error: true, message });
         toast({ tone: "error", title: message });
       }

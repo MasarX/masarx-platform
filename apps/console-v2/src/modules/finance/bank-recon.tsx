@@ -20,6 +20,8 @@
 //     match/unmatch mutations only refetch the affected account.
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
+import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
@@ -176,15 +178,6 @@ function lookupOptions(category: string): LookupOption[] {
     .slice()
     .sort((a, b) => (a.rank ?? a.sort_order ?? 0) - (b.rank ?? b.sort_order ?? 0))
     .map((row) => ({ value: row.value, label: row.label || row.value }));
-}
-
-function defaultOccurredAtInput(): string {
-  return new Date().toISOString().slice(0, 16);
-}
-
-function datetimeLocalToIso(value: string): string | null {
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
 }
 
 // W70-Finance Cycle F-R-10 closure (P1-1): settlement_status lifecycle helper.
@@ -838,11 +831,11 @@ function BankStatementIngestForm({
   onClose: () => void;
   onRecorded: (bankAccountId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, timeZone } = useI18n();
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
   const [direction, setDirection] = useState(directionOptions[0]?.value ?? '');
   const [amount, setAmount] = useState('');
-  const [occurredAt, setOccurredAt] = useState(defaultOccurredAtInput);
+  const [occurredAt, setOccurredAt] = useState(() => dateTimeInputValueInZone(new Date(), timeZone));
   const [statementReference, setStatementReference] = useState('');
   const [description, setDescription] = useState('');
 
@@ -873,7 +866,7 @@ function BankStatementIngestForm({
       pushToast(t('bankRecon.toast.amountPositive'), 'warn');
       return;
     }
-    const occurredIso = datetimeLocalToIso(occurredAt);
+    const occurredIso = zonedDateTimeInputToUtc(occurredAt, timeZone);
     if (!occurredIso) {
       pushToast(t('bankRecon.toast.occurredInvalid'), 'warn');
       return;
@@ -991,6 +984,9 @@ function BankStatementIngestForm({
           onChange={(event) => setOccurredAt(event.target.value)}
           disabled={ingestMutation.isPending}
         />
+        <span style={{ gridColumn: '2' }}>
+          <OrganizationTimeNote />
+        </span>
 
         <label className="mono" htmlFor="bank-statement-reference">
           {t('bankRecon.fields.reference')}

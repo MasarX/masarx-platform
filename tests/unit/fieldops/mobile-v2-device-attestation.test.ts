@@ -210,6 +210,14 @@ describe("V2 attestation when the policy enforces the RPC", () => {
     expect(ping.params.p_input).toMatchObject({ device_id: "dev-0001", resource_id: "res-fallback" });
   });
 
+  test("a received parcel is attested as the scan it records", async () => {
+    const client = makeClient();
+    const { attest } = makeAttest(client);
+    const sent = payloadOf(await attest("receive_fieldops_piece_v1", { p_scan: { device_id: "dev-0001", barcode: "SYN-0001" } }));
+    expect(challengeCalls(client)[0]!.params.p_input).toMatchObject({ rpc_name: "record_scan_event_v1", device_id: "dev-0001" });
+    expect(sent.metadata?.attestation).toMatchObject({ challenge_id: "ch-1" });
+  });
+
   test("iOS creates the App Attest key once, stores it and asserts each challenge", async () => {
     const client = makeClient();
     const storage = memoryStorage();

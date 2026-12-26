@@ -16,7 +16,7 @@
 //   • bulk dry-run now opens a summary modal with per-row results
 //     (ShipStation pattern), then a single Confirm to apply
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { Button } from '@/components/Button';
 import { CapabilityLock } from '@/components/CapabilityLock';
@@ -48,6 +48,8 @@ import { decisionScopeName } from '@/lib/decision-labels';
 import { humanizeToken, isInternalId } from '@/lib/display-text';
 import { compactReference, compactReferenceToken } from './shipment-display';
 import { recommendationLabel } from './recovery-labels';
+import { ExceptionQueueTabs, isSortQueue, isTaskQueue, useExceptionQueue, type ExceptionQueue } from './exception-queue-tabs';
+import { useClaimExceptionTasks, useExceptionQueueTasks } from '@/lib/exception-queue-queries';
 import './exceptions.css';
 import { HOUR_MINUTE, NUMERIC_DATE_TIME, englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
 
@@ -271,6 +273,11 @@ function ndrActionLabel(action: string, t: Translate = englishT): string {
   return row?.label ?? recommendationLabel(action, t, action.replace(/_/g, ' '));
 }
 
+/** Open and without an owner; `assigned_to` missing altogether means the read did not say. */
+function isUnowned(task: TaskRow): boolean {
+  return task.assigned_to === null && !['completed', 'canceled', 'cancelled', 'exception'].includes(task.status);
+}
+
 // CLAIM-OPERATIONS-WIRING (Phase C1) — recommendation chip per task row.
 // Reads through the canonical `resolve_ndr_branch_next_action_v1` RPC
 // (supabase/migrations/202604101380_b09_return_to_branch_intake_visibility_replay_v1.sql:271)
@@ -314,14 +321,30 @@ function RecommendedChip({ task }: { task: TaskRow }) {
   return <Chip size="xs" kind={tone} label={recommendationLabel(data, t)} />;
 }
 
+const SortExceptions = lazy(() => import('./sort-exceptions').then((m) => ({ default: m.SortExceptions })));
+
 export function ExceptionsModule() {
+  const queue = useExceptionQueue();
+  if (!isSortQueue(queue)) return <TaskExceptions queue={queue} />;
+  return (
+    <Suspense fallback={<StateView kind="loading" />}>
+      <SortExceptions queue={queue} />
+    </Suspense>
+  );
+}
+
+function TaskExceptions({ queue }: { queue: ExceptionQueue }) {
   const fieldId = useId();
   const t = useT();
   const tCount = useTCount();
   const { dir, fmtDateTime, fmtNumber, fmtTime } = useI18n();
   const { scope } = useIdentity();
   const router = useRouter({ warn: false });
-  const canRead = useCapability(CAP.SHIPMENTS_READ);
+  const canReadShipments = useCapability(CAP.SHIPMENTS_READ);
+  const canReadTasks = useCapability(CAP.TASKS_READ);
+  const taskQueue = isTaskQueue(queue) ? queue : null;
+  const readCapability = taskQueue ? CAP.TASKS_READ : CAP.SHIPMENTS_READ;
+  const canRead = taskQueue ? canReadTasks : canReadShipments;
   const canWriteTasks = useCapability(CAP.TASKS_WRITE);
   const drawer = useDrawer();
   const modal = useModal();
@@ -329,7 +352,10 @@ export function ExceptionsModule() {
   const transition = useTransitionTask();
   const resolveExc = useDispatchExceptionResolution();
   const tasksQuery = useTasks({ task_type: 'dispatch_exception_review' }, readQueryOptions);
-  const { data: tasksData, isLoading } = tasksQuery;
+  const { data: tasksData, isLoading: tasksLoading } = tasksQuery;
+  const queueQuery = useExceptionQueueTasks(taskQueue ?? 'unassigned_exceptions', canReadTasks && taskQueue !== null);
+  const listQuery = taskQueue ? queueQuery : tasksQuery;
+  const claim = useClaimExceptionTasks();
   const [resolutionReadback, setResolutionReadback] = useState<ExceptionResolutionReadback | null>(null);
   // AGENTS.md §2/§3: SLA-warn boundary resolves strictly from canonical
   // `task_sla_thresholds.sla_warn_minutes_before_breach` (W30 policy seed).
@@ -451,6 +477,19 @@ export function ExceptionsModule() {
     pushToast(t('exceptions.errors.resolution'), 'danger');
   }
 
+  async function takeTasks(rows: TaskRow[]): Promise<boolean> {
+    try {
+      const { claimed, alreadyMine, conflicts } = await claim.mutateAsync(rows.map((row) => row.id));
+      if (claimed) pushToast(tCount('exceptionQueues.claim.done', claimed), 'good');
+      if (conflicts) pushToast(tCount('exceptionQueues.claim.conflict', conflicts), 'warn');
+      if (alreadyMine && !claimed && !conflicts) pushToast(t('exceptionQueues.claim.already'), 'info');
+      return true;
+    } catch {
+      pushToast(t('exceptionQueues.claim.failed'), 'danger');
+      return false;
+    }
+  }
+
   function openExceptionDrawer(task: TaskRow) {
     drawer.open({
       title: `${taskReference(task, t)} · ${task.subject ?? ''}`,
@@ -477,7 +516,9 @@ export function ExceptionsModule() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [hasRouterHistory]);
 
-  const slaFilter: ExceptionSlaFilter = hasRouterHistory ? urlSlaFilter : localSlaFilter;
+  // Every row of the past-deadline queue is overdue, so the due-time filter has nothing to add there.
+  const showSlaFilter = queue !== 'sla_deadline_alerts';
+  const slaFilter: ExceptionSlaFilter = !showSlaFilter ? 'all' : hasRouterHistory ? urlSlaFilter : localSlaFilter;
 
   const selectSlaFilter = useCallback(
     (next: ExceptionSlaFilter) => {
@@ -507,7 +548,10 @@ export function ExceptionsModule() {
     [hasRouterHistory, router],
   );
 
-  const sortedTasks = useMemo(() => sortTasksBySlaDueAsc(tasks), [tasks]);
+  const sortedTasks = useMemo(
+    () => sortTasksBySlaDueAsc((listQuery.data ?? []) as TaskRow[]),
+    [listQuery.data],
+  );
 
   const { counts, visibleTasks } = useMemo(() => {
     const nowMs = Date.now();
@@ -594,7 +638,7 @@ export function ExceptionsModule() {
   const focusParam = readUrlParam('task', urlSource) ?? readUrlParam('focus', urlSource);
   useEffect(() => {
     const focus = focusParam;
-    if (!focus || isLoading || openedFocusRef.current === focus) return;
+    if (!focus || tasksLoading || openedFocusRef.current === focus) return;
     const match = tasks.find(
       (task) =>
         task.id === focus ||
@@ -605,7 +649,7 @@ export function ExceptionsModule() {
     if (!match) return;
     openedFocusRef.current = focus;
     openExceptionDrawer(match);
-  }, [focusParam, isLoading, tasks]);
+  }, [focusParam, tasksLoading, tasks]);
 
   // Resolution controls are rendered in the drawer body so Browser/IAB clicks
   // exercise the same visible workflow without competing with the status rail.
@@ -828,6 +872,7 @@ export function ExceptionsModule() {
 
   function ExceptionDetail({ task }: { task: TaskRow }) {
     const { t, fmtNumber } = useI18n();
+    const [claiming, setClaiming] = useState(false);
     const shipmentQuery = useLinkedShipment(task.shipment_id);
     const shipmentLabel = String(shipmentQuery.data?.rows[0]?.tracking_number || shipmentReference(task.shipment_id, t));
     const openLinkedShipment = () => {
@@ -869,6 +914,22 @@ export function ExceptionsModule() {
         <div className="exception-facts">
           {task.sla_due_at && slaWarnMinutes != null ? <DueChip iso={task.sla_due_at} warnMinutes={slaWarnMinutes} /> : null}
           <span>{fill(t('exceptions.detail.tries'), { count: fmtNumber(task.attempt_count ?? 0) })}</span>
+          {isUnowned(task) ? <Chip size="xs" kind="warn" label={t('exceptionQueues.claim.noOwner')} /> : null}
+          {isUnowned(task) ? (
+            <Button
+              label={t('exceptionQueues.claim.action')}
+              iconName="user_in"
+              kind="ghost"
+              capability={CAP.TASKS_WRITE}
+              disabled={claiming}
+              onClick={async () => {
+                setClaiming(true);
+                const taken = await takeTasks([task]);
+                setClaiming(false);
+                if (taken) drawer.close();
+              }}
+            />
+          ) : null}
           <Button
             label={t('exceptions.actions.openShipment')}
             iconName="package"
@@ -1009,10 +1070,11 @@ export function ExceptionsModule() {
         <PageHeader
           moduleKey="exceptions"
         />
+        <ExceptionQueueTabs active={queue} />
         <StateView
           kind="denied"
-          capability={CAP.SHIPMENTS_READ}
-          hint={t('exceptions.denied')}
+          capability={readCapability}
+          hint={t(taskQueue ? 'exceptionQueues.denied' : 'exceptions.denied')}
         />
       </div>
     );
@@ -1025,11 +1087,15 @@ export function ExceptionsModule() {
         pills={pills}
       />
 
-      {isLoading ? (
+      <ExceptionQueueTabs active={queue} />
+
+      {listQuery.isLoading ? (
         <StateView kind="loading" />
+      ) : listQuery.isError ? (
+        <StateView kind="error" onRetry={() => void listQuery.refetch()} />
       ) : (
         <>
-          <div
+          {showSlaFilter ? <div
             role="group"
             aria-label={t('exceptions.slaFilter.groupLabel')}
             className="exceptions-sla-bar"
@@ -1068,7 +1134,7 @@ export function ExceptionsModule() {
                 </button>
               );
             })}
-          </div>
+          </div> : null}
 
           {slaFilter !== 'all' && visibleTasks.length === 0 ? (
             <StateView
@@ -1085,9 +1151,11 @@ export function ExceptionsModule() {
             />
           ) : (
             <DataTable<TaskRow>
+              key={queue}
               columns={columns}
               rows={visibleTasks}
-              viewKey="tasks_ndr"
+              viewKey={taskQueue ?? 'tasks_ndr'}
+              emptyText={taskQueue ? t(`exceptionQueues.empty.${taskQueue}`) : undefined}
               legacyColumnKeyMap={EXCEPTIONS_LEGACY_COLUMN_KEYS}
               entityKind="task"
               onRowClick={openExceptionDrawer}
@@ -1117,6 +1185,16 @@ export function ExceptionsModule() {
             }
           }}
           bulkActions={[
+            ...(taskQueue === 'unassigned_exceptions'
+              ? [
+                  {
+                    label: t('exceptionQueues.claim.action'),
+                    icon: 'user_in',
+                    capability: CAP.TASKS_WRITE,
+                    onClick: (rs: TaskRow[]) => void takeTasks(rs),
+                  },
+                ]
+              : []),
             {
               label: t('exceptions.actions.bulkReschedule'),
               icon: 'history',
@@ -1149,6 +1227,13 @@ export function ExceptionsModule() {
           ]}
           rowActions={[
             { label: t('exceptions.actions.openTask'), icon: 'eye', onClick: openExceptionDrawer },
+            {
+              label: t('exceptionQueues.claim.action'),
+              icon: 'user_in',
+              capability: CAP.TASKS_WRITE,
+              hidden: (r) => !isUnowned(r),
+              onClick: (r) => void takeTasks([r]),
+            },
             {
               label: t('exceptions.actions.openShipment'),
               icon: 'package',

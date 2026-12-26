@@ -24,6 +24,7 @@ import {
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
+import { localizeMobileV2SupervisorDetail } from "./mobile-v2-server-text";
 import { MobileV2NoteSheet } from "./mobile-v2-sheet-note";
 import type { MobileV2Theme } from "./mobile-v2-themes";
 
@@ -115,6 +116,7 @@ function RequestCard(props: {
   readonly item: MobileV2SupervisorItem;
   readonly copy: FieldOpsStrings["supervisorQueue"];
   readonly age: string;
+  readonly detail: string;
   readonly onAction?: (id: string, action: MobileV2SupervisorAction) => void;
 }): React.ReactElement {
   const { theme, item, copy, onAction } = props;
@@ -134,7 +136,7 @@ function RequestCard(props: {
         </View>
       </View>
       {item.reviewState ? <FxChip theme={theme} tone="info" dense>{copy.reviewStates[item.reviewState]}</FxChip> : null}
-      <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20, color: theme.ink }}>{item.detail}</Text>
+      <Text style={{ ...text.sub, fontSize: 14, lineHeight: 20, color: theme.ink }}>{props.detail}</Text>
       {onAction === undefined ? null : (
         <>
           <FxButton theme={theme} variant="soft" full icon="message" onPress={() => onAction(item.id, "clarify")}>
@@ -253,6 +255,7 @@ export function MobileV2SupervisorScreen(
       item={active}
       copy={copy}
       age={formatAge(active.atMs)}
+      detail={localizeMobileV2SupervisorDetail(active, props.locale ?? "en")}
       onAction={onDecide ? openDecision : undefined}
     />
   );

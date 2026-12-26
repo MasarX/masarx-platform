@@ -160,10 +160,10 @@ describe('SourcesModule in Arabic', () => {
     expect(title).toHaveTextContent(`${SOURCE_NAME} · ${sourceRef}`);
     expect(findUntranslated(title, DATA)).toEqual([]);
 
-    for (const text of [AR.tokenHmac, fill(AR.ruleCounts, { active: '2', total: '3' })]) {
-      const [value] = within(drawer).getAllByText(text);
-      expect(findUntranslated(value!, DATA)).toEqual([]);
-    }
+    const [value] = within(drawer).getAllByText(AR.tokenHmac);
+    expect(findUntranslated(value!, DATA)).toEqual([]);
+    // Nothing reads the routing rules of a source, so the screen does not count them.
+    expect(drawer).not.toHaveTextContent('قواعد');
   });
 
   it('shows the token-only chip in Arabic', async () => {

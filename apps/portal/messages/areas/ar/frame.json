@@ -45,7 +45,11 @@
       "scopeId": "معرّف مستوى الوصول",
       "settingsId": "إصدار الإعدادات",
       "permissions": "الصلاحيات"
-    }
+    },
+    "mine": "بياناتي",
+    "team": "الفريق",
+    "updates": "تحديثات الحالة",
+    "keys": "مفاتيح الربط"
   },
   "shortcuts": {
     "title": "اختصارات لوحة المفاتيح",
@@ -118,7 +122,17 @@
     "mapping": "ربط الحقول",
     "newConnection": "ربط جديد",
     "activity": "النشاط",
-    "actions": "كل الإجراءات"
+    "actions": "كل الإجراءات",
+    "supportRequests": "طلبات الدعم",
+    "newSupportRequest": "طلب دعم جديد",
+    "cash": "الدفع عند الاستلام",
+    "money": "الماليات",
+    "invoice": "الفاتورة",
+    "payout": "كشف الدفعة",
+    "account": "الحساب",
+    "team": "الفريق",
+    "statusUpdates": "تحديثات الحالة",
+    "apiKeys": "مفاتيح الربط"
   },
   "palette": {
     "keys": "Ctrl K",
@@ -136,5 +150,8 @@
     "looking": "جارٍ البحث",
     "failed": "تعذّر البحث في الشحنات. حاول مرة أخرى.",
     "none": "لا توجد نتائج."
+  },
+  "language": {
+    "other": "English"
   }
 }
