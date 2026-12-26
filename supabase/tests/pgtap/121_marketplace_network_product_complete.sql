@@ -221,10 +221,10 @@ SELECT ok(
   EXISTS (
     SELECT 1
       FROM jsonb_array_elements(COALESCE(public.resolve_settings_merged('access_control_policy', 'global', NULL::uuid)->'roles', '[]'::jsonb)) AS role
-     WHERE role->>'key' = 'driver'
+     WHERE role->>'key' = 'independent_driver'
        AND role->'capability_keys' @> jsonb_build_array('marketplace_participants.write', 'marketplace_work_packages.write')
   ),
-  'driver role includes provider-facing marketplace execution capabilities'
+  'independent driver role includes provider-facing marketplace execution capabilities'
 );
 
 INSERT INTO public.organizations (
