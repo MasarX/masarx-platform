@@ -29,30 +29,30 @@ describe('dependency security foundation', () => {
 
     expect(consoleManifest.dependencies).toMatchObject({
       '@swc/helpers': '0.5.24',
-      next: '16.4.6',
+      next: '16.5.3',
       'next-intl': '4.15.1',
       zod: '4.6.7',
     });
     expect(portalManifest.dependencies).toMatchObject({
       '@swc/helpers': '0.5.24',
-      next: '16.4.6',
+      next: '16.5.3',
       'next-intl': '4.15.1',
       zod: '4.6.7',
     });
-    expect(uiManifest.peerDependencies.next).toBe('^16.4.6');
+    expect(uiManifest.peerDependencies.next).toBe('^16.5.3');
     expect(uiManifest.dependencies['@hookform/resolvers']).toBe('5.2.2');
     expect(uiManifest.dependencies.zod).toBe('4.6.7');
     expect(root.devDependencies).toMatchObject({
-      '@next/bundle-analyzer': '16.4.6',
+      '@next/bundle-analyzer': '16.5.3',
       '@swc/helpers': '0.5.24',
       '@xmldom/xmldom': '0.9.12',
-      '@next/bundle-analyzer': '16.4.6',
+      '@next/bundle-analyzer': '16.5.3',
       'brace-expansion': '2.1.7',
-      'eslint-config-next': '16.4.6',
+      'eslint-config-next': '16.5.3',
       esbuild: '^0.28.2',
       nx: '24.2.1',
-      postcss: '8.5.34',
-      sharp: '0.35.5',
+      postcss: '8.5.35',
+      sharp: '0.35.6',
       undici: '6.29.1',
     });
     expect(root.overrides['@expo/plist']).toEqual({
@@ -119,7 +119,7 @@ describe('dependency security foundation', () => {
   test('materializes the exact supported dependency graph in package-lock.json', () => {
     const lock = readJson('package-lock.json');
 
-    expect(lock.packages['node_modules/next'].version).toBe('16.4.6');
+    expect(lock.packages['node_modules/next'].version).toBe('16.5.3');
     expect(lock.packages['node_modules/next-intl'].version).toBe('4.15.1');
     expect(lock.packages['node_modules/nx'].version).toBe('24.2.1');
     expect(semver.satisfies(lock.packages['node_modules/postcss'].version, '^8.5.23')).toBe(true);
@@ -132,7 +132,7 @@ describe('dependency security foundation', () => {
       ['handlebars', '4.7.10'],
       ['postcss-selector-parser', '7.1.8'],
       ['shell-quote', '1.11.0'],
-      ['source-map-js', '1.2.2'],
+      ['source-map-js', '1.3.0'],
       ['undici', '6.29.1'],
       ['uuid', '11.1.1'],
       ['webpack-dev-middleware', '7.4.6'],
@@ -183,6 +183,11 @@ describe('dependency security foundation', () => {
       expect(versionsForLockPackage({ packages: remainingPackages }, name)).toEqual(['19.2.9']);
     }
     expect(versionsForLockPackage(lock, 'react-native')).toEqual(['0.83.10']);
+    // The css-select override key also spans v4, so npm accepts v4 here; FieldOps needs the v5 it declares.
+    const svg = lock.packages['node_modules/react-native-svg'];
+    const cssSelect = lock.packages['node_modules/react-native-svg/node_modules/css-select']
+      ?? lock.packages['node_modules/css-select'];
+    expect(semver.satisfies(cssSelect.version, svg.dependencies['css-select'])).toBe(true);
   });
 
   test('npm lock graph has no invalid or missing edges', () => {
