@@ -25,7 +25,7 @@ function npmScript(name, prefix) {
 }
 // Console V2 visual baselines render in the Playwright image for the lockfile version, pinned by digest,
 // so local, PR, nightly and regeneration runs share one Chromium build, system libraries and font set.
-const visualImage = 'mcr.microsoft.com/playwright:v1.65.1-noble@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9';
+const visualImage = 'mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e';
 const visualWorkspace = 'apps/console-v2';
 const visualSnapshots = `${visualWorkspace}/tests/visual/**/*-snapshots/*.png`;
 function visualPreflight() {
@@ -116,7 +116,28 @@ function sourceLintScopes() {
   };
 }
 
-async function lintSource(files, { cwd, overrideConfigFile }, fix = false) {
+async function lintRegressed(eslint, result, base, strictErrors) {
+  const { messages, filePath } = result;
+  if (strictErrors && result.errorCount) return true;
+  if (!messages.length) return false;
+  if (messages.some(m => m.fatal || !m.ruleId)) return true;
+  const file = path.relative(process.cwd(), filePath).split(path.sep).join('/');
+  const previous = require('./console-v2-format.cjs').baseSource(base, file);
+  if (previous === null) return true;
+  const [before] = await eslint.lintText(previous, { filePath });
+  if (!before || before.messages.some(m => m.fatal)) throw new Error(`Cannot lint base source: ${file}`);
+  // A removed warning cannot offset a different rule, a different file or an error.
+  const remaining = new Map();
+  const key = m => `${m.severity}:${m.ruleId}`;
+  for (const m of before.messages) remaining.set(key(m), (remaining.get(key(m)) || 0) + 1);
+  for (const m of messages) {
+    if (!remaining.get(key(m))) return true;
+    remaining.set(key(m), remaining.get(key(m)) - 1);
+  }
+  return false;
+}
+
+async function lintSource(files, { cwd, overrideConfigFile }, { fix = false, base, strictErrors } = {}) {
   if (!files.length) return;
   const { ESLint } = require('eslint');
   const eslint = new ESLint({
@@ -125,9 +146,34 @@ async function lintSource(files, { cwd, overrideConfigFile }, fix = false) {
   const results = await eslint.lintFiles(files);
   if (fix) await ESLint.outputFixes(results);
   const formatter = await eslint.loadFormatter();
-  const output = await formatter.format(results);
+  const failures = [];
+  if (base) {
+    for (const result of results) {
+      if (await lintRegressed(eslint, result, base, strictErrors)) failures.push(result);
+    }
+  }
+  const output = await formatter.format(base ? failures : results);
   if (output) console.log(output);
-  if (results.some(result => result.errorCount)) process.exitCode = 1;
+  if (base ? failures.length : results.some(result => result.errorCount)) process.exitCode = 1;
+}
+
+async function lintDiff(baseRef, head, next, consoleV2) {
+  const { changedFiles } = require('./console-v2-format.cjs');
+  const fieldops = { ...next, roots: ['apps/fieldops'] };
+  const v2Config = path.posix.join(consoleV2.cwd, consoleV2.overrideConfigFile);
+  const scopes = [
+    [next, sourcePattern, [next.overrideConfigFile]],
+    [consoleV2, sourcePattern, [v2Config, `${consoleV2.cwd}/eslint.component-timeouts.config.js`, `${consoleV2.cwd}/eslint-rules`]],
+    // The root config already composes the token plugin with the TypeScript parser.
+    [fieldops, /\.tsx$/, [next.overrideConfigFile, 'config/tooling/eslint.fieldops.js', 'config/tooling/eslint-plugin-fieldops']],
+  ];
+  for (const [scope, pattern, inputs] of scopes) {
+    if (!fs.existsSync(inputs[0])) throw new Error(`Missing ${inputs[0]}`);
+    const { base, files, full } = changedFiles(baseRef, head, scope.roots, inputs);
+    // Preserve Next's directory walk on config changes, including extensions enabled by the new config.
+    const targets = full && scope === next ? scope.roots : files.filter(file => pattern.test(file));
+    await lintSource(targets.map(file => path.resolve(file)), scope, { base, strictErrors: scope === next });
+  }
 }
 
 async function source(args) {
@@ -144,7 +190,7 @@ async function source(args) {
   process.chdir(path.resolve(__dirname, '../..'));
   const formatter = require('./console-v2-format.cjs');
   const { next, consoleV2 } = sourceLintScopes();
-  const { roots, overrideConfigFile: eslintConfig } = next;
+  const { roots } = next;
   if (base && head && !app && !all && !lint && !format && !fix && !write) {
     try {
       formatter.checkDiff(base, head);
@@ -153,9 +199,7 @@ async function source(args) {
       console.error(error.message);
       process.exitCode = 1;
     }
-    const { files } = formatter.changedFiles(base, head, [...roots, eslintConfig]);
-    if (!fs.existsSync(eslintConfig)) throw new Error(`Missing ${eslintConfig}`);
-    return lintSource(files.includes(eslintConfig) ? roots : files.filter(file => sourcePattern.test(file)), next);
+    return lintDiff(base, head, next, consoleV2);
   }
   if (!all || base !== undefined || head !== undefined || Boolean(lint) === Boolean(format)
     || (fix && !lint) || (write && !format)) {
@@ -165,8 +209,8 @@ async function source(args) {
     if (app && app !== 'console-v2') throw new Error('Only console-v2 supports --format');
     return write ? formatter.formatAll({ write }) : formatter.checkAll();
   }
-  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, fix);
-  if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, fix);
+  if (app !== 'console-v2') await lintSource(app ? [`apps/${app}`] : roots, next, { fix });
+  if (!app || app === 'console-v2') await lintSource(consoleV2.roots.map(dir => path.resolve(dir)), consoleV2, { fix });
 }
 
 async function main() {

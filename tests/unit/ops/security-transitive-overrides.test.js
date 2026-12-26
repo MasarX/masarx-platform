@@ -45,7 +45,7 @@ describe('security transitive overrides', () => {
     expect(root.overrides).not.toHaveProperty('postcss-selector-parser');
     expect(root.overrides['@expo/cli'].compression).toBe('1.8.2');
     expect(root.overrides['@expo/cli'].zod).toBe('4.6.7');
-    expect(root.overrides['source-map-js']).toBe('1.2.2');
+    expect(root.overrides['source-map-js']).toBe('1.3.0');
     expect(root.overrides['minimatch@3']).toEqual({ 'brace-expansion': '1.1.21' });
     expect(root.overrides['minimatch@5']).toEqual({ 'brace-expansion': '$brace-expansion' });
     // A minimatch@10 rule would win over the >=10 floor and keep the vulnerable 10.x release.
@@ -111,7 +111,7 @@ describe('security transitive overrides', () => {
 
   test.each([
     ['compression', '1.8.2'], ['handlebars', '4.7.10'],
-    ['next', '16.4.6'], ['node-forge', '1.4.3'], ['shell-quote', '1.12.0'], ['smol-toml', '1.9.0'], ['source-map-js', '1.2.2'],
+    ['next', '16.4.6'], ['node-forge', '1.4.3'], ['shell-quote', '1.12.0'], ['smol-toml', '1.9.0'], ['source-map-js', '1.3.0'],
     ['undici', '6.29.1'], ['webpack-dev-middleware', '7.4.6'],
   ])('preserves every %s consumer at its supported patched floor', (packageName, floor) => {
     const versions = lockVersions(readJson('package-lock.json'), packageName);

@@ -63,13 +63,21 @@ function checkStaged() {
   }
 }
 
-function changedFiles(baseRef, headRef, paths) {
+function baseSource(base, file) {
+  return existsAtBase(base, file) ? decoder.decode(git('cat-file', 'blob', `${base}:${file}`)) : null;
+}
+
+function changedFiles(baseRef, headRef, paths, configPaths = []) {
   if (!baseRef || !headRef) throw new Error('Pass the base and head commits to check.');
   const resolve = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).toString().trim();
   const base = resolve(baseRef);
   const head = resolve(headRef);
-  const diff = git('diff', '--name-only', '--no-renames', '--diff-filter=AMT', '-z', base, head, '--', ...paths);
-  return { base, files: decoder.decode(diff).split('\0').filter(Boolean) };
+  const names = (...args) => decoder.decode(git(...args)).split('\0').filter(Boolean);
+  const diff = (filter, paths) => names('diff', '--name-only', '--no-renames', filter, '-z', base, head, '--', ...paths);
+  // Deleted rules also invalidate selection. Expand only to tracked files in the tested tree.
+  const full = configPaths.length > 0 && diff('--diff-filter=AMTD', configPaths).length > 0;
+  const files = full ? names('ls-tree', '-r', '--name-only', '-z', head, '--', ...paths) : diff('--diff-filter=AMT', paths);
+  return { base, files, full };
 }
 
 function checkDiff(baseRef, headRef) {
@@ -117,4 +125,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { sourceDir, extensions, changedFiles, checkStaged, checkDiff, checkAll, formatAll };
+module.exports = { sourceDir, extensions, changedFiles, baseSource, checkStaged, checkDiff, checkAll, formatAll };
