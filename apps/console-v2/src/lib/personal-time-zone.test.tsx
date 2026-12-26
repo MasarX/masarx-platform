@@ -141,6 +141,7 @@ describe('the choice', () => {
       email: null,
       full_name: 'Mona',
       phone_number: null,
+      phone_confirmed: false,
       language: 'ar',
       notices: {},
       events: [],
