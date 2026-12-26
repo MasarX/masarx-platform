@@ -66,7 +66,7 @@ describe('the stored Console menu', () => {
     expect(menu.length).toBeGreaterThan(100);
   });
 
-  it.each(menu)('$route opens a page', ({ route }) => {
+  it.each(menu.map((item) => [item.route]))('%s opens a page', (route) => {
     const [item] = load([{ key: route, label: route, icon: 'list', route }]);
     expect(pages).toContain(item && pathOf(item.routePath));
   });

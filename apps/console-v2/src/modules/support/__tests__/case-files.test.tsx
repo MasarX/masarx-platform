@@ -37,7 +37,9 @@ describe('support case files', () => {
   });
 
   it('explains a refusal in Arabic and keeps the key for a second try', async () => {
-    const send = vi.spyOn(source, 'sendSupportCaseFile').mockRejectedValue(new Error('support_file_limit_reached'));
+    const send = vi
+      .spyOn(source, 'sendSupportCaseFile')
+      .mockRejectedValue(new Error('support_file_limit_reached'));
     const user = userEvent.setup();
     show('ar');
     await user.click(await screen.findByRole('button', { name: 'إضافة ملف' }));

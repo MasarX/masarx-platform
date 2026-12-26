@@ -687,7 +687,10 @@ export interface SignInResult {
 
 function signInResult(result: Row): SignInResult {
   const connectionId = text(result.connection_id);
-  if (!connectionId || (result.ok !== true && !['reauth_required', 'unchanged'].includes(text(result.status))))
+  if (
+    !connectionId ||
+    (result.ok !== true && !['reauth_required', 'unchanged'].includes(text(result.status)))
+  )
     throw new MarketplaceError('unconfirmed');
   if (result.ok === true) return { connectionId, connected: true };
   return { connectionId, connected: false, stillWorks: result.status === 'unchanged' };

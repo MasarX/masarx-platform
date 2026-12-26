@@ -58,18 +58,19 @@ it('uses the code once and opens the connection', async () => {
 it.each([
   [true, 'signInKept'],
   [false, 'signInAgain'],
-] as const)('says whether the connection still works after a cancelled sign-in: %s', async (stillWorks, key) => {
-  vi.spyOn(marketplace, 'finishSignIn').mockResolvedValue({
-    connectionId: 'icn_mail',
-    connected: false,
-    stillWorks,
-  });
-  const toast = vi.spyOn(toasts, 'pushToast');
-  open('?state=s&error=access_denied');
-  await waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(en.automationMarketplace.connection[key], 'warn'),
-  );
-});
+] as const)(
+  'says whether the connection still works after a cancelled sign-in: %s',
+  async (stillWorks, key) => {
+    vi.spyOn(marketplace, 'finishSignIn').mockResolvedValue({
+      connectionId: 'icn_mail',
+      connected: false,
+      stillWorks,
+    });
+    const toast = vi.spyOn(toasts, 'pushToast');
+    open('?state=s&error=access_denied');
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(en.automationMarketplace.connection[key], 'warn'));
+  },
+);
 
 it('explains an expired sign-in in Arabic', async () => {
   vi.spyOn(marketplace, 'finishSignIn').mockRejectedValue(new marketplace.MarketplaceError('signInExpired'));
