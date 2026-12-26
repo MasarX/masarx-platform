@@ -1,6 +1,6 @@
 // AppGuard.tsx - operator-console front-door gate.
 import { useEffect, useState, type ReactNode } from 'react';
-import { AuthMfa } from '@masarx/ui/auth-mfa';
+import { DeferredView } from '@/components/DeferredView';
 import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { CONSOLE_LOGIN_PATH, getConsoleAuthClient, rememberConsoleAuthRedirect, signOutConsole } from '@/lib/auth';
@@ -9,6 +9,7 @@ import { useIdentity } from '@/lib/identity';
 import { useI18n } from '@/lib/i18n';
 
 const PORTAL_HREF = '/portal/';
+const loadAuthMfa = () => import('@masarx/ui/auth-mfa');
 
 function isPermissionHydrationError(message: string | null): boolean {
   if (!message) return false;
@@ -23,7 +24,7 @@ export interface AppGuardProps {
 }
 
 export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) {
-  const { user, authStatus, isPortalUser, currentScopeType, refreshSession } = useIdentity();
+  const { user, authStatus, authError, isPortalUser, currentScopeType, refreshSession } = useIdentity();
   const { t } = useI18n();
   const hasLiveBackend = hasConsoleLiveBackend();
   const liveBackendMissing = !isConsoleSeedModeEnabled() && !hasLiveBackend;
@@ -120,11 +121,15 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
   if (authClient) {
     return (
       <div className="app-guard app-guard--unauthenticated">
-        <AuthMfa
-          mfa={authClient.auth.mfa}
-          onVerified={refreshSession}
-          onSignOut={signOutConsole}
-        />
+        <DeferredView load={loadAuthMfa}>
+          {({ AuthMfa }) => (
+            <AuthMfa
+              mfa={authClient.auth.mfa}
+              onVerified={refreshSession}
+              onSignOut={signOutConsole}
+            />
+          )}
+        </DeferredView>
       </div>
     );
   }
@@ -150,6 +155,39 @@ export function AppGuard({ children, portalHref = PORTAL_HREF }: AppGuardProps) 
                 rememberConsoleAuthRedirect();
                 window.location.assign(CONSOLE_LOGIN_PATH);
               }}
+            />
+          }
+        />
+      </div>
+    );
+  }
+
+  // Messages the server raises when the whole organization, not the person, has no access.
+  const blockedOrganization = authError?.includes('organization_closed')
+    ? 'closed'
+    : authError?.includes('organization_suspended')
+      ? 'suspended'
+      : null;
+  if (authStatus === 'error' && blockedOrganization) {
+    const title = t(`organizationGuard.${blockedOrganization}Title`);
+    return (
+      <div
+        className="app-guard app-guard--suspended"
+        data-testid="app-guard-organization-blocked"
+        role="region"
+        aria-label={title}
+      >
+        <StateView
+          kind="denied"
+          title={title}
+          hint={signOutStatus === 'error' ? t('guard.signOutFailed') : t('organizationGuard.hint')}
+          action={
+            <Button
+              label={signOutStatus === 'loading' ? t('guard.signingOut') : t('guard.signOut')}
+              iconName="user_out"
+              kind="primary"
+              disabled={signOutStatus === 'loading'}
+              onClick={handleSignOut}
             />
           }
         />

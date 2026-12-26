@@ -14,7 +14,7 @@ import { PickupsModule } from '@/modules/operate/pickups';
 import { ReturnedToBranchModule } from '@/modules/operate/returned-to-branch';
 import { RoutePlansModule } from '@/modules/operate/route-plans';
 import { CreateShipmentDialog } from '@/modules/operate/shipment-create';
-import { isShipmentRisk } from '@/modules/operate/shipments';
+import { isShipmentRisk } from '@/modules/operate/shipment-risk';
 import { getToasts, clearToasts } from '@/components/toastStore';
 import { routePlanningListResource } from './route-plans.fixtures';
 

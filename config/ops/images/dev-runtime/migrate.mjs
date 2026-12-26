@@ -414,7 +414,7 @@ function verifyBundle(dir, commit, expectedSeal) {
   const names = new Set();
   const manifest = readFileSync(join(dir, 'SHA256SUMS'), 'utf8').trim().split('\n');
   for (const row of manifest) {
-    const match = /^([a-f0-9]{64})  ((?:main\/(?:index\.ts|edge-dispatcher\.mjs|release\.json)|functions\/[a-z0-9-]+\/index\.ts|functions\.json))$/.exec(row);
+    const match = /^([a-f0-9]{64})  ((?:main\/(?:index\.ts|edge-dispatcher\.mjs|release\.json)|functions\/[a-z0-9-]+\/index\.ts|functions\/package\.json|functions\.json))$/.exec(row);
     requireThat(match && !names.has(match[2]), 'Edge bundle checksum inventory refused');
     requireThat(lstatSync(join(dir, match[2])).isFile()
       && sha256(readFileSync(join(dir, match[2]))) === 'sha256:' + match[1], 'Edge bundle checksum refused');
@@ -422,7 +422,7 @@ function verifyBundle(dir, commit, expectedSeal) {
   }
   const entries = JSON.parse(readFileSync(join(dir, 'functions.json'), 'utf8')).functions
     .filter(row => row.enabled === true && (!row.environments || row.environments.includes('dev')));
-  const expected = ['functions.json', 'main/release.json', 'main/index.ts', 'main/edge-dispatcher.mjs',
+  const expected = ['functions.json', 'main/release.json', 'main/index.ts', 'main/edge-dispatcher.mjs', 'functions/package.json',
     ...entries.map(row => `functions/${row.name}/index.ts`)];
   requireThat(entries.length > 0 && names.size === expected.length && expected.every(path => names.has(path)),
     'Incomplete Edge bundle');

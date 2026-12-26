@@ -1,11 +1,12 @@
 // The queue's times, views, keys and phone layout.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import * as apiMod from '@/lib/api';
 import { ReviewQueueModule } from './review-queue';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 vi.mock('@/lib/supabase', () => ({ getSupabaseClient: () => null }));
 
@@ -63,6 +64,33 @@ describe('Review queue layout', () => {
     expect(row('TSK-SOON')).toHaveTextContent('2h 1m left');
     expect(row('TSK-DONE')).not.toHaveTextContent('late');
     expect(document.body.textContent).not.toMatch(/\d{4,}m\b/);
+  });
+
+  it('ticks the countdowns without rendering the list again, until a task passes its due time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const due = new Date(Date.now() + 200_000).toISOString();
+      vi.mocked(apiMod.listTasks).mockResolvedValue([task('tsk-tick', { sla_due_at: due })] as never);
+      vi.spyOn(apiMod, 'lookupRow');
+      await mount();
+      await user.click(screen.getByRole('button', { name: /^All/ }));
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      const drawn = () =>
+        vi.mocked(apiMod.lookupRow).mock.calls.filter(([category]) => category === 'task_priority').length;
+      const before = drawn();
+      expect(before).toBeGreaterThan(0);
+      expect(row('TSK-TICK')).toHaveTextContent('3m left');
+      await act(() => vi.advanceTimersByTimeAsync(100_000));
+      expect(row('TSK-TICK')).toHaveTextContent('1m left');
+      expect(drawn()).toBe(before);
+      expect(viewButton(2)).toHaveTextContent('0');
+      await act(() => vi.advanceTimersByTimeAsync(110_000));
+      expect(row('TSK-TICK')).toHaveTextContent('late');
+      expect(viewButton(2)).toHaveTextContent('1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('claims the unassigned task that is due first', async () => {
@@ -159,7 +187,7 @@ describe('Review queue layout', () => {
 
   it('removes a saved view with a button', async () => {
     localStorage.setItem(
-      'console-v2.review-queue.views',
+      ownViewKey('review-queue'),
       JSON.stringify([{ id: 'v1', label: 'Mine late', filter: 'breach', search: '', createdAt: 1 }]),
     );
     const user = userEvent.setup();

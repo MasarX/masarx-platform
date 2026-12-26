@@ -19,7 +19,7 @@ SELECT results_eq(
     ('marketplace', 'Requests, Provider work, Contracts, Settlements, Work packages, Private pools, Network'),
     ('workflows', 'Reviews, Runs, Templates'),
     ('settings', 'Access, Setup, Mapping, Label designer'),
-    ('support', 'Support')$$,
+    ('support', 'Support, What’s new')$$,
   'the default Portal menu holds short groups with plain names'
 );
 SELECT results_eq(
@@ -37,7 +37,7 @@ SELECT is_empty(
   'every item has an Arabic label and a Portal address'
 );
 SELECT is_empty(
-  $$SELECT item ->> 'id' FROM portal_items WHERE item ->> 'capability' IS NULL AND item ->> 'id' NOT IN ('portal-home', 'portal-access', 'portal-commands', 'portal-help')$$,
+  $$SELECT item ->> 'id' FROM portal_items WHERE item ->> 'capability' IS NULL AND item ->> 'id' NOT IN ('portal-home', 'portal-access', 'portal-commands', 'portal-help', 'portal-releases')$$,
   'every other item names the capability its page needs'
 );
 SELECT ok(

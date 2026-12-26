@@ -38,17 +38,11 @@ BEGIN
 
   PERFORM public.bootstrap_tenant_onboarding_v1(v_org, 'pgtap-basket-policy-operational-default');
 
-  SELECT s.cached_value
-    INTO v_policy
-    FROM public.settings s
-   WHERE s.category = 'basket_policy'
-     AND s.scope_type = 'tenant'
-     AND s.scope_id = v_org
-   LIMIT 1;
+  v_policy := public.resolve_settings('basket_policy', 'tenant', v_org);
 
-  RETURN NEXT ok(COALESCE((v_policy->>'enabled')::boolean, FALSE), 'tenant onboarding copies enabled basket_policy');
-  RETURN NEXT ok(COALESCE((v_policy->>'create_if_missing')::boolean, FALSE), 'tenant onboarding copies create_if_missing basket_policy');
-  RETURN NEXT ok(NOT COALESCE((v_policy->>'require_zone')::boolean, TRUE), 'tenant onboarding copies non-blocking require_zone default');
+  RETURN NEXT ok(COALESCE((v_policy->>'enabled')::boolean, FALSE), 'a new tenant inherits enabled basket_policy');
+  RETURN NEXT ok(COALESCE((v_policy->>'create_if_missing')::boolean, FALSE), 'a new tenant inherits create_if_missing basket_policy');
+  RETURN NEXT ok(NOT COALESCE((v_policy->>'require_zone')::boolean, TRUE), 'a new tenant inherits non-blocking require_zone default');
 
   INSERT INTO public.clients (id, organization_id, name, slug, status)
   VALUES (v_client, v_org, 'Basket Policy Operational Client', 'basket-policy-operational-client', 'active');

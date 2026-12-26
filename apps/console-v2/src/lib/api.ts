@@ -99,6 +99,7 @@ export const setRole = (roleId: string): void => ds.setRole(roleId);
 
 // ---------- Registries ----------
 export const getNavigation = () => ds.getNavigation();
+export const isScreenHidden = (path: string) => ds.isScreenHidden(path);
 export const getReadRegistry = () => ds.getReadRegistry();
 export const getCommandRegistry = () => ds.getCommandRegistry();
 export const getSettingsCategories = () => ds.getSettingsCategories();
@@ -225,6 +226,11 @@ export const applySettingsValue = (
   opts?: { justification?: string },
 ): Promise<ApplySettingsValueResult> =>
   ds.applySettingsValue(category, scope, value, opts);
+export type OrganizationSettingRow = ds.OrganizationSettingRow;
+export const readOrganizationSettings = (categories: string[]): Promise<OrganizationSettingRow[]> =>
+  ds.readOrganizationSettings(categories);
+export const resetOrganizationSetting = (category: string, reason?: string): Promise<void> =>
+  ds.resetOrganizationSetting(category, reason);
 export type MobilePolicyResolution = MobilePolicyResolutionResult;
 export const resolveMobilePolicy = (category: string, scope?: unknown): Promise<MobilePolicyResolution | null> =>
   ds.resolveMobilePolicy(category, scope as Record<string, unknown> | undefined);
@@ -324,6 +330,18 @@ export const listDecisionLog = (
   ds.listDecisionLog(filters) as unknown as Promise<DecisionLogEntry[]>;
 export const listResolutionLog = (filters?: { category?: string; limit?: number }) =>
   ds.listResolutionLog(filters);
+export type {
+  AuditCursor,
+  AuditEvent,
+  AuditEventFilters,
+  AuditEventOptions,
+  AuditEventPage,
+  AuditTrailCheck,
+} from './data-source/insights';
+export const listAuditEvents = ds.listAuditEvents;
+export const auditEventOptions = ds.auditEventOptions;
+export const exportAuditEvents = ds.exportAuditEvents;
+export const verifyAuditTrail = ds.verifyAuditTrail;
 export const listAuditLog = (filters?: { limit?: number }) => ds.listAuditLog(filters);
 export const listUiEventLog = (filters?: { limit?: number }) => ds.listUiEventLog(filters);
 export const streamEvidence = (cb: (entry: DecisionLogEntry) => void): (() => void) =>
@@ -938,20 +956,13 @@ export const ui_execute_user_device_revoke_v1 = (
 
 // ---------- Identity / sessions (Phase E2) ----------
 //
-// Backend SSOT: `public.revoke_session_v1(p_args jsonb)` per
-// supabase/migrations/202604280212_revoke_session_v1.sql:21. The RPC writes a
-// revocation INTENT row to `public.revocation_audit` (status='pending') and
-// emits `domain_events.session.revocation_requested`; the actual
-// `auth.sessions` termination is performed by an out-of-band edge worker via
-// Supabase Admin API `auth.admin.signOut(user_id)`.
-//
-// Capability: `users.manage`. Cross-tenant targets are rejected at the RPC
-// unless the caller is a platform user.
+// Backend SSOT: `public.revoke_session_v1(p_args jsonb)`. It ends the session before it answers. Another person's
+// session needs `users.manage` in that person's organization; own sessions need no capability.
 export interface RevokeSessionArgs extends Record<string, unknown> {
   /** UUID of the user whose session is being revoked. Required. */
   target_user_id: string;
-  /** Optional canonical session id (auth.sessions.id). When omitted the worker
-   *  signs the user out across all sessions. */
+  /** Optional canonical session id (auth.sessions.id). When omitted all
+   *  sessions of the user end. */
   session_id?: string | null;
   /** Required free-text rationale persisted in revocation audit/readback. */
   reason: string;
@@ -960,7 +971,9 @@ export interface RevokeSessionResult extends Record<string, unknown> {
   ok: true;
   revocation_audit_id: string;
   target_user_id: string;
-  status: 'pending';
+  status: 'completed';
+  /** 0 when the session was already over. */
+  sessions_ended?: number;
   correlation_id: string;
   settings_resolution_id?: string;
 }
@@ -1026,7 +1039,6 @@ export const reactivate_user_v1 = (args: ReactivateUserArgs): Promise<Record<str
 
 export interface ForcePasswordResetArgs extends Record<string, unknown> {
   target_user_id: string;
-  email?: string;
   reason: string;
 }
 export const force_password_reset_v1 = (
@@ -1439,6 +1451,13 @@ export const bulk_toggle_feature_flags_v1 = (args: Record<string, unknown>) => d
 export const create_feature_flag_v1 = (args: Record<string, unknown>) => ds.create_feature_flag_v1(args);
 export const update_feature_flag_v1 = (args: Record<string, unknown>) => ds.update_feature_flag_v1(args);
 
+// PLATFORM: releases
+export type { ReleaseChange, ReleaseList, ReleaseRow } from './data-source';
+export const list_releases_v1 = (args: { manage?: boolean; limit?: number; offset?: number }) => ds.list_releases_v1(args);
+export const save_release_v1 = (args: Record<string, unknown>) => ds.save_release_v1(args);
+export const set_release_status_v1 = (args: Record<string, unknown>) => ds.set_release_status_v1(args);
+export const mark_releases_seen_v1 = () => ds.mark_releases_seen_v1();
+
 // PLATFORM — access (capability grants) replaces PREVIEW
 export const request_capability_grant_v1 = (args: Record<string, unknown>) => ds.request_capability_grant_v1(args);
 export const ui_review_capability_grant_request_v1 = (args: Record<string, unknown>) =>
@@ -1494,22 +1513,18 @@ export interface TenantSignupConsoleRequestArgs extends Record<string, unknown> 
 export const tenant_signup_console_request_v1 = (
   args: TenantSignupConsoleRequestArgs,
 ): Promise<Record<string, unknown>> => ds.tenant_signup_console_request_v1(args);
-export interface OrganizationProfileUpdateArgs extends Record<string, unknown> {
-  organization_id: string;
-  name?: string;
-  timezone?: string;
-  locale?: string;
-  logo_url?: string;
-  primary_color?: string;
-  secondary_color?: string;
-  file_name?: string;
-  file_base64?: string;
-  content_type?: string;
-  default_settings_patch?: Record<string, unknown>;
-}
+export type {
+  DataSourceOrganizationProfile as OrganizationProfile,
+  DataSourceOrganizationProfileUpdateArgs as OrganizationProfileUpdateArgs,
+} from './data-source';
+export const ui_read_organization_profile_v1 = (
+  organizationId: string,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_read_organization_profile_v1(organizationId);
+export const ui_get_organization_logo_url_v1 = (organizationId: string): Promise<string> =>
+  ds.ui_get_organization_logo_url_v1(organizationId);
 export const ui_update_organization_profile_v1 = (
-  args: OrganizationProfileUpdateArgs,
-): Promise<Record<string, unknown>> => ds.ui_update_organization_profile_v1(args);
+  args: ds.DataSourceOrganizationProfileUpdateArgs,
+): Promise<ds.DataSourceOrganizationProfile> => ds.ui_update_organization_profile_v1(args);
 export const ui_list_tenant_invitable_roles_v1 = (
   args: { organization_id?: string | null } = {},
 ): Promise<ListResult<Record<string, unknown>>> => ds.ui_list_tenant_invitable_roles_v1(args);
@@ -2453,6 +2468,8 @@ export interface UpsertWebhookSourceArgs extends Record<string, unknown> {
   hmac_header?: string | null;
   hmac_algorithm?: string | null;
   hmac_signature_encoding?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
 }
 export interface ArchiveWebhookSourceArgs extends Record<string, unknown> {
   source_id: string;
@@ -3267,6 +3284,7 @@ export const api = {
   resolve_access_control_policy_v1,
   user_capability_eval_v1,
   listDecisionLog, listResolutionLog, listAuditLog, listUiEventLog, streamEvidence,
+  listAuditEvents, auditEventOptions, exportAuditEvents, verifyAuditTrail,
   listProjectItems, listExecutionCards, listWorkerClaims, getAuthEmailUrlPolicy,
   listTasks, transition_task_v1, resolve_manual_review_task_v1,
   ui_get_shipment_timeline_v1, ui_create_shipment_v1, ui_execute_onboarding_bootstrap_v1,
@@ -3317,8 +3335,10 @@ export const api = {
   delete_alert_rule_v1, test_alert_rule_v1, acknowledge_ops_alert_v1, resolve_ops_alert_v1,
   toggle_feature_flag_v1, engage_kill_switch_v1, release_kill_switch_v1,
   set_rollout_v1, bulk_toggle_feature_flags_v1, create_feature_flag_v1, update_feature_flag_v1,
+  list_releases_v1, save_release_v1, set_release_status_v1, mark_releases_seen_v1,
   request_capability_grant_v1, ui_review_capability_grant_request_v1, tenant_signup_review_apply_v1,
   tenant_signup_console_request_v1,
+  ui_read_organization_profile_v1, ui_get_organization_logo_url_v1,
   ui_update_organization_profile_v1, ui_list_tenant_invitable_roles_v1, tenant_user_invite_v1,
   // Phase B6 — CUSTOMERS
   recipient_create_v1, recipient_update_v1, recipient_delete_v1,

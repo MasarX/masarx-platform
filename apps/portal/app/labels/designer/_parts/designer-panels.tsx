@@ -224,6 +224,7 @@ export function Images({
   state,
   prefix,
   canWrite,
+  shared,
   onRetry,
   onUpload,
   onOpen,
@@ -232,6 +233,8 @@ export function Images({
   state: LabelDesignerState;
   prefix: string;
   canWrite: boolean;
+  /** The images are the organization's: this person places them on a design but cannot change them. */
+  shared: boolean;
   onRetry: () => void;
   onUpload: (files: File[]) => void;
   onOpen: (path: string) => void;
@@ -265,6 +268,13 @@ export function Images({
           testIdPrefix={`${prefix}-dropzone`}
           onFiles={onUpload}
         />
+      ) : shared ? (
+        <p
+          className="text-[13px] text-ui-muted"
+          data-testid={`${prefix}-assets-shared`}
+        >
+          {t("shared")}
+        </p>
       ) : null}
       {state.assets.length === 0 ? (
         <p className="text-ui-muted">{t("none")}</p>

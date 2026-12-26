@@ -14,6 +14,8 @@ CREATE TEMP TABLE definer_permission_helpers (
 );
 
 INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
+  ('assert_feature_flags_write_v1',
+   'Raises unless the caller is platform staff with feature_flags.write (20261225114700_feature_flag_rollout_v1.sql).'),
   ('assert_capability_v1',
    'Evaluates the caller capability and raises on denial (202604161915_onboarding_readiness_plugin_baseline_v1.sql:602).'),
   ('fieldops_hub_pickup_branches_v1',
@@ -22,6 +24,12 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Raises unless the caller holds the hub pickup release or recovery permission at the branch (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:108).'),
   ('fieldops_hub_pickup_retry_v1',
    'Runs only the guarded manual send (20261225108200_fieldops_hub_pickup_lock_recovery_v1.sql:183).'),
+  ('assert_account_manager_v1',
+   'Raises unless the caller manages users in the target''s organization, and lets only platform users act on platform users (20261226155000_session_revocation_takes_effect_v1.sql:135).'),
+  ('assert_platform_staff_v1',
+   'Requires platform scope and the capability, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
+  ('assert_own_tenant_v1',
+   'Requires a tenant user with the capability outside a support session, and raises on denial (20261226150000_tenant_lifecycle_and_support_access_v1.sql).'),
   ('user_has_permission_v1',
    'Checks the caller''s permission through effective RBAC assignments (202601300030_rbac_foundation_v1.sql:305).'),
   ('user_has_capability_v1',
@@ -30,6 +38,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Evaluates the caller capability mapped to a resource and action (202601022113_access_control_policy_core.sql:745).'),
   ('fieldops_outbox_device_eligible_v1',
    'Requires tenant scope, the caller''s own active device and an active driver or rider role (20261225107900_fieldops_dead_outbox_entry_record_v1.sql:53).'),
+  ('route_run_actor_can_read_v1',
+   'Requires tenant scope in the route''s organization and routes.write, or routes.read as the assigned driver (202607140300_route_run_assignment_lifecycle_foundation_v1.sql).'),
   ('organization_profile_assert_writer_v1',
    'Requires organization write permission and scope (20261020130001_organization_profile_branding_v1.sql:15).'),
   ('fieldops_loader_scope_v1',
@@ -38,6 +48,8 @@ INSERT INTO pg_temp.definer_permission_helpers (helper_name, reason) VALUES
    'Requires tenant scope, tasks.complete, routes.read and the caller''s own shift, and raises on denial (20261217102914_fieldops_preshift_departure_write_access_v1.sql).'),
   ('shipment_change_request_target_v1',
    'Requires sender scope, shipments.read and customer_shipment_changes.request, and returns only the caller''s own shipment (20261224230200_shipment_change_request_sender_v1.sql).'),
+  ('audit_reader_org_v1',
+   'Requires audit_log.read, a tenant or platform user and, for tenants, their own organization; raises on denial (20261225120300_audit_events_v1.sql).'),
   ('scan_event_write_scope_v1',
    'Requires tenant or platform scope, and for route loads a route, dispatch or warehouse permission (20261225107800_route_load_scan_planned_only_v1.sql:10).');
 
@@ -47,20 +59,30 @@ CREATE TEMP TABLE definer_permission_no_check (
 );
 
 INSERT INTO pg_temp.definer_permission_no_check (signature, reason) VALUES
+  ('api.check_my_plan_entitlement_v1(text)',
+   'Says only whether the plan of the caller''s own organization allows one entitlement.'),
   ('public.current_user_org_id()',
    'Reads only the organization of the caller identified by authenticated claims.'),
   ('public.current_user_scope_type()',
    'Reads the scope type from the active caller''s own user row.'),
   ('public.current_user_scope_id()',
    'Reads the scope or organization ID from the active caller''s own user row.'),
+  ('public.current_user_reads_all_artifacts_v1()',
+   'Tells only whether the caller''s own user row has a role and scope that read every file record of its organization.'),
   ('public.current_user_role_key()',
    'Reads the role key from the caller''s own user row.'),
   ('public.current_user_client_id()',
    'Looks up only the client ID bound to the caller''s own client or sender scope.'),
   ('public.current_user_sender_id()',
    'Reads the caller''s own scope ID only if the caller has sender scope.'),
+  ('api.my_feature_flags_v1()',
+   'Resolves only the flags of the caller''s own organization and scope from authenticated claims.'),
+  ('api.mark_releases_seen_v1()',
+   'Writes only the caller''s own release view row.'),
   ('public.auth_get_active_role_v1()',
    'Reads active and assigned roles keyed by the caller''s own user ID.'),
+  ('public.workflow_run_paused_v1(uuid)',
+   'Answers only for runs of the caller''s own organization, or any run for platform staff.'),
   ('public.resolve_fieldops_profile_v1(text,jsonb)',
    'Reads the name and badge of the caller identified by auth.uid(), ignoring caller-supplied IDs.');
 
@@ -98,13 +120,13 @@ WHERE p.prosecdef
       'g'
     ) AS call(parts)
     JOIN pg_temp.definer_permission_helpers AS helper
-      ON parse_ident(call.parts[1]) IN (ARRAY[helper.helper_name], ARRAY['public', helper.helper_name])
+      ON parse_ident(call.parts[1]) IN (ARRAY[helper.helper_name], ARRAY['public', helper.helper_name], ARRAY['request_guard', helper.helper_name])
   );
 
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (774))
+WITH expected(baseline) AS (VALUES (762))
 SELECT ok(
   observed = baseline,
   CASE

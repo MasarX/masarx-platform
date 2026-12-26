@@ -685,11 +685,12 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'outbound-wake': [callerJwt],
     'public-shipment-tracking': [serviceRole, ...ingressSettings('PUBLIC_TRACKING')],
     'resource-import-studio': [serviceRole],
-    'tenant-signup-console-request': [serviceRole],
+    'tenant-signup-console-request': [],
     'tenant-signup-intake': [serviceRole, ...ingressSettings('TENANT_SIGNUP')],
     'tenant-signup-review': [serviceRole],
-    'tenant-user-invite': [serviceRole],
+    'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
     'ui-resource-download': [serviceRole],
+    'user-password-reset': [serviceRole],
     'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
   };
   const common = {
@@ -783,6 +784,7 @@ test('Edge bundle promotion verifies the checksum and retains an existing releas
     const files = {
       'functions.json': raw, 'main/release.json': JSON.stringify({ commit: sourceCommit, inventory: digest }),
       'main/index.ts': 'entrypoint', 'main/edge-dispatcher.mjs': 'dispatcher', 'functions/api-caller/index.ts': 'worker',
+      'functions/package.json': '{}\n',
     };
     for (const [path, body] of Object.entries(files)) writeFileSync(join(source, path), body);
     writeFileSync(join(source, 'SHA256SUMS'), Object.entries(files).map(([path, body]) =>
@@ -794,6 +796,10 @@ test('Edge bundle promotion verifies the checksum and retains an existing releas
   writeBundle(next);
   writeFileSync(join(source, 'main/index.ts'), 'tampered');
   expect(() => installBundle(root, source, next, digest)).toThrow(/checksum/);
+  writeBundle(next);
+  const sums = readFileSync(join(source, 'SHA256SUMS'), 'utf8');
+  writeFileSync(join(source, 'SHA256SUMS'), sums.replace(/^.*functions\/package\.json\n/m, ''));
+  expect(() => installBundle(root, source, next, digest)).toThrow(/Incomplete/);
   writeBundle(next);
   installBundle(root, source, next, digest);
   expect(readFileSync(join(root, commit, 'main/index.ts'), 'utf8')).toBe('entrypoint');

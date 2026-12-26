@@ -54,6 +54,8 @@ check() {
   local first_status=${5:-23} second_status=${6:-0} log_dir=${7:-$work} status=0 output warnings
   : > calls
   : > waited
+  # The deploy starts each push with an empty log and appends to it.
+  rm -f "$log_dir/db-push.log"
   output=$(env -i PATH="$PATH" FIRST_STATUS="$first_status" SECOND_STATUS="$second_status" \
     DEPLOY_ENV="${DEPLOY_ENV:-dev}" DEPLOY_RETRY_HELPER="$helper" \
     bash --noprofile --norc push.sh ./cli "$log_dir" 2>&1) || status=$?
@@ -102,10 +104,17 @@ printf 'ERROR: synthetic error (SQLSTATE 23505)\nSELECT %s;\n' "'quoted SQLSTATE
 check 'lock code in printed SQL is ignored' 23 1 'SQLSTATE 23505'
 printf 'Applying migration %s...\nERROR: synthetic lock error (SQLSTATE 40P01)\nAt statement: 0\nSELECT 1;\n' "$migration" > log
 
+printf '%s\n' 'BEGIN; DO $$ BEGIN EXECUTE format('"'GRANT sample_role TO %I WITH INHERIT TRUE', current_user"'); END $$; COMMIT;' > "$file"
+check 'role grant to the current user retries once' 0 2 'SQLSTATE 40P01 while applying'
+printf '%s\n' 'BEGIN; DO $$ BEGIN CREATE TEMP TABLE sample ON COMMIT DROP AS SELECT 1; END $$; COMMIT;' > "$file"
+check 'temporary table dropped on commit retries once' 0 2 'SQLSTATE 40P01 while applying'
+
 printf 'BEGIN; SELECT 1; COMMIT; BEGIN; SELECT 2; END;\n' > "$file"
 check 'two committed blocks' 23 1 'COMMIT or END'
 printf 'BEGIN; SELECT 1; END WORK; SELECT 2;\n' > "$file"
 check 'commit followed by another statement' 23 1 'COMMIT or END'
+printf '%s\n' 'DO $$ BEGIN PERFORM 1; COMMIT; END $$;' > "$file"
+check 'commit inside a DO block' 23 1 'COMMIT or END'
 
 for sql in \
   'CREATE UNIQUE INDEX /* split */ CONCURRENTLY ix ON items (id);' \
@@ -150,7 +159,8 @@ for sql in \
   'EXECUTE sample_statement;' \
   'DO LANGUAGE plpythonu $$ pass $$;' \
   'DO $$ BEGIN EXECUTE current_setting('"'sample.command'"'); END $$;' \
-  'DO $$ BEGIN EXECUTE '"'SELECT pg_reload_conf()'"'; END $$;'; do
+  'DO $$ BEGIN EXECUTE '"'SELECT pg_reload_conf()'"'; END $$;' \
+  'DO $$ BEGIN EXECUTE format('"'SELECT %I()', 'sample'"'); END $$;'; do
   printf '%s\n' "$sql" > "$file"
   check "$sql" 23 1 'unsafe to replay'
 done

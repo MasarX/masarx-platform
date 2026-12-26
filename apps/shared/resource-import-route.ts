@@ -1,4 +1,5 @@
 import { ImportLimitError, assertRequestSize, assertUploadSize } from "../../supabase/functions/resource-import-studio/upload-limits";
+import { canonicalStorageKey } from "../../supabase/functions/_shared/mod.mjs";
 import { type NextRequest } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { parseUploadInWorker } from "./resource-import-worker";
@@ -123,12 +124,12 @@ async function hydrateArtifacts(
   const artifacts = await Promise.all(
     rawArtifacts.map(async (artifact) => {
       const record = asRecord(artifact) ?? {};
-      const bucket = asString(record.storage_bucket);
-      const key = asString(record.storage_key);
-      if (!bucket || !key) return record;
+      const key = canonicalStorageKey(record.storage_key, run.organization_id);
+      // The service key can sign any bucket; an import run only ever hands out import files.
+      if (record.storage_bucket !== IMPORT_BUCKET || !key) return record;
       try {
         const { data, error } = await serviceClient.storage
-          .from(bucket)
+          .from(IMPORT_BUCKET)
           .createSignedUrl(key, SIGNED_URL_TTL_SECONDS);
         if (!error && data?.signedUrl) {
           return {

@@ -99,6 +99,11 @@ export const CAP = Object.freeze({
   DISPUTES_WRITE: 'disputes.write',
   BILLING_READ: 'billing.read',
   BILLING_WRITE: 'billing.write',
+  // The organization's own MasarX plan, and the plans MasarX sells.
+  SAAS_BILLING_READ: 'saas_billing.read',
+  SAAS_BILLING_WRITE: 'saas_billing.write',
+  SAAS_PLANS_READ: 'saas_plans.read',
+  SAAS_PLANS_WRITE: 'saas_plans.write',
   INVOICES_SEND: 'invoices.send',
   INVOICES_REFUND: 'invoices.refund',
 

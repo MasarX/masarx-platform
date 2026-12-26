@@ -473,6 +473,23 @@ test('nightly stages shared Edge modules before Supabase starts', () => {
   expect(run.stdout).toContain('[nightly] green Start local Supabase');
 });
 
+test.each([
+  ['40P01', 'green', ['start', 'stop', 'start']],
+  ['42P01', 'error', ['start']],
+])('nightly rebuilds the local stack once after SQLSTATE %s only when it is a deadlock', (code, status, calls) => {
+  const run = runNightlyShell(':', [
+    'for argument in "$@"; do case "$argument" in start|stop) echo "$argument" >> supabase-calls; break ;; esac; done',
+    '[[ " $* " != *" start "* || $(grep -c start supabase-calls) != 1 ]] && exit 0',
+    `echo "ERROR: synthetic (SQLSTATE ${code})" >&2`,
+    'exit 1',
+  ].join('\n'));
+  expect(run.error).toBeUndefined();
+  expect(run.stdout).toContain(`[nightly] ${status} Start local Supabase`);
+  const made = fs.readFileSync(path.join(root, 'supabase-calls'), 'utf8').trim().split('\n');
+  expect(made.slice(0, calls.length)).toEqual(calls);
+  expect(made.filter(call => call === 'start')).toHaveLength(calls.filter(call => call === 'start').length);
+});
+
 test('nightly prints only a bounded, sanitized tail of a failed Supabase start', () => {
   const secret = Buffer.from('synthetic local fixture').toString('base64');
   const start = [

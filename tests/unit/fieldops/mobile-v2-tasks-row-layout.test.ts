@@ -5,7 +5,7 @@
 // React Native is replaced by host components that render their props as data attributes,
 // so the checks read rendered props and nesting.
 import * as React from "react";
-import { render, within } from "@testing-library/react";
+import { fireEvent, render, within } from "@testing-library/react";
 
 import type { MobileV2Task } from "../../../apps/fieldops/src/mobile-v2-tasks-types";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
@@ -19,7 +19,10 @@ type HostProps = {
   readonly style?: unknown;
   readonly testID?: string;
   readonly numberOfLines?: number;
+  readonly onPress?: () => void;
 };
+
+let rowRenders = 0;
 
 const PHONE = { width: 390, height: 844, scale: 1, fontScale: 1 };
 
@@ -30,11 +33,12 @@ function flattenStyle(style: unknown): Style {
 }
 
 function host(name: string) {
-  return function NativeHost({ children, style, testID, numberOfLines }: HostProps): React.ReactElement {
+  return function NativeHost({ children, style, testID, numberOfLines, onPress }: HostProps): React.ReactElement {
+    if (testID === "mobile-v2-task-row") rowRenders += 1;
     const content = typeof children === "function" ? (children as (state: { pressed: boolean }) => unknown)({ pressed: false }) : children;
     return React.createElement(
       "div",
-      { "data-host": name, "data-testid": testID, "data-lines": numberOfLines, "data-style": JSON.stringify(flattenStyle(style)) },
+      { onClick: onPress, "data-host": name, "data-testid": testID, "data-lines": numberOfLines, "data-style": JSON.stringify(flattenStyle(style)) },
       content as React.ReactNode,
     );
   };
@@ -155,4 +159,23 @@ describe("Mobile V2 Tasks row layout at a 390 px phone width", () => {
       }
     }
   });
+});
+
+test("a shell redraw leaves unchanged rows alone, and a row still calls the latest handler", () => {
+  const { MobileV2TasksScreen } =
+    require("../../../apps/fieldops/src/mobile-v2-tasks-screen") as typeof import("../../../apps/fieldops/src/mobile-v2-tasks-screen");
+  const state = { kind: "ready", tasks: TASKS.en } as const;
+  const screen = (onTaskPress: (task: MobileV2Task) => void) => React.createElement(MobileV2TasksScreen, {
+    theme: MOBILE_V2_THEMES.hivis, locale: "en", state, query: "", onQueryChange: () => undefined, onTaskPress,
+  });
+  const first = jest.fn();
+  const latest = jest.fn();
+  rowRenders = 0;
+  const view = render(screen(first));
+  expect(rowRenders).toBe(TASKS.en.length);
+  view.rerender(screen(latest));
+  expect(rowRenders).toBe(TASKS.en.length);
+  fireEvent.click(within(view.container).getAllByTestId("mobile-v2-task-row")[0]);
+  expect(first).not.toHaveBeenCalled();
+  expect(latest).toHaveBeenCalledWith(TASKS.en[0]);
 });

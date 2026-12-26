@@ -59,3 +59,24 @@ test("landing tracking posts the actions recognized by the edge entrypoint", () 
     expect(page).toContain(`postTracking('${action}'`);
   }
 });
+
+test("the Turnstile check gives up instead of holding the request open", async () => {
+  const { verifyMarketingTurnstile } = await import(
+    pathToFileURL(path.join(functionsRoot, "_shared", "turnstile-local-test.mjs")).href);
+  let signal;
+  await verifyMarketingTurnstile({
+    token: "fixture-response", secret: "fixture-value", localContext: false, requestHostname: "edge.example.test",
+    fetchImpl: async (_url, options) => {
+      signal = options.signal;
+      return Response.json({ success: true, hostname: "landing.example.test" });
+    },
+  });
+  expect(signal).toBeInstanceOf(AbortSignal);
+  const tracking = fs.readFileSync(path.join(functionsRoot, "public-shipment-tracking", "index.ts"), "utf8");
+  expect(tracking).toMatch(/siteverify"[\s\S]{0,250}signal: AbortSignal\.timeout\(/);
+});
+
+test("the tracking page asks for the number of phone digits the server announces", () => {
+  const page = fs.readFileSync(path.join(repoRoot, "docs", "marketing", "landing-v2", "app.js"), "utf8");
+  expect(page).toContain("setPhoneDigits(data.verification?.phone_digits)");
+});

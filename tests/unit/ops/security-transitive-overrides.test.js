@@ -44,10 +44,14 @@ describe('security transitive overrides', () => {
     expect(root.overrides.tailwindcss['postcss-selector-parser']).toBe('7.1.8');
     expect(root.overrides).not.toHaveProperty('postcss-selector-parser');
     expect(root.overrides['@expo/cli'].compression).toBe('1.8.2');
+    expect(root.overrides['@expo/cli'].zod).toBe('4.6.7');
     expect(root.overrides['source-map-js']).toBe('1.3.0');
     expect(root.overrides['minimatch@3']).toEqual({ 'brace-expansion': '1.1.21' });
     expect(root.overrides['minimatch@5']).toEqual({ 'brace-expansion': '$brace-expansion' });
-    expect(root.overrides['minimatch@10']).toEqual({ 'brace-expansion': '5.0.12' });
+    // A minimatch@10 rule would win over the >=10 floor and keep the vulnerable 10.x release.
+    expect(root.overrides).not.toHaveProperty('minimatch@10');
+    expect(root.overrides['minimatch@>=10']).toBe('11.0.21');
+    expect(root.overrides['glob@>=13 <14']).toBe('14.0.9');
     expect(root.overrides['@storybook/builder-webpack5@10.6.x']).toEqual({
       'webpack-dev-middleware': '7.4.6',
     });
@@ -95,6 +99,13 @@ describe('security transitive overrides', () => {
       if (semver.satisfies(version, '0.8.x')) return semver.gte(version, '0.8.15');
       return semver.gte(version, '0.9.12');
     })).toBe(true);
+    expect(lockVersions(lock, 'minimatch').every(({ version }) => (
+      semver.major(version) < 7 || semver.gte(version, '11.0.8')
+    ))).toBe(true);
+    expect(lockVersions(lock, 'glob').every(({ version }) => (
+      semver.major(version) < 13 || semver.gte(version, '14.0.6')
+    ))).toBe(true);
+    expect(lockVersions(lock, 'zod').every(({ version }) => semver.gte(version, '4.6.6'))).toBe(true);
     expect(lock.packages['node_modules/nx'].version).toBe('24.2.1');
   });
 

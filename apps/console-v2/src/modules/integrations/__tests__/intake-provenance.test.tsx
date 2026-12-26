@@ -17,6 +17,7 @@ import * as api from '@/lib/api';
 import { qk } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
 import * as toastStore from '@/components/toastStore';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const MARKETING_INTAKE_ROWS: Array<Record<string, unknown>> = [
   {
@@ -335,8 +336,7 @@ async function openTab(tab: keyof typeof TAB_NAMES): Promise<void> {
 /** Mapping, size, replay and workflow run are hidden until the operator asks for them. */
 function showEveryColumn(): void {
   const keys = ['mapping_config_id', 'payload_size', 'replay_count', 'workflow_run_id'];
-  localStorage.setItem('console-v2.columns.webhook_inbox', '1');
-  localStorage.setItem('demo-v2.view.webhook_inbox', JSON.stringify({
+  localStorage.setItem(ownViewKey('webhook_inbox'), JSON.stringify({
     activeViewId: 'default',
     views: { default: { name: 'Default', cols: Object.fromEntries(keys.map((key) => [key, { hidden: false }])) } },
   }));

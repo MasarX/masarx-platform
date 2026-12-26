@@ -1,6 +1,13 @@
 {
   "title": "Support",
   "signIn": "Sign in",
+  "contact": {
+    "title": "Contact us",
+    "edit": "Edit contacts",
+    "whatsapp": "WhatsApp",
+    "phone": "Phone",
+    "email": "Email"
+  },
   "answers": "Answers",
   "questions": {
     "signIn": "I cannot sign in. What do I do?",

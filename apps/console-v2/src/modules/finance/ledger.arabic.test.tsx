@@ -9,6 +9,7 @@ import { englishT, fill } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
 import shellAr from '@/lib/seed-raw/i18n/areas/ar/shell';
 import { LedgerModule } from './ledger';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realListResource = api.ui_list_resource_v1;
 const realCompleteList = api.ui_list_resource_complete;
@@ -47,7 +48,7 @@ function listFromRows<T>(rows: T[], opts?: api.ListOpts) {
 const chrome = () => [...document.querySelectorAll('.page-header__title-block, .dt__table thead')];
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.finance_events_ledger');
+  localStorage.removeItem(ownViewKey('finance_events_ledger'));
   window.history.pushState(null, '', '/');
   vi.spyOn(api, 'ui_list_resource_v1').mockImplementation(async (resource, opts) =>
     resource === 'finance_events_ledger' ? listFromRows(ledgerRows, opts) : realListResource(resource, opts),

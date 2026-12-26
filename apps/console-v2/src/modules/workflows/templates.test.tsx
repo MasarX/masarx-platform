@@ -553,6 +553,38 @@ describe('TemplatesModule (Workflow Studio)', () => {
       expect(args?.status).toMatch(/active|inactive/);
     });
 
+    it('keeps a shared template read-only for a client user, who publishes a copy in their own scope', async () => {
+      const user = userEvent.setup();
+      const originalListResource = apiMod.ui_list_resource_v1;
+      listResourceSpy = typedSpy(apiMod, 'ui_list_resource_v1');
+      listResourceSpy.mockImplementation(async (...args: Parameters<typeof apiMod.ui_list_resource_v1>) => {
+        const result = await originalListResource(...args);
+        return args[0] === 'workflow_templates'
+          ? { ...result, rows: result.rows.map((row) => ({ ...row, scope_type: 'global', scope_id: null })) }
+          : result;
+      });
+      renderWithProviders(<TemplatesModule />, {
+        identity: {
+          user: {
+            id: 'usr_client_admin',
+            access_scope_type: 'client',
+            access_scope_id: '7f2c1f0e-3f0b-4a55-9d0c-5b3f6f5f8a11',
+          },
+          capabilities: ['workflows.read', 'workflows.write'],
+        },
+      });
+
+      expect(await screen.findByRole('button', { name: /^(Activate|Deactivate)/ })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Add step/ })).toBeDisabled();
+
+      await user.click(await screen.findByRole('button', { name: /^Publish/ }));
+      await waitFor(() => expect(createSpy).toHaveBeenCalled());
+      const args = createSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(args.clone_from).toBeTruthy();
+      expect(args).not.toHaveProperty('scope_type');
+      expect(statusSpy).not.toHaveBeenCalled();
+    });
+
     it('Publish button fires ui_create_workflow_template_v1 with clone_from', async () => {
       const user = userEvent.setup();
       renderWithProviders(<TemplatesModule />, { capabilities: ['all'] });

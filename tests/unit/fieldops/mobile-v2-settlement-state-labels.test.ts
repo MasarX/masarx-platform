@@ -47,3 +47,23 @@ test.each([
   expect(screen.queryByText("In Review")).toBeNull();
   expect(screen.queryByText(status)).toBeNull();
 });
+
+test.each([
+  ["USD", null, "$"],
+  ["USD", "AED", "د.إ"],
+  [null, null, null],
+])("with organization currency %s and row currency %s, amounts read in %s", (currency, recorded, symbol) => {
+  const { container } = render(React.createElement(MobileV2SettlementsScreen, {
+    theme: MOBILE_V2_THEMES.light,
+    locale: "en",
+    currency,
+    data: {
+      ...EMPTY_MOBILE_V2_SETTLEMENT_LEDGER,
+      summary: { ...EMPTY_MOBILE_V2_SETTLEMENT_LEDGER.summary, currency: recorded },
+      settlements: [{ ...row, currency: recorded, expectedAmount: 731, status: "open" }],
+    },
+  }));
+
+  expect(container.textContent).toContain(symbol === null ? "731" : `731 ${symbol}`);
+  expect(container.textContent).not.toContain("SAR");
+});

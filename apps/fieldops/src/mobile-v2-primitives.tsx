@@ -582,7 +582,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
   const labels = useFxControlStrings();
   const locale = useFxDisplayLocale();
   const value = props.value;
-  const suffix = props.suffix ?? resolveMobileV2CurrencySymbol("SAR");
+  const suffix = props.suffix ?? "";
   const tap = (k: string): void => {
     if (k === "del") {
       props.onChange(value.slice(0, -1) || "0");

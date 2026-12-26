@@ -26,6 +26,7 @@ import { fill, useI18n } from '@/lib/i18n';
 import { useCapability, useIdentity } from '@/lib/identity';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useResolveSettings, useResourceList } from '@/lib/queries';
+import { openShipmentContextDrawer } from './shipment-drawer';
 import { mapNumber, useTrackedShipments, type TrackedShipment } from './tracking-map-data';
 import { placeLabel, ShipmentList, StatusLegend, urgencyOrder } from './tracking-map-list';
 import { MapSettingsPanel, type MapPolicyValue } from './tracking-map-settings';
@@ -210,32 +211,26 @@ export function TrackingMapModule() {
     else zoomToPoints(group.members);
   }
 
-  async function openShipment(item: TrackedShipment) {
+  function openShipment(item: TrackedShipment) {
     setSelectedId(item.id);
-    try {
-      // The shipment panel is the largest module in Console; the map loads without it.
-      const { openShipmentContextDrawer } = await import('./shipments');
-      openShipmentContextDrawer(
-        {
-          open: (spec) =>
-            drawer.open({
-              ...spec,
-              footer: (
-                <Button
-                  label={t('trackingMap.actions.decisionLog')}
-                  iconName="history"
-                  onClick={() => drawer.open(buildDecisionTrailDrawerSpec(item.row, 'shipment', undefined, t))}
-                />
-              ),
-            }),
-        },
-        item.id,
-        { fallbackShipment: item.row as Record<string, unknown> },
-        t,
-      );
-    } catch {
-      pushToast(t('trackingMap.toast.openFailed'), 'danger');
-    }
+    openShipmentContextDrawer(
+      {
+        open: (spec) =>
+          drawer.open({
+            ...spec,
+            footer: (
+              <Button
+                label={t('trackingMap.actions.decisionLog')}
+                iconName="history"
+                onClick={() => drawer.open(buildDecisionTrailDrawerSpec(item.row, 'shipment', undefined, t))}
+              />
+            ),
+          }),
+      },
+      item.id,
+      { fallbackShipment: item.row as Record<string, unknown> },
+      t,
+    );
   }
 
   function toggleGroup(group: StatusGroup) {
@@ -488,11 +483,11 @@ export function TrackingMapModule() {
                       data-status-group={pin.group}
                       className="tracking-map-pin"
                       transform={`translate(${pin.x} ${pin.y})`}
-                      onClick={() => void openShipment(pin)}
+                      onClick={() => openShipment(pin)}
                       onKeyDown={(event) => {
                         if (event.key !== 'Enter' && event.key !== ' ') return;
                         event.preventDefault();
-                        void openShipment(pin);
+                        openShipment(pin);
                       }}
                     >
                       <title>{name}</title>
@@ -646,7 +641,7 @@ export function TrackingMapModule() {
             key={`${needle}|${typeof listMode === 'string' ? listMode : 'place'}|${STATUS_GROUPS.filter((group) => hidden.has(group)).join()}`}
             items={listItems}
             selectedId={selectedId}
-            onOpen={(item) => void openShipment(item)}
+            onOpen={(item) => openShipment(item)}
             emptyLabel={t(needle ? 'trackingMap.emptySearch' : 'trackingMap.emptyView')}
           />
           {tracked.hasMore ? (

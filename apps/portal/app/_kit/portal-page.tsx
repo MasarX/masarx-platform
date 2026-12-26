@@ -26,6 +26,7 @@ export function portalPage<P = DefaultPageProps>(
         value={{
           basePath: context.safeBasePath ?? "",
           timeZone,
+          userId: me?.user?.id ?? context.sessionUserId,
           organization: me?.org ? { id: me.org.id, name: me.org.name ?? null } : null,
           scopeType: scope.scopeType ?? null,
           scopeId: scope.scopeId ?? null,

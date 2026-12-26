@@ -55,6 +55,26 @@ describe('auth-email-url policy helpers', () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  test('reports open sign-up and password changes without a recent sign-in, without failing', () => {
+    const url = 'https://console.example.test/auth/callback';
+    const evaluate = (settings) => evaluateAuthEmailUrlConfig({
+      policy: { environment: 'dev', site_url: url, additional_redirect_urls: [url], banned_redirect_hosts: ['localhost'] },
+      actual: { site_url: url, uri_allow_list: url, ...settings },
+    });
+    const safe = evaluate({ disable_signup: true, security_update_password_require_reauthentication: true });
+    expect(safe.warnings).toEqual([]);
+    expect(safe.actual).toMatchObject({ disable_signup: true, require_reauthentication_for_password_change: true });
+
+    for (const settings of [{}, { disable_signup: false, security_update_password_require_reauthentication: false }]) {
+      const open = evaluate(settings);
+      expect(open.ok).toBe(true);
+      expect(open.warnings).toEqual([
+        expect.stringContaining('disable_signup'),
+        expect.stringContaining('security_update_password_require_reauthentication'),
+      ]);
+    }
+  });
+
   test('evaluateAuthEmailUrlConfig fails on localhost drift and missing required redirect', () => {
     const result = evaluateAuthEmailUrlConfig({
       policy: {

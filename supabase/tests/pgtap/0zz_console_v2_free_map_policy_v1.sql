@@ -234,15 +234,14 @@ SELECT ok(
 );
 
 SELECT ok(
-  EXISTS (
+  EXISTS (SELECT 1 FROM public.organizations)
+  AND NOT EXISTS (
     SELECT 1
-    FROM public.settings_versions
-    WHERE category = 'map_policy'
-      AND scope_type = 'tenant'
-      AND effective_until IS NULL
-      AND value #>> '{tile_provider,provider}' = 'openstreetmap'
+    FROM public.organizations o
+    WHERE public.resolve_settings('map_policy', 'tenant', o.id) #>> '{tile_provider,provider}'
+      IS DISTINCT FROM 'openstreetmap'
   ),
-  'tenant map_policy rows inherit the free/open map provider'
+  'tenants inherit the free/open map provider'
 );
 
 SELECT * FROM finish();

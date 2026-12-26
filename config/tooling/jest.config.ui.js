@@ -57,6 +57,8 @@ module.exports = {
     "\\.(css|less|scss|sass)$": "<rootDir>/tests/ui/__mocks__/style.ts",
     "^next/cache$": "<rootDir>/tests/ui/__mocks__/next-cache.ts",
     "^next-intl$": "<rootDir>/tests/ui/__mocks__/next-intl.tsx",
+    // Tests render the sign-in form at once; in the apps its code loads only when the form shows.
+    "^\\./auth-sign-in-lazy$": "<rootDir>/packages/ui/src/auth-sign-in.tsx",
     "^server-only$": "<rootDir>/tests/ui/__mocks__/server-only.ts",
     ...(Object.keys(tsPaths).length
       ? pathsToModuleNameMapper(tsPaths, { prefix: "<rootDir>/" })

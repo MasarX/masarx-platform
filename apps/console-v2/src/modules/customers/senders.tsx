@@ -29,7 +29,7 @@ import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { readUrlParam, useUrlSource } from '@/lib/url-params';
 import { englishT, englishTCount, fill, useFmtNumber, useT, useTCount, type Translate } from '@/lib/i18n';
 import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { useFmtDate } from './customer-dates';
 import { ViewTabs } from './view-tabs';
 import { RelatedShipmentsPanel, type CustomerRelatedShipmentRow } from './related-shipments';

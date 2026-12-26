@@ -25,6 +25,7 @@
 // toast-only reversal simulations stay absent.
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { toCsvRow } from '@masarx/ui/csv';
 import { Button } from '@/components/Button';
 import { ScopePill } from '@/components/ScopePill';
 import { PageHeader } from '@/components/PageHeader';
@@ -264,23 +265,18 @@ export function LedgerModule() {
       return;
     }
     const header = ['id', 'occurred_at', 'account_id', 'direction', 'amount', 'event_type', 'batch_id'];
-    const escape = (v: unknown): string => {
-      const s = v == null ? '' : String(v);
-      if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-      return s;
-    };
     const lines = [
-      header.join(','),
+      toCsvRow(header),
       ...selected.map((r) =>
-        [
-          escape(r.id),
-          escape(r.occurred_at),
-          escape(r.account_id),
-          escape(r.direction),
-          escape(r.amount),
-          escape(r.event_type ?? ''),
-          escape(batchIdOf(r) ?? ''),
-        ].join(','),
+        toCsvRow([
+          r.id,
+          r.occurred_at,
+          r.account_id,
+          r.direction,
+          r.amount,
+          r.event_type ?? '',
+          batchIdOf(r) ?? '',
+        ]),
       ),
     ];
     const csv = lines.join('\n');

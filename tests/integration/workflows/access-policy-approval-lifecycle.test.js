@@ -109,7 +109,7 @@ async function readRequesterRuntimeEffect({
 function expectRequesterRuntimeEffect(snapshot, expectedAllowed) {
   expect(snapshot.navigationItemFound).toBe(true);
   expect(snapshot.navigationLabel).toBe(EFFECT_NAVIGATION_LABEL);
-  expect(snapshot.navigationHref).toBe('/portal/resources/manual_review_tasks');
+  expect(snapshot.navigationHref).toBe('/portal/workflows/queue');
   expect(snapshot.capabilityAllowed).toBe(expectedAllowed);
 
   if (expectedAllowed) {

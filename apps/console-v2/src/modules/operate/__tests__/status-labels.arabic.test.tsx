@@ -52,7 +52,6 @@ describe('dispatch context drawer', () => {
           fallback={row as never}
           runs={[]}
           activeRun={undefined}
-          stops={[]}
           activeStops={[]}
           activeBasketItems={[]}
           activeShipmentCodById={new Map()}

@@ -85,7 +85,10 @@ export async function POST(request: Request) {
     },
   });
   if (prepareError) return response(prepareError.code === "22023" ? 400 : 403, {
-    ok: false, code: "invite_not_authorized_or_conflicting", request_id: requestId,
+    ok: false,
+    code: prepareError.message === "organization_sign_in:email_domain_not_allowed"
+      ? "email_domain_not_allowed" : "invite_not_authorized_or_conflicting",
+    request_id: requestId,
   });
 
   let admin: ReturnType<typeof createTenantUserInviteProviderClient> | null = null;

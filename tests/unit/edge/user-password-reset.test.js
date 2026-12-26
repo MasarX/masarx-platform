@@ -1,0 +1,124 @@
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const ts = require('typescript');
+
+const functionsRoot = path.resolve(__dirname, '../../../supabase/functions');
+const compiled = ts.transpileModule(fs.readFileSync(path.join(functionsRoot, 'user-password-reset/index.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+
+const target = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
+const redirect = 'https://console.example.test/auth/callback';
+const env = {
+  EDGE_SUPABASE_URL: 'https://db.example.test',
+  EDGE_SUPABASE_ANON_KEY: 'synthetic-anon',
+  EDGE_SUPABASE_SERVICE_ROLE_KEY: 'synthetic.service.key',
+};
+
+function load({ requestError = null, sendError = null, sendThrows = false, completeError = null } = {}) {
+  const calls = [];
+  let handler;
+  const createClient = (_url, key, config) => {
+    const who = key === env.EDGE_SUPABASE_SERVICE_ROLE_KEY ? 'service' : config.global.headers.Authorization;
+    return {
+      rpc: async (name, args) => {
+        calls.push([who, name, args]);
+        if (name === 'complete_password_reset_v1') return { error: completeError };
+        return requestError ? { error: requestError } : { data: {
+          ok: true, password_reset_intent_id: 'intent-1', email: 'person@example.test', sessions_ended: 2,
+        } };
+      },
+      auth: { resetPasswordForEmail: async (email, options) => {
+        calls.push([who, 'email', email, options]);
+        if (sendThrows) throw new Error('offline');
+        return { error: sendError };
+      } },
+    };
+  };
+  vm.runInNewContext(`(function(require,exports){${compiled}\n})`, {
+    Request, Response, URL, console: { error: () => {} }, Deno: { serve: (fn) => { handler = fn; } },
+  })((specifier) => {
+    if (specifier.startsWith('npm:')) return { createClient };
+    if (specifier === './_shared/mod.mjs') return {
+      logStructured: () => {},
+      extractToken: (req) => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
+      parseRequestBody: async (req) => ({ json: await req.json() }),
+      readEnv: (key) => env[key] || '',
+    };
+    if (specifier === './_shared/tenant_signup.ts') return {
+      normalizeHostedRedirectUrl: (value) => (value.startsWith('https://') ? value : ''),
+    };
+    throw new Error(`Unexpected import: ${specifier}`);
+  }, {});
+  const send = async (body, token = 'operator') => {
+    const response = await handler(new Request('https://edge.example.test/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    }));
+    return { status: response.status, body: await response.json() };
+  };
+  return { calls, send };
+}
+
+const valid = { target_user_id: target, reason: 'Lost laptop', redirect_to: redirect, email: 'attacker@example.test' };
+
+describe('user-password-reset', () => {
+  test('checks the operator first, then sends the email to the address the database returned', async () => {
+    const app = load();
+    const result = await app.send(valid);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ ok: true, email_sent: true, sessions_ended: 2, password_reset_intent_id: 'intent-1' });
+    expect(JSON.parse(JSON.stringify(app.calls))).toEqual([
+      ['Bearer operator', 'force_password_reset_v1', { p_args: { target_user_id: target, reason: 'Lost laptop' } }],
+      ['service', 'email', 'person@example.test', { redirectTo: redirect }],
+      ['service', 'complete_password_reset_v1', { p_intent_id: 'intent-1', p_email_sent: true, p_error_code: null }],
+    ]);
+  });
+
+  test.each([
+    ['42501', 403, 'password_reset_forbidden'],
+    ['PT429', 429, 'password_reset_rate_limited'],
+    ['PT401', 401, 'session_revoked'],
+    ['22023', 409, 'active_user_required'],
+  ])('refusal %s sends nothing and never uses the service key', async (code, status, expected) => {
+    const app = load({ requestError: { code } });
+    const result = await app.send(valid);
+    expect(result).toEqual({ status, body: { ok: false, error: { code: expected } } });
+    expect(app.calls).toHaveLength(1);
+  });
+
+  test.each([
+    [{ sendError: { code: 'over_email_send_rate_limit' } }, 'over_email_send_rate_limit'],
+    [{ sendError: { status: 500 } }, 'auth_500'],
+    [{ sendThrows: true }, 'auth_unavailable'],
+  ])('records and reports a failed email (%j)', async (options, errorCode) => {
+    const app = load(options);
+    const result = await app.send(valid);
+    expect(result.body).toMatchObject({ ok: true, email_sent: false, error_code: errorCode });
+    expect(app.calls.at(-1)[2]).toMatchObject({ p_email_sent: false, p_error_code: errorCode });
+  });
+
+  test('does not claim success when the result could not be recorded', async () => {
+    const result = await load({ completeError: { code: '23503' } }).send(valid);
+    expect(result).toEqual({ status: 502, body: { ok: false, error: { code: 'password_reset_not_recorded' } } });
+  });
+
+  test.each([
+    [{ ...valid, target_user_id: 'x' }, 400, 'target_user_id_required'],
+    [{ ...valid, reason: ' ' }, 400, 'reason_required'],
+    [{ ...valid, redirect_to: 'http://console.example.test/auth/callback' }, 400, 'invalid_redirect_to'],
+    [{ ...valid, redirect_to: 'https://console.example.test/elsewhere' }, 400, 'invalid_redirect_to'],
+  ])('refuses invalid input before any call (%j)', async (body, status, code) => {
+    const app = load();
+    expect(await app.send(body)).toEqual({ status, body: { ok: false, error: { code } } });
+    expect(app.calls).toEqual([]);
+  });
+
+  test('needs a bearer token', async () => {
+    const app = load();
+    expect((await app.send(valid, '')).status).toBe(401);
+    expect(app.calls).toEqual([]);
+  });
+});

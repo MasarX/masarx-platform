@@ -41,6 +41,31 @@ async function mockTracking(page: Page) {
 }
 
 for (const locale of ["en", "ar"] as const) {
+  test(`a lookup says it is working at once and does not move the page (${locale})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    await patchRuntimeConfig(page, { trackingEndpoint: LANDING_TRACKING_ENDPOINT_MOCK, turnstileSiteKey: "" });
+    await mockTrackingEndpoint(page, async (route) => {
+      await held;
+      await routePayload({ ok: true, step: "verify", verification: { phone_digits: 3 } })(route);
+    });
+    await page.goto(`${locale === "ar" ? "/ar" : ""}/track/?motion=off`);
+    await page.evaluate(() => document.fonts.ready);
+    const card = page.locator('[data-track-stage="lookup"]');
+    const status = page.locator("[data-track-lookup-status]");
+    await page.locator('[data-track-lookup-form] input[name="reference"]').fill("TRK-2026-1274");
+    const before = await card.boundingBox();
+    await page.locator('[data-track-lookup-form] button[type="submit"]').click();
+    await expect(status).toHaveText(locale === "ar" ? "جارٍ تنفيذ طلبك..." : "Working on your request...");
+    await expect(status).toHaveAttribute("aria-live", "polite");
+    expect((await card.boundingBox())?.height).toBe(before?.height);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${locale}.png` });
+    answer();
+    await expect(page.locator('[data-track-stage="verify"]')).toBeVisible();
+    await expect(status).toBeEmpty();
+  });
+
   test(`stage changes move focus to the new stage heading (${locale})`, async ({ page }) => {
     await mockTracking(page);
     await page.goto(`${locale === "ar" ? "/ar" : ""}/track/?motion=off`);

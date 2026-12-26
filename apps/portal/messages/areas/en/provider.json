@@ -49,6 +49,7 @@
     "withdraw": "Withdraw"
   },
   "offer": {
+    "choose": "Choose",
     "title": "Your offer for {work}",
     "send": "Send offer",
     "price": "Price",
@@ -62,7 +63,7 @@
     "notes": "Notes on the terms",
     "wait": "Still loading. Try again in a moment.",
     "badPrice": "Type a price above zero.",
-    "badCurrency": "Type a three-letter currency, such as SAR.",
+    "badCurrency": "Choose a currency, or type its three-letter code.",
     "done": "Offer sent."
   },
   "withdraw": {

@@ -15,6 +15,7 @@
     "./auth-assurance": "./src/auth-assurance.ts",
     "./auth-errors": "./src/auth-errors.ts",
     "./auth-mfa": "./src/auth-mfa.tsx",
+    "./csv": "./src/csv.ts",
     "./label-designer": "./src/label-designer/index.ts",
     "./label-designer/asset-dropzone": "./src/label-designer/asset-dropzone.tsx",
     "./label-designer/asset-manager": "./src/label-designer/asset-manager.tsx",

@@ -94,9 +94,11 @@ describe("signInIfAuthRequired", () => {
 test("checks the expected scoped identity after signing in at the selected URL", async () => {
   const context = createLocator({ visible: false });
   const auth = createLocator({ visible: true });
+  const ready = createLocator({ waitForResolves: true });
   const page = createPage({
     '[data-testid="portal-context-unavailable"]': context,
     '[data-testid="portal-auth-required"]': auth,
+    '[data-testid="portal-auth-required"]:visible, [data-testid$="-context-unavailable"]:visible, [data-testid$="-app-shell-account-open"]:visible': ready,
   });
   const email = "portal-fixture@example.invalid";
   const password = "fixture-only";
@@ -105,6 +107,7 @@ test("checks the expected scoped identity after signing in at the selected URL",
   await ensureSignedInAtUrl({ page, baseUrl, authTestId: "portal-auth-required", email, password, scopeType: "client" });
 
   expect(page.goto).toHaveBeenCalledWith(baseUrl);
+  expect(ready.waitFor).toHaveBeenCalledTimes(1);
   expect(signInWithPassword).toHaveBeenCalledWith(page, email, password);
   expect(expectSignedIn).toHaveBeenCalledWith(page, email, "client");
 });

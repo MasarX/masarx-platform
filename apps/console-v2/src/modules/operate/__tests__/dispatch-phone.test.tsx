@@ -209,7 +209,27 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
   it('opens the tapped stop on the Stops tab when selecting a pin on the Map pane', async () => {
     const user = userEvent.setup();
     const realComplete = ds.ui_list_resource_complete;
-    vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
+    const realGet = ds.ui_get_resource_v1;
+    const shipments: Record<string, Record<string, unknown>> = {
+      shp_m1: {
+        id: 'shp_m1',
+        tracking_number: 'MX-MAP-001',
+        destination_address_id: 'addr_m1',
+        cod_amount: 100,
+      },
+      shp_m2: {
+        id: 'shp_m2',
+        tracking_number: 'MX-MAP-002',
+        destination_address_id: 'addr_m2',
+        cod_amount: 250,
+      },
+    };
+    vi.spyOn(ds, 'ui_get_resource_v1').mockImplementation(async (resource, id) =>
+      resource === 'shipments' && shipments[id]
+        ? shipments[id]
+        : realGet<Record<string, unknown>>(resource, id),
+    );
+    const listSpy = vi.spyOn(ds, 'ui_list_resource_complete').mockImplementation(async (resource, opts) => {
       if (resource === 'route_runs') {
         return {
           rows: [
@@ -242,25 +262,6 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
               shipment_id: 'shp_m2',
               sequence_order: 2,
               stop_kind: 'delivery',
-            },
-          ],
-          total: 2,
-        } as Awaited<ReturnType<typeof ds.ui_list_resource_complete>>;
-      }
-      if (resource === 'shipments') {
-        return {
-          rows: [
-            {
-              id: 'shp_m1',
-              tracking_number: 'MX-MAP-001',
-              destination_address_id: 'addr_m1',
-              cod_amount: 100,
-            },
-            {
-              id: 'shp_m2',
-              tracking_number: 'MX-MAP-002',
-              destination_address_id: 'addr_m2',
-              cod_amount: 250,
             },
           ],
           total: 2,
@@ -307,6 +308,11 @@ describe('Dispatch phone-width single-pane layout (#466)', () => {
     await user.click(screen.getByTestId('dispatch-phone-tab-map'));
     const pin2 = await screen.findByRole('button', { name: /#2 MX-MAP-002/ });
     await user.click(pin2);
+
+    // The page reads only the selected run's shipments, never the whole shipment list.
+    expect(
+      listSpy.mock.calls.filter(([resource, opts]) => resource === 'shipments' && !opts?.filter),
+    ).toEqual([]);
 
     expect(screen.getByTestId('dispatch-phone-tab-stops')).toHaveAttribute('aria-selected', 'true');
     const opened = screen

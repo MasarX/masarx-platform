@@ -11,6 +11,7 @@ import * as queries from '@/lib/queries';
 import type { AccessPolicyResolution } from '@/lib/queries';
 import arShell from '@/lib/seed-raw/i18n/areas/ar/shell';
 import enShell from '@/lib/seed-raw/i18n/areas/en/shell';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const SHELL_COPY = { en: enShell, ar: arShell };
 const VIEW_KEYS = ['rbac_roles', 'rbac_user_role_assignments', 'rbac_role_templates'];
@@ -74,7 +75,7 @@ function keyCells(pane: HTMLElement, key: string): HTMLElement[] {
 describe.each(['en', 'ar'] as const)('Access table search on role labels in %s (#2315)', (locale) => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    for (const key of VIEW_KEYS) localStorage.removeItem(`demo-v2.view.${key}`);
+    for (const key of VIEW_KEYS) localStorage.removeItem(ownViewKey(key));
     window.history.pushState(null, '', '/platform/access');
   });
 
@@ -122,7 +123,7 @@ describe.each(['en', 'ar'] as const)('Access table search on role labels in %s (
 
   it('applies a saved "contains" filter on the Name column to the shown label', async () => {
     localStorage.setItem(
-      'demo-v2.view.rbac_roles',
+      ownViewKey('rbac_roles'),
       JSON.stringify({
         activeViewId: 'default',
         views: {

@@ -37,10 +37,8 @@ describe("money labels", () => {
       expect(formatMoneyLabel(12.3456, "JPY", locale)).toBe(
         `${RLM}١٢${NBSP}JPY`,
       );
-      // A stop without a currency reads in SAR.
-      expect(formatMoneyLabel(12.5, null, locale)).toBe(
-        `${RLM}١٢٫٥٠${NBSP}SAR`,
-      );
+      // A stop without a currency shows the bare amount.
+      expect(formatMoneyLabel(12.5, null, locale)).toBe("١٢٫٥");
     },
   );
 

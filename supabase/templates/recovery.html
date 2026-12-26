@@ -15,8 +15,14 @@
     <p><a href="{{ .RedirectTo }}">Confirm your MasarX invitation</a></p>
     {{ else }}
     <h1>Reset your password</h1>
-    <p>Follow this link to choose a new password.</p>
+    <p>Follow this link to choose a new password. If an administrator reset your password, the old one no longer works.</p>
     <p><a href="{{ .ConfirmationURL }}">Reset password</a></p>
+    <div dir="rtl" lang="ar">
+    <h1>أعد تعيين كلمة مرورك</h1>
+    <p>افتح هذا الرابط لاختيار كلمة مرور جديدة. إذا أعاد مسؤول تعيين كلمة مرورك، فالكلمة القديمة لم تعد تعمل.</p>
+    <p><a href="{{ .ConfirmationURL }}">إعادة تعيين كلمة المرور</a></p>
+    <p>إذا لم تطلب هذه الرسالة، فيمكنك تجاهلها.</p>
+    </div>
     {{ end }}
     <p>If you did not request this email, you can ignore it.</p>
   </body>

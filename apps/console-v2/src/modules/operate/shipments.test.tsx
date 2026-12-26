@@ -27,6 +27,7 @@ import {
   resolveShipmentFocus,
   resolveShipmentListColumns,
 } from '@/modules/operate/shipments';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 async function findShipmentDataRow(): Promise<HTMLTableRowElement> {
   let row: HTMLTableRowElement | null = null;
@@ -43,7 +44,7 @@ describe('ShipmentsModule', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     clearToasts();
-    localStorage.removeItem('demo-v2.view.shipments');
+    localStorage.removeItem(ownViewKey('shipments'));
     window.history.pushState(null, '', '/operate/shipments');
   });
 

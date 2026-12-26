@@ -930,7 +930,7 @@ test('the Next.js Console build binds redirect origins to their own environments
   const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
   expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
   expect(env.CONSOLE_V2_ORIGIN).toBe(
-    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}",
+    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}",
   );
 });
 

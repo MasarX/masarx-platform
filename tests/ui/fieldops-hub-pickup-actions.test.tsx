@@ -20,6 +20,7 @@ const pickup = {
   phone: "••••",
   parcels: 1,
   codSar: 25,
+  codCurrency: "SAR",
   heldDays: 1,
   priority: "normal",
 } satisfies MobileV2HubPickupQueueItem;

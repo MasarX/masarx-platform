@@ -6,6 +6,7 @@ const {
   runConnectivitySmoke,
   shouldSyncTenantNotFoundOnPreviewEnv,
 } = require('./db-connect-smoke');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 
 const INVOKE_URL_KEYS = [
   'LABEL_PROVIDER_INVOKE_URL',
@@ -115,7 +116,7 @@ async function main() {
   };
 
   const candidate = await resolveDbCandidate();
-  const pool = new Pool({ connectionString: candidate.dsn });
+  const pool = new Pool(pgConnectionOptions(candidate.dsn));
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

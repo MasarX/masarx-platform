@@ -448,7 +448,8 @@ export async function submitMobileV2DriverSignup(input: {
     throw new Error(readErrorMessage(response.status, body));
   }
   const result = parseSignupResult(body);
-  if (!result.id || !result.applicationStatusToken) {
+  // The server gives no status token when the details match an earlier application, and does not say so.
+  if (!result.id) {
     throw new Error("driver_signup_readback_missing");
   }
   return result;

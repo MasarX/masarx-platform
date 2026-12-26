@@ -1720,10 +1720,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let body: JsonRecord = {};
   try {
-    const parsed = await parseRequestBody(req);
+    // A pasted API document or sample can be large.
+    const parsed = await parseRequestBody(req, { maxBytes: 5 * 1024 * 1024 });
     const record = asRecord(parsed?.json);
     body = record ?? {};
-  } catch {
+  } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return errorResponse(413, "edge.request.payload_too_large", "Request body too large", origin, correlationId, trace);
+    }
     return errorResponse(
       400,
       "edge.request.invalid_json",

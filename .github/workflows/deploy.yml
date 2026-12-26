@@ -715,7 +715,7 @@ jobs:
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
           SUPABASE_PROJECT_REF: ${{ inputs.mode != 'dry-run' && vars.SUPABASE_PROJECT_REF || '' }}
           API_GATEWAY_CORS_ALLOW_ORIGINS: ${{ vars.API_GATEWAY_CORS_ALLOW_ORIGINS }}
-          CONSOLE_WEBHOOK_TESTER_ORIGIN: ${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || '' }}
+          CONSOLE_WEBHOOK_TESTER_ORIGIN: ${{ (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || (env.DEPLOY_ENV == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}
           LABEL_RENDERER_CORS_ALLOW_ORIGINS: ${{ vars.LABEL_RENDERER_CORS_ALLOW_ORIGINS }}
           LANDING_CORS_ALLOW_ORIGINS: ${{ vars.LANDING_CORS_ALLOW_ORIGINS }}
           PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ${{ vars.PUBLIC_TRACKING_CORS_ALLOW_ORIGINS }}
@@ -816,6 +816,9 @@ jobs:
               echo "::warning::Could not write database apply evidence"
           fi
           rm -f "$deploy_temp/db-push.log"; rmdir "$deploy_temp"' EXIT
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            bash scripts/deploy/drain-pg-net.sh check
+          fi
           preapply_mode=executor
           if [[ "$DEPLOY_ENV" == dev ]]; then
             preapply_mode=screen
@@ -824,8 +827,11 @@ jobs:
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           apply_status=1
+          if [[ "$DEPLOY_ENV" == dev ]]; then
+            bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"
+          fi
           export NO_COLOR=1
-          "$cli" db push --linked --yes 2>&1 | tee "$deploy_temp/db-push.log" ||
+          "$cli" db push --linked --yes 2>&1 | tee -a "$deploy_temp/db-push.log" ||
             bash scripts/deploy/supabase-db-push.sh "$cli" "$deploy_temp/db-push.log" "${PIPESTATUS[@]}" 2>&1 | tee -a "$deploy_temp/db-push.log"
           apply_status=0
           apply_elapsed=$SECONDS
@@ -1163,7 +1169,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           NEXT_PUBLIC_APP_BASE_PATH: '/'
           CONSOLE_V2_LEGACY_REDIRECTS: ${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}
-          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}
+          CONSOLE_V2_ORIGIN: ${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node <<'NODE'

@@ -376,6 +376,8 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
 
     expect(screen.getByRole("button", { name: flowCopy.backToSignIn })).toBeTruthy();
 
+    // No organization yet, so no country code is assumed.
+    expect((screen.getByLabelText(signupCopy.phoneLabel) as HTMLInputElement).value).toBe("");
     fireEvent.change(screen.getByLabelText(signupCopy.phoneLabel), {
       target: { value: "+12025550123" },
     });
@@ -446,6 +448,22 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
       }
     },
   );
+
+  test.each([
+    ["en-SA", EN_STRINGS, false],
+    ["ar-SA", AR_STRINGS, true],
+  ] as const)("confirms an application without a status token in %s", async (locale, strings, assertNoLatin) => {
+    mockSubmitSignup.mockResolvedValueOnce({
+      id: "REQ-7001", status: "pending", deduped: false, dedupeReason: "", applicationStatusToken: "",
+    });
+    mockReadStatus.mockClear();
+
+    await completeSignupFlow(locale, assertNoLatin);
+    const copy = strings.driverSignupFlow;
+    expect(collectVisibleAndAccessibleText().join(" ")).toContain(copy.applicationReceived);
+    expect(screen.queryByRole("button", { name: copy.checkStatusA11y })).toBeNull();
+    expect(mockReadStatus).not.toHaveBeenCalled();
+  });
 
   test.each([
     ["en-SA", EN_STRINGS, false],

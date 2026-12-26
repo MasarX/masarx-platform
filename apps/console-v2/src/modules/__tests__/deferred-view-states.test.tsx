@@ -2,6 +2,9 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// These tests reset modules, and the shared palette mock would keep its first copy of the providers.
+vi.unmock('@/components/DeferredPalette');
+
 const locales = [
   {
     locale: 'en',

@@ -7,6 +7,7 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance-screens';
 import { SettlementsModule } from '../settlements';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 const realCompleteList = api.ui_list_resource_complete;
 const HOUR = 3_600_000;
@@ -44,7 +45,7 @@ const rows = [
 ];
 
 beforeEach(() => {
-  localStorage.removeItem('demo-v2.view.settlement_batches');
+  localStorage.removeItem(ownViewKey('settlement_batches'));
   vi.spyOn(api, 'ui_list_resource_complete').mockImplementation(async (resource, opts) =>
     resource === 'settlement_batches' || resource === 'settlement_batch_summary'
       ? { rows, total: rows.length }

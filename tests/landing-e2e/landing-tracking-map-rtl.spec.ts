@@ -44,6 +44,8 @@ async function openResults(page: Page, path: string) {
   await page.locator('[data-track-verify-form] input[name="phone_last3"]').fill("123");
   await page.locator('[data-track-verify-form] button[type="submit"]').click();
   await expect(page.locator('[data-track-stage="results"]')).toBeVisible();
+  // The map library loads only when the address panel opens.
+  expect(await page.evaluate(() => "L" in window)).toBe(false);
   await openTrackingChange(page, "location");
 }
 

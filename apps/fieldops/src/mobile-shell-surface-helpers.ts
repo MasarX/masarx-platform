@@ -15,13 +15,10 @@ import {
 
 type JsonRecord = Record<string, unknown>;
 
-// A stop record without a currency reads in this one.
-const DEFAULT_MONEY_CURRENCY = "SAR";
-
 /**
  * The one money label of a route stop or task ("SAR 12.50", "‏١٢٫٥٠ SAR"): the currency's ISO code
  * and its own minor units, with the display locale's digits (bare `ar` gives Arabic-Indic, #1761).
- * Pass the raw display locale. Null without a finite amount.
+ * Pass the raw display locale. Null without a finite amount; an amount without a currency shows none.
  */
 export function formatMoneyLabel(
   amount: number | null,
@@ -29,7 +26,7 @@ export function formatMoneyLabel(
   locale: string,
 ): string | null {
   if (amount == null || !Number.isFinite(amount)) return null;
-  return formatMobileV2CurrencyCompact(amount, currency ?? DEFAULT_MONEY_CURRENCY, {
+  return formatMobileV2CurrencyCompact(amount, currency, {
     currencyDisplay: "intl-code",
     grouped: false,
     locale,
@@ -110,7 +107,7 @@ export type SettlementSnapshot = {
   id: string;
   title: string | null;
   status: string;
-  currency: string;
+  currency: string | null;
   expected: number | null;
   counted: number | null;
   variance: number | null;
@@ -797,7 +794,7 @@ export function extractSettlementSnapshot(
   // The record's own title, or null; formatSettlementLabels owns the catalog fallback.
   const title = pickAnyTextFromRecords(records, ["title", "name", "label"]) ?? null;
   const status = pickAnyTextFromRecords(records, ["status", "state"]) ?? "open";
-  const currency = pickAnyTextFromRecords(records, ["currency", "currency_code"]) ?? "SAR";
+  const currency = pickAnyTextFromRecords(records, ["currency", "currency_code"]) ?? null;
 
   return {
     id,
@@ -812,9 +809,10 @@ export function extractSettlementSnapshot(
   };
 }
 
-/** A settlement amount as the legacy screens show it: code, then the locale's digits. */
-export function formatSettlementAmount(currency: string, value: number, locale: MobileLocaleMode): string {
-  const text = `${currency} ${formatMobileV2Amount(value, locale, { exact: true, useGrouping: false })}`;
+/** A settlement amount as the legacy screens show it: code when known, then the locale's digits. */
+export function formatSettlementAmount(currency: string | null, value: number, locale: MobileLocaleMode): string {
+  const amount = formatMobileV2Amount(value, locale, { exact: true, useGrouping: false });
+  const text = currency === null ? amount : `${currency} ${amount}`;
   return locale === "ar" ? isolateFieldOpsValue(text) : text;
 }
 

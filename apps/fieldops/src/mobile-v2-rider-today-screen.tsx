@@ -48,8 +48,8 @@ export interface MobileV2RiderTodayScreenProps {
   readonly shiftDuration: string;
   readonly active: MobileV2RiderTicket | null;
   readonly upcoming: ReadonlyArray<MobileV2RiderTicket>;
-  /** ISO currency code, defaults to "SAR". */
-  readonly currency?: string;
+  /** ISO currency code; amounts show without a currency when it is null or omitted. */
+  readonly currency?: string | null;
   readonly onNavigatePickup?: () => void;
   readonly style?: StyleProp<ViewStyle>;
 }
@@ -99,7 +99,7 @@ export function MobileV2RiderTodayScreen(
   const { locale, strings, num, fill } = useHkLocale(props.locale);
   const t = strings.riderToday;
   const text = hkText(theme);
-  const currency = props.currency ?? "SAR";
+  const currency = props.currency ?? null;
   const symbol = resolveMobileV2CurrencySymbol(currency);
   const shift = /^(\d+)h (\d+)m$/.exec(props.shiftDuration);
   const shiftTime = shift === null ? props.shiftDuration : formatMobileV2Eta(Number(shift[1]) * 60 + Number(shift[2]), locale);
@@ -114,7 +114,7 @@ export function MobileV2RiderTodayScreen(
             {/* One left-to-right run keeps the amount before the currency sign. */}
             <FxLtrText style={{ ...text.value, fontSize: 32, lineHeight: 40 }}>
               {num(props.earningsToday)}
-              <Text style={{ color: theme.muted, fontSize: 16 }}>{` ${symbol}`}</Text>
+              {symbol === "" ? null : <Text style={{ color: theme.muted, fontSize: 16 }}>{` ${symbol}`}</Text>}
             </FxLtrText>
             {props.shiftDuration === "" ? null : (
               <Text style={text.sub}>{fill(t.onlineFor, { time: shiftTime })}</Text>

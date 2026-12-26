@@ -54,10 +54,20 @@ export async function MarketplaceProviderWorkboardPage({
   const availabilityWindows = normalizeArray(workboardRecord?.availability_windows);
   const lookupValues = async (category: string) =>
     (await ui.listLookupValues?.(category)) ?? [];
-  const [currencies, serviceLevels, rateBases, identity] = await Promise.all([
+  // Only fills in a form, so a person who may not read the setting starts with an empty currency.
+  const organizationCurrency = async () => {
+    try {
+      const value = (await ui.settingValue("tenant_currency"))?.iso_code;
+      return typeof value === "string" ? value.trim() : "";
+    } catch {
+      return "";
+    }
+  };
+  const [currencies, serviceLevels, rateBases, ownCurrency, identity] = await Promise.all([
     lookupValues("currency"),
     lookupValues("service_level"),
     lookupValues("marketplace_rate_basis"),
+    organizationCurrency(),
     availabilityWindows.length ? readCapabilities(ui) : null,
   ]);
   const { locale } = getUiDefaults();
@@ -65,11 +75,11 @@ export async function MarketplaceProviderWorkboardPage({
   const availabilityTimeZone = me?.timezone ?? "UTC";
   const hasOfferLookups = currencies.length > 0 && serviceLevels.length > 0 && rateBases.length > 0;
 
-  function lookupSelect(name: string, label: string, rows: typeof currencies) {
+  function lookupSelect(name: string, label: string, rows: typeof currencies, preferred = "") {
     return {
       name, label, kind: "select" as const, required: true,
       options: rows.map(({ value, label }) => ({ value, label })),
-      defaultValue: (rows.find((row) => row.is_default) ?? rows[0])?.value,
+      defaultValue: (rows.find((row) => row.value === preferred) ?? rows.find((row) => row.is_default) ?? rows[0])?.value,
     };
   }
 
@@ -308,14 +318,14 @@ export async function MarketplaceProviderWorkboardPage({
                       { name: "message", label: t("fields.message"), kind: "textarea", rows: 3, placeholder: t("fields.messagePlaceholder") },
                       ...(hasOfferLookups ? [
                         { name: "pricing_amount", label: t("fields.amount"), kind: "text" as const, required: true },
-                        lookupSelect("pricing_currency", t("fields.currency"), currencies),
+                        lookupSelect("pricing_currency", t("fields.currency"), currencies, ownCurrency),
                         lookupSelect("rate_basis", t("fields.rateBasis"), rateBases),
                         lookupSelect("service_level", t("fields.serviceLevel"), serviceLevels),
                         { name: "proof_requirements", label: t("fields.proofRequirements"), kind: "textarea" as const },
                         { name: "terms_notes", label: t("fields.termsNotes"), kind: "textarea" as const },
                       ] : [
                         { name: "terms_json", label: t("fields.termsJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ service_level: "same_day" }) },
-                        { name: "pricing_json", label: t("fields.pricingJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ amount: 0, currency: "SAR" }) },
+                        { name: "pricing_json", label: t("fields.pricingJson"), kind: "textarea" as const, rows: 4, defaultValue: jsonTextareaValue({ amount: 0, currency: ownCurrency }) },
                       ]),
                     ]}
                   />

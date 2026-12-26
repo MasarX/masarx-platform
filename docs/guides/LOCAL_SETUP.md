@@ -22,6 +22,8 @@ The standalone local database scripts use a container name and ownership label d
 
 The `privileged_session_assurance` feature flag controls whether the Data API requires authenticator verification for privileged sessions. When enabled, sign in to Console V2, Console, or Portal, then use the setup QR code or manual key to add the account to an authenticator app. Enter the six-digit code to finish setup or verify a subsequent sign-in. The Supabase Auth [configuration](../../supabase/config.toml) sets the password minimum for new and changed passwords.
 
+Local Auth has public sign-up turned off. Create accounts with an invitation or the admin API; `auth.signUp` is refused.
+
 ## Authenticator rollout and rollback
 
 Keep the flag off until the updated frontends are deployed and hosted TOTP enrollment and verification are confirmed. Qualify privileged enrollment, repeat sign-in, ordinary sessions, invitation activation, and Edge requests on an isolated non-production target. Use the feature flag controls to activate and deactivate the requirement. This affects the Data API and the three associated table policies, including the UI executor. Verify Storage and Realtime separately.

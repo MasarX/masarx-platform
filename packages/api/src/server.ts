@@ -4,7 +4,7 @@ import {
   createServerClient,
   getVerifiedAccessToken,
 } from "@masarx/auth/server";
-import { createRpc, listUiLookupValues } from "./rpc";
+import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
@@ -338,6 +338,7 @@ const getUiServerClient = cache(() => {
   return {
     rpc,
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
+    settingValue: (category: string) => readUiSettingValue(rpc, category),
     me,
     onboardingReadiness,
     navigation,

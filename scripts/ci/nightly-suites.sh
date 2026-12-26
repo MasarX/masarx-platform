@@ -148,7 +148,15 @@ start_local_stack() {
   stack=$(mktemp -d) || return 1
   project=$(node scripts/ci/nightly-local.cjs prepare "$stack") || return 1
   node scripts/ci/nightly-local.cjs network "$network" || return 1
-  supabase --network-id "$network" start --workdir "$stack" -x studio,inbucket,logflare,vector || return
+  # Scheduled jobs start as soon as their migration lands, so one can deadlock with a later migration.
+  # The CLI then rolls back and stops the stack. Build it again once, and only for that error.
+  local code=0 start=(supabase --network-id "$network" start --workdir "$stack" -x studio,inbucket,logflare,vector)
+  "${start[@]}" 2>&1 | tee "$stack/start.log" || code=$?
+  if (( code != 0 )); then
+    grep -q 'SQLSTATE 40P01' "$stack/start.log" || return "$code"
+    supabase stop --workdir "$stack" --no-backup || return 1
+    "${start[@]}" || return
+  fi
   node scripts/ci/nightly-local.cjs bindings "$project" || return 1
   settings=$(supabase status --workdir "$stack" -o json | node scripts/ci/nightly-local.cjs env) || return 1
   while IFS= read -r setting; do export "$setting"; done <<< "$settings"

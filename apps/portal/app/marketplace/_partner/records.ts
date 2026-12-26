@@ -42,7 +42,10 @@ export const OPEN_REQUEST = ["published", "negotiation"];
 
 export type Price = { amount: number; currency: string; basis: string };
 
-/** The agreed amount, looked up in the order the server uses when it records the payment. */
+/**
+ * The agreed amount, looked up in the order the server uses when it records the payment. Two companies share this
+ * record, so a missing currency stays empty: either one's own default could be wrong for the other.
+ */
 export function agreedPrice(source: { offer?: unknown; award?: unknown; contract?: unknown; request?: unknown }): Price | null {
   const pricing = record(record(source.offer).pricing);
   const award = record(record(source.award).award_terms);
@@ -51,7 +54,7 @@ export function agreedPrice(source: { offer?: unknown; award?: unknown; contract
   const filled = (...values: unknown[]) => values.find((value) => value !== null && value !== undefined && value !== "");
   const amount = Number(filled(pricing.amount, award.amount, terms.amount, details.amount, details.budget_amount) ?? NaN);
   if (!Number.isFinite(amount)) return null;
-  const currency = String(filled(pricing.currency, award.currency, terms.currency, details.currency) ?? "SAR");
+  const currency = String(filled(pricing.currency, award.currency, terms.currency, details.currency) ?? "");
   return { amount, currency, basis: text(pricing.rate_basis) };
 }
 

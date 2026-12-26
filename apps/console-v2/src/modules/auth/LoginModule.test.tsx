@@ -117,7 +117,7 @@ describe('modules/auth/LoginModule', () => {
     await waitFor(() =>
       expect(authMocks.sendConsoleMagicLink).toHaveBeenCalledWith('ops@example.com'),
     );
-    expect(screen.getByRole('status')).toHaveTextContent(/email sign-in link sent/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/if this email has an account/i);
   });
 
   it('fails closed when console sign-in is not configured', () => {

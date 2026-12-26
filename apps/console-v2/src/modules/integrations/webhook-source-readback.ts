@@ -13,6 +13,8 @@ export interface ExpectedWebhookSourceReadback {
   hmac_enabled: boolean;
   hmac_auth_config_id?: string | null;
   hmac_header?: string | null;
+  hmac_timestamp_header?: string | null;
+  hmac_tolerance_seconds?: number | null;
 }
 
 export async function requireWebhookSourceReadback(args: {
@@ -66,6 +68,19 @@ export async function requireWebhookSourceReadback(args: {
     String(directory.hmac_header ?? '').trim() !== String(expected.hmac_header ?? '').trim()
   ) {
     mismatches.push('HMAC header');
+  }
+  if (
+    expected.hmac_enabled &&
+    String(directory.hmac_timestamp_header ?? '').trim() !== String(expected.hmac_timestamp_header ?? '').trim().toLowerCase()
+  ) {
+    mismatches.push('timestamp header');
+  }
+  if (
+    expected.hmac_enabled &&
+    expected.hmac_timestamp_header &&
+    Number(directory.hmac_tolerance_seconds) !== Number(expected.hmac_tolerance_seconds)
+  ) {
+    mismatches.push('timestamp tolerance');
   }
   if (mismatches.length) {
     throw new Error(`Webhook source readback mismatch: ${mismatches.join(', ')}.`);

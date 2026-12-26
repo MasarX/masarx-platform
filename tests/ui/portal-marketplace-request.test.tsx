@@ -113,6 +113,7 @@ function show(
         <PortalContextProvider
           value={{
             basePath: "/portal",
+            userId: "user-1",
             timeZone: "UTC",
             organization: { id: organization, name: "Najd" },
             scopeType: null,
@@ -299,6 +300,7 @@ describe("Arabic lists", () => {
             <PortalContextProvider
               value={{
                 basePath: "/portal",
+                userId: "user-1",
                 timeZone: "UTC",
                 organization: null,
                 scopeType: null,

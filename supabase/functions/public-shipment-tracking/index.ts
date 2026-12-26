@@ -44,7 +44,7 @@ const isJwtLike = (value: string): boolean => String(value || "").trim().split("
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const mapRpcErrorToStatus = (code: string): number => {
@@ -137,6 +137,7 @@ const verifyTurnstile = async (
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: body.toString(),
+    signal: AbortSignal.timeout(5000),
   });
 
   const data = response.ok ? await response.json().catch(() => null) : null;
@@ -288,8 +289,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: JsonRecord;
   try {
-    payload = (await parseRequestBody(req)).json as JsonRecord;
-  } catch {
+    payload = (await parseRequestBody(req, { maxBytes: 64 * 1024 })).json as JsonRecord;
+  } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return reportInternalError(413, "payload_too_large", "Request body too large");
+    }
     // Parser errors can quote the undecoded request body.
     return reportInternalError(400, "invalid_json", "Invalid JSON payload");
   }

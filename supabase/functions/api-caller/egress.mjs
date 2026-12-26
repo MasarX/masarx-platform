@@ -420,6 +420,11 @@ export const executeBoundedEgress = async ({
         currentHeaders.delete("content-length");
         currentHeaders.delete("content-type");
       }
+      // 307 and 308 repeat the body. The new origin was never meant to receive it.
+      if (nextUrl.origin !== currentUrl.origin && currentBody != null && currentMethod !== "GET" && currentMethod !== "HEAD") {
+        await response.body?.cancel("cross_origin_body_redirect");
+        throw new EgressPolicyError("Egress policy violation: cross-origin redirect would resend the request body");
+      }
       await response.body?.cancel("redirect_followed");
       currentUrl = nextUrl;
     }
