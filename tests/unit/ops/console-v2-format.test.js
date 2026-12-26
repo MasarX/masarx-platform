@@ -128,6 +128,15 @@ function installDispatcher() {
     write(file, fs.readFileSync(path.join(root, file)));
   }
   write('eslint.config.mjs', fs.readFileSync(path.join(root, 'eslint.config.mjs')));
+  for (const name of ['package.json', 'eslint.config.js', 'eslint.component-timeouts.config.js',
+    'eslint-rules/no-untracked-component-timeout.cjs']) {
+    const file = `apps/console-v2/${name}`;
+    write(file, fs.readFileSync(path.join(root, file)));
+  }
+  const modules = 'apps/console-v2/node_modules';
+  if (fs.existsSync(path.join(root, modules))) {
+    fs.symlinkSync(path.join(root, modules), path.join(fixture, modules), 'junction');
+  }
   for (const name of ['eslint.fieldops.js', 'eslint-plugin-fieldops']) {
     const file = `config/tooling/${name}`;
     fs.cpSync(path.join(root, file), path.join(fixture, file), { recursive: true });
@@ -159,7 +168,7 @@ test('diff and app commands share all four Prettier targets and preserve the bas
   expect(fs.readFileSync(path.join(fixture, 'apps/console-v2/src/other.js'), 'utf8')).toBe(unformatted);
 });
 
-test('changed Next files use root ESLint, respect ignores and exclude other apps', () => {
+test('changed Next files use root ESLint, respect ignores and isolate other app rules', () => {
   installDispatcher();
   const bad = "require('node:path');\n";
   write('apps/console/unchanged.ts', bad);
@@ -181,6 +190,45 @@ test('changed Next files use root ESLint, respect ignores and exclude other apps
   expect(result.stdout).toContain('@typescript-eslint/no-require-imports');
   for (const app of ['console', 'portal']) expect(result.stdout).toContain(path.join(app, 'app', 'page [id].tsx'));
   expect(result.stdout).not.toMatch(/generated|unchanged|unlinted/);
+});
+
+test('the PR dispatcher rejects V2 errors and FieldOps token warnings without a formatting failure', () => {
+  installDispatcher();
+  const base = commit('base');
+  write(source, 'export function render() {\n  useState();\n}\n');
+  write('apps/fieldops/App.tsx', "export const style = { color: '#abc', padding: 7, fontSize: 15 };\n");
+  commit('new violations');
+  const result = dispatch(['--base', base, '--head', 'HEAD']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).not.toContain('Prettier');
+  expect(result.stdout).toContain('react-hooks/rules-of-hooks');
+  for (const rule of ['no-hex-color-outside-theme', 'no-spacing-literal-off-ramp', 'no-raw-typography-literals']) {
+    expect(result.stdout).toContain(`fieldops/${rule}`);
+  }
+});
+
+test('warning counts shrink with the pinned base and cannot move between rules or paths', () => {
+  installDispatcher();
+  const file = 'apps/fieldops/src/card.tsx';
+  const one = "export const color = '#abc';\n";
+  const two = one + "export const other = '#def';\n";
+  write(file, two);
+  const base = commit('two warnings');
+  write(file, one);
+  const reduced = commit('one warning');
+  expect(dispatch(['--base', base, '--head', reduced]).status).toBe(0);
+  write(file, two);
+  commit('regression');
+  const growth = dispatch(['--base', reduced, '--head', 'HEAD']);
+  expect(growth.status).toBe(1);
+  expect(growth.stdout).toContain('fieldops/no-hex-color-outside-theme');
+  write(file, 'export const style = { padding: 7 };\n');
+  write('apps/fieldops/src/other.tsx', one);
+  commit('different rule and new path');
+  const moved = dispatch(['--base', base, '--head', 'HEAD']);
+  expect(moved.status).toBe(1);
+  expect(moved.stdout).toContain('fieldops/no-spacing-literal-off-ramp');
+  expect(moved.stdout).toContain('fieldops/no-hex-color-outside-theme');
 });
 
 test('a root config change lints both apps in full', () => {
