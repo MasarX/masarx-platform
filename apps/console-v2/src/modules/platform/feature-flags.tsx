@@ -15,17 +15,17 @@
 //     shared `<Button capability={CAP.FEATURE_FLAGS_WRITE}>`. Buttons disabled +
 //     CapabilityLock chip surfaces when the role lacks the capability — no
 //     inline gate code in this module.
-//   - Per-scope overrides come from `targeting.scopes` (LaunchDarkly Targeting
-//     / Unleash Strategies parity); when missing, the LadderViz still resolves
-//     a synthetic global-only step so the ladder is never empty.
+//   - Who gets a flag is decided by public.feature_flag_matches_v1: off means
+//     off for everyone, then the closest chosen group in `targeting.scopes`
+//     wins, then `rollout_percentage` picks whole organizations.
 //
 // Operator UX:
 //   - KPI strip and matching tabs: all / rolling out / on / off / stopped.
 //   - Page-header actions: "New flag" + "Bulk toggle" (both capability-gated).
 //   - DataTable columns: plain name with the key under it, who it is on for,
 //     state, owners, last change. "Stopped" always wins over the stored status.
-//   - Editor drawer (5 tabs): Rollout · Who gets it (LadderViz + per-scope
-//     toggle + rollout slider) · History · Emergency stop · Details.
+//   - Editor drawer (5 tabs): Rollout (on or off, share of organizations) ·
+//     Who gets it (LadderViz + chosen groups + pages) · History · Emergency stop · Details.
 
 import { useId, useMemo, useState } from 'react';
 import { Button } from '@/components/Button';
@@ -35,6 +35,7 @@ import { Icon } from '@/components/Icon';
 import { KPICard } from '@/components/KPICard';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
 import { LadderViz } from '@/components/LadderViz';
+import { ReferencePicker } from '@/components/ReferencePicker';
 import { PageHeader } from '@/components/PageHeader';
 import { ScopePill } from '@/components/ScopePill';
 import { StateView } from '@/components/StateView';
@@ -54,30 +55,26 @@ import {
   useUpdateFeatureFlag,
   useEngageKillSwitch,
   useReleaseKillSwitch,
+  useToggleFeatureFlag,
   useSetRollout,
   useBulkToggleFeatureFlags,
   useResolveSettings,
 } from '@/lib/queries';
-import { useCapability, useIdentity } from '@/lib/identity';
+import { useCapability } from '@/lib/identity';
+import { ROUTE_TITLES } from '@/lib/route-meta';
 import { CAP } from '@/lib/capabilities';
 import { lookupRow } from '@/lib/api';
-import type { Scope, ScopeType, SettingsResolution } from '@/types/domain';
+import type { ScopeType, SettingsResolution } from '@/types/domain';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { ToolTabPanel, ToolTabs } from './tool-tabs';
 
 type SettingsResolutionStep = SettingsResolution['ladder_path'][number];
 
-// W-Cycle-E (P2 #7) — resolves the canonical scope identifier for a given
-// ladder tier from the active identity scope chain. Replaces the prior
-// hardcoded global/tenant/client/sender ternary cascade — the lookup is
-// now driven by the `Scope` keyset (which itself mirrors
-// `scope_type_registry`), so adding a new tier (source/resource/...)
-// requires no module-side change.
-function resolveScopeId(scopeType: string, scope: Scope): string {
-  if (scopeType === 'global') return 'global';
-  const target = (scope as Record<string, { id?: string } | undefined>)[scopeType];
-  return target?.id ?? '';
-}
+/** The list each kind of group is picked from. A kind without a list here cannot be chosen by name. */
+const GROUP_RESOURCES: Record<string, string> = { tenant: 'organizations', client: 'clients', sender: 'senders' };
+
+/** Pages a flag can keep off. The dashboard and the releases page are always there. */
+const FLAG_SCREENS = Object.keys(ROUTE_TITLES).filter((path) => path !== '/' && path !== '/platform/releases');
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -91,7 +88,7 @@ function resolveScopeId(scopeType: string, scope: Scope): string {
 //   • initcap(replace(name, '_', ' '))           → label (humanized)
 //   • CASE on (enabled, rollout_percentage)      → status ('on'/'off'/'percentage')
 //   • jsonb_build_object('summary','scopes')     → targeting
-//   • NOT enabled                                → kill_switch
+//   • NOT enabled AND stopped_at is set          → kill_switch
 //   • COALESCE(conditions->'owners', '[]')       → owners
 //   • updated_at                                 → last_updated_at
 //   • conditions->>'last_updated_by_user_id'     → last_updated_by_user_id
@@ -120,6 +117,8 @@ interface FeatureFlagScopeOverride {
 interface FeatureFlagTargeting {
   summary: string;
   scopes: FeatureFlagScopeOverride[];
+  /** Console pages that show only where the flag is on. */
+  screens?: string[];
 }
 
 interface FeatureFlag extends Record<string, unknown> {
@@ -132,7 +131,7 @@ interface FeatureFlag extends Record<string, unknown> {
   targeting: FeatureFlagTargeting;     // SSOT: v_feature_flag_summary.targeting (jsonb_build_object)
   scope_type: string;                  // SSOT: feature_flags.scope_type (any registered ladder tier; widened from literal union — P1 #3)
   scope_id: string;                    // SSOT: feature_flags.scope_id
-  kill_switch: boolean;                // SSOT: v_feature_flag_summary.kill_switch (NOT enabled)
+  kill_switch: boolean;                // SSOT: v_feature_flag_summary.kill_switch (stopped, not just off)
   owners?: string[];                   // SSOT: v_feature_flag_summary.owners (conditions->'owners')
   last_updated_at?: string;            // SSOT: v_feature_flag_summary.last_updated_at (= updated_at)
   last_updated_by_user_id?: string;    // SSOT: v_feature_flag_summary.last_updated_by_user_id
@@ -176,20 +175,26 @@ function flagView(flag: FeatureFlag): FlagView | null {
   return null;
 }
 
-/** Who the flag is on for, from its status and its enabled per-scope rows. */
+/** Who the flag is on for, from its status and its chosen groups. */
 function reachText(flag: FeatureFlag, t: Translate, fmtNumber: (n: number, opts?: Intl.NumberFormatOptions) => string): string {
   const view = flagView(flag);
   if (view === 'stopped') return t('platformFeatureFlags.reach.nobody');
-  const groups = (flag.targeting?.scopes ?? [])
-    .filter((scope) => scope.enabled && scope.scope_type !== 'global')
-    .map((scope) =>
-      fill(t('platformFeatureFlags.reach.group'), {
-        group: scopeName(scope.scope_type, t),
-        percent: fmtNumber(scope.rollout_pct / 100, { style: 'percent' }),
-      }),
-    );
-  const named = groups.join(' · ');
-  if (view === 'off') return named || t('platformFeatureFlags.reach.nobody');
+  if (view === 'off') return t('platformFeatureFlags.reach.nobody');
+  const chosen = new Map<string, FeatureFlagScopeOverride[]>();
+  for (const scope of flag.targeting?.scopes ?? []) {
+    if (!scope.enabled || scope.rollout_pct <= 0 || scope.scope_type === 'global') continue;
+    chosen.set(scope.scope_type, [...(chosen.get(scope.scope_type) ?? []), scope]);
+  }
+  const named = [...chosen]
+    .map(([type, rows]) =>
+      rows.length > 1
+        ? fill(t('platformFeatureFlags.reach.groups'), { group: scopeName(type, t), count: fmtNumber(rows.length) })
+        : fill(t('platformFeatureFlags.reach.group'), {
+            group: scopeName(type, t),
+            percent: fmtNumber((rows[0]?.rollout_pct ?? 0) / 100, { style: 'percent' }),
+          }),
+    )
+    .join(' · ');
   // A flag that belongs to one tenant, client or sender never reaches everyone.
   if (flag.scope_type !== 'global') {
     return (
@@ -200,6 +205,7 @@ function reachText(flag: FeatureFlag, t: Translate, fmtNumber: (n: number, opts?
       })
     );
   }
+  if (flag.rollout_percentage <= 0) return named || t('platformFeatureFlags.reach.nobody');
   const base =
     view === 'rollout'
       ? fill(t('platformFeatureFlags.reach.percent'), {
@@ -236,7 +242,12 @@ function buildLadderResolution(
   completePct: number,
   t: Translate,
 ): SettingsResolution {
-  const scopes = flag.targeting?.scopes ?? [];
+  // Everyone's step is the rollout share, and only while the flag is on.
+  const isOn = flagView(flag) === 'on' || flagView(flag) === 'rollout';
+  const scopes: FeatureFlagScopeOverride[] = [
+    { scope_type: 'global', scope_id: 'global', enabled: isOn && flag.rollout_percentage > 0, rollout_pct: flag.rollout_percentage },
+    ...(flag.targeting?.scopes ?? []).filter((scope) => scope.scope_type !== 'global'),
+  ];
   // W34c — order derives from canonical `scope_type_registry.ladder_rank`
   // (passed in via `scopeRankByType`). No inline `['global','tenant',...]`
   // literal; if the registry is empty we render an empty ladder rather than
@@ -251,19 +262,22 @@ function buildLadderResolution(
   // step=10 increments (Global 0 < Tenant 10 < Client 20 < Sender 30), so we
   // surface that directly — no synthetic rank inversion.
   const ladder_path: SettingsResolutionStep[] = order.map((scopeType) => {
-    const row = scopes.find((s) => s.scope_type === scopeType);
+    const rows = scopes.filter((s) => s.scope_type === scopeType);
+    const row = rows[0];
     return {
       rank: scopeRankByType[scopeType] ?? 0,
       scope_type: scopeType as ScopeType,
       scope_id: row?.scope_id ?? null,
       has_value: !!row,
-      value: row
+      value: rows.length > 1
+        ? fill(t('platformFeatureFlags.reach.groups'), { group: scopeName(scopeType, t), count: String(rows.length) })
+        : row
         ? row.enabled
           ? row.rollout_pct >= completePct
             ? t('platformFeatureFlags.statuses.on')
             : row.rollout_pct > 0
               ? `${row.rollout_pct}%`
-              : t('platformFeatureFlags.statuses.on')
+              : t('platformFeatureFlags.statuses.off')
           : t('platformFeatureFlags.statuses.off')
         : undefined,
     };
@@ -365,6 +379,177 @@ function editorTabs(t: Translate) {
 
 type TabKey = ReturnType<typeof editorTabs>[number]['id'];
 
+interface GroupRow extends Record<string, unknown> {
+  id: string;
+  name?: string | null;
+}
+
+/** The tenants, clients or senders that get their own setting, picked by name. */
+function ChosenGroups({
+  scopeType,
+  scopes,
+  canWrite,
+  onChange,
+}: {
+  scopeType: string;
+  scopes: FeatureFlagScopeOverride[];
+  canWrite: boolean;
+  onChange: (next: FeatureFlagScopeOverride[]) => void;
+}) {
+  const { t, fmtNumber } = useI18n();
+  const [picking, setPicking] = useState(false);
+  const groupsQuery = useResourceList<GroupRow>(GROUP_RESOURCES[scopeType] ?? '', {
+    page_size: 1000,
+    sort: { key: 'name', dir: 'asc' },
+  });
+  const rows = groupsQuery.data?.rows ?? [];
+  const chosen = scopes.filter((scope) => scope.scope_type === scopeType);
+  const nameOf = (id: string) => rows.find((row) => row.id === id)?.name || id;
+  const patch = (id: string, change: Partial<FeatureFlagScopeOverride>) =>
+    onChange(scopes.map((scope) => (scope.scope_type === scopeType && scope.scope_id === id ? { ...scope, ...change } : scope)));
+  const group = scopeName(scopeType, t);
+
+  return (
+    <div className="card" style={{ padding: 10, display: 'grid', gap: 8 }} data-testid={`ff-targeting-scope-${scopeType}`}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <strong style={{ flex: 1 }}>{group}</strong>
+        <Button
+          label={fill(t('platformFeatureFlags.targets.add'), { group })}
+          iconName="plus"
+          kind="ghost"
+          size="sm"
+          disabled={!canWrite || groupsQuery.isLoading || groupsQuery.isError}
+          testId={`ff-targeting-add-${scopeType}`}
+          onClick={() => setPicking(true)}
+        />
+      </div>
+      {groupsQuery.isError ? (
+        <p className="state__hint" role="alert" style={{ margin: 0 }}>
+          {t('platformFeatureFlags.targets.failed')}{' '}
+          <Button label={t('common.retry')} kind="ghost" size="sm" onClick={() => void groupsQuery.refetch()} />
+        </p>
+      ) : null}
+      {chosen.map((scope) => {
+        const name = nameOf(scope.scope_id);
+        return (
+          <div key={scope.scope_id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <bdi style={{ flex: '1 1 140px', minWidth: 0, overflowWrap: 'anywhere' }}>{name}</bdi>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={scope.enabled}
+                disabled={!canWrite}
+                aria-label={fill(t('platformFeatureFlags.targets.onFor'), { name })}
+                data-testid={`ff-targeting-toggle-${scope.scope_id}`}
+                // Switching on with no share would reach nobody, so it starts at everyone in the group.
+                onChange={(e) => patch(scope.scope_id, { enabled: e.target.checked, rollout_pct: e.target.checked ? scope.rollout_pct || 100 : 0 })}
+              />
+              {t('platformFeatureFlags.editorDrawerBody.enabled')}
+            </label>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={scope.rollout_pct}
+              disabled={!canWrite || !scope.enabled}
+              aria-label={fill(t('platformFeatureFlags.editorDrawerBody.rolloutPercentage'), { value: name })}
+              data-testid={`ff-targeting-slider-${scope.scope_id}`}
+              onChange={(e) => patch(scope.scope_id, { rollout_pct: Number(e.target.value) })}
+              style={{ width: 120 }}
+            />
+            <bdi className="mono" style={{ fontSize: 11, minWidth: 36, textAlign: 'end' }}>
+              {fmtNumber(scope.rollout_pct / 100, { style: 'percent' })}
+            </bdi>
+            <Button
+              iconName="x"
+              kind="ghost"
+              size="sm"
+              ariaLabel={fill(t('platformFeatureFlags.targets.remove'), { name })}
+              disabled={!canWrite}
+              onClick={() => onChange(scopes.filter((other) => other !== scope))}
+            />
+          </div>
+        );
+      })}
+      {picking ? (
+        <ReferencePicker
+          open
+          title={fill(t('platformFeatureFlags.targets.add'), { group })}
+          source={{
+            kind: 'reference',
+            items: rows.filter((row) => !chosen.some((scope) => scope.scope_id === row.id)),
+            display: (row) => String(row.name || row.id),
+            value: (row) => row.id,
+            section: group,
+          }}
+          onClose={() => setPicking(false)}
+          onPick={(id) => {
+            setPicking(false);
+            if (typeof id === 'string') onChange([...scopes, { scope_type: scopeType, scope_id: id, enabled: true, rollout_pct: 100 }]);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** The console pages that show only where the flag is on. */
+function ChosenScreens({ screens, canWrite, onChange }: { screens: string[]; canWrite: boolean; onChange: (next: string[]) => void }) {
+  const { t } = useI18n();
+  const [picking, setPicking] = useState(false);
+  const titleOf = (path: string) => t(`routes.titles.${path}`, path);
+  return (
+    <div className="card" style={{ padding: 10, display: 'grid', gap: 8, marginTop: 14 }} data-testid="ff-screens">
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+        <strong style={{ flex: 1 }}>{t('platformFeatureFlags.screens.title')}</strong>
+        <Button
+          label={t('platformFeatureFlags.screens.add')}
+          iconName="plus"
+          kind="ghost"
+          size="sm"
+          disabled={!canWrite}
+          testId="ff-screens-add"
+          onClick={() => setPicking(true)}
+        />
+      </div>
+      <p className="state__hint" style={{ margin: 0 }}>{t('platformFeatureFlags.screens.hint')}</p>
+      {screens.map((path) => (
+        <div key={path} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>{titleOf(path)}</span>
+          <Button
+            iconName="x"
+            kind="ghost"
+            size="sm"
+            ariaLabel={fill(t('platformFeatureFlags.targets.remove'), { name: titleOf(path) })}
+            disabled={!canWrite}
+            onClick={() => onChange(screens.filter((other) => other !== path))}
+          />
+        </div>
+      ))}
+      {picking ? (
+        <ReferencePicker
+          open
+          title={t('platformFeatureFlags.screens.add')}
+          source={{
+            kind: 'reference',
+            items: FLAG_SCREENS.filter((path) => !screens.includes(path)).map((path) => ({ path })),
+            display: (row) => titleOf(String(row.path)),
+            value: (row) => row.path,
+            sub: (row) => String(row.path),
+            section: t('platformFeatureFlags.screens.title'),
+          }}
+          onClose={() => setPicking(false)}
+          onPick={(path) => {
+            setPicking(false);
+            if (typeof path === 'string') onChange([...screens, path]);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 interface EditorDrawerProps {
   flag: FeatureFlag;
   onClose: () => void;
@@ -375,18 +560,24 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
   const fieldId = useId();
   const { t, fmtDateTime, fmtNumber } = useI18n();
   const canWrite = useCapability(CAP.FEATURE_FLAGS_WRITE);
-  const { scope } = useIdentity();
   const [tab, setTab] = useState<TabKey>('rollout');
   const [stopReason, setStopReason] = useState('');
   const [killEngaged, setKillEngaged] = useState<boolean>(openedFlag.kill_switch);
-  // The panel holds the row it was opened with, so the stop state follows the last saved answer.
-  const flag = useMemo(() => ({ ...openedFlag, kill_switch: killEngaged }), [openedFlag, killEngaged]);
+  const [status, setStatus] = useState(openedFlag.status);
+  const [savedRollout, setSavedRollout] = useState(openedFlag.rollout_percentage ?? 0);
+  // The panel holds the row it was opened with, so its state follows the last saved answer.
+  const flag = useMemo<FeatureFlag>(
+    () => ({ ...openedFlag, kill_switch: killEngaged, status, rollout_percentage: savedRollout }),
+    [openedFlag, killEngaged, status, savedRollout],
+  );
+  const isOff = status === 'off';
   // CLAIM-PLATFORM-FF / Phase C6 — canonical write hooks. Each persist
   // routes the appropriate mutation through the swap-seam.
   const updateMutation = useUpdateFeatureFlag();
   const setRolloutMutation = useSetRollout();
   const engageKillMutation = useEngageKillSwitch();
   const releaseKillMutation = useReleaseKillSwitch();
+  const toggleMutation = useToggleFeatureFlag();
 
   // CLAIM-OBJECTIVES-LADDER (Phase G3) — `scope_type_registry.ladder_rank` is
   // the SSOT for override-precedence ordering (Global < Tenant < Client <
@@ -400,14 +591,33 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
       return acc;
     }, {});
   }, [scopeRegistryQuery.data]);
-  // Per-scope overrides — start from the canonical seed and let the operator
-  // toggle/slide. Mirrors LaunchDarkly's per-environment toggle UI.
+  // Chosen groups. Everyone else follows the rollout share.
   const initialScopes: FeatureFlagScopeOverride[] = useMemo(
-    () => flag.targeting?.scopes ?? [],
+    () => (flag.targeting?.scopes ?? []).filter((scope) => scope.scope_type !== 'global'),
     [flag.targeting?.scopes],
   );
   const [scopes, setScopes] = useState<FeatureFlagScopeOverride[]>(initialScopes);
+  const [screens, setScreens] = useState<string[]>(flag.targeting?.screens ?? []);
   const [rollout, setRollout] = useState<number>(flag.rollout_percentage ?? 0);
+
+  // The server answers with the state it saved: switching on brings back the share from before a stop.
+  const applySaved = (result: Record<string, unknown> | undefined, enabled: boolean) => {
+    const share = typeof result?.rollout_percentage === 'number' ? result.rollout_percentage : savedRollout;
+    setSavedRollout(share);
+    setRollout(share);
+    setStatus(!enabled ? 'off' : share >= completePct ? 'on' : 'percentage');
+  };
+  const toggle = () =>
+    toggleMutation.mutate(
+      { feature_flag_id: flag.id, enabled: isOff },
+      {
+        onSuccess: (result) => {
+          applySaved(result, isOff);
+          pushToast(fill(t(`platformFeatureFlags.done.${isOff ? 'turnedOn' : 'turnedOff'}`), { name: flag.label }), 'good');
+        },
+        onError: (err: Error) => pushToast(err.message, 'danger'),
+      },
+    );
 
   // Synthesize the ladder for the LadderViz from the LIVE editor state, not
   // the stale seed — that way operator edits flow into the visual immediately.
@@ -421,33 +631,10 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
     [flag, scopes, scopeRankByType, completePct, t],
   );
 
-  // Impact estimate — lightweight heuristic so the operator gets feedback as
-  // they slide the rollout bar. In production this would back onto the canonical
-  // `request_settings_change_v1` dry-run preview path.
-  // W-Cycle-E (P2 #7) — chip tone + label resolve through the canonical
-  // `scope_type` lookup metadata (`impact_tone` + `impact_label`), driven by
-  // the broadest enabled tier (lowest `scopeRankByType`). No inline ternary
-  // ladder over hardcoded global/tenant/client/sender literals.
-  const impactEstimate = useMemo(() => {
-    if (killEngaged) return { kind: 'danger' as ChipKind, label: t('platformFeatureFlags.editorDrawerBody.killEngaged0Sessions') };
-    const enabled = scopes.filter((s) => s.enabled);
-    if (enabled.length === 0) return { kind: 'neutral' as ChipKind, label: t('platformFeatureFlags.editorDrawerBody.n0SessionsAffected') };
-    // Pick the broadest enabled tier — lowest ladder_rank wins, mirroring the
-    // canonical override-ladder semantics (the registry orders Global=0 first).
-    const broadest = enabled
-      .slice()
-      .sort((a, b) => (scopeRankByType[a.scope_type] ?? 0) - (scopeRankByType[b.scope_type] ?? 0))[0];
-    const meta = (lookupRow('scope_type', broadest!.scope_type)?.metadata ?? {}) as {
-      impact_tone?: ChipKind;
-    };
-    return {
-      kind: (meta.impact_tone ?? 'neutral') as ChipKind,
-      label: fill(t('platformFeatureFlags.reach.estimate'), {
-        percent: fmtNumber(rollout / 100, { style: 'percent' }),
-        group: scopeName(broadest!.scope_type, t),
-      }),
-    };
-  }, [killEngaged, rollout, scopes, scopeRankByType, t, fmtNumber]);
+  const reach = useMemo(
+    () => reachText({ ...flag, rollout_percentage: rollout, targeting: { ...flag.targeting, scopes } }, t, fmtNumber),
+    [flag, rollout, scopes, t, fmtNumber],
+  );
 
   const profileRows: KvRow[] = useMemo(
     () => [
@@ -497,7 +684,7 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
     const onError = (err: Error) => pushToast(err.message, 'danger');
     if (label === 'update_targeting') {
       updateMutation.mutate(
-        { feature_flag_id: flag.id, targeting: { scopes } },
+        { feature_flag_id: flag.id, targeting: { scopes, screens } },
         { onSuccess, onError },
       );
     } else {
@@ -519,7 +706,21 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
           <StatusPill flag={flag} />
           <ScopePill scopeType={flag.scope_type} scopeId={flag.scope_id} />
           <span>{reachText(flag, t, fmtNumber)}</span>
+          <span style={{ flex: 1 }} />
+          {killEngaged ? null : (
+            <Button
+              label={t(isOff ? 'platformFeatureFlags.editorDrawerBody.turnOn' : 'platformFeatureFlags.editorDrawerBody.turnOff')}
+              kind="ghost"
+              capability={CAP.FEATURE_FLAGS_WRITE}
+              disabled={toggleMutation.isPending}
+              testId="ff-toggle"
+              onClick={toggle}
+            />
+          )}
         </div>
+        {isOff && !killEngaged ? (
+          <p className="state__hint" style={{ marginTop: 6 }}>{t('platformFeatureFlags.editorDrawerBody.offNote')}</p>
+        ) : null}
         {flag.description ? (
           <p className="state__hint" style={{ marginTop: 6 }}>
             <bdi>{flag.description}</bdi>
@@ -556,100 +757,22 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
             {t('platformFeatureFlags.editorDrawerBody.perScopeToggles')}
           </div>
           <div style={{ display: 'grid', gap: 8 }} data-testid="ff-targeting-scopes">
-            {/* W34c — targeting order derives from canonical
-                `scope_type_registry.ladder_rank` (Object.keys(scopeRankByType)
-                sorted ascending). No inline `['global','tenant','client','sender']`
-                literal. */}
-            {(Object.keys(scopeRankByType) as Array<FeatureFlagScopeOverride['scope_type']>)
-              .slice()
+            {/* W34c: order derives from canonical `scope_type_registry.ladder_rank`. */}
+            {Object.keys(scopeRankByType)
+              .filter((scopeType) => scopeType in GROUP_RESOURCES)
               .sort((a, b) => (scopeRankByType[a] ?? 0) - (scopeRankByType[b] ?? 0))
-              .map((scopeType) => {
-              const existing = scopes.find((s) => s.scope_type === scopeType);
-              const enabled = existing?.enabled ?? false;
-              const pct = existing?.rollout_pct ?? 0;
-              // No hardcoded tenant/client/sender placeholders. When no
-              // existing scope row applies, derive from the active identity
-              // scope (seed mode populates from seed.current_scope; live mode
-              // from IdentityProvider). Empty string when the level is not
-              // present in the active scope chain.
-              const scopeId = existing?.scope_id ?? resolveScopeId(scopeType, scope);
-              return (
-                <div
+              .map((scopeType) => (
+                <ChosenGroups
                   key={scopeType}
-                  className="card"
-                  style={{ padding: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}
-                  data-testid={`ff-targeting-scope-${scopeType}`}
-                >
-                  <ScopePill scopeType={scopeType} scopeId={scopeId} />
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>
-                    {scopeName(scopeType, t)}
-                  </span>
-                  <div style={{ flex: 1 }} />
-                  <label
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      fontSize: 12,
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      disabled={!canWrite}
-                      data-testid={`ff-targeting-toggle-${scopeType}`}
-                      onChange={(e) => {
-                        const next = e.target.checked;
-                        setScopes((cur) => {
-                          const without = cur.filter((s) => s.scope_type !== scopeType);
-                          return [
-                            ...without,
-                            {
-                              scope_type: scopeType,
-                              scope_id: scopeId,
-                              enabled: next,
-                              rollout_pct: next ? pct : 0,
-                            },
-                          ];
-                        });
-                      }}
-                    />
-                    {t('platformFeatureFlags.editorDrawerBody.enabled')}
-                  </label>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={pct}
-                    disabled={!canWrite || !enabled}
-                    aria-label={fill(t('platformFeatureFlags.editorDrawerBody.rolloutPercentage'), { value: scopeName(scopeType, t) })}
-                    data-testid={`ff-targeting-slider-${scopeType}`}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      setScopes((cur) => {
-                        const without = cur.filter((s) => s.scope_type !== scopeType);
-                        return [
-                          ...without,
-                          {
-                            scope_type: scopeType,
-                            scope_id: scopeId,
-                            enabled: true,
-                            rollout_pct: next,
-                          },
-                        ];
-                      });
-                    }}
-                    style={{ width: 120 }}
-                  />
-                  <span
-                    className="mono"
-                    style={{ fontSize: 11, minWidth: 36, textAlign: 'end' }}
-                  >{`${pct}%`}</span>
-                </div>
-              );
-            })}
+                  scopeType={scopeType}
+                  scopes={scopes}
+                  canWrite={canWrite}
+                  onChange={setScopes}
+                />
+              ))}
           </div>
+
+          <ChosenScreens screens={screens} canWrite={canWrite} onChange={setScreens} />
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
             <Button label={t('platformFeatureFlags.editorDrawerBody.cancel')} kind="ghost" onClick={onClose} />
@@ -691,7 +814,7 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
               >
                 {`${rollout}%`}
               </span>
-              <Chip label={impactEstimate.label} kind={impactEstimate.kind} size="xs" />
+              <Chip label={reach} kind={killEngaged ? 'danger' : 'neutral'} size="xs" />
             </div>
             <input
               type="range"
@@ -830,7 +953,8 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
                         onSuccess: (result) => {
                           // Ending the stop brings back the state before it, which can be off.
                           const stillOff = result?.enabled === false;
-                          setKillEngaged(stillOff);
+                          setKillEngaged(false);
+                          applySaved(result, !stillOff);
                           pushToast(
                             fill(t(stillOff ? 'platformFeatureFlags.stop.stillOff' : 'platformFeatureFlags.done.released'), { name: flag.label }),
                             stillOff ? 'warn' : 'good',
@@ -855,6 +979,9 @@ function EditorDrawerBody({ flag: openedFlag, onClose, completePct }: EditorDraw
                       {
                         onSuccess: () => {
                           setKillEngaged(true);
+                          setStatus('off');
+                          setSavedRollout(0);
+                          setRollout(0);
                           setStopReason('');
                           pushToast(fill(t('platformFeatureFlags.done.stopped'), { name: flag.label }), 'warn');
                         },

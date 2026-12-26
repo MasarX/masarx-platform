@@ -45,7 +45,7 @@ import {
   useStartWorkflowRun,
 } from '@/lib/queries';
 import { agingBucket, varianceState } from './_matcher';
-import { openShipmentContextDrawer } from '@/modules/operate/shipments';
+import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import {
   openWorkflowRunContextDrawer,
   type WorkflowRunContextRecord,

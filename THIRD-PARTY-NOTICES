@@ -403,7 +403,6 @@ Package | Version | Declared terms
 @inquirer/type | 4.2.1 | MIT
 @internationalized/number | 3.6.10 | Apache-2.0
 @isaacs/nonrecursive-glob-match | 1.1.0 | BlueOak-1.0.0
-@isaacs/nonrecursive-glob-match | 1.1.10 | BlueOak-1.0.0
 @isaacs/nonrecursive-glob-match | 1.1.11 | BlueOak-1.0.0
 @isaacs/nonrecursive-glob-match | 1.1.9 | BlueOak-1.0.0
 @isaacs/ttlcache | 1.4.1 | ISC
@@ -1131,7 +1130,6 @@ bplist-parser | 0.3.1 | MIT
 brace-expansion | 1.1.21 | MIT
 brace-expansion | 1.1.22 | MIT
 brace-expansion | 2.1.7 | MIT
-brace-expansion | 5.0.12 | MIT
 brace-expansion | 5.0.13 | MIT
 brace-expansion | 5.1.4 | MIT
 brace-expansion | 5.1.6 | MIT
@@ -1541,6 +1539,7 @@ getenv | 2.0.0 | MIT
 gl-matrix | 3.4.4 | MIT
 glob | 13.0.7 | BlueOak-1.0.0
 glob | 14.0.6 | BlueOak-1.0.0
+glob | 14.0.9 | BlueOak-1.0.0
 glob | 6.0.4 | ISC
 glob | 7.2.3 | ISC
 glob | 8.1.0 | ISC
@@ -1795,6 +1794,7 @@ lower-case | 2.0.2 | MIT
 lru-cache | 10.4.3 | ISC
 lru-cache | 11.5.2 | BlueOak-1.0.0
 lru-cache | 11.5.4 | BlueOak-1.0.0
+lru-cache | 11.6.8 | BlueOak-1.0.0
 lru-cache | 5.1.1 | ISC
 luxon | 3.7.2 | MIT
 lz-string | 1.5.0 | MIT
@@ -1861,7 +1861,6 @@ min-indent | 1.0.1 | MIT
 miniflare | 5.20261127.0-beta | MIT
 minimalistic-assert | 1.0.1 | ISC
 minimalistic-crypto-utils | 1.0.1 | MIT
-minimatch | 10.2.6 | BlueOak-1.0.0
 minimatch | 11.0.21 | BlueOak-1.0.0
 minimatch | 3.1.5 | ISC
 minimatch | 5.1.9 | ISC

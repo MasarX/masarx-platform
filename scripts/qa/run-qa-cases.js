@@ -6,8 +6,8 @@ const {
   parsePositiveInt,
   resolveDsnCandidates,
   runConnectivitySmoke,
-  shouldUseSsl,
 } = require('../ops/db-connect-smoke');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const { buildQaRunMetadata, createQaLogger } = require('./qa-log');
 
 loadEnv();
@@ -163,9 +163,8 @@ async function main() {
   }
   qa = createQaLogger({ runId: process.env.QA_RUN_ID, required });
   const pool = new Pool({
-    connectionString: resolvedDbUrl,
+    ...pgConnectionOptions(resolvedDbUrl),
     connectionTimeoutMillis: parsePositiveInt(process.env.DB_SMOKE_TIMEOUT_MS, 10000),
-    ssl: shouldUseSsl() ? { rejectUnauthorized: false } : undefined,
   });
   let runId = qa.getRunId();
   const ownsRun = !runId;

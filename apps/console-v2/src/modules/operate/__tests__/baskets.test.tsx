@@ -182,7 +182,7 @@ describe('BasketsModule', () => {
     expect(window.location.pathname).toBe('/operate/baskets');
     expect(window.location.search).toBe('');
     expect(getSpy).toHaveBeenCalledWith('shipments', 'shp_9381200');
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('reapplies basket policy for a linked shipment through the shipment resort workflow', async () => {

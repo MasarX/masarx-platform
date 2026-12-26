@@ -102,6 +102,17 @@ describe('PickupsModule (CLAIM C / CLAIM-C-FIX)', () => {
     vi.restoreAllMocks();
   });
 
+  it('sends no pickup request when the user may not read pickups', async () => {
+    const reads = [
+      vi.spyOn(api, 'pickup_requests_list_v1'),
+      vi.spyOn(api, 'pickup_waves_list_v1'),
+      vi.spyOn(api, 'pickup_failures_list_v1'),
+    ];
+    renderWithProviders(<PickupsModule />, { identity: tenantIdentity(['shipments.read']) });
+    expect(await screen.findByText(/pickup/i, { selector: '.state__hint' })).toBeInTheDocument();
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+  });
+
   it('mounts and renders the three tabs', async () => {
     await mountAndWait();
     expect(screen.getByText('Requests')).toBeInTheDocument();

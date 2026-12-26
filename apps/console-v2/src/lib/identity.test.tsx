@@ -13,9 +13,11 @@
 //   6. The runtime type guard rejects illegal (scope_type, scope_id) pairs
 //      mirroring the backend constraint.
 import { describe, it, expect } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, act } from '@testing-library/react';
 import {
-  IdentityProvider,
+  IdentityProvider as BareIdentityProvider,
+  type IdentityProviderProps,
   useCapability,
   useIdentity,
   type AccessScopeType,
@@ -24,6 +26,16 @@ import {
   isValidUserAccessScope,
   assertValidUserAccessScope,
 } from '../types/domain';
+
+const queryClient = new QueryClient();
+
+function IdentityProvider(props: IdentityProviderProps) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BareIdentityProvider {...props} />
+    </QueryClientProvider>
+  );
+}
 
 const allWrapper = ({ children }: { children: React.ReactNode }) => (
   <IdentityProvider mockValue={{ capabilities: ['all'] }}>{children}</IdentityProvider>

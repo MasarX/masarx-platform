@@ -76,6 +76,7 @@ export function createWebOutboxStore(scope: WebStoreScope | null): OutboxStore {
     update: (id, patch) => run(true, (store) => store.update(id, patch)),
     remove: (id, expected) => run(true, (store) => store.remove(id, expected)),
     clear: (params) => run(true, (store) => store.clear(params)),
+    assertCurrent: scope?.assertCurrent,
     recoverStaleInFlight: (params) => run(true, (store) => store.recoverStaleInFlight!(params)),
   };
 }

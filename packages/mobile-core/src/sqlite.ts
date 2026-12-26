@@ -101,13 +101,70 @@ function toSqliteBindValue(value: unknown): SQLiteBindValue {
   throw new TypeError(`Unsupported SQLite bind value type: ${typeof value}`);
 }
 
-export function createSqliteOutboxStore(params: {
+/** Binds a store to the signed-in user: it reads, sends, counts and clears only that owner's rows. */
+export type SqliteOwnerScope = { userId: string; organizationId: string; assertCurrent?: () => Promise<void> };
+
+type SqliteStoreParams = {
   databaseName?: string;
   tableName?: string;
-} = {}): OutboxStore {
+  /** Leave out for a store with no owner. `null` means the owner is not known yet, so every use fails. */
+  owner?: SqliteOwnerScope | null;
+};
+
+const OWNER_REQUIRED = "Offline storage requires an authenticated user and organization.";
+
+function ownerValues(owner: SqliteStoreParams["owner"]): [string, string] | null {
+  if (owner === undefined) return null;
+  if (!owner?.userId || !owner.organizationId) throw new Error(OWNER_REQUIRED);
+  return [owner.userId, owner.organizationId];
+}
+
+function ownerKeyPrefix(userId: string, organizationId: string) {
+  return `owner:${encodeURIComponent(userId)}:${encodeURIComponent(organizationId)}:`;
+}
+
+async function addOwnerColumns(db: Awaited<ReturnType<typeof openDatabaseAsync>>, tableName: string) {
+  const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${tableName})`);
+  for (const name of ["owner_user_id", "owner_organization_id"]) {
+    if (!columns.some((column) => column.name === name)) {
+      await db.execAsync(`ALTER TABLE ${tableName} ADD COLUMN ${name} TEXT NULL`);
+    }
+  }
+}
+
+/**
+ * Gives rows written by app versions without owners to `userId`, the user whose session was saved on the
+ * device when the app started. With no saved session they get the empty owner: kept, never shown or sent.
+ * Run at every start before anyone can sign in, so rows from a temporary rollback are handled as well.
+ * The organization is filled in when that user next opens an owned store.
+ */
+export async function claimUnownedSqliteRows(params: {
+  databaseName?: string;
+  outboxTableName?: string;
+  keyValueTableName?: string;
+  userId: string | null;
+}) {
+  const outboxTable = normalizeTableName(params.outboxTableName);
+  const keyValueTable = normalizeTableName(params.keyValueTableName || "kv_store");
+  await createSqliteOutboxStore({ databaseName: params.databaseName, tableName: outboxTable }).init();
+  await createSqliteKeyValueStore({ databaseName: params.databaseName, tableName: keyValueTable }).init();
+  const db = await openDatabaseWithFallback(normalizeDatabaseName(params.databaseName));
+  for (const table of [outboxTable, keyValueTable]) {
+    await db.runAsync(`UPDATE ${table} SET owner_user_id = ? WHERE owner_user_id IS NULL`, params.userId ?? "");
+  }
+}
+
+export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxStore {
   const databaseName = normalizeDatabaseName(params.databaseName);
   const tableName = normalizeTableName(params.tableName);
+  const { owner } = params;
   let dbPromise: ReturnType<typeof openDatabaseAsync> | null = null;
+
+  /** The extra condition that keeps every statement on the owner's own rows. */
+  function owned(): { sql: string; values: string[] } {
+    const values = ownerValues(owner);
+    return values ? { sql: " AND owner_user_id = ? AND owner_organization_id = ?", values } : { sql: "", values: [] };
+  }
 
   function getDb() {
     if (!dbPromise) {
@@ -117,6 +174,7 @@ export function createSqliteOutboxStore(params: {
   }
 
   async function init() {
+    ownerValues(owner);
     const db = await getDb();
     await db.execAsync(
       [
@@ -145,10 +203,18 @@ export function createSqliteOutboxStore(params: {
       if (!columns.some((column) => column.name === "display_json")) {
         await db.execAsync(`ALTER TABLE ${tableName} ADD COLUMN display_json TEXT NULL`);
       }
+      await addOwnerColumns(db, tableName);
       await db.execAsync("COMMIT");
     } catch (error) {
       await db.execAsync("ROLLBACK");
       throw error;
+    }
+    if (owned().values.length) {
+      const [userId, organizationId] = owned().values;
+      await db.runAsync(
+        `UPDATE ${tableName} SET owner_organization_id = ? WHERE owner_user_id = ? AND owner_organization_id IS NULL`,
+        organizationId, userId
+      );
     }
   }
 
@@ -156,9 +222,10 @@ export function createSqliteOutboxStore(params: {
     const db = await getDb();
     const now = createOutboxNow();
     const id = input.id ?? createOutboxId();
+    const ownerColumns = owned().values;
     await db.runAsync(
-      `INSERT INTO ${tableName} (id, rpc, transport, args_json, display_json, status, created_at, updated_at, attempt_count, next_attempt_at, last_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO ${tableName} (id, rpc, transport, args_json, display_json, status, created_at, updated_at, attempt_count, next_attempt_at, last_error${ownerColumns.length ? ", owner_user_id, owner_organization_id" : ""})
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${ownerColumns.length ? ", ?, ?" : ""})
        ON CONFLICT(id) DO NOTHING`,
       id,
       input.rpc,
@@ -170,7 +237,8 @@ export function createSqliteOutboxStore(params: {
       now,
       0,
       null,
-      null
+      null,
+      ...ownerColumns
     );
 
     const existing = await get(id);
@@ -182,9 +250,11 @@ export function createSqliteOutboxStore(params: {
 
   async function get(id: string) {
     const db = await getDb();
+    const own = owned();
     const rows = await db.getAllAsync<SqliteRow>(
-      `SELECT * FROM ${tableName} WHERE id = ? LIMIT 1`,
-      id
+      `SELECT * FROM ${tableName} WHERE id = ?${own.sql} LIMIT 1`,
+      id,
+      ...own.values
     );
     const row = rows[0];
     return row ? parseRow(row) : null;
@@ -204,7 +274,9 @@ export function createSqliteOutboxStore(params: {
       conditions.push("(created_at, id) < (?, ?)");
       values.push(params.before.created_at, params.before.id);
     }
-    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const own = owned();
+    values.push(...own.values);
+    const where = `WHERE ${conditions.join(" AND ") || "1 = 1"}${own.sql}`;
 
     const rows = await db.getAllAsync<SqliteRow>(
       `SELECT * FROM ${tableName}
@@ -222,34 +294,38 @@ export function createSqliteOutboxStore(params: {
     const limit = normalizeOutboxLimit(params.limit, 50);
     const now = createOutboxNow();
     const retryGate = params.force === true ? "" : "AND (next_attempt_at IS NULL OR next_attempt_at <= ?)";
-    const values = params.force === true ? [limit] : [now, limit];
+    const own = owned();
+    const values: SQLiteBindValue[] = params.force === true ? [...own.values, limit] : [now, ...own.values, limit];
     const rows = await db.getAllAsync<SqliteRow>(
       `SELECT * FROM ${tableName}
        WHERE status IN ('queued','failed')
-         ${retryGate}
+         ${retryGate}${own.sql}
        ORDER BY created_at ASC
        LIMIT ?`,
-      ...(values as any[])
+      ...values
     );
     return rows.map(parseRow);
   }
 
   async function claimPending(params: { limit?: number; force?: boolean } = {}) {
+    // Claimed rows are about to be sent with the current session, so it must still be the owner's.
+    await owner?.assertCurrent?.();
     const db = await getDb();
     const limit = normalizeOutboxLimit(params.limit, 50);
     const now = createOutboxNow();
     const retryGate = params.force === true ? "" : "AND (next_attempt_at IS NULL OR next_attempt_at <= ?)";
-    const values = params.force === true ? [limit] : [now, limit];
+    const own = owned();
+    const values: SQLiteBindValue[] = params.force === true ? [...own.values, limit] : [now, ...own.values, limit];
 
     await db.execAsync("BEGIN IMMEDIATE");
     try {
       const rows = await db.getAllAsync<SqliteRow>(
         `SELECT * FROM ${tableName}
          WHERE status IN ('queued','failed')
-           ${retryGate}
+           ${retryGate}${own.sql}
          ORDER BY created_at ASC
          LIMIT ?`,
-        ...(values as any[])
+        ...values
       );
 
       // Validate before claiming or committing; malformed commands must never replay.
@@ -287,10 +363,12 @@ export function createSqliteOutboxStore(params: {
 
   async function countPending() {
     const db = await getDb();
+    const own = owned();
     const rows = await db.getAllAsync<{ count: number }>(
       `SELECT COUNT(1) AS count FROM ${tableName} WHERE status IN ('queued','failed')
-       AND (next_attempt_at IS NULL OR next_attempt_at <= ?)`,
-      createOutboxNow()
+       AND (next_attempt_at IS NULL OR next_attempt_at <= ?)${own.sql}`,
+      createOutboxNow(),
+      ...own.values
     );
     return Number(rows[0]?.count ?? 0);
   }
@@ -334,38 +412,42 @@ export function createSqliteOutboxStore(params: {
     }
 
     if (!fields.length) return;
-    values.push(id);
+    const own = owned();
+    values.push(id, ...own.values);
 
     await db.runAsync(
-      `UPDATE ${tableName} SET ${fields.join(", ")} WHERE id = ?`,
+      `UPDATE ${tableName} SET ${fields.join(", ")} WHERE id = ?${own.sql}`,
       ...values
     );
   }
 
   async function remove(id: string, expected?: OutboxEntryVersion) {
     const db = await getDb();
+    const own = owned();
     if (expected) {
       await db.runAsync(
-        `DELETE FROM ${tableName} WHERE id = ? AND status = ? AND created_at = ? AND updated_at = ?`,
-        id, expected.status, expected.created_at, expected.updated_at,
+        `DELETE FROM ${tableName} WHERE id = ? AND status = ? AND created_at = ? AND updated_at = ?${own.sql}`,
+        id, expected.status, expected.created_at, expected.updated_at, ...own.values,
       );
       return;
     }
-    await db.runAsync(`DELETE FROM ${tableName} WHERE id = ?`, id);
+    await db.runAsync(`DELETE FROM ${tableName} WHERE id = ?${own.sql}`, id, ...own.values);
   }
 
   async function clear(params: { status?: OutboxEntryStatus[] } = {}) {
     const db = await getDb();
     const statuses = Array.isArray(params.status) ? params.status.filter(Boolean) : [];
     const values: SQLiteBindValue[] = [];
-    let where = "";
+    const own = owned();
+    let where = "1 = 1";
 
     if (statuses.length) {
-      where = ` WHERE status IN (${statuses.map(() => "?").join(",")})`;
+      where = `status IN (${statuses.map(() => "?").join(",")})`;
       values.push(...statuses);
     }
+    values.push(...own.values);
 
-    const res = await db.runAsync(`DELETE FROM ${tableName}${where}`, ...values);
+    const res = await db.runAsync(`DELETE FROM ${tableName} WHERE ${where}${own.sql}`, ...values);
     return res.changes;
   }
 
@@ -380,9 +462,11 @@ export function createSqliteOutboxStore(params: {
     update,
     remove,
     clear,
+    assertCurrent: owner?.assertCurrent,
     recoverStaleInFlight: async ({ olderThanMs }) => {
       const db = await getDb();
       const now = createOutboxNow();
+      const own = owned();
       const threshold = new Date(Date.now() - normalizeOutboxDuration(olderThanMs, DEFAULT_OUTBOX_STALE_IN_FLIGHT_MS)).toISOString();
       const res = await db.runAsync(
         `UPDATE ${tableName}
@@ -391,23 +475,22 @@ export function createSqliteOutboxStore(params: {
              last_error = ?,
              updated_at = ?
          WHERE status = 'in_flight'
-           AND updated_at <= ?`,
+           AND updated_at <= ?${own.sql}`,
         now,
         "Recovered stale in_flight entry",
         now,
-        threshold
+        threshold,
+        ...own.values
       );
       return res.changes;
     },
   };
 }
 
-export function createSqliteKeyValueStore(params: {
-  databaseName?: string;
-  tableName?: string;
-} = {}): KeyValueStore {
+export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyValueStore {
   const databaseName = normalizeDatabaseName(params.databaseName);
   const tableName = normalizeTableName(params.tableName || "kv_store");
+  const { owner } = params;
   let dbPromise: ReturnType<typeof openDatabaseAsync> | null = null;
 
   function getDb() {
@@ -418,6 +501,7 @@ export function createSqliteKeyValueStore(params: {
   }
 
   async function init() {
+    ownerValues(owner);
     const db = await getDb();
     await db.execAsync(
       [
@@ -428,13 +512,29 @@ export function createSqliteKeyValueStore(params: {
         `);`,
       ].join("\n")
     );
+    await addOwnerColumns(db, tableName);
+    const values = ownerValues(owner);
+    if (values) {
+      const [userId, organizationId] = values;
+      await db.runAsync(
+        `UPDATE OR REPLACE ${tableName} SET owner_organization_id = ?, key = ? || key
+         WHERE owner_user_id = ? AND owner_organization_id IS NULL`,
+        organizationId, ownerKeyPrefix(userId, organizationId), userId
+      );
+    }
+  }
+
+  /** Two owners can cache the same key, so the stored key carries the owner. */
+  function storedKey(key: string) {
+    const values = ownerValues(owner);
+    return values ? `${ownerKeyPrefix(...values)}${key}` : key;
   }
 
   async function get(key: string) {
     const db = await getDb();
     const rows = await db.getAllAsync<{ value_json: string }>(
       `SELECT value_json FROM ${tableName} WHERE key = ? LIMIT 1`,
-      key
+      storedKey(key)
     );
     const raw = rows[0]?.value_json;
     if (!raw) return null;
@@ -448,24 +548,29 @@ export function createSqliteKeyValueStore(params: {
   async function set(key: string, value: unknown) {
     const db = await getDb();
     const now = createOutboxNow();
+    const ownerColumns = ownerValues(owner) ?? [];
     await db.runAsync(
-      `INSERT INTO ${tableName} (key, value_json, updated_at)
-       VALUES (?, ?, ?)
+      `INSERT INTO ${tableName} (key, value_json, updated_at${ownerColumns.length ? ", owner_user_id, owner_organization_id" : ""})
+       VALUES (?, ?, ?${ownerColumns.length ? ", ?, ?" : ""})
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-      key,
+      storedKey(key),
       JSON.stringify(value ?? null),
-      now
+      now,
+      ...ownerColumns
     );
   }
 
   async function remove(key: string) {
     const db = await getDb();
-    await db.runAsync(`DELETE FROM ${tableName} WHERE key = ?`, key);
+    await db.runAsync(`DELETE FROM ${tableName} WHERE key = ?`, storedKey(key));
   }
 
   async function clear() {
     const db = await getDb();
-    const res = await db.runAsync(`DELETE FROM ${tableName}`);
+    const values = ownerValues(owner);
+    const res = values
+      ? await db.runAsync(`DELETE FROM ${tableName} WHERE owner_user_id = ? AND owner_organization_id = ?`, ...values)
+      : await db.runAsync(`DELETE FROM ${tableName}`);
     return res.changes;
   }
 

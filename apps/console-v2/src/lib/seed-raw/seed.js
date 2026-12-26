@@ -120,6 +120,8 @@ export * from './platform-alerts.js';
 // feature_flag_scope lookups are injected via the additive Object.assign
 // pattern (same as catalog-offerings.js / network-zones.js).
 export * from './platform-flags.js';
+// Release notes for /platform/releases, with the release lookups.
+export * from './platform-releases.js';
 // Wave 3 (CLAIM-INSIGHTS-API-GW, Phase C) — operator API gateway observability
 // surface. Mirrors public.api_call_log + public.api_gateway_requests +
 // public.api_gateway_rate_limits + public.api_routes + public.api_route_packs +
@@ -140,9 +142,8 @@ export * from './insights-kpis.js';
 // Production SSOT is the (recommended) public.user_sessions_v RLS view that
 // joins auth.sessions with public.users; demo mode synthesizes a structurally
 // identical row shape so the swap-seam is environment-only. Revoke action
-// routes through the canonical Phase B6 RPC `revoke_session_v1` which writes
-// a revocation INTENT row to `public.revocation_audit` (an out-of-band edge
-// worker calls Supabase Admin API auth.admin.signOut). The session_aal
+// routes through the canonical RPC `revoke_session_v1`, which ends the session
+// and records it in `public.revocation_audit`. The session_aal
 // lookup is injected via the additive Object.assign pattern (same as
 // fleet-vehicles.js / catalog-offerings.js / insights-apigw.js).
 export * from './identity-sessions.js';
@@ -324,6 +325,7 @@ export const dev_roles = [
       // (invoices.refund). Mirrors the canonical access_control_policy_core
       // grants on public.billing_invoices / public.billing_invoice_lines /
       // public.billing_invoice_events for the operator role.
+      'saas_billing.read', 'saas_billing.write',
       'billing.read', 'billing.write',
       'invoices.send', 'invoices.refund',
       // CLAIM-CATALOG-OFFERINGS (Wave 2) — ops_admin owns the service catalog

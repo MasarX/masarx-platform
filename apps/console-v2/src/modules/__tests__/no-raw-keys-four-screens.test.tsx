@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LadderViz } from '@/components/LadderViz';
 import * as api from '@/lib/api';
+import * as dataSource from '@/lib/data-source';
 import { getConsoleCatalog, translateCatalog } from '@/lib/i18n-catalog';
 import { DashboardModule } from '@/modules/dashboard';
 import { CodModule } from '@/modules/finance/cod';
@@ -230,6 +231,12 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       sequence_order: i + 1,
       stop_kind,
     }));
+    const listComplete = dataSource.ui_list_resource_complete;
+    vi.spyOn(dataSource, 'ui_list_resource_complete').mockImplementation(async (resource, opts) =>
+      resource === 'route_stops'
+        ? ({ rows: stops, total: stops.length } as never)
+        : listComplete(resource, opts),
+    );
     renderWithProviders(
       <DispatchContextDrawer
         area="route"
@@ -239,7 +246,6 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
         fallback={run}
         runs={[run]}
         activeRun={run}
-        stops={stops}
         activeStops={stops}
         activeBasketItems={[]}
         activeShipmentCodById={new Map()}
@@ -256,7 +262,7 @@ describe.each(['en', 'ar'] as const)('Operator labels in %s', (locale) => {
       opts,
     );
     const drawer = await screen.findByTestId('dispatch-route-context-drawer');
-    expect(drawer).toHaveTextContent(ar ? 'استلام' : 'Pickup');
+    await waitFor(() => expect(drawer).toHaveTextContent(ar ? 'استلام' : 'Pickup'));
     expect(drawer).toHaveTextContent(t('dispatch.scanner.stopKindFallback'));
     expect(drawer).not.toHaveTextContent(/pickup|unknown_kind/);
   });

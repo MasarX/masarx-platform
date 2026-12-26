@@ -354,6 +354,7 @@ function loadDevicePolicyQuery(rpc: unknown): (network: Network) => PolicyQuery 
     resolvePolicyRow,
     boundedMobileRead,
     authorizedThemeScope: true,
+    devicePolicyScopeReady: true,
     client: { rpc },
     AppState: appState,
     Platform: { OS: "android" },

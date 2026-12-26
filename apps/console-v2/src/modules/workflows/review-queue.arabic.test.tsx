@@ -6,6 +6,7 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import { ReviewQueueModule } from '@/modules/workflows/review-queue';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/workflow-review-queue';
+import { ownViewKey } from '@/test/helpers/saved-view';
 
 vi.mock('@/lib/supabase', () => ({
   getSupabaseClient: () => null,
@@ -17,7 +18,7 @@ function lookup(catalog: unknown, path: string): unknown {
 
 describe('ReviewQueueModule in Arabic', () => {
   beforeEach(() => {
-    window.localStorage.removeItem('console-v2.review-queue.views');
+    window.localStorage.removeItem(ownViewKey('review-queue'));
     window.history.pushState(null, '', '/workflows/review-queue');
   });
 

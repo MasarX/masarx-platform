@@ -4,7 +4,7 @@ const { assertLoopbackOnly } = require('../../scripts/ops/ci/cloud-pool-db-local
 const { getIntegrationFixtureProfile } = require('./helpers/integration-fixtures');
 const { createUser, setAuthContext } = require('./helpers/tenant-utils');
 
-test('Console client readiness reports a missing default for the selected client', async () => {
+test('Console client readiness reports a setting without any value in force', async () => {
   const { DATABASE_URL } = process.env;
   if (!DATABASE_URL) throw new Error('DATABASE_URL is required for onboarding readiness');
   assertLoopbackOnly({ DATABASE_URL }, 'onboarding readiness fixture');
@@ -18,12 +18,9 @@ test('Console client readiness reports a missing default for the selected client
       SELECT org.id AS organization_id, client.id AS client_id, setting.category
         FROM public.organizations AS org
         JOIN public.clients AS client ON client.organization_id = org.id AND client.slug = $2
-        JOIN public.settings AS setting ON setting.scope_type = 'client' AND setting.scope_id = client.id
-        JOIN public.onboarding_policy_categories_v1(public.resolve_saas_onboarding_policy_v1(), 'client') AS required
-          ON required.category = setting.category
+        JOIN public.onboarding_policy_categories_v1(public.resolve_saas_onboarding_policy_v1(), 'client') AS setting
+          ON setting.category = 'pod_policy'
        WHERE org.slug = $1
-       ORDER BY setting.category
-       LIMIT 1
     `, [profile.organizations.alpha.slug, profile.clients.oneOne.slug]);
     if (!fixture) throw new Error('Expected a required default in the hosted client fixture');
 
@@ -41,11 +38,9 @@ test('Console client readiness reports a missing default for the selected client
 
     await db.query('SAVEPOINT before_missing_default');
     await db.query('RESET ROLE');
-    const removed = await db.query(`
-      DELETE FROM public.settings WHERE scope_type = 'client' AND scope_id = $1 AND category = $2
-    `, [clientId, category]);
+    const removed = await db.query('DELETE FROM public.settings WHERE category = $1', [category]);
     await setAuthContext(db, userId, { organization_id: organizationId, access_scope_type: 'tenant' });
-    if (removed.rowCount !== 1) throw new Error('Expected one scoped fixture setting');
+    if (!removed.rowCount) throw new Error('Expected a platform value for the fixture setting');
     const incomplete = await readReadiness();
     const missing = {
       severity: 'blocking',

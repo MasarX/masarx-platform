@@ -8,6 +8,13 @@ import {
 } from "../../../apps/fieldops/src/mobile-v2-settlements-screen";
 
 describe("mapFieldopsSettlementsEnvelope", () => {
+  it("keeps a missing currency missing", () => {
+    const mapped = mapFieldopsSettlementsEnvelope({ settlements: [{ id: "s-1", expected_amount: 10 }] });
+    expect(mapped.settlements[0]!.currency).toBeNull();
+    expect(mapped.summary.currency).toBeNull();
+    expect(EMPTY_FIELDOPS_SETTLEMENTS_ENVELOPE.summary.currency).toBeNull();
+  });
+
   it("maps backend settlement rows and summary without fixture substitution", () => {
     const mapped = mapFieldopsSettlementsEnvelope({
       settlements: [

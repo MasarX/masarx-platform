@@ -14,6 +14,7 @@ const {
   isRetryableDbConnectError,
   parsePositiveInt,
   pinSelectedDsnForDownstream,
+  probeCandidate,
   resolveDsnCandidates,
   runConnectivitySmoke,
   isCircuitBreakerCredentialError,
@@ -44,6 +45,25 @@ describe('db-connect-smoke', () => {
       delete require.cache[smokePath];
       require(smokePath);
     }
+  });
+
+  test.each([
+    ['db.example.test', 'require', expect.objectContaining({ rejectUnauthorized: true })],
+    ['db.example.test', 'disable', expect.objectContaining({ rejectUnauthorized: true })],
+    ['127.0.0.1', '', false],
+  ])('probes %s with PGSSLMODE "%s" without trusting an unverified server', async (host, mode, ssl) => {
+    const original = process.env.PGSSLMODE;
+    process.env.PGSSLMODE = mode;
+    const client = { connect: jest.fn(), query: jest.fn(), end: jest.fn() };
+    const clientFactory = jest.fn(() => client);
+    try {
+      await probeCandidate({ name: 'DATABASE_URL', dsn: `postgresql://${host}/postgres?sslmode=no-verify` }, { clientFactory });
+    } finally {
+      if (original === undefined) delete process.env.PGSSLMODE;
+      else process.env.PGSSLMODE = original;
+    }
+    expect(clientFactory).toHaveBeenCalledWith(expect.objectContaining({ ssl }));
+    expect(client.query).toHaveBeenCalled();
   });
 
   test('retries on transient auth lag and eventually succeeds', async () => {

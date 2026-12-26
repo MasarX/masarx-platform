@@ -39,6 +39,7 @@ DECLARE
   v_identity_token TEXT; v_old_session UUID; v_new_session UUID;
   v_generic JSONB; v_auth_before JSONB; v_password_before TEXT;
   v_old_password TEXT := 'Old attacker password!'; v_new_password TEXT := 'New mailbox owner password!';
+  v_unused UUID; v_unused_case RECORD;
   v_policy JSONB; v_wild_policy JSONB; v_args JSONB; v_result JSONB; v_email TEXT;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
@@ -418,6 +419,68 @@ BEGIN
     RETURN NEXT ok(EXISTS(SELECT 1 FROM auth.sessions WHERE id = v_old_session), 'existing orphan session is not globally revoked');
   END LOOP;
 
+  -- D: a stranger typed the address into a sign-in form. Never confirmed, never signed in: the mailbox owner
+  -- can still be invited, with the mailbox token and a new password.
+  v_unused := gen_random_uuid();
+  INSERT INTO auth.users(id, email, aud, role, is_anonymous, encrypted_password)
+    VALUES(v_unused, v_unused || '@example.test', 'authenticated', 'authenticated', FALSE,
+      extensions.crypt(v_old_password, extensions.gen_salt('bf')));
+  FOR v_unused_case IN SELECT * FROM (VALUES
+    ('expired first invitation'), ('stranger signs in before acceptance'), ('accepted')
+  ) cases(label) LOOP
+    v_identity_request := gen_random_uuid();
+    v_identity_token := encode(extensions.digest(v_identity_request::text, 'sha256'), 'hex');
+    PERFORM pg_temp.invite_actor(v_actor); EXECUTE 'SET LOCAL ROLE authenticated';
+    v_result := api.tenant_user_invite_prepare_v1(v_identity_request,
+      v_args || jsonb_build_object('email', v_unused || '@example.test'));
+    RETURN NEXT is(v_result - ARRAY['id','request_id'], v_generic, 'unused login prepare is the same neutral outcome');
+    PERFORM api.tenant_user_invite_dispatch_v1(v_identity_request);
+    EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(NULL, 'service_role'); EXECUTE 'SET LOCAL ROLE service_role';
+    v_result := api.tenant_user_invite_mailbox_issue_v1(v_identity_request, v_identity_token, NULL);
+    RETURN NEXT is(v_result->>'acceptance_mode', 'new_account',
+      format('an unused login does not block an invitation (%s)', v_unused_case.label));
+    CONTINUE WHEN v_result->>'acceptance_mode' <> 'new_account';
+    PERFORM api.tenant_user_invite_provider_result_v1(v_identity_request, 'accepted', v_unused);
+    RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_claim_v1(%L,%L,%L)', v_identity_request, repeat('0', 64), v_new_password),
+      '42501', 'tenant_user_invite:mailbox_token_invalid', 'an unused login still needs the mailbox token');
+    RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_claim_v1(%L,%L,NULL)', v_identity_request, v_identity_token),
+      '22023', 'tenant_user_invite:new_password_required', 'an unused login still needs a new password');
+    EXECUTE 'SET LOCAL ROLE postgres';
+    IF v_unused_case.label LIKE 'expired%' THEN
+      UPDATE public.tenant_user_invite_requests SET mailbox_expires_at = clock_timestamp() - interval '1 second'
+        WHERE id = v_identity_request;
+    ELSIF v_unused_case.label LIKE 'stranger%' THEN
+      v_new_session := gen_random_uuid();
+      INSERT INTO auth.sessions(id, user_id, created_at, updated_at) VALUES(v_new_session, v_unused, now(), now());
+      PERFORM pg_temp.invite_actor(NULL, 'service_role'); EXECUTE 'SET LOCAL ROLE service_role';
+      RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_claim_v1(%L,%L,%L)', v_identity_request, v_identity_token, v_new_password),
+        '42501', 'tenant_user_invite:mailbox_token_invalid', 'a login used after the invitation was sent cannot be taken over');
+      EXECUTE 'SET LOCAL ROLE postgres';
+      DELETE FROM auth.sessions WHERE id = v_new_session;
+      UPDATE public.tenant_user_invite_requests SET mailbox_expires_at = clock_timestamp() - interval '1 second'
+        WHERE id = v_identity_request;
+    ELSE
+      PERFORM pg_temp.invite_actor(NULL, 'service_role'); EXECUTE 'SET LOCAL ROLE service_role';
+      RETURN NEXT is(api.tenant_user_invite_mailbox_claim_v1(v_identity_request, v_identity_token, v_new_password)->>'acceptance_mode',
+        'new_account', 'the mailbox owner claims the unused login once');
+      RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_accept_v1(%L,%L,%L)', v_identity_request, v_identity_token, v_old_password),
+        '42501', 'tenant_user_invite:new_account_password_required', 'the password the stranger chose cannot complete acceptance');
+      EXECUTE 'SET LOCAL ROLE postgres';
+      UPDATE auth.users SET email_confirmed_at = now(),
+        encrypted_password = extensions.crypt(v_new_password, extensions.gen_salt('bf')) WHERE id = v_unused;
+      PERFORM pg_temp.invite_actor(NULL, 'service_role'); EXECUTE 'SET LOCAL ROLE service_role';
+      RETURN NEXT is(api.tenant_user_invite_mailbox_accept_v1(v_identity_request, v_identity_token, v_new_password)->>'accepted',
+        'true', 'mailbox proof and a new password accept the unused login');
+      EXECUTE 'SET LOCAL ROLE postgres'; PERFORM pg_temp.invite_actor(v_actor); EXECUTE 'SET LOCAL ROLE authenticated';
+      RETURN NEXT is(api.tenant_user_invite_finalize_v1(v_identity_request)->>'membership_state', 'applied',
+        'the manager then applies the membership');
+      EXECUTE 'SET LOCAL ROLE postgres';
+    END IF;
+  END LOOP;
+  RETURN NEXT ok(NOT EXISTS (SELECT 1 FROM public.audit_table_changes WHERE table_name = 'tenant_user_invite_requests'
+    AND pk->>'id' = v_identity_request::text AND row_new->>'auth_adopted_by_invite' IS DISTINCT FROM '[REDACTED]'),
+    'audit does not record that a login already existed');
+
   -- A signup racing after prepare is not positive createUser attestation.
   v_identity_request := gen_random_uuid(); v_new_session := gen_random_uuid();
   v_identity_token := encode(extensions.digest(v_identity_request::text, 'sha256'), 'hex');
@@ -499,6 +562,8 @@ BEGIN
   RETURN NEXT throws_ok(format('SELECT api.tenant_user_invite_mailbox_accept_v1(%L,%L,%L)',v_identity_request,v_identity_token,NULL),
     '42501','tenant_user_invite:recipient_session_required','suspended member cannot complete acceptance');
   EXECUTE 'SET LOCAL ROLE postgres'; UPDATE public.users SET status='active' WHERE id=v_target;
+  -- Suspending ended the session, so the person signs in again.
+  INSERT INTO auth.sessions(id,user_id,created_at,updated_at) VALUES(v_old_session,v_target,now(),now());
   PERFORM pg_temp.invite_actor(v_target,'authenticated',v_old_session); EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT is(api.tenant_user_invite_mailbox_accept_v1(v_identity_request,v_identity_token,NULL)->>'accepted','true',
     'active same-account recipient and token complete acceptance without a credential reset');
@@ -585,5 +650,16 @@ BEGIN
 END;
 $$;
 SELECT * FROM pg_temp.test_tenant_user_invite_v1();
+-- The invite function replaces a password a stranger chose, but never the password of a login in use.
+INSERT INTO auth.users(id, email, email_confirmed_at) VALUES
+  ('5ec00000-0000-4000-8000-000000000001', 'unproven@example.test', NULL),
+  ('5ec00000-0000-4000-8000-000000000002', 'in-use@example.test', now());
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true),
+  set_config('request.jwt.claim.role', 'service_role', true);
+SELECT is(api.tenant_user_invite_unproven_login_v1(' Unproven@example.test'), '5ec00000-0000-4000-8000-000000000001'::uuid,
+  'a login that was never confirmed or used is found');
+SELECT is(api.tenant_user_invite_unproven_login_v1('in-use@example.test'), NULL::uuid, 'a confirmed login is left alone');
+SELECT ok(NOT has_function_privilege('authenticated', 'api.tenant_user_invite_unproven_login_v1(text)', 'EXECUTE'),
+  'signed-in users cannot look up a login');
 SELECT * FROM finish();
 ROLLBACK;

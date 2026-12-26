@@ -22,7 +22,6 @@
     <script>
       document.documentElement.classList.add('js');
     </script>
-    <link rel="preload" href="../assets/readex-pro-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./app.css" />
   </head>
   <body>
@@ -263,21 +262,21 @@
               <div class="form-row">
                 <label>
                   <span data-i18n="form_full_name">Full name</span>
-                  <input type="text" name="full_name" autocomplete="name" required data-i18n-placeholder="form_full_name_ph" placeholder="Jane Doe" />
+                  <input type="text" name="full_name" maxlength="200" autocomplete="name" required data-i18n-placeholder="form_full_name_ph" placeholder="Jane Doe" />
                 </label>
                 <label>
                   <span data-i18n="form_email">Work email</span>
-                  <input type="email" name="email" autocomplete="email" required inputmode="email" data-i18n-placeholder="form_email_ph" placeholder="account@example.com" />
+                  <input type="email" name="email" maxlength="254" autocomplete="email" required inputmode="email" data-i18n-placeholder="form_email_ph" placeholder="account@example.com" />
                 </label>
               </div>
               <div class="form-row">
                 <label>
                   <span data-i18n="form_company">Company</span>
-                  <input type="text" name="organization_name" autocomplete="organization" required data-i18n-placeholder="form_company_ph" placeholder="Company name" />
+                  <input type="text" name="organization_name" maxlength="200" autocomplete="organization" required data-i18n-placeholder="form_company_ph" placeholder="Company name" />
                 </label>
                 <label>
                   <span data-i18n="form_website">Website</span>
-                  <input type="url" name="website_url" autocomplete="url" inputmode="url" data-i18n-placeholder="form_website_ph" placeholder="https://company.com" />
+                  <input type="url" name="website_url" maxlength="2048" autocomplete="url" inputmode="url" data-i18n-placeholder="form_website_ph" placeholder="https://company.com" />
                 </label>
               </div>
               <div class="form-row">
@@ -292,7 +291,7 @@
                 </label>
                 <label>
                   <span data-i18n="form_role">Role</span>
-                  <input type="text" name="role" autocomplete="organization-title" data-i18n-placeholder="form_role_ph" placeholder="Ops / Tech / Product" />
+                  <input type="text" name="role" maxlength="200" autocomplete="organization-title" data-i18n-placeholder="form_role_ph" placeholder="Ops / Tech / Product" />
                 </label>
               </div>
               <label>
@@ -306,7 +305,7 @@
               </label>
               <label>
                 <span data-i18n="form_notes">Operational priorities</span>
-                <textarea name="notes" inputmode="text" data-i18n-placeholder="form_notes_ph" placeholder="Current setup, integration needs, SLA goals..."></textarea>
+                <textarea name="notes" maxlength="4000" inputmode="text" data-i18n-placeholder="form_notes_ph" placeholder="Current setup, integration needs, SLA goals..."></textarea>
               </label>
               <div class="turnstile" data-turnstile></div>
               <button class="btn btn-primary" type="submit" data-i18n="form_submit">Submit request</button>
@@ -329,27 +328,27 @@
               <div class="form-row">
                 <label>
                   <span data-i18n="driver_form_full_name">Full name</span>
-                  <input type="text" name="full_name" autocomplete="name" required data-i18n-placeholder="driver_form_full_name_ph" placeholder="Ahmed Ali" />
+                  <input type="text" name="full_name" maxlength="200" autocomplete="name" required data-i18n-placeholder="driver_form_full_name_ph" placeholder="Ahmed Ali" />
                 </label>
                 <label>
                   <span data-i18n="driver_form_email">Email</span>
-                  <input type="email" name="email" autocomplete="email" required inputmode="email" data-i18n-placeholder="form_email_ph" placeholder="account@example.com" />
+                  <input type="email" name="email" maxlength="254" autocomplete="email" required inputmode="email" data-i18n-placeholder="form_email_ph" placeholder="account@example.com" />
                 </label>
               </div>
               <div class="form-row">
                 <label>
                   <span data-i18n="driver_form_phone">Phone</span>
-                  <input type="tel" name="phone" autocomplete="tel" required inputmode="tel" data-i18n-placeholder="driver_form_phone_ph" placeholder="+9665XXXXXXXX" />
+                  <input type="tel" name="phone" maxlength="40" autocomplete="tel" required inputmode="tel" data-i18n-placeholder="driver_form_phone_ph" placeholder="+9665XXXXXXXX" />
                 </label>
                 <label>
                   <span data-i18n="driver_form_operating_name">Operating name</span>
-                  <input type="text" name="organization_name" autocomplete="organization" required data-i18n-placeholder="driver_form_operating_name_ph" placeholder="Ahmed Delivery Services" />
+                  <input type="text" name="organization_name" maxlength="200" autocomplete="organization" required data-i18n-placeholder="driver_form_operating_name_ph" placeholder="Ahmed Delivery Services" />
                 </label>
               </div>
               <div class="form-row">
                 <label>
                   <span data-i18n="driver_form_city">Primary city</span>
-                  <input type="text" name="city" autocomplete="address-level2" data-i18n-placeholder="driver_form_city_ph" placeholder="Riyadh" />
+                  <input type="text" name="city" maxlength="200" autocomplete="address-level2" data-i18n-placeholder="driver_form_city_ph" placeholder="Riyadh" />
                 </label>
                 <label>
                   <span data-i18n="driver_form_vehicle_type">Vehicle type</span>
@@ -365,16 +364,16 @@
               <div class="form-row">
                 <label>
                   <span data-i18n="driver_form_languages">Languages</span>
-                  <input type="text" name="languages" data-i18n-placeholder="driver_form_languages_ph" placeholder="Arabic, English" />
+                  <input type="text" name="languages" maxlength="200" data-i18n-placeholder="driver_form_languages_ph" placeholder="Arabic, English" />
                 </label>
                 <label>
                   <span data-i18n="driver_form_capabilities">Capabilities</span>
-                  <input type="text" name="capabilities" data-i18n-placeholder="driver_form_capabilities_ph" placeholder="Cold chain, fragile, cash handling" />
+                  <input type="text" name="capabilities" maxlength="1000" data-i18n-placeholder="driver_form_capabilities_ph" placeholder="Cold chain, fragile, cash handling" />
                 </label>
               </div>
               <label>
                 <span data-i18n="driver_form_notes">Experience summary</span>
-                <textarea name="experience_summary" inputmode="text" data-i18n-placeholder="driver_form_notes_ph" placeholder="Years of driving, service zones, special handling experience..."></textarea>
+                <textarea name="experience_summary" maxlength="4000" inputmode="text" data-i18n-placeholder="driver_form_notes_ph" placeholder="Years of driving, service zones, special handling experience..."></textarea>
               </label>
               <div class="turnstile" data-driver-turnstile></div>
               <button class="btn btn-primary" type="submit" data-i18n="driver_form_submit">Apply now</button>

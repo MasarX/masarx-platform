@@ -3,17 +3,23 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import type { UiCommandDefinition } from "@masarx/api";
 import { Modal, ModalContent, ModalTitle, useToast } from "@masarx/ui/client";
-import { ResourceBulkActions } from "../../../../../packages/ui/src/resource-bulk-actions";
-import { ActionButton, Notice } from "../../_kit";
+import { ActionButton, Notice, Pulse } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
 import { ActionDialog, useRunAction } from "./action-dialog";
 import { AssignDialog, canAssign } from "./assign-dialog";
 import { runsHere, takesMany } from "./run-action";
 import { useTransferStep } from "./use-transfer-step";
 import { alwaysPossible, possibleCommands, record, type ResourceSpec } from "./resource-spec";
+
+// Loads once a record is open or rows are selected; the list itself does not need it.
+const ResourceBulkActions = dynamic(
+  () => import("../../../../../packages/ui/src/resource-bulk-actions").then((mod) => mod.ResourceBulkActions),
+  { loading: () => <Pulse className="h-11 w-28 md:h-[38px]" /> }
+);
 
 const CLAIM = "unassigned_exceptions.claim";
 

@@ -193,6 +193,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === androidCleartextPlugin)) {
     basePlugins.push(androidCleartextPlugin);
   }
+  const androidNoBackupPlugin = "./plugins/with-fieldops-android-no-backup";
+  if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === androidNoBackupPlugin)) {
+    basePlugins.push(androidNoBackupPlugin);
+  }
   let hasLocationPlugin = false;
   const nextPlugins: PluginEntry[] = basePlugins.map((entry) => {
     if (typeof entry === "string" && entry === "expo-location") {
@@ -252,6 +256,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       ...config.android,
       package: androidPackage ?? config.android?.package,
+      // The offline database is readable text; keep it out of cloud backups.
+      allowBackup: false,
       blockedPermissions: [...new Set([...(config.android?.blockedPermissions ?? []), "android.permission.RECORD_AUDIO"])],
       ...(allowLocalCleartext ? { usesCleartextTraffic: true } : {}),
       adaptiveIcon: {

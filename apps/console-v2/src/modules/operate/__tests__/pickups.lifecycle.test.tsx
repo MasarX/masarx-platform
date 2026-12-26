@@ -85,7 +85,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await waitFor(() => {
       expect(getSpy.mock.calls.some(([key]) => key === 'shipments')).toBe(true);
     });
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('Failures tab "Retry now" gates on fleet.write (negative)', async () => {
@@ -177,7 +177,7 @@ describe('PickupsModule · failure + reschedule lifecycle (OPERATIONS reaudit D2
     await waitFor(() => {
       expect(getSpy.mock.calls.some(([key]) => key === 'shipments')).toBe(true);
     });
-    expect(screen.getByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Timeline' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('Failures tab Bulk retry fires create_pickup_wave_v1 with all selected request IDs', async () => {

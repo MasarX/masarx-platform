@@ -99,6 +99,8 @@ async function open(page: Page, target: Target, stage: Stage, query = "?motion=o
         row.setAttribute("open", "");
       }
     });
+    // The map library loads when the address panel opens and adds its own controls.
+    await expect(page.locator("[data-track-map-picker] .leaflet-control-attribution a").first()).toBeVisible();
   }
   await installProbe(page);
 }

@@ -14,8 +14,8 @@ SELECT gen_random_uuid() AS org, gen_random_uuid() AS provider, gen_random_uuid(
 
 INSERT INTO public.organizations (id, name, slug)
 SELECT org, 'Outbound expiry fixture', 'outbound-expiry-' || org FROM outbound_expiry_fixture;
-INSERT INTO public.providers (id, organization_id, name, provider_type)
-SELECT provider, org, 'Outbound expiry provider', 'http' FROM outbound_expiry_fixture;
+INSERT INTO public.providers (id, organization_id, name, provider_type, metadata)
+SELECT provider, org, 'Outbound expiry provider', 'http', jsonb_build_object('base_url', url) FROM outbound_expiry_fixture;
 INSERT INTO public.provider_auth_configs (id, provider_id, auth_type, credentials, expires_at)
 SELECT credential, provider, 'api_key', jsonb_build_object('api_key', api_key), now() - interval '1 minute'
 FROM outbound_expiry_fixture;

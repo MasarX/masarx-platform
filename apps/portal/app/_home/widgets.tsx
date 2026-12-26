@@ -14,7 +14,7 @@ import {
   resolveCapabilitySet,
   Section,
 } from "@masarx/ui";
-import { CopyFieldButton } from "@masarx/ui/client";
+import { CopyFieldButton } from "./copy-button";
 import { fetchCommandRegistry } from "../../../../packages/ui/src/command-registry";
 import { resolveCommandHref } from "../../../../packages/ui/src/command-utils";
 import { normalizeAppHref } from "../../../../packages/ui/src/navigation-paths";

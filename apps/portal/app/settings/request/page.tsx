@@ -12,6 +12,7 @@ import {
   type CurrentSetting,
   type SettingCategory,
 } from "../_parts/settings-request";
+import { withContactRows } from "../_parts/settings-model";
 import { SettingsUnavailable } from "../_parts/settings-unavailable";
 
 type PageProps = {
@@ -178,7 +179,7 @@ export default portalPage<PageProps>(async ({ me }, { searchParams }) => {
           scopeType,
           scopeId: scopeId || null,
         });
-        current.value = preview.value ?? null;
+        current.value = withContactRows(category.key, preview.value ?? null);
         current.from = preview.scope_type ?? null;
         current.versionId = preview.settings_version_id ?? null;
         current.resolutionId = preview.settings_resolution_id ?? null;

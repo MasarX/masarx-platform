@@ -6,11 +6,23 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { resolveDevServerAllowedHosts } from './dev-server-allowed-hosts';
+import { preloadFirstLanguage } from './first-language-preload';
 import { applyConsoleV2LiveFontsHtml, buildConsoleV2LiveFontsMarkup } from './live-fonts';
+
+// The dialog base under Drawer, Modal and Palette. Every screen loads it, so it is one file.
+const DIALOG_PACKAGES =
+  /\/node_modules\/(?:@radix-ui\/(?:primitive|react-(?:compose-refs|context|dialog|dismissable-layer|focus-guards|focus-scope|id|portal|presence|primitive|slot|use-[a-z-]+))|aria-hidden|get-nonce|react-remove-scroll(?:-bar)?|react-style-singleton|tslib|use-callback-ref|use-sidecar)\//;
+
+// Small components that the shell always loads, in one file instead of one each.
+const SHELL_COMPONENTS =
+  /\/src\/(?:components\/(?:Button|CapabilityLock|Chip|DeferredPalette|DeferredView|Drawer|Icon|KvGrid|Modal|ReferencePicker|StateView|operatorMessages|toastStore)|hooks\/useOverlay)\.tsx?$/;
 
 function consoleRuntimeChunk(id: string): string | undefined {
   if (id.includes('/node_modules/@tanstack/')) return 'tanstack';
-  if (id.includes('/node_modules/react/')) return 'react';
+  if (id.includes('commonjsHelpers') || /\/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
+  if (DIALOG_PACKAGES.test(id)) return 'vendor-dialog';
+  if (SHELL_COMPONENTS.test(id)) return 'console-components';
+  if (id.includes('/node_modules/iceberg-js/')) return 'supabase-storage-js';
 
   const supabasePackage = id.match(/\/node_modules\/@supabase\/([^/]+)\//)?.[1];
   if (supabasePackage) {
@@ -18,6 +30,7 @@ function consoleRuntimeChunk(id: string): string | undefined {
     if (supabasePackage === 'auth-js' && /\/src\/(?:index|AuthClient|GoTrueClient)\.ts$/.test(id)) {
       return 'supabase-auth-client';
     }
+    if (supabasePackage === 'functions-js') return 'supabase-supabase-js';
     return `supabase-${supabasePackage}`;
   }
 
@@ -75,7 +88,10 @@ export default defineConfig(({ command, mode }) => {
     env.VITE_CONSOLE_V2_FONT_STYLESHEET_URL ??
     ''
   ).trim();
-  const liveFontsMarkup = buildConsoleV2LiveFontsMarkup(publicAssets, liveFontStylesheetOverride);
+  // The same faces ship with the app; the override swaps in an external stylesheet.
+  const liveFontsMarkup = liveFontStylesheetOverride
+    ? buildConsoleV2LiveFontsMarkup(publicAssets, liveFontStylesheetOverride)
+    : '<link rel="stylesheet" href="/src/styles/live-fonts.css" />';
 
   return {
     root: __dirname,
@@ -93,6 +109,7 @@ export default defineConfig(({ command, mode }) => {
             }),
         },
       },
+      preloadFirstLanguage(),
       tanstackRouter({
         routesDirectory: './src/routes',
         generatedRouteTree: './src/routeTree.gen.ts',
@@ -147,6 +164,8 @@ export default defineConfig(({ command, mode }) => {
     build: {
       target: 'es2022',
       sourcemap: !cspNonce,
+      // Inlined font files would all load with the stylesheet; as files, only the used ones load.
+      assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
       rollupOptions: {
         // @sentry/react is an opt-in runtime dep: it's only dynamically imported when
         // VITE_SENTRY_DSN is set, and is intentionally NOT in package.json. Externalise so

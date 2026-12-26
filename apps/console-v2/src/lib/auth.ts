@@ -4,6 +4,7 @@
 // identity from the canonical api.ui_me_v1 RPC. The shell and guards consume
 // only the normalized User/Scope/Capability shape from this file.
 import type { Session } from '@supabase/supabase-js';
+import { isUnknownAccountError } from '@masarx/ui/auth-errors';
 import { readConsoleLocale, translateAdapterMessage, type Locale } from './i18n-catalog';
 import { getSupabaseClient, rpc } from './supabase';
 import {
@@ -25,10 +26,20 @@ export type ConsoleAuthStatus =
   | 'unauthenticated'
   | 'error';
 
+/** A staff member's time-limited visit to one organization. */
+export interface IdentitySupportSession {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  expires_at: string;
+  allow_changes: boolean;
+}
+
 export interface ConsoleIdentitySnapshot {
   user: User;
   scope: Scope;
   capabilities: Capability[];
+  supportSession: IdentitySupportSession | null;
 }
 
 export interface UiMePayload {
@@ -38,6 +49,7 @@ export interface UiMePayload {
   capabilities?: unknown;
   roles?: unknown;
   role_keys?: unknown;
+  support_session?: Record<string, unknown> | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -114,6 +126,20 @@ function buildScope(args: {
   return scope;
 }
 
+function readSupportSession(value: unknown): IdentitySupportSession | null {
+  const row = asRecord(value);
+  const id = nullableString(row.id);
+  const expiresAt = nullableString(row.expires_at);
+  if (!id || !expiresAt) return null;
+  return {
+    id,
+    organization_id: asString(row.organization_id),
+    organization_name: asString(row.organization_name),
+    expires_at: expiresAt,
+    allow_changes: row.allow_changes === true,
+  };
+}
+
 export function normalizeUiMePayload(
   payload: UiMePayload,
   locale: Locale = readConsoleLocale(),
@@ -161,6 +187,7 @@ export function normalizeUiMePayload(
   return {
     user,
     capabilities,
+    supportSession: readSupportSession(payload.support_session),
     scope: buildScope({
       accessScopeType,
       accessScopeId,
@@ -321,16 +348,44 @@ function authCallbackError(paramsList: URLSearchParams[]): string | null {
   return null;
 }
 
-function authCallbackTokenPair(paramsList: URLSearchParams[]): {
+type ConsoleAuthClient = NonNullable<ReturnType<typeof getConsoleAuthClient>>;
+
+/** Tokens from an emailed link, held until the person confirms the account they belong to. */
+export interface ConsoleAuthLink {
+  email: string;
+  userId: string;
   accessToken: string;
   refreshToken: string;
-} | null {
-  for (const params of paramsList) {
-    const accessToken = params.get('access_token')?.trim();
-    const refreshToken = params.get('refresh_token')?.trim();
-    if (accessToken && refreshToken) return { accessToken, refreshToken };
+}
+
+async function assertNoOtherConsoleUser(client: ConsoleAuthClient, userId: string): Promise<void> {
+  const { data, error } = await client.auth.getSession();
+  if (error) throw error;
+  if (data.session && data.session.user?.id !== userId) {
+    throw new Error(translateAdapterMessage('consoleFinal.auth.linkForAnotherAccount', readConsoleLocale()));
   }
-  return null;
+}
+
+/**
+ * Reads session tokens from the callback hash without starting a session. Anyone can put their own tokens in a
+ * link and send it, so the caller must show `email` and wait for the person to accept before passing the link to
+ * `completeConsoleAuthCallback`. The email comes from Auth, not from the token's own unverified claims. Tokens in
+ * the query string are ignored: Auth never sends them there.
+ */
+export async function readConsoleAuthLink(): Promise<ConsoleAuthLink | null> {
+  const client = getConsoleAuthClient();
+  if (!client || typeof window === 'undefined') return null;
+  const params = authCallbackParams(new URL(window.location.href));
+  const accessToken = params[1].get('access_token')?.trim();
+  const refreshToken = params[1].get('refresh_token')?.trim();
+  if (!accessToken || !refreshToken || authCallbackError(params)) return null;
+  const { data, error } = await client.auth.getUser(accessToken);
+  if (error) throw error;
+  if (!data.user?.email) {
+    throw new Error(translateAdapterMessage('consoleFinal.auth.callbackNoSession', readConsoleLocale()));
+  }
+  await assertNoOtherConsoleUser(client, data.user.id);
+  return { email: data.user.email, userId: data.user.id, accessToken, refreshToken };
 }
 
 export async function signInConsoleWithPassword(args: {
@@ -352,9 +407,9 @@ export async function sendConsoleMagicLink(email: string): Promise<void> {
   if (!client) throw new Error('Supabase auth is not configured for Console V2');
   const { error } = await client.auth.signInWithOtp({
     email: email.trim(),
-    options: { emailRedirectTo: getConsoleAuthRedirectUrl() },
+    options: { shouldCreateUser: false, emailRedirectTo: getConsoleAuthRedirectUrl() },
   });
-  if (error) throw error;
+  if (error && !isUnknownAccountError(error)) throw error;
 }
 
 async function finishConsoleAuthCallback(
@@ -384,7 +439,8 @@ async function finishConsoleAuthCallback(
   return session;
 }
 
-export async function completeConsoleAuthCallback(): Promise<Session | null> {
+/** Finishes a callback. `confirmedLink` is a link the person accepted; without it no token from the URL is used. */
+export async function completeConsoleAuthCallback(confirmedLink?: ConsoleAuthLink): Promise<Session | null> {
   const client = getConsoleAuthClient();
   if (!client) throw new Error('Supabase auth is not configured for Console V2');
   if (typeof window !== 'undefined') {
@@ -398,11 +454,11 @@ export async function completeConsoleAuthCallback(): Promise<Session | null> {
       if (error) throw error;
       return finishConsoleAuthCallback(data.session);
     }
-    const tokenPair = authCallbackTokenPair(paramsList);
-    if (tokenPair) {
+    if (confirmedLink) {
+      await assertNoOtherConsoleUser(client, confirmedLink.userId);
       const { data, error } = await client.auth.setSession({
-        access_token: tokenPair.accessToken,
-        refresh_token: tokenPair.refreshToken,
+        access_token: confirmedLink.accessToken,
+        refresh_token: confirmedLink.refreshToken,
       });
       if (error) throw error;
       return finishConsoleAuthCallback(data.session);

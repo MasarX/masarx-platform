@@ -45,6 +45,7 @@ type AnyElement = React.ReactElement<Record<string, unknown>>;
 const mockTrees: AnyElement[] = [];
 
 const mockNative = () => ({
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
   Platform: { OS: "android", Version: 35 },
   Pressable: "Pressable",
   ScrollView: "ScrollView",

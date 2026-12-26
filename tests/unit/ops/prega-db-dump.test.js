@@ -1,11 +1,14 @@
+const childProcess = require('child_process');
+const fs = require('fs');
+const { SUPABASE_CA_PATH } = require('../../../scripts/utils/pg-tls');
 const {
-  buildSupabaseDumpArgs,
+  buildDockerPgDumpArgs,
   buildPgDumpArgs,
+  buildPgDumpEnv,
   ensureArgsValid,
   isPgDumpMissingFailure,
   isServerVersionMismatchFailure,
   parseArgs,
-  rewriteSslmodeForPgDump,
 } = require('../../../scripts/ops/prega-db-dump');
 
 describe('prega-db-dump', () => {
@@ -36,15 +39,54 @@ describe('prega-db-dump', () => {
     expect(() => ensureArgsValid({ schema: true, data: false, file: 'schema.sql' })).not.toThrow();
   });
 
-  test('rewriteSslmodeForPgDump normalizes no-verify to require', () => {
-    expect(
-      rewriteSslmodeForPgDump((['postgresql',":","/","/",'u',":",'p',"@",'h',":",'5432',"/",'db',"?",'sslmode=no-verify'].join(""))),
-    ).toContain('sslmode=require');
+  const password = `synthetic ${process.pid}/@`;
+  const remoteDsn = ['postgresql', '://', 'user.ref', ':', encodeURIComponent(password),
+    '@', 'db.example.test:6543/postgres?sslmode=no-verify&hostaddr=192.0.2.10'].join('');
+
+  test('buildPgDumpEnv carries the connection and verifies a remote server', () => {
+    expect(buildPgDumpEnv(remoteDsn)).toEqual({
+      PGHOST: 'db.example.test',
+      PGHOSTADDR: '192.0.2.10',
+      PGPORT: '6543',
+      PGUSER: 'user.ref',
+      PGPASSWORD: password,
+      PGDATABASE: 'postgres',
+      PGSSLMODE: 'verify-full',
+      PGSSLROOTCERT: SUPABASE_CA_PATH,
+    });
+  });
+
+  test('pg_dump gets the password in its environment and never in its arguments', () => {
+    const spawn = jest.spyOn(childProcess, 'spawnSync').mockReturnValue({ status: 0, stdout: '', stderr: '' });
+    const mkdir = jest.spyOn(fs, 'mkdirSync').mockReturnValue(undefined);
+    try {
+      jest.isolateModules(() => {
+        const fresh = require('../../../scripts/ops/prega-db-dump');
+        fresh.runPgDump({ schema: true, file: 'out/schema.sql' }, remoteDsn);
+        fresh.runDockerPgDump({ schema: true, file: 'out/schema.sql' }, remoteDsn);
+      });
+      expect(spawn.mock.calls.map(([command]) => command)).toEqual(['pg_dump', 'docker']);
+      for (const [, args, options] of spawn.mock.calls) {
+        expect(args.join(' ')).not.toContain('synthetic');
+        expect(options.env.PGPASSWORD).toBe(password);
+      }
+    } finally {
+      spawn.mockRestore();
+      mkdir.mockRestore();
+    }
+  });
+
+  test('buildDockerPgDumpArgs passes variable names and mounts the CA', () => {
+    const args = buildDockerPgDumpArgs({
+      hostMount: '/out', image: 'postgres:17', pgArgs: ['--schema-only'], pgEnv: buildPgDumpEnv(remoteDsn),
+    });
+    expect(args.join(' ')).toContain('--env PGPASSWORD --env');
+    expect(args.join(' ')).toContain(`-v ${SUPABASE_CA_PATH}:/database-ca.crt:ro --env PGSSLROOTCERT=/database-ca.crt`);
+    expect(args.slice(-3)).toEqual(['postgres:17', 'pg_dump', '--schema-only']);
   });
 
   test('buildPgDumpArgs emits schema and data variants', () => {
     const schemaArgs = buildPgDumpArgs({
-      dbUrl: 'postgres://x',
       targetFile: 'schema.sql',
       mode: 'schema',
       lockWaitTimeout: '30s',
@@ -53,29 +95,11 @@ describe('prega-db-dump', () => {
     expect(schemaArgs).toEqual(expect.arrayContaining(['--lock-wait-timeout=30s']));
 
     const dataArgs = buildPgDumpArgs({
-      dbUrl: 'postgres://x',
       targetFile: 'data.dump',
       mode: 'data',
       lockWaitTimeout: '',
     });
     expect(dataArgs).toEqual(expect.arrayContaining(['--data-only', '--format=custom', '--compress=9']));
-  });
-
-  test('buildSupabaseDumpArgs emits schema and data variants', () => {
-    const schemaArgs = buildSupabaseDumpArgs({
-      dbUrl: 'postgres://x',
-      targetFile: 'schema.sql',
-      mode: 'schema',
-    });
-    expect(schemaArgs).toEqual(expect.arrayContaining(['dump', '--db-url', 'postgres://x']));
-    expect(schemaArgs).toEqual(expect.arrayContaining(['--schema', 'public']));
-
-    const dataArgs = buildSupabaseDumpArgs({
-      dbUrl: 'postgres://x',
-      targetFile: 'data.dump',
-      mode: 'data',
-    });
-    expect(dataArgs).toEqual(expect.arrayContaining(['--data-only']));
   });
 
   test('isPgDumpMissingFailure detects missing pg_dump', () => {

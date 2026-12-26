@@ -6,8 +6,8 @@ const {
   parsePositiveInt,
   resolveDsnCandidates,
   runConnectivitySmoke,
-  shouldUseSsl,
 } = require('./db-connect-smoke');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 const {
   loadDeploySurfaceRegistry,
   compileRegistry,
@@ -22,9 +22,8 @@ async function hasTable({ connectionString, qualifiedName, env = process.env }) 
 
   const { Client } = require('pg');
   const client = new Client({
-    connectionString,
+    ...pgConnectionOptions(connectionString),
     connectionTimeoutMillis: parsePositiveInt(env.DB_SMOKE_TIMEOUT_MS, 10000),
-    ssl: shouldUseSsl() ? { rejectUnauthorized: false } : undefined,
   });
   try {
     await client.connect();
@@ -66,9 +65,8 @@ async function hasSchemaMigrationVersion({ connectionString, version, env = proc
 
   const { Client } = require('pg');
   const client = new Client({
-    connectionString,
+    ...pgConnectionOptions(connectionString),
     connectionTimeoutMillis: parsePositiveInt(env.DB_SMOKE_TIMEOUT_MS, 10000),
-    ssl: shouldUseSsl() ? { rejectUnauthorized: false } : undefined,
   });
   try {
     await client.connect();

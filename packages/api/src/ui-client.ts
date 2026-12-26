@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { createRpc, listUiLookupValues } from "./rpc";
+import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
@@ -18,6 +18,7 @@ import type {
   UiNavigation,
   UiReadRegistry,
   UiRelatedResources,
+  UiReleaseList,
   UiExecuteRouteRunScanoutResult,
   UiResourceDetail,
   UiResourceList,
@@ -212,6 +213,7 @@ export function createUiClientFromSupabase(
   return {
     rpc,
     listLookupValues: (category: string) => listUiLookupValues(rpc, category),
+    settingValue: (category: string) => readUiSettingValue(rpc, category),
     mappingStudio: {
       parse: (payload: Record<string, unknown>) => invokeMappingStudio("parse", payload),
       infer: (payload: Record<string, unknown>) => invokeMappingStudio("infer", payload),
@@ -948,6 +950,9 @@ export function createUiClientFromSupabase(
         p_resolution_outcome: outcome,
         p_resolution_notes: notes ?? null,
       }),
+    listReleases: (page: { limit: number; offset: number }) =>
+      rpc<UiReleaseList>("list_releases_v1", { p_args: page }),
+    markReleasesSeen: () => rpc<{ ok: boolean; seen_at: string }>("mark_releases_seen_v1"),
     context: async (app: string) => {
       const [me, navigation] = await Promise.all([
         rpc<UiMe>("ui_me_v1"),

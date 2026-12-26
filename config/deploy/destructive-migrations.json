@@ -46,5 +46,21 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-07T14:46:45Z",
     "reason": "Retires the pg_net extension and net schema with restrictive drops after verifying an empty queue and settled legacy receipts, swaps Console invoker views onto a scoped status-only function, and reseals both executor privilege receipts via dynamic table comments."
+  },
+  {
+    "file": "20261205160248_route_stop_state_readback_v1.sql",
+    "sha256": "5560aef4a377bd651afbca189e8d8138f5051bb6afb8125a13f9a3002801af33",
+    "issue": 1790,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-25T06:30:10Z",
+    "reason": "Renames public.resolve_fieldops_tasks_v1(TEXT, JSONB) to resolve_fieldops_tasks_base_v1 and creates a wrapper with the original name and signature in the same transaction. Drops no table or column and deletes no rows."
+  },
+  {
+    "file": "20261226152400_storage_direct_write_scope_v1.sql",
+    "sha256": "f366ec2841302995c70f315028f77f684ce32cfd60c72b960a30ee5456fec602",
+    "issue": 300,
+    "actor": "mohammedaltoyan",
+    "approvedAt": "2026-12-25T08:52:36Z",
+    "reason": "Removes the three storage policies that let any signed-in user write, replace or delete shared label images past the label-designer-assets checks. No files or rows are deleted, and that function keeps writing with the service key."
   }
 ]

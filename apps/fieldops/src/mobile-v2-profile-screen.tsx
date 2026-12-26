@@ -101,8 +101,8 @@ export interface MobileV2ProfileScreenProps {
   readonly appStatus: MobileV2ProfileAppStatus;
   readonly accountId?: string;
   readonly appVersion?: string;
-  /** ISO currency code, defaults to "SAR". */
-  readonly currency?: string;
+  /** ISO currency code of the cash stat; its label names no currency when null or omitted. */
+  readonly currency?: string | null;
   readonly locale?: string;
   readonly onEditProfile?: () => void;
   readonly onOpenAvatar?: () => void;
@@ -267,7 +267,7 @@ export function MobileV2ProfileScreen(
   const writingDirection = resolveDirectionForLocale(locale);
   // COD stat label uses the resolved currency symbol (SAR → SAR, AED → د.إ)
   // via the centralized formatter so no symbol literal is hardcoded (#2063).
-  const currencySymbol = resolveMobileV2CurrencySymbol(props.currency ?? "SAR");
+  const currencySymbol = resolveMobileV2CurrencySymbol(props.currency);
   const text = akText(theme, writingDirection);
   const initials = identity.name
     .split(" ")
@@ -302,7 +302,9 @@ export function MobileV2ProfileScreen(
     ...(stats.codToday !== undefined
       ? [{
           value: formatMobileV2Amount(stats.codToday, displayLocale),
-          label: formatFieldOpsTemplate(copy.statCod, { currency: currencySymbol }, displayLocale),
+          label: currencySymbol === ""
+            ? copy.statCodNoCurrency
+            : formatFieldOpsTemplate(copy.statCod, { currency: currencySymbol }, displayLocale),
           tone: "default" as const,
         }]
       : []),

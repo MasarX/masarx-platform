@@ -8,6 +8,7 @@ const { Pool } = require('pg');
 const Ajv = require('ajv/dist/2020').default;
 const addFormats = require('ajv-formats');
 const { loadEnv } = require('../utils/load-env');
+const { pgConnectionOptions } = require('../utils/pg-tls');
 
 loadEnv();
 
@@ -132,13 +133,6 @@ function resolveConnectionStrings() {
   return list;
 }
 
-function shouldUseSsl(connectionString) {
-  const mode = String(process.env.PGSSLMODE || '').trim().toLowerCase();
-  if (mode === 'disable') return false;
-  if (['require', 'verify-ca', 'verify-full'].includes(mode)) return true;
-  return true;
-}
-
 function collectSettingsIssues(rows, issues) {
   for (const row of rows) {
     const value = row.value ?? row.cached_value;
@@ -215,10 +209,9 @@ function collectOperationIssues(rows, issues) {
 
 async function runDbValidation(connectionString) {
   const pool = new Pool({
-    connectionString,
+    ...pgConnectionOptions(connectionString),
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 10000,
-    ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
   });
   const issues = [];
 

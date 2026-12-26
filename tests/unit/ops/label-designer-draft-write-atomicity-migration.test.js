@@ -29,12 +29,16 @@ describe('label designer draft write atomicity migration', () => {
       .sort()
       .filter((file) => new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\(`, 'i')
         .test(read(`supabase/migrations/${file}`)));
-    expect(definitions.at(-2)).toBe(historicalName);
-    expect(definitions.at(-1)).toBe(migrationName);
-    expect(replacement.match(/FOR UPDATE/g)).toHaveLength(1);
-    expect(replacement).toMatch(/WHERE d\.id = p_draft_id\s+AND d\.organization_id = v_org\s+LIMIT 1\s+FOR UPDATE;/);
-    expect(replacement.indexOf('FOR UPDATE;')).toBeLessThan(replacement.indexOf('IF NOT v_service_role'));
-    expect(replacement.indexOf('FOR UPDATE;')).toBeLessThan(replacement.indexOf('.status IS DISTINCT FROM'));
+    expect(definitions[definitions.indexOf(migrationName) - 1]).toBe(historicalName);
+
+    // Later definitions may add checks, but must keep the row lock ahead of them.
+    for (const file of definitions.slice(definitions.indexOf(migrationName))) {
+      const current = definition(read(`supabase/migrations/${file}`), name);
+      expect(current.match(/FOR UPDATE/g)).toHaveLength(1);
+      expect(current).toMatch(/WHERE d\.id = p_draft_id\s+AND d\.organization_id = v_org\s+LIMIT 1\s+FOR UPDATE;/);
+      expect(current.indexOf('FOR UPDATE;')).toBeLessThan(current.indexOf('IF NOT v_service_role'));
+      expect(current.indexOf('FOR UPDATE;')).toBeLessThan(current.indexOf('.status IS DISTINCT FROM'));
+    }
   });
 
   test('guards the complete immutable row while retaining archive and timestamp updates', () => {

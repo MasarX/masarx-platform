@@ -71,6 +71,7 @@ export async function verifyMarketingTurnstile({
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: body.toString(),
+      signal: AbortSignal.timeout(5000),
     },
   );
 

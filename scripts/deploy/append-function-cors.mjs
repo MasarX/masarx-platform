@@ -3,7 +3,8 @@ import { parseCorsOriginAllowlist } from '../../supabase/functions/_shared/cors.
 
 const allowedOriginKeys = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
-  CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN'],
+  // Console V2: webhook tester preflights, and where tenant invitation links land.
+  CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN', 'CONSOLE_V2_ORIGIN'],
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: ['LABEL_RENDERER_CORS_ALLOW_ORIGINS'],
   // Set each landing facade's primary key so legacy fallbacks cannot override this value.
   LANDING_CORS_ALLOW_ORIGINS: [
@@ -18,7 +19,8 @@ const lines = [];
 const counts = [];
 for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
   const value = process.env[variable];
-  if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN') {
+  // Production must have it: without it, email invitations fail.
+  if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
     // Leave the secret unset: the receiver then denies cross-origin preflights, and no empty value reaches `secrets set`.
     // shortcut: an origin set by an earlier deploy stays until removed with `secrets unset`; add that step if an environment drops its Console V2 origin.
     counts.push(`${variable}: 0 origin(s)`);

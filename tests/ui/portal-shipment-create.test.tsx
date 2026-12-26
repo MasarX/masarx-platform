@@ -24,7 +24,7 @@ const options = (count = 1) => ({
 
 function open(capabilities = ["shipments.create"]) {
   renderWithIntl(
-    <PortalContextProvider value={{ basePath: "", timeZone: "Asia/Riyadh", organization: null, scopeType: "sender", scopeId: "s", capabilities }}>
+    <PortalContextProvider value={{ basePath: "", userId: "user-1", timeZone: "Asia/Riyadh", organization: null, scopeType: "sender", scopeId: "s", capabilities }}>
       <ShipmentCreate back="/resources/shipments" />
     </PortalContextProvider>,
     { messages: { portal: { create, kit } } }

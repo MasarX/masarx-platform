@@ -59,8 +59,8 @@ export interface MobileV2HubPickupScreenProps {
   readonly queue: ReadonlyArray<MobileV2HubPickupQueueItem>;
   readonly activeId: string | null;
   readonly otp: string;
-  /** ISO currency code, defaults to SAR. Resolved via mobile_cash_policy. */
-  readonly currency?: string;
+  /** The organization's currency for a pickup that records none; null when unknown. */
+  readonly currency?: string | null;
   readonly locale?: string;
   readonly onSelect: (id: string) => void;
   readonly onOtpChange: (next: string) => void;
@@ -90,7 +90,7 @@ export function MobileV2HubPickupScreen(
   }
   const digits = num(MOBILE_V2_HUB_PICKUP_CODE_LENGTH);
   const parcels = formatMobileV2ParcelCount(active.parcels, locale);
-  const cash = formatMobileV2CurrencyCompact(active.codSar, active.codCurrency ?? props.currency ?? "SAR", { locale });
+  const cash = formatMobileV2CurrencyCompact(active.codSar, active.codCurrency ?? props.currency, { locale });
   const codeReady = otp.trim().length === MOBILE_V2_HUB_PICKUP_CODE_LENGTH;
   const step = (index: number) => <HkTile theme={theme} text={num(index)} size={36} solid={codeReady} />;
 

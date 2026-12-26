@@ -309,7 +309,8 @@ test("actual SQLite upgrades populated legacy rows once and preserves Edge repla
     await store.init();
     await store.init();
     expect(db.prepare("PRAGMA table_info(outbox)").all().filter((c: any) => c.name === "transport")).toHaveLength(1);
-    expect(db.prepare("SELECT * FROM outbox WHERE id='legacy'").get()).toEqual({ ...before, transport: "rpc", display_json: null });
+    expect(db.prepare("SELECT * FROM outbox WHERE id='legacy'").get()).toEqual({ ...before, transport: "rpc", display_json: null,
+      owner_user_id: null, owner_organization_id: null });
     expect((await store.get("legacy")).display).toBeUndefined();
     expect(db.prepare("PRAGMA table_info(outbox)").all().filter((c: any) => c.name === "display_json")).toHaveLength(1);
     const display = { actionLabel: " Request ", targetLabel: " Shipment A " };

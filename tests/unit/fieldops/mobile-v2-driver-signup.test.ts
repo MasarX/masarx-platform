@@ -226,6 +226,20 @@ describe("Mobile V2 driver signup helpers", () => {
     });
   });
 
+  test("accepts an answer without a status token, as given for a match with an earlier application", async () => {
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true, id: "attempt-1", status: "pending", deduped: false, dedupe_reason: "", application_status_token: "",
+      }),
+    });
+    await expect(submitMobileV2DriverSignup({
+      endpoint: "http://127.0.0.1:57429/functions/v1/driver-signup-intake",
+      anonKey: "anon-key", origin: "http://127.0.0.1:3333", locale: "en", draft, fetchImpl,
+    })).resolves.toMatchObject({ id: "attempt-1", applicationStatusToken: "" });
+  });
+
   test("reads the application status with the browser-safe status token", async () => {
     const fetchImpl = jest.fn().mockResolvedValue({
       ok: true,

@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   MobileV2RpcProvider,
   type MobileV2RpcContext,
   useFieldopsIncidentTypesRpc,
   useFieldopsPolicy,
+  useFieldopsTenantCurrency,
 } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 
 const policyContext = { organization_id: "fixture-tenant" };
@@ -58,4 +59,39 @@ test("incident types read and parse the scoped incident policy", async () => {
   await waitFor(() => expect(result.current.data?.map((type) => type.id)).toEqual(["collision"]));
   expect(schema).toHaveBeenCalledWith("api");
   expect(rpc.mock.calls).toEqual([["resolve_mobile_incident_policy_v1", { p_context: policyContext }]]);
+});
+
+describe("the organization's configured currency", () => {
+  test.each([
+    [{ iso_code: "AED" }, "AED"],
+    [{ iso_code: " kwd " }, "KWD"],
+    [{ iso_code: "" }, null],
+    [{}, null],
+    [null, null],
+  ])("%j reads as %s", async (value, expected) => {
+    const { rpc, schema, wrapper } = policyClient(value);
+    const { result } = renderHook(() => useFieldopsTenantCurrency({ enabled: true }), { wrapper });
+
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    await waitFor(() => expect(result.current).toBe(expected));
+    expect(schema).toHaveBeenCalledWith("api");
+    // The RPC rejects the policy context's user_id, and binds an empty context to the caller's organization.
+    expect(rpc.mock.calls).toEqual([["resolve_console_settings_v1", { p_category: "tenant_currency", p_context: {} }]]);
+  });
+
+  test("a refused read gives no currency", async () => {
+    const { rpc, wrapper } = policyClient(null);
+    rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "Console settings read denied" } });
+    const { result } = renderHook(() => useFieldopsTenantCurrency({ enabled: true }), { wrapper });
+    await waitFor(() => expect(rpc).toHaveBeenCalled());
+    await act(async () => { await rpc.mock.results[0]?.value; });
+    expect(result.current).toBeNull();
+  });
+
+  test("a screen that does not need it sends no request", () => {
+    const { rpc, wrapper } = policyClient({ iso_code: "AED" });
+    const { result } = renderHook(() => useFieldopsTenantCurrency({ enabled: false }), { wrapper });
+    expect(result.current).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
 });

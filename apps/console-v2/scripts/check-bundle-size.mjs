@@ -12,15 +12,13 @@ import { join } from 'node:path';
 //   • Seed/demo mode (default, `VITE_USE_SEED !== 'false'`) — the seed loader
 //     dynamic-imports `seed-raw/seed.js` at module init via top-level await.
 //     Rollup splits the seed graph into its own `seed-*.js` chunk; the index
-//     chunk drops to ~187 KB raw because the seed module is no longer
-//     statically inlined. Budgets: index<=250 KB + seed<=260 KB (covers the
-//     full catalog: registry + lookups + 14 module seeds + workflows +
-//     navigation + i18n).
+//     chunk no longer inlines the seed module. Its budget covers the full
+//     catalog: registry + lookups + 14 module seeds + workflows + navigation.
 //
 //   • Live mode (`VITE_USE_SEED=false`, production cutover) — the dynamic
 //     import is unreachable code; Rollup tree-shakes the seed graph out of
-//     every chunk. Budget: index<=250 KB and the `seed-*` chunk MUST NOT
-//     exist (budget 0 — any leftover seed graph is a regression).
+//     every chunk. Budget: the `seed-*` chunk MUST NOT exist
+//     (budget 0 — any leftover seed graph is a regression).
 //
 // Set `VITE_USE_SEED=false` in the build environment for production cutover.
 // CI/test builds keep the default seed mode, so seed-mode budgets apply.
@@ -30,8 +28,8 @@ import { join } from 'node:path';
 // "Open follow-ups".
 const SEED_ENABLED = process.env.VITE_USE_SEED !== 'false';
 
-const INDEX_BUDGET_SEED = 620; // seed/demo bundle index (seed split into its own chunk)
-const INDEX_BUDGET_LIVE = 630; // live cutover bundle (seed tree-shaken)
+// The entry and the shared-message chunk; React has its own chunk and budget.
+const INDEX_BUDGET = 80;
 
 // Seed chunk only exists in seed mode — Rollup auto-splits it because of the
 // top-level-await dynamic import in src/lib/seed-loader.ts. Budget covers the
@@ -68,14 +66,18 @@ const BASELINE_CHUNK_BUDGETS = {
   'label-canvas-': 332,
   'maplibre-gl-': 1054, // Emitted size of maplibre-gl 6.22.0.
   'pdf-preview-': 430,
-  'shipments-': 113,
+  'shipments-': 80,
   'supabase-auth-client-': 63_104 / 1024, // Exact emitted size from the hosted live build for #629.
 };
 
 const BUDGETS = {
   // Critical-path
-  'index-': SEED_ENABLED ? INDEX_BUDGET_SEED : INDEX_BUDGET_LIVE,
-  'tanstack-': 350, // vendor chunk (unchanged across modes)
+  'index-': INDEX_BUDGET,
+  'vendor-react-': 190, // react, react-dom and scheduler; was inside index-
+  'tanstack-': 120, // vendor chunk (unchanged across modes)
+  // One language each, loaded before the first render; was 66 files of up to 60 KB.
+  'messages-en-': 540,
+  'messages-ar-': 740,
   ...BASELINE_CHUNK_BUDGETS,
   // Resource registry — grows with canonical resource catalog (~1800+ LOC).
   // W11+ added paired projection views (v_settlement_batch_summary,

@@ -26,6 +26,7 @@ import { useAccessWords } from "../../access/_parts/use-access-words";
 import { NOT_SENT } from "./request";
 import { SendCard, SentCard } from "./send-card";
 import {
+  badContacts,
   GROUP_ORDER,
   hasHidden,
   HIDDEN,
@@ -101,6 +102,7 @@ export function SettingsRequest({
     [provider, current.value, draft],
   );
   const badCode = code !== null && !parses(code);
+  const wrongContacts = badContacts(category, draft);
   const providerChanges = [
     address.trim() ? t("provider.newAddress") : "",
     secret.trim() ? t("provider.newKey") : "",
@@ -398,6 +400,15 @@ export function SettingsRequest({
                         {label(section)}
                       </h3>
                     ) : null}
+                    {section === "portal_contacts" ? (
+                      <p className="text-[13px] text-ui-subtle">
+                        {t(
+                          scopeType === "client" || scopeType === "sender"
+                            ? "contactsHint.other"
+                            : "contactsHint.organization",
+                        )}
+                      </p>
+                    ) : null}
                     <div className="divide-y divide-ui-border/60">
                       {editable
                         .filter(
@@ -489,7 +500,9 @@ export function SettingsRequest({
                   ? t("blocked.badCode")
                   : !provider && hasHidden(draft)
                     ? t("blocked.hidden")
-                    : null
+                    : wrongContacts.length
+                      ? t(`blocked.${wrongContacts[0]!}`)
+                      : null
             }
             busy={busy}
             result={result}

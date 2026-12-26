@@ -19,7 +19,9 @@ import {
 } from "@masarx/ui/client";
 import { ActionButton, Blank, buttonClasses, Chip, fieldClasses, LoadingRows, type Tone } from "./parts";
 import { Icon, type IconName } from "./icons";
+import { listPrefsKey } from "./list-prefs-key";
 import { useIsPhone, useIsWide } from "./media";
+import { usePortal } from "./portal-context";
 import {
   buildListFilters,
   EMPTY_LIST_STATE,
@@ -135,7 +137,8 @@ const PREFS_CHANGED = "masarx:list-prefs";
 /** Used when the browser blocks storage, so a choice still lasts for the visit. */
 const unsavedPrefs = new Map<string, string>();
 
-function readStoredPrefs(key: string): string | null {
+function readStoredPrefs(key: string | null): string | null {
+  if (!key) return null;
   const unsaved = unsavedPrefs.get(key);
   if (unsaved !== undefined) return unsaved;
   try {
@@ -155,7 +158,8 @@ function subscribeToPrefs(notify: () => void) {
 }
 
 function usePrefs(id: string): [ListPrefs, (patch: Partial<ListPrefs>) => void] {
-  const storageKey = `masarx.portal.list.${id}`;
+  const { userId, organization } = usePortal();
+  const storageKey = listPrefsKey(userId, organization?.id ?? null, id);
   const raw = React.useSyncExternalStore(
     subscribeToPrefs,
     () => readStoredPrefs(storageKey),
@@ -163,6 +167,7 @@ function usePrefs(id: string): [ListPrefs, (patch: Partial<ListPrefs>) => void] 
   );
   const prefs = React.useMemo(() => parsePrefs(raw), [raw]);
   const update = (patch: Partial<ListPrefs>) => {
+    if (!storageKey) return;
     const next = JSON.stringify({ ...prefs, ...patch });
     try {
       window.localStorage.setItem(storageKey, next);
@@ -639,7 +644,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     const inner = (
       <>
         <span className="flex items-center gap-2">
-          <b className="min-w-0 flex-1 truncate text-[15px] font-semibold"><bdi>{title(row)}</bdi></b>
+          <b className="min-w-0 flex-1 truncate text-[15px] font-semibold"><bdi data-evidence-mask="record-id">{title(row)}</bdi></b>
           {chip ? <Chip tone={chip.tone}>{chip.label}</Chip> : null}
         </span>
         {sub || subEnd ? (
@@ -665,12 +670,12 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     if (panel) {
       return (
         <button type="button" aria-expanded={state.open === rowId(row)} onClick={() => openRow(row)} className={linkClass}>
-          <bdi>{content}</bdi>
+          <bdi data-evidence-mask="record-id">{content}</bdi>
         </button>
       );
     }
-    if (href) return <Link href={href(row)} className={linkClass}><bdi>{content}</bdi></Link>;
-    return <bdi>{content}</bdi>;
+    if (href) return <Link href={href(row)} className={linkClass}><bdi data-evidence-mask="record-id">{content}</bdi></Link>;
+    return <bdi data-evidence-mask="record-id">{content}</bdi>;
   };
 
   const span = visible.length + (selectable ? 1 : 0);

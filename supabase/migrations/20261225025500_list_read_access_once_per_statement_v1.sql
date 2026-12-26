@@ -1065,22 +1065,43 @@ ALTER POLICY api_call_log_select ON public.api_call_log USING
   ((SELECT public.user_has_resource_capability_v1('api_call_log'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w41_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w42_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w43_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w44_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w52_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w53_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w01_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w02_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+-- Retention moves dated partitions away and later builds never create these names.
+DO $dated_partitions$
+BEGIN
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w41_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w41_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w42_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w42_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w43_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w43_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w44_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w44_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2026_w52_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w52_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2026_w53_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w53_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2027_w01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w01_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2027_w02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w02_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+END;
+$dated_partitions$;
 ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_p0 USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY ui_rpc_executor_trusted ON public.api_gateway_rate_limits USING
@@ -1105,14 +1126,27 @@ ALTER POLICY audit_table_changes_select ON public.audit_table_changes USING
   ((SELECT public.user_has_resource_capability_v1('audit_table_changes'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2026_12_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_01_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_02_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_03_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+-- Retention moves dated partitions away and later builds never create these names.
+DO $dated_partitions$
+BEGIN
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2026_12_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_01_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_02_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_03_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+END;
+$dated_partitions$;
 ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_p0 USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_install_bindings_select ON public.automation_asset_install_bindings USING
@@ -1282,16 +1316,31 @@ ALTER POLICY decision_log_authenticated_read ON public.decision_log USING
   ((SELECT public.user_has_capability_v1('audit_log.read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY ui_rpc_executor_trusted ON public.decision_log USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2025_10_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2026_12_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_01_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_02_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_03_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+-- Retention moves dated partitions away and later builds never create these names.
+DO $dated_partitions$
+BEGIN
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2025_10_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2025_10_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2026_12_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_01_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_02_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_03_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+END;
+$dated_partitions$;
 ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_p0 USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY domain_events_authenticated_select ON public.domain_events USING
@@ -1711,14 +1760,27 @@ ALTER POLICY settings_resolution_log_authenticated_read ON public.settings_resol
   ((SELECT public.user_has_capability_v1('settings.read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2026_12_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_01_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_02_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_03_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+-- Retention moves dated partitions away and later builds never create these names.
+DO $dated_partitions$
+BEGIN
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2026_12_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_01_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_02_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_03_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+END;
+$dated_partitions$;
 ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_p0 USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY ui_rpc_executor_trusted ON public.settlement_batch_finance_events USING
@@ -1904,22 +1966,43 @@ ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY webhook_log_select ON public.webhook_log USING
   ((SELECT public.user_has_resource_capability_v1('webhook_log'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w41_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w42_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w43_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w44_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w52_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w53_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w01_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w02_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+-- Retention moves dated partitions away and later builds never create these names.
+DO $dated_partitions$
+BEGIN
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w41_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w41_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w42_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w42_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w43_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w43_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w44_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w44_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2026_w52_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w52_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2026_w53_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w53_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2027_w01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w01_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2027_w02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
+    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w02_p0 USING
+      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
+  END IF;
+END;
+$dated_partitions$;
 ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_p0 USING
   ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY ui_rpc_executor_trusted ON public.webhook_rules USING

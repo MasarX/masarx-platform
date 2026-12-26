@@ -6,6 +6,7 @@ const {
   runConnectivitySmoke,
   sanitizeErrorMessage,
 } = require('../ops/db-connect-smoke');
+const { pgConnectionOptions } = require('./pg-tls');
 
 let PgPoolCtor = null;
 
@@ -37,39 +38,6 @@ function resolveEnvOverride(env = process.env, envNames = [], fallbackName = '')
     if (String(value == null ? '' : value).trim()) return value;
   }
   return '';
-}
-
-function normalizeSslMode(value) {
-  const mode = String(value == null ? '' : value).trim().toLowerCase();
-  return mode;
-}
-
-function sslEnabledFromMode(mode) {
-  if (!mode) return null;
-  if (['disable', 'allow', 'prefer'].includes(mode)) return false;
-  if (['require', 'verify-ca', 'verify-full', 'no-verify'].includes(mode)) return true;
-  return null;
-}
-
-function inferSslEnabledForDsn(dsn, fallback = true) {
-  try {
-    const parsed = new URL(String(dsn || '').trim());
-    const modeFromQuery = sslEnabledFromMode(normalizeSslMode(parsed.searchParams.get('sslmode')));
-    if (modeFromQuery != null) return modeFromQuery;
-    const host = String(parsed.hostname || '').trim().toLowerCase();
-    // objectives:allow LOCALHOST Justification: localhost/loopback host detection is required to disable SSL for local Postgres DSNs.
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return false;
-  } catch (_) {
-    // Ignore URL parse errors and fall back to caller preference.
-  }
-  return fallback;
-}
-
-function resolveSslEnabledForCandidate(options = {}, env = process.env) {
-  if (typeof options.sslEnabled === 'boolean') return options.sslEnabled;
-  const modeFromEnv = sslEnabledFromMode(normalizeSslMode(env.PGSSLMODE));
-  if (modeFromEnv != null) return modeFromEnv;
-  return inferSslEnabledForDsn(options.dsn, true);
 }
 
 async function resolveDatabaseUrlWithFallback(options = {}) {
@@ -126,15 +94,10 @@ async function resolveDatabaseUrlWithFallback(options = {}) {
     typeof options.probe === 'function'
       ? options.probe
       : async (candidate) => {
-          const sslEnabled = resolveSslEnabledForCandidate(
-            { dsn: candidate.dsn, sslEnabled: options.sslEnabled },
-            env,
-          );
           const Pool = getPgPoolCtor();
           const pool = new Pool({
-            connectionString: candidate.dsn,
+            ...pgConnectionOptions(candidate.dsn),
             connectionTimeoutMillis: connectionTimeoutMs,
-            ssl: sslEnabled ? { rejectUnauthorized: false } : undefined,
           });
           try {
             const client = await pool.connect();

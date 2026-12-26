@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 const { probeEdgeFunction, resolveBaseUrl, buildProbeUrl } = require('./docker-edge-functions-watch');
+const { pgConnectionOptions } = require('../../utils/pg-tls');
 const { gitMetadataFromEnv } = require('./docker-runtime/git-metadata');
 const { authSurfaceIdentitySha256, loadAuthManifestAuthority, authProofBindingFailures } = require('./docker-runtime/auth-identity');
 const { resolveProofServiceSelection, runtimeProofApplicability, proofServiceSelectionMatches } = require('./runtime-service-selection');
@@ -336,8 +337,9 @@ async function readMobileV2Policy(env = process.env, options = {}) {
     };
   }
   const client = new (options.ClientImpl || Client)({
-    connectionString: databaseUrl,
-    ssl: String(env.PGSSLMODE || '').toLowerCase() === 'require' ? { rejectUnauthorized: false } : false,
+    // The original host decides: inside the container a loopback database has the gateway's name.
+    ...pgConnectionOptions(env.DATABASE_URL),
+    ...(databaseUrl === String(env.DATABASE_URL).trim() ? {} : { connectionString: databaseUrl }),
   });
   try {
     await client.connect();

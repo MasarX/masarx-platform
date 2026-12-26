@@ -52,7 +52,8 @@ function resolvePackageDir(fromDir, pkgName) {
 
 const config =
   typeof getSentryExpoConfig === "function"
-    ? getSentryExpoConfig(projectRoot)
+    // FieldOps never enables Session Replay, so its recorder stays out of the driver bundle.
+    ? getSentryExpoConfig(projectRoot, { includeWebReplay: false })
     : getDefaultConfig(projectRoot);
 
 const workspaceRootRealPath = resolveExistingRealPath(workspaceRoot) ?? path.resolve(workspaceRoot);
@@ -143,6 +144,9 @@ config.resolver.blockList = [
   ...nestedWorktreeRoots.map(pathBlockPattern),
   ...blockedRuntimeDirs.map(pathBlockPattern),
 ];
+
+// Every script is served and read as UTF-8. Escaping Arabic as \uXXXX triples the catalog's size.
+config.transformer.minifierConfig.output.ascii_only = false;
 
 // expo-sqlite uses wa-sqlite on web, which imports a `.wasm` binary.
 // Ensure Metro treats `.wasm` as an asset so web bundling doesn't fail.

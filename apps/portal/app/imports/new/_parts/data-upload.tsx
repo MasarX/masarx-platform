@@ -459,7 +459,7 @@ function Upload({
           ? t("busy.opening")
           : null;
   const total = dryRun?.total_rows ?? 0;
-  const openHref = back ?? href(`/resources/${table?.key ?? tableKey}`);
+  const openHref = back ?? href(`/resources/${encodeURIComponent(table?.key ?? tableKey)}`);
   const kit: FieldKit = {
     label: (target) => {
       const field = byTarget.get(target);

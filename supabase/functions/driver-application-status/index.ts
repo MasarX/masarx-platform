@@ -29,7 +29,7 @@ const uuidRegex =
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -76,7 +76,7 @@ async function readStatusToken(req: Request): Promise<string> {
     throw new Error("unsupported_content_type");
   }
 
-  const parsed = await parseRequestBody(req);
+  const parsed = await parseRequestBody(req, { maxBytes: 64 * 1024 });
   const payload = parsed.json as Record<string, unknown> | null;
   return asString(payload?.token) || asString(payload?.status_token);
 }
@@ -99,6 +99,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     statusToken = await readStatusToken(req);
   } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, cors.headers);
+    }
     const message = error instanceof Error ? error.message : "invalid_request";
     const code = message === "unsupported_content_type" ? "unsupported_content_type" : "invalid_json";
     const status = code === "unsupported_content_type" ? 415 : 400;

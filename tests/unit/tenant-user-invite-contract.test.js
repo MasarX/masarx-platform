@@ -227,3 +227,12 @@ test.each(['ci', 'dev', 'stg', 'prod', undefined])('only the disposable CI stack
     fs.rmSync(workdir, { recursive: true, force: true });
   }
 });
+
+test('nobody can register themselves, while email sign-in stays on', () => {
+  const config = read('supabase/config.toml').replace(/\r\n/g, '\n');
+  const section = (name) => config.split(/^(?=\[)/m).find((part) => part.startsWith(`[${name}]\n`));
+  expect(section('auth')).toMatch(/^enable_signup = false$/m);
+  // This one switches the whole email provider, not registration.
+  expect(section('auth.email')).toMatch(/^enable_signup = true$/m);
+  expect(section('auth.email')).toMatch(/^secure_password_change = true$/m);
+});

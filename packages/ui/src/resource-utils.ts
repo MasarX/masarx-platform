@@ -653,10 +653,12 @@ export function formatResourceValue(
     return formatNumberValue(value, options, resolveActiveLocale(meta?.locale)) ?? "-";
   }
   if (renderType === "currency") {
+    // Without a currency the amount is shown on its own; a made-up one would be wrong.
+    const currency = typeof options?.currency === "string" && options.currency ? options.currency : undefined;
     return formatNumberValue(value, {
-      style: "currency",
-      currency: typeof options?.currency === "string" ? options.currency : "USD",
       ...options,
+      style: currency ? "currency" : "decimal",
+      currency,
     }, resolveActiveLocale(meta?.locale)) ?? "-";
   }
   if (renderType === "boolean") {
