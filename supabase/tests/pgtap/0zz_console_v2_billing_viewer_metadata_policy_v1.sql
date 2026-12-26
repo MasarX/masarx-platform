@@ -140,7 +140,7 @@ SELECT is(
       AND s.scope_id IS NULL
   ),
   NULL::text,
-  'the menu has no Planning OS item, because there is no such page'
+  'Planning OS is not in the menu, because there is no such page'
 );
 
 SELECT is(
