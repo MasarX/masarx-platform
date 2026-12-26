@@ -34,6 +34,7 @@
 ## Deploys
 
 - **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **DEV database applies**: [pause-dev-cron.sh](scripts/deploy/pause-dev-cron.sh) pauses DEV's scheduled jobs while migrations apply, because they deadlock with migrations that change many tables. If a run is lost, the `dev_apply_resume` job resumes them within 45 minutes.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
 - **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
 - **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
