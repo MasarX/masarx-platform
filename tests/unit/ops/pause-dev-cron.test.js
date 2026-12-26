@@ -54,6 +54,14 @@ test('a pause that fails or cannot drain resumes the jobs and stops the deploy',
   expect(result.output).toContain('No migration was started');
 });
 
+test('a failure logs the error code without the server details', () => {
+  const pause = "echo 'psql: error: connection to server at db.internal failed' >&2; " +
+    "echo 'psql:scripts/deploy/pause-cron-jobs.sql:12: ERROR:  42501' >&2; exit 3";
+  const { output } = run('pause', { pause });
+  expect(output).toContain('pause-cron-jobs.sql:12: ERROR:  42501\n');
+  expect(output).not.toContain('db.internal');
+});
+
 test.each([['a failed read', 'exit 3'], ['a resume job that is left', 'echo 1']])('resume reports %s', (_name, resume) => {
   expect(run('resume', { resume })).toMatchObject({ status: 1, output: expect.stringContaining('could not be resumed') });
 });
