@@ -1537,7 +1537,6 @@ get-tsconfig | 4.14.0 | MIT
 get-tsconfig | 4.14.7 | MIT
 getenv | 2.0.0 | MIT
 gl-matrix | 3.4.4 | MIT
-glob | 13.0.7 | BlueOak-1.0.0
 glob | 14.0.6 | BlueOak-1.0.0
 glob | 14.0.9 | BlueOak-1.0.0
 glob | 6.0.4 | ISC
@@ -1792,9 +1791,8 @@ loose-envify | 1.4.0 | MIT
 loupe | 3.2.1 | MIT
 lower-case | 2.0.2 | MIT
 lru-cache | 10.4.3 | ISC
-lru-cache | 11.5.2 | BlueOak-1.0.0
 lru-cache | 11.5.4 | BlueOak-1.0.0
-lru-cache | 11.6.8 | BlueOak-1.0.0
+lru-cache | 11.6.6 | BlueOak-1.0.0
 lru-cache | 5.1.1 | ISC
 luxon | 3.7.2 | MIT
 lz-string | 1.5.0 | MIT
@@ -1980,7 +1978,6 @@ path-exists | 5.0.0 | MIT
 path-is-absolute | 1.0.1 | MIT
 path-key | 3.1.1 | MIT
 path-parse | 1.0.7 | MIT
-path-scurry | 2.0.2 | BlueOak-1.0.0
 path-scurry | 3.0.3 | BlueOak-1.0.0
 path-to-regexp | 6.3.0 | MIT
 path-to-regexp | 8.4.0 | MIT
@@ -2476,7 +2473,6 @@ yocto-queue | 1.2.2 | MIT
 youch | 4.1.0-beta.10 | MIT
 youch-core | 0.3.3 | MIT
 zip-stream | 4.1.1 | MIT
-zod | 3.25.76 | MIT
 zod | 4.6.6 | MIT
 zod | 4.6.7 | MIT
 zod-validation-error | 4.0.2 | MIT
