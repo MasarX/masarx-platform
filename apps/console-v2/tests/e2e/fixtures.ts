@@ -78,8 +78,8 @@ function liveReadinessSupabaseOrigin(): string {
   return origin;
 }
 
-function isExpectedLiveRpcResponse(response: Response, rpcName: string): boolean {
-  if (response.request().method() !== 'POST' || !response.ok()) return false;
+function isExpectedLiveRpcRequest(response: Response, rpcName: string): boolean {
+  if (response.request().method() !== 'POST') return false;
   const expectedOrigin = liveReadinessSupabaseOrigin();
   const headers = response.request().headers();
   if (headers.apikey !== envValue('VITE_SUPABASE_ANON_KEY')) return false;
@@ -89,6 +89,10 @@ function isExpectedLiveRpcResponse(response: Response, rpcName: string): boolean
   } catch {
     return false;
   }
+}
+
+function isExpectedLiveRpcResponse(response: Response, rpcName: string): boolean {
+  return response.ok() && isExpectedLiveRpcRequest(response, rpcName);
 }
 
 export function requireLiveConsoleReadinessMode(): void {
@@ -111,7 +115,10 @@ export function waitForLiveResourceList(
   return page
     .waitForResponse(
       (response) => {
-        if (!isExpectedLiveRpcResponse(response, 'ui_list_resource_v1')) {
+        // Match the request even when the API returns an error. The readout
+        // needs the response status to report a failed list instead of waiting
+        // for a second response that will never arrive.
+        if (!isExpectedLiveRpcRequest(response, 'ui_list_resource_v1')) {
           return false;
         }
         try {
