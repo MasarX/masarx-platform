@@ -1,4 +1,5 @@
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
+import { isJpegContainer, isPngContainer } from "./_shared/raster-images.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { readEnv } from "./_shared/mod.mjs";
 import {
@@ -29,7 +30,7 @@ const uuidRegex =
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: { ...corsHeaders, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -70,6 +71,27 @@ const DOCUMENT_BUCKET = readEnv("FIELDOPS_EVIDENCE_BUCKET", ["MOBILE_FIELDOPS_EV
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const allowedTypes = new Set(["image/jpeg", "image/png", "application/pdf", "application/json"]);
+const allowedTopLevelKeys = new Set(["token", "status_token", "retry_key", "mode", "documents", "note"]);
+const allowedDocumentKeys = new Set(["type", "doc_type", "file_name", "fileName", "content_type", "contentType", "base64", "text"]);
+const isSafeFileName = (name: string) => name.length > 0 && name.length <= 180
+  && !/[\/\\\x00-\x1f\x7f]/.test(name) && !name.includes("..");
+const matchesDeclaredContentType = (bytes: Uint8Array, contentType: string): boolean => {
+  if (contentType === "image/png") return isPngContainer(bytes);
+  if (contentType === "image/jpeg") return isJpegContainer(bytes);
+  if (contentType === "application/pdf") {
+    return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50
+      && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  }
+  if (contentType === "application/json") {
+    try {
+      const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      return parsed !== null && typeof parsed === "object";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
 const failure = (code: string) => ({ ok: false, error: { code } });
 const committedResult = (result: JsonRecord | null | undefined) => result?.ok === true
   && result.status === "pending" && result.application_state === "documents_resubmitted"
@@ -103,6 +125,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     payload = JSON.parse(new TextDecoder().decode(bytes));
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid_json");
   } catch { return json(400, failure("invalid_json"), cors.headers); }
+  if (Object.keys(payload).some((key) => !allowedTopLevelKeys.has(key))) {
+    return json(400, failure("invalid_document_manifest"), cors.headers);
+  }
   const token = asString(payload.token) || asString(payload.status_token);
   const retryKey = asString(payload.retry_key);
   if (!uuidRegex.test(token) || !uuidRegex.test(retryKey)) {
@@ -159,14 +184,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
     for (const raw of payload.documents) {
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error();
       const d = raw as JsonRecord;
-      if (["status", "verified_at", "verified_by_user_id", "storage_key", "storage_bucket", "ref"].some(key => key in d)) throw new Error();
+      if (Object.keys(d).some(key => !allowedDocumentKeys.has(key))) throw new Error();
       const type = asString(d.type) || asString(d.doc_type);
       const fileName = asString(d.file_name) || asString(d.fileName);
       const contentType = asString(d.content_type) || asString(d.contentType);
       const base64 = asString(d.base64);
-      if (!type || type.length > 100 || !fileName || !allowedTypes.has(contentType) || (!base64 && !asString(d.text))) throw new Error();
+      if (!type || type.length > 100 || !isSafeFileName(fileName) || !allowedTypes.has(contentType) || (!base64 && !asString(d.text))) throw new Error();
       const bytes = base64 ? Uint8Array.from(atob(base64), c => c.charCodeAt(0)) : new TextEncoder().encode(asString(d.text));
-      if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error();
+      if (!bytes.length || bytes.length > MAX_FILE_BYTES || !matchesDeclaredContentType(bytes, contentType)) throw new Error();
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
       documents.push({ descriptor: { type, file_name: fileName, content_type: contentType, sha256, size_bytes: bytes.length }, bytes });
