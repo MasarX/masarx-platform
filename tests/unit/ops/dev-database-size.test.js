@@ -47,6 +47,8 @@ test('the size configuration is valid, warns before it fails and stays below the
   expect(config.disk.failRatio).toBeLessThan(config.disk.readOnlyRatio);
   expect(size.configValue(config, 'quotaBytes') * config.failRatio).toBe(450_000_000);
   expect(size.configValue(config, 'purge.rewriteBatchRows')).toBe(config.purge.rewriteBatchRows);
+  expect(config.purge.scopeRows).toBe(8192);
+  expect(config.purge.spillBytes).toBe(config.purge.scopeRows * 8192);
   expect(() => size.configValue(config, 'purge')).toThrow('unknown configuration path');
   expect(() => size.loadConfig(JSON.stringify({ ...config, warnRatio: 0.95 }))).toThrow('invalid');
   expect(() => size.loadConfig(JSON.stringify({ ...config, growthSince: '12 Nov' }))).toThrow('invalid');
@@ -149,10 +151,23 @@ test('the survivor budget fits the 8 Dec DEV disk sample and refuses near the re
   expect(budget).toEqual({
     copy_limit: 65 * 2 ** 20,
     wal_limit: 162 * 2 ** 20,
-    reserve_bytes: 292 * 2 ** 20 + config.purge.spillBytes + config.purge.reserveBytes,
+    reserve_bytes: 2 * (65 * 2 ** 20) + 162 * 2 ** 20
+      + config.purge.spillBytes + config.purge.reserveBytes,
   });
   expect(size.rewriteReserve({ ...preview, wal_bytes: 2e9 }, config)).toEqual(budget);
+  // This is the phase-one expression in dev-database-purge-guard.sql before any storage or WAL
+  // credit has been accumulated.
+  const phaseOneReserve = 2 * budget.copy_limit + budget.wal_limit
+    + config.purge.spillBytes + config.purge.reserveBytes;
+  expect(budget.reserve_bytes).toBe(phaseOneReserve);
+  const oneByteBelowReserve = disk.size_bytes
+    - (Math.floor(disk.size_bytes * config.disk.readOnlyRatio) - budget.reserve_bytes + 1);
+  expect(size.headroom({ ...disk, avail_bytes: oneByteBelowReserve }, budget.reserve_bytes, config).ok).toBe(false);
   expect(() => size.rewriteReserve({ wal_bytes: 0 }, config)).toThrow('missing rewrite size or WAL readings');
+  expect(() => size.rewriteReserve({ ...preview, copy_bytes: Number.MAX_SAFE_INTEGER }, config))
+    .toThrow('invalid rewrite reserve');
+  expect(() => size.rewriteReserve({ ...preview, copy_bytes: Number.MAX_SAFE_INTEGER - config.purge.copyLeafOverheadBytes,
+    wal_segment_bytes: Number.MAX_SAFE_INTEGER }, config)).toThrow('invalid rewrite reserve');
   expect(size.headroom(disk, budget.reserve_bytes, config)).toMatchObject({ free_bytes: 657_936_793, ok: true });
   expect(size.headroom({ ...disk, avail_bytes: Math.floor(disk.size_bytes * 0.051) }, budget.reserve_bytes, config).ok)
     .toBe(false);
