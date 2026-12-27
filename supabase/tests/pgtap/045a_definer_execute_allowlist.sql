@@ -948,6 +948,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.settlement_summary_variance_flag_v1(uuid,uuid,numeric)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_options_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.shipment_amend_cancel_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only customer-facing lookup metadata; it returns no caller or tenant data', 'postgres'),
   ('public.shipment_set_recipient_v1(jsonb)', '{authenticated}', 'reviewed: checks shipments.write, recipients.write to create, tenant, client and sender scope', 'postgres'),
   ('public.shipment_change_request_status_v1(uuid)', '{authenticated}', 'reviewed: Portal change-request read; client or sender scope, shipments.read and customer_shipment_changes.request checked by shipment_change_request_target_v1 (#2133)', 'postgres'),
   ('public.client_cash_list_v1(jsonb)', '{authenticated}', 'reviewed: Portal cash read; client or sender scope and client_statements.read checked by client_money_scope_v1', 'postgres'),
