@@ -241,6 +241,14 @@ const messages = {
         label: 'Bindings',
         aria: 'Workflow bindings',
       },
+      versions: {
+        label: 'Own versions',
+        aria: 'Your own workflow versions',
+      },
+      actions: {
+        label: 'Business actions',
+        aria: 'Business actions that can start a workflow',
+      },
       dispatches: {
         label: 'Dispatches',
         aria: 'Workflow binding dispatches ledger',

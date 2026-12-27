@@ -7,6 +7,7 @@
 //   - public.ui_update_basket_state_v1(p_args jsonb)
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
@@ -803,6 +804,7 @@ function BasketEditForm({
           onChange={(event) => setTypedExpiry(event.target.value)}
         />
       </div>
+      <OrganizationTimeNote />
       <p className="state__hint" style={{ marginTop: 8 }}>
         {t('baskets.edit.hint')}
       </p>

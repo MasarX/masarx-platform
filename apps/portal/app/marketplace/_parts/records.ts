@@ -30,6 +30,7 @@ export const WON = [
 ];
 export const ENDED = ["cancelled", "expired"];
 export const LIVE_OFFER = ["submitted", "countered"];
+export const LOST_AWARD = ["rejected", "revoked", "cancelled", "expired"];
 
 export type Visibility = "private_pool" | "curated_network" | "public";
 

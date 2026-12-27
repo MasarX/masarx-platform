@@ -372,3 +372,15 @@ test.each([true, false])("OAuth refresh handles only canonical confirmed reautho
     }
   } finally { global.fetch = originalFetch; }
 });
+
+test("a renewal without a clear answer says that the connection still works", async () => {
+  ui.rpc.mockResolvedValue({ configured: true, connection_id: "connection", provider_binding: { authorization_url: "https://identity.example/authorize" } });
+  const originalFetch = global.fetch;
+  global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ ok: false, connection_id: "connection", status: "unchanged" }) });
+  try {
+    render(<AutomationMarketplaceConnectionForm {...props} defaultConnectionId="connection" defaultStatus="ready" defaultAuthType="oauth2_authorization_code_pkce" defaultOauthConfigured />);
+    fireEvent.click(screen.getByRole("button", { name: strings.refreshOauth })); await failed();
+    expect(screen.getByRole("alert")).toHaveTextContent(strings.oauthUnchanged);
+    expect(screen.getByTestId("automation-marketplace-connection-status")).toHaveTextContent(strings.options.ready);
+  } finally { global.fetch = originalFetch; }
+});

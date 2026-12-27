@@ -90,13 +90,14 @@ test('sweep role configuration only grants reviewed read, create and review-requ
       'recipients.read', 'addresses.read', 'labels.read', 'labels.download', 'label_design.read', 'console_metadata.read',
       'shipments.create',
       'customer_shipment_changes.request',
+      'support.read', 'support.write', 'client_statements.read', 'client_invoices.read', 'pickups.request',
     ],
   });
   for (const [key, role] of Object.entries(roles)) {
     expect(key).not.toMatch(/admin|owner|service|platform/);
     expect(['tenant', 'sender']).toContain(role.scope);
     for (const capability of [...role.required, ...role.optional]) {
-      expect(capability).toMatch(/^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request)$/);
+      expect(capability).toMatch(/^(?:[a-z_]+\.read|labels\.download|shipments\.create|customer_shipment_changes\.request|support\.write|pickups\.request)$/);
     }
   }
 });

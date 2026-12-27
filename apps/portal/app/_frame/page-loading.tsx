@@ -8,7 +8,7 @@ import { titleKey } from "./titles";
 
 /** Pages laid out as one narrow column of cards. */
 const FORMS =
-  /^\/(tracking|help|releases|imports\/new|settings\/request|operations\/shipment-amend-cancel|resources\/shipments\/(new|change)|resources\/warehouse_transfers\/new|marketplace\/requests\/new|workflows\/templates\/new)$/;
+  /^\/(tracking|help|releases|help\/requests\/new|imports\/new|settings\/request|operations\/shipment-amend-cancel|resources\/shipments\/(new|change)|resources\/warehouse_transfers\/new|marketplace\/requests\/new|workflows\/templates\/new)$/;
 const RECORDS = /^\/(marketplace\/(contracts|requests)|workflows\/(queue|runs|templates)|observability\/trace)\/[^/]+$/;
 /** Their title depends on what is being opened. */
 const OPEN_TITLE = new Set(["home", "records", "import", "notFound"]);

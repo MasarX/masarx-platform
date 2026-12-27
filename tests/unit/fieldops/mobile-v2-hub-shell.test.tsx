@@ -207,7 +207,7 @@ test("each quick action opens its own screen and back returns to the loader home
 
 test("hub tabs stay open under the tab that leads to them", () => {
   const loader = [{ id: "mobile-loader-today", defaultHome: true }, { id: "mobile-sortation" }];
-  for (const id of ["mobile-bay-board", "mobile-bay-detail", "mobile-loader-manifest", "mobile-inbound-dock"]) {
+  for (const id of ["mobile-bay-board", "mobile-bay-detail", "mobile-loader-manifest", "mobile-inbound-dock", "mobile-receiving", "mobile-receiving-scan"]) {
     expect(resolveMobileV2ActiveTabOrDefault(id, loader)).toBe(id);
     expect(resolveMobileV2ActiveTabOrDefault(id, [{ id: "mobile-today" }])).toBe("mobile-today");
   }
@@ -296,13 +296,17 @@ test("the load list marks a parcel missing and opens the scanner for loading", a
   await title("Load list");
 });
 
-test("receiving a truck checks its seal, then finishes with the server's counts", async () => {
+test("a truck without a parcel list checks its seal, then finishes with the server's counts", async () => {
   const steps = [
     { ...DECISION, state: "seal-mismatch" },
     { ...DECISION, state: "gate-out" },
     { ...DECISION, state: "reconciled", expected: 5, received: 3, missing: 2 },
   ];
-  const { sent } = await mount({ receive_fieldops_inbound_trip_v1: () => ({ data: steps.shift(), error: null }) });
+  const dock = answers().resolve_fieldops_inbound_dock_v1 as { hub: string; trucks: { received: number | null }[] };
+  const { sent } = await mount({
+    receive_fieldops_inbound_trip_v1: () => ({ data: steps.shift(), error: null }),
+    resolve_fieldops_inbound_dock_v1: { ...dock, trucks: dock.trucks.map((truck) => ({ ...truck, received: null })) },
+  });
   await press(/^Arrivals/);
   expect(await screen.findByText("TRIP-ROAD")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /TRIP-ROAD/ })).toBeNull();
@@ -321,6 +325,40 @@ test("receiving a truck checks its seal, then finishes with the server's counts"
   expect(sent("receive_fieldops_inbound_trip_v1").map((p) => [p.p_trip_id, p.p_step, p.p_seal_no])).toEqual([
     ["truck-1", "check-seal", "S-2"], ["truck-1", "check-seal", "S-1"], ["truck-2", "close", null],
   ]);
+});
+
+test("a truck with a parcel list opens the receiving scanner, from the dock and after its seal check", async () => {
+  const detail = (p: Record<string, unknown>) => ({ error: null, data: {
+    type: "trip", id: p.p_source_id, code: "TRIP-LIST", stage: "open",
+    pieces: [{ id: "box-1", barcode: "PCL-1", tracking: "SHP-1", box_number: 1, box_total: 1, cold_chain: false, received: false, received_at: null, undo_key: null }],
+  } });
+  const { sent } = await mount({
+    resolve_fieldops_receiving_detail_v1: detail,
+    receive_fieldops_inbound_trip_v1: { ...DECISION, state: "gate-out" },
+  });
+  await press(/^Arrivals/);
+  await press(/TRIP-OPEN/);
+  await title("TRIP-OPEN");
+  await screen.findByText("PCL-1");
+  await press("Shell back");
+  await title("Arrivals");
+  await press(/TRIP-ARRIVED/);
+  fireEvent.change(await screen.findByLabelText("Seal number on the truck"), { target: { value: "S-1" } });
+  await press("Check seal and receive");
+  await title("TRIP-ARRIVED");
+  await screen.findByText("Seal recorded. Scan each parcel as you unload it.");
+  expect(sent("resolve_fieldops_receiving_detail_v1").map((p) => p.p_source_id)).toEqual(expect.arrayContaining(["truck-1", "truck-2"]));
+  expect(sent("receive_fieldops_inbound_trip_v1").map((p) => p.p_step)).toEqual(["check-seal"]);
+});
+
+test("the loader home opens unload and receive", async () => {
+  const { sent } = await mount({ resolve_fieldops_receiving_v1: { hub: "Riyadh North", sources: [] } });
+  await press(/^Unload and receive/);
+  await title("Unload and receive");
+  await screen.findByText("Nothing to receive");
+  expect(sent("resolve_fieldops_receiving_v1")).toHaveLength(1);
+  await press("Shell back");
+  await title(/Loader One/);
 });
 
 test("the day count shows the server's numbers and sends them", async () => {

@@ -119,7 +119,7 @@ export function OfferDialog({
 
   const price = parseNumber(amount);
   const errors = {
-    amount: price === null || price < 0 ? t("fieldErrors.price") : undefined,
+    amount: price === null || price <= 0 ? t("fieldErrors.price") : undefined,
     currency: /^[A-Za-z]{3}$/.test(currency.trim())
       ? undefined
       : t("fieldErrors.currency"),
@@ -128,7 +128,7 @@ export function OfferDialog({
     mutationFn: async () => {
       const ui = createUiClient();
       const offerId = str(offer.id);
-      // The server does not compare versions, so look once more: never agree to terms the partner has since changed.
+      // Never answer terms the partner has since changed. An award also names the version, so the server checks it again.
       const fresh = accepted(
         rec(await ui.marketplaceRequestWorkspace({ requestId })),
       );
@@ -144,6 +144,7 @@ export function OfferDialog({
             offerId,
             awardReason: note.trim() || null,
             awardTerms: writeTerms(terms, typed, words.value),
+            expectedUpdatedAt: str(offer.updated_at) || null,
             metadata,
           }),
         );

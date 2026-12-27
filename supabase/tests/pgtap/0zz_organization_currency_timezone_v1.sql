@@ -51,7 +51,7 @@ SELECT ok(NOT has_function_privilege('authenticated', 'public.organization_curre
 -- Driver wallet: every driver earned 100 AED and 40 SAR
 SELECT public.record_finance_event_v1(jsonb_build_object(
   'organization_id', pg_temp.id(d.org), 'event_type', 'payout', 'direction', 'in', 'amount', c.amount, 'currency', c.currency,
-  'account_type', 'driver', 'account_id', pg_temp.id(d.driver), 'subject_type', 'driver_shift', 'subject_id', pg_temp.id(d.driver),
+  'account_type', 'driver_wallet', 'account_id', pg_temp.id(d.driver), 'subject_type', 'driver_shift', 'subject_id', pg_temp.id(d.driver),
   'idempotency_key', 'currency-test-' || d.driver || c.currency))
 FROM (VALUES ('org_a', 'driver_a'), ('org_b', 'driver_b')) d(org, driver), (VALUES ('AED', 100), ('SAR', 40)) c(currency, amount);
 CREATE FUNCTION pg_temp.wallet(p_org text, p_driver text, p_currency text DEFAULT NULL) RETURNS text LANGUAGE sql AS $$
@@ -68,12 +68,13 @@ SELECT public.log_decision(
   p_resource_type := 'wallet_withdraw', p_resource_id := gen_random_uuid(), p_decision_point := 'request_withdraw',
   p_decision_outcome := 'requested', p_performed_by_system := 'fieldops_mobile_v2',
   p_decision_inputs := jsonb_build_object('amount_sar', 15, 'actor_user_id', pg_temp.id('driver_a')));
+SELECT public.backfill_driver_withdrawal_tasks_v1();
 SELECT is(pg_temp.wallet('org_a', 'driver_a'), 'AED 100 0 100', 'an old withdrawal does not reduce the AED balance');
 SELECT is(pg_temp.wallet('org_a', 'driver_a', 'SAR'), 'SAR 40 15 25', 'it reduces the SAR balance');
 
 SELECT pg_temp.as_user(pg_temp.id('driver_a'));
 SET LOCAL ROLE authenticated;
-SELECT is(api.resolve_fieldops_wallet_v1() #>> '{latest_withdrawal,currency}', 'SAR', 'and is shown in SAR');
+SELECT is(api.resolve_fieldops_wallet_v1()->'latest_withdrawal', 'null'::jsonb, 'the AED wallet does not show it');
 SELECT is(api.request_fieldops_wallet_withdraw_v1(60, gen_random_uuid())->>'state', 'requested', 'a driver withdraws from the AED balance');
 SELECT is(api.resolve_fieldops_wallet_v1()->'wallet'->>'currency', 'AED', 'the wallet names its currency');
 SELECT is(api.resolve_fieldops_wallet_v1()->'wallet'->>'balance_sar', '40', 'the withdrawal reduces the balance');

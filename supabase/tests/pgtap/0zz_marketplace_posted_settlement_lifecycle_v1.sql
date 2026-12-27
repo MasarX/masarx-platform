@@ -129,6 +129,7 @@ DECLARE
   v_requester uuid := gen_random_uuid();
   v_supplier uuid := gen_random_uuid();
   v_actor uuid := gen_random_uuid();
+  v_supplier_actor uuid := gen_random_uuid();
   v_platform_org uuid := gen_random_uuid();
   v_platform_actor uuid := gen_random_uuid();
   v_profile uuid := gen_random_uuid();
@@ -149,6 +150,7 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type)
   VALUES
     (v_actor, v_requester, 'reversal-' || v_actor::text || '@example.com', 'Reversal fixture operator', 'ops_admin', 'tenant'),
+    (v_supplier_actor, v_supplier, 'reversal-' || v_supplier_actor::text || '@example.com', 'Reversal fixture supplier', 'ops_admin', 'tenant'),
     (v_platform_actor, v_platform_org, 'reversal-' || v_platform_actor::text || '@example.com', 'Reversal fixture platform operator', 'super_admin', 'platform');
 
   PERFORM public.provision_rbac_roles_from_templates_v1(v_requester, ARRAY['ops_admin'], v_actor);
@@ -189,6 +191,9 @@ BEGIN
   IF v_result->>'status' IS DISTINCT FROM 'settled' THEN
     RAISE EXCEPTION 'marketplace fixture did not finalize: %', v_result;
   END IF;
+  -- Only the company that was paid gives the money back.
+  PERFORM set_config('request.jwt.claim.sub', v_supplier_actor::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_supplier_actor, 'role', 'authenticated')::text, true);
   v_result := public.marketplace_settlement_reverse_v1(v_work_package, 'Synthetic reversal');
   IF v_result->>'status' IS DISTINCT FROM 'completed' OR v_result->>'requester_settlement_batch_id' IS NULL THEN
     RAISE EXCEPTION 'marketplace fixture did not reverse: %', v_result;

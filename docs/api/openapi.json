@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MasarX Delivery Platform Edge API",
-    "version": "contract-710419b89268",
+    "version": "contract-ef8f38ccda47",
     "x-versioning-policy": "contract-<sha256(openapi_without_info.version)[:12]>",
     "description": "Public endpoints for MasarX partners and clients.\n\nProduction base:\n- https://vomhkplympywspxymnstltsw.example.invalid\n\nAsync event intake:\n- POST /v1/webhook\n\nCompatibility ingress (provider mirroring only):\n- /api/... (DB-driven route packs)\n\nLegacy URL-token compatibility:\n- https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/...\n- https://vomhkplympywspxymnstltsw.example.invalid/v1/webhook?token=<token> (migration-only, deprecated)\n\nDefaults:\n- Webhook shipment-create events require active sender/client binding, typed mapping, terminal inbox readback, and workflow/shipment lineage.\n- Webhook shipment updates should use typed events such as update.status, update.address, update.driver, update.action, or update.attachment; generic shipment.updated is compatibility-only and must resolve to one typed intent.\n- Webhook cancellation uses shipment.canceled; shipment.cancelled is compatibility spelling only during mapping. Cancellation and reschedule events must resolve to workflow-backed shipment actions before terminal success.\n- API Gateway shipment-create routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.\n\nNote:\n- /v1/webhook is not the synchronous shipment command API. If MasarX exposes partner shipment writes, those use explicit shipment resources/actions while still normalizing into the same workflow engine.",
     "contact": {
@@ -34,6 +34,10 @@
     {
       "name": "Webhook Intake",
       "description": "Submit webhook payloads that MasarX processes asynchronously with per-tenant policies. Shipment creation requires active sender/client source binding, typed mapping, terminal inbox readback, and workflow/shipment lineage. This surface is for inbound events, not synchronous shipment commands."
+    },
+    {
+      "name": "Client API Keys",
+      "description": "A client's own system creates shipments and reads their status with a key made in the Portal."
     },
     {
       "name": "API Gateway",
@@ -279,6 +283,343 @@
                       "trace_id": "99990000000000000000000000000049"
                     }
                   }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shipments": {
+      "post": {
+        "tags": [
+          "Client API Keys"
+        ],
+        "operationId": "client_api_create_shipment",
+        "summary": "Create a shipment",
+        "description": "Creates a shipment for the client of the key. The key needs the right to create shipments. A field that is not listed is refused.",
+        "security": [
+          {
+            "ClientApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CorrelationIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "client_reference_number",
+                  "recipient",
+                  "destination_address"
+                ],
+                "properties": {
+                  "client_reference_number": {
+                    "type": "string",
+                    "maxLength": 120,
+                    "description": "Your own order number. Sending it again returns the existing shipment."
+                  },
+                  "recipient": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "phone"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "phone": {
+                        "type": "string"
+                      },
+                      "email": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "destination_address": {
+                    "type": "object",
+                    "required": [
+                      "line1",
+                      "city"
+                    ],
+                    "properties": {
+                      "line1": {
+                        "type": "string"
+                      },
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": true
+                  },
+                  "cod": {
+                    "type": "object",
+                    "description": "Cash to collect on delivery.",
+                    "properties": {
+                      "amount": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "service_type": {
+                    "type": "string"
+                  },
+                  "service_offering_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sender_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "An active sender of the client. A key made for one sender accepts only that sender."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A shipment with this reference already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "shipment"
+                  ],
+                  "properties": {
+                    "shipment": {
+                      "$ref": "#/components/schemas/ClientShipment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "shipment"
+                  ],
+                  "properties": {
+                    "shipment": {
+                      "$ref": "#/components/schemas/ClientShipment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key may not do this, or not for this sender.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The reference belongs to a shipment of another sender.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is missing, wrong or not supported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Retry-After gives the seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shipments/{reference}": {
+      "get": {
+        "tags": [
+          "Client API Keys"
+        ],
+        "operationId": "client_api_read_shipment",
+        "summary": "Read the status of a shipment",
+        "description": "Finds a shipment of the client of the key by tracking number or by client reference number.",
+        "security": [
+          {
+            "ClientApiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CorrelationIdHeader"
+          },
+          {
+            "name": "reference",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "shipment"
+                  ],
+                  "properties": {
+                    "shipment": {
+                      "$ref": "#/components/schemas/ClientShipment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The address is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, unknown, stopped, ended or turned off, or was sent in the address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key may not read shipments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client has no such shipment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited. Retry-After gives the seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -986,6 +1327,49 @@
           }
         },
         "additionalProperties": false
+      },
+      "ClientShipment": {
+        "type": "object",
+        "required": [
+          "id",
+          "tracking_number",
+          "client_reference_number",
+          "status",
+          "status_updated_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tracking_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_reference_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     },
     "parameters": {
@@ -1045,6 +1429,11 @@
         "name": "token",
         "in": "query",
         "description": "Deprecated migration-only form. Pass ?token=<token> for systems that cannot send headers or include the token in the base path. Prefer Authorization: Bearer <token> or https://vomhkplympywspxymnstltsw.example.invalid/t/<token>/... ."
+      },
+      "ClientApiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A key that a client administrator makes in the Portal. Send it as Authorization: Bearer <key>. It is refused in an address."
       }
     }
   }

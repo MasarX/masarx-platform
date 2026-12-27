@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { StateView } from '@/components/StateView';
 import { Button } from '@/components/Button';
 import { pushToast } from '@/components/toastStore';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import { useDrawer } from '@/hooks/useOverlay';
 import { useResourceList } from '@/lib/queries';
 import { CAP } from '@/lib/capabilities';
@@ -129,7 +129,8 @@ function RawFile({ policy }: { policy: AuthEmailPolicy }) {
 
 export function AuthEmailModule() {
   const { t, fmtDateTime } = useI18n();
-  const canRead = useCapability(CAP.SETTINGS_READ);
+  const isStaff = useIdentity().isPlatformUser();
+  const canRead = useCapability(CAP.SETTINGS_READ) && isStaff;
   const drawer = useDrawer();
   // Single-row config: the registry returns it as a 1-row list.
   const policyQuery = useResourceList<AuthEmailPolicy>('auth_email_url_policy', undefined, { enabled: canRead });
@@ -142,7 +143,7 @@ export function AuthEmailModule() {
         <StateView
           kind="denied"
           capability={CAP.SETTINGS_READ}
-          hint={t('platformAuthEmail.authEmailModule.youDoNotHave')}
+          hint={t(isStaff ? 'platformAuthEmail.authEmailModule.youDoNotHave' : 'saasBilling.admin.staffOnly')}
         />
       </div>
     );

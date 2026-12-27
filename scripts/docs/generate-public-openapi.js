@@ -393,7 +393,8 @@ async function main() {
   const existingCompatPaths = {};
   const corePaths = {};
   for (const [key, value] of Object.entries(spec.paths)) {
-    if (String(key || '').startsWith('/api/')) {
+    // /api/v1/ is MasarX's own contract for client API keys, not a mirrored provider route.
+    if (String(key || '').startsWith('/api/') && !key.startsWith('/api/v1/')) {
       if (value && typeof value === 'object') existingCompatPaths[key] = value;
       continue;
     }

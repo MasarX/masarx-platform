@@ -2,6 +2,7 @@
 // The payload is the one create_pickup_request_v1 already takes: `origin_address`
 // stays an object with the same keys, built from the fields below.
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { StateView } from '@/components/StateView';
 import { pushToast } from '@/components/toastStore';
@@ -343,6 +344,7 @@ export function CreatePickupRequestBody({
             {...invalidProps('window')}
           />
           {fieldError('window')}
+          <OrganizationTimeNote />
         </div>
         <div className="field">
           <label htmlFor={`${fieldId}-boxes`} className="field__label">

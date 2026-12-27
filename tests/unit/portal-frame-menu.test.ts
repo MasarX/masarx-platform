@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { activeItemId, hasGroups, splitMenu, type MenuItem } from "../../apps/portal/app/_frame/menu";
 import { bestMatches, runnableActions } from "../../apps/portal/app/_frame/search-match";
 import { titleKey } from "../../apps/portal/app/_frame/titles";
@@ -93,4 +95,24 @@ test("search offers only actions that can be started from here, in the person's 
   expect(runnableActions(commands, { ...context, locale: "en" }).map((action) => action.key)).toEqual(["runs"]);
   expect(runnableActions(commands, { ...context, locale: "ar" })).toEqual([{ key: "runs", label: "تشغيل", href: "/do/runs" }]);
   expect(runnableActions([commands[0]!, command("english-only", {}) as never], { ...context, locale: "ar" })).toHaveLength(1);
+});
+
+// The database test keeps this list equal to the stored menu; here each address has to be a page of the Portal, or a
+// moved address the Portal forwards.
+const menuTest = readFileSync(join(__dirname, "../../supabase/tests/pgtap/0zz_console_menu_reachability_v1.sql"), "utf8");
+const stored = [...menuTest.slice(menuTest.indexOf("portal menu: start"), menuTest.indexOf("portal menu: end")).matchAll(/^ {2}\('([^']+)'/gm)]
+  .map((match) => match[1]!);
+const isPage = (folder: string, segments: string[]): boolean => {
+  const [next, ...rest] = segments;
+  if (next === undefined) return existsSync(join(folder, "page.tsx"));
+  return readdirSync(folder, { withFileTypes: true })
+    .some((entry) => entry.isDirectory() && (entry.name === next || entry.name.startsWith("[")) && isPage(join(folder, entry.name), rest));
+};
+
+test("every address in the stored Portal menu is a page", () => {
+  expect(stored.length).toBeGreaterThan(40);
+  const portal = join(__dirname, "../../apps/portal");
+  const moved = readFileSync(join(portal, "next.config.js"), "utf8");
+  const opens = (path: string) => isPage(join(portal, "app"), path.split("/").slice(1)) || moved.includes(`source: "${path}"`);
+  expect(stored.map((href) => href.split("?")[0]!.slice("/portal".length)).filter((path) => !opens(path))).toEqual([]);
 });

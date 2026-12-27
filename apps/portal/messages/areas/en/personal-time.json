@@ -1,0 +1,9 @@
+{
+  "title": "Time zone",
+  "label": "Show times in",
+  "same": "Same as organization ({zone})",
+  "hint": "Changes the times you see. Times you type stay in the organization time zone.",
+  "saved": "Saved",
+  "failed": "The time zone was not saved. Try again.",
+  "typed": "Times here are in {zone}."
+}

@@ -86,6 +86,7 @@ import {
   valueSamples,
 } from '@/modules/workflows/_bindings/condition-model';
 import { fill, useI18n, type Translate } from '@/lib/i18n';
+import { isTodayInZone } from '@/lib/date-input';
 import { humanizeToken } from '@/lib/display-text';
 import { alertCodeLabel } from './alert-codes';
 import {
@@ -850,7 +851,7 @@ function TestRuleBody({ rule, triggers }: TestRuleBodyProps) {
 
 export function AlertsModule() {
   const fieldId = useId();
-  const { t, fmtDateTime, fmtNumber, fmtRelative } = useI18n();
+  const { t, fmtDateTime, fmtNumber, fmtRelative, timeZone } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   const [tab, setTab] = useState<'open' | 'rules' | 'history'>('open');
@@ -930,9 +931,7 @@ export function AlertsModule() {
     return rawRules.map((r) => {
       const merged = r as AlertRule;
       const ruleTriggers = triggers.filter((entry) => entry.rule_id === r.id);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const triggered_today = ruleTriggers.filter((entry) => Date.parse(entry.fired_at) >= today.getTime()).length;
+      const triggered_today = ruleTriggers.filter((entry) => isTodayInZone(entry.fired_at, timeZone)).length;
       // W14-7 — derive the canonical "last triggered" from the alert_triggers
       // sibling reads (MAX(fired_at) per rule_id) instead of the dropped
       // FE-fictional `AlertRule.last_triggered_at` column.
@@ -949,7 +948,7 @@ export function AlertsModule() {
         open_alerts,
       };
     });
-  }, [rawRules, triggers, opsAlerts, fmtRelative, t]);
+  }, [rawRules, triggers, opsAlerts, fmtRelative, t, timeZone]);
 
   // ---- KPIs ----
   // W-Cycle-E (P2 #6) — KPI tone thresholds resolve through the canonical
@@ -968,9 +967,7 @@ export function AlertsModule() {
   const kpiRows = useMemo(() => {
     const enabled = decoratedRules.filter((r) => r.enabled).length;
     const paused = decoratedRules.length - enabled;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const triggeredToday = triggers.filter((entry) => Date.parse(entry.fired_at) >= today.getTime()).length;
+    const triggeredToday = triggers.filter((entry) => isTodayInZone(entry.fired_at, timeZone)).length;
     const openOps = opsAlerts.filter((a) => !resolvedAtOf(a));
     const waiting = openOps.filter((a) => !a.acknowledged_at).length;
     const critical = openOps.filter((a) => a.severity === 'critical').length;
@@ -1014,7 +1011,7 @@ export function AlertsModule() {
         delta: fill(t('platformAlerts.live.rulesPaused'), { count: fmtNumber(paused) }),
       },
     ];
-  }, [decoratedRules, triggers, opsAlerts, kpiThresholds, t, fmtNumber]);
+  }, [decoratedRules, triggers, opsAlerts, kpiThresholds, t, fmtNumber, timeZone]);
 
   const liveAlerts = useMemo<LiveAlertRow[]>(() => {
     const ruleNames = new Map(rawRules.map((rule) => [rule.id, rule.name]));

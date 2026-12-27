@@ -404,6 +404,16 @@ describe("marketplace network product-complete lifecycle", () => {
       expect(originalSettlement).toMatchObject({ amount: 1450, currency: "SAR" });
 
       const reversalReason = "Reverse the synthetic shipment batch";
+      // The company that pays cannot take its payment back alone. The partner who was paid can.
+      const refused = await callMarketplace(
+        client,
+        `SELECT public.marketplace_settlement_reverse_v1($1::uuid, $2::text) AS result`,
+        [workPackageId, reversalReason],
+        "marketplace_settlement_reverse_v1 by the payer",
+      );
+      expect(refused).toMatchObject({ ok: false, error: { code: "reversal_not_yours" } });
+
+      await setAuthContext(client, supplierUserId);
       const reversal = await callMarketplace(
         client,
         `SELECT public.marketplace_settlement_reverse_v1($1::uuid, $2::text) AS result`,
@@ -412,6 +422,7 @@ describe("marketplace network product-complete lifecycle", () => {
       );
       expect(reversal).toMatchObject({ ok: true, id: workPackageId, status: "completed" });
 
+      await setAuthContext(client, requesterUserId);
       const reversedWorkspace = await callMarketplace(
         client,
         `SELECT public.marketplace_settlement_workspace_v1($1::uuid, $2::uuid) AS result`,

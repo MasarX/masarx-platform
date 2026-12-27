@@ -9,6 +9,7 @@ import { hasCapability } from "../../../../../packages/ui/src/capabilities";
 import { isUuidValue } from "../../../../../packages/ui/src/resource-utils";
 import { ActionButton, Field, fieldClasses, Notice } from "../../_kit";
 import { usePortal, type Row } from "../../_kit/client";
+import { TypedTimeNote } from "../../_kit/typed-time-note";
 import { changedFields, type ResourceSpec } from "./resource-spec";
 import type { Fields } from "./use-fields";
 import { fromZonedInput, toZonedInput } from "./zoned";
@@ -128,6 +129,7 @@ export function EditDialog({ spec, row, fields, onClose, onDone }: { spec: Resou
               );
             })}
           </div>
+          {editable.some(([key, config]) => typeOf(key, config.editType) === "datetime") ? <TypedTimeNote /> : null}
           {error ? <Notice tone="danger" role="alert">{error}</Notice> : null}
           <div className="flex flex-wrap justify-end gap-2">
             <ActionButton onClick={onClose} disabled={saving}>{kit("cancel")}</ActionButton>

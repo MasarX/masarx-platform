@@ -133,6 +133,7 @@ import {
 } from './_api-gateway.helpers';
 export type { ProviderHealthRow } from './_api-gateway.helpers';
 import { getSupabaseClient } from '@/lib/supabase';
+import { ClientApiKeys } from '@/modules/integrations/ClientApiKeys';
 import { ExternalIntakeWorkspaceToolbar } from '@/modules/integrations/ExternalIntakeWorkspaceToolbar';
 import { IntakeTabs } from '@/modules/integrations/IntakeTabs';
 import { lookupWord } from '@/modules/integrations/_lookup-words';
@@ -142,7 +143,7 @@ import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { scopeT } from '@/lib/i18n-catalog';
 
 const API_GATEWAY_TEST_UI_TIMEOUT_MS = 35_000;
-const API_GATEWAY_VIEW_KEYS = ['live', 'requests', 'auth', 'routes', 'sources'] as const;
+const API_GATEWAY_VIEW_KEYS = ['live', 'requests', 'auth', 'routes', 'sources', 'client-keys'] as const;
 type ApiGatewayView = (typeof API_GATEWAY_VIEW_KEYS)[number];
 
 function apiCallLiveRowKey(row: ApiCallRow): string | null {
@@ -435,6 +436,7 @@ const VIEW_FILTERS: Record<ApiGatewayView, readonly ApiGatewayFilterKey[]> = {
   auth: ['status', 'source'],
   routes: ['routePack'],
   sources: [],
+  'client-keys': [],
 };
 
 function requestStatusLabel(t: Translate, code: number | null | undefined, state?: string | null): string {
@@ -3086,6 +3088,7 @@ export function ApiGatewayModule() {
             { id: 'auth', label: t('intakeScreens.apiIntake.tabs.rejected'), count: authRejectionsQ.data ? authRejectionRows.length : undefined },
             { id: 'routes', label: t('intakeScreens.apiIntake.tabs.routes'), count: routesQ.data ? routeRows.length : undefined },
             { id: 'sources', label: t('intakeScreens.apiIntake.tabs.sources'), count: rateLimitsQ.data ? sourceControlRows.length : undefined },
+            { id: 'client-keys', label: t('clientApiKeys.tab') },
           ]}
         />
       </div>
@@ -3107,7 +3110,9 @@ export function ApiGatewayModule() {
           onRateLimitOnlyChange={setRateLimitOnly}
         />
 
-        {view === 'live' ? (
+        {view === 'client-keys' ? (
+          <ClientApiKeys />
+        ) : view === 'live' ? (
           isError ? (
             <StateView kind="error" hint={tl('couldNotLoadApi')} onRetry={() => void callsQ.refetch()} />
           ) : isLoading ? (

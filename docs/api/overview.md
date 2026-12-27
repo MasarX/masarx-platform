@@ -4,6 +4,7 @@ This folder contains the public API contract for partners/clients.
 
 - `openapi.json` - curated OpenAPI 3.1 spec for:
   - webhook intake (`POST /v1/webhook`, async event ingestion only)
+  - client API keys (`POST /api/v1/shipments`, `GET /api/v1/shipments/{reference}`)
   - compatibility mirror routes (`/api/...`, DB-driven via `api_route_packs` + `api_routes`)
 - `index.html` - lightweight API reference viewer (loads `openapi.json` via Scalar).
 
@@ -22,5 +23,6 @@ Notes:
 - The reschedule handler requires a valid `slot_date` in workflow context or the resolved payload. `delivery.requested_date` is not a native alias: a source adopting that provider shape must explicitly map it to context `slot_date` before the handler runs. Mapping and workflow health must be verified before traffic is enabled.
 - `/api/...` routes are compatibility/provider-mirror ingress adapters, not the long-term canonical MasarX shipment write contract.
 - `/api/...` route responses are decided per route policy (`proxy` or `accepted_async`); shipment-creating routes default to workflow-engine processing, provider dispatch, canonical shipment readback, and Console-visible request/workflow/shipment lineage.
+- `/api/v1/shipments` accepts only the keys a client administrator makes in the Portal (Account, API keys). They are off until the delivery company turns them on. A key works for one client, or one of its senders, and is accepted only from the `Authorization: Bearer` or `x-webhook-token` header. Every key that cannot be used gets the same HTTP 401 `invalid_token`. Sending the same `client_reference_number` again returns the existing shipment with HTTP 200, so a create can be repeated safely.
 - Regenerate the OpenAPI artifact from SSOT (DB route packs) with: `node scripts/docs/generate-public-openapi.js`.
 - Legacy URL-token support remains accepted for onboarding compatibility, but header auth is preferred. `?token=<token>` is migration-only and deprecated; `/t/<token>/...` is compatibility-only and also treated as legacy posture.

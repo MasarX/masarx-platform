@@ -243,6 +243,8 @@ export interface MobileV2OnboardingDocReadback {
   readonly storagePath: string | null;
   readonly correlationId: string | null;
   readonly submittedAt: string | null;
+  /** What the person who refused the paper wrote. */
+  readonly reviewReason?: string | null;
 }
 
 export interface MobileV2OnboardingVehicleReadback {
@@ -257,6 +259,7 @@ export interface MobileV2OnboardingVehicleReadback {
   readonly istimaraPath: string | null;
   readonly correlationId: string | null;
   readonly submittedAt: string | null;
+  readonly reviewReason?: string | null;
 }
 
 export interface MobileV2OnboardingVehiclePhotosReadback {
@@ -350,6 +353,7 @@ import {
 import type { MobileV2TodaySummary } from "./mobile-v2-today-screen";
 import { MOBILE_V2_LEGACY_WALLET_CURRENCY, formatMobileV2Number, totalMobileV2CodByCurrency } from "./mobile-v2-ops-helpers";
 import { readMobileV2PolicyContextId } from "./mobile-v2-pod-artifacts";
+import { storableReceivingRefusal } from "./mobile-receiving-refusal";
 import { storableRouteLoadRefusal } from "./mobile-route-load-refusal";
 
 // ---------------------------------------------------------------------------
@@ -432,6 +436,8 @@ export interface MobileV2OutboxHandle {
     input: { id?: string; rpc: string; args: Record<string, unknown>; transport?: MobileV2OutboxTransport },
   ) => Promise<unknown>;
   readonly get?: (id: string) => Promise<MobileV2OutboxEntryView | null>;
+  /** The stored entries, for a screen that shows what is still waiting to be sent. */
+  readonly list?: MobileV2OutboxDrainBundle["list"];
 }
 
 export interface MobileV2RpcContext {
@@ -1008,7 +1014,7 @@ export async function drainMobileV2Outbox(params: {
             return await callRpc({ supabase, schema: "api", name: rpc, params: args, attestRpc });
           } catch (error) {
             // Keep the writer's refusal code readable in the stored outbox error (#2186).
-            throw storableRouteLoadRefusal(error);
+            throw storableReceivingRefusal(storableRouteLoadRefusal(error));
           }
         }
         return await executeTransport(rpc, args, transport);
@@ -1554,6 +1560,14 @@ export function parseMobileV2RouteManifestSummary(
       ? text.readyToDepart
       : text.notReadyToDepart;
 
+  const runStatus = asNonEmpty(manifest.route_run_status)?.toLowerCase() ?? "";
+  const answerStatus = status === "assigned" || status === "acknowledged" || status === "refused" ? status : null;
+  const answerable = !departed
+    && !["completed", "canceled", "cancelled"].includes(runStatus)
+    && asNonEmpty(assignment.driver_user_id) !== null;
+  const assignmentAnswer: MobileV2RouteManifestSummary["assignmentAnswer"] =
+    answerable && routeRunId !== null && answerStatus !== null ? { routeRunId, status: answerStatus } : undefined;
+
   return Object.freeze({
     routeLabel,
     assignmentLabel,
@@ -1561,6 +1575,7 @@ export function parseMobileV2RouteManifestSummary(
     departureLabel,
     readyForDeparture,
     departed,
+    ...(assignmentAnswer === undefined ? {} : { assignmentAnswer }),
   });
 }
 
@@ -2539,6 +2554,11 @@ export function useFieldopsWalletRpc(
   });
 }
 
+function optionalText<K extends string>(key: K, raw: unknown): Partial<Record<K, string>> {
+  const text = asNonEmpty(raw);
+  return text === null ? {} : ({ [key]: text } as Record<K, string>);
+}
+
 // A server from before the wallet named its currency only counted this one.
 function parseMobileV2WalletCurrency(raw: unknown): string {
   return typeof raw === "string" && /^[A-Z]{3}$/.test(raw) ? raw : MOBILE_V2_LEGACY_WALLET_CURRENCY;
@@ -2560,6 +2580,8 @@ function parseWalletWithdrawal(raw: unknown): MobileV2WalletWithdrawal | null {
       typeof r.requested_at === "string" && r.requested_at.trim().length > 0
         ? r.requested_at
         : null,
+    ...optionalText("reason", r.reason),
+    ...optionalText("paymentReference", r.payment_reference),
   });
 }
 
@@ -3036,10 +3058,11 @@ function parseSettlementTimestamp(value: unknown): string | null {
   return asNonEmpty(value);
 }
 
-function formatSettlementWindowLabel(start: string | null, end: string | null): string {
-  if (start === null && end === null) return "Window not set";
-  if (start !== null && end !== null) return `${start.slice(0, 16)} to ${end.slice(0, 16)}`;
-  return (start ?? end ?? "").slice(0, 16);
+/** The read names a settlement that has no title after its scope code, in English. That is not a title. */
+function parseSettlementTitle(value: unknown, scopeType: string, id: string): string | null {
+  const title = asNonEmpty(value);
+  const generated = `${scopeType.replace(/_/g, " ")} ${id.slice(0, 8)}`;
+  return title === null || title.toLowerCase() === generated.toLowerCase() ? null : title;
 }
 
 function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
@@ -3060,7 +3083,7 @@ function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
   const windowEnd = parseSettlementTimestamp(r.window_end_at ?? r.windowEndAt);
   return Object.freeze({
     id,
-    title: asNonEmpty(r.title) ?? `${kind} settlement ${id.slice(0, 8)}`,
+    title: parseSettlementTitle(r.title, scopeType, id),
     kind,
     scopeType,
     status,
@@ -3069,9 +3092,9 @@ function parseSettlementRow(row: unknown): MobileV2SettlementLedgerRow | null {
     remittedAmount,
     varianceAmount,
     currency,
-    windowLabel:
-      asNonEmpty(r.window_label ?? r.windowLabel) ??
-      formatSettlementWindowLabel(windowStart, windowEnd),
+    windowLabel: asNonEmpty(r.window_label ?? r.windowLabel),
+    windowStart,
+    windowEnd,
     updatedAt: parseSettlementTimestamp(r.updated_at ?? r.updatedAt),
   });
 }
@@ -4150,6 +4173,7 @@ function parseOnboardingDoc(row: unknown): MobileV2OnboardingDocReadback | null 
     storagePath: asNonEmpty(r.storage_path),
     correlationId: asNonEmpty(r.correlation_id),
     submittedAt: asNonEmpty(r.submitted_at),
+    ...optionalText("reviewReason", r.review_reason),
   });
 }
 
@@ -4186,6 +4210,7 @@ function parseOnboardingVehicle(row: unknown): MobileV2OnboardingVehicleReadback
     istimaraPath: asNonEmpty(r.istimara_path),
     correlationId: asNonEmpty(r.correlation_id),
     submittedAt: asNonEmpty(r.submitted_at),
+    ...optionalText("reviewReason", r.review_reason),
   });
 }
 

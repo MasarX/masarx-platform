@@ -85,6 +85,19 @@ export const workflow_templates = [
   ]},
 ];
 
+// An inactive copy with the same steps, so the "same steps" screen has a pair to show.
+workflow_templates.push({
+  ...workflow_templates.find((template) => template.id === 'tpl_amend_cancel'),
+  id: 'tpl_amend_cancel_copy',
+  template_id: 'TPL-AMEND-CXL-COPY',
+  template_key: 'shipment_amend_cancel_copy_v1',
+  canonical_uuid: '99990000-0000-0000-0000-000000570009',
+  name: 'Shipment amend & cancel (copy)',
+  version: 'v1.0.0',
+  versions: ['v1.0.0'],
+  status: 'inactive',
+});
+
 // Sample inbound events for "Recent events tester" panel
 export const recent_workflow_events = [
   { id: 'evt_8821', event: 'webhook.shipment.created', received_at: minutesAgo(0), payload: { sender: 'exampleparcel_ksa', tracking_number: 'EXAMPLEMARKET-99281', cod: 0 }, matched_template: 'tpl_intake_exampleparcel' },

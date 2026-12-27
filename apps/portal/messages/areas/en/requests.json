@@ -1,0 +1,101 @@
+{
+  "support": "Support",
+  "title": "Support requests",
+  "one": "Support request",
+  "denied": "Your account cannot see support requests. Ask your administrator for access.",
+  "search": "Search this page",
+  "untitled": "Support request",
+  "openPage": "Open full page",
+  "empty": "No support requests here.",
+  "toList": "All support requests",
+  "notFound": "This request is not here, or you cannot see it.",
+  "loadFailed": "We could not load this request.",
+  "retry": "Try again",
+  "track": "Track shipment",
+  "messagesFailed": "We could not load the messages.",
+  "noMessages": "No messages yet.",
+  "noText": "No text",
+  "you": "You",
+  "them": "Support",
+  "customer": "Customer",
+  "over": "This request is closed. Open a new one if you still need help.",
+  "status": {
+    "open": "Open",
+    "in_progress": "In progress",
+    "resolved": "Solved",
+    "closed": "Closed",
+    "canceled": "Canceled"
+  },
+  "types": {
+    "reschedule_date": "New delivery day",
+    "location_change": "New address",
+    "cancel": "Cancel shipment",
+    "return": "Return shipment"
+  },
+  "views": {
+    "open": "Open",
+    "over": "Closed",
+    "all": "All"
+  },
+  "columns": {
+    "subject": "Subject",
+    "status": "Status",
+    "shipment": "Shipment",
+    "opened": "Opened",
+    "closed": "Closed on"
+  },
+  "topics": {
+    "damaged": "Damaged or missing item",
+    "delivery": "Delivery problem",
+    "cash": "Cash on delivery",
+    "invoice": "Invoice or charges",
+    "other": "Something else"
+  },
+  "reply": {
+    "label": "Your reply",
+    "send": "Send",
+    "empty": "Write a reply or attach a file first.",
+    "failed": "Your reply was not sent. Try again."
+  },
+  "files": {
+    "label": "Attach a file",
+    "optional": "Optional",
+    "hint": "A JPG or PNG image, or a PDF, up to 10 MB.",
+    "open": "Open {name}",
+    "openFailed": "This file did not open. Try again.",
+    "loadFailed": "We could not load the files.",
+    "errors": {
+      "support_file_type_not_allowed": "Only JPG, PNG and PDF files can be attached.",
+      "support_file_too_large": "This file is empty or larger than 10 MB. Choose another one.",
+      "support_file_name_invalid": "This file name cannot be used. Rename the file and attach it again.",
+      "support_file_limit_reached": "This request already has as many files as it can hold. Send your message without a file.",
+      "support_file_case_closed": "This request is closed. Open a new one to send a file.",
+      "support_file_forbidden": "Your account cannot add files to this request.",
+      "support_file_failed": "The file was not sent. Try again.",
+      "idempotency_key_conflict": "This was already sent. Reload the page to see it."
+    }
+  },
+  "new": {
+    "open": "New request",
+    "title": "New support request",
+    "leave": "Leave without sending this request?",
+    "denied": "Your account cannot open support requests. Ask your administrator for access.",
+    "topic": "What is it about?",
+    "chooseTopic": "Choose what it is about.",
+    "subject": "Subject",
+    "enterSubject": "Write a short subject.",
+    "tracking": "Tracking number",
+    "optional": "Optional",
+    "noShipment": "No shipment of yours has this number. Check it, or leave it empty.",
+    "details": "What happened?",
+    "detailsHint": "Say what went wrong and what you need.",
+    "enterDetails": "Write what happened.",
+    "failed": "Your request was not sent. Try again.",
+    "detailsFailed": "The request is open, but your text did not reach it. Send the text again.",
+    "senderFailed": "We could not load your sender account.",
+    "senderWithoutClient": "Your sender account is not linked to a client yet, so a request cannot be opened. Ask your delivery company to link it.",
+    "cancel": "Cancel",
+    "send": "Send request",
+    "sendDetails": "Send the text"
+  }
+}

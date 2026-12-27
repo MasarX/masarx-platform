@@ -7,7 +7,7 @@ import { createUiClient } from "@masarx/api";
 import { cn, ConfirmDialog, formatUiError, useToast } from "@masarx/ui/client";
 import { ActionButton, ActionLink, Facts, Field, fieldClasses, Notice, Technical, type Tone } from "../../../_kit";
 import { useFormat, usePortal, useShipmentStatus } from "../../../_kit/client";
-import { reviewConfirmed, reviewError, type Change, type ChangeOutcome, type ReviewAnswer } from "./change-request";
+import { applyProblem, reviewConfirmed, reviewError, STOPS, type Change, type ChangeOutcome, type ReviewAnswer } from "./change-request";
 
 const TONES: Record<ChangeOutcome, Tone> = { pending_review: "warning", applied: "success", rejected: "neutral" };
 
@@ -58,7 +58,7 @@ export function ChangeReview({ change, wide = false, full, testIdPrefix }: { cha
       });
       if (!reviewConfirmed(answer, change.id, decision)) {
         const problem = reviewError(answer);
-        const code = typeof problem?.code === "string" ? problem.code : "";
+        const code = applyProblem(problem?.code);
         setError(t.has(`errors.${code}`) ? t(`errors.${code}`) : problem ? formatUiError(problem, t("errors.failed")) : t("errors.unconfirmed"));
       } else {
         setDone(decision);
@@ -73,7 +73,8 @@ export function ChangeReview({ change, wide = false, full, testIdPrefix }: { cha
     }
   };
 
-  const applyCode = typeof change.applyError?.code === "string" ? change.applyError.code : "";
+  const applyCode = applyProblem(change.applyError?.code);
+  const stops = STOPS.includes(change.type);
   const columns = change.movedOn ? 3 : 2;
   // The distance says what two pins mean; the numbers themselves stay on the full page.
   const lines = wide || change.distance === null ? change.lines : change.lines.filter((line) => line.field !== "address.map_pin");
@@ -85,7 +86,12 @@ export function ChangeReview({ change, wide = false, full, testIdPrefix }: { cha
       </p>
 
       <div className="divide-y divide-ui-border/60 border-y border-ui-border/60" data-testid={`${own}-lines`}>
-        {lines.length ? (
+        {stops ? (
+          <div className="flex flex-col gap-2 py-2.5">
+            <dl><Side label={t("why")} strong>{change.notes || t("noReason")}</Side></dl>
+            {change.outcome === "pending_review" ? <p>{t(change.type === "cancel" ? "cancelEffect" : "returnEffect")}</p> : null}
+          </div>
+        ) : lines.length ? (
           lines.map((line) => (
             <div key={line.field} className="py-2.5">
               <h3 className="text-[13px] text-ui-subtle">{words.field(line.field)}</h3>
@@ -105,7 +111,7 @@ export function ChangeReview({ change, wide = false, full, testIdPrefix }: { cha
 
       <Facts
         items={[
-          { label: t("customerNote"), value: change.notes },
+          { label: t("customerNote"), value: stops ? "" : change.notes },
           { label: t("shipmentStatus"), value: change.shipmentStatus ? shipmentStatus(change.shipmentStatus).label : "" },
           { label: t("reference"), value: change.reference, mono: true },
           { label: t("due"), value: change.outcome === "pending_review" ? format.dateTime(change.dueAt) : "" },
@@ -128,7 +134,7 @@ export function ChangeReview({ change, wide = false, full, testIdPrefix }: { cha
         )
       ) : (
         <form className="flex flex-col gap-3" onSubmit={(event) => event.preventDefault()} data-testid={`${own}-form`}>
-          <Field htmlFor={`${own}-reason`} label={t("note")} optional={t("optional")} hint={change.channel === "portal_sender" ? t("noteHint") : undefined}>
+          <Field htmlFor={`${own}-reason`} label={t("note")} optional={t("optional")} hint={change.channel === "portal_sender" || change.channel === "portal_client" ? t("noteHint") : undefined}>
             <textarea rows={2} dir="auto" value={note} disabled={Boolean(busy)} onChange={(event) => setNote(event.target.value)} className={cn(fieldClasses, "py-2.5")} data-testid={`${own}-reason`} />
           </Field>
           {error ? <Notice tone="danger" role="alert" data-testid={`${own}-error`}>{error}</Notice> : null}

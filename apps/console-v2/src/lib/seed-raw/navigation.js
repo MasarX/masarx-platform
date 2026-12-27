@@ -22,7 +22,7 @@ export const navigation = {
         { key: 'baskets', label: 'Baskets', icon: 'layers', route: '/operate/baskets', capability: 'baskets.read', badge: '5' },
         { key: 'amend-cancel', label: 'Amend & cancel', icon: 'edit', route: '/operate/amend-cancel', capability: 'shipments.write' },
         { key: 'exceptions', label: 'Exceptions (NDR)', icon: 'alert', route: '/operate/exceptions', capability: 'tasks.read', badge: '23', badgeKind: 'warn' },
-        { key: 'returned-to-branch', label: 'Returned to branch', icon: 'rotate', route: '/operate/returned-to-branch', capability: 'shipments.write' },
+        { key: 'returned-to-branch', label: 'Returned to branch', icon: 'rotate', route: '/operate/returned-to-branch', capability: 'shipments.read' },
         { key: 'pickups', label: 'Pickups', icon: 'upload', route: '/operate/pickups', capability: 'pickups.read' },
         { key: 'tracking-map', label: 'Tracking map', icon: 'pin', route: '/operate/tracking-map', capability: 'shipments.read' },
         // Wave 1 (CLAIM-FLEET-DRIVERS) — driver roster + per-driver drawer
@@ -57,7 +57,7 @@ export const navigation = {
         // `routeTree.gen.ts` but redirects to `/network/branches` via
         // `beforeLoad`. See `apps/console-v2/__audit__/DECISIONS/HUBS.md`.
         { key: 'partners', label: 'Partners', icon: 'link', route: '/network/partners', capability: 'marketplace.read' },
-        { key: 'geocoding', label: 'Geocoding', icon: 'pin', route: '/network/geocoding', capability: 'addresses.read' },
+        { key: 'geocoding', label: 'Geocoding', icon: 'pin', route: '/network/geocoding', capability: 'network.read' },
         // Wave 1 / CLAIM-NETWORK-BRANCHES — branch roster + capacity / coverage
         // editor for the canonical public.branches table (migration
         // 202601212340_branches_coverage_foundation.sql).
@@ -136,7 +136,9 @@ export const navigation = {
         { key: 'wf-templates', label: 'Template studio', icon: 'workflow', route: '/workflows/templates', capability: 'workflows.read' },
         { key: 'wf-runs', label: 'Run history', icon: 'history', route: '/workflows/runs', capability: 'workflows.read' },
         { key: 'wf-bindings', label: 'Bindings & triggers', icon: 'git', route: '/workflows/bindings', capability: 'workflows.read' },
+        { key: 'wf-overlaps', label: 'Workflows with the same steps', icon: 'layers', route: '/workflows/overlaps', capability: 'workflows.read' },
         { key: 'wf-review', label: 'Review queue', icon: 'check', route: '/workflows/review-queue', capability: 'tasks.read', badge: '6', badgeKind: 'info' },
+        { key: 'wf-requests', label: 'Requests', icon: 'inbox', route: '/workflows/requests', capability: 'requests.read' },
       ],
     },
     {
@@ -154,6 +156,8 @@ export const navigation = {
         // hazard: operators with the umbrella cap could pass the FE nav while
         // RLS denied the actual reads (empty-state instead of clean denial).
         { key: 'int-catalog', label: 'Plugin catalog', icon: 'grid', route: '/integrations/catalog', capability: 'integration_plugins.read' },
+        { key: 'customer-migration', label: 'Customer migration', icon: 'upload', route: '/integrations/customer-migration', capability: 'integration_plugins.read' },
+        { key: 'int-automation', label: 'Automation marketplace', icon: 'zap', route: '/integrations/automation', capability: 'automation_marketplace.read' },
         // INTEGRATIONS P0 (Wave 12 W12-2) — 4-stage authoring loop wired to the
         // canonical `integration-plugin-studio` edge function (parse|infer|preview|save).
         // Capability nav-gate is `integration_plugins.write`, matching the
@@ -206,14 +210,15 @@ export const navigation = {
         { key: 'platform-tenants', label: 'Tenants', icon: 'layers', route: '/platform/tenants', capability: 'organizations.read', required_scope_type: 'platform' },
         { key: 'platform-account', label: 'Account', icon: 'database', route: '/platform/account', capability: 'organizations.read', required_scope_type: 'tenant' },
         { key: 'onboarding-readiness', label: 'Onboarding readiness', icon: 'check', route: '/platform/onboarding-readiness', capability: 'settings.read' },
-        { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.write' },
+        { key: 'mobile-policy', label: 'Mobile policies', icon: 'shield', route: '/platform/mobile-policy', capability: 'settings.read' },
         { key: 'labels', label: 'Label Designer & templates', icon: 'file', route: '/platform/labels', capability: 'labels.read' },
         { key: 'warehouse', label: 'Warehouse transfers', icon: 'warehouse', route: '/platform/warehouse', capability: 'warehouse.read' },
         { key: 'imports', label: 'Import jobs', icon: 'inbox', route: '/platform/imports', capability: 'imports.read' },
         { key: 'organization-settings', label: 'Organization settings', icon: 'settings', route: '/platform/organization-settings', capability: 'settings.read' },
-        { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.write' },
-        { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read' },
+        { key: 'auth-email', label: 'Auth email policy', icon: 'lock', route: '/platform/auth-email', capability: 'settings.read', required_scope_type: 'platform' },
+        { key: 'release-proof', label: 'Release proof', icon: 'shield', route: '/platform/release-proof', capability: 'settings.read', required_scope_type: 'platform' },
         { key: 'commands', label: 'Commands', icon: 'cmd', route: '/platform/commands', capability: 'audit_log.read' },
+        { key: 'records', label: 'All records', icon: 'database', route: '/platform/records', capability: 'settings.read' },
         // CLAIM-PLATFORM-ALERTS (Wave 3, Phase C) — Datadog/PagerDuty/Sentry
         // parity alerts management surface. Mirrors public.alert_rules +
         // public.alert_triggers + public.ops_alerts. Read-gated by

@@ -195,6 +195,14 @@ test.each([
     ui_get_shipment_pod_asset_download_v1: [{ storage_key: foreignKey, storage_bucket: 'fieldops-evidence' }],
     ui_get_resource_v1: { organization_id: organizationId },
   }],
+  ['a driver paper', '?resource=driver_kyc_file&id=paper', 404, {
+    ui_get_driver_kyc_file_v1: [{ organization_id: organizationId, storage_key: foreignKey, storage_bucket: 'fieldops-evidence' }],
+  }],
+  ['a support file', '?resource=support_case_file&id=message', 404, {
+    ui_get_support_case_file_v1: [{ organization_id: organizationId, storage_key: foreignKey, storage_bucket: 'fieldops-evidence' }],
+  }],
+  ['a refused support file', '?resource=support_case_file&id=message', 404, { ui_get_support_case_file_v1: null }],
+  ['a refused driver paper', '?resource=driver_kyc_file&id=paper', 404, { ui_get_driver_kyc_file_v1: null }],
 ])('UI resource download rejects %s outside the authorized organization', async (_label, query, status, results) => {
   const from = jest.fn();
   const serve = handler('ui-resource-download', async name => ({ data: results[name] }), from);
@@ -203,6 +211,44 @@ test.each([
   }));
   expect(response.status).toBe(status);
   expect(from).not.toHaveBeenCalled();
+});
+
+test('UI resource download signs a driver paper the caller may review', async () => {
+  const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: 'https://storage.example.test/paper' }] }));
+  const from = jest.fn(() => ({ createSignedUrls }));
+  const rpc = jest.fn(async () => ({
+    data: [{
+      organization_id: organizationId, storage_key: `${organizationId}/kyc/paper.jpg`,
+      storage_bucket: 'fieldops-evidence', mime_type: 'image/jpeg',
+    }],
+  }));
+  const response = await handler('ui-resource-download', rpc, from)(
+    new Request('https://example.test/download?resource=driver_kyc_file&id=paper', {
+      headers: { authorization: 'Bearer fixture' },
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ mime_type: 'image/jpeg' });
+  expect(rpc).toHaveBeenCalledWith('ui_get_driver_kyc_file_v1', { p_submission_id: 'paper' });
+  expect(from).toHaveBeenCalledWith('fieldops-evidence');
+  expect(createSignedUrls).toHaveBeenCalledWith([`${organizationId}/kyc/paper.jpg`], expect.any(Number));
+});
+
+test('UI resource download signs a support file for two minutes at most', async () => {
+  const createSignedUrls = jest.fn(async () => ({ data: [{ signedUrl: 'https://storage.example.test/file' }] }));
+  const from = jest.fn(() => ({ createSignedUrls }));
+  const key = `${organizationId}/support/${randomUUID()}/${randomUUID()}.pdf`;
+  const rpc = jest.fn(async () => ({
+    data: [{ organization_id: organizationId, storage_key: key, storage_bucket: 'fieldops-evidence', mime_type: 'application/pdf' }],
+  }));
+  const response = await handler('ui-resource-download', rpc, from)(
+    new Request('https://example.test/download?resource=support_case_file&id=message&expires_seconds=3600', {
+      headers: { authorization: 'Bearer fixture' },
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith('ui_get_support_case_file_v1', { p_message_id: 'message' });
+  expect(createSignedUrls).toHaveBeenCalledWith([key], 120);
 });
 
 describe.each([

@@ -14,7 +14,8 @@
 // rows are missing, an explicit danger placeholder takes the surface so the
 // gap is not silently masked.
 import { useMemo, useState, type ReactNode } from 'react';
-import { fill, useT } from '@/lib/i18n';
+import { dateInputValueInZone } from '@/lib/date-input';
+import { fill, useDisplayTimeZone, useFmtTime, useT } from '@/lib/i18n';
 import { useResolveSettings } from '@/lib/queries';
 
 export type TimelineTone = 'good' | 'warn' | 'danger' | 'neutral';
@@ -44,21 +45,21 @@ type BucketKey = 'today' | 'yesterday' | 'this_week' | 'earlier';
 
 const DAY_MS = 86_400_000;
 
-function bucketFor(at: Date, now: Date): BucketKey {
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diff = startOfDay.getTime() - new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+function bucketFor(at: Date, now: Date, timeZone: string): BucketKey {
+  const day = (instant: Date) => Date.parse(dateInputValueInZone(instant, timeZone));
+  const diff = day(now) - day(at);
   if (diff <= 0) return 'today';
   if (diff <= DAY_MS) return 'yesterday';
   if (diff <= DAY_MS * 6) return 'this_week';
   return 'earlier';
 }
 
-function fmtTime(d: Date): string {
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
+const CLOCK: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
 
 export function TimelineLog({ events, initiallyExpanded, className, now }: TimelineLogProps) {
   const t = useT();
+  const fmtTime = useFmtTime();
+  const timeZone = useDisplayTimeZone();
   const referenceNow = useMemo(() => (now ? new Date(now) : new Date()), [now]);
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initiallyExpanded ?? []));
@@ -91,10 +92,10 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
     for (const ev of sorted) {
       const at = new Date(ev.at);
       if (Number.isNaN(at.getTime())) continue;
-      map[bucketFor(at, referenceNow)].push(ev);
+      map[bucketFor(at, referenceNow, timeZone)].push(ev);
     }
     return map;
-  }, [events, referenceNow]);
+  }, [events, referenceNow, timeZone]);
 
   const toggle = (id: string) => {
     setExpanded((prev) => {
@@ -156,7 +157,7 @@ export function TimelineLog({ events, initiallyExpanded, className, now }: Timel
                   >
                     <span className={`primitive-tl__bullet primitive-tl__bullet--${tone}`} />
                     <span className="primitive-tl__head">
-                      <span className="primitive-tl__time">{fmtTime(at)}</span>
+                      <span className="primitive-tl__time">{fmtTime(at, CLOCK)}</span>
                       <span className="primitive-tl__type">
                         <bdi>{ev.type}</bdi>
                       </span>

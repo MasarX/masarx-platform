@@ -11,6 +11,7 @@ import { LinkTabs } from "../../../resources/_parts/link-tabs";
 import { record, text } from "../../../resources/_parts/resource-spec";
 import { OneLine, useFields } from "../../../resources/_parts/use-fields";
 import { NewPickup } from "./new-pickup";
+import { MovePickup } from "./move-pickup";
 import { NewRun } from "./new-run";
 import { usePickups, usePickupWords, useRefreshPickups, type PickupKind } from "./use-pickups";
 
@@ -28,13 +29,18 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
   const list = usePickups(kind, status);
   const refresh = useRefreshPickups();
   const [creating, setCreating] = React.useState(false);
+  const [moving, setMoving] = React.useState<Row | null>(null);
   const [picked, setPicked] = React.useState<Row[] | null>(null);
   const [assigning, setAssigning] = React.useState<Row | null>(null);
   const path = (name: PickupKind) => href(`/operations/pickups/${name}`);
   const testId = `portal-pickup-${kind}`;
-  const canRequest = can("shipments.write");
-  const canRun = can("fleet.write") && scopeType !== "client" && scopeType !== "sender";
+  const own = scopeType === "client" || scopeType === "sender";
+  // A client or sender asks through its own server functions; the pickup policy can close either one.
+  const canRequest = can(own ? "pickups.request" : "shipments.write");
+  const canRun = can("fleet.write") && !own;
   const waves = kind === "waves";
+  // The server moves the window only while the pickup is still open.
+  const canMove = (row: Row) => !waves && canRequest && [WAITING, "pickup_scheduled", "scheduled", "pickup_failed", "failed"].includes(text(row.status));
 
   const line = (key: string, label: string, value: (row: Row) => string, patch: Partial<WorkbenchColumn<Row>> = {}): WorkbenchColumn<Row> => ({
     key, label, sortable: true, value, cell: (row) => <OneLine>{value(row)}</OneLine>, ...patch,
@@ -160,6 +166,7 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
               {!waves && canRun && (row.status === WAITING || row.status === "pickup_failed") ? (
                 <ActionButton icon="truck" onClick={() => setPicked([row])}>{t("runForm.make")}</ActionButton>
               ) : null}
+              {canMove(row) ? <ActionButton icon="clock" onClick={() => setMoving(row)} data-testid={`${testId}-move-${id(row)}`}>{t("move.open")}</ActionButton> : null}
               <Facts items={shown.slice(1).flatMap((column) => (column.key !== "status" && column.value?.(row) ? [{ label: column.label, value: <bdi>{column.value(row)}</bdi>, mono: column.mono }] : []))} />
               {waves ? <RunPickups rows={Array.isArray(row.shipments) ? row.shipments : []} /> : null}
               <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
@@ -175,6 +182,7 @@ export function PickupsScreen({ kind, status }: { kind: PickupKind; status: stri
         />
       )}
       {creating ? <NewPickup onClose={() => setCreating(false)} onDone={refresh} /> : null}
+      {moving ? <MovePickup row={moving} title={reference(moving)} onClose={() => setMoving(null)} onDone={refresh} /> : null}
       {picked ? <NewRun rows={picked} onClose={() => setPicked(null)} onDone={refresh} wavesHref={path("waves")} /> : null}
       {assigning ? <AssignDialog resourceKey="pickup_waves" rows={[assigning]} onClose={() => setAssigning(null)} onDone={refresh} /> : null}
     </Screen>

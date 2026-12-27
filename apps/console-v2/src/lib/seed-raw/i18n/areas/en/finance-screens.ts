@@ -39,6 +39,7 @@ const messages = {
       cod_handover: 'COD handover',
       deposit: 'Deposit',
       payout: 'Payout',
+      driver_earning: 'Driver earning',
       adjustment: 'Adjustment',
       bank_statement: 'Bank statement',
     },

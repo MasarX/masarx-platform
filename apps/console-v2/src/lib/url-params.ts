@@ -87,6 +87,11 @@ export function pushUrlParam(name: string, value: string | null): void {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
+/** The record an address points at: `?focus=`, or `?id=` in links made by the old Console. */
+export function readFocusParam(source?: UrlParamSource): string | null {
+  return readUrlParam('focus', source) ?? readUrlParam('id', source);
+}
+
 export function readUrlParam(name: string, source: UrlParamSource = currentUrlSource()): string | null {
   const fromSearch = new URLSearchParams(source.search ?? '').get(name)?.trim();
   if (fromSearch) return fromSearch;

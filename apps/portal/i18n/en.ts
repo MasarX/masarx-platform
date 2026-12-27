@@ -26,6 +26,11 @@ import * as mappingArea from "../messages/areas/en/mapping.json";
 import * as designerArea from "../messages/areas/en/designer.json";
 import * as traceArea from "../messages/areas/en/trace.json";
 import * as releasesArea from "../messages/areas/en/releases.json";
+import * as requestsArea from "../messages/areas/en/requests.json";
+import * as cashArea from "../messages/areas/en/cash.json";
+import * as moneyArea from "../messages/areas/en/money.json";
+import * as accountArea from "../messages/areas/en/account.json";
+import * as timeArea from "../messages/areas/en/personal-time.json";
 import { portalMessages } from "./compose";
 
 export const messages = portalMessages("en", app, {
@@ -55,4 +60,9 @@ export const messages = portalMessages("en", app, {
   designer: designerArea,
   trace: traceArea,
   releases: releasesArea,
+  requests: requestsArea,
+  cash: cashArea,
+  money: moneyArea,
+  account: accountArea,
+  time: timeArea,
 });

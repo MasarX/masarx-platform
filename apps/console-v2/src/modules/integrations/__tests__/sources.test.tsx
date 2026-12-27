@@ -1795,7 +1795,7 @@ describe('SourcesModule', () => {
     expect(getSpy).toHaveBeenCalledWith('webhook_sources', 'whs_missing_readback');
   });
 
-  it('shows seven columns by default and keeps the rest one click away', async () => {
+  it('shows six columns by default and keeps the rest one click away', async () => {
     localStorage.clear();
     const user = userEvent.setup();
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
@@ -1805,7 +1805,7 @@ describe('SourcesModule', () => {
     const headers = Array.from(document.querySelectorAll('.dt__table thead th'))
       .map((th) => th.textContent?.trim() ?? '')
       .filter((text) => text && text !== 'Row actions');
-    expect(headers).toEqual(['Name', 'Sender / client', 'Rate / hr', 'Errors 24h', 'Rules', 'Last event', 'Status']);
+    expect(headers).toEqual(['Name', 'Sender / client', 'Rate / hr', 'Errors 24h', 'Last event', 'Status']);
     expect(document.body.textContent).not.toContain('v_webhook_source_directory');
 
     await user.click(document.querySelector('.dt__table tbody tr') as Element);
@@ -1828,7 +1828,7 @@ describe('SourcesModule', () => {
     }
   });
 
-  it('renders projection-derived columns Healthy + Events 24h + Rules (W27)', async () => {
+  it('renders projection-derived columns Healthy + Events 24h and no rule count (W27)', async () => {
     renderWithProviders(<SourcesModule />, { capabilities: ['all'] });
     await waitFor(() => {
       expect(document.querySelectorAll('.dt__table thead th').length).toBeGreaterThan(0);
@@ -1836,12 +1836,12 @@ describe('SourcesModule', () => {
     const headerCells = Array.from(document.querySelectorAll('.dt__table thead th')).map((th) =>
       th.textContent?.trim() ?? '',
     );
-    // W27 directory join surfaces Healthy + Events 24h + Errors 24h + Rules
-    // columns alongside the canonical SSOT columns.
+    // W27 directory join surfaces Healthy + Events 24h + Errors 24h
+    // columns alongside the canonical SSOT columns. Intake never reads the rules, so they are not counted.
     expect(headerCells.some((h) => /Healthy/.test(h))).toBe(true);
     expect(headerCells.some((h) => /Events 24h/.test(h))).toBe(true);
     expect(headerCells.some((h) => /Errors 24h/.test(h))).toBe(true);
-    expect(headerCells.some((h) => /^Rules$/.test(h))).toBe(true);
+    expect(headerCells.some((h) => /Rules/.test(h))).toBe(false);
   });
 
   it('renders canonical lookup labels for provider, enabled, and source health states', async () => {

@@ -66,7 +66,7 @@ SELECT ok(
   'recipient submit, operator review and apply signatures are unchanged'
 );
 
--- Capability: one key, sender_user only, mirrored into the RBAC permission registry.
+-- Capability: one key, the client-side roles only, mirrored into the RBAC permission registry.
 SELECT ok(
   EXISTS (
     SELECT 1
@@ -91,10 +91,10 @@ SELECT is(
         CASE WHEN jsonb_typeof(sv.value->'roles') = 'array' THEN sv.value->'roles' ELSE '[]'::jsonb END
       ) AS role_item
     WHERE s.category = 'access_control_policy'
-      AND role_item->>'key' <> 'sender_user'
+      AND role_item->>'key' NOT IN ('sender_user', 'client_admin')
       AND role_item->'capability_keys' ? 'customer_shipment_changes.request'),
   0,
-  'no other role is granted customer_shipment_changes.request'
+  'no staff role is granted customer_shipment_changes.request'
 );
 SELECT ok(
   EXISTS (
@@ -422,7 +422,7 @@ BEGIN
     WHEN insufficient_privilege THEN v_state := SQLSTATE;
   END;
   RESET ROLE;
-  RETURN NEXT is(v_state, '42501', 'a client-scoped user is denied by default');
+  RETURN NEXT is(v_state, 'allowed', 'the client of the shipment may ask too; 0zz_shipment_change_request_cancel_return_v1 covers its scope');
 
   PERFORM set_config('request.jwt.claim.sub', v_operator::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_operator, 'role', 'authenticated')::text, true);

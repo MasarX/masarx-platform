@@ -251,6 +251,33 @@ test('Story 03 - Reschedule - pick date, review windows, apply fires shipment_am
   }
 });
 
+test('Story 03B - Shipment proof files, inline edit and return request', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Shipments/, '/operate/shipments');
+  await page.locator('tr[aria-label]').filter({ hasText: 'Delivered' }).first().click();
+  const drawer = page.locator('.drawer');
+
+  const fields = drawer.getByTestId('shipment-fields');
+  await fields.getByRole('button', { name: 'Edit Declared value' }).click();
+  await fields.getByLabel('Declared value').fill('75');
+  await fields.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(fields).toContainText('75');
+
+  await drawer.getByRole('tab', { name: 'Proof', exact: true }).click();
+  await drawer.getByRole('button', { name: /^Preview .*signature/ }).click();
+  const preview = page.getByRole('dialog', { name: 'Signature' });
+  await expect(preview.getByRole('img')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await preview.getByRole('button', { name: /^Download/ }).click();
+  expect((await download).suggestedFilename()).toContain('signature');
+  await page.keyboard.press('Escape');
+
+  await drawer.getByRole('button', { name: 'Request return' }).click();
+  const form = page.getByRole('dialog', { name: 'Request return' });
+  await form.getByLabel('Reason (optional)').fill('Wrong size');
+  await form.getByRole('button', { name: 'Request return' }).click();
+  await expect(form).toContainText('Return created.');
+});
+
 function readinessManifest() {
   requireLiveConsoleReadinessMode();
   const manifest = process.env.E2E_CONSOLE_AUTH_MANIFEST;
@@ -519,6 +546,31 @@ test('Story 05 · Support case — assign + reply + resolve fire canonical RPCs'
   await expect(sendBtn).toBeEnabled();
   await sendBtn.click();
   await expectToastWithRpc(page, 'Support reply sent');
+});
+
+test('Story 05b · Customer change request — compare the values and approve', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Support cases/i, '/support/cases');
+  await page.getByRole('tab', { name: /^Change requests/ }).click();
+  await expect(page).toHaveURL(/view=changes/);
+  await page.getByRole('row', { name: /SHP-9381200/ }).click();
+  const panel = page.getByTestId('change-request-panel');
+  await expect(panel.getByRole('columnheader')).toHaveText(['Detail', 'When asked', 'Asked for', 'Last known']);
+  await panel.getByRole('button', { name: 'Approve and apply' }).click();
+  await expectToastWithRpc(page, 'Approved. The shipment is updated.');
+  await expect(panel).toBeHidden();
+  await expect(page.getByRole('row', { name: /SHP-9381200/ })).toHaveCount(0);
+});
+
+test('Story 05c · Wrong basket — a shipment moves to the basket the rules pick', async ({ page }) => {
+  await gotoSurfaceBySidebar(page, /Exceptions/i, '/operate/exceptions');
+  await page.getByRole('tab', { name: /^Wrong basket/ }).click();
+  await expect(page).toHaveURL(/queue=mis_sort_exceptions/);
+  const rows = page.locator('.dt__table tbody tr');
+  await expect(rows).toHaveCount(3);
+  await rows.first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to the right basket' }).click();
+  await expectToastWithRpc(page, 'Shipment moved to the right basket');
+  await expect(rows).toHaveCount(2);
 });
 
 // ───────────────────────────────────────────────────────────────────────────

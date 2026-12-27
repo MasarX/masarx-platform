@@ -1,0 +1,165 @@
+{
+  "title": "Money",
+  "tabs": {
+    "cash": "Cash on delivery",
+    "payouts": "Payouts",
+    "invoices": "Invoices"
+  },
+  "denied": "Your account cannot see this. Ask your administrator for access.",
+  "failed": "We could not load this. Try again.",
+  "retry": "Try again",
+  "cut": "This list shows the latest 1,000. Search or filter to find older ones.",
+  "print": "Print or save as PDF",
+  "loading": "Loading",
+  "notFound": "This is not here, or you cannot see it.",
+  "openShipment": "Open shipment",
+  "openPayout": "Open payout statement",
+  "openInvoice": "Open invoice",
+  "from": "From",
+  "to": "To",
+  "for": "For",
+  "period": "Period",
+  "dash": " – ",
+  "cash": {
+    "empty": "No cash on delivery yet.",
+    "noNumber": "No tracking number",
+    "states": {
+      "awaiting": "To collect",
+      "collected": "Collected",
+      "difference": "Does not match",
+      "paid_out": "Paid to you"
+    },
+    "views": {
+      "all": "All",
+      "awaiting": "To collect",
+      "open": "Not paid to you",
+      "difference": "Does not match",
+      "paid_out": "Paid to you"
+    },
+    "columns": {
+      "tracking": "Tracking number",
+      "reference": "Your reference",
+      "sender": "Sender",
+      "status": "Cash",
+      "shipment": "Shipment status",
+      "expected": "Due",
+      "collected": "Collected",
+      "adjustment": "Correction",
+      "difference": "Difference",
+      "method": "Paid by",
+      "collectedAt": "Collected on"
+    },
+    "methods": {
+      "cash": "Cash",
+      "card": "Card",
+      "bank_transfer": "Bank transfer",
+      "wallet": "Wallet",
+      "other": "Other"
+    },
+    "totals": {
+      "collected": "Collected",
+      "notPaid": "Not paid to you yet",
+      "awaiting": "Still to collect"
+    },
+    "corrected": "The collected amount was corrected by {amount}."
+  },
+  "payouts": {
+    "empty": "No payout statements yet.",
+    "one": "Payout statement",
+    "untitled": "Payout statement of {date}",
+    "states": {
+      "approved": "Approved",
+      "posted": "Paid",
+      "closed": "Closed"
+    },
+    "views": {
+      "all": "All",
+      "approved": "Approved",
+      "posted": "Paid"
+    },
+    "columns": {
+      "period": "Period",
+      "status": "Status",
+      "sender": "Sender",
+      "collected": "Cash collected",
+      "adjustments": "Corrections",
+      "fees": "Fees",
+      "paid": "Paid to you",
+      "at": "Date",
+      "refunds": "Refunds"
+    },
+    "notRecorded": "Not recorded",
+    "noLines": "No amounts are recorded on this statement.",
+    "lines": "What it covers",
+    "cutLines": "{count, plural, one {Only the first # line is shown.} other {Only the first # lines are shown.}}",
+    "line": {
+      "kind": "Type",
+      "shipment": "Shipment",
+      "amount": "Amount",
+      "at": "Date"
+    },
+    "kinds": {
+      "cod_collected": "Cash collected",
+      "adjustment": "Correction",
+      "fee": "Fee",
+      "refund": "Refund",
+      "payout": "Paid to you"
+    },
+    "reversal": "{kind}, reversed"
+  },
+  "invoices": {
+    "empty": "No invoices yet.",
+    "one": "Invoice",
+    "noNumber": "No number",
+    "states": {
+      "due": "To pay",
+      "overdue": "Overdue",
+      "paid": "Paid",
+      "refunded": "Refunded",
+      "void": "Cancelled"
+    },
+    "views": {
+      "all": "All",
+      "open": "To pay",
+      "overdue": "Overdue",
+      "paid": "Paid"
+    },
+    "columns": {
+      "number": "Invoice",
+      "status": "Status",
+      "sender": "Sender",
+      "total": "Total",
+      "due": "Left to pay",
+      "issued": "Issued",
+      "dueAt": "Due",
+      "paidAt": "Paid on"
+    },
+    "totals": {
+      "due": "Left to pay",
+      "overdue": "Overdue"
+    },
+    "lines": "Items",
+    "noLines": "This invoice has no items.",
+    "line": {
+      "what": "Item",
+      "quantity": "Quantity",
+      "price": "Price",
+      "amount": "Amount"
+    },
+    "types": {
+      "shipment_charge": "Shipments",
+      "cod_fee": "Cash on delivery fee",
+      "adjustment": "Correction",
+      "tax": "Tax"
+    },
+    "sellerVat": "Seller VAT number",
+    "buyerVat": "Buyer VAT number",
+    "sums": {
+      "subtotal": "Subtotal",
+      "tax": "Tax",
+      "total": "Total",
+      "paid": "Paid",
+      "due": "Left to pay"
+    }
+  }
+}

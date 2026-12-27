@@ -10,6 +10,7 @@ import { useI18n } from '@/lib/i18n';
 import { useCapability } from '@/lib/identity';
 import { redactJsonForOperator } from '@/lib/operator-redaction';
 import { useResourceList } from '@/lib/queries';
+import { getSupabaseClient } from '@/lib/supabase';
 import type { ResolutionLadderStep, ResolutionLogRow } from '@/types/domain';
 
 interface SettingsVersionRow extends Record<string, unknown> {
@@ -44,7 +45,8 @@ export interface ResolvedSetting {
 export function useResolvedSettings(enabled: boolean): (row: ResolutionLogRow) => ResolvedSetting {
   const canReadSettings = useCapability(CAP.SETTINGS_READ);
   const { data } = useResourceList<SettingsVersionRow>('settings_versions', undefined, {
-    enabled: enabled && canReadSettings,
+    // The server has no list of setting versions, because values can be private. The log then names the version only.
+    enabled: enabled && canReadSettings && !getSupabaseClient(),
     retry: false,
   });
   return useMemo(() => {

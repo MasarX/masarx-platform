@@ -275,7 +275,6 @@ function PolicyChangeForm({ category, onClose }: { category: string; onClose: ()
       )}
       defaultLevel="tenant"
       initialValue={(data as PolicyResolutionShape | null | undefined)?.value ?? undefined}
-      writeCapabilities={[CAP.SETTINGS_WRITE]}
       onClose={onClose}
       onSubmit={async ({ scopeType, value, justification, dryRun }) => {
         try {
@@ -395,7 +394,7 @@ function PolicyCard({
           label={t('platformMobilePolicy.policyEditorCard.requestChange')}
           iconName="edit"
           kind="primary"
-          capability={CAP.SETTINGS_WRITE}
+          anyCapabilities={[CAP.SETTINGS_WRITE, CAP.SYSTEM_WRITE]}
           onClick={onRequestChange}
         />
       </div>

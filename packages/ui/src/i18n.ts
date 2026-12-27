@@ -155,6 +155,22 @@ export function resolveUiTimeZone(me: { timezone?: string | null } | null | unde
   }
 }
 
+/** The zone the person reads times in: their own choice, else the organization's. For display only, never for typed times or days. */
+export function resolveUiDisplayTimeZone(
+  me: { timezone?: string | null; personal_timezone?: string | null } | null | undefined
+): string {
+  const own = me?.personal_timezone?.trim();
+  if (own) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: own });
+      return own;
+    } catch {
+      // A zone this runtime does not know follows the organization.
+    }
+  }
+  return resolveUiTimeZone(me);
+}
+
 /**
  * Time since an instant in the configured UI locale, through the shared rule (#1453), with its 7-day date in the
  * given display time zone; "" for an unreadable instant.

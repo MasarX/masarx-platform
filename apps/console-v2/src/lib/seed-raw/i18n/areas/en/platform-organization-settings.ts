@@ -37,6 +37,7 @@ const messages = {
       currency: 'This currency is not supported yet.',
       timeZone: 'This time zone is not known.',
       company: 'One of the company details is not valid.',
+      taxNumber: 'This is not a valid tax number.',
       inUse: 'Received messages still refer to this value, so it cannot be removed. You can change it.',
     },
     currency: 'Currency',

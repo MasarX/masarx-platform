@@ -12,12 +12,13 @@ import { loadMessages } from "../i18n/index";
 import { PortalFrame } from "./_frame/portal-frame";
 import { PortalGate } from "./_frame/gate";
 import { PortalMessages } from "./_frame/messages";
+import { readLocale } from "./_frame/read-locale";
 import { PATH_HEADER, titleKey } from "./_frame/titles";
 import "@masarx/ui/fonts";
 import "./globals.css";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const app = { appKey: "portal", appBasePath: resolveAppBasePath(appDir), loadMessages } as const;
+const app = { appKey: "portal", appBasePath: resolveAppBasePath(appDir), loadMessages, readLocale } as const;
 
 /** Every page gets the title its menu item has. A page with a better one (a tracking number) exports its own. */
 export async function generateMetadata(): Promise<Metadata> {
