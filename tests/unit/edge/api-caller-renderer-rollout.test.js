@@ -110,7 +110,7 @@ test.each([
   });
   expect(requests.map(({ name }) => name)).toEqual([
     'get_claimed_edge_job_call_spec_v1', 'renew_claimed_edge_job_lease_v1',
-    'renew_claimed_edge_job_lease_v1', 'get_claimed_edge_job_call_spec_v1',
+    'get_claimed_edge_job_call_spec_v1',
   ]);
   expect(requests.every(({ args }) => args.p_job_id === job.p_job_id && args.p_lease_token === job.p_lease_token))
     .toBe(true);

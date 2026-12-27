@@ -121,7 +121,7 @@ test('resolves under the lease, renews ownership, and uses the token only for tr
   const result = await execute(jobId, lease);
   expect(calls.map(({ name }) => name)).toEqual([
     'get_claimed_edge_job_call_spec_v1', 'renew_claimed_edge_job_lease_v1', 'mint', 'send',
-    'renew_claimed_edge_job_lease_v1', 'mark_claimed_edge_job_success_v1',
+    'mark_claimed_edge_job_success_v1',
   ]);
   expect(calls[0].args).toEqual({ p_job_id: jobId, p_lease_token: lease });
   expect(calls[3].args.policy.followRedirects).toBe(false);
@@ -146,7 +146,7 @@ test.each([401, 403])('settles renderer gateway %d as a single terminal failure'
   });
   expect(calls.map(({ name }) => name)).toEqual([
     'get_claimed_edge_job_call_spec_v1', 'renew_claimed_edge_job_lease_v1', 'mint', 'send',
-    'renew_claimed_edge_job_lease_v1', 'mark_claimed_edge_job_failure_v1',
+    'mark_claimed_edge_job_failure_v1',
   ]);
   expect(calls.at(-1).args).toMatchObject({
     p_job_id: jobId, p_lease_token: lease, p_status_code: responseStatus, p_error: 'renderer_gateway_rejected',

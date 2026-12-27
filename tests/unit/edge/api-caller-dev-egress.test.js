@@ -38,24 +38,35 @@ beforeAll(async () => {
 
 afterEach(() => jest.restoreAllMocks());
 
-function loadWorker({ env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = {}, policy = {}, reply } = {}) {
+function loadWorker({
+  env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = {}, policy = {}, reply, callMs = 0, rpcErrors = {},
+} = {}) {
+  let now = 0;
+  const rpcNames = [];
   const config = {
     EDGE_SUPABASE_URL: `${httpsPrefix}${fixtureHost('database')}`,
     EDGE_SUPABASE_ANON_KEY: ['anon', 'fixture'].join('-'),
     API_CALLER_DB_JWT: Array(3).fill('fixture').join('.'),
     ...env,
   };
-  const rpc = async name => ({
+  const rpc = async name => {
+    rpcNames.push(name);
+    return rpcErrors[name] ? { error: { message: rpcErrors[name] } } : rpcResults[name] ?? {};
+  };
+  const rpcResults = {
     claim_edge_job_by_id_v1: { data: [{ job_id: jobId, lease_token: leaseToken }] },
     get_claimed_edge_job_call_spec_v1: { data: { url: target, method: 'GET', ...spec } },
     resolve_effective_outbound_egress_policy_v1: { data: { enforce: true, policy } },
-  })[name] ?? {};
+  };
   const deps = {
     ...modules,
     [supabaseImport]: { createClient: () => ({ rpc }) },
     './_shared/mod.mjs': { readEnv: key => config[key]?.trim() ?? '' },
   };
-  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => reply ?? new Response('ok'));
+  const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    now += callMs;
+    return reply ?? new Response('ok');
+  });
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const resolveDns = jest.fn(async (_host, type) => {
     const answer = answers[type];
@@ -68,6 +79,7 @@ function loadWorker({ env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = 
   let handler;
   runInNewContext(outputText, {
     exports, require: name => deps[name], Error, URL, Headers, Response, TextEncoder, fetch,
+    Date: { now: () => now },
     Deno: { env: { get: key => config[key] }, resolveDns, createHttpClient, serve: fn => { handler = fn; } },
   });
   const invoke = async ({ headers = {}, payload = {} } = {}) => {
@@ -78,7 +90,7 @@ function loadWorker({ env = {}, answers = { A: [publicIpv4], AAAA: [] }, spec = 
     }));
     return { status: response.status, data: await response.json() };
   };
-  return { invoke, fetch, warn, resolveDns, createHttpClient, client };
+  return { invoke, fetch, warn, resolveDns, createHttpClient, client, rpcNames };
 }
 
 const dev = { EDGE_ENVIRONMENT: 'dev' };
@@ -273,4 +285,48 @@ test.each(['stg', 'dev', undefined])('staging only accepts its own Edge environm
   expect(readBack.index).toBeLessThan(run.indexOf('functions deploy'));
   new Function('require', 'process', readBack[1])(verifyDeps, runtime);
   expect(runtime.exit.mock.calls).toEqual(marker === 'stg' ? [] : [[1]]);
+});
+
+describe('database round trips per single-job call', () => {
+  const renew = 'renew_claimed_edge_job_lease_v1';
+  const beforeSend = [
+    'claim_edge_job_by_id_v1', 'get_claimed_edge_job_call_spec_v1',
+    'resolve_effective_outbound_egress_policy_v1', renew,
+  ];
+
+  test.each([
+    ['a quick call', 59_999, 5, []],
+    ['a slow call', 60_000, 6, [renew]],
+  ])('%s renews the lease again only when it is no longer fresh', async (_label, callMs, count, renewals) => {
+    const worker = loadWorker({ env: dev, callMs });
+    expect((await worker.invoke()).status).toBe(200);
+    expect(worker.rpcNames).toEqual([...beforeSend, ...renewals, 'mark_claimed_edge_job_success_v1']);
+    expect(worker.rpcNames).toHaveLength(count);
+  });
+
+  test('a failed policy read still renews before recording the failure', async () => {
+    const worker = loadWorker({
+      env: dev, rpcErrors: { resolve_effective_outbound_egress_policy_v1: 'unavailable' },
+    });
+    expect((await worker.invoke()).status).toBe(502);
+    expect(worker.fetch).not.toHaveBeenCalled();
+    expect(worker.rpcNames).toEqual([...beforeSend, 'mark_claimed_edge_job_failure_v1']);
+  });
+
+  test('a lost lease before sending never reaches the provider or a finalizer', async () => {
+    const worker = loadWorker({ env: dev, rpcErrors: { [renew]: 'active lease not found' } });
+    expect((await worker.invoke()).status).toBe(500);
+    expect(worker.fetch).not.toHaveBeenCalled();
+    expect(worker.rpcNames).toEqual([...beforeSend, renew]);
+  });
+
+  test('a lease lost during a quick call is still refused by the finalizer', async () => {
+    const worker = loadWorker({
+      env: dev, rpcErrors: { mark_claimed_edge_job_success_v1: 'active lease not found' },
+    });
+    const { status, data } = await worker.invoke();
+    expect(status).toBe(500);
+    expect(data.error).toContain('active lease not found');
+    expect(worker.rpcNames.at(-1)).toBe('mark_claimed_edge_job_success_v1');
+  });
 });
