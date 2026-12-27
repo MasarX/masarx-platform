@@ -1575,7 +1575,7 @@ export function TemplatesModule() {
   const fieldId = useId();
   const t = useTemplatesT();
   const word = useWorkflowWord();
-  const { dir, fmtNumber, fmtDateTime, tCount } = useI18n();
+  const { dir, fmtNumber, fmtDateTime, t: translate, tCount } = useI18n();
   const isNarrow = useMedia(NARROW_QUERY);
   const [pane, setPane] = useState<StudioPane>('templates');
   const canvasWrapRef = useRef<HTMLElement | null>(null);
@@ -2799,6 +2799,12 @@ export function TemplatesModule() {
         )}
         <Button label={t('topbar.diff')} iconName="list" kind="ghost" onClick={openDiffModal} />
         <Button label={t('topbar.viewRuns')} iconName="right" kind="ghost" onClick={viewRunsForTemplate} />
+        <Button
+          label={translate('requestsJobs.overlaps.link')}
+          iconName="layers"
+          kind="ghost"
+          onClick={() => void navigate({ to: '/workflows/overlaps' })}
+        />
         <Button
           label={t('topbar.addStep')}
           iconName="plus"

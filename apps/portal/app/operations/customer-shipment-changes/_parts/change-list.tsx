@@ -4,11 +4,13 @@ import { useTranslations } from "next-intl";
 import { Blank, Card, Chip, PageHead, Screen } from "../../../_kit";
 import { useFormat, usePortal, useShipmentStatus, Workbench, type Row } from "../../../_kit/client";
 import { ChangeReview, useChangeWords } from "./change-review";
-import { readChange } from "./change-request";
+import { readChange, STOPS } from "./change-request";
 
 export type ChangeView = "review" | "applied" | "rejected" | "all";
 
-const TYPES = ["reschedule_date", "location_change"];
+const TYPES = ["reschedule_date", "location_change", ...STOPS];
+/** A cancellation or return asks for no new value; its reason says more. */
+const inWords = (row: Row) => (STOPS.includes(readChange(row).type) ? readChange(row).notes : readChange(row).summary);
 
 export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: ChangeView; path: string; testIdPrefix: string }) {
   const t = useTranslations("portal.changes");
@@ -65,12 +67,12 @@ export function ChangeList({ defaultView, path, testIdPrefix }: { defaultView: C
             label: t("columns.asked"),
             value: (row) => {
               const line = readChange(row).lines.find((entry) => entry.asked);
-              if (!line) return readChange(row).summary;
+              if (!line) return inWords(row);
               return line.field === "promised_delivery_date" ? format.date(line.asked) : line.asked;
             },
             cell: (row) => {
               const line = readChange(row).lines.find((entry) => entry.asked);
-              const asked = !line ? readChange(row).summary : line.field === "promised_delivery_date" ? format.date(line.asked) : line.asked;
+              const asked = !line ? inWords(row) : line.field === "promised_delivery_date" ? format.date(line.asked) : line.asked;
               return <span className="block max-w-72 truncate">{asked}</span>;
             },
           },

@@ -44,7 +44,7 @@ export function useFields() {
   const t = useTranslations("portal.operations");
   const locale = useLocale();
   const format = useFormat();
-  const { href, timeZone } = usePortal();
+  const { href, displayTimeZone: timeZone } = usePortal();
   const name = useNames();
 
   return React.useMemo(() => {

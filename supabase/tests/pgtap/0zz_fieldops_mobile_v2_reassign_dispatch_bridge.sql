@@ -2,7 +2,12 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(8);
+SELECT plan(17);
+
+CREATE FUNCTION pg_temp.sign_in(p_user uuid) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claim.sub', p_user::text, true),
+    set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'role', 'authenticated')::text, true);
+$$;
 
 CREATE FUNCTION pg_temp.run_checks()
 RETURNS SETOF text
@@ -23,15 +28,20 @@ DECLARE
   v_resp2 JSONB;
   v_task_id UUID;
   v_event_id UUID := gen_random_uuid();
+  v_ops UUID := gen_random_uuid();
+  v_client_user UUID := gen_random_uuid();
+  v_other_org UUID := gen_random_uuid();
+  v_other_ops UUID := gen_random_uuid();
+  v_list JSONB;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'pgTAP mobile reassign bridge', 'pgt-mv2-reassign-' || substr(v_org::text, 1, 8))
   ON CONFLICT DO NOTHING;
 
-  INSERT INTO public.users (id, organization_id, email, full_name, status)
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status)
   VALUES
-    (v_driver, v_org, 'pgt-mv2-driver-' || substr(v_driver::text, 1, 8) || '@e.test', 'Mobile Driver', 'active'),
-    (v_target_driver, v_org, 'pgt-mv2-target-' || substr(v_target_driver::text, 1, 8) || '@e.test', 'Target Driver', 'active')
+    (v_driver, v_org, 'pgt-mv2-driver-' || substr(v_driver::text, 1, 8) || '@e.test', 'Mobile Driver', 'driver', 'active'),
+    (v_target_driver, v_org, 'pgt-mv2-target-' || substr(v_target_driver::text, 1, 8) || '@e.test', 'Target Driver', 'driver', 'active')
   ON CONFLICT DO NOTHING;
 
   INSERT INTO public.driver_profiles (organization_id, user_id, status)
@@ -81,6 +91,14 @@ BEGIN
   )
   VALUES (v_stop, v_org, v_source_run, v_client, v_ship, 'delivery', 1, now(), jsonb_build_object('status', 'pending'))
   ON CONFLICT DO NOTHING;
+
+  INSERT INTO public.organizations (id, name, slug)
+  VALUES (v_other_org, 'pgTAP other tenant', 'pgt-mv2-other-' || substr(v_other_org::text, 1, 8));
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id, status)
+  VALUES
+    (v_ops, v_org, 'pgt-mv2-ops-' || substr(v_ops::text, 1, 8) || '@e.test', 'Dispatcher', 'ops_admin', 'tenant', NULL, 'active'),
+    (v_client_user, v_org, 'pgt-mv2-client-' || substr(v_client_user::text, 1, 8) || '@e.test', 'Client Admin', 'client_admin', 'client', v_client, 'active'),
+    (v_other_ops, v_other_org, 'pgt-mv2-other-' || substr(v_other_ops::text, 1, 8) || '@e.test', 'Other Dispatcher', 'ops_admin', 'tenant', NULL, 'active');
 
   PERFORM set_config('request.jwt.claim.sub', v_driver::text, true);
   PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
@@ -135,6 +153,27 @@ BEGIN
   );
   RETURN NEXT is(v_resp2->>'dispatch_task_id', v_task_id::text, 'Mobile V2 reassign replay returns same Dispatch task');
 
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_stop_handover_requests_v1(%L)', v_source_run), '42501', NULL,
+    'A driver cannot list handover requests');
+  PERFORM pg_temp.sign_in(v_client_user);
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_stop_handover_requests_v1(%L)', v_source_run), '42501', NULL,
+    'A client admin cannot list handover requests');
+  PERFORM pg_temp.sign_in(v_other_ops);
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_stop_handover_requests_v1(%L)', v_source_run), '42501',
+    'route_stop_handover_requests_forbidden', 'Another tenant cannot list handover requests');
+  PERFORM pg_temp.sign_in(v_ops);
+  RETURN NEXT throws_ok(format('SELECT api.ui_route_stop_handover_requests_v1(%L)', gen_random_uuid()), '42501',
+    'route_stop_handover_requests_forbidden', 'A run that does not exist answers the same');
+  v_list := api.ui_route_stop_handover_requests_v1(v_source_run);
+  RETURN NEXT is(jsonb_array_length(v_list), 1, 'A dispatcher sees the open request of the run');
+  RETURN NEXT is(
+    (v_list->0) - 'created_at'::text - 'tracking_number'::text,
+    jsonb_build_object('id', v_task_id, 'route_stop_id', v_stop, 'shipment_id', v_ship, 'requested_by_user_id', v_driver,
+      'target_driver_user_id', v_target_driver, 'target_driver_name', 'Target Driver',
+      'reason', 'Flat tire; dispatch handoff needed'),
+    'The request names the stop, the target driver and the reason, and nothing else of the task');
+  RETURN NEXT is(api.ui_route_stop_handover_requests_v1(v_target_run), '[]'::jsonb, 'Another run lists none');
+
   INSERT INTO public.route_stop_reassignment_events (
     id,
     organization_id,
@@ -165,6 +204,7 @@ BEGIN
     'completed',
     'Canonical reassignment event completes pending Mobile V2 Dispatch task'
   );
+  RETURN NEXT is(api.ui_route_stop_handover_requests_v1(v_source_run), '[]'::jsonb, 'Once the stop has moved the request leaves the list');
   RETURN NEXT ok(
     EXISTS (
       SELECT 1
@@ -189,6 +229,13 @@ SELECT has_trigger(
   'route_stop_reassignment_events',
   'trg_route_stop_reassign_complete_fieldops_request',
   'route_stop_reassignment_events completes Mobile V2 reassignment request tasks'
+);
+
+SELECT ok(
+  has_function_privilege('authenticated', 'api.ui_route_stop_handover_requests_v1(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'api.ui_route_stop_handover_requests_v1(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.ui_route_stop_handover_requests_v1(uuid)', 'EXECUTE'),
+  'Only signed-in people can ask for the handover requests'
 );
 
 SELECT * FROM finish();

@@ -26,6 +26,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CAP } from "@/lib/capabilities";
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
 import { Button } from '@/components/Button';
 import { Chip, type ChipKind } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
@@ -1941,6 +1942,7 @@ function ScheduleMaintenanceForm({
           <input id={`${fieldId}-end`} type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
         </div>
       </div>
+      <OrganizationTimeNote />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
         <Button label={t('common.cancel')} kind="ghost" onClick={onDone} />
         <Button

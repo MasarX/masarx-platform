@@ -1,3 +1,5 @@
+// Must stay first: it clears a provider's one-time code from the address before anything reads the address.
+import './lib/integration-sign-in-return';
 import { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';

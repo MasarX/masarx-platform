@@ -20,9 +20,12 @@
 // than the imperative `useDrawer` hook because the body is statically known
 // and we want declarative wiring from AppShell — same pattern decisionTrail's
 // `DecisionTrailDrawer` follows.
+import { lazy, Suspense, useState } from 'react';
 import { DeferredView } from '@/components/DeferredView';
 import { Drawer } from '@/components/Drawer';
 import { useI18n } from '@/lib/i18n';
+
+const MyAccountDrawer = lazy(() => import('./MyAccountDrawer').then((module) => ({ default: module.MyAccountDrawer })));
 
 export const preloadUserMenu = () => import('./UserMenuContent');
 
@@ -35,7 +38,9 @@ export interface UserMenuDrawerProps {
 
 export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawerProps) {
   const { t } = useI18n();
+  const [accountOpen, setAccountOpen] = useState(false);
   return (
+    <>
     <Drawer
       open={open}
       title={t('shell.userMenu.title')}
@@ -44,8 +49,20 @@ export function UserMenuDrawer({ open, onClose, onOpenShortcuts }: UserMenuDrawe
       className="user-menu-drawer"
     >
       <DeferredView load={preloadUserMenu}>
-        {({ UserMenuContent }) => <UserMenuContent onClose={onClose} onOpenShortcuts={onOpenShortcuts} />}
+        {({ UserMenuContent }) => (
+            <UserMenuContent
+              onClose={onClose}
+              onOpenShortcuts={onOpenShortcuts}
+              onOpenAccount={() => setAccountOpen(true)}
+            />
+          )}
       </DeferredView>
     </Drawer>
+    {accountOpen ? (
+      <Suspense fallback={null}>
+        <MyAccountDrawer open onClose={() => setAccountOpen(false)} />
+      </Suspense>
+    ) : null}
+    </>
   );
 }

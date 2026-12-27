@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createServerClient } from "@masarx/auth/server";
 import { createUiTranslator } from "@masarx/ui";
+import { readLocale } from "../../../_frame/read-locale";
 import { readShipmentAmendCancelOptions } from "../../../../../../packages/ui/src/shipment-amend-cancel-page";
 import { getShipmentModifyAllowedFields } from "../../../../../../packages/ui/src/shipment-amend-cancel-policy";
 import { assertShipmentAddressCapture, normalizeShipmentAddressCapture } from "../../../../../../packages/ui/src/shipment-address-capture";
@@ -25,7 +26,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** One change to one shipment. The server checks access and rules again; an uncertain result locks the form. */
 export async function changeShipment(_previous: ChangeState, formData: FormData): Promise<ChangeState> {
-  const words = createUiTranslator("ui.shipmentAmendCancel");
+  const words = createUiTranslator("ui.shipmentAmendCancel", { locale: (await readLocale()) ?? undefined });
   const shipmentId = String(formData.get("shipment_id") ?? "").trim();
   const operation = String(formData.get("operation") ?? "").trim().toLowerCase();
   if (!UUID.test(shipmentId)) return { status: "error", code: "shipment" };

@@ -49,6 +49,7 @@ export interface MobileV2IstimaraCapture {
 }
 
 export interface MobileV2KycVehicleReadbackCard {
+  readonly reviewReason?: string | null;
   readonly vehicleId: string;
   readonly plate: string;
   readonly state: string;
@@ -314,6 +315,14 @@ export function MobileV2KycVehicleScreen(
                 plate: isolateFieldOpsValue(props.latestReadback.plate, displayLocale),
                 state: formatFieldOpsVehicleState(props.latestReadback.state, strings),
               },
+              displayLocale,
+            )}
+          </AkNote>
+        ) : istimaraStatus === "rejected" && props.latestReadback?.reviewReason ? (
+          <AkNote theme={theme} dir={writingDirection} icon="alert" tone="warning">
+            {formatFieldOpsTemplate(
+              strings.kycDocsScreen.reviewReason,
+              { reason: isolateFieldOpsValue(props.latestReadback.reviewReason, displayLocale) },
               displayLocale,
             )}
           </AkNote>

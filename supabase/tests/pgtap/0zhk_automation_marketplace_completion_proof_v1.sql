@@ -66,7 +66,7 @@ INSERT INTO public.clients(id,organization_id,name,slug,sla_tier,status,settings
 SELECT id,pg_temp.id('org_a'),'SG13 '||key,'sg13-'||id::text,'standard','active','{}' FROM sg13_ids WHERE key IN ('client_a','client_b');
 INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type,access_scope_id)
 SELECT id,CASE WHEN key='installer' THEN pg_temp.id('org_b') ELSE pg_temp.id('org_a') END,
- 'sg13-'||id::text||'@example.invalid','SG13 '||key,CASE WHEN key='reviewer' THEN 'super_admin' ELSE 'ops_admin' END,'active',
+ 'sg13-'||id::text||'@example.invalid','SG13 '||key,CASE key WHEN 'reviewer' THEN 'super_admin' WHEN 'no_cap' THEN 'account_manager' ELSE 'ops_admin' END,'active',
  CASE WHEN key='reviewer' THEN 'platform' WHEN key='client_actor' THEN 'client' ELSE 'tenant' END,
  CASE WHEN key='client_actor' THEN pg_temp.id('client_a') ELSE NULL END
 FROM sg13_ids WHERE key IN ('author','installer','client_actor','no_cap','reviewer');

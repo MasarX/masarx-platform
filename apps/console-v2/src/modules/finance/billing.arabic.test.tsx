@@ -9,6 +9,7 @@ import * as api from '@/lib/api';
 import { getLookups } from '@/lib/data-source';
 import { englishT } from '@/lib/i18n';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
+import arTax from '@/lib/seed-raw/i18n/areas/ar/invoice-tax';
 import {
   billing_invoice_events,
   billing_invoice_lines,
@@ -162,6 +163,7 @@ describe('BillingModule in Arabic', () => {
       ar.billing.tabs.timeline,
       ar.billing.tabs.subscription,
       ar.billing.tabs.agreement,
+      arTax.invoiceTax.tab,
     ]);
     expect(findUntranslated(tablist)).toEqual([]);
     const eyebrows = [...document.querySelectorAll('.eyebrow')];

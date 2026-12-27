@@ -229,8 +229,6 @@ const messages = {
       user: 'User',
       conversation: 'Conversation',
       eventTimeline: 'Event timeline',
-      attachments: 'Attachments',
-      noAttachmentsOnThis: 'No attachments on this case.',
       tags: 'Tags',
       actor: 'Actor',
     },

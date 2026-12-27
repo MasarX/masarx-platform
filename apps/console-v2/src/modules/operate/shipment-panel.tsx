@@ -196,6 +196,8 @@ interface ShipmentOverviewProps {
   onOpenTasks: () => void;
   /** Set only when the shipment has no recipient. */
   onOpenMissingRecipient?: () => void;
+  /** Fields edited in place, under the details. */
+  fields?: ReactNode;
 }
 
 export function ShipmentOverview({
@@ -207,6 +209,7 @@ export function ShipmentOverview({
   onEdit,
   onOpenTasks,
   onOpenMissingRecipient,
+  fields,
 }: ShipmentOverviewProps) {
   const { t } = useI18n();
   const [detailsOpen, setDetailsOpen] = useState(() => !(window.matchMedia?.(PHONE_QUERY).matches ?? false));
@@ -235,6 +238,7 @@ export function ShipmentOverview({
       >
         <summary>{t('shipments.drawer.details')}</summary>
         <KvGrid rows={details} onEdit={onEdit} className="shipment-panel__refs" />
+        {fields}
       </details>
     </section>
   );

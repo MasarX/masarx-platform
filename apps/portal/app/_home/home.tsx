@@ -33,6 +33,7 @@ import {
   shipmentList,
   viewFilters,
 } from "../resources/shipments/_parts/shipment-source";
+import { moneyViews } from "../money/_parts/access";
 import { countFilters, isStaff, workFor, workPath } from "./work";
 
 const text = (value: unknown) =>
@@ -110,6 +111,23 @@ export function Home({
               {can("labels.read") || can("labels.download") ? (
                 <Go href={href("/labels")} icon="tag">
                   {t("labels")}
+                </Go>
+              ) : null}
+              {can("recipients.read") ? (
+                <Go href={href("/resources/recipients")} icon="users">
+                  {t("recipients")}
+                </Go>
+              ) : null}
+              {can("cod.read") &&
+              !isStaff(scopeType) &&
+              !can("client_statements.read") ? (
+                <Go href={href("/resources/cod_entries")} icon="cash">
+                  {t("cashList")}
+                </Go>
+              ) : null}
+              {moneyViews(scopeType, can).length ? (
+                <Go href={href("/money")} icon="cash">
+                  {t("money")}
                 </Go>
               ) : null}
               {actions}

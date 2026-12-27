@@ -6,7 +6,7 @@ import { renderWithProviders } from '@/test/render';
 import * as api from '@/lib/api';
 import { DisputesModule } from '../disputes';
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouter: () => undefined }));
 
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();

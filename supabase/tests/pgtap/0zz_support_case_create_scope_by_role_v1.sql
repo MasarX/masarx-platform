@@ -7,8 +7,8 @@
 -- Linking also needs the shipments or recipients read capability. An empty
 -- resource id means no link. The same idempotency key in another organization
 -- creates a separate case. Operators of another tenant and users without an
--- app profile are denied; platform users and client outbound messages are
--- allowed.
+-- app profile are denied; platform users are allowed. A client's own message
+-- is inbound: an outbound one reads as a staff reply and is denied.
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
@@ -185,9 +185,10 @@ BEGIN
       'client_id', v_client, 'idempotency_key', v_key_other_client)),
     '42501', 'create_support_case_v1: support_case_scope_denied',
     'client cannot reuse another client''s idempotency key');
-  RETURN NEXT lives_ok(pg_temp.scc_call('send_support_message_v1', jsonb_build_object(
+  RETURN NEXT throws_ok(pg_temp.scc_call('send_support_message_v1', jsonb_build_object(
       'support_case_id', v_case, 'direction', 'outbound', 'channel', 'email', 'body', 'client-outbound')),
-    'client writes an outbound message on its own case');
+    '42501', 'send_support_message_v1: support_message_type_denied',
+    'client cannot write a message that reads as a staff reply on its own case');
   SET LOCAL ROLE postgres;
 
   -- Sender caller.
@@ -355,7 +356,7 @@ BEGIN
   SELECT COALESCE(array_agg(sm.body ORDER BY sm.body), ARRAY[]::text[]) INTO v_seen
     FROM public.support_messages sm
    WHERE sm.support_case_id IN (v_case, v_sibling_case, v_no_sender_case, v_other_client_case);
-  RETURN NEXT is(v_seen, ARRAY['client-outbound', 'platform-outbound'],
+  RETURN NEXT is(v_seen, ARRAY['platform-outbound'],
     'only the allowed messages were written');
   RETURN NEXT is(
     (SELECT count(*) FROM public.support_cases

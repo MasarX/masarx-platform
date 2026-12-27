@@ -10,10 +10,10 @@ import { ActionButton, ActionLink, Blank, Card, Chip, Facts, Field, fieldClasses
 import { useFormat, usePortal } from "../../../_kit/client";
 import { loadCompanyNames, unique } from "../../_partner/queries";
 import {
-  accepted, agreedPrice, FINISHABLE_WORK, isolate, joinFacts, OPEN_DISPUTE, paymentState, record, records, RefusedError, text, words,
+  accepted, agreedPrice, FINISHABLE_WORK, isolate, joinFacts, OPEN_DISPUTE, parseAmount, paymentState, record, records, RefusedError, text, words,
   type Json, type PaymentState,
 } from "../../_partner/records";
-import { ActionDialog, DoneNotice, Item, LoadingBlock, Metrics, NoAccess, ReadFailed, usePriceText, useStatus, useWord } from "../../_partner/shared";
+import { ActionDialog, DoneNotice, FormProblem, Item, LoadingBlock, Metrics, NoAccess, ReadFailed, usePriceText, useStatus, useWord } from "../../_partner/shared";
 
 const TEST_ID = "portal-marketplace-contract-room";
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -25,7 +25,12 @@ const PAYMENT_TONES: Record<PaymentState, Tone> = {
 /** Terms with a line of their own; anything else the two sides agreed is listed after them. */
 const KNOWN_TERMS = new Set(["service_level", "proof_requirements", "amount", "currency", "rate_basis", "notes"]);
 
-type Dialog = { kind: "approve" | "reverse"; work: Json } | { kind: "dispute"; key: string };
+type Dialog = { kind: "approve" | "reverse"; work: Json } | { kind: "dispute"; key: string }
+  | { kind: "withdrawAward" | "end" | "change" }
+  | { kind: "answer"; decision: Decision; change: Json };
+type Decision = "approve" | "reject" | "withdraw";
+/** The server changes or ends a contract only while it runs and none of its work is finished. */
+const RUNNING = ["active", "materialized", "executing"];
 
 export function ContractDetail({ contractId }: { contractId: string }) {
   const t = useTranslations("portal.contracts");
@@ -107,7 +112,20 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
   const toPay = states.filter(({ state }) => state === "ready" || state === "disputed" || state === "manual").length;
   const finished = work.filter((entry) => ["completed", "settled"].includes(text(entry.status))).length;
   const maySettle = can("marketplace_contracts.write") && (isCustomer || isPartner);
+  // The money goes back from the partner; platform staff may do it after deciding a dispute.
+  const mayReverse = can("marketplace_contracts.write") && (isPartner || staff);
   const mayDispute = can("marketplace_disputes.write") && (isCustomer || isPartner);
+  const canWrite = can("marketplace_contracts.write");
+  const running = RUNNING.includes(text(contract.status)) && !finished;
+  const mayChange = canWrite && running && (isCustomer || isPartner);
+  // A dispute keeps the contract alive for both companies; platform staff, who decide it, can still end it.
+  const mayEnd = canWrite && running && (isCustomer || isPartner || staff);
+  const endBlocked = openDisputes.length > 0 && !staff;
+  const change = record(contract.pending_change);
+  const askedByUs = change.proposed_by_organization_id === organization?.id;
+  const changePrice = typeof change.amount === "number" ? (price ? format.money(change.amount, price.currency) : format.number(change.amount)) : "";
+  const ending = record(record(contract.metadata).termination);
+  const endedBy = [customerId, partnerId].includes(text(ending.by_organization_id)) ? company(ending.by_organization_id) : "MasarX";
   const firstReady = states.find(({ state }) => state === "ready")?.entry;
   const name = text(request.title) || text(record(work[0]?.summary).title) || t("untitled", { date: format.date(contract.created_at) });
   const workName = (entry: Json) => isolate(text(record(entry.summary).title)) || t("workPackage");
@@ -115,7 +133,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
 
   // Read again after every try: when an answer is lost, the page shows what was really saved.
   const refresh = () =>
-    Promise.all([["marketplace-contract", contractId], ["marketplace-contracts"], ["marketplace-settlement", contractId], ["portal-list"]].map((queryKey) => cache.invalidateQueries({ queryKey })));
+    Promise.all([["marketplace-contract", contractId], ["marketplace-contracts"], ["marketplace-settlement", contractId], ["marketplace-provider"], ["marketplace-request"], ["portal-list"]].map((queryKey) => cache.invalidateQueries({ queryKey })));
   const act = async (call: () => Promise<unknown>, message: string) => {
     try {
       await call();
@@ -149,6 +167,12 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
     { label: t("terms.owner"), value: word(contract.ownership_mode_key) },
     { label: t("terms.reason"), value: text(award.award_reason) },
     { label: t("terms.notes"), value: text(terms.notes) },
+    ...(contract.status === "terminated"
+      ? [
+          { label: t("terms.endedBy"), value: endedBy },
+          { label: t("terms.endReason"), value: text(ending.reason) },
+        ]
+      : []),
     ...extraTerms.map(([key, value]) => ({ label: words(key), value: word(String(value)) })),
     { label: t("columns.started"), value: format.date(contract.activated_at) },
     { label: t("columns.finished"), value: format.date(contract.completed_at) },
@@ -169,7 +193,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
     if (state === "ready" && maySettle) {
       return <ActionButton size="sm" kind={entry === firstReady ? "main" : "line"} onClick={() => open({ kind: "approve", work: entry })} data-testid={`${TEST_ID}-finalize-${text(entry.id)}`}>{t("approve.submit")}</ActionButton>;
     }
-    if (state === "paid" && maySettle) {
+    if (state === "paid" && mayReverse) {
       return <ActionButton size="sm" onClick={() => open({ kind: "reverse", work: entry })} data-testid={`${TEST_ID}-reverse-${text(entry.id)}`}>{t("reverse.open")}</ActionButton>;
     }
     if (state === "waiting" && isPartner && FINISHABLE_WORK.includes(text(entry.status))) {
@@ -184,14 +208,52 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
         title={<bdi>{name}</bdi>}
         back={back}
         status={<Chip tone={status.tone}>{status.label}</Chip>}
-        actions={mayDispute && contract.status !== "pending_acceptance" ? <ActionButton icon="flag" onClick={() => open({ kind: "dispute", key: crypto.randomUUID() })} data-testid={`${TEST_ID}-dispute-open`}>{t("dispute.open")}</ActionButton> : null}
+        actions={
+          <>
+            {mayChange && !text(change.id) ? <ActionButton icon="edit" onClick={() => open({ kind: "change" })} data-testid={`${TEST_ID}-change-open`}>{t("change.open")}</ActionButton> : null}
+            {mayDispute && contract.status !== "pending_acceptance" ? <ActionButton icon="flag" onClick={() => open({ kind: "dispute", key: crypto.randomUUID() })} data-testid={`${TEST_ID}-dispute-open`}>{t("dispute.open")}</ActionButton> : null}
+            {mayEnd && !endBlocked ? <ActionButton kind="quiet" onClick={() => open({ kind: "end" })} data-testid={`${TEST_ID}-end-open`}>{t("end.open")}</ActionButton> : null}
+          </>
+        }
       />
       <DoneNotice message={done} onClose={() => setDone("")} testId={`${TEST_ID}-done`} />
       {contract.status === "pending_acceptance" ? (
-        <Notice tone="warning" icon="clock" actions={isPartner ? <ActionLink href={href("/marketplace/provider")}>{t("answerNow")}</ActionLink> : null}>
+        <Notice
+          tone="warning"
+          icon="clock"
+          actions={
+            isPartner ? (
+              <ActionLink href={href("/marketplace/provider")}>{t("answerNow")}</ActionLink>
+            ) : isCustomer && can("marketplace_awards.write") ? (
+              <ActionButton size="sm" onClick={() => open({ kind: "withdrawAward" })} data-testid={`${TEST_ID}-withdraw-open`}>{t("withdrawAward.open")}</ActionButton>
+            ) : null
+          }
+        >
           {isPartner ? t("waitingForYou") : t("waitingForPartner", { partner: company(partnerId) })}
         </Notice>
       ) : null}
+      {text(change.id) && running ? (
+        <Notice
+          tone="warning"
+          icon="clock"
+          data-testid={`${TEST_ID}-change`}
+          actions={
+            mayChange ? (
+              <>
+                {(askedByUs ? (["withdraw"] as const) : (["approve", "reject"] as const)).map((decision) => (
+                  <ActionButton key={decision} size="sm" kind={decision === "approve" ? "main" : "line"} onClick={() => open({ kind: "answer", decision, change })} data-testid={`${TEST_ID}-change-${decision}`}>{t(`change.${decision}`)}</ActionButton>
+                ))}
+              </>
+            ) : null
+          }
+        >
+          <p className="font-medium">{askedByUs ? t("change.waiting") : t("change.asked", { company: company(change.proposed_by_organization_id) })}</p>
+          {changePrice ? <p>{amount ? t("change.price", { from: isolate(amount), to: isolate(changePrice) }) : t("change.priceNew", { to: isolate(changePrice) })}</p> : null}
+          {text(change.notes) ? <p>{t("terms.notes")}: <bdi>{text(change.notes)}</bdi></p> : null}
+          {text(change.reason) ? <p>{t("reverse.reason")}: <bdi>{text(change.reason)}</bdi></p> : null}
+        </Notice>
+      ) : null}
+      {mayEnd && endBlocked ? <p className="text-[13px] text-ui-subtle">{t("end.disputed")}</p> : null}
       <Metrics
         items={[
           { label: t("terms.price"), value: amount || t("none"), note: price?.basis ? t("per", { basis: word(price.basis) }) : null },
@@ -237,6 +299,7 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
                         }
                       >
                         {state === "disputed" ? <p className="mt-1 text-[13px] text-ui-danger">{t("work.blocked")}</p> : null}
+                        {state === "paid" && isCustomer && !staff ? <p className="mt-1 text-[13px] text-ui-subtle">{t("reverse.partnerOnly", { partner: company(partnerId) })}</p> : null}
                         {text(record(record(entry.metadata).proof).notes) ? <p className="mt-1 text-[13px]"><bdi>{text(record(record(entry.metadata).proof).notes)}</bdi></p> : null}
                       </Item>
                     ))}
@@ -341,6 +404,75 @@ function Contract({ data, names, back, staff }: { data: Json; names: Map<string,
         >
           <Field label={t("reverse.reason")} htmlFor="reverse-reason"><textarea name="reason" rows={3} required maxLength={500} className={`${fieldClasses} py-2`} /></Field>
         </ActionDialog>
+      ) : null}
+      {dialog?.kind === "withdrawAward" || dialog?.kind === "end" ? (
+        <ActionDialog
+          title={t(`${dialog.kind}.title`)}
+          description={t(`${dialog.kind}.text`, { partner: company(partnerId) })}
+          submit={t(`${dialog.kind}.open`)}
+          kind="danger"
+          testId={`${TEST_ID}-${dialog.kind === "end" ? "end" : "withdraw"}`}
+          onClose={() => setDialog(null)}
+          onSubmit={(form) => {
+            const reason = text(form.get("reason"));
+            if (!reason) throw new FormProblem(t("errors.reason_required"));
+            return act(
+              () =>
+                accepted(
+                  dialog.kind === "end"
+                    ? createUiClient().marketplaceTerminateContract({ contractId, reason, metadata: { source: "portal.marketplace.contract_room.end" } })
+                    : createUiClient().marketplaceWithdrawAward({ awardId: text(contract.award_id) || text(award.id), reason })
+                ),
+              t(`${dialog.kind}.done`)
+            );
+          }}
+        >
+          <Field label={t("change.reason")} htmlFor="end-reason"><textarea name="reason" rows={3} required maxLength={500} className={`${fieldClasses} py-2`} /></Field>
+        </ActionDialog>
+      ) : null}
+      {dialog?.kind === "change" ? (
+        <ActionDialog
+          title={t("change.open")}
+          description={t("change.text")}
+          submit={t("change.send")}
+          testId={`${TEST_ID}-change-dialog`}
+          onClose={() => setDialog(null)}
+          onSubmit={(form) => {
+            const typed = text(form.get("amount"));
+            const value = typed ? parseAmount(typed) : null;
+            if (typed && (value === null || value <= 0)) throw new FormProblem(t("errors.amount_invalid"));
+            const notes = text(form.get("notes"));
+            const next = {
+              amount: value === null || value === price?.amount ? null : value,
+              notes: notes && notes !== text(record(contract.terms).notes) ? notes : null,
+            };
+            if (next.amount === null && next.notes === null) throw new FormProblem(t("errors.change_empty"));
+            const reason = text(form.get("reason"));
+            if (!reason) throw new FormProblem(t("errors.reason_required"));
+            return act(() => accepted(createUiClient().marketplaceProposeContractChange({ contractId, ...next, reason })), t("change.done"));
+          }}
+        >
+          <Field label={price?.currency ? t("change.newPrice", { currency: price.currency }) : t("terms.price")} hint={amount ? t("change.now", { amount: isolate(amount) }) : undefined} htmlFor="change-amount">
+            <input name="amount" inputMode="decimal" autoComplete="off" defaultValue={price ? String(price.amount) : ""} className={fieldClasses} />
+          </Field>
+          <Field label={t("terms.notes")} optional={t("optional")} htmlFor="change-notes"><textarea name="notes" rows={2} maxLength={1000} defaultValue={text(record(contract.terms).notes)} className={`${fieldClasses} py-2`} /></Field>
+          <Field label={t("change.reason")} htmlFor="change-reason"><textarea name="reason" rows={2} required maxLength={500} className={`${fieldClasses} py-2`} /></Field>
+        </ActionDialog>
+      ) : null}
+      {dialog?.kind === "answer" ? (
+        <ActionDialog
+          title={t(`change.confirm.${dialog.decision}`)}
+          description={dialog.decision === "approve" && changePrice ? t("change.priceNew", { to: isolate(changePrice) }) : t("change.keeps")}
+          submit={t(`change.${dialog.decision}`)}
+          testId={`${TEST_ID}-answer`}
+          onClose={() => setDialog(null)}
+          onSubmit={() =>
+            act(
+              () => accepted(createUiClient().marketplaceRespondContractChange({ contractId, changeId: text(dialog.change.id), decision: dialog.decision })),
+              t(`change.answered.${dialog.decision}`)
+            )
+          }
+        />
       ) : null}
       {dialog?.kind === "dispute" ? (
         <ActionDialog

@@ -522,8 +522,8 @@ describe('RunsModule (Workflow Run History)', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(within(readback).getByText('operator trigger proof')).toBeInTheDocument();
         const triggersTable = screen.getByRole('table');
-        expect(within(triggersTable).getByText('trigger_source_v1')).toBeInTheDocument();
-        expect(within(triggersTable).getByText('trigger_target_v1')).toBeInTheDocument();
+        expect(within(triggersTable).getByText('Trigger source')).toBeInTheDocument();
+        expect(within(triggersTable).getByText('Trigger target')).toBeInTheDocument();
         expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_run_triggers').length).toBeGreaterThan(
           triggerReadsBefore,
         );
@@ -745,7 +745,7 @@ describe('RunsModule (Workflow Run History)', () => {
           { timeout: 4000 },
         );
         await user.click(screen.getByTestId('wf-runs-tab-triggers'));
-        await waitFor(() => expect(screen.getByText('trigger_source_v1')).toBeInTheDocument());
+        await waitFor(() => expect(screen.getByText('Trigger source')).toBeInTheDocument());
 
         await user.click(screen.getAllByRole('button', { name: 'Row actions' })[0]!);
         await user.click((await screen.findAllByText('Disable trigger'))[0]!);
@@ -775,7 +775,7 @@ describe('RunsModule (Workflow Run History)', () => {
         })));
         readback = await screen.findByTestId('workflow-run-trigger-lifecycle-readback');
         expect(within(readback).getByText('updated')).toBeInTheDocument();
-        expect(readback).toHaveTextContent('trigger_target_two_v1');
+        expect(readback).toHaveTextContent('Trigger target two');
         expect(within(readback).getByText('updated lifecycle proof')).toBeInTheDocument();
 
         await user.click(screen.getAllByRole('button', { name: 'Row actions' })[0]!);
@@ -1025,7 +1025,7 @@ describe('RunsModule (Workflow Run History)', () => {
         expect(within(readback).getByText(/Confirmed from saved data/i)).toBeInTheDocument();
         expect(screen.getByText('operator schedule proof')).toBeInTheDocument();
         const schedulesTable = screen.getByRole('table');
-        expect(within(schedulesTable).getByText('schedule_author_v1')).toBeInTheDocument();
+        expect(within(schedulesTable).getByText('Schedule author')).toBeInTheDocument();
         expect(within(schedulesTable).getByText('Every 15m')).toBeInTheDocument();
         expect(listSpy.mock.calls.filter((call) => call[0] === 'workflow_schedule_triggers').length).toBeGreaterThan(
           scheduleReadsBefore,
@@ -1758,8 +1758,8 @@ describe('RunsModule (Workflow Run History)', () => {
         await waitFor(() => expect(repairSpy).toHaveBeenCalledWith('sched_payload_repair'));
         const repairReadback = await screen.findByTestId('workflow-schedule-task-payload-repair-readback');
         expect(within(repairReadback).getByText(/Task details repaired/i)).toBeInTheDocument();
-        expect(within(repairReadback).getByText('marketing_lead_followup')).toBeInTheDocument();
-        expect(within(repairReadback).getByText('binding_marketing_lead_review_task')).toBeInTheDocument();
+        expect(within(repairReadback).getByText('Marketing lead followup')).toBeInTheDocument();
+        expect(within(repairReadback).getByText('Binding marketing lead review task')).toBeInTheDocument();
         expect(
           within(repairReadback).getByText(/Saved task details are present/i),
         ).toBeInTheDocument();
@@ -2075,7 +2075,7 @@ describe('RunsModule (Workflow Run History)', () => {
         renderWithProviders(<RunsModule />, { capabilities: ['all'] });
         await waitFor(() => expect(screen.getByText('WFR-NOSTART')).toBeInTheDocument());
         await user.click(screen.getByText('WFR-NOSTART'));
-        await waitFor(() => expect(screen.getAllByText('missing_started_at_v1').length).toBeGreaterThan(1));
+        await waitFor(() => expect(screen.getAllByText('Missing started at').length).toBeGreaterThan(1));
         expect(document.body.textContent ?? '').not.toContain('1970');
       } finally {
         listSpy.mockRestore();

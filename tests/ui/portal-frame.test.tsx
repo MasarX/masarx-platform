@@ -30,7 +30,11 @@ const props: FrameProps = {
     id: "user-1", email: "sender@example.test", organization: "Najd Delivery",
     scopeType: "sender", scopeId: "scope-1", scopeName: "Najd Store",
     signOut: { href: "/auth/sign-out", requestId: "req-1" }, requestAccess: null,
-    details: [{ key: "userId", value: "user-1" }],
+    details: [
+      { key: "userId", value: "user-1" },
+      { key: "scopeType", value: "sender" },
+      { key: "scopeId", value: "scope-1" },
+    ],
   },
   skipLink: null,
   children: <h1>Track</h1>,
@@ -92,6 +96,13 @@ test("the account menu says who, where and what in plain words, keeps ids in det
   expect(within(menu).getByTestId("ui-context-strip-org")).toHaveTextContent("Najd Delivery");
   expect(within(menu).getByTestId("ui-context-strip-scope").textContent).toMatch(/Najd Store. \(sender\)/);
   expect(within(menu).getByTestId("ui-context-strip-details")).not.toHaveAttribute("open");
+  const technical = within(menu).getByTestId("ui-context-strip-details");
+  fireEvent.click(within(technical).getByTestId("ui-context-strip-details-trigger"));
+  expect(technical).toHaveAttribute("open");
+  expect(within(technical).getByTestId("ui-context-strip-detail-scopeType")).toHaveTextContent("sender");
+  expect(within(technical).getByTestId("ui-context-strip-detail-scopeId")).toHaveTextContent("scope-1");
+  fireEvent.click(within(technical).getByTestId("ui-context-strip-details-trigger"));
+  expect(technical).not.toHaveAttribute("open");
   expect(within(menu).getByRole("combobox", { name: en.account.switch })).toHaveValue("sender::scope-1");
   expect(within(menu).getByTestId("ui-context-strip-sign-out")).toHaveAttribute("href", "/auth/sign-out?request_id=req-1");
 });

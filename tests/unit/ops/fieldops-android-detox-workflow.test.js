@@ -29,6 +29,16 @@ const tree = 'b'.repeat(40);
 const archiveReader = 'scripts/ops/mobile/fieldops-detox-archive.cjs';
 const verifyReceipt = workflow.jobs.detox.steps.find(step => step.name === 'Verify signed-build receipt');
 
+test('workflow_run smoke tests align with the commit that produced the signed APK', () => {
+  const checkout = workflow.jobs.detox.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+  expect(checkout?.with?.ref).toBe('${{ github.sha }}');
+  const align = workflow.jobs.detox.steps.find(step => step.name === 'Align workflow-run tests with the signed APK source');
+  expect(align?.if).toBe("github.event_name == 'workflow_run'");
+  expect(align?.env?.APK_SOURCE_SHA).toBe('${{ github.event.workflow_run.head_sha }}');
+  expect(align?.run).toContain('git fetch --no-tags --depth=1 origin "$APK_SOURCE_SHA"');
+  expect(align?.run).toContain('git checkout --detach "$APK_SOURCE_SHA"');
+});
+
 test('the signing build and smoke verification use the same locked Detox archive reader', () => {
   const source = fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8');
   const signing = yaml.parse(source);
@@ -292,13 +302,15 @@ test('both Detox legs restore exact shared SDK pins and save verified misses onl
   }
   for (const [jobId, jobPackages] of [['detox', smokePackages], ['fixture-detox', packages]]) {
     const steps = workflow.jobs[jobId].steps;
-    const installsAt = 2 + jobPackages.length;
+    const checkoutAlignment = steps.some(step => step.name === 'Align workflow-run tests with the signed APK source');
+    const cacheStart = 2 + Number(checkoutAlignment);
+    const installsAt = cacheStart + jobPackages.length;
     expect(steps[installsAt]).toEqual(install);
     const sdkCacheSteps = steps.filter(step => step.uses?.startsWith('actions/cache/') &&
       (step.id?.startsWith('sdk_') || step.with?.key?.includes('steps.sdk_')));
     expect(sdkCacheSteps).toHaveLength(2 * jobPackages.length);
     for (const [index, prefix] of jobPackages.entries()) {
-      const restore = steps[2 + index];
+      const restore = steps[cacheStart + index];
       const save = steps[installsAt + 1 + index];
       const stepId = 'sdk_' + prefix.toLowerCase();
       const sha = '${{ env.' + prefix + '_SHA1 }}';

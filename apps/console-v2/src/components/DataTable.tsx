@@ -73,6 +73,8 @@ import {
 import { useIdentity, useSavedViewKey } from '@/lib/identity';
 import type { PaletteItem as CanonicalPaletteItem } from '@/components/Palette';
 import { pushToast } from '@/components/toastStore';
+import { reportSavedView, savedViewItems, savedViewNote } from '@/components/savedViewMenu';
+import { useSavedViews, type SavedViews } from '@/lib/saved-views-queries';
 
 // ---------- Types ----------
 
@@ -338,6 +340,56 @@ function saveStash(key: string | null, value: ViewStash): void {
   }
 }
 
+// Saved views come from the server; the ids of their tabs carry where a view is from.
+const SAVED = 's_';
+const SETTINGS = 't_';
+const isServerView = (id: string) => id.startsWith(SAVED) || id.startsWith(SETTINGS);
+
+/** Keeps the parts of a stored view that have the shape this table writes. */
+function readSnapshot(name: string, config: Record<string, unknown>): ViewSnapshot {
+  const record = (value: unknown): Record<string, unknown> =>
+    value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  return {
+    name,
+    sort: text(config.sort),
+    sortDir: config.sortDir === 'desc' ? 'desc' : 'asc',
+    filters: Object.fromEntries(
+      Object.entries(record(config.filters)).filter(([, filter]) => 'value' in record(filter))
+    ) as Record<string, FilterValue>,
+    groupBy: text(config.groupBy),
+    density: (['compact', 'comfortable', 'cozy'] as const).find((mode) => mode === config.density) ?? null,
+    groupAggMode: (['count', 'sum', 'avg'] as const).find((mode) => mode === config.groupAggMode) ?? 'count',
+    cols: Object.fromEntries(
+      Object.entries(record(config.cols)).map(([key, col]) => [key, { hidden: record(col).hidden === true }])
+    ),
+  };
+}
+
+/** A view from settings names its columns, sort and filters the way ui_table_views_v1 does. */
+function readSettingsView(id: string, value: unknown, columnKeys: Set<string>): ViewSnapshot {
+  const view = (value && typeof value === 'object' ? value : {}) as Record<string, Record<string, unknown> | undefined>;
+  const hidden = Array.isArray(view.columns?.hidden) ? view.columns.hidden.map(String) : [];
+  return readSnapshot(String(view.label || id), {
+    sort: columnKeys.has(String(view.sort?.key)) ? view.sort?.key : null,
+    sortDir: view.sort?.direction,
+    filters: Object.fromEntries(
+      Object.entries(view.filters ?? {})
+        .filter(([key, filter]) => columnKeys.has(key) && (filter === null || typeof filter !== 'object'))
+        .map(([key, filter]) => [key, { op: 'eq', value: filter }])
+    ),
+    cols: Object.fromEntries(hidden.map((key) => [key, { hidden: true }])),
+  });
+}
+
+function serverSnapshots(data: SavedViews['data'], columnKeys: Set<string>): Record<string, ViewSnapshot> {
+  if (!data) return {};
+  return Object.fromEntries([
+    ...data.views.map((view) => [SAVED + view.id, readSnapshot(view.name, view.config ?? {})]),
+    ...Object.entries(data.settings_views).map(([id, view]) => [SETTINGS + id, readSettingsView(id, view, columnKeys)]),
+  ]) as Record<string, ViewSnapshot>;
+}
+
 function reconcileColumnDefinitions<T>(
   current: Array<DataTableColumn<T>>,
   next: Array<DataTableColumn<T>>
@@ -471,7 +523,7 @@ function ChipFromLookup({ category, value }: { category: string; value: unknown 
 
 // ---------- CSV export helpers (port of exportSelectionCsv + table exportCsv) ----------
 
-function downloadCsv(filename: string, csv: string): void {
+export function downloadCsv(filename: string, csv: string): void {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -608,6 +660,13 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   const initialView: ViewSnapshot =
     initialStash.views?.[initialActiveViewId] ?? firstDefaultView ?? {};
 
+  const [stashedAtStart] = useState(() => {
+    try {
+      return Boolean(storageKey && localStorage.getItem(storageKey));
+    } catch {
+      return false;
+    }
+  });
   const [activeViewId, setActiveViewId] = useState<string>(initialActiveViewId);
   const [columns, setColumns] = useState<Array<DataTableColumn<T>>>(() =>
     cols0.map((c) => ({ ...c, hidden: initialView.cols?.[c.key]?.hidden ?? c.hidden }))
@@ -666,14 +725,17 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const tableHostRef = useRef<HTMLDivElement | null>(null);
 
+  // ---------- Saved views from the server ----------
+  const saved = useSavedViews(viewKey);
+  const serverViews = useMemo(
+    () => serverSnapshots(saved.data, new Set(columnSchemaKey.split('\u001f'))),
+    [saved.data, columnSchemaKey]
+  );
+  const activeSavedView = saved.data?.views.find((view) => SAVED + view.id === activeViewId);
+
   // ---------- Persist current state to active view ----------
-  const persist = useCallback(() => {
-    if (!storageKey) return;
-    const cur = loadStash(storageKey, legacyColumnKeyMap);
-    cur.activeViewId = activeViewId;
-    cur.views = cur.views || { default: { name: 'Default' } };
-    cur.views[activeViewId] = {
-      ...(cur.views[activeViewId] || { name: 'Default' }),
+  const currentSnapshot = useCallback(
+    (): ViewSnapshot => ({
       sort,
       sortDir,
       filters,
@@ -681,9 +743,19 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       density,
       groupAggMode,
       cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
-    };
+    }),
+    [sort, sortDir, filters, groupBy, density, groupAggMode, columns]
+  );
+  const persist = useCallback(() => {
+    if (!storageKey) return;
+    const cur = loadStash(storageKey, legacyColumnKeyMap);
+    cur.activeViewId = activeViewId;
+    cur.views = cur.views || { default: { name: 'Default' } };
+    // Changes made while a server view is open stay here until the person saves them.
+    for (const id of Object.keys(cur.views)) if (isServerView(id) && id !== activeViewId) delete cur.views[id];
+    cur.views[activeViewId] = { ...(cur.views[activeViewId] || { name: 'Default' }), ...currentSnapshot() };
     saveStash(storageKey, cur);
-  }, [storageKey, legacyColumnKeyMap, activeViewId, sort, sortDir, filters, groupBy, density, groupAggMode, columns]);
+  }, [storageKey, legacyColumnKeyMap, activeViewId, currentSnapshot]);
 
   // Auto-persist on any tracked piece of state changing.
   useEffect(() => {
@@ -692,8 +764,9 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
   // ---------- View management helpers ----------
   const getViews = useCallback((): Record<string, ViewSnapshot> => {
-    return loadStash(storageKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
-  }, [storageKey, legacyColumnKeyMap, firstDefaultView]);
+    const local = loadStash(storageKey, legacyColumnKeyMap, firstDefaultView).views || { default: { name: 'Default' } };
+    return { ...Object.fromEntries(Object.entries(local).filter(([id]) => !isServerView(id))), ...serverViews };
+  }, [storageKey, legacyColumnKeyMap, firstDefaultView, serverViews]);
 
   const getActiveView = useCallback((): ViewSnapshot => {
     return getViews()[activeViewId] || { name: 'Default' };
@@ -715,26 +788,42 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
     [cols0, getViews]
   );
 
+  // Opens the list with the chosen view, once, unless the person already changed something.
+  const [untouchedFilters] = useState(filters);
+  const [hasOpened, setHasOpened] = useState(false);
+  if (saved.data && isServerView(activeViewId) && !serverViews[activeViewId]) {
+    applyView('default');
+  } else if (saved.data && !hasOpened) {
+    setHasOpened(true);
+    const { default_view_id: own, settings_default_view_id: published } = saved.data;
+    const first = own ? SAVED + own : published && !stashedAtStart ? SETTINGS + published : null;
+    const isUntouched = activeViewId === initialActiveViewId && filters === untouchedFilters;
+    if (first && serverViews[first] && isUntouched && first !== activeViewId) applyView(first);
+  }
+
   const createView = useCallback(
-    (name: string) => {
+    async (name: string, replaces?: string) => {
+      if (saved.data) {
+        const config = currentSnapshot() as Record<string, unknown>;
+        const made = await reportSavedView(t, saved.save({ name, config }), fill(t('savedViews.created'), { name }));
+        if (!made) return;
+        if (replaces) {
+          const stash = loadStash(storageKey, legacyColumnKeyMap);
+          delete stash.views?.[replaces];
+          saveStash(storageKey, stash);
+        }
+        setActiveViewId(SAVED + made.id);
+        return;
+      }
       const id = 'v_' + Date.now();
       const cur = loadStash(storageKey, legacyColumnKeyMap);
       cur.views = cur.views || { default: { name: 'Default' } };
-      cur.views[id] = {
-        name,
-        sort,
-        sortDir,
-        filters: { ...filters },
-        groupBy,
-        density,
-        groupAggMode,
-        cols: Object.fromEntries(columns.map((c) => [c.key, { hidden: !!c.hidden }])),
-      };
+      cur.views[id] = { name, ...currentSnapshot() };
       cur.activeViewId = id;
       saveStash(storageKey, cur);
       setActiveViewId(id);
     },
-    [storageKey, legacyColumnKeyMap, sort, sortDir, filters, groupBy, density, groupAggMode, columns]
+    [storageKey, legacyColumnKeyMap, currentSnapshot, saved, t]
   );
 
   const renameView = useCallback(
@@ -978,6 +1067,19 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
   // ---------- Toolbar menus ----------
 
+  function noteFor(id: string): string {
+    if (id === 'default') return '';
+    if (id.startsWith(SETTINGS)) return t('savedViews.organization');
+    const view = saved.data?.views.find((entry) => SAVED + entry.id === id);
+    return view ? savedViewNote(t, view, saved.data?.default_view_id === view.id) : t('savedViews.thisBrowser');
+  }
+
+  function askViewName(): string | undefined {
+    return window
+      .prompt(t('shell.table.nameView'), fill(t('shell.table.newViewName'), { n: Object.keys(getViews()).length + 1 }))
+      ?.trim();
+  }
+
   function openViewMenu() {
     const views = getViews();
     const items: PaletteItem[] = [
@@ -985,7 +1087,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         label: `${id === activeViewId ? '✓ ' : '  '}${viewName(id, v)}`,
         key: id,
         section: t('shell.table.section.views'),
-        meta: id === 'default' ? '' : '⌫ del',
+        meta: noteFor(id),
         onPick: () => applyView(id),
       })),
       {
@@ -993,15 +1095,13 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
         key: '__new__',
         section: t('shell.table.section.manage'),
         onPick: () => {
-          const name = window.prompt(
-            t('shell.table.nameView'),
-            fill(t('shell.table.newViewName'), { n: Object.keys(views).length + 1 })
-          );
-          if (name) createView(name);
+          const name = askViewName();
+          if (name) void createView(name);
         },
       },
     ];
-    if (activeViewId !== 'default') {
+    items.push(...savedViewItems(t, saved, activeSavedView, () => applyView('default')));
+    if (activeViewId !== 'default' && !isServerView(activeViewId)) {
       items.push({
         label: t('shell.table.renameView'),
         key: '__rename__',
@@ -1359,7 +1459,7 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       return raw == null || raw === '' || raw === 0 ? '—' : fmtDateTime(raw as string | number | Date);
     }
     if (c.format === 'date') {
-      return raw ? fmtDateTime(raw as string | number | Date).split(',')[0] : '—';
+      return raw ? fmtDateTime(raw as string | number | Date, { month: 'short', day: 'numeric' }) : '—';
     }
     if (c.format === 'ms') {
       return raw == null ? '—' : `${fmtNumber(Number(raw))}ms`;
@@ -1487,6 +1587,22 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
   }
 
   function saveCurrentToView() {
+    if (saved.data && activeViewId !== 'default') {
+      const name = getActiveView().name ?? '';
+      if (activeSavedView?.is_own) {
+        const config = currentSnapshot() as Record<string, unknown>;
+        const change = saved.save({ view_id: activeSavedView.id, config });
+        void reportSavedView(t, change, fill(t('shell.table.savedToView'), { name }));
+      } else if (isServerView(activeViewId)) {
+        // Somebody else's view stays as it is; the changes become a view of this person.
+        const own = askViewName();
+        if (own) void createView(own);
+      } else {
+        // A view this browser kept moves to the person's account.
+        void createView(name, activeViewId);
+      }
+      return;
+    }
     persist();
     pushToast(fill(t('shell.table.savedToView'), { name: viewName(activeViewId, getActiveView()) }), 'good');
   }

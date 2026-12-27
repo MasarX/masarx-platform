@@ -31,6 +31,7 @@ import {
   ENDED,
   isUuid,
   LIVE_OFFER,
+  LOST_AWARD,
   lowestOfferId,
   OPEN,
   rec,
@@ -168,9 +169,16 @@ function Workspace({
     (contract) => contract.award_id === awarded?.id,
   );
 
+  // Only the company that asked reads which offer won; a partner sees it from its own award.
+  const isWinner = (offer: Rec) =>
+    offer.id === request.awarded_offer_id ||
+    awards.some(
+      (award) =>
+        award.offer_id === offer.id && !LOST_AWARD.includes(str(award.status)),
+    );
   const lowest = lowestOfferId(offers);
   const rank = (offer: Rec) =>
-    offer.id === request.awarded_offer_id
+    isWinner(offer)
       ? 0
       : LIVE_OFFER.includes(str(offer.status)) || offer.status === "accepted"
         ? 1
@@ -271,7 +279,7 @@ function Workspace({
         {ordered.map((offer) => {
           const offerId = str(offer.id);
           const live = LIVE_OFFER.includes(str(offer.status));
-          const won = offerId === str(request.awarded_offer_id);
+          const won = isWinner(offer);
           const offerChip = words.status(
             "offer",
             won && live ? "awarded" : offer.status,

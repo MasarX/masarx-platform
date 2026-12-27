@@ -41,6 +41,7 @@ import { formatPayloadCount, type TranslateCount } from '@/lib/payload-count';
 import { catalogLabel, policyScopeLabel } from '@/lib/decision-labels';
 import { Icon } from '@/components/Icon';
 import { AmendCell, AmendChangeCards, amendChanges, useAmendFormat, useCurrentValues, type CurrentValues } from './amend-change';
+import { ShipmentReturnButton } from './shipment-return-button';
 import './amend-cancel.css';
 
 interface AmendRequestMetadata {
@@ -606,6 +607,7 @@ export function AmendCancelModule() {
             kind="ghost"
             onClick={openPreflightPolicy}
           />,
+          <ShipmentReturnButton key="return" />,
         ]}
       />
 

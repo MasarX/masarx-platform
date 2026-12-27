@@ -9,9 +9,13 @@ export * from './workflows.js';
 export * from './domain-shipments.js';
 export * from './domain-routes.js';
 export * from './domain-tasks.js';
+export * from './exception-queues.js';
 export * from './marketplace.js';
 export * from './integrations.js';
+export * from './automation-marketplace.js';
 export * from './intake.js';
+export * from './workflow-gaps.js';
+export * from './driver-requests.js';
 export * from './mobile.js';
 export * from './labels.js';
 export * from './warehouse.js';
@@ -76,6 +80,7 @@ export * from './network-branches.js';
 // Object.assign(seed.lookups, ...) at import time so DataTable lookup chips
 // resolve consistently with the rest of the surface.
 export * from './network-marketplace.js';
+export * from './marketplace-contracts.js';
 // Wave 2 (CLAIM-FINANCE-BILLING) — operator billing/invoices surface
 // (billing_invoices / billing_invoice_lines / billing_invoice_events /
 // subscriptions / subscription_events / usage_events / commercial_agreements /
@@ -173,6 +178,8 @@ export * from './rbac.js';
 // injected via the additive Object.assign pattern (same as
 // platform-flags.js / platform-alerts.js).
 export * from './imports.js';
+export * from './requests-jobs.js';
+export * from './background-work.js';
 
 // Identity / scope context
 //
@@ -242,7 +249,7 @@ export const dev_roles = [
       'baskets.read', 'baskets.write',
       'tasks.read', 'tasks.write',
       'pickups.read', 'fleet.read', 'fleet.write',
-      'workflows.read', 'workflows.write',
+      'workflows.read', 'workflows.write', 'requests.read',
       'integrations.read',
       // CLAIM-INTEGRATIONS-MAPPING (Phase C5) — ops_admin owns the Mapping
       // Studio (mapping_configs) end-to-end (Create / Edit / Promote-version /
@@ -311,7 +318,14 @@ export const dev_roles = [
       // contracts, and refresh reputation snapshots. Mirrors the canonical
       // access_control_policy_core grants on public.marketplace_offers /
       // marketplace_awards / marketplace_contracts / marketplace_requests.
-      'marketplace.read', 'marketplace.write',
+      'marketplace.read',
+      'marketplace_requests.read', 'marketplace_requests.write',
+      'marketplace_offers.read', 'marketplace_offers.write',
+      'marketplace_awards.write', 'marketplace_contracts.write',
+      'marketplace_work_packages.write',
+      'marketplace_participants.read', 'marketplace_participants.write',
+      'marketplace_contracts.read', 'marketplace_work_packages.read',
+      'marketplace_disputes.read', 'marketplace_disputes.write',
       // Phase D5 — ops_admin owns the marketplace participant pre-approval
       // queue review (`/network/participant-applications`). Mirrors the
       // canonical resource registry capability split at

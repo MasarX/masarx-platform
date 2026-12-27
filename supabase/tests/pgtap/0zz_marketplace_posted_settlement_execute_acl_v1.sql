@@ -2,7 +2,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 SET LOCAL statement_timeout = '30s';
-SELECT plan(16);
+SELECT plan(18);
 
 -- Mutation: restoring PUBLIC EXECUTE or granting EXECUTE to anon fails this check.
 SELECT ok(NOT has_function_privilege('anon',
@@ -40,6 +40,7 @@ DECLARE
   v_supplier uuid := gen_random_uuid();
   v_outsider uuid := gen_random_uuid();
   v_party_user uuid := gen_random_uuid();
+  v_supplier_user uuid := gen_random_uuid();
   v_outside_user uuid := gen_random_uuid();
   v_platform_user uuid := gen_random_uuid();
   v_platform_reader uuid := gen_random_uuid();
@@ -63,6 +64,7 @@ BEGIN
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
   VALUES
     (v_party_user, v_requester, v_party_user::text || '@example.test', 'Settlement Party', 'ops_admin', 'active', 'tenant'),
+    (v_supplier_user, v_supplier, v_supplier_user::text || '@example.test', 'Settlement Supplier', 'ops_admin', 'active', 'tenant'),
     (v_outside_user, v_outsider, v_outside_user::text || '@example.test', 'Settlement Non-Party', 'ops_admin', 'active', 'tenant'),
     (v_platform_user, v_outsider, v_platform_user::text || '@example.test', 'Platform Operator', 'super_admin', 'active', 'platform'),
     (v_platform_reader, v_outsider, v_platform_reader::text || '@example.test', 'Platform Reader', 'client_admin', 'active', 'platform'),
@@ -129,6 +131,7 @@ BEGIN
   END LOOP;
 
   PERFORM set_config('test.settlement_acl.party', v_party_user::text, true);
+  PERFORM set_config('test.settlement_acl.supplier', v_supplier_user::text, true);
   PERFORM set_config('test.settlement_acl.outsider', v_outside_user::text, true);
   PERFORM set_config('test.settlement_acl.platform', v_platform_user::text, true);
   PERFORM set_config('test.settlement_acl.platform_reader', v_platform_reader::text, true);
@@ -168,10 +171,20 @@ SELECT is(
   api.marketplace_settlement_finalize_v1(p_contract_id := current_setting('test.settlement_acl.contract')::uuid)->>'status',
   'settled', 'a contract party can finalize through the API');
 
+-- Mutation: letting every contract party reverse lets the paying company take its payment back alone.
+SELECT is(
+  api.marketplace_settlement_reverse_v1(current_setting('test.settlement_acl.work_package')::uuid, 'Test reversal')#>>'{error,code}',
+  'reversal_not_yours', 'the paying company cannot reverse its own payment');
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', current_setting('test.settlement_acl.supplier'), true),
+       set_config('request.jwt.claims', jsonb_build_object('sub', current_setting('test.settlement_acl.supplier'), 'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+
 -- Mutation: revoking authenticated access to the entry point prevents legitimate reversal.
 SELECT is(
   api.marketplace_settlement_reverse_v1(current_setting('test.settlement_acl.work_package')::uuid, 'Test reversal')->>'status',
-  'completed', 'a contract party can reverse through the API');
+  'completed', 'the company that was paid can reverse through the API');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claim.sub', current_setting('test.settlement_acl.platform_reader'), true),
@@ -183,6 +196,12 @@ SELECT throws_ok(
   $$SELECT api.marketplace_work_package_complete_v1(current_setting('test.settlement_acl.platform_package')::uuid)$$,
   '42501', 'marketplace_work_packages.write capability required',
   'a platform reader cannot enter work package completion'
+);
+
+-- Mutation: treating platform scope as sufficient lets a reader reverse a payment.
+SELECT throws_ok(
+  $$SELECT api.marketplace_settlement_reverse_v1(current_setting('test.settlement_acl.work_package')::uuid)$$,
+  '42501', NULL, 'a platform reader cannot reverse a settlement'
 );
 RESET ROLE;
 
@@ -221,10 +240,11 @@ SELECT throws_ok(
   '42501', 'settlement contract access denied', 'a platform non-party cannot finalize directly'
 );
 
--- Mutation: restoring the platform bypass allows direct cross-org reversal.
-SELECT throws_ok(
-  $$SELECT api.marketplace_settlement_reverse_v1(current_setting('test.settlement_acl.work_package')::uuid)$$,
-  '42501', 'settlement contract access denied', 'a platform non-party cannot reverse directly'
+-- Platform staff decide disputes, so they may reverse. This one is reversed already, which is a normal answer.
+-- Mutation: requiring a contract party here raises instead.
+SELECT is(
+  api.marketplace_settlement_reverse_v1(current_setting('test.settlement_acl.work_package')::uuid)#>>'{error,code}',
+  'work_package_not_settled', 'platform staff with the write capability reach the reversal'
 );
 
 -- Mutation: routing authorized platform completion through the direct party gate prevents settlement.

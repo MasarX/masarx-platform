@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { buildRouteHead } from '@/lib/route-meta';
-import { HealthModule } from '@/modules/integrations/health';
+import { HealthPage } from '@/modules/integrations/health-page';
 
 export const Route = createFileRoute('/integrations/health')({
-  component: HealthModule,
+  component: HealthPage,
   head: () => buildRouteHead('/integrations/health'),
 });

@@ -66,6 +66,7 @@ import { buildMatrixRoles, matrixPermissions, serverLevel, type AccessDecision, 
 import { AccessLadder, AccessRoleMatrix, type MatrixPerson } from './access-role-matrix';
 import { roleLabel } from './role-labels';
 import { settingLevel } from './setting-labels';
+import { TokenChanges } from './access-token-changes';
 import { ModuleTabPanel, ModuleTabs, type ModuleTab } from './module-tabs';
 
 // The reason opens from a cell of the table, so it loads on demand.
@@ -558,7 +559,7 @@ function normalizeTemplateApplyRoles(result: RbacTemplateApplyResult | null): Rb
   return [];
 }
 
-type AccessTabKey = 'matrix' | 'policy' | 'roles' | 'assignments' | 'templates' | 'requests';
+type AccessTabKey = 'matrix' | 'policy' | 'roles' | 'assignments' | 'templates' | 'requests' | 'token-changes';
 
 // -----------------------------------------------------------------------------
 // AccessModule — top-level surface with tabbed lifecycle.
@@ -613,7 +614,9 @@ export function AccessModule() {
   }, [policy?.resource_map]);
 
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<AccessTabKey>('matrix');
+  const [tab, setTab] = useState<AccessTabKey>(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'token-changes' ? 'token-changes' : 'matrix',
+  );
   const [templateApplyEvidence, setTemplateApplyEvidence] = useState<RbacTemplateApplyResult | null>(null);
   const [assignmentMutationEvidence, setAssignmentMutationEvidence] =
     useState<RbacAssignmentMutationEvidence | null>(null);
@@ -1024,6 +1027,7 @@ export function AccessModule() {
     { key: 'templates', label: t('platformAccess.accessModule.templates'), count: loadedCount(templatesQuery) },
     { key: 'requests', label: t('platformAccess.accessModule.requests'), count: loadedCount(grantRequestsQuery) },
     { key: 'policy', label: t('platformAccess.accessModule.policy'), count: access.data ? policyCaps.length : undefined },
+    { key: 'token-changes', label: t('workflowGaps.tokens.tab') },
   ];
 
   const openWhy = (role: MatrixRole, permission: string, decision: AccessDecision) => {
@@ -2578,6 +2582,7 @@ export function AccessModule() {
         </div>
       ) : null}
 
+      {tab === 'token-changes' ? <TokenChanges /> : null}
       </ModuleTabPanel>
       {modal.node}
       {drawer.node}

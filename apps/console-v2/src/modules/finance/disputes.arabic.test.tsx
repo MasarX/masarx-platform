@@ -12,6 +12,7 @@ import { DisputesModule } from './disputes';
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
+  useRouter: () => undefined,
 }));
 
 const realListResource = api.ui_list_resource_v1;

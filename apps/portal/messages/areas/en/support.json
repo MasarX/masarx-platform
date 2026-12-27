@@ -15,7 +15,7 @@
     "change": "How do I change the delivery day or address?",
     "changeStaff": "How do I change a shipment?",
     "review": "Where do I answer change requests?",
-    "cancel": "Can I cancel a shipment?",
+    "cancel": "How do I cancel or return a shipment?",
     "failed": "What do I do after a failed delivery?",
     "proof": "Where is the proof of delivery?",
     "labels": "How do I print labels?",
@@ -27,7 +27,7 @@
     "change": "Open the shipment and choose Change delivery. Your delivery company checks the request, and you see the answer on the same screen.",
     "changeStaff": "Open the shipment to change its details, day or address, or to cancel or return it. If a change is closed, the screen says why.",
     "review": "Open Delivery changes, compare what was asked with the shipment, then apply or reject.",
-    "cancel": "Not from the Portal. Ask your delivery company, best before the shipment is picked up.",
+    "cancel": "Open the shipment, choose Change delivery, then Cancel or Return. Your delivery company checks the request. Cancelling is possible only before the shipment moves.",
     "failed": "Open the shipment to see what happened. If a new day or address is possible, Change delivery offers it.",
     "proof": "Open the delivered shipment. Photos and signatures are there when the driver took them.",
     "labels": "Select the labels, then Print or Download PDF. All of them open in one file.",
@@ -50,9 +50,13 @@
     "checking": "Being checked",
     "types": {
       "reschedule_date": "New delivery day",
-      "location_change": "New address"
+      "location_change": "New address",
+      "cancel": "Cancel shipment",
+      "return": "Return shipment"
     },
     "all": "All {count} open requests",
     "more": "{count, plural, one {And # more} other {And # more}}"
-  }
+  },
+  "yourRequests": "Your requests",
+  "newRequest": "New request"
 }

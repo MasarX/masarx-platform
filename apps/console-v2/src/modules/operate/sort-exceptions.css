@@ -1,0 +1,101 @@
+/* Side panel of the wrong-basket queues, and the comparison table it shares with customer change requests. */
+.sort-panel {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  font-size: var(--text-sm);
+}
+.sort-panel__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.sort-panel__facts > .btn {
+  margin-inline-start: auto;
+}
+.sort-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.sort-panel__hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.sort-panel__override {
+  display: grid;
+  gap: var(--s-3);
+  padding-block-start: var(--s-3);
+  border-block-start: 1px solid var(--line);
+}
+.sort-panel__override > summary {
+  cursor: pointer;
+}
+.sort-panel__override .field {
+  margin-block: var(--s-3);
+}
+.compare-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.compare-table caption {
+  padding-block-end: var(--s-2);
+  color: var(--ink-2);
+  text-align: start;
+}
+.compare-table th,
+.compare-table td {
+  padding: var(--s-2);
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compare-table th {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.compare-table__note {
+  display: block;
+  margin-block-start: var(--s-1);
+}
+
+@media (max-width: 720px) {
+  .sort-panel .btn,
+  .sort-panel__override > summary {
+    min-height: 44px;
+    align-content: center;
+  }
+  .sort-panel__actions .btn {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  /* One block per detail, with the column name before each value. */
+  .compare-table thead {
+    display: none;
+  }
+  .compare-table,
+  .compare-table caption,
+  .compare-table tbody,
+  .compare-table tr,
+  .compare-table th[scope='row'],
+  .compare-table tbody td {
+    display: block;
+  }
+  .compare-table tr {
+    padding-block: var(--s-2);
+    border-block-end: 1px solid var(--line);
+  }
+  .compare-table th[scope='row'],
+  .compare-table tbody td {
+    padding: var(--s-1) 0;
+    border: 0;
+  }
+  .compare-table tbody td[data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--ink-2);
+  }
+}

@@ -5,7 +5,10 @@ import { removeUnownedListPrefs } from "./list-prefs-key";
 
 export type PortalContext = {
   basePath: string;
+  /** The organization's zone: typed times, days, cut-offs and periods. */
   timeZone: string;
+  /** The zone the person reads times in; the organization's when left out. */
+  displayTimeZone?: string;
   userId: string | null;
   organization: { id: string; name: string | null } | null;
   /** platform, client, sender, provider...; null when the whole organization is in view. */
@@ -28,6 +31,7 @@ export function usePortal() {
   return React.useMemo(
     () => ({
       ...context,
+      displayTimeZone: context.displayTimeZone ?? context.timeZone,
       href: (path: string) => `${context.basePath}${path}` || "/",
       can: (capability: string) => context.capabilities.includes("*") || context.capabilities.includes(capability),
     }),

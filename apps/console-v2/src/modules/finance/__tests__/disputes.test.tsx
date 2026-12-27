@@ -47,6 +47,7 @@ const routerMocks = vi.hoisted(() => ({
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => routerMocks.navigate,
+  useRouter: () => undefined,
 }));
 
 const realListResource = api.ui_list_resource_v1;

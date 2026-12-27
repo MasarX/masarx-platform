@@ -2,6 +2,7 @@ import {
   MOBILE_V2_LOADER_DEFAULT_POLICY,
   getLoaderActionSubmitRpc,
   getEnabledLoaderActions,
+  limitLoaderPolicyToSubmittable,
   isLoaderActionEnabled,
   parseMobileV2LoaderAction,
   parseMobileV2LoaderPolicy,
@@ -276,5 +277,26 @@ describe("getLoaderActionSubmitRpc", () => {
 
   test("falls back through the effective action before resolving submit RPC", () => {
     expect(getLoaderActionSubmitRpc(policy, "imaginary")).toBe("induct_fieldops_parcel_v1");
+  });
+});
+
+describe("limitLoaderPolicyToSubmittable", () => {
+  test("offers only the actions this app can send", () => {
+    const limited = limitLoaderPolicyToSubmittable(MOBILE_V2_LOADER_DEFAULT_POLICY, null);
+    expect(getEnabledLoaderActions(limited).map((action) => action.key)).toEqual(["load", "sort"]);
+  });
+
+  test("keeps the action a screen asked for, so load never turns into sort", () => {
+    const policy = {
+      ...MOBILE_V2_LOADER_DEFAULT_POLICY,
+      actions: [{ key: "load", label: "Load", icon: "truck" as const }, ...MOBILE_V2_LOADER_DEFAULT_POLICY.actions.slice(1)],
+    };
+    expect(resolveEffectiveLoaderAction(limitLoaderPolicyToSubmittable(policy, "load"), "load")).toBe("load");
+    expect(resolveEffectiveLoaderAction(limitLoaderPolicyToSubmittable(policy, null), "unload")).toBe("sort");
+  });
+
+  test("keeps the hub's own list when nothing can be sent", () => {
+    const policy = { ...MOBILE_V2_LOADER_DEFAULT_POLICY, enabledActions: ["unload"] };
+    expect(limitLoaderPolicyToSubmittable(policy, null)).toBe(policy);
   });
 });

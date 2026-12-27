@@ -17,7 +17,7 @@ describe('MarketplaceModule in Arabic', () => {
   it('renders the header, KPIs, tabs and offer table headers in Arabic', async () => {
     renderWithProviders(<MarketplaceModule />, {
       locale: 'ar',
-      capabilities: ['marketplace.read', 'marketplace.write'],
+      capabilities: ['marketplace.read', 'marketplace_awards.write'],
     });
     await waitFor(() => {
       expect(screen.getByTestId('marketplace-tab-offers')).toBeInTheDocument();

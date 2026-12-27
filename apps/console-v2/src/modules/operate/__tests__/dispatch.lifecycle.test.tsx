@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { installDispatchLifecycleMocks, openFirstStopMenu } from './dispatch.lifecycle.fixtures';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/render';
-import { DispatchModule, buildRouteStopCloseoutPayload, fieldopsReassignRequestsForRun, parseProofGeostamp, routeStopCodPreview, routeRunDepartureConfirmedAt, routeRunAssignmentIsVisibleInDispatch, routeRunDispatchGateFingerprint, routeStopReassignOwnerTargetForRun, routeStopCloseoutActionMatches, routeStopCloseoutDisabledReason, routeStopLoadScanStatus, routeStopPodProofRequirements, sanitizeLast4 } from '@/modules/operate/dispatch';
+import { DispatchModule, buildRouteStopCloseoutPayload, parseProofGeostamp, routeStopCodPreview, routeRunDepartureConfirmedAt, routeRunAssignmentIsVisibleInDispatch, routeRunDispatchGateFingerprint, routeStopReassignOwnerTargetForRun, routeStopCloseoutActionMatches, routeStopCloseoutDisabledReason, routeStopLoadScanStatus, routeStopPodProofRequirements, sanitizeLast4 } from '@/modules/operate/dispatch';
 import userEvent from '@testing-library/user-event';
 import * as api from '@/lib/api';
 import * as ds from '@/lib/data-source';
@@ -288,72 +288,6 @@ describe('DispatchModule lifecycle wiring', () => {
       [{ route_run_id: 'run_1', assignment_status: 'cancelled' }],
       tasks,
     )).toBe(false);
-  });
-
-  it('surfaces only pending Mobile V2 reassignment recovery tasks for the active run', () => {
-    const tasks = [
-      {
-        id: 'task_mobile_pending',
-        task_type_key: 'dispatch_exception_review',
-        resource_type: 'route_stop',
-        resource_id: 'stop_1',
-        status: 'open',
-        created_at: '2026-06-01T08:00:00.000Z',
-        metadata: {
-          mobile_v2_reassign_request: true,
-          source_route_run_id: 'run_1',
-          target_driver_user_id: 'driver_2',
-          reason: 'Vehicle issue',
-        },
-      },
-      {
-        id: 'task_driver_request',
-        task_type_key: 'dispatch_exception_review',
-        resource_type: 'route_stop',
-        resource_id: 'stop_3',
-        status: 'open',
-        created_at: '2026-06-01T07:00:00.000Z',
-        metadata: {
-          fieldops_reassignment_request_id: 'request_1',
-          source_route_run_id: 'run_1',
-          target_driver_user_id: 'driver_3',
-        },
-      },
-      {
-        id: 'task_mobile_done',
-        task_type_key: 'dispatch_exception_review',
-        resource_type: 'route_stop',
-        resource_id: 'stop_2',
-        status: 'completed',
-        created_at: '2026-06-01T08:05:00.000Z',
-        metadata: {
-          mobile_v2_reassign_request: true,
-          source_route_run_id: 'run_1',
-        },
-      },
-      {
-        id: 'task_other_review',
-        task_type_key: 'dispatch_exception_review',
-        resource_type: 'route_stop',
-        resource_id: 'stop_4',
-        status: 'open',
-        metadata: { source_route_run_id: 'run_1' },
-      },
-      {
-        id: 'task_ndr',
-        task_type_key: 'dispatch_exception_review',
-        resource_type: 'shipment',
-        resource_id: 'shipment_1',
-        status: 'open',
-        metadata: { source_route_run_id: 'run_1' },
-      },
-    ];
-
-    expect(fieldopsReassignRequestsForRun('run_1', tasks).map((task) => task.id)).toEqual([
-      'task_mobile_pending',
-      'task_driver_request',
-    ]);
-    expect(fieldopsReassignRequestsForRun('run_2', tasks)).toEqual([]);
   });
 
   it('derives visible stop-level load scan status for operators', () => {

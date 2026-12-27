@@ -16,6 +16,7 @@ import {
   resolveDirectionForLocale,
   resolveLocaleCode,
   type FieldOpsStrings,
+  isolateFieldOpsValue,
 } from "./i18n";
 import { AK_SCREEN, AkGroup, AkLabel, AkRow, akText } from "./mobile-v2-account-kit";
 import { FxButton, FxLtrText, FxRow } from "./mobile-v2-primitives";
@@ -63,6 +64,23 @@ export interface MobileV2WalletBreakdownRow {
   readonly label: string;
   readonly meta: string;
   readonly sar: number;
+  /** How many wallet entries the amount adds up. Older servers do not send it. */
+  readonly count?: number;
+}
+
+/** A wallet entry in the driver's language. The server names it by id; its own text is only a fallback. */
+export function describeWalletEntry(
+  row: MobileV2WalletBreakdownRow,
+  displayLocale: string,
+): { readonly label: string; readonly meta: string } {
+  const copy = getStrings(resolveLocaleCode(displayLocale)).walletScreen;
+  const key = row.id.replace(/^finance-/, "");
+  return {
+    label: Object.hasOwn(copy.entryNames, key) ? copy.entryNames[key as keyof typeof copy.entryNames] : row.label,
+    meta: typeof row.count === "number"
+      ? formatFieldOpsTemplate(copy.entryCount, { count: formatMobileV2Number(row.count, displayLocale) }, displayLocale)
+      : row.meta,
+  };
 }
 
 export interface MobileV2WalletWithdrawal {
@@ -72,6 +90,10 @@ export interface MobileV2WalletWithdrawal {
   readonly amountSar: number;
   readonly currency?: string;
   readonly requestedAt: string | null;
+  /** Why finance refused it. */
+  readonly reason?: string | null;
+  /** The transfer or voucher number once it is paid. */
+  readonly paymentReference?: string | null;
 }
 
 export interface MobileV2WalletScreenProps {
@@ -267,6 +289,16 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                       displayLocale,
                     )}
                   </Text>
+                  {latestWithdrawal.reason ? (
+                    <Text style={text.sub}>
+                      {formatFieldOpsTemplate(copy.refusalReason, { reason: isolateFieldOpsValue(latestWithdrawal.reason, displayLocale) }, displayLocale)}
+                    </Text>
+                  ) : null}
+                  {latestWithdrawal.paymentReference ? (
+                    <Text style={text.sub}>
+                      {formatFieldOpsTemplate(copy.paymentRef, { id: isolateFieldOpsValue(latestWithdrawal.paymentReference, displayLocale) }, displayLocale)}
+                    </Text>
+                  ) : null}
                   <Text style={{ ...text.sub, fontSize: 12 }}>
                     {formatFieldOpsTemplate(
                       copy.requestRef,
@@ -337,8 +369,8 @@ export function MobileV2WalletScreen(props: MobileV2WalletScreenProps): React.Re
                 key={b.id}
                 theme={theme}
                 dir={writingDirection}
-                title={b.label}
-                sub={b.meta}
+                title={describeWalletEntry(b, displayLocale).label}
+                sub={describeWalletEntry(b, displayLocale).meta}
                 right={(
                   <FxLtrText style={{ ...text.value, fontSize: 15, color: b.sar < 0 ? theme.warning : theme.success }}>
                     {formatMobileV2Number(b.sar, displayLocale, { signDisplay: "always" })}

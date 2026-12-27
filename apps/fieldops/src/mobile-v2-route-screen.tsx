@@ -71,6 +71,12 @@ export interface MobileV2RouteStop {
   readonly geocodingMatch?: string | null;
 }
 
+/** A route assignment the driver can still answer, or has declined. */
+export interface MobileV2RouteAssignmentAnswer {
+  readonly routeRunId: string;
+  readonly status: "assigned" | "acknowledged" | "refused";
+}
+
 export interface MobileV2RouteManifestSummary {
   readonly routeLabel: string;
   readonly assignmentLabel: string;
@@ -78,6 +84,8 @@ export interface MobileV2RouteManifestSummary {
   readonly departureLabel: string;
   readonly readyForDeparture: boolean;
   readonly departed: boolean;
+  /** Absent once accepted, departed or finished, or when no driver holds the assignment. */
+  readonly assignmentAnswer?: MobileV2RouteAssignmentAnswer;
 }
 
 export interface MobileV2RouteSavedView {

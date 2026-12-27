@@ -10,6 +10,7 @@ import { ActionButton, Field, fieldClasses, Notice } from "../../../_kit";
 import { usePortal, type Row } from "../../../_kit/client";
 import { text } from "../../../resources/_parts/resource-spec";
 import { fromZonedInput, toZonedInput } from "../../../resources/_parts/zoned";
+import { TypedTimeNote } from "../../../_kit/typed-time-note";
 
 /** What the ticked pickups already say about the run: their branch, the day of the earliest one, and the hours that cover that day. */
 export function suggestRun(rows: Row[], timeZone: string, now = new Date()) {
@@ -107,6 +108,7 @@ export function NewRun({ rows, onClose, onDone, wavesHref }: { rows: Row[]; onCl
               <input type="time" className={fieldClasses} value={form.end} onChange={(event) => set({ end: event.target.value })} />
             </Field>
           </div>
+          <TypedTimeNote />
           {error ? <Notice tone="danger" role="alert">{error}</Notice> : null}
           <div className="flex flex-wrap justify-end gap-2">
             <ActionButton onClick={onClose} disabled={saving}>{t("cancel")}</ActionButton>

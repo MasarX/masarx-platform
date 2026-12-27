@@ -13,6 +13,12 @@ export function dateInputValueInZone(instant: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
 }
 
+/** Whether an instant falls on the current day, or later, in `timeZone`. */
+export function isTodayInZone(value: string | null | undefined, timeZone: string): boolean {
+  const at = Date.parse(value ?? '');
+  return Number.isFinite(at) && dateInputValueInZone(new Date(at), timeZone) >= dateInputValueInZone(new Date(), timeZone);
+}
+
 export function isCalendarDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }

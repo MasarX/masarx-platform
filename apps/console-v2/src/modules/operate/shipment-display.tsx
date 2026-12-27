@@ -41,3 +41,11 @@ export function firstText(...values: unknown[]): string | null {
   }
   return null;
 }
+
+export function isPermissionDeniedError(error: unknown): boolean {
+  // Postgres 42501 and the seed adapter's fail-closed registry gate also arrive as a bare code.
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (code === '42501' || code === 'capability_denied') return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
+}

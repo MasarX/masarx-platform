@@ -22,6 +22,7 @@ import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { formatMobileV2Number, isolateFieldOpsValue } from "./mobile-v2-ops-helpers";
 import { createFieldOpsText } from "./mobile-v2-text";
 import { useOptionalMobileV2Theme } from "./mobile-v2-theme-context";
+import { receivingRefusalText, type ReceivingRefusal } from "./mobile-receiving-refusal";
 import type { MobileV2Theme } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
@@ -32,6 +33,7 @@ export type MobileV2SyncEntryKind =
   | "stop.failed"
   | "cash.drop"
   | "comm.send"
+  | "receive.scan"
   | "other";
 
 export type MobileV2SyncEntryStatus = "queued" | "retrying" | "sent" | "failed";
@@ -47,7 +49,7 @@ export interface MobileV2SyncEntry {
   readonly status: MobileV2SyncEntryStatus;
   readonly retryCount: number;
   /** Server refusal the queue explains in the user's language (#2186). */
-  readonly refusal?: "route_load_not_planned";
+  readonly refusal?: "route_load_not_planned" | ReceivingRefusal;
 }
 
 export interface MobileV2SyncQueueScreenProps {
@@ -78,6 +80,7 @@ const KIND_META: Readonly<Record<MobileV2SyncEntryKind, KindMeta>> = Object.free
   "stop.failed": Object.freeze({ icon: "flag", labelKey: "stopFailed" }),
   "cash.drop": Object.freeze({ icon: "cash", labelKey: "cashDrop" }),
   "comm.send": Object.freeze({ icon: "message", labelKey: "commSend" }),
+  "receive.scan": Object.freeze({ icon: "scan", labelKey: "receiveScan" }),
   other: Object.freeze({ icon: "doc", labelKey: "other" }),
 });
 
@@ -126,7 +129,7 @@ export function MobileV2SyncQueueScreen(
   const displayLocale = props.locale ?? themeCtx?.locale ?? "en";
   const locale = resolveLocaleCode(displayLocale);
   const copy = getStrings(locale).outbox;
-  const refusalCopy = getStrings(locale).actionFeedback;
+  const strings = getStrings(locale);
   const timeFormatter = React.useMemo(
     () => createFieldOpsTimeFormatter(displayLocale, props.timeZone),
     [displayLocale, props.timeZone],
@@ -161,9 +164,13 @@ export function MobileV2SyncQueueScreen(
         leading={<AkTile theme={theme} size={36} icon={meta.icon} />}
         title={copy.writeKinds[meta.labelKey]}
         sub={metaParts.join(" · ")}
-        below={entry.refusal === "route_load_not_planned"
-          ? <Text style={text.sub}>{refusalCopy.routeLoadClosedDetail}</Text>
-          : undefined}
+        below={entry.refusal === undefined ? undefined : (
+          <Text style={text.sub}>
+            {entry.refusal === "route_load_not_planned"
+              ? strings.actionFeedback.routeLoadClosedDetail
+              : receivingRefusalText(entry.refusal, strings)}
+          </Text>
+        )}
         right={(
           <FxChip theme={theme} tone={STATUS_TONE[entry.status] ?? "neutral"}>
             {resolveEntryStatusLabel(entry.status, copy)}

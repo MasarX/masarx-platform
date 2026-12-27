@@ -29,12 +29,22 @@ interface QuickLink {
   onPick?: () => void;
 }
 
-function buildQuickLinks(opts: { onOpenShortcuts?: () => void; t: (path: string) => string }): QuickLink[] {
+function buildQuickLinks(opts: {
+  onOpenAccount: () => void;
+  onOpenShortcuts?: () => void;
+  t: (path: string) => string;
+}): QuickLink[] {
   const { t } = opts;
   // Only surface quick links whose target actually exists today. The
   // /platform/* routes below are real (see src/routes/platform/*.tsx) so the
   // links never 404.
   const links: QuickLink[] = [
+    {
+      key: 'account',
+      label: t('selfService.account.title'),
+      hint: t('selfService.account.hint'),
+      onPick: opts.onOpenAccount,
+    },
     {
       key: 'settings',
       label: t('shell.userMenu.settings'),
@@ -91,7 +101,11 @@ function scopeLabel(args: {
   return args.scopeType;
 }
 
-export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawerProps, 'open'>) {
+export function UserMenuContent({
+  onClose,
+  onOpenShortcuts,
+  onOpenAccount,
+}: Omit<UserMenuDrawerProps, 'open'> & { onOpenAccount: () => void }) {
   const identity = useIdentity();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -116,7 +130,7 @@ export function UserMenuContent({ onClose, onOpenShortcuts }: Omit<UserMenuDrawe
     t,
   });
 
-  const quickLinks = buildQuickLinks({ onOpenShortcuts, t });
+  const quickLinks = buildQuickLinks({ onOpenAccount, onOpenShortcuts, t });
 
   // The top bar hides these three on phones, so the drawer is where they live there.
   const displayRows = [
