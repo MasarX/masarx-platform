@@ -224,6 +224,15 @@ export function toRules(
 /** Corrections typed on the page: file row (from 1) to field key to new value. */
 export type Fixes = Record<number, Record<string, string>>;
 
+/** Keep file row numbers that are not in the rejected set in one linear pass. */
+export function keepImportRows(
+  rowNumbers: readonly number[],
+  rejectedRows: readonly number[],
+): number[] {
+  const rejected = new Set(rejectedRows);
+  return rowNumbers.filter((row) => !rejected.has(row));
+}
+
 export function toRowOverrides(
   fixes: Fixes,
 ): Record<string, Record<string, string>> {

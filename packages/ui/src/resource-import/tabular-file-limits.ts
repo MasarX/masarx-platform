@@ -15,7 +15,24 @@ export function isTabularLimitError(message: string): message is typeof TABULAR_
   return (TABULAR_LIMIT_ERRORS as readonly string[]).includes(message);
 }
 
-export async function parseBoundedCsv(input: File | ArrayBuffer): Promise<string[][]> {
+export type BoundedCsvParseOptions = {
+  signal?: AbortSignal;
+  onProgress?: (progress: { bytesRead: number; totalBytes: number }) => void;
+  /** Yield at most this many bytes of CSV work before returning to the event loop. */
+  yieldEveryBytes?: number;
+};
+
+const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+export async function parseBoundedCsv(
+  input: File | ArrayBuffer,
+  options: BoundedCsvParseOptions = {},
+): Promise<string[][]> {
+  const { signal, onProgress, yieldEveryBytes = 256 * 1024 } = options;
+  const checkCancelled = () => {
+    if (signal?.aborted) throw new DOMException("File parsing cancelled.", "AbortError");
+  };
+  checkCancelled();
   const isBuffer = input instanceof ArrayBuffer || Object.prototype.toString.call(input) === "[object ArrayBuffer]";
   let buffer: ArrayBuffer;
   if (isBuffer) buffer = input as ArrayBuffer;
@@ -25,8 +42,10 @@ export async function parseBoundedCsv(input: File | ArrayBuffer): Promise<string
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
+      checkCancelled();
       const { value, done } = await reader.read();
       if (value) { total += value.byteLength; if (total > TABULAR_LIMITS.fileBytes) throw new Error("fileSize"); chunks.push(value); }
+      onProgress?.({ bytesRead: total, totalBytes: input.size });
       if (done) break;
     }
     const bytes = new Uint8Array(total);
@@ -34,7 +53,9 @@ export async function parseBoundedCsv(input: File | ArrayBuffer): Promise<string
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     buffer = bytes.buffer;
   }
+  checkCancelled();
   if (buffer.byteLength > TABULAR_LIMITS.fileBytes) throw new Error("fileSize");
+  const totalBytes = buffer.byteLength;
   const decoder = new TextDecoder();
   const matrix: string[][] = [];
   let row: string[] = [];
@@ -81,9 +102,20 @@ export async function parseBoundedCsv(input: File | ArrayBuffer): Promise<string
   };
   const bytes = new Uint8Array(buffer);
   const chunkSize = 64 * 1024;
+  let bytesRead = 0;
+  let bytesSinceYield = 0;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    checkCancelled();
     consume(decoder.decode(bytes.subarray(offset, offset + chunkSize), { stream: offset + chunkSize < bytes.length }));
+    bytesRead = Math.min(bytes.length, offset + chunkSize);
+    bytesSinceYield += Math.min(chunkSize, bytes.length - offset);
+    onProgress?.({ bytesRead, totalBytes });
+    if (bytesSinceYield >= Math.max(1, yieldEveryBytes) && bytesRead < bytes.length) {
+      bytesSinceYield = 0;
+      await yieldToEventLoop();
+    }
   }
+  checkCancelled();
   consume(decoder.decode());
   pushRow();
   return matrix;

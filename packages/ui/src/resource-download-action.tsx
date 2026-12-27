@@ -23,6 +23,18 @@ import { downloadTrustedFile } from "./file-download";
 
 export { DEFAULT_ALLOWED_DOWNLOAD_HOSTS, isTrustedDownloadUrl, safeDownloadUrls };
 
+/** Split large label selections into backend-sized requests without changing their order. */
+export function chunkLabelSelection(selectedIds: readonly string[], maxBatch: number): string[][] {
+  const size = Number.isFinite(maxBatch) && maxBatch > 0
+    ? Math.floor(maxBatch)
+    : selectedIds.length || 1;
+  const batches: string[][] = [];
+  for (let offset = 0; offset < selectedIds.length; offset += size) {
+    batches.push(selectedIds.slice(offset, offset + size));
+  }
+  return batches;
+}
+
 type ResourceDownloadActionProps = {
   resourceKey: string;
   downloadBasePath: string;
@@ -105,9 +117,6 @@ export function ResourceDownloadAction({
   const selectionCount = selectedIds.length;
   const selectionDisabledReason = React.useMemo(() => {
     if (selectionCount === 0) return t("disabled.noSelection");
-    if (selectionCount > limit) {
-      return t("disabled.tooMany", { max: limit });
-    }
     return "";
   }, [limit, selectionCount, t]);
   const disabledReason = React.useMemo(
@@ -156,45 +165,53 @@ export function ResourceDownloadAction({
         meta: scopeMeta,
         requestId,
       });
-      const href = buildHref(downloadBasePath, {
-        resource: resourceKey,
-        ids: selectedIds.join(","),
-      });
-      if (!isTrustedDownloadRequestUrl(href)) {
-        const error = new Error(t("errors.requestFailed"));
+      const allUrls: string[] = [];
+      const allErrors: Array<{ id: string; error: string }> = [];
+      for (const batch of chunkLabelSelection(selectedIds, limit)) {
+        const href = buildHref(downloadBasePath, {
+          resource: resourceKey,
+          ids: batch.join(","),
+        });
+        if (!isTrustedDownloadRequestUrl(href)) {
+          const error = new Error(t("errors.requestFailed"));
+          (error as { requestId?: string }).requestId = requestId;
+          throw error;
+        }
+        const response = await fetch(href, {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+            [REQUEST_ID_HEADER]: requestId,
+          },
+          credentials: "include",
+        });
+        const requestIdFromResponse = response.headers.get(REQUEST_ID_HEADER)?.trim();
+        const payload = (await response.json().catch(() => ({}))) as BulkDownloadPayload;
+        if (!response.ok) {
+          const error = new Error(
+            payload.errors?.[0]?.error || t("errors.requestFailed")
+          );
+          (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
+          throw error;
+        }
+        allUrls.push(...(Array.isArray(payload.urls) ? payload.urls.filter(Boolean) : []));
+        allErrors.push(...(payload.errors ?? []));
+        // Give the browser a rendering opportunity between bounded print batches.
+        await new Promise<void>((resolve) => {
+          if (typeof window === "undefined") setTimeout(resolve, 0);
+          else window.setTimeout(resolve, 0);
+        });
+      }
+      if (allUrls.length === 0) {
+        const backendError = allErrors[0]?.error;
+        const error = backendError ? new Error(backendError) : new UiMessageError(t("errors.noUrls"));
         (error as { requestId?: string }).requestId = requestId;
         throw error;
       }
-      const response = await fetch(href, {
-        method: "GET",
-        headers: {
-          accept: "application/json",
-          [REQUEST_ID_HEADER]: requestId,
-        },
-        credentials: "include",
-      });
-      const requestIdFromResponse = response.headers.get(REQUEST_ID_HEADER)?.trim();
-      const payload = (await response.json().catch(() => ({}))) as BulkDownloadPayload;
-      if (!response.ok) {
-        const error = new Error(
-          payload.errors?.[0]?.error || t("errors.requestFailed")
-        );
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
-        throw error;
-      }
-      const urls = Array.isArray(payload.urls)
-        ? payload.urls.filter(Boolean)
-        : [];
-      if (urls.length === 0) {
-        const backendError = payload.errors?.[0]?.error;
-        const error = backendError ? new Error(backendError) : new UiMessageError(t("errors.noUrls"));
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
-        throw error;
-      }
-      const trustedUrls = safeDownloadUrls(urls);
-      if (trustedUrls.length !== urls.length) {
+      const trustedUrls = safeDownloadUrls(allUrls);
+      if (trustedUrls.length !== allUrls.length) {
         const error = new UiMessageError("Blocked unsafe download URL returned by API.");
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
+        (error as { requestId?: string }).requestId = requestId;
         throw error;
       }
       let downloaded = 0;
@@ -202,7 +219,7 @@ export function ResourceDownloadAction({
         if (await downloadTrustedFile(url)) downloaded += 1;
       }
       if (downloaded === 0) throw new Error(t("errors.requestFailed"));
-      const failed = (payload.errors?.length ?? 0) + trustedUrls.length - downloaded;
+      const failed = allErrors.length + trustedUrls.length - downloaded;
       setFeedback({ intent: "status", message: t(failed > 0 ? "status.partial" : selectionCount === 1 ? "status.single" : "status.success", { count: downloaded, failed }) });
       if (failed > 0) {
         toast({

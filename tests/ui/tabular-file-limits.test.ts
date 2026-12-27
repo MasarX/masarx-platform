@@ -53,6 +53,25 @@ test("streams quoted multiline/escaped CSV fields correctly across byte boundari
     ["name", "note"], ["one", 'line1\nline2 with "quotes"'],
   ]);
 });
+
+test("parses a 10k-row CSV with progress callbacks while yielding", async () => {
+  const text = [
+    "id,value",
+    ...Array.from({ length: 9_999 }, (_, index) => `${index + 1},synthetic-${index + 1}`),
+  ].join("\n");
+  const progress: number[] = [];
+  const started = Date.now();
+  const matrix = await parseBoundedCsv(csv(text, 64 * 1024), {
+    yieldEveryBytes: 32 * 1024,
+    onProgress: ({ bytesRead }) => progress.push(bytesRead),
+  });
+  const elapsedMs = Date.now() - started;
+  expect(matrix).toHaveLength(10_000);
+  expect(progress.length).toBeGreaterThan(1);
+  expect(progress.at(-1)).toBe(text.length);
+  // Evidence is recorded by the test output without imposing a machine-specific threshold.
+  process.stdout.write(`tabular-10k parse ${elapsedMs}ms\n`);
+});
 test.each([
   ["rows", 'header\n' + 'value\n'.repeat(TABULAR_LIMITS.rows + 1)],
   ["columns", Array(TABULAR_LIMITS.columns + 1).fill('x').join(',')],
