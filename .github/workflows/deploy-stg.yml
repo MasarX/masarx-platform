@@ -1,8 +1,12 @@
 name: Deploy staging
 
 'on':
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional SHA for a manually selected release-candidate tag
+        type: string
+        required: false
 
 permissions:
   contents: read
