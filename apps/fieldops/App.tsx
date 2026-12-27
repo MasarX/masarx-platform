@@ -2067,6 +2067,17 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     syncMutation,
   } = props;
 
+  // Keep this legacy shell path on the same deferred drain semantics as the
+  // configured bootstrap path. It remains mounted only by older callers, but
+  // must retain the same auth and UI-thread guarantees when used.
+  const syncScheduler = React.useMemo(
+    () => createFieldOpsSyncScheduler(() => syncMutation.mutateAsync()),
+    [syncMutation.mutateAsync],
+  );
+  const requestSync = React.useCallback(() => {
+    void syncScheduler.schedule();
+  }, [syncScheduler]);
+
   const { me } = ctx;
   React.useEffect(() => {
     const userRecord = asRecord(me?.user);
