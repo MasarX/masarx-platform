@@ -691,18 +691,6 @@ function resolveColumnType(column: UiReadColumn) {
   return "text";
 }
 
-function coerceEnumValue(value: string, column: UiReadColumn) {
-  const enumValues = Array.isArray(column.import?.enum_values)
-    ? column.import.enum_values
-        .map((entry) => String(entry ?? "").trim())
-        .filter(Boolean)
-    : [];
-  if (enumValues.length === 0) return null;
-  const normalizedInput = normalizeTabularHeader(value);
-  const matched = enumValues.find((entry) => normalizeTabularHeader(entry) === normalizedInput);
-  return matched ?? null;
-}
-
 export function resolveLookupOptions(column: UiReadColumn): UiReadLookupOption[] {
   return Array.isArray(column.import?.lookup?.options)
     ? column.import.lookup.options
@@ -737,25 +725,6 @@ export function resolveEnumOptions(column: UiReadColumn): UiReadLookupOption[] {
     : [];
 }
 
-function coerceLookupValue(value: string, column: UiReadColumn) {
-  const lookupOptions = resolveLookupOptions(column);
-  if (lookupOptions.length === 0) {
-    return {
-      lookupOptions,
-      matched: null as string | null,
-    };
-  }
-  const normalizedInput = normalizeTabularHeader(value);
-  const matched = lookupOptions.find((option) => {
-    const candidates = [option.value, option.label, ...(option.aliases ?? [])];
-    return candidates.some((candidate) => normalizeTabularHeader(candidate ?? "") === normalizedInput);
-  });
-  return {
-    lookupOptions,
-    matched: matched?.value ?? null,
-  };
-}
-
 function resolveEnumValues(column: UiReadColumn) {
   return Array.isArray(column.import?.enum_values)
     ? column.import.enum_values
@@ -764,17 +733,90 @@ function resolveEnumValues(column: UiReadColumn) {
     : [];
 }
 
-export function coerceTabularValue(
-  value: unknown,
-  column: UiReadColumn,
-  sourceColumn: string,
-) : {
+type CompiledColumnCoercionPlan = {
+  column: UiReadColumn;
+  label: string;
+  targetType: ReturnType<typeof resolveColumnType>;
+  required: boolean;
+  hasLookupOptions: boolean;
+  lookupIndex: Map<string, string>;
+  lookupRecommendedFix: string;
+  hasEnumValues: boolean;
+  enumIndex: Map<string, string>;
+  enumRecommendedFix: string;
+};
+
+type CoercionResult = {
   value: unknown;
   coercion?: MappingCoercion | null;
   diagnostics?: MappingDiagnostic[];
-} {
+};
+
+function compileColumnCoercionPlan(column: UiReadColumn): CompiledColumnCoercionPlan {
+  const lookupOptions = resolveLookupOptions(column);
+  const lookupIndex = new Map<string, string>();
+  for (const option of lookupOptions) {
+    const candidates = [option.value, option.label, ...(option.aliases ?? [])];
+    for (const candidate of candidates) {
+      const normalized = normalizeTabularHeader(candidate ?? "");
+      if (!lookupIndex.has(normalized)) {
+        lookupIndex.set(normalized, option.value);
+      }
+    }
+  }
+  const lookupRecommendedFix =
+    lookupOptions.length > 0
+      ? `Use one of: ${lookupOptions
+          .map((option) =>
+            option.label === option.value ? option.value : `${option.label} (${option.value})`,
+          )
+          .join(", ")}.`
+      : "";
+
+  const enumValues = lookupOptions.length === 0 ? resolveEnumValues(column) : [];
+  const enumIndex = new Map<string, string>();
+  for (const entry of enumValues) {
+    const normalized = normalizeTabularHeader(entry);
+    if (!enumIndex.has(normalized)) {
+      enumIndex.set(normalized, entry);
+    }
+  }
+  const enumRecommendedFix = enumValues.length > 0 ? `Use one of: ${enumValues.join(", ")}.` : "";
+
+  return {
+    column,
+    label: column.label ?? column.key,
+    targetType: resolveColumnType(column),
+    required: Boolean(column.import?.required),
+    hasLookupOptions: lookupOptions.length > 0,
+    lookupIndex,
+    lookupRecommendedFix,
+    hasEnumValues: enumValues.length > 0,
+    enumIndex,
+    enumRecommendedFix,
+  };
+}
+
+function cloneCoercedValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneCoercedValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        cloneCoercedValue(entry),
+      ]),
+    );
+  }
+  return value;
+}
+
+function coerceTabularValueWithPlan(
+  value: unknown,
+  plan: CompiledColumnCoercionPlan,
+  sourceColumn: string,
+): CoercionResult {
+  const { column, label, targetType, required } = plan;
   const diagnostics: MappingDiagnostic[] = [];
-  const targetType = resolveColumnType(column);
   const originalType = Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
   const originalValue = value;
   let trimCoercion: MappingCoercion | null = null;
@@ -782,8 +824,7 @@ export function coerceTabularValue(
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed === "") {
-      const nullable = !column.import?.required;
-      if (nullable) {
+      if (!required) {
         return {
           value: null,
           coercion: {
@@ -857,7 +898,7 @@ export function coerceTabularValue(
         blocking: false,
         code: "json_parse_failed",
         fieldPath: column.key,
-        message: `Could not parse ${column.label ?? column.key} as JSON.`,
+        message: `Could not parse ${label} as JSON.`,
         why: "The cell contains text that is not valid JSON.",
         recommended_fix: "Provide valid JSON text or map this column to a text field instead.",
       });
@@ -865,41 +906,36 @@ export function coerceTabularValue(
   }
 
   if (typeof value === "string") {
-    const { lookupOptions, matched: lookupMatch } = coerceLookupValue(value, column);
-    if (lookupMatch !== null && lookupMatch !== value) {
-      return {
-        value: lookupMatch,
-        coercion: {
-          target_field: column.key,
-          source_path: `column:${sourceColumn}`,
-          original_value: originalValue,
-          original_type: originalType,
-          converted_value: lookupMatch,
-          converted_type: "string",
-          reason: "Matched the input to a configured lookup value.",
-          can_override: true,
-        },
-      };
-    }
-    if (lookupOptions.length > 0 && lookupMatch === null) {
-      diagnostics.push({
-        level: "error",
-        blocking: true,
-        code: "lookup_value_invalid",
-        fieldPath: column.key,
-        message: `${column.label ?? column.key} must match one of the configured lookup values.`,
-        why: `The source value "${value}" does not match the configured lookup values for this field.`,
-        recommended_fix: `Use one of: ${lookupOptions
-          .map((option) =>
-            option.label === option.value ? option.value : `${option.label} (${option.value})`,
-          )
-          .join(", ")}.`,
-      });
-    }
-
-    if (lookupOptions.length === 0) {
-      const enumValues = resolveEnumValues(column);
-      const enumMatch = coerceEnumValue(value, column);
+    if (plan.hasLookupOptions) {
+      const lookupMatch = plan.lookupIndex.get(normalizeTabularHeader(value)) ?? null;
+      if (lookupMatch !== null && lookupMatch !== value) {
+        return {
+          value: lookupMatch,
+          coercion: {
+            target_field: column.key,
+            source_path: `column:${sourceColumn}`,
+            original_value: originalValue,
+            original_type: originalType,
+            converted_value: lookupMatch,
+            converted_type: "string",
+            reason: "Matched the input to a configured lookup value.",
+            can_override: true,
+          },
+        };
+      }
+      if (lookupMatch === null) {
+        diagnostics.push({
+          level: "error",
+          blocking: true,
+          code: "lookup_value_invalid",
+          fieldPath: column.key,
+          message: `${label} must match one of the configured lookup values.`,
+          why: `The source value "${value}" does not match the configured lookup values for this field.`,
+          recommended_fix: plan.lookupRecommendedFix,
+        });
+      }
+    } else if (plan.hasEnumValues) {
+      const enumMatch = plan.enumIndex.get(normalizeTabularHeader(value)) ?? null;
       if (enumMatch !== null && enumMatch !== value) {
         return {
           value: enumMatch,
@@ -915,15 +951,15 @@ export function coerceTabularValue(
           },
         };
       }
-      if (enumValues.length > 0 && enumMatch === null) {
+      if (enumMatch === null) {
         diagnostics.push({
           level: "error",
           blocking: true,
           code: "enum_value_invalid",
           fieldPath: column.key,
-          message: `${column.label ?? column.key} must match one of the configured values.`,
+          message: `${label} must match one of the configured values.`,
           why: `The source value "${value}" does not match the configured import values for this field.`,
-          recommended_fix: `Use one of: ${enumValues.join(", ")}.`,
+          recommended_fix: plan.enumRecommendedFix,
         });
       }
     }
@@ -1018,6 +1054,14 @@ export function coerceTabularValue(
   return diagnostics.length > 0 ? { value, diagnostics } : { value };
 }
 
+export function coerceTabularValue(
+  value: unknown,
+  column: UiReadColumn,
+  sourceColumn: string,
+): CoercionResult {
+  return coerceTabularValueWithPlan(value, compileColumnCoercionPlan(column), sourceColumn);
+}
+
 export function prepareTabularRows(params: {
   rows: Array<Record<string, unknown>>;
   rules: TabularImportFieldRule[];
@@ -1025,64 +1069,86 @@ export function prepareTabularRows(params: {
   writeMode?: "create" | "upsert";
 }) {
   const importableColumns = resolveImportableColumns(params.resource);
-  const columnByKey = new Map(importableColumns.map((column) => [column.key, column]));
-  const enabledRules = params.rules.filter(
-    (rule) =>
-      (rule.enabled ?? true) &&
-      rule.target_field?.trim() &&
-      isTabularRuleConfigured(rule) &&
-      columnByKey.has(rule.target_field),
+  const columnPlanByKey = new Map(
+    importableColumns.map((column) => [column.key, compileColumnCoercionPlan(column)]),
   );
+  const requiredColumns = importableColumns.filter((column) => column.import?.required);
+  const compiledRules = params.rules
+    .filter(
+      (rule) =>
+        (rule.enabled ?? true) &&
+        rule.target_field?.trim() &&
+        isTabularRuleConfigured(rule) &&
+        columnPlanByKey.has(rule.target_field),
+    )
+    .map((rule) => {
+      const plan = columnPlanByKey.get(rule.target_field)!;
+      const ruleMode = resolveTabularRuleMode(rule);
+      const rawSourceKey = rule.source_column?.trim() || "";
+      const sourceColumn =
+        ruleMode === "source" ? rawSourceKey || plan.label : "__fixed__";
+      const fixedResult =
+        ruleMode === "fixed"
+          ? coerceTabularValueWithPlan(rule.fixed_value, plan, "__fixed__")
+          : null;
+      return {
+        targetField: rule.target_field,
+        plan,
+        ruleMode,
+        rawSourceKey,
+        sourceColumn,
+        fixedResult,
+      };
+    });
+
+  const defaultAction = params.writeMode === "upsert" ? "update" : "create";
 
   const rows = params.rows.map<TabularImportPreparedRow>((row, index) => {
     const diagnostics: MappingDiagnostic[] = [];
     const coercions: MappingCoercion[] = [];
     const mappedRow: Record<string, unknown> = {};
 
-    enabledRules.forEach((rule) => {
-      const column = columnByKey.get(rule.target_field);
-      if (!column) return;
-      const ruleMode = resolveTabularRuleMode(rule);
-      const sourceColumn =
-        ruleMode === "source"
-          ? rule.source_column?.trim() || column.label || column.key
-          : "__fixed__";
-      const rawValue =
-        ruleMode === "source" ? row[rule.source_column?.trim() || ""] : rule.fixed_value;
-      const coerced = coerceTabularValue(rawValue, column, sourceColumn);
+    for (let ruleIndex = 0; ruleIndex < compiledRules.length; ruleIndex += 1) {
+      const compiled = compiledRules[ruleIndex]!;
+      const coerced =
+        compiled.fixedResult !== null
+          ? compiled.fixedResult
+          : coerceTabularValueWithPlan(
+              row[compiled.rawSourceKey],
+              compiled.plan,
+              compiled.sourceColumn,
+            );
       if (Array.isArray(coerced.diagnostics)) {
-        diagnostics.push(...coerced.diagnostics);
+        for (const diagnostic of coerced.diagnostics) {
+          diagnostics.push(compiled.fixedResult !== null ? { ...diagnostic } : diagnostic);
+        }
       }
       if (coerced.coercion) {
-        coercions.push(coerced.coercion);
+        coercions.push(compiled.fixedResult !== null ? { ...coerced.coercion } : coerced.coercion);
       }
       if (coerced.value !== undefined) {
-        mappedRow[rule.target_field] = coerced.value;
+        mappedRow[compiled.targetField] =
+          compiled.fixedResult !== null ? cloneCoercedValue(coerced.value) : coerced.value;
       }
-    });
+    }
 
-    importableColumns
-      .filter((column) => column.import?.required)
-      .forEach((column) => {
-        const value = mappedRow[column.key];
-        if (value === null || value === undefined || value === "") {
-          diagnostics.push({
-            level: "error",
-            blocking: true,
-            code: "required_field_missing",
-            fieldPath: column.key,
-            message: `${column.label ?? column.key} is required.`,
-            why: "This importable column is marked as required in the resource import contract.",
-            recommended_fix: "Map a source column to this target field or provide a value in the file.",
-          });
-        }
-      });
+    for (let requiredIndex = 0; requiredIndex < requiredColumns.length; requiredIndex += 1) {
+      const column = requiredColumns[requiredIndex]!;
+      const value = mappedRow[column.key];
+      if (value === null || value === undefined || value === "") {
+        diagnostics.push({
+          level: "error",
+          blocking: true,
+          code: "required_field_missing",
+          fieldPath: column.key,
+          message: `${column.label ?? column.key} is required.`,
+          why: "This importable column is marked as required in the resource import contract.",
+          recommended_fix: "Map a source column to this target field or provide a value in the file.",
+        });
+      }
+    }
 
-    const action = diagnostics.some((entry) => entry.blocking)
-      ? "block"
-      : params.writeMode === "upsert"
-        ? "update"
-        : "create";
+    const action = diagnostics.some((entry) => entry.blocking) ? "block" : defaultAction;
 
     return {
       row_number: index + 1,
