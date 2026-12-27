@@ -516,6 +516,26 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   }
 }, 30_000);
 
+test('normalizes fixed categories without exposing unknown error text', () => {
+  const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
+  expect(describeCase({
+    spec: journeySpecs[0],
+    title: 'finance viewer can open the Console Dashboard',
+    variant: 'desktop-light',
+    outcome: 'failed',
+    error: { message: 'SIGN_IN_FAILED/SHELL_NOT_READY' },
+  })).toMatchObject({ failureCategory: 'SIGN_IN_FAILED/SHELL_NOT_READY' });
+  const result = describeCase({
+    spec: journeySpecs[2],
+    title: 'Portal sender sees the loaded shipment list (rows)',
+    variant: 'desktop-light',
+    outcome: 'failed',
+    error: { message: 'Error: private sentinel text' },
+  });
+  expect(result).toMatchObject({ failureCategory: 'UNKNOWN' });
+  expect(JSON.stringify(result)).not.toContain('sentinel');
+});
+
 test('Console V2 reporter emits one public-safe line per case and retains projected diagnostics', () => {
   const {
     describeCase: describeReadiness, projectShipmentTable, safeDiagnosticLine,

@@ -55,6 +55,7 @@ const failureCategories = [
   'EVIDENCE_FAILED/NAVIGATION_NOT_READY',
   'EVIDENCE_FAILED/CAPTURE_FAILED',
 ];
+const failureCategorySet = new Set(failureCategories);
 
 function describeCase({ spec, title, variant, outcome, error }) {
   let failureCategory = null;
@@ -64,12 +65,11 @@ function describeCase({ spec, title, variant, outcome, error }) {
     const serializedMessage = error?.message;
     // The Playwright worker prefixes a thrown Error's message with its name.
     const prefix = 'Error: ';
-    const message = typeof serializedMessage === 'string' && serializedMessage.startsWith(prefix)
-      ? serializedMessage.slice(prefix.length)
+    const message = typeof serializedMessage === 'string'
+      ? (serializedMessage.startsWith(prefix) ? serializedMessage.slice(prefix.length) : serializedMessage)
       : '';
-    const knownCategory = failureCategories.find(category => category === message);
-    if (knownCategory) {
-      failureCategory = knownCategory;
+    if (failureCategorySet.has(message)) {
+      failureCategory = message;
     } else if (/^SIGN_IN_FAILED\/REJECTED_[1-5][0-9]{2}$/.test(message)) {
       failureCategory = 'SIGN_IN_FAILED/REJECTED';
     } else {
