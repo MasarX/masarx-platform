@@ -19,7 +19,9 @@ test('landed list-read migration stays byte-for-byte pinned', () => {
 test('trusted executor policy rewrites live in the isolated migration', () => {
   const source = readFileSync(trustedPolicyMigration, 'utf8');
   expect(source).toContain('Apply trusted executor policy rewrites only when a policy is out of date');
-  expect(source).toContain('using_expression IS DISTINCT FROM desired_using');
-  expect(source).toContain("p.polname = 'ui_rpc_executor_trusted'");
-  expect(source).toContain("'ALTER POLICY %I ON %I.%I USING %s'");
+  expect(source).toContain('pg_get_expr(polqual, polrelid) IS DISTINCT FROM');
+  expect(source).toContain("polname = 'ui_rpc_executor_trusted'");
+  expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.addresses USING');
+  expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.zones USING');
+  expect(source).not.toContain('EXECUTE format');
 });
