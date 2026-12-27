@@ -40,6 +40,25 @@
 - **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
 - **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
 
+### Post-deploy health and rollback
+
+The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job; it blocks the release and does not roll back.
+
+| Surface | Health check | Automatic DEV rollback |
+| --- | --- | --- |
+| Console, Portal | `/` returns a page | Previous Vercel alias |
+| Console V2 | `/` returns a page | Previous Worker version |
+| Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules |
+| Landing | `/` returns a page | None; use the archive steps below |
+| Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward |
+
+The job summary lists each surface's rollback outcome:
+
+- `restored`: the previous version is active and passed the same health check. `unchanged`: it was already active.
+- `restored-unhealthy`, `restored-unverified`, `unavailable` or `failed`: an operator must check that surface.
+
+After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
+
 ### Landing archive retention and rollback
 
 Download `landing.tar.gz` and `SHA256SUMS` from the last good release (or qualified staging attempt) into a fresh directory and verify before restoring:

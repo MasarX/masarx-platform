@@ -104,6 +104,9 @@ describe('workspace/harden-data-api', () => {
       last: 'rest error=fetch failed',
     })).toBe(true);
     expect(isTransientPropagationFailure({
+      last: `rest error=${new DOMException('The operation was aborted due to timeout', 'TimeoutError').message}`,
+    })).toBe(true);
+    expect(isTransientPropagationFailure({
       message: 'Timed out waiting for PostgREST to enforce api-only exposed schemas. Last: rest status=503 code=PGRST002',
     })).toBe(true);
     expect(isTransientPropagationFailure({
@@ -329,19 +332,38 @@ describe('workspace/harden-data-api', () => {
     });
 
     test.each([
-      ['a fetch failure', new TypeError('fetch failed')],
-      ['a timeout', Object.assign(new Error('aborted'), { name: 'TimeoutError' })],
+      ['a fetch failure', new TypeError('fetch failed'), 'network error'],
+      ['a refused connection', new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect private-host'), { code: 'ECONNREFUSED' }),
+      }), 'ECONNREFUSED'],
+      ['a timeout', Object.assign(new Error('aborted'), { name: 'TimeoutError' }), 'timeout'],
     ])(
       'fails after one retry on %s',
-      async (_case, error) => {
+      async (_case, error, reason) => {
         global.fetch.mockRejectedValue(error);
-        const check = expect(probeGraphqlDisabled(options)).rejects.toThrow('GraphQL check failed: request or response read failed (attempt=2)');
+        const check = expect(probeGraphqlDisabled(options)).rejects.toThrow('GraphQL check failed: request or response read failed (attempt=2): ' + reason + '.');
         await jest.advanceTimersByTimeAsync(options.intervalMs);
         await check;
         expect(global.fetch).toHaveBeenCalledTimes(2);
         expect(warn).toHaveBeenCalledTimes(1);
       },
     );
+
+    test('fails without a retry on an error that is not transient', async () => {
+      global.fetch.mockRejectedValueOnce(new TypeError('Invalid header value'));
+      await expect(probeGraphqlDisabled(options)).rejects.toThrow('(attempt=1): network error.');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('fails after one retry if the refusal body stops arriving', async () => {
+      const stalled = async () => { throw Object.assign(new Error('aborted'), { name: 'TimeoutError' }); };
+      global.fetch.mockResolvedValue({ status: 406, json: stalled });
+      const check = expect(probeGraphqlDisabled(options)).rejects.toThrow('(attempt=2): timeout.');
+      await jest.advanceTimersByTimeAsync(options.intervalMs);
+      await check;
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
   });
 
   test('probeInvalidSchema omits authorization header when bearer token is empty', async () => {
@@ -360,6 +382,7 @@ describe('workspace/harden-data-api', () => {
     expect(global.fetch).toHaveBeenCalledWith(
       'https://ref.supabase.co/rest/v1/spatial_ref_sys?select=srid&limit=1',
       expect.objectContaining({
+        signal: expect.any(AbortSignal),
         headers: expect.not.objectContaining({ Authorization: expect.any(String) }),
       }),
     );

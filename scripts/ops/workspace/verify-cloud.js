@@ -46,7 +46,7 @@ function tryRun(label, npmScript, env) {
   results.pgtap = pgtap.ok ? 'pass' : 'fail';
   const integration = tryRun('integration', 'test:integration', env);
   results.integration = integration.ok ? 'pass' : 'fail';
-  const edge = tryRun('edge-smoke', 'test:edge-smoke', env);
+  const edge = tryRun('edge-smoke', 'test:edge-smoke', { ...env, EDGE_SMOKE_REQUIRED: '1' });
   results.edge = edge.ok ? 'pass' : 'fail';
 
   const summary = {
