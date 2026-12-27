@@ -139,6 +139,7 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     expect(rubyScript).toContain("config.build_settings['DEVELOPMENT_TEAM'] = ''");
     expect(rubyScript).toContain("config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = options[:min_ios]");
     expect(rubyScript).toContain("config.build_settings['TEST_TARGET_NAME'] = app_name");
+    expect(rubyScript).toContain("app_group.path = app_name if app_group.path.nil? || app_group.path.empty?");
     expect(rubyScript).toContain(':ui_test_bundle');
 
     expect(ciScript).toContain('${candidate_rubies[@]+"${candidate_rubies[@]}"}');
