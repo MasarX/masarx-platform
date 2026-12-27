@@ -16,7 +16,7 @@ test('a matching status and provider trace fail without the handler response', a
   }));
   const results = await verifySmoke(ref, anonKey, origins, probe);
   expect(results.find(result => result.name === 'label-renderer')).toEqual({
-    name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'FAIL',
+    name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'unexpected-body',
   });
 });
 
@@ -45,10 +45,21 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
   expect(results).toEqual(expect.arrayContaining([
     { name: 'label-renderer', status: 401, durationMs: expect.any(Number), outcome: 'PASS' },
     { name: 'outbound-probe-ack', status: 200, durationMs: expect.any(Number), outcome: 'PASS' },
-    { name: 'webhook-receiver', status: 401, durationMs: expect.any(Number), outcome: 'FAIL' },
-    { name: 'api-gateway', status: 'unavailable', durationMs: expect.any(Number), outcome: 'FAIL' },
+    { name: 'webhook-receiver', status: 401, durationMs: expect.any(Number), outcome: 'FAIL', reason: 'platform-error' },
+    { name: 'api-gateway', status: 'unavailable', durationMs: expect.any(Number), outcome: 'FAIL', reason: 'request-failed' },
     { name: 'outbound-wake', outcome: 'EXCLUDED', reason: expect.any(String) },
   ]));
+});
+
+test.each([
+  ['expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 503 })],
+  ['unexpected-body', async () => Response.json({ error: 'private detail' }, { status: 401 })],
+  ['unexpected-body', async () => new Response('<html>private detail</html>', { status: 401 })],
+  ['timeout', async () => { throw new DOMException('private detail', 'TimeoutError'); }],
+])('explains a failed smoke as %s without printing the response', async (reason, probe) => {
+  const results = await verifySmoke(ref, anonKey, origins, probe);
+  expect(results.find(result => result.name === 'label-renderer')).toMatchObject({ outcome: 'FAIL', reason });
+  expect(JSON.stringify(results)).not.toContain('private detail');
 });
 
 test('fails before making any requests if an enabled function lacks a smoke declaration', async () => {

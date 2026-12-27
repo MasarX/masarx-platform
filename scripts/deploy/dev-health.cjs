@@ -32,7 +32,7 @@ function recordPublication(surface, publication, secret, env = process.env) {
 
 function readPublication(surface, receipt, secret, env) {
   const [attempt, sealed] = receipt.split('.');
-  // A failed-job rerun can inherit outputs from jobs that did not run in this attempt.
+  // A failed-job rerun inherits outputs from jobs that did not run in this attempt.
   if (attempt !== env.GITHUB_RUN_ATTEMPT) return null;
   const data = Buffer.from(sealed, 'base64url');
   const ciphertextOffset = headerBytes + tagBytes;
@@ -68,6 +68,12 @@ async function checkHealth({ origin, path = '/', apiKey, protectionBypass }, req
         throw new HealthCheckFailure(signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'request-failed');
       }
       const { status } = response;
+      if (path === '/healthz' && status === 200) {
+        // A placeholder page can also answer 200. Require the service's own readiness response.
+        const health = await response.json().catch(() => null);
+        if (health?.ok === true) return;
+        throw new HealthCheckFailure(signal.aborted ? 'timeout' : 'invalid-health-response');
+      }
       await response.body?.cancel().catch(() => {});
       if (path === '/' ? response.ok : status === 200) return;
       if (path !== '/' || ![301, 302, 303, 307, 308].includes(status)) {
@@ -222,7 +228,7 @@ async function publishIngress(env) {
 
 function writeHealthSummary(summaryPath, { deployFailed, healthResults, rollbackOutcomes }) {
   if (!summaryPath) return;
-  const surfaces = [...new Set([...healthResults.keys(), ...rollbackOutcomes.keys()])];
+  const surfaces = [...new Set([...healthResults.keys(), ...rollbackOutcomes.keys()])].sort();
   if (surfaces.length === 0) return;
   const lines = [
     '### Post-deploy health & rollback',
@@ -232,13 +238,30 @@ function writeHealthSummary(summaryPath, { deployFailed, healthResults, rollback
   ];
   for (const surface of surfaces) {
     const result = healthResults.get(surface);
-    const health = deployFailed
+    const health = deployFailed && !result
       ? 'skipped (deploy-failed)'
       : result?.ok ? 'passed' : `failed (${result?.reason || 'unknown'})`;
-    const rollback = rollbackOutcomes.get(surface) || (rollbackOutcomes.size > 0 ? 'not-applicable' : 'not-needed');
-    lines.push(`| ${surface} | ${health} | ${rollback} |`);
+    lines.push(`| ${surface} | ${health} | ${rollbackOutcomes.get(surface) || 'not-needed'} |`);
+  }
+  const unresolved = surfaces.filter(surface =>
+    rollbackOutcomes.has(surface) && !['restored', 'unchanged'].includes(rollbackOutcomes.get(surface)));
+  if (unresolved.length) {
+    lines.push('', `Needs an operator: ${unresolved.join(', ')}. See "Post-deploy health and rollback" in DELIVERY.md.`);
   }
   appendFileSync(summaryPath, `${lines.join('\n')}\n`);
+}
+
+async function rollBack(publication, restore) {
+  const outcome = restore ? await restore(publication) : 'unavailable';
+  if (outcome !== 'restored') return outcome;
+  // A partial publication has no recorded address to probe.
+  if (!publication.origin) return 'restored-unverified';
+  try {
+    await checkHealth(publication);
+    return 'restored';
+  } catch {
+    return 'restored-unhealthy';
+  }
 }
 
 async function runHealth(env = process.env, log = console) {
@@ -264,15 +287,21 @@ async function runHealth(env = process.env, log = console) {
     const receipt = env[`${surface.toUpperCase().replace('-', '_')}_PUBLICATION`];
     if (!receipt) return;
     let publication;
+    let refusal = 'stale-publication';
     try {
       publication = readPublication(surface, receipt, token, env);
     } catch {
+      refusal = 'unreadable-publication';
+    }
+    if (!publication) {
+      // This job reruns only after a failure, which already rolled back the earlier publications.
+      // Skipping one would report a release that is no longer served as healthy.
       failed = true;
-      healthResults.set(surface, { ok: false, reason: 'unreadable-publication' });
-      log.error(`${surface} health=unreadable-publication`);
+      healthResults.set(surface, { ok: false, reason: refusal });
+      log.error(`${surface} health=${refusal}`);
+      rollback.push({ surface });
       return;
     }
-    if (!publication) return;
     rollback.push({ surface, publication, restore });
     if (deployFailed) return;
     try {
@@ -291,6 +320,10 @@ async function runHealth(env = process.env, log = console) {
     }
   }));
   const rollbackOutcomes = new Map();
+  if (!failed && healthResults.size === 0) {
+    log.error('health=no-publications');
+    return false;
+  }
   if (!failed) {
     writeHealthSummary(env.GITHUB_STEP_SUMMARY, { deployFailed, healthResults, rollbackOutcomes });
     return true;
@@ -298,7 +331,7 @@ async function runHealth(env = process.env, log = console) {
 
   await Promise.all(rollback.map(async ({ surface, publication, restore }) => {
     try {
-      const outcome = restore ? await restore(publication) : 'unavailable';
+      const outcome = await rollBack(publication, restore);
       rollbackOutcomes.set(surface, outcome);
       log.log(`${surface} rollback=${outcome}`);
     } catch {
@@ -339,6 +372,6 @@ if (require.main === module) main().catch(() => {
 });
 
 module.exports = {
-  activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  HealthCheckFailure, activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
   recordPublication, restoreWorker, runHealth,
 };
