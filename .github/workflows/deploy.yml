@@ -1989,7 +1989,6 @@ jobs:
       needs.dev-health.result == 'success' && needs.console.result == 'success' && needs.portal.result == 'success' &&
       (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
       needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != '' }}
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
