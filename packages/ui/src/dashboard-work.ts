@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getUiDefaults } from "@masarx/config";
 import { resolveAppDateTimeFormatter } from "./resource-utils";
+import { getCachedDateTimeFormatter } from "./intl-cache";
 import { MAX_WORK_COUNT_TILES } from "./work-count-tiles";
 
 // A navigation row can name a workbench without naming the list it reads.
@@ -189,7 +190,7 @@ async function readQueue(client: Client, queue: Queue, scope: WorkScope, at: str
   // This RPC is VOLATILE. Send the JSON object by POST even for a
   // count, requesting just one ordinal and the exact Content-Range.
   if (!scope.timeZone) throw new Error("Work day unavailable");
-  const planned_date = new Intl.DateTimeFormat("sv-SE", {
+  const planned_date = getCachedDateTimeFormatter("sv-SE", {
     timeZone: scope.timeZone,
     dateStyle: "short",
   }).format(new Date(at));

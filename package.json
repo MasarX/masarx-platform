@@ -65,6 +65,7 @@
     "verify": "node scripts/setup/verify-setup.js",
     "validate:configs": "node scripts/qa/validate-configs.js",
     "bench:geo-ai": "node scripts/qa/benchmark-geo-ai-xlsx.js",
+    "bench:frontend": "node scripts/frontend/performance-benchmark.cjs",
     "edge:sync-shared": "node scripts/edge/sync-shared.js",
     "edge:verify-shared": "node scripts/edge/verify-shared.js",
     "edge:prepare-resource-import-exceljs": "node scripts/edge/prepare-resource-import-exceljs.js",

@@ -5,6 +5,7 @@ import { cn } from "../utils";
 import { formatUiRelativeTime, resolveUiLocale, resolveUiTimeZone } from "../i18n";
 import { formatDateTime } from "../pickup-operations-utils";
 import { isDateOnlyValue } from "../resource-utils";
+import { getCachedDateTimeFormatter } from "../intl-cache";
 import type { CellDisplay } from "./cell-display";
 import type { ResourceColumn } from "./columns";
 import {
@@ -33,7 +34,7 @@ function dateCellTitle(value: string, timeZone: string, nowMs = Date.now()): str
   const locale = resolveUiLocale();
   if (isDateOnlyValue(value)) {
     // en-CA writes the calendar date as YYYY-MM-DD.
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone }).format(nowMs);
+    const today = getCachedDateTimeFormatter("en-CA", { timeZone }).format(nowMs);
     // Date-only values parse as UTC midnight, so format them in UTC to keep their calendar day.
     return value === today ? formatRelativeUnit(0, "day", locale) : formatRelativeDate(atMs, locale, "UTC");
   }
