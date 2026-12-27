@@ -380,7 +380,7 @@ describeIfDb('automation marketplace completion proof', () => {
 
   test('fixture policy assignments preserve other actors, baseline roles, denies and version history', async () => {
     const org = await createOrganization(client, `Marketplace Fixture Roles ${randomUUID()}`);
-    const unassigned = await nativeCreateUser(client, org.id, `unassigned-${randomUUID()}@example.invalid`);
+    const unassigned = await nativeCreateUser(client, org.id, `unassigned-${randomUUID()}@example.invalid`, { userType: 'fleet_manager' });
     let seededPolicy;
     let priorVersions;
     await withFixtureAdminContext(client, async (admin) => {
@@ -392,7 +392,7 @@ describeIfDb('automation marketplace completion proof', () => {
       priorVersions = baseline.versions;
       seededPolicy = {
         denies: [...(baseline.value.denies || []), { capability_key: 'automation_marketplace.review', scope_type: 'tenant', scope_id: org.id }],
-        assignments: { user_id: { [unassigned]: ['ops_admin'] } },
+        assignments: { user_id: { [unassigned]: ['fleet_manager'] } },
       };
       await admin.query(
         `SELECT * FROM public.upsert_settings_value_v1('access_control_policy','tenant',$1,$2::jsonb,
@@ -412,7 +412,7 @@ describeIfDb('automation marketplace completion proof', () => {
         [org.id]
       );
       expect(current.value.denies).toEqual(seededPolicy.denies);
-      expect(current.value.assignments.user_id[unassigned]).toEqual(['ops_admin']);
+      expect(current.value.assignments.user_id[unassigned]).toEqual(['fleet_manager']);
       for (const actor of [first, second]) {
         expect(current.value.assignments.user_id[actor]).toEqual(expect.arrayContaining([
           'ops_admin', 'automation_marketplace_publisher', 'automation_marketplace_installer',

@@ -32,6 +32,8 @@
 // (`scope.tenant?.id` from `useIdentity`) so INV-SCOPE compliance holds.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { OrganizationTimeNote } from '@/components/OrganizationTimeNote';
+import { dateTimeInputValueInZone, zonedDateTimeInputToUtc } from '@/lib/date-input';
 import { PageHeader } from '@/components/PageHeader';
 import { useLatestCallback } from '@/hooks/useLatestCallback';
 import { useUnmountTimeouts } from '@/hooks/useUnmountTimeouts';
@@ -652,7 +654,7 @@ type DrawerTabKey = typeof DRAWER_TABS[number]['key'];
 export function BranchesModule() {
   const { scope, currentTenantId } = useIdentity();
   const go = useConsoleNavigator();
-  const { t, tCount, fmtNumber, fmtDateTime } = useI18n();
+  const { t, tCount, fmtNumber, fmtDateTime, timeZone } = useI18n();
   const drawer = useDrawer();
   const modal = useModal();
   // #2306 — timers started from handlers clear when the module unmounts.
@@ -1628,9 +1630,7 @@ export function BranchesModule() {
       if (!value) return '';
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return '';
-      return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-        .toISOString()
-        .slice(0, 16);
+      return dateTimeInputValueInZone(date, timeZone);
     }
 
     function zoneLabel(zoneId?: string | null): string {
@@ -1639,9 +1639,7 @@ export function BranchesModule() {
     }
 
     function CoverageWindowForm() {
-      const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
-        .toISOString()
-        .slice(0, 16);
+      const [nowLocal] = useState(() => dateTimeInputValueInZone(new Date(), timeZone));
       const [draft, setDraft] = useState({
         coverage_window_id: coverageRowsForBranch[0]?.id ?? 'new',
         zone_id: coverageRowsForBranch[0]?.zone_id ?? fallbackZoneId,
@@ -1663,14 +1661,20 @@ export function BranchesModule() {
           pushToast(t('branches.window.zoneRequired'), 'warn');
           return;
         }
+        const effectiveFrom = zonedDateTimeInputToUtc(draft.effective_from, timeZone);
+        const effectiveTo = draft.effective_to ? zonedDateTimeInputToUtc(draft.effective_to, timeZone) : undefined;
+        if (!effectiveFrom || effectiveTo === null) {
+          pushToast(t('personalTime.invalid'), 'warn');
+          return;
+        }
         const priority = Number(draft.priority);
         try {
           await upsertCoverageMut.mutateAsync({
             branch_id: branch.id,
             coverage_window_id: isUpdate ? draft.coverage_window_id : undefined,
             zone_id: zoneId || undefined,
-            effective_from: new Date(draft.effective_from).toISOString(),
-            effective_to: draft.effective_to ? new Date(draft.effective_to).toISOString() : undefined,
+            effective_from: effectiveFrom,
+            effective_to: effectiveTo,
             priority: Number.isFinite(priority) ? priority : 0,
             reason: draft.reason.trim() || t('branches.window.manualUpdate'),
             metadata: {
@@ -1752,6 +1756,9 @@ export function BranchesModule() {
               value={draft.effective_to}
               onChange={(e) => setDraft((s) => ({ ...s, effective_to: e.target.value }))}
             />
+            <span style={{ gridColumn: '2' }}>
+              <OrganizationTimeNote />
+            </span>
             <label className="mono" htmlFor="coverage-window-priority">{t('branches.field.priority')}</label>
             <input
               id="coverage-window-priority"

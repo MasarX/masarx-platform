@@ -12,10 +12,16 @@ for (const state of ["rows", "other-rows", "empty"] as const) {
     const { page, scopeId, reference, excludedReference } = await strictPortalSenderSignIn(context, state);
     const accountMenu = page.getByTestId("portal-app-shell-account-menu");
     const assertSenderScope = async () => {
+      const trigger = page.getByTestId("ui-context-strip-details-trigger");
+      const details = page.getByTestId("ui-context-strip-details");
+
       await page.getByTestId("portal-app-shell-account-open").click();
-      await page.getByTestId("ui-context-strip-details-trigger").click();
+      await trigger.click();
+      await expect(details).toHaveAttribute("open", "");
       await expect(page.getByTestId("ui-context-strip-detail-scopeType")).toHaveText("sender");
-      expect((await page.getByTestId("ui-context-strip-detail-scopeId").textContent()) === scopeId).toBe(true);
+      expect(await page.getByTestId("ui-context-strip-detail-scopeId").textContent()).toBe(scopeId);
+      await trigger.click();
+      await expect(details).not.toHaveAttribute("open");
       await page.keyboard.press("Escape");
       await expect(accountMenu).toHaveCount(0);
     };

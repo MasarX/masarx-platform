@@ -1307,6 +1307,10 @@ export function RoutePlansModule() {
         [allShipmentCandidates, selectedShipmentIds, shipmentCandidates],
       );
 
+      const allCandidatesSelected = displayedShipmentCandidates.every((candidate) =>
+        selectedShipmentIds.has(candidate.shipment_id),
+      );
+
       function setPlanDate(nextDate: string) {
         setDate(nextDate);
         setSelectedShipmentIds(focusShipmentId ? new Set([focusShipmentId]) : new Set());
@@ -1498,7 +1502,21 @@ export function RoutePlansModule() {
                   <thead>
                     <tr>
                       <th>
-                        <span className="sr-only">{t('routePlans.form.colSelect')}</span>
+                        <input
+                          type="checkbox"
+                          aria-label={t('fieldOperations.routePlans.selectAll')}
+                          checked={allCandidatesSelected}
+                          onChange={() => {
+                            setFocusAutoSelectEnabled(false);
+                            setSelectedShipmentIds(
+                              new Set(
+                                allCandidatesSelected
+                                  ? []
+                                  : displayedShipmentCandidates.map((candidate) => candidate.shipment_id),
+                              ),
+                            );
+                          }}
+                        />
                       </th>
                       <th>{t('routePlans.form.colCandidate')}</th>
                       <th>{t('routePlans.form.colPromise')}</th>

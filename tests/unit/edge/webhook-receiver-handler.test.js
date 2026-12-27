@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
-const { createHmac, webcrypto } = require('crypto');
+const { createHmac, randomBytes, webcrypto } = require('crypto');
 
 const repoRoot = path.resolve(__dirname, '../../..');
 const functionsRoot = path.join(repoRoot, 'supabase/functions');
@@ -321,6 +321,57 @@ describe('gateway full entrypoint auth composition', () => {
     const response = await app.handler(new Request('http://127.0.0.1:54321/functions/v1/api-gateway/t/%zz/v1/orders'));
     expect(response.status).toBe(400);
     expect(app.calls).toEqual([]);
+  });
+
+  describe('client API keys', () => {
+    // Made at runtime: a literal key would look like a leaked one.
+    const clientKey = () => 'mxk_' + randomBytes(32).toString('hex');
+    const base = 'http://127.0.0.1:54321/functions/v1/api-gateway';
+    const call = (path, headers = {}) => new Request(base + path, { headers });
+
+    test.each(['authorization', 'x-webhook-token'])('passes the key in %s to intake and returns its answer without a provider call', async header => {
+      const key = clientKey();
+      const app = gateway(() => json({
+        action: 'respond', status: 200, headers: { 'content-type': 'application/json' },
+        body: { reference: 'ORDER-1', status: 'created' }, correlation_id: CANONICAL_ID,
+      }));
+      const response = await app.handler(call('/api/v1/shipments/ORDER-1', {
+        [header]: header === 'authorization' ? 'Bearer ' + key : key,
+      }));
+      await app.drain();
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(JSON.parse(text)).toMatchObject({ reference: 'ORDER-1', status: 'created' });
+      expect(app.calls.map(entry => new URL(entry.url).pathname)).toEqual([intake]);
+      expect(app.calls[0].body).toMatchObject({ p_token: key, p_method: 'GET', p_path: '/api/v1/shipments/ORDER-1' });
+      expect(JSON.stringify(app.logs) + text).not.toContain(key);
+    });
+
+    test.each(['path', 'query'])('refuses a key in the address (%s) before intake', async place => {
+      const key = clientKey();
+      const app = gateway(() => json({}));
+      const response = await app.handler(place === 'path'
+        ? call('/t/' + key + '/api/v1/shipments/ORDER-1')
+        : call('/api/v1/shipments/ORDER-1?token=' + key));
+      expect(response.status).toBe(401);
+      const text = await response.text();
+      expect(text).toContain('Send the API key in a header');
+      expect(app.calls).toEqual([]);
+      expect(JSON.stringify(app.logs) + text).not.toContain(key);
+    });
+
+    test('still accepts a token that staff issued in the address', async () => {
+      const app = gateway(() => json({ action: 'error', status: 404, body: { error: 'route_not_found' } }));
+      expect((await app.handler(call('/t/fixture-client-token/api/ship'))).status).toBe(404);
+      expect(app.calls).toHaveLength(1);
+    });
+
+    test('passes a refusal through', async () => {
+      const app = gateway(() => json({ action: 'error', status: 401, body: { error: 'invalid_token' } }));
+      const response = await app.handler(call('/api/v1/shipments/ORDER-1', { authorization: 'Bearer ' + clientKey() }));
+      expect(response.status).toBe(401);
+      await expect(response.json()).resolves.toMatchObject({ error: 'invalid_token' });
+    });
   });
 
   test('gateway local lifetime admission is sourced from process configuration', () => {

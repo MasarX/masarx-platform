@@ -26,7 +26,7 @@ import {
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { asNonEmptyString } from './shared';
 
-function normalizeTaskListRow(row: Record<string, unknown>): Record<string, unknown> {
+export function normalizeTaskListRow(row: Record<string, unknown>): Record<string, unknown> {
   const metadata = objectRecord(row.metadata) ?? {};
   const customerMeta = objectRecord(metadata.customer);
   const reference =

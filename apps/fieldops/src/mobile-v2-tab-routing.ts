@@ -100,6 +100,8 @@ const DETAIL_TAB_ROOTS: Readonly<Record<string, ReadonlyArray<string>>> = Object
   "mobile-loader-scan": Object.freeze(["mobile-loader-today"]),
   "mobile-loader-manifest": Object.freeze(["mobile-loader-today"]),
   "mobile-inbound-dock": Object.freeze(["mobile-loader-today"]),
+  "mobile-receiving": Object.freeze(["mobile-loader-today"]),
+  "mobile-receiving-scan": Object.freeze(["mobile-loader-today"]),
   "mobile-bay-board": Object.freeze(["mobile-loader-today"]),
   "mobile-bay-detail": Object.freeze(["mobile-loader-today", "mobile-sortation"]),
   "mobile-pickup-detail": Object.freeze(["mobile-pickups"]),

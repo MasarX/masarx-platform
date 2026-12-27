@@ -78,7 +78,8 @@ function fixture() {
     attempt.finished = true;
     state.generation += 1;
     if (args.p_secret_payload) { state.saved = args.p_secret_payload; state.refreshToken = args.p_secret_payload.refresh_token || state.refreshToken; }
-    return { data: { ok: true }, error: null };
+    // As in the database: a working connection ends only when the provider refuses the stored grant.
+    return { data: { ok: true, connection_status: args.p_status_reason === "invalid_grant" ? "reauth_required" : "ready" }, error: null };
   });
   const authenticate = jest.fn(async () => ({ client: { rpc: userRpc }, user: { id: USER }, accessToken: `header.${Buffer.from(JSON.stringify({ sub: USER, session_id: state.sessionId })).toString("base64url")}.verified`, error: null }));
   const serviceClient = jest.fn(() => ({ rpc: serviceRpc }));
@@ -319,15 +320,23 @@ test("concurrent refresh, revoked refresh, uncertainty and malformed token fail 
     const f = fixture();
     if (result) f.exchange.mockResolvedValueOnce(result); else f.exchange.mockRejectedValueOnce(new Error("private-refresh uncertain-network"));
     const response = await f.routes.refresh(post("refresh"));
-    expect(response.headers.get("location")).toContain("oauth_status=reauth_required");
+    // Was reauth_required: an uncertain answer must not end a working connection.
+    expect(response.headers.get("location")).toContain("oauth_status=unchanged");
     expect(response.headers.get("location")).not.toContain("private-refresh"); expect(f.exchange).toHaveBeenCalledTimes(1); expect(f.state.saved).toBeNull();
   }
+});
+
+test("only a refused grant asks for a new sign-in after a renewal", async () => {
+  const h = fixture(); h.exchange.mockResolvedValueOnce({ status: 400, body: { error: "invalid_grant", error_description: "private-refresh" } } as any);
+  const response = await h.routes.refresh(post("refresh", { connection_id: CONNECTION }, { accept: "application/json" }));
+  expect(response.status).toBe(409); expect(await response.json()).toEqual({ ok: false, connection_id: CONNECTION, status: "reauth_required" });
+  expect(h.serviceRpc).toHaveBeenLastCalledWith("integration_connection_oauth_finish_v1", expect.objectContaining({ p_status_reason: "invalid_grant", p_secret_payload: null }));
 });
 
 test("provider denial consumes state without echoing or exchanging provider-controlled errors", async () => {
   const h = fixture(); const auth = await h.start();
   const response = await h.callback(auth.searchParams.get("state")!, "error=private-error&error_description=attacker-controlled");
-  expect(response.headers.get("location")).toContain("oauth_status=reauth_required"); expect(response.headers.get("location")).not.toContain("private"); expect(h.exchange).not.toHaveBeenCalled();
+  expect(response.headers.get("location")).toContain("oauth_status=unchanged"); expect(response.headers.get("location")).not.toContain("private"); expect(h.exchange).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -336,6 +345,6 @@ test.each([
 ])("invalid provider token cannot be stored or echoed: %j", async (invalid) => {
   const h = fixture(); h.exchange.mockResolvedValueOnce({ status: 200, body: { ...payload, ...invalid } } as any);
   const response = await h.routes.refresh(post("refresh", { connection_id: CONNECTION }, { accept: "application/json" }));
-  expect(response.status).toBe(409); expect(await response.json()).toEqual({ ok: false, connection_id: CONNECTION, status: "reauth_required" });
+  expect(response.status).toBe(409); expect(await response.json()).toEqual({ ok: false, connection_id: CONNECTION, status: "unchanged" });
   expect(h.state.saved).toBeNull(); expect(h.exchange).toHaveBeenCalledTimes(1);
 });

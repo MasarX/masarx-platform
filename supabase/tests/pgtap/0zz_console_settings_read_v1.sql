@@ -5,7 +5,7 @@ SELECT plan(48);
 
 SELECT is((SELECT count(*) FROM public.settings_category_registry
   WHERE cardinality(console_read_capabilities) > 0),
-  52::bigint, 'all backfilled Console capabilities match a registered category');
+  53::bigint, 'all backfilled Console capabilities match a registered category');
 
 SELECT is((SELECT count(*) FROM public.settings_category_registry r
   JOIN public.settings s ON s.category = r.category AND s.scope_type = 'global' AND s.scope_id IS NULL

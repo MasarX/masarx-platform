@@ -39,6 +39,8 @@ export interface MobileV2RiderTodayScreenProps {
   readonly theme: MobileV2Theme;
   /** Display locale; picks the catalog for every label (English by default). */
   readonly locale?: string;
+  /** The route waiting for this rider's answer. */
+  readonly assignmentEntry?: React.ReactNode;
   readonly greetingName: string;
   readonly employeeId: string;
   readonly online: boolean;
@@ -107,6 +109,7 @@ export function MobileV2RiderTodayScreen(
 
   return (
     <HkScreen theme={theme} locale={props.locale} style={props.style}>
+      {props.assignmentEntry}
       <HkCard theme={theme}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", columnGap: 10 }}>
           <View style={{ flex: 1, minWidth: 0, rowGap: 5, alignItems: "flex-start" }}>

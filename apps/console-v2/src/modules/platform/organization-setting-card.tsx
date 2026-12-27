@@ -27,6 +27,7 @@ const REFUSED: Record<string, string> = {
   'organization_setting:unknown_timezone': 'refused.timeZone',
   'organization_setting:invalid_email_domain': 'domainsNeeded',
   'organization_setting:invalid_company_details': 'refused.company',
+  'tax_number:invalid': 'refused.taxNumber',
   'organization_setting:in_use': 'refused.inUse',
 };
 

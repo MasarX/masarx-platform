@@ -88,15 +88,19 @@ function diskFromMetrics(text, config, purge = false) {
   return { section: 'disk', unreadable: true };
 }
 
-// Existing WAL is already counted in disk usage. Reserve the temporary survivor copy, the new
-// persistent files, and new WAL (including full-page images and segment allocation). Keep the
-// configured cushion for a last bounded insert, catalog work, and other activity on the instance.
+// Existing WAL is already counted in disk usage. The transaction guard carries the remaining
+// rewrite budget forward between phases, so preflight must reserve the phase-one footprint that
+// guard will require before it admits the apply transaction.
 function rewriteReserve(preview, config) {
   if (!isBytes(preview?.copy_bytes) || !isBytes(preview.wal_bytes) || !isBytes(preview.wal_insert_bytes)
     || !positive(preview.wal_segment_bytes)) throw new Error('missing rewrite size or WAL readings');
-  // Keep a leaf allowance for catalog, index and receipt allocation.
+  // Keep a leaf allowance for catalog, index and receipt allocation in the total transaction budget.
   const copyLimit = preview.copy_bytes + config.purge.copyLeafOverheadBytes;
+  if (!isBytes(copyLimit)) throw new Error('invalid rewrite reserve');
   const walLimit = 2 * copyLimit + 2 * preview.wal_segment_bytes;
+  if (!isBytes(walLimit)) throw new Error('invalid rewrite reserve');
+  // Match phase one of dev-database-purge-guard.sql, where all scratch and durable files are
+  // still outstanding and no existing WAL credit has been applied.
   const reserveBytes = 2 * copyLimit + walLimit + config.purge.spillBytes + config.purge.reserveBytes;
   if (!isBytes(reserveBytes)) throw new Error('invalid rewrite reserve');
   return { copy_limit: copyLimit, wal_limit: walLimit, reserve_bytes: reserveBytes };

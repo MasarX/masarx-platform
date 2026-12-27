@@ -13,14 +13,8 @@
 //     `request_ids`). See same migration line 1586/1610.
 //   • create_pickup_wave_v1 now passes organization_id from current scope
 //     (canonical RPC requires it; empty {} payload would fail in production).
-//   • assign_pickup_wave_v1 now passes organization_id, route_run_id (the
-//     canonical pickup wave UUID), and a real driver_id picked via
-//     ReferencePicker against the drivers resource (was literal
-//     'driver_default' which the backend would reject as not-a-UUID and
-//     "driver not found"). The payload also carries a deterministic
-//     idempotency_key so repeat clicks for the same visible assignment
-//     transition cannot create duplicate pickup actions or Dispatch assignment
-//     ledger versions.
+//   • assign_pickup_wave_v1 goes through PickupAssignForm, which offers only
+//     active drivers and vehicles and approved partners (#1735).
 //   • removed unbacked "Mark as resolved" failure action (no backing RPC).
 //   • wired "Add to wave…" → opens picker and calls create_pickup_wave_v1.
 //   • wired "Reschedule pickup" → pickup_request_reschedule_v1.
@@ -34,17 +28,15 @@ import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
-import { ReferencePicker } from '@/components/ReferencePicker';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
 import {
   usePickupRequests,
   usePickupWaves,
   usePickupFailures,
-  useCompleteResourceList,
 } from '@/lib/queries';
 import { pushToast } from '@/components/toastStore';
 import { useCapability, useIdentity } from '@/lib/identity';
-import * as api from '@/lib/api';
+import { useLabelledPickupRows } from '@/lib/field-operations-queries';
 import { lookupRow } from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { englishT, fill, useI18n, useT, useTCount, type Translate } from '@/lib/i18n';
@@ -54,6 +46,7 @@ import { compactReferenceToken } from './shipment-display';
 import { useConsoleNavigator } from '@/lib/useConsoleNavigator';
 import { openShipmentContextDrawer } from '@/modules/operate/shipment-drawer';
 import { createPickupWaveStrict, type CreatePickupWaveResult } from './pickup-commands';
+import { PickupAssignForm, type PickupAssignResult } from './pickup-assign-form';
 import { PickupRescheduleForm } from './pickup-reschedule-form';
 import { CreatePickupRequestBody, type PickupRequestReadback } from './pickup-request-form';
 import { LookupChip, PhoneRow, QueueTabs } from './queue-ui';
@@ -104,6 +97,8 @@ interface PickupRequestRow extends Record<string, unknown> {
   client_reference_number?: string | null; // SSOT: pickup_requests_list_v1.client_reference_number
   requested_window_start_at: string; // SSOT: pickup_requests_list_v1.requested_window_start_at (canonical)
   requested_window_end_at?: string | null; // SSOT: pickup_requests_list_v1.requested_window_end_at (canonical)
+  sender_label?: string | null;     // SSOT: pickup_relationship_labels_v1
+  client_label?: string | null;     // SSOT: pickup_relationship_labels_v1
   box_count: number;                // SSOT: pickup_requests_list_v1.box_count (canonical)
   status: string;                   // SSOT: pickup_requests_list_v1.status (canonical)
 }
@@ -118,28 +113,17 @@ interface PickupWaveRow extends Record<string, unknown> {
   route_run_id?: string;            // SSOT: pickup_waves_list_v1.route_run_id (canonical)
   branch_id: string;                // SSOT: pickup_waves_list_v1.branch_id (uuid; display via branches join)
   driver_user_id: string;           // SSOT: pickup_waves_list_v1.driver_user_id (uuid; display via users join)
-  branch_label?: string | null;      // SSOT: optional projection label for operator display
-  driver_label?: string | null;      // SSOT: optional projection label for operator display
+  vehicle_id?: string | null;       // SSOT: pickup_waves_list_v1.vehicle_id
+  pickup_assignment?: {             // SSOT: pickup_waves_list_v1.pickup_assignment
+    assignment_mode?: string | null;
+    partner?: { partner_name?: string | null } | null;
+  } | null;
+  branch_label?: string | null;     // SSOT: pickup_relationship_labels_v1
+  driver_label?: string | null;     // SSOT: pickup_relationship_labels_v1
+  vehicle_label?: string | null;    // SSOT: pickup_relationship_labels_v1
   pickup_stop_count: number;        // SSOT: pickup_waves_list_v1.pickup_stop_count (canonical)
   total_box_count: number;          // SSOT: pickup_waves_list_v1.total_box_count (canonical)
   status: string;                   // SSOT: pickup_waves_list_v1.status (canonical)
-}
-
-// W13-2: dropped fictional `shift` per __audit__/SCHEMA-DRIFT/OPERATIONS.md §9
-// (`driver_profiles` has no `shift` column). The driver picker now renders
-// `id · vehicle_id` (both canonical: users.id + driver_profiles.current_vehicle_id)
-// instead of synthesizing a "07:00-19:00" sub-label from a removed column.
-interface DriverRow extends Record<string, unknown> {
-  id: string;                       // SSOT: users.id / driver_profiles.user_id
-  name: string;                     // SSOT: projection — resolved via users join
-  vehicle_id?: string;              // SSOT: driver_profiles.current_vehicle_id
-}
-
-interface BranchLookupRow extends Record<string, unknown> {
-  id: string;
-  name?: string | null;
-  code?: string | null;
-  slug?: string | null;
 }
 
 // W13-2: dropped fictional `retry_strategy` per __audit__/SCHEMA-DRIFT/OPERATIONS.md §10
@@ -156,21 +140,6 @@ interface PickupFailureRow extends Record<string, unknown> {
   tracking_number?: string | null;  // SSOT: pickup_failures_list_v1.tracking_number
   failure_reason: string;           // SSOT: pickup_failures_list_v1.failure_reason (canonical)
   failed_at: string;                // SSOT: pickup_failures_list_v1.failed_at (canonical)
-}
-
-interface PartyLookupRow extends Record<string, unknown> {
-  id: string;
-  name?: string | null;
-  display_name?: string | null;
-}
-
-/** Names for ids. An internal id the reader cannot resolve reads as `unnamed`; other text is already a name. */
-function usePartyLabel(resource: 'clients' | 'senders', unnamed: string): (id: unknown) => string {
-  const rows = useCompleteResourceList<PartyLookupRow>(resource).data?.rows;
-  return useMemo(() => {
-    const byId = new Map((rows ?? []).map((row) => [row.id, String(row.display_name ?? row.name ?? unnamed).trim()]));
-    return (id) => byId.get(String(id ?? '')) ?? nameOrWord(id, unnamed);
-  }, [rows, unnamed]);
 }
 
 /** The number people quote. Pickups without one show a short reference, never the full id. */
@@ -190,6 +159,8 @@ export function PickupsModule() {
   const requests = usePickupRequests<PickupRequestRow>(undefined, { enabled: canRead });
   const waves = usePickupWaves<PickupWaveRow>(undefined, { enabled: canRead });
   const failures = usePickupFailures<PickupFailureRow>(undefined, { enabled: canRead });
+  const requestRows = useLabelledPickupRows('shipment', requests.data?.rows);
+  const waveRows = useLabelledPickupRows('route', waves.data?.rows);
 
   useEffect(() => {
     if (!canRead) return;
@@ -291,10 +262,10 @@ export function PickupsModule() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {activeTab === 'requests' ? (
           <RequestsTab
-            data={requests.data}
+            data={requestRows ? { rows: requestRows } : undefined}
             loading={requests.isLoading}
             orgId={orgId}
-            waves={(waves.data?.rows ?? []) as PickupWaveRow[]}
+            waves={waveRows ?? []}
             onChanged={() => {
               requests.refetch?.();
               waves.refetch?.();
@@ -308,7 +279,7 @@ export function PickupsModule() {
         ) : null}
         {activeTab === 'waves' ? (
           <WavesTab
-            data={waves.data}
+            data={waveRows ? { rows: waveRows } : undefined}
             loading={waves.isLoading}
             orgId={orgId}
             onChanged={() => waves.refetch?.()}
@@ -390,10 +361,12 @@ function RequestsTab({
   const [waveReadback, setWaveReadback] = useState<PickupWaveReadback | null>(null);
   const phone = usePhone();
   const { fmtDateTime } = useI18n();
-  const clientLabel = usePartyLabel('clients', t('pickups.columns.unnamedClient'));
-  const senderLabel = usePartyLabel('senders', t('pickups.columns.unnamedSender'));
-  const columns: Array<DataTableColumn<PickupRequestRow>> = useMemo(
-    () => [
+  const columns: Array<DataTableColumn<PickupRequestRow>> = useMemo(() => {
+    const senderLabel = (row: PickupRequestRow) =>
+      row.sender_label || (row.sender_id ? nameOrWord(row.sender_id, t('pickups.columns.unnamedSender')) : '');
+    const clientLabel = (row: PickupRequestRow) =>
+      row.client_label || (row.client_id ? nameOrWord(row.client_id, t('pickups.columns.unnamedClient')) : '');
+    return [
       // W17-3: column keys aligned to canonical pickup_requests_list_v1 columns.
       {
         key: 'shipment_id',
@@ -405,7 +378,7 @@ function RequestsTab({
         searchText: (row) => pickupReference(row, t),
         render: (_raw, row) => phone ? (
           <PhoneRow
-            title={<bdi>{senderLabel(row.sender_id) || clientLabel(row.client_id)}</bdi>}
+            title={<bdi>{senderLabel(row) || clientLabel(row)}</bdi>}
             sub={<><bdi className="mono">{pickupReference(row, t)}</bdi> · {tCount('pickups.boxCount', row.box_count ?? 0)}</>}
             side={
               <>
@@ -423,16 +396,16 @@ function RequestsTab({
         label: t('pickups.columns.sender'),
         sortable: true,
         filterable: true,
-        searchText: (row) => senderLabel(row.sender_id),
-        render: (raw) => (raw ? <bdi>{senderLabel(raw)}</bdi> : '—'),
+        searchText: (row) => senderLabel(row),
+        render: (_raw, row) => (senderLabel(row) ? <bdi>{senderLabel(row)}</bdi> : '—'),
       },
       {
         key: 'client_id',
         label: t('pickups.columns.client'),
         sortable: true,
         filterable: true,
-        searchText: (row) => clientLabel(row.client_id),
-        render: (raw) => (raw ? <bdi>{clientLabel(raw)}</bdi> : '—'),
+        searchText: (row) => clientLabel(row),
+        render: (_raw, row) => (clientLabel(row) ? <bdi>{clientLabel(row)}</bdi> : '—'),
       },
       { key: 'requested_window_start_at', label: t('pickups.columns.expected'), format: 'datetime', sortable: true },
       { key: 'box_count', label: t('pickups.columns.packages'), align: 'right', type: 'number', sortable: true },
@@ -443,9 +416,8 @@ function RequestsTab({
         filterable: true,
         lookup: 'pickup_request_status',
       },
-    ],
-    [t, tCount, fmtDateTime, phone, clientLabel, senderLabel],
-  );
+    ];
+  }, [t, tCount, fmtDateTime, phone]);
 
   function openAddToWavePicker(rs: PickupRequestRow[]) {
     // W71-Operate (Cycle F-R-11) closure — assignable-wave gate resolves
@@ -640,7 +612,7 @@ function AddToWaveBody({
                 style={{ marginInlineEnd: '8px' }}
               />
               <strong>{label}</strong>
-              <bdi style={{ marginInlineStart: '8px' }}>{waveBranchLabel(w, undefined, t)}</bdi>
+              <bdi style={{ marginInlineStart: '8px' }}>{waveBranchLabel(w, t)}</bdi>
               <span className="mono" style={{ marginInlineStart: '8px', color: 'var(--ink-3)' }}>{fill(tCount('pickups.addToWave.waveCounts', w.pickup_stop_count), { packages: tCount('pickups.addToWave.packageCount', w.total_box_count) })}</span>
             </label>
           );
@@ -702,40 +674,16 @@ function waveDisplayLabel(w: PickupWaveRow, t: Translate = englishT): string {
   return waveReferenceLabel(w.route_run_id || w.id, t);
 }
 
-function branchLabelMap(rows: BranchLookupRow[]): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const branch of rows) {
-    const label = String(branch.name ?? branch.code ?? branch.id).trim();
-    for (const key of [branch.id, branch.code, branch.slug]) {
-      const token = String(key ?? '').trim();
-      if (!token) continue;
-      map.set(token, label);
-      map.set(token.toUpperCase(), label);
-      map.set(token.toLowerCase(), label);
-    }
-  }
-  return map;
+function waveBranchLabel(w: PickupWaveRow, t: Translate): string {
+  if (w.branch_label) return w.branch_label;
+  return w.branch_id ? nameOrWord(w.branch_id, t('pickups.waves.unnamedHub')) : t('pickups.waves.unassignedHub');
 }
 
-function waveBranchLabel(w: PickupWaveRow, branchLabelById?: Map<string, string>, t: Translate = englishT): string {
-  const projected = String(w.branch_label ?? '').trim();
-  if (projected) return projected;
-  const branchId = String(w.branch_id ?? '').trim();
-  if (!branchId) return t('pickups.waves.unassignedHub');
-  return branchLabelById?.get(branchId) ?? branchLabelById?.get(branchId.toUpperCase()) ?? branchLabelById?.get(branchId.toLowerCase()) ?? nameOrWord(branchId, t('pickups.waves.unnamedHub'));
+/** Who has the wave: our driver, or the partner it was given to. */
+function waveDriverLabel(w: PickupWaveRow, t: Translate): string {
+  if (w.driver_user_id) return w.driver_label || nameOrWord(w.driver_user_id, t('pickups.waves.unnamedDriver'));
+  return w.pickup_assignment?.partner?.partner_name || t('pickups.waves.unassigned');
 }
-
-function waveDriverLabel(w: PickupWaveRow, driverLabelById?: Map<string, string>, t: Translate = englishT): string {
-  if (!w.driver_user_id) return t('pickups.waves.unassigned');
-  return w.driver_label || driverLabelById?.get(w.driver_user_id) || nameOrWord(w.driver_user_id, t('pickups.waves.unnamedDriver'));
-}
-
-// Picker target for assign_pickup_wave_v1: either a single wave or a list of
-// waves (bulk). The picker resolves a real driver UUID via ReferencePicker
-// against the drivers resource and the assign call passes the canonical
-// payload `{ organization_id, route_run_id, driver_user_id, idempotency_key }`
-// per migration 202603191130_pickup_batch2_foundation_v1.sql lines 1940-1985.
-type AssignTarget = { kind: 'single'; wave: PickupWaveRow } | { kind: 'bulk'; waves: PickupWaveRow[] };
 
 function WavesTab({
   data,
@@ -747,27 +695,20 @@ function WavesTab({
   data: ListShape<PickupWaveRow> | undefined;
   loading: boolean;
   orgId: string | null;
-  onChanged: () => void;
+  onChanged: () => void | Promise<unknown>;
   drawer: ReturnType<typeof useDrawer>;
 }) {
   const t = useT();
   const tCount = useTCount();
-  const driversQuery = useCompleteResourceList<DriverRow>('drivers');
-  const drivers = (driversQuery.data?.rows ?? []) as DriverRow[];
-  const branchesQuery = useCompleteResourceList<BranchLookupRow>('branches');
-  const branches = (branchesQuery.data?.rows ?? []) as BranchLookupRow[];
-  const branchLabelById = useMemo(() => branchLabelMap(branches), [branches]);
-  const driverLabelById = useMemo(() => new Map(drivers.map((driver) => [driver.id, driver.name])), [drivers]);
   const waveRows = useMemo(
     () =>
       (data?.rows ?? []).map((wave) => ({
         ...wave,
-        branch_label: waveBranchLabel(wave, branchLabelById, t),
-        driver_label: waveDriverLabel(wave, driverLabelById, t),
+        branch_label: waveBranchLabel(wave, t),
+        driver_label: waveDriverLabel(wave, t),
       })),
-    [data?.rows, branchLabelById, driverLabelById, t],
+    [data?.rows, t],
   );
-  const [assignTarget, setAssignTarget] = useState<AssignTarget | null>(null);
   const [assignmentReadback, setAssignmentReadback] = useState<PickupWaveReadback | null>(null);
   const phone = usePhone();
 
@@ -807,83 +748,42 @@ function WavesTab({
     [t, tCount, phone],
   );
 
-  // Canonical assign payload per migration 202603191130 line 1940-1985.
-  // Requires: route_run_id + organization_id (server cross-checks) +
-  // driver_user_id (must resolve to an active user UUID, not a literal) and a
-  // deterministic idempotency_key for the visible assignment transition.
-  async function applyAssign(wave: PickupWaveRow, driverId: string) {
-    if (!orgId) {
-      pushToast(t('pickups.toast.tenantRequiredAssign'), 'warn');
-      return null;
-    }
-    const routeRunId = wave.route_run_id;
-    if (!routeRunId) {
-      // W17-3: display label is now derived from route_run_id (canonical).
-      pushToast(fill(t('pickups.toast.noRouteRun'), { wave: waveDisplayLabel(wave, t) }), 'warn');
-      return null;
-    }
-    if (wave.driver_user_id === driverId) {
-      pushToast(fill(t('pickups.toast.alreadyAssigned'), { wave: waveDisplayLabel(wave, t), driver: driverLabelById.get(driverId) ?? t('pickups.toast.selectedDriver') }), 'good');
-      return null;
-    }
-    const fromDriver = wave.driver_user_id || 'unassigned';
-    return api.assign_pickup_wave_v1(routeRunId, {
-      organization_id: orgId,
-      route_run_id: routeRunId,
-      driver_user_id: driverId,
-      idempotency_key: `console-v2:pickup-wave-assign:${orgId}:${routeRunId}:${fromDriver}:${driverId}`,
+  function openAssign(waves: PickupWaveRow[]) {
+    const [first] = waves;
+    if (!first) return;
+    const one = waves.length === 1;
+    drawer.open({
+      title: one
+        ? fill(t('pickups.waves.assignTitle'), { wave: waveDisplayLabel(first, t) })
+        : tCount('pickups.waves.assignTitleBulk', waves.length),
+      body: (
+        <PickupAssignForm
+          key={waves.map((wave) => wave.id).join()}
+          waves={waves}
+          orgId={orgId}
+          onAssigned={onChanged}
+          onCancel={drawer.close}
+          onDone={(result: PickupAssignResult) => {
+            drawer.close();
+            pushToast(fill(t('fieldOperations.assign.done'), { name: result.ownerLabel }), 'good');
+            setAssignmentReadback({
+              title: t('pickups.waves.assignmentStatus'),
+              waveId: one ? waveReferenceLabel(result.waveId, t) : tCount('pickups.waves.count', result.count),
+              waveCount: result.count,
+              driverLabel: result.ownerLabel,
+              rpc: 'assign_pickup_wave_v1',
+              source: one ? 'wave_assign_driver' : 'wave_bulk_assign_driver',
+              result: t('fieldOperations.assign.confirmed'),
+              refreshedAt: new Date().toISOString(),
+            });
+          }}
+        />
+      ),
     });
   }
 
-  async function handlePickedDriver(driverId: string) {
-    if (!assignTarget) return;
-    if (assignTarget.kind === 'single') {
-      const w = assignTarget.wave;
-      const result = await applyAssign(w, driverId);
-      if (result) {
-        await onChanged();
-        setAssignmentReadback({
-          title: t('pickups.waves.assignmentStatus'),
-          waveId: waveReferenceLabel(result.wave_id, t),
-          waveCount: 1,
-          driverLabel: driverLabelById.get(driverId) ?? t('pickups.toast.selectedDriver'),
-          rpc: 'assign_pickup_wave_v1',
-          source: 'wave_assign_driver',
-          result: t('pickups.waves.confirmed'),
-          refreshedAt: new Date().toISOString(),
-        });
-        // W17-3: derive display label from canonical route_run_id.
-        pushToast(fill(t('pickups.toast.assigned'), { wave: waveDisplayLabel(w, t), driver: driverLabelById.get(driverId) ?? t('pickups.toast.assignedDriver') }), 'good');
-        drawer.close();
-      }
-    } else {
-      const ws = assignTarget.waves;
-      let okCount = 0;
-      for (const w of ws) {
-        const result = await applyAssign(w, driverId);
-        if (result) okCount++;
-      }
-      if (okCount > 0) {
-        await onChanged();
-        setAssignmentReadback({
-          title: t('pickups.waves.assignmentStatus'),
-          waveId: tCount('pickups.waves.count', okCount),
-          waveCount: okCount,
-          driverLabel: driverLabelById.get(driverId) ?? t('pickups.toast.selectedDriver'),
-          rpc: 'assign_pickup_wave_v1',
-          source: 'wave_bulk_assign_driver',
-          result: t('pickups.waves.confirmed'),
-          refreshedAt: new Date().toISOString(),
-        });
-      }
-      pushToast(fill(t('pickups.toast.bulkAssigned'), { ok: okCount, total: ws.length, driver: driverLabelById.get(driverId) ?? t('pickups.toast.assignedDriver') }), 'good');
-    }
-    setAssignTarget(null);
-  }
-
   function openWaveDetail(w: PickupWaveRow) {
-    const hubLabel = waveBranchLabel(w, branchLabelById, t);
-    const driverLabel = waveDriverLabel(w, driverLabelById, t);
+    const hubLabel = waveBranchLabel(w, t);
     drawer.open({
       // W17-3: title resolves canonical branch_id chip (display via branches join
       // is deferred to G1 paired registry projection).
@@ -896,7 +796,8 @@ function WavesTab({
             <Kv k={t('pickups.columns.wave')} v={<span className="mono">{waveDisplayLabel(w, t)}</span>} />
             <Kv k={t('pickups.waves.routeRun')} v={<bdi className="mono">{formatRunDisplayId(w.route_run_id) || '—'}</bdi>} />
             <Kv k={t('pickups.columns.hub')} v={<bdi>{hubLabel}</bdi>} />
-            <Kv k={t('pickups.columns.driver')} v={w.driver_user_id ? <bdi>{driverLabel}</bdi> : <span className="state__hint">{t('pickups.waves.unassigned')}</span>} />
+            <Kv k={t('pickups.columns.driver')} v={<bdi>{waveDriverLabel(w, t)}</bdi>} />
+            {w.vehicle_label ? <Kv k={t('fieldOperations.assign.vehicle')} v={<bdi>{w.vehicle_label}</bdi>} /> : null}
             <Kv k={t('pickups.columns.requests')} v={String(w.pickup_stop_count)} />
             <Kv k={t('pickups.columns.packages')} v={String(w.total_box_count)} />
             <Kv k={t('pickups.columns.status')} v={<LookupChip category="pickup_wave_status" value={w.status} />} />
@@ -914,7 +815,7 @@ function WavesTab({
             iconName="user"
             kind="primary"
             capability={CAP.FLEET_WRITE}
-            onClick={() => setAssignTarget({ kind: 'single', wave: w })}
+            onClick={() => openAssign([w])}
           />
         </div>
       ),
@@ -937,7 +838,7 @@ function WavesTab({
             icon: 'user',
             kind: 'primary',
             capability: CAP.FLEET_WRITE,
-            onClick: (r) => setAssignTarget({ kind: 'single', wave: r }),
+            onClick: (r) => openAssign([r]),
           },
           { label: t('pickups.waves.openDetail'), icon: 'eye', onClick: openWaveDetail },
         ]}
@@ -947,37 +848,9 @@ function WavesTab({
             icon: 'user',
             kind: 'primary',
             capability: CAP.FLEET_WRITE,
-            onClick: (rs) => setAssignTarget({ kind: 'bulk', waves: rs }),
+            onClick: openAssign,
           },
         ]}
-      />
-      <ReferencePicker
-        open={assignTarget != null}
-        title={
-          assignTarget?.kind === 'single'
-            // W17-3: derive display label from canonical route_run_id.
-            ? fill(t('pickups.waves.assignTitle'), { wave: waveDisplayLabel(assignTarget.wave, t) })
-            : assignTarget?.kind === 'bulk'
-              ? tCount('pickups.waves.assignTitleBulk', assignTarget.waves.length)
-              : t('pickups.waves.assignDriver')
-        }
-        source={{
-          kind: 'reference',
-          items: drivers as unknown as Array<Record<string, unknown>>,
-          display: (r) => (r as DriverRow).name,
-          value: (r) => (r as DriverRow).id,
-          sub: (r) => {
-            // W13-2: keep the picker subtitle operator-facing while the
-            // selected value remains the canonical driver UUID.
-            const d = r as DriverRow;
-            return d.vehicle_id ? t('pickups.waves.vehicleAssigned') : t('pickups.waves.noVehicle');
-          },
-          section: t('pickups.waves.driversSection'),
-        }}
-        onClose={() => setAssignTarget(null)}
-        onPick={(val) => {
-          if (typeof val === 'string') void handlePickedDriver(val);
-        }}
       />
     </>
   );

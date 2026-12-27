@@ -1,0 +1,66 @@
+// مفاتيح الربط التي ينشئها العملاء لأنظمتهم.
+import type { CatalogShape } from '@/lib/i18n-catalog';
+import type English from '../en/client-api-keys';
+
+const messages: CatalogShape<typeof English> = {
+  clientApiKeys: {
+    tab: 'مفاتيح العملاء',
+    action: 'مفاتيح الربط',
+    title: 'مفاتيح الربط لدى {name}',
+    chooseOrganization: 'اختر مؤسسة لعرض مفاتيح عملائها.',
+    allowed: 'يستطيع العملاء إنشاء مفاتيح ربط خاصة بهم',
+    allowedOne: 'يستطيع هذا العميل إنشاء مفاتيح ربط خاصة به',
+    on: 'مفعّل',
+    off: 'متوقف',
+    turnOn: 'تفعيل',
+    turnOff: 'إيقاف',
+    turnOnAsk:
+      'سيتمكن مسؤولو العملاء من إنشاء مفاتيح تنشئ الشحنات وتقرأ حالتها، وتعود المفاتيح السابقة إلى العمل.',
+    turnOffAsk: 'تتوقف المفاتيح المستخدمة فورًا، وتعود إلى العمل إذا فعّلت الخدمة من جديد.',
+    follow: 'اتباع خيار المؤسسة',
+    ownSettings: 'عملاء لهم خيار خاص: {count}، ولا يتأثرون بهذا المفتاح.',
+    changed: 'تم الحفظ.',
+    failed: 'لم تنجح العملية. حاول مرة أخرى.',
+    latest: 'يظهر أحدث {count} فقط.',
+    none: 'لم ينشئ أي عميل مفتاحًا بعد.',
+    name: 'الاسم',
+    client: 'العميل',
+    sender: 'المرسل',
+    anySender: 'كل المرسلين',
+    state: 'الحالة',
+    working: 'يعمل',
+    replaced: 'قيد الاستبدال',
+    notWorking: 'لا يعمل',
+    problems: {
+      stopped: 'تم إيقافه.',
+      ended: 'انتهت مدته.',
+      organization: 'المؤسسة غير نشطة.',
+      off: 'مفاتيح الربط متوقفة.',
+      client: 'العميل غير نشط.',
+      sender: 'مرسله غير نشط.',
+      owner: 'من أنشأه لم يعد يملك صلاحية إدارة المفاتيح.',
+    },
+    rights: 'ما يسمح به',
+    rightNames: { shipments_create: 'إنشاء الشحنات', shipments_read: 'قراءة حالة الشحنات' },
+    and: '، ',
+    starts: 'يبدأ بـ',
+    lastUsed: 'آخر استخدام',
+    neverUsed: 'لم يُستخدم بعد',
+    until: 'يعمل حتى',
+    noEnd: 'بلا تاريخ انتهاء',
+    created: 'تاريخ الإنشاء',
+    by: 'أنشأه',
+    limit: 'الطلبات في الساعة',
+    stop: 'إيقاف المفتاح',
+    stopAsk: 'يفقد نظام العميل الوصول فورًا، ولا يمكن التراجع عن ذلك.',
+    reason: 'السبب (اختياري)',
+    stopped: 'تم إيقاف المفتاح.',
+    cancel: 'إلغاء',
+    refusals: {
+      not_allowed: 'لا يتيح لك دورك ذلك.',
+      reason_too_long: 'اكتب سببًا أقصر.',
+    },
+  },
+};
+
+export default messages;

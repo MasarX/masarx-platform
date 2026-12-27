@@ -12,6 +12,7 @@ import { ActionButton, ActionLink, Blank, Card, Field, fieldClasses, Icon, Notic
 import { useFormat, usePortal, type Row } from "../../../../_kit/client";
 import { text } from "../../../_parts/resource-spec";
 import { fromZonedInput } from "../../../_parts/zoned";
+import { TypedTimeNote } from "../../../../_kit/typed-time-note";
 
 const TEST_ID = "portal-warehouse-transfer-manifest-create";
 /** Shipments looked up at the same time when a list is pasted. */
@@ -238,6 +239,7 @@ export function NewTransfer({ returnTo, code }: { returnTo: string | null; code:
             <Field htmlFor="transfer-arrives" label={t("arrives")} optional={f("optional")} error={problemFor("order")}>
               <input type="datetime-local" min={form.leaves || undefined} className={fieldClasses} value={form.arrives} onChange={(event) => set({ arrives: event.target.value })} data-testid={`${TEST_ID}-planned-receive-at`} />
             </Field>
+            <TypedTimeNote className="sm:col-span-2" />
             <Field htmlFor="transfer-number" label={f("number")} hint={f("numberHint")} error={problemFor("number")}>
               <input className={`${fieldClasses} font-mono`} dir="ltr" autoComplete="off" value={form.code} onChange={(event) => set({ code: event.target.value })} data-testid={`${TEST_ID}-transfer-code`} />
             </Field>

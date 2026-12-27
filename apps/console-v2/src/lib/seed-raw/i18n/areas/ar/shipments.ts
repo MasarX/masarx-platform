@@ -113,8 +113,6 @@ const messages: CatalogShape<typeof English> = {
       someEvidenceStreamsAreHidden: 'بعض مصادر الأدلة مخفية بسبب الصلاحيات، لكن الإثبات المتاح ما زال معروضًا.',
       someEvidenceStreamsAreUnavailable: 'بعض مصادر الأدلة غير متاحة: {message}',
       artifacts: 'الملفات',
-      copyId: 'نسخ المعرّف',
-      artifactIdCopied: 'تم نسخ معرّف الملف',
       noProofEvidenceRowsFound: 'لم يُعثر على صفوف أدلة إثبات.',
       notCaptured: 'لم يُلتقط',
       noArtifactBundle: 'لا توجد حزمة ملفات',
@@ -593,8 +591,6 @@ const messages: CatalogShape<typeof English> = {
       setupIncomplete: 'لم يُضبط مزوّد الخدمة أو قالب الرسالة لهذه القناة.',
       messageQueuedForDelivery: 'أُضيفت الرسالة إلى قائمة الإرسال عبر {channel}.',
       messageCouldNotBeQueued: 'تعذرت إضافة الرسالة إلى قائمة الإرسال. حاول مرة أخرى.',
-      template: 'القالب',
-      noCommsAttemptsRecorded: 'لم تُرسل أي رسائل بعد.',
     },
     labels: {
       labelStatusRefreshed: 'حُدّثت حالة الملصق',

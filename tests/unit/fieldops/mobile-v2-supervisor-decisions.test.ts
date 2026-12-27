@@ -8,6 +8,7 @@ import {
   type MobileV2SupervisorItem,
   type MobileV2SupervisorScreenProps,
 } from "../../../apps/fieldops/src/mobile-v2-supervisor-screen";
+import { localizeMobileV2SupervisorDetail } from "../../../apps/fieldops/src/mobile-v2-server-text";
 import { MOBILE_V2_THEMES } from "../../../apps/fieldops/src/mobile-v2-themes";
 
 jest.mock("react-native", () => ({
@@ -176,4 +177,18 @@ test("formats the queue age with Arabic-Indic digits", () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+// The queue read builds its detail in English with codes (20261205155500_fieldops_supervisor_decisions_v1.sql).
+test.each([
+  ["run:1", "Route run awaiting review · pending_review · 2026-12-25", "Route waiting for review · Friday 25 December", "مسار بانتظار المراجعة · الجمعة، ٢٥ ديسمبر"],
+  ["run:1", "Route run awaiting review · pending_review", "Route waiting for review", "مسار بانتظار المراجعة"],
+  ["incident:1", "collision · severity high · Hit a pole · no injury", "Accident · Severity: High · Hit a pole · no injury", "حادث"],
+  ["incident:1", "severity med", "Severity: Medium", "الخطورة: "],
+  ["incident:1", "tenant_type_7 · severity low", "Severity: Low", "الخطورة: "],
+])("shows the detail of %s %j in the display language", (id, detail, english, arabic) => {
+  expect(localizeMobileV2SupervisorDetail({ id, detail }, "en")).toBe(english);
+  const shown = localizeMobileV2SupervisorDetail({ id, detail }, "ar-SA");
+  expect(shown).toContain(arabic);
+  expect(shown).not.toMatch(/severity|awaiting|pending_review|tenant_type|collision/);
 });

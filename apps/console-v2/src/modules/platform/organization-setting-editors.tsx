@@ -2,6 +2,7 @@
 // shows it as fields and returns the value to store, or null while it is not valid.
 import { useId, type ReactNode } from 'react';
 import { useI18n } from '@/lib/i18n';
+import { useTaxNumberHint } from '@/lib/invoice-tax-queries';
 import { useResolveSettings } from '@/lib/queries';
 import { isRecord } from './setting-labels';
 
@@ -228,6 +229,7 @@ const company: OrganizationSettingEditor = {
   },
   Fields: function CompanyFields({ draft, onChange }) {
     const { t } = useI18n();
+    const taxHint = useTaxNumberHint(draft.tax_number);
     return COMPANY_FIELDS.map(([key, limit]) => {
       const invalid = companyFieldInvalid(key, (draft[key] ?? '').trim());
       return (
@@ -238,7 +240,9 @@ const company: OrganizationSettingEditor = {
           hint={
             invalid
               ? t(`platformOrganizationSettings.${key === 'website' ? 'websiteNeeded' : 'emailNeeded'}`)
-              : undefined
+              : key === 'tax_number'
+                ? (taxHint ?? undefined)
+                : undefined
           }
         >
           {(field) => (

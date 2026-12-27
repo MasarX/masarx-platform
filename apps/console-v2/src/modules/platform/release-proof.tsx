@@ -8,7 +8,7 @@ import { StateView } from '@/components/StateView';
 import { CAP } from '@/lib/capabilities';
 import { useDrawer } from '@/hooks/useOverlay';
 import { fillNodes, useI18n, type Translate } from '@/lib/i18n';
-import { useCapability } from '@/lib/identity';
+import { useCapability, useIdentity } from '@/lib/identity';
 import { useResourceList } from '@/lib/queries';
 import { ToolFacts, ToolTabPanel, ToolTabs } from './tool-tabs';
 
@@ -207,7 +207,8 @@ function ProofPanel({ row }: { row: ReleaseDeployProofRow }) {
 
 export function ReleaseProofModule() {
   const { t, fmtNumber } = useI18n();
-  const canRead = useCapability(CAP.SETTINGS_READ);
+  const isStaff = useIdentity().isPlatformUser();
+  const canRead = useCapability(CAP.SETTINGS_READ) && isStaff;
   const proofQuery = useResourceList<ReleaseDeployProofRow>(
     'release_deploy_proof_governance',
     { sort: { key: 'surface_id', dir: 'asc' }, page_size: 1000 },
@@ -276,7 +277,7 @@ export function ReleaseProofModule() {
         <StateView
           kind="denied"
           capability={CAP.SETTINGS_READ}
-          hint={t('platformReleaseProof.page.deniedHint')}
+          hint={t(isStaff ? 'platformReleaseProof.page.deniedHint' : 'saasBilling.admin.staffOnly')}
         />
       </div>
     );

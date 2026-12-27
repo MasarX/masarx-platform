@@ -48,7 +48,11 @@ export function buildRouteBreadcrumbs(pathname: string, t: Translate = translate
   const normalized = trimTrailingSlashes(path) || '/';
   if (normalized === '/') return [{ label: title('/'), to: '/' }];
 
-  const leafPath = (normalized in ROUTE_TITLES ? normalized : null) as RoutePath | null;
+  // Each list under All records names itself in the page header; the trail leads back to the index.
+  const recordsList = normalized.startsWith('/platform/records/');
+  const leafPath = (
+    recordsList ? '/platform/records' : normalized in ROUTE_TITLES ? normalized : null
+  ) as RoutePath | null;
   const [, domainSegment = ''] = normalized.split('/');
   const effectiveDomainSegment = domainSegmentForRoute(normalized, domainSegment);
   const domainRoute = ROUTE_DOMAIN_FALLBACKS[effectiveDomainSegment as keyof typeof ROUTE_DOMAIN_FALLBACKS];
@@ -67,7 +71,7 @@ export function buildRouteBreadcrumbs(pathname: string, t: Translate = translate
     ? title(leafPath)
     : fill(t('routes.unknownPage'), { segment: titleizeSegment(segments[segments.length - 1] ?? normalized) });
   if (breadcrumbs[breadcrumbs.length - 1]?.label !== leafLabel) {
-    breadcrumbs.push({ label: leafLabel });
+    breadcrumbs.push({ label: leafLabel, ...(recordsList && { to: '/platform/records' }) });
   }
 
   return breadcrumbs;

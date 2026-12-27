@@ -1,0 +1,46 @@
+// Adding a task by hand on the review queue and putting a task back in its queue.
+const messages = {
+  manualTasks: {
+    newTask: 'New task',
+    intro: 'Add work for your team that no workflow creates.',
+    title: 'Title',
+    note: 'What needs to be done',
+    type: 'Type',
+    queue: 'Queue',
+    reference: 'Reference',
+    referenceHint: 'A tracking number, vehicle or other name people will search for.',
+    priority: 'Priority',
+    priorities: { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' },
+    due: 'Due',
+    dueHint: 'Leave empty to use the usual time for this type.',
+    assignee: 'Assign to',
+    nobody: 'Nobody yet',
+    usualQueue: 'The usual queue for this type',
+    optional: '{label} (optional)',
+    create: 'Create task',
+    created: 'Task created',
+    noTypes: 'No task type can be added by hand',
+    noTypesHint: 'An administrator can allow one in the task type settings.',
+    returnToQueue: 'Return to queue',
+    returnTitle: 'Return this task to its queue?',
+    returnBody: '{person} will no longer own it. Anyone on the team can pick it up.',
+    returned: 'Task returned to its queue',
+    openWithdrawals: 'Answer in driver withdrawals',
+    cancel: 'Cancel',
+    errors: {
+      forbidden: 'You do not have permission to change tasks.',
+      failed: 'The task could not be saved. Try again.',
+      returnFailed: 'The task could not be returned. It may have changed, so check it and try again.',
+      manual_task_type_not_allowed: 'This type can no longer be added by hand. Pick another one.',
+      manual_task_subject_invalid: 'Write a title of up to 200 characters.',
+      manual_task_text_too_long: 'The note or the reference is too long.',
+      manual_task_queue_not_allowed: 'This queue is not available. Pick another one.',
+      manual_task_assignee_forbidden: 'This person cannot take tasks here. Pick someone else.',
+      manual_task_due_in_past: 'The due time has passed. Pick a later one.',
+      manual_task_idempotency_conflict:
+        'This task was already created with other details. Close the form and check the queue.',
+    },
+  },
+};
+
+export default messages;

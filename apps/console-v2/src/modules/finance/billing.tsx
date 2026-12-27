@@ -60,6 +60,7 @@ import { agingBucket, formatDueDays } from './_matcher';
 import { SeamLine } from './_shared';
 import { financeLabel, humanizeCode } from './_labels';
 import { FinanceTabs } from './_tabs';
+import { InvoiceDocumentTab } from './_invoice-document';
 import { promiseState, waitingLabel } from './_time';
 import { formatDateTimeRange } from '@masarx/ui/pickup-operations-utils';
 import { getLookups } from '@/lib/api';
@@ -453,13 +454,14 @@ function resolveEventTone(eventType: string): TimelineTone {
 }
 
 // Drawer tabs — order matches the UX brief.
-type TabId = 'lines' | 'usage' | 'timeline' | 'subscription' | 'agreement';
+type TabId = 'document' | 'lines' | 'usage' | 'timeline' | 'subscription' | 'agreement';
 const TABS: ReadonlyArray<{ id: TabId; labelKey: string }> = [
   { id: 'lines', labelKey: 'billing.tabs.lines' },
   { id: 'usage', labelKey: 'billing.tabs.usage' },
   { id: 'timeline', labelKey: 'billing.tabs.timeline' },
   { id: 'subscription', labelKey: 'billing.tabs.subscription' },
   { id: 'agreement', labelKey: 'billing.tabs.agreement' },
+  { id: 'document', labelKey: 'invoiceTax.tab' },
 ];
 
 // Helper: canonical "is the invoice past its due date" check.
@@ -1743,6 +1745,7 @@ function BillingDrawerBody({
         {tab === 'agreement' ? (
           <AgreementTab agreement={agreement} terms={terms} />
         ) : null}
+        {tab === 'document' ? <InvoiceDocumentTab invoiceId={invoice.id} status={String(invoice.status)} /> : null}
       </div>
     </div>
   );

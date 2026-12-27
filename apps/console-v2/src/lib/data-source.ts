@@ -5233,6 +5233,11 @@ const buildSeedResourceMap = (): ResourceMap => ({
   baskets: seed.baskets,
   basket_items: seed.basket_items,
   basket_transitions: seed.basket_transitions,
+  mis_sort_exceptions: seed.mis_sort_exceptions,
+  wrong_zone_exceptions: ((seed.mis_sort_exceptions ?? []) as ResourceRow[]).filter(
+    (row) => (row as Record<string, unknown>).exception_reason === 'wrong_zone',
+  ),
+  customer_shipment_changes: seed.customer_shipment_changes,
   tasks: seed.tasks,
   // CLAIM-OPERATIONS-WIRING (Phase C1) — registry-driven read seams that the
   // operator surface previously read from `api.seed.*` directly. Mapping these
@@ -5301,6 +5306,13 @@ const buildSeedResourceMap = (): ResourceMap => ({
   operation_templates: _operationTemplatesCatalog(),
   integration_plugins: seed.integration_plugins,
   integration_plugin_versions: seed.integration_plugin_versions,
+  automation_asset_listings: seed.automation_asset_listings,
+  automation_asset_listing_versions: seed.automation_asset_listing_versions,
+  automation_asset_reviews: seed.automation_asset_reviews,
+  automation_asset_installs: seed.automation_asset_installs,
+  automation_asset_install_variables: seed.automation_asset_install_variables,
+  automation_asset_install_bindings: seed.automation_asset_install_bindings,
+  integration_connections: seed.integration_connections,
   // W27 — paired projection views for INTEGRATIONS:
   //   • public.v_webhook_source_directory          (supabase/migrations/202604302500_v_webhook_source_directory.sql)
   //   • public.v_webhook_inbox_directory           (supabase/migrations/202604302510_v_webhook_inbox_directory.sql)
@@ -5366,6 +5378,9 @@ const buildSeedResourceMap = (): ResourceMap => ({
   label_template_directory: _projectLabelTemplateDirectory(),
   import_job_directory: _projectImportJobDirectory(),
   domain_events: seed.domain_events,
+  token_rotation_requests: seed.token_rotation_requests,
+  requests: seed.requests,
+  workflow_trigger_fires: seed.workflow_trigger_fires,
   // Wave 6 — INSIGHTS audit reconciliation. Canonical ledger SSOT is
   // public.audit_table_changes (supabase/migrations/202512011211_audit_table_changes.sql).
   //
@@ -5682,6 +5697,8 @@ const buildSeedResourceMap = (): ResourceMap => ({
   marketplace_offers: seed.marketplace_offers,
   marketplace_awards: seed.marketplace_awards,
   marketplace_contracts: seed.marketplace_contracts,
+  marketplace_work_packages: seed.marketplace_work_packages,
+  marketplace_settlement_batches: seed.marketplace_settlement_batches,
   marketplace_requests: seed.marketplace_requests,
   marketplace_request_items: seed.marketplace_request_items,
   marketplace_request_kinds: seed.marketplace_request_kinds,
@@ -5694,7 +5711,7 @@ const buildSeedResourceMap = (): ResourceMap => ({
   // the participant drawer / reputation drawer consume the full graph instead
   // of the flat single-row shape that earlier audits flagged on
   // MarketplaceParticipantRow. Capability gate stays `marketplace.read` for
-  // SELECT and `marketplace.write` for review actions; production swap is a
+  // SELECT and `marketplace_participants.write` for review actions; production swap is a
   // single getSupabaseClient() branch flip in `ui_list_resource_v1`.
   marketplace_participant_profiles: seed.marketplace_participant_profiles,
   marketplace_participant_memberships: seed.marketplace_participant_memberships,

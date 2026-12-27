@@ -1115,7 +1115,7 @@ test.each([false, true])('reports pending dispatcher sign-in on timeout with pas
   }
 });
 
-test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed during grant', 'failed read', 'failed logout'])
+test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed during grant', 'failed read', 'failed list', 'failed logout'])
 ('enforces the dispatcher browser boundary and session cleanup on %s', async scenario => {
   const { env, expected } = sweepReadout();
   const { credentials, organizationId } = expected;
@@ -1147,11 +1147,14 @@ test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed du
   };
   const browser = { newPage: jest.fn().mockResolvedValue(page), close: jest.fn().mockResolvedValue(undefined) };
   const launch = jest.fn().mockResolvedValue(browser);
+  const failedListResponse = Promise.withResolvers();
   jest.resetModules();
   jest.unstable_mockModule('@playwright/test', () => ({ chromium: { launch } }));
   jest.unstable_mockModule('../../../apps/console-v2/tests/e2e/fixtures.ts', () => ({
     waitForLiveRpc: jest.fn(),
-    waitForLiveResourceList: jest.fn(),
+    waitForLiveResourceList: scenario === 'failed list'
+      ? jest.fn(() => failedListResponse.promise)
+      : jest.fn().mockResolvedValue({ ok: () => true, status: () => 200 }),
     gotoSurface: async (_page, _path, submitted, beforeSignIn) => {
       beforeSignIn();
       expect(submitted.email).toBe(credentials.email);
@@ -1165,11 +1168,12 @@ test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed du
         throw new Error('untrusted navigation error');
       }
       await handling;
+      if (scenario === 'failed list') failedListResponse.resolve({ ok: () => false, status: () => 504 });
     },
   }));
   jest.replaceProperty(process, 'env', { ...process.env, ...env, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
     DEV_SWEEP_JOURNEY_PASSWORDS: randomUUID() });
-  jest.spyOn(console, 'log').mockImplementation(() => {});
+  const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
   const operations = [];
   jest.spyOn(global, 'fetch').mockImplementation(async (url, options) => {
     const target = new URL(url);
@@ -1215,8 +1219,12 @@ test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed du
       'wrong identity': 'Stage: password sign-in request (DEV_DISPATCHER_UNVERIFIED, check failed).',
       'failed during grant': 'Stage: Console navigation and sign-in UI with password sign-in request pending, password URL seen=true, password POST intercepted=true (check failed).',
       'failed read': 'Stage: shipment tracking row (check failed).',
+      'failed list': 'Stage: shipments resource list (DEV_DISPATCHER_UNVERIFIED, HTTP 504).',
       'failed logout': 'Stage: end dispatcher session (DEV_DISPATCHER_UNVERIFIED, check failed).',
     }[scenario]);
+    if (scenario === 'failed list') {
+      expect(consoleLog).toHaveBeenCalledWith(expect.stringMatching(/^DEV_DISPATCHER_SHIPMENTS_LIST status=504 duration_ms=\d+$/));
+    }
     const rejected = ['wrong origin', 'wrong identity', 'failed during grant'].includes(scenario);
     const granted = !['wrong page', 'wrong origin'].includes(scenario);
     const verified = granted && !rejected;

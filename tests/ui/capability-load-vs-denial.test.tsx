@@ -487,7 +487,7 @@ describe("route-boundary gates", () => {
     ["settings request", () => SettingsRequestPage({ appLabel: "Portal", testIdPrefix: "sr", searchParams: {}, requestHref: "/portal/settings/request" }), {
       listResource: async () => ({ items: [{ category: "branding", request_capability: "settings.request", allowed_scopes: ["tenant"] }], total: 1 }),
     }, (view) => {
-      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("You do not have permission for this action. Ask your organization admin for access.");
+      expect(view.props.find((props) => props.testId === "sr-blocked-notice")?.detail).toBe("You do not have the settings change request permission. Ask your organization admin for access.");
       expect(view.testIds).toContain("sr-blocked");
       expect(view.testIds).not.toContain("sr-ready");
     }],

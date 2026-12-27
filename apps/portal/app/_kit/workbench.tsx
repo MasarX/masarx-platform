@@ -35,6 +35,7 @@ import {
   type ListState,
   type SavedView,
 } from "./workbench-state";
+import { SavedViewMenu, useSavedViews, type StoredView } from "./saved-views";
 
 export type Row = Record<string, unknown>;
 
@@ -132,6 +133,10 @@ const focusInset =
 function isResource<R>(source: ResourceSource | RowsSource<R>): source is ResourceSource {
   return "resource" in source;
 }
+
+const sameFilters = (a: ListState["filters"], b: ListState["filters"]) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([key, values]) => String([...values].sort()) === String([...(b[key] ?? [])].sort()));
 
 const PREFS_CHANGED = "masarx:list-prefs";
 /** Used when the browser blocks storage, so a choice still lasts for the visit. */
@@ -351,13 +356,18 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
     }))
   );
   const narrowed = Boolean(state.q || chips.length || (view && view.key !== firstView?.key));
-  const saved = prefs.views ?? [];
+  const stored = useSavedViews(id);
+  // Views kept in this browser stay in the list until they are saved again.
+  const saved: (SavedView & Partial<StoredView>)[] = [
+    ...stored.views,
+    ...(prefs.views ?? []).filter((entry) => !stored.views.some((other) => other.name === entry.name)),
+  ];
   const activeSaved =
     saved.find(
       (entry) =>
         entry.view === state.view &&
         entry.q === state.q &&
-        JSON.stringify(entry.filters) === JSON.stringify(state.filters) &&
+        sameFilters(entry.filters, state.filters) &&
         JSON.stringify(entry.sort) === JSON.stringify(state.sort)
     ) ?? null;
 
@@ -374,12 +384,39 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   };
   const reset = () => change(EMPTY_LIST_STATE);
   const openRow = (row: R) => change({ open: state.open === rowId(row) ? null : rowId(row) });
-  const saveView = (name: string) => {
-    const entry: SavedView = { name, view: state.view, q: state.q, filters: state.filters, sort: state.sort };
-    setPrefs({ views: [...saved.filter((other) => other.name !== name), entry] });
+  const local = prefs.views ?? [];
+  const now = (name: string): SavedView => ({ name, view: state.view, q: state.q, filters: state.filters, sort: state.sort });
+  const layout = { hidden, density, group: group?.key ?? null };
+  const saveView = async (name: string) => {
+    if (stored.ready) {
+      const own = stored.views.find((entry) => entry.isOwn && entry.name === name);
+      const { view: open, q, filters: picks, sort } = now(name);
+      const kept = await stored.save({
+        ...(own ? { view_id: own.id } : { name }),
+        config: { view: open, q, filters: picks, sort, ...layout },
+      });
+      if (!kept) return;
+      if (local.some((entry) => entry.name === name)) setPrefs({ views: local.filter((entry) => entry.name !== name) });
+    } else {
+      setPrefs({ views: [...local.filter((entry) => entry.name !== name), now(name)] });
+    }
     setNaming(null);
     report("view.save");
   };
+  const openSaved = (entry: SavedView & Partial<StoredView>) => {
+    change({ view: entry.view, filters: entry.filters, q: entry.q, sort: entry.sort });
+    if (entry.layout) setPrefs(entry.layout);
+  };
+
+  // The view a person chose opens first, unless the address already says what to show.
+  const opened = React.useRef(false);
+  const first = stored.views.find((entry) => entry.isDefault);
+  React.useEffect(() => {
+    if (!ready || !stored.ready || opened.current) return;
+    opened.current = true;
+    if (first && writeUrlState("", { ...readUrlState(window.location.search), page: 1 }) === "") openSaved(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once, when the views have arrived
+  }, [ready, stored.ready]);
   const exportRows = () => {
     const list = picked.length ? picked : rows;
     const csv = toCsv([
@@ -582,15 +619,21 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         )}
         {saved.map((entry) =>
           tab(
-            `saved:${entry.name}`,
-            entry.name,
+            `saved:${entry.id ?? entry.name}`,
+            <bdi>{entry.name}</bdi>,
             entry === activeSaved,
-            () => change({ view: entry.view, filters: entry.filters, q: entry.q, sort: entry.sort }),
-            entry === activeSaved ? (
+            () => openSaved(entry),
+            entry === activeSaved && entry.id ? (
+              <SavedViewMenu
+                views={stored}
+                view={entry as StoredView}
+                onUpdate={() => void saveView(entry.name)}
+              />
+            ) : entry === activeSaved ? (
               <button
                 type="button"
                 aria-label={t("removeView", { name: entry.name })}
-                onClick={() => setPrefs({ views: saved.filter((other) => other !== entry) })}
+                onClick={() => setPrefs({ views: local.filter((other) => other.name !== entry.name) })}
                 className={cn("inline-flex h-11 w-8 items-center justify-center rounded-md hover:bg-ui-highlight md:h-7 md:w-7", focusInset)}
               >
                 <Icon name="x" size={13} />
@@ -613,7 +656,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             className="flex shrink-0 items-center gap-1.5 px-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (naming.trim()) saveView(naming.trim());
+              if (naming.trim()) void saveView(naming.trim());
             }}
           >
             <input
@@ -629,6 +672,7 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             <ActionButton kind="quiet" size="sm" onClick={() => setNaming(null)}>{t("cancel")}</ActionButton>
           </form>
         ) : null}
+        {stored.problem ? <p role="alert" className="self-center px-2 text-[13px] text-ui-danger">{t(`viewFailed.${stored.problem}`)}</p> : null}
       </div>
     ) : null;
 

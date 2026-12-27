@@ -24,7 +24,9 @@ const TONES: Record<Request["state"], Tone> = {
   rejected: "danger",
 };
 
-const EMPTY = { address: "", short: "", pin: "", notes: "" };
+const EMPTY = { address: "", short: "", pin: "", notes: "", why: "" };
+const KINDS = ["reschedule_date", "location_change", "cancel", "return"] as const;
+const isStop = (kind: Kind | null): kind is "cancel" | "return" => kind === "cancel" || kind === "return";
 
 export function ShipmentChange({ shipmentId, canAsk }: { shipmentId: string | null; canAsk: boolean }) {
   const t = useTranslations("portal.changes.request");
@@ -116,20 +118,24 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
     if (entry?.allowed) return kind === "reschedule_date" && !otherDays.length ? t("blocked.noDays") : null;
     if (entry?.pending_support_case_id) return t("blocked.pending");
     if (entry?.reason === "shipment_status_not_allowed") return shipmentStatus ? t("blocked.status", { status: shipmentStatus }) : t("blocked.statusUnknown");
+    if (entry?.reason === "shipment_delete_window_expired") return t("blocked.window");
     if (entry?.reason === "request_type_disabled") return t("blocked.disabled");
     return t("blocked.other");
   };
-  const open = (["reschedule_date", "location_change"] as const).filter((kind) => !blocked(kind));
+  // An older server does not name a cancellation or return at all; those choices then stay out.
+  const shown = KINDS.filter((kind) => !isStop(kind) || types.some((entry) => entry.request_type === kind));
+  const open = shown.filter((kind) => !blocked(kind));
 
   const [picked, setPicked] = React.useState<Kind | null>(null);
   const [date, setDate] = React.useState("");
   const [fields, setFields] = React.useState(EMPTY);
-  const [errors, setErrors] = React.useState<Partial<Record<"date" | "address" | "short" | "pin", string>>>({});
+  const [errors, setErrors] = React.useState<Partial<Record<"date" | "address" | "short" | "pin" | "why", string>>>({});
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const attempt = React.useRef<{ content: string; id: string } | null>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
-  const kind = picked && open.includes(picked) ? picked : (open[0] ?? null);
+  // Cancelling is never chosen for the person.
+  const kind = picked && open.includes(picked) ? picked : (open.find((entry) => !isStop(entry)) ?? null);
 
   const change = (patch: Partial<typeof EMPTY>) => {
     setFields((current) => ({ ...current, ...patch }));
@@ -145,6 +151,8 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
     const found: typeof errors = {};
     if (kind === "reschedule_date") {
       if (!date) found.date = t("errors.day");
+    } else if (isStop(kind)) {
+      if (!fields.why.trim()) found.why = t("errors.why");
     } else {
       if (!fields.address.trim()) found.address = t("errors.address");
       if (!short) found.short = t("errors.short");
@@ -159,7 +167,9 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
     const body =
       kind === "reschedule_date"
         ? { request_type: kind, payload: { requested_date: date, ...(notes ? { notes } : {}) } }
-        : { request_type: kind, payload: { address_text: fields.address.trim(), short_national_address: short!, map_pin: pin!, ...(notes ? { notes } : {}) } };
+        : isStop(kind)
+          ? { request_type: kind, payload: { reason: fields.why.trim() } }
+          : { request_type: kind, payload: { address_text: fields.address.trim(), short_national_address: short!, map_pin: pin!, ...(notes ? { notes } : {}) } };
     // The same request sent again keeps its id, so a lost answer never makes a second one.
     const content = JSON.stringify(body);
     if (attempt.current?.content !== content) attempt.current = { content, id: crypto.randomUUID() };
@@ -204,7 +214,7 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
         <fieldset>
           <legend className="mb-2 font-medium">{t("what")}</legend>
           <div className="grid gap-2 sm:grid-cols-2">
-            {(["reschedule_date", "location_change"] as const).map((entry) => (
+            {shown.map((entry) => (
               <Choice
                 key={entry}
                 name="kind"
@@ -264,7 +274,11 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
           </>
         ) : null}
 
-        {kind ? (
+        {isStop(kind) ? (
+          <Field htmlFor="change-why" label={t("why")} hint={t(`whyHint.${kind}`)} error={errors.why}>
+            <textarea rows={2} dir="auto" maxLength={1000} value={fields.why} disabled={busy} onChange={(event) => change({ why: event.target.value })} className={cn(fieldClasses, "py-2.5")} />
+          </Field>
+        ) : kind ? (
           <Field htmlFor="change-notes" label={t("notes")} optional={t("optional")}>
             <textarea rows={2} dir="auto" maxLength={1000} value={fields.notes} disabled={busy} onChange={(event) => change({ notes: event.target.value })} className={cn(fieldClasses, "py-2.5")} />
           </Field>
@@ -286,6 +300,9 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
 function Requests({ requests }: { requests: Request[] }) {
   const t = useTranslations("portal.changes.request");
   const format = useFormat();
+  const { scopeType } = usePortal();
+  const by = (from: Request["requested_by"]) =>
+    from === "recipient" ? "byRecipient" : from === scopeType ? "byYou" : from === "client" ? "byClient" : "byTheSender";
   if (!requests.length) return null;
   return (
     <Card title={t("earlier")} flush>
@@ -294,7 +311,7 @@ function Requests({ requests }: { requests: Request[] }) {
           const value = request.requested_value;
           const asked = value?.requested_date
             ? format.date(value.requested_date)
-            : [value?.address_text, value?.short_national_address].filter(Boolean).join(" · ");
+            : value?.reason || [value?.address_text, value?.short_national_address].filter(Boolean).join(" · ");
           return (
             <li key={request.support_case_id} className="px-4 py-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -304,7 +321,7 @@ function Requests({ requests }: { requests: Request[] }) {
               {asked ? <p className="mt-1 break-words"><bdi>{asked}</bdi></p> : null}
               {request.decision_reason ? <p className="mt-1 text-ui-muted">{t("reason", { reason: request.decision_reason })}</p> : null}
               <p className="mt-1 text-[13px] text-ui-subtle">
-                {t(request.requested_by === "sender" ? "bySender" : "byRecipient", { time: format.dateTime(request.created_at) })}
+                {t(by(request.requested_by), { time: format.dateTime(request.created_at) })}
               </p>
             </li>
           );

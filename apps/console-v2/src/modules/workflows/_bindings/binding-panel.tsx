@@ -46,9 +46,6 @@ export function BindingPanel(props: BindingPanelProps) {
       <div style={ROW}>
         <strong>{workflowEventLabel(props.event, word)}</strong>
         {props.statusChip}
-        <bdi className="mono" style={{ color: 'var(--ink-3)', fontSize: '11px', overflowWrap: 'anywhere' }}>
-          {props.event}
-        </bdi>
       </div>
       <div className="wf-insp__tabs" role="tablist" aria-label={text('panelTabs')}>
         {TABS.map((key) => (
@@ -98,6 +95,9 @@ export function BindingPanel(props: BindingPanelProps) {
             </div>
             <details style={{ padding: '0 14px 8px' }}>
               <summary>{text('savedData')}</summary>
+              <bdi className="mono" style={{ fontSize: '11px', overflowWrap: 'anywhere' }}>
+                {props.event}
+              </bdi>
               <pre className="wf-code-block" dir="ltr" data-testid="wf-binding-cond-pre">
                 {JSON.stringify(props.condition ?? {}, null, 2)}
               </pre>

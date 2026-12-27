@@ -231,8 +231,6 @@ const messages: CatalogShape<typeof English> = {
       user: 'المستخدم',
       conversation: 'المحادثة',
       eventTimeline: 'الخط الزمني للأحداث',
-      attachments: 'المرفقات',
-      noAttachmentsOnThis: 'لا توجد مرفقات في هذا الطلب.',
       tags: 'الوسوم',
       actor: 'المنفّذ',
     },

@@ -14,12 +14,12 @@ SELECT results_eq(
      WHERE item -> 'menu_scopes' IS DISTINCT FROM '[]'::jsonb GROUP BY section_id ORDER BY min(ctid)$$,
   $$VALUES
     ('home', 'Home'),
-    ('shipments', 'Shipments, Track, Labels'),
+    ('shipments', 'Shipments, Track, Labels, Money'),
     ('operations', 'Routes, Exceptions, Pickups, Delivery changes, Transfers'),
     ('marketplace', 'Requests, Provider work, Contracts, Settlements, Work packages, Private pools, Network'),
     ('workflows', 'Reviews, Runs, Templates'),
     ('settings', 'Access, Setup, Mapping, Label designer'),
-    ('support', 'Support, What’s new')$$,
+    ('support', 'Support, Support requests, What’s new')$$,
   'the default Portal menu holds short groups with plain names'
 );
 SELECT results_eq(

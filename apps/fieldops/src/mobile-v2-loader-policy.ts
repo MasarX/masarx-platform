@@ -54,7 +54,7 @@ const ALLOWED_MODES: ReadonlySet<string> = new Set(["single", "bulk"]);
 const ICON_SET: ReadonlySet<string> = new Set(MOBILE_V2_ICON_NAMES as ReadonlyArray<string>);
 
 const DEFAULT_ACTIONS: ReadonlyArray<MobileV2LoaderAction> = Object.freeze([
-  Object.freeze({ key: "load", label: EN_STRINGS.loaderScan.actions.load, icon: "truck" }),
+  Object.freeze({ key: "load", label: EN_STRINGS.loaderScan.actions.load, icon: "truck", submitRpc: "record_scan_event_v1" }),
   Object.freeze({ key: "unload", label: EN_STRINGS.loaderScan.actions.unload, icon: "package" }),
   Object.freeze({ key: "receive", label: EN_STRINGS.loaderScan.actions.receive, icon: "box" }),
   Object.freeze({ key: "sort", label: EN_STRINGS.loaderScan.actions.sort, icon: "split", submitRpc: "induct_fieldops_parcel_v1" }),
@@ -237,6 +237,27 @@ export function getEnabledLoaderActions(
 ): ReadonlyArray<MobileV2LoaderAction> {
   const enabledSet = new Set(policy.enabledActions);
   return policy.actions.filter((a) => enabledSet.has(a.key));
+}
+
+/**
+ * Keeps only the actions this app can send. A hub policy may list others, such
+ * as unload or receive, with no function behind them; their scans could never
+ * be submitted. The action a screen already asked for stays, so asking to load
+ * never turns into sorting.
+ */
+export function limitLoaderPolicyToSubmittable(
+  policy: MobileV2LoaderPolicy,
+  pickedKey: string | null,
+): MobileV2LoaderPolicy {
+  const enabledActions = policy.enabledActions.filter((key) => {
+    const submitRpc = policy.actions.find((action) => action.key === key)?.submitRpc;
+    return key === pickedKey
+      || submitRpc === "induct_fieldops_parcel_v1"
+      || (submitRpc === "record_scan_event_v1" && key === "load");
+  });
+  return enabledActions.length === 0 || enabledActions.length === policy.enabledActions.length
+    ? policy
+    : Object.freeze({ ...policy, enabledActions: Object.freeze(enabledActions) });
 }
 
 /**

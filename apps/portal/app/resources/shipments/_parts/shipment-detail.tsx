@@ -22,6 +22,7 @@ import {
   Technical,
 } from "../../../_kit";
 import { useFormat, usePortal, useShipmentStatus } from "../../../_kit/client";
+import { canAskSupport, REQUESTS } from "../../../help/requests/_parts/requests";
 import type { ShipmentCore, StaffChange } from "./shipment-data";
 import {
   detailSearch,
@@ -84,7 +85,7 @@ export function ShipmentDetail({
   const t = useTranslations("portal.shipment");
   const format = useFormat();
   const statusOf = useShipmentStatus();
-  const { href, scopeType, timeZone } = usePortal();
+  const { can, href, scopeType, timeZone } = usePortal();
   const search = useSearchParams().toString();
   const { shipment, names, recipient, to, from, changes, staffChanges } = core;
   const tracking = text(shipment.tracking_number);
@@ -258,6 +259,15 @@ export function ShipmentDetail({
           <>
             <Neighbours id={id} search={search} />
             {label}
+            {canAskSupport(scopeType, can) ? (
+              <ActionLink
+                href={href(`${REQUESTS}/new?shipment=${encodeURIComponent(id)}`)}
+                icon="message"
+                data-testid="portal-shipment-report-problem"
+              >
+                {t("report")}
+              </ActionLink>
+            ) : null}
             {canAsk ? (
               <ActionLink
                 href={changeHref}

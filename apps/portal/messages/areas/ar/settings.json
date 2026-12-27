@@ -184,7 +184,10 @@
       "webhooks": "الويب هوك الصادر",
       "workflow_runs": "تشغيلات سير العمل",
       "workflows": "سير العمل",
-      "zones": "المناطق"
+      "zones": "المناطق",
+      "client_team": "فريقك",
+      "client_updates": "تحديثات الحالة إلى نظامك",
+      "client_api_keys": "مفاتيح الربط لنظامك"
     },
     "actions": {
       "read": "عرض",

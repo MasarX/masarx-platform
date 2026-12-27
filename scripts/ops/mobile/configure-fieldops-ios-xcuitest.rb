@@ -54,6 +54,10 @@ observer_dest = File.join(app_source_dir, File.basename(objc_source))
 FileUtils.cp(objc_source, observer_dest)
 
 app_group = project.main_group[app_name] || project.main_group.new_group(app_name, app_name)
+# Expo can leave the existing app group without a path. The source file is
+# copied beneath the generated app directory, so keep the Xcode reference
+# relative to that directory instead of the project root.
+app_group.path = app_name if app_group.path.nil? || app_group.path.empty?
 observer_ref = app_group.files.find { |f| f.path == File.basename(objc_source) } ||
                app_group.new_file(File.basename(objc_source))
 unless app_target.source_build_phase.files_references.include?(observer_ref)

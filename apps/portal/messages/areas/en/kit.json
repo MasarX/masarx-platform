@@ -39,7 +39,24 @@
     "newest": "Default order",
     "empty": "Empty",
     "options": "List options",
-    "total": "{count, plural, one {# row} other {# rows}}"
+    "total": "{count, plural, one {# row} other {# rows}}",
+    "viewOptions": "Options for {name}",
+    "shareView": "Share with your organization",
+    "stopSharing": "Stop sharing",
+    "makeDefault": "Open the list with this view",
+    "clearDefault": "Stop opening with this view",
+    "sharedBy": "Shared by {name}",
+    "colleague": "a colleague",
+    "deleteView": "Delete",
+    "updateView": "Save the list as it is now",
+    "viewFailed": {
+      "nameTaken": "You already have a view with this name. Choose another name.",
+      "limit": "You have reached the number of views you can save. Delete one and try again.",
+      "tooLarge": "This view is too large to save. Remove some filters and try again.",
+      "shareDenied": "You do not have permission to share views.",
+      "gone": "This view is no longer available. Reload the page.",
+      "other": "The view could not be changed. Try again."
+    }
   },
   "page": {
     "back": "Back",

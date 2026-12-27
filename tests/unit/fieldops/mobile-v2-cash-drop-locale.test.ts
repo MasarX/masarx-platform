@@ -19,6 +19,7 @@ jest.mock("react-native-svg", () => {
 const baseProps: MobileV2CashDropScreenProps = {
   theme: MOBILE_V2_THEMES.light,
   locale: "ar-SA",
+  timeZone: null,
   currency: "XTS",
   expectedSar: 100,
   countedSar: 90,
@@ -91,4 +92,18 @@ test("Arabic cash drop shows no variance and a disabled submit before counting",
   expect(screen.queryByText(/^(?:ناقص|مطابق$)/)).toBeNull();
   const submit = screen.getByRole("button", { name: "تسليم النقد" });
   expect(submit.getAttribute("aria-disabled")).toBe("true");
+});
+
+// #1653: the saved time follows the display locale and the organization zone, never the phone.
+test.each([
+  ["en", "Asia/Riyadh", "12:15 AM"],
+  ["en", null, "9:15 PM"],
+  ["ar-SA", "Asia/Riyadh", "١٢:١٥ ص"],
+  ["ar-AE", "Asia/Riyadh", "12:15 ص"],
+])("the saved drop time in %s and zone %s is %s", (locale, timeZone, expected) => {
+  renderCashDrop({
+    locale, timeZone,
+    lastDrop: { decisionLogId: "00000000-0000-4000-8000-000000000001", cashAmount: 90, currency: "XTS", supervisorName: "Synthetic", submittedAt: "2026-05-17T21:15:00.000Z" } as MobileV2CashDropScreenProps["lastDrop"],
+  });
+  expect(document.body.textContent?.replace(/[\u00a0\u202f]/g, " ")).toContain(expected);
 });
