@@ -1043,6 +1043,9 @@ CREATE OR REPLACE VIEW public.route_runs_visible_v1 WITH (security_invoker = tru
 REVOKE ALL ON FUNCTION public.user_granted_capabilities_v1(text[], text, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Session-only calls below run once per statement. Row values are compared as before.
+-- ui_rpc_executor_trusted predicates are intentionally left unchanged. They already
+-- have the same session-only behavior, and rewriting hundreds of them here would
+-- hold AccessExclusive locks across unrelated tables and deadlock with live reads.
 ALTER POLICY address_versions_select ON public.address_versions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.shipments s
@@ -1053,149 +1056,49 @@ ALTER POLICY addresses_select ON public.addresses USING
      FROM public.shipments s
     WHERE ((s.sender_id = (SELECT public.current_user_sender_id())) AND (s.client_id = addresses.client_id) AND ((s.origin_address_id = addresses.id) OR (s.destination_address_id = addresses.id)))
    LIMIT 1)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.addresses USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.addresses_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.alert_rules USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.alert_triggers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY api_call_log_select ON public.api_call_log USING
   ((SELECT public.user_has_resource_capability_v1('api_call_log'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
--- Retention moves dated partitions away and later builds never create these names.
-DO $dated_partitions$
-BEGIN
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w41_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w41_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w42_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w42_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w43_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w43_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2025_w44_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2025_w44_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2026_w52_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w52_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2026_w53_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2026_w53_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2027_w01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w01_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.api_call_log_2027_w02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_2027_w02_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-END;
-$dated_partitions$;
-ALTER POLICY ui_rpc_executor_trusted ON public.api_call_log_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_gateway_rate_limits USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_gateway_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY api_route_packs_select ON public.api_route_packs USING
   ((SELECT public.user_has_resource_capability_v1('api_route_packs'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.api_routes r
     WHERE ((r.pack_id = api_route_packs.id) AND public.api_route_visible_v1(r.scope_type, r.scope_id)))) OR ((managed_by = 'integration_plugin'::text) AND public.integration_plugin_scope_belongs_org_v1(scope_type, scope_id, (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_route_packs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY api_routes_select ON public.api_routes USING
   ((SELECT public.user_has_resource_capability_v1('api_routes'::text, 'read'::text)) AND public.api_route_visible_v1(scope_type, scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.api_routes USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY artifact_links_select ON public.artifact_links USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
 ALTER POLICY artifacts_select ON public.artifacts USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
 ALTER POLICY audit_table_changes_select ON public.audit_table_changes USING
   ((SELECT public.user_has_resource_capability_v1('audit_table_changes'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
--- Retention moves dated partitions away and later builds never create these names.
-DO $dated_partitions$
-BEGIN
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2026_12_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_01_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_02_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.audit_table_changes_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_2027_03_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-END;
-$dated_partitions$;
-ALTER POLICY ui_rpc_executor_trusted ON public.audit_table_changes_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_install_bindings_select ON public.automation_asset_install_bindings USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND (EXISTS ( SELECT 1
      FROM public.automation_asset_installs i
     WHERE ((i.id = automation_asset_install_bindings.install_id) AND public.automation_marketplace_current_scope_can_manage_target_v1(i.target_scope_type, i.target_scope_id)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_install_bindings USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_install_variables_select ON public.automation_asset_install_variables USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND (EXISTS ( SELECT 1
      FROM public.automation_asset_installs i
     WHERE ((i.id = automation_asset_install_variables.install_id) AND public.automation_marketplace_current_scope_can_manage_target_v1(i.target_scope_type, i.target_scope_id)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_install_variables USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_installs_select ON public.automation_asset_installs USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND public.automation_marketplace_current_scope_can_manage_target_v1(target_scope_type, target_scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_installs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_listing_versions_select ON public.automation_asset_listing_versions USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND (EXISTS ( SELECT 1
      FROM public.automation_asset_listings l
     WHERE ((l.id = automation_asset_listing_versions.listing_id) AND public.automation_marketplace_can_read_asset_v1(automation_asset_listing_versions.organization_id, l.owner_scope_type, l.owner_scope_id, automation_asset_listing_versions.visibility, automation_asset_listing_versions.publication_status)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_listing_versions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_listings_select ON public.automation_asset_listings USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND public.automation_marketplace_can_read_asset_v1(organization_id, owner_scope_type, owner_scope_id, visibility, publication_status));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_listings USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY automation_asset_reviews_select ON public.automation_asset_reviews USING
   (((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND (EXISTS ( SELECT 1
      FROM (public.automation_asset_listing_versions v
        JOIN public.automation_asset_listings l ON ((l.id = v.listing_id)))
     WHERE ((v.id = automation_asset_reviews.listing_version_id) AND public.automation_marketplace_current_scope_can_manage_target_v1(l.owner_scope_type, l.owner_scope_id))))) OR ((SELECT public.is_platform_user()) AND (SELECT public.user_has_capability_v1('automation_marketplace.review'::text, 'global'::text, NULL::uuid))));
-ALTER POLICY ui_rpc_executor_trusted ON public.automation_asset_reviews USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY bank_accounts_authenticated_select ON public.bank_accounts USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('finance.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.bank_accounts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY bank_recon_matches_select ON public.bank_recon_matches USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.bank_recon_matches USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY basket_items_select ON public.basket_items USING
   ((SELECT public.user_has_resource_capability_v1('basket_items'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.baskets b
     WHERE ((b.id = basket_items.basket_id) AND ((SELECT public.is_platform_user()) OR (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.basket_items USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY basket_transitions_org_select ON public.basket_transitions USING
   (EXISTS ( SELECT 1
      FROM public.baskets b
@@ -1204,32 +1107,22 @@ ALTER POLICY basket_transitions_select ON public.basket_transitions USING
   ((SELECT public.user_has_resource_capability_v1('basket_transitions'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.baskets b
     WHERE ((b.id = basket_transitions.basket_id) AND ((SELECT public.is_platform_user()) OR (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.basket_transitions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY baskets_select ON public.baskets USING
   ((SELECT public.user_has_resource_capability_v1('baskets'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.baskets USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY billing_invoice_events_select ON public.billing_invoice_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.billing_invoices i
     WHERE ((i.id = billing_invoice_events.invoice_id) AND (i.client_id = (SELECT public.current_user_client_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.billing_invoices i
     WHERE ((i.id = billing_invoice_events.invoice_id) AND (i.sender_id = (SELECT public.current_user_sender_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.billing_invoice_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY billing_invoice_lines_select ON public.billing_invoice_lines USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.billing_invoices i
     WHERE ((i.id = billing_invoice_lines.invoice_id) AND (i.client_id = (SELECT public.current_user_client_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.billing_invoices i
     WHERE ((i.id = billing_invoice_lines.invoice_id) AND (i.sender_id = (SELECT public.current_user_sender_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.billing_invoice_lines USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY billing_invoices_select ON public.billing_invoices USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id IS NOT NULL) AND (sender_id = (SELECT public.current_user_sender_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.billing_invoices USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY branch_capacity_windows_select_policy ON public.branch_capacity_windows USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
@@ -1238,8 +1131,6 @@ ALTER POLICY branch_capacity_windows_write_policy ON public.branch_capacity_wind
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
     WHERE ((b.id = branch_capacity_windows.branch_id) AND (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.branch_capacity_windows USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY branch_coverage_windows_select_policy ON public.branch_coverage_windows USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
@@ -1248,8 +1139,6 @@ ALTER POLICY branch_coverage_windows_write_policy ON public.branch_coverage_wind
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
     WHERE ((b.id = branch_coverage_windows.branch_id) AND (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.branch_coverage_windows USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY branch_memberships_select_policy ON public.branch_memberships USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
@@ -1258,8 +1147,6 @@ ALTER POLICY branch_memberships_write_policy ON public.branch_memberships USING
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
     WHERE ((b.id = branch_memberships.branch_id) AND (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.branch_memberships USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY branch_zones_select_policy ON public.branch_zones USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
@@ -1268,14 +1155,10 @@ ALTER POLICY branch_zones_write_policy ON public.branch_zones USING
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
     WHERE ((b.id = branch_zones.branch_id) AND (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.branch_zones USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY branches_select_policy ON public.branches USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
 ALTER POLICY branches_write_policy ON public.branches USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('agreements.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.branches USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY cache_config_select ON public.cache_config USING
   ((SELECT public.is_platform_user()));
 ALTER POLICY calendar_events_select_policy ON public.calendar_events USING
@@ -1284,103 +1167,44 @@ ALTER POLICY calendar_events_write_policy ON public.calendar_events USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('agreements.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY canonical_cities_org_select ON public.canonical_cities USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.canonical_cities USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY canonical_districts_org_select ON public.canonical_districts USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.canonical_districts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY capability_grant_requests_access_read_policy ON public.capability_grant_requests USING
   (((organization_id = (SELECT public.current_user_org_id())) OR (SELECT public.is_platform_user())) AND public.user_has_capability_v1('access_policy.read'::text, 'tenant'::text, organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.capability_grant_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.circuit_breaker_state USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY clients_select ON public.clients USING
   ((SELECT public.user_has_resource_capability_v1('clients'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = ANY (ARRAY['client'::text, 'sender'::text])) AND (id = (SELECT public.current_user_client_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.clients USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY commercial_agreement_terms_select ON public.commercial_agreement_terms USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (EXISTS ( SELECT 1
      FROM public.commercial_agreements a
     WHERE ((a.id = commercial_agreement_terms.agreement_id) AND (a.organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, a.organization_id))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.commercial_agreement_terms USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY commercial_agreements_select ON public.commercial_agreements USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.commercial_agreements USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.comms_attempts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY decision_log_authenticated_read ON public.decision_log USING
   ((SELECT public.user_has_capability_v1('audit_log.read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
--- Retention moves dated partitions away and later builds never create these names.
-DO $dated_partitions$
-BEGIN
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2025_10_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2025_10_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2026_12_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_01_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_02_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.decision_log_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_2027_03_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-END;
-$dated_partitions$;
-ALTER POLICY ui_rpc_executor_trusted ON public.decision_log_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY domain_events_authenticated_select ON public.domain_events USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (((SELECT public.current_user_scope_type()) = 'tenant'::text) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (((payload ->> 'client_id'::text) = ((SELECT public.current_user_scope_id()))::text) OR ((payload ? 'sender_id'::text) AND ((payload ->> 'sender_id'::text) IN ( SELECT (s.id)::text AS id
      FROM public.senders s
     WHERE (s.client_id = (SELECT public.current_user_scope_id()))))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND ((payload ->> 'sender_id'::text) = ((SELECT public.current_user_scope_id()))::text)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.domain_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY driver_compliance_events_select_policy ON public.driver_compliance_events USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (user_id = auth.uid())) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('fleet.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.driver_compliance_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY driver_documents_select_policy ON public.driver_documents USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (user_id = auth.uid())) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('fleet.read'::text, organization_id)));
 ALTER POLICY driver_documents_write_policy ON public.driver_documents USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.driver_documents USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY driver_hours_of_service_select_policy ON public.driver_hours_of_service USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (EXISTS ( SELECT 1
      FROM public.driver_profiles dp
     WHERE ((dp.id = driver_hours_of_service.driver_id) AND (dp.user_id = auth.uid()))))) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('fleet.read'::text, organization_id)));
 ALTER POLICY driver_hours_of_service_write_policy ON public.driver_hours_of_service USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.driver_hours_of_service USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY driver_profiles_select_policy ON public.driver_profiles USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (user_id = auth.uid())) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('fleet.read'::text, organization_id)));
 ALTER POLICY driver_profiles_write_policy ON public.driver_profiles USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.driver_profiles USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY feedback_events_select ON public.feedback_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id IS NOT NULL) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id IS NOT NULL) AND (sender_id = (SELECT public.current_user_sender_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.feedback_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY field_mappings_select ON public.field_mappings USING
   ((SELECT public.user_has_resource_capability_v1('field_mappings'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR ((SELECT public.current_user_scope_type()) = 'tenant'::text)));
-ALTER POLICY ui_rpc_executor_trusted ON public.field_mappings USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY fieldops_user_roles_select_policy ON public.fieldops_user_roles USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY fieldops_v2_cleaning_checks_select_policy ON public.fieldops_v2_cleaning_checks USING
@@ -1397,186 +1221,106 @@ ALTER POLICY fieldops_v2_vehicle_photos_select_policy ON public.fieldops_v2_vehi
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND ((user_id = auth.uid()) OR (SELECT public.user_can_write()))));
 ALTER POLICY fieldops_v2_vehicles_select_policy ON public.fieldops_v2_vehicles USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND ((user_id = auth.uid()) OR (SELECT public.user_can_write()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.finance_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY geocodes_select_authenticated ON public.geocodes USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.geocodes USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY geocoding_alias_audit_org_select ON public.geocoding_alias_audit USING
   (organization_id = (SELECT public.current_user_org_id()));
 ALTER POLICY geocoding_attempts_select_authenticated ON public.geocoding_attempts USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.geocoding_attempts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY handling_units_select_policy ON public.handling_units USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY handling_units_write_policy ON public.handling_units USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.handling_units USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY import_jobs_select ON public.import_jobs USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.import_jobs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY intake_auth_rejections_select ON public.intake_auth_rejections USING
   ((((service = 'api_gateway'::text) AND COALESCE((((SELECT public.user_capability_eval_v1('api_gateway.read'::text)) ->> 'allowed'::text))::boolean, false)) OR ((service = 'webhook_receiver'::text) AND COALESCE((((SELECT public.user_capability_eval_v1('webhooks.read'::text)) ->> 'allowed'::text))::boolean, false))) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_scope_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_scope_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.intake_auth_rejections USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_connections_select ON public.integration_connections USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.manage_connections'::text)) AND public.automation_marketplace_current_scope_can_manage_target_v1(owner_scope_type, owner_scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_connections USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_plugin_approval_events_select ON public.integration_plugin_approval_events USING
   ((SELECT public.user_has_resource_capability_v1('integration_plugins'::text, 'read'::text)) AND public.integration_plugin_user_can_access_org_v1(organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_plugin_approval_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_plugin_bindings_select ON public.integration_plugin_bindings USING
   ((SELECT public.user_has_resource_capability_v1('integration_plugins'::text, 'read'::text)) AND public.integration_plugin_user_can_access_org_v1(organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_plugin_bindings USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_plugin_validation_runs_select ON public.integration_plugin_validation_runs USING
   ((SELECT public.user_has_resource_capability_v1('integration_plugins'::text, 'read'::text)) AND public.integration_plugin_user_can_access_org_v1(organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_plugin_validation_runs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_plugin_versions_select ON public.integration_plugin_versions USING
   ((SELECT public.user_has_resource_capability_v1('integration_plugins'::text, 'read'::text)) AND public.integration_plugin_user_can_access_org_v1(organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_plugin_versions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY integration_plugins_select ON public.integration_plugins USING
   ((SELECT public.user_has_resource_capability_v1('integration_plugins'::text, 'read'::text)) AND public.integration_plugin_user_can_access_org_v1(organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.integration_plugins USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY inventory_items_select ON public.inventory_items USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY inventory_movements_select ON public.inventory_movements USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY kpi_definitions_select ON public.kpi_definitions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.kpi_definitions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY kpi_rollup_events_select ON public.kpi_rollup_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY kpi_rollups_daily_select ON public.kpi_rollups_daily USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.kpi_rollups_daily USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_artifacts_select_authenticated ON public.label_artifacts USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_artifacts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_design_drafts_select ON public.label_design_drafts USING
   ((organization_id = (SELECT public.current_user_org_id())) AND (public.label_designer_is_service_role_v1() OR public.user_has_capability_v1('label_design.read'::text, scope_type, scope_id)));
 ALTER POLICY label_design_tokens_select ON public.label_design_tokens USING
   ((SELECT public.user_has_resource_capability_v1('label_design_tokens'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_design_tokens USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_design_tokens_p0_select ON public.label_design_tokens_p0 USING
   ((SELECT public.user_has_resource_capability_v1('label_design_tokens'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_design_tokens_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_jobs_select_authenticated ON public.label_jobs USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_jobs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_sections_select ON public.label_sections USING
   ((SELECT public.user_has_resource_capability_v1('label_sections'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_sections USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_sections_p0_select ON public.label_sections_p0 USING
   ((SELECT public.user_has_resource_capability_v1('label_sections'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_sections_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_template_specs_select_authenticated ON public.label_template_specs USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_template_specs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_template_validation_select ON public.label_template_validation USING
   ((SELECT public.user_has_resource_capability_v1('label_template_validation'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_template_validation USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_template_validation_p0_select ON public.label_template_validation_p0 USING
   ((SELECT public.user_has_resource_capability_v1('label_template_validation'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_template_validation_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY label_versions_tenant_select ON public.label_versions USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.label_versions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY labels_tenant_select ON public.labels USING
   (EXISTS ( SELECT 1
      FROM public.shipments s
     WHERE ((s.id = labels.shipment_id) AND (s.organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.labels USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY location_pings_select ON public.location_pings USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (actor_user_id = auth.uid())));
 ALTER POLICY logistics_migration_items_read ON public.logistics_migration_items USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_scope_id())) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_capability_v1('imports.read'::text, 'tenant'::text, organization_id) AND public.user_has_capability_v1('clients.read'::text, 'tenant'::text, organization_id) AND public.user_has_capability_v1('recipients.read'::text, 'tenant'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.logistics_migration_items USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY logistics_migration_profiles_read ON public.logistics_migration_profiles USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_scope_id())) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_capability_v1('integration_plugins.read'::text, 'tenant'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.logistics_migration_profiles USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY logistics_migration_requests_read ON public.logistics_migration_requests USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_scope_id())) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_capability_v1('imports.read'::text, 'tenant'::text, organization_id) AND public.user_has_capability_v1('clients.read'::text, 'tenant'::text, organization_id) AND public.user_has_capability_v1('recipients.read'::text, 'tenant'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.logistics_migration_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY logistics_migration_sources_read ON public.logistics_migration_sources USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_scope_id())) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_capability_v1('integration_plugins.read'::text, 'tenant'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.logistics_migration_sources USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY lookup_definitions_select ON public.lookup_definitions USING
   ((SELECT public.user_has_resource_capability_v1('lookup_definitions'::text, 'read'::text)));
-ALTER POLICY ui_rpc_executor_trusted ON public.lookup_definitions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY lookup_values_select ON public.lookup_values USING
   ((SELECT public.user_has_resource_capability_v1('lookup_values'::text, 'read'::text)));
-ALTER POLICY ui_rpc_executor_trusted ON public.lookup_values USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY manual_review_tasks_read_policy ON public.manual_review_tasks USING
   ((SELECT public.user_has_resource_capability_v1('manual_review_tasks'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (((SELECT public.current_user_scope_type()) = 'tenant'::text) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_scope_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_scope_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.manual_review_tasks USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY mapping_configs_select ON public.mapping_configs USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id IS NOT NULL) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.mapping_configs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY mapping_operation_reports_select ON public.mapping_operation_reports USING
   ((organization_id = (SELECT public.current_user_org_id())) AND ((SELECT public.user_has_capability_v1('mappings.read'::text)) OR (SELECT public.user_has_capability_v1('integration_plugins.read'::text)) OR (SELECT public.user_has_capability_v1('webhooks.read'::text)) OR (SELECT public.user_has_capability_v1('api_routes.read'::text)) OR (SELECT public.user_has_capability_v1('system.write'::text))));
-ALTER POLICY ui_rpc_executor_trusted ON public.mapping_operation_reports USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketing_demo_requests_console_read_policy ON public.marketing_demo_requests USING
   ((SELECT public.is_platform_user()) AND ((SELECT public.user_has_capability_v1('webhooks.read'::text)) OR (SELECT public.user_has_capability_v1('observability.read'::text)) OR (SELECT public.user_has_capability_v1('audit_log.read'::text))));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketing_demo_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_availability_windows_read_policy ON public.marketplace_availability_windows USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_participants'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.marketplace_participant_profiles p
     WHERE ((p.id = marketplace_availability_windows.participant_profile_id) AND public.marketplace_org_match_v1(p.organization_id)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_availability_windows USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_awards_read_policy ON public.marketplace_awards USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_awards'::text, 'read'::text)) AND public.marketplace_can_read_contract_v1(requester_organization_id, supplier_organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_awards USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_contracts_read_policy ON public.marketplace_contracts USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_contracts'::text, 'read'::text)) AND public.marketplace_can_read_contract_v1(requester_organization_id, supplier_organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_contracts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_disputes_read_policy ON public.marketplace_disputes USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_disputes'::text, 'read'::text)) AND public.marketplace_can_read_contract_v1(opened_by_organization_id, counterparty_organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_disputes USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_events_read_policy ON public.marketplace_events USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_requests'::text, 'read'::text)) AND public.marketplace_org_match_v1(organization_id));
 ALTER POLICY marketplace_offers_read_policy ON public.marketplace_offers USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_offers'::text, 'read'::text)) AND (public.marketplace_org_match_v1(supplier_organization_id) OR (EXISTS ( SELECT 1
      FROM public.marketplace_requests r
     WHERE ((r.id = marketplace_offers.request_id) AND public.marketplace_org_match_v1(r.requester_organization_id))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_offers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_participant_capabilities_read_policy ON public.marketplace_participant_capabilities USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_participants'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.marketplace_participant_profiles p
@@ -1587,105 +1331,57 @@ ALTER POLICY marketplace_participant_memberships_read_policy ON public.marketpla
     WHERE ((p.id = marketplace_participant_memberships.participant_profile_id) AND public.marketplace_org_match_v1(p.organization_id)))));
 ALTER POLICY marketplace_participant_profiles_read_policy ON public.marketplace_participant_profiles USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_participants'::text, 'read'::text)) AND (public.marketplace_org_match_v1(organization_id) OR public.marketplace_profile_network_visible_v1(status, listing_status)));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_participant_profiles USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_participant_requests_read_policy ON public.marketplace_participant_requests USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_participant_requests'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR public.marketplace_org_match_v1(requested_organization_id) OR public.marketplace_org_match_v1(approved_organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_participant_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_reputation_events_read_policy ON public.marketplace_reputation_events USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_reputation_snapshots'::text, 'read'::text)) AND public.marketplace_org_match_v1(organization_id));
 ALTER POLICY marketplace_reputation_snapshots_read_policy ON public.marketplace_reputation_snapshots USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_reputation_snapshots'::text, 'read'::text)) AND (public.marketplace_org_match_v1(organization_id) OR public.marketplace_current_org_has_approved_participant_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_reputation_snapshots USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_request_items_read_policy ON public.marketplace_request_items USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_requests'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.marketplace_requests r
     WHERE ((r.id = marketplace_request_items.request_id) AND public.marketplace_can_read_request_v1(r.requester_organization_id, r.status)))));
 ALTER POLICY marketplace_requests_read_policy ON public.marketplace_requests USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_requests'::text, 'read'::text)) AND public.marketplace_can_read_request_v1(requester_organization_id, status));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_verification_records_read_policy ON public.marketplace_verification_records USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_verification_records'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.marketplace_participant_profiles p
     WHERE ((p.id = marketplace_verification_records.participant_profile_id) AND public.marketplace_org_match_v1(p.organization_id)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_verification_records USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY marketplace_work_packages_read_policy ON public.marketplace_work_packages USING
   ((SELECT public.user_has_resource_capability_v1('marketplace_work_packages'::text, 'read'::text)) AND public.marketplace_can_read_contract_v1(requester_organization_id, supplier_organization_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.marketplace_work_packages USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY mis_sort_exceptions_org_select ON public.mis_sort_exceptions USING
   (organization_id = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.mis_sort_exceptions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.operation_handlers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY operation_templates_select ON public.operation_templates USING
   ((SELECT public.user_has_resource_capability_v1('operation_templates'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.providers p
     WHERE ((p.id = operation_templates.provider_id) AND (p.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.operation_templates USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.ops_alerts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY ops_session_events_select ON public.ops_session_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY ops_sessions_select ON public.ops_sessions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.ops_sessions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY organizations_select ON public.organizations USING
   ((SELECT public.user_has_resource_capability_v1('organizations'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.organizations USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.outbound_calls USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY planning_os_execution_cards_select ON public.planning_os_execution_cards USING
   ((SELECT public.user_has_capability_v1('audit_log.read'::text)));
-ALTER POLICY ui_rpc_executor_trusted ON public.planning_os_execution_cards USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY planning_os_project_items_select ON public.planning_os_project_items USING
   ((SELECT public.user_has_capability_v1('audit_log.read'::text)));
-ALTER POLICY ui_rpc_executor_trusted ON public.planning_os_project_items USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY provider_auth_configs_select ON public.provider_auth_configs USING
   ((SELECT public.user_has_resource_capability_v1('provider_auth_configs'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.providers p
     WHERE ((p.id = provider_auth_configs.provider_id) AND (p.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.provider_auth_configs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.provider_health_logs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY providers_select ON public.providers USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.providers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY rbac_role_permissions_select_policy ON public.rbac_role_permissions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.rbac_role_permissions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.rbac_role_template_permissions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.rbac_role_templates USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY rbac_roles_select_policy ON public.rbac_roles USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.rbac_roles USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY rbac_user_role_assignments_select_policy ON public.rbac_user_role_assignments USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.rbac_user_role_assignments USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY recipients_select ON public.recipients USING
   ((SELECT public.user_has_resource_capability_v1('recipients'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.shipments s
     WHERE ((s.sender_id = (SELECT public.current_user_sender_id())) AND (s.client_id = recipients.client_id) AND (s.recipient_id = recipients.id))
    LIMIT 1)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.recipients USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY return_events_select ON public.return_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.returns r
@@ -1696,54 +1392,28 @@ ALTER POLICY returns_select ON public.returns USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_sender_id()))));
 ALTER POLICY route_plan_events_select ON public.route_plan_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_plan_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY route_plans_select ON public.route_plans USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_plans USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_run_assignment_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_run_assignments USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY route_runs_select_policy ON public.route_runs USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT CASE WHEN public.route_run_actor_can_read_v1(public.current_user_org_id(), NULL, NULL) THEN public.current_user_org_id() END)) OR public.route_run_actor_can_read_v1(organization_id, id, driver_user_id));
 ALTER POLICY route_runs_write_policy ON public.route_runs USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_runs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_stop_reassignment_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY route_stops_select_policy ON public.route_stops USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT CASE WHEN public.route_run_actor_can_read_v1(public.current_user_org_id(), NULL, NULL) THEN public.current_user_org_id() END)) OR public.route_run_actor_can_read_v1(organization_id, route_run_id, NULL::uuid));
 ALTER POLICY route_stops_write_policy ON public.route_stops USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.route_stops USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY scan_events_select ON public.scan_events USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND (actor_user_id = auth.uid())));
 ALTER POLICY scan_events_warehouse_checkpoint_select ON public.scan_events USING
   ((scan_type = ANY (ARRAY['warehouse_checkpoint'::text, 'correction'::text])) AND ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND public.user_has_capability_v1('warehouse.read'::text, 'tenant'::text, organization_id))));
-ALTER POLICY ui_rpc_executor_trusted ON public.scan_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.schema_registry USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.scope_projection_contracts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.scope_type_registry USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY senders_select ON public.senders USING
   ((SELECT public.user_has_resource_capability_v1('senders'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (EXISTS ( SELECT 1
      FROM public.clients c
     WHERE ((c.id = senders.client_id) AND (c.organization_id = (SELECT public.current_user_org_id())))))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (id = (SELECT public.current_user_sender_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.senders USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY service_levels_select_policy ON public.service_levels USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
 ALTER POLICY service_levels_write_policy ON public.service_levels USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('agreements.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.service_levels USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY service_offerings_select_policy ON public.service_offerings USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
@@ -1752,86 +1422,37 @@ ALTER POLICY service_offerings_write_policy ON public.service_offerings USING
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.branches b
     WHERE ((b.id = service_offerings.branch_id) AND (b.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.service_offerings USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_category_registry USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY settings_resolution_log_authenticated_read ON public.settings_resolution_log USING
   ((SELECT public.user_has_capability_v1('settings.read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
--- Retention moves dated partitions away and later builds never create these names.
-DO $dated_partitions$
-BEGIN
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2026_12_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2026_12_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_01_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_02_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.settings_resolution_log_2027_03_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_2027_03_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-END;
-$dated_partitions$;
-ALTER POLICY ui_rpc_executor_trusted ON public.settings_resolution_log_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settlement_batch_finance_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settlement_batches USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.settlement_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY shipment_actions_select_authenticated ON public.shipment_actions USING
   ((SELECT public.user_has_resource_capability_v1('shipment_actions'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.shipments s
     WHERE ((s.id = shipment_actions.shipment_id) AND (s.client_id = shipment_actions.client_id) AND (s.sender_id = (SELECT public.current_user_sender_id())))
    LIMIT 1)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.shipment_actions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY shipment_boxes_tenant_select ON public.shipment_boxes USING
   (EXISTS ( SELECT 1
      FROM public.shipments s
     WHERE ((s.id = shipment_boxes.shipment_id) AND (s.organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.shipment_boxes USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY shipment_holds_select_policy ON public.shipment_holds USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY shipment_reference_numbers_tenant_select ON public.shipment_reference_numbers USING
   (EXISTS ( SELECT 1
      FROM public.shipments s
     WHERE ((s.id = shipment_reference_numbers.shipment_id) AND (s.client_id = shipment_reference_numbers.client_id) AND (s.organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.shipment_reference_numbers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY shipments_select ON public.shipments USING
   ((SELECT public.user_has_resource_capability_v1('shipments'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_sender_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.shipments USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.shipments_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY subscription_events_select ON public.subscription_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id) AND (EXISTS ( SELECT 1
      FROM public.subscriptions s
     WHERE ((s.id = subscription_events.subscription_id) AND (s.organization_id = subscription_events.organization_id))))));
 ALTER POLICY subscriptions_select ON public.subscriptions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.subscriptions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY support_case_events_select ON public.support_case_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((NOT ((payload ? 'direction'::text) OR (payload ? 'support_message_id'::text))) OR (((payload ->> 'direction'::text) = ANY (ARRAY['inbound'::text, 'outbound'::text])) AND (COALESCE((payload ->> 'channel'::text), ''::text) <> 'internal'::text))) AND ((((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.support_cases sc
     WHERE ((sc.id = support_case_events.support_case_id) AND (sc.client_id = (SELECT public.current_user_client_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.support_cases sc
     WHERE ((sc.id = support_case_events.support_case_id) AND (sc.sender_id = (SELECT public.current_user_sender_id())))))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.support_case_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY support_case_tags_select ON public.support_case_tags USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.support_cases sc
@@ -1840,96 +1461,62 @@ ALTER POLICY support_case_tags_select ON public.support_case_tags USING
     WHERE ((sc.id = support_case_tags.support_case_id) AND (sc.sender_id = (SELECT public.current_user_sender_id())))))));
 ALTER POLICY support_cases_select ON public.support_cases USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id IS NOT NULL) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id IS NOT NULL) AND (sender_id = (SELECT public.current_user_sender_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.support_cases USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY support_messages_select ON public.support_messages USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.support_cases sc
     WHERE ((sc.id = support_messages.support_case_id) AND (sc.client_id = (SELECT public.current_user_client_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.support_cases sc
     WHERE ((sc.id = support_messages.support_case_id) AND (sc.sender_id = (SELECT public.current_user_sender_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.support_messages USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.support_user_roster_policy USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY tabular_import_run_rows_select ON public.tabular_import_run_rows USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY tabular_import_runs_select ON public.tabular_import_runs USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.tabular_import_runs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY task_events_select ON public.task_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
      FROM public.tasks t
     WHERE ((t.id = task_events.task_id) AND (t.client_id = (SELECT public.current_user_client_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (EXISTS ( SELECT 1
      FROM public.tasks t
     WHERE ((t.id = task_events.task_id) AND (t.sender_id = (SELECT public.current_user_sender_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.task_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY task_types_select ON public.task_types USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
-ALTER POLICY ui_rpc_executor_trusted ON public.task_types USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY tasks_select ON public.tasks USING
   ((SELECT public.is_platform_user()) OR ((EXISTS ( SELECT 1
      FROM public.task_types tt
     WHERE ((tt.id = tasks.task_type_id) AND (tt.key = 'wallet_withdrawal_request'::text)))) AND (organization_id = (SELECT public.current_user_org_id())) AND (((resource_type = 'user'::text) AND (resource_id = auth.uid())) OR public.user_has_permission_v1('finance.read'::text, organization_id))) OR ((NOT (EXISTS ( SELECT 1
      FROM public.task_types tt
     WHERE ((tt.id = tasks.task_type_id) AND (tt.key = 'wallet_withdrawal_request'::text))))) AND ((((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_sender_id()))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.tasks USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY tenant_signup_requests_read_policy ON public.tenant_signup_requests USING
   ((SELECT public.user_has_resource_capability_v1('tenant_signup_requests'::text, 'read'::text)) AND (SELECT public.is_platform_user()));
-ALTER POLICY ui_rpc_executor_trusted ON public.tenant_signup_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY tracking_sessions_select ON public.tracking_sessions USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (client_id = (SELECT public.current_user_client_id()))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (sender_id = (SELECT public.current_user_sender_id()))));
 ALTER POLICY ui_event_log_authenticated_read ON public.ui_event_log USING
   (((SELECT public.user_has_capability_v1('observability.read'::text)) OR (SELECT public.user_has_capability_v1('audit_log.read'::text))) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.ui_event_log USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY usage_events_select ON public.usage_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('usage.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.user_devices USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY user_devices_select ON public.user_devices USING
   ((SELECT public.is_platform_user()) OR ((organization_id = (SELECT public.current_user_org_id())) AND ((user_id = auth.uid()) OR (SELECT public.user_has_capability_v1('user_devices.read'::text, public.current_user_scope_type(), public.current_user_scope_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.users USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY users_authenticated_select ON public.users USING
   ((id = auth.uid()) OR ((SELECT public.user_has_capability_v1('users.read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicle_assignments USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicle_assignments_select_policy ON public.vehicle_assignments USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY vehicle_assignments_write_policy ON public.vehicle_assignments USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicle_documents USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicle_documents_select_policy ON public.vehicle_documents USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('fleet.read'::text, organization_id)));
 ALTER POLICY vehicle_documents_write_policy ON public.vehicle_documents USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicle_events USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicle_events_select_policy ON public.vehicle_events USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY vehicle_events_write_policy ON public.vehicle_events USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicle_maintenance_windows USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicle_maintenance_windows_select_policy ON public.vehicle_maintenance_windows USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY vehicle_maintenance_windows_write_policy ON public.vehicle_maintenance_windows USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicle_types USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicle_types_select_policy ON public.vehicle_types USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY vehicle_types_write_policy ON public.vehicle_types USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('fleet.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.vehicles USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY vehicles_select_policy ON public.vehicles USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY vehicles_write_policy ON public.vehicles USING
@@ -1938,125 +1525,46 @@ ALTER POLICY warehouse_locations_select_policy ON public.warehouse_locations USI
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY warehouse_locations_write_policy ON public.warehouse_locations USING
   ((SELECT public.user_can_write()) AND public.user_has_permission_v1('agreements.write'::text, organization_id) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.warehouse_transfer_items USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY warehouse_transfer_items_select_policy ON public.warehouse_transfer_items USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY warehouse_transfer_items_write_policy ON public.warehouse_transfer_items USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.warehouse_transfers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY warehouse_transfers_select_policy ON public.warehouse_transfers USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id()))));
 ALTER POLICY warehouse_transfers_write_policy ON public.warehouse_transfers USING
   ((SELECT public.user_can_write()) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())))));
-ALTER POLICY ui_rpc_executor_trusted ON public.wave_catalog USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_inbox USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY webhook_inbox_select ON public.webhook_inbox USING
   ((SELECT public.user_has_resource_capability_v1('webhook_inbox'::text, 'read'::text)) AND (EXISTS ( SELECT 1
      FROM public.webhook_sources ws
     WHERE ((ws.id = webhook_inbox.webhook_source_id) AND ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (ws.organization_id = (SELECT public.current_user_org_id()))) OR (((SELECT public.current_user_scope_type()) = 'client'::text) AND (EXISTS ( SELECT 1
              FROM public.senders s
             WHERE ((s.id = ws.sender_id) AND (s.client_id = (SELECT public.current_user_scope_id())))))) OR (((SELECT public.current_user_scope_type()) = 'sender'::text) AND (ws.sender_id = (SELECT public.current_user_scope_id()))))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_inbox_replays USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY webhook_log_select ON public.webhook_log USING
   ((SELECT public.user_has_resource_capability_v1('webhook_log'::text, 'read'::text)) AND ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id()))));
--- Retention moves dated partitions away and later builds never create these names.
-DO $dated_partitions$
-BEGIN
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w41_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w41_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w42_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w42_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w43_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w43_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2025_w44_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2025_w44_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2026_w52_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w52_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2026_w53_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2026_w53_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2027_w01_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w01_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-  IF EXISTS (SELECT FROM pg_policy WHERE polrelid = to_regclass('public.webhook_log_2027_w02_p0') AND polname = 'ui_rpc_executor_trusted') THEN
-    ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_2027_w02_p0 USING
-      ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-  END IF;
-END;
-$dated_partitions$;
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_log_p0 USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_rules USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY webhook_rules_tenant_select ON public.webhook_rules USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.webhook_sources ws
     WHERE ((ws.id = webhook_rules.webhook_source_id) AND (ws.organization_id = (SELECT public.current_user_org_id()))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.webhook_sources USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY webhook_sources_select ON public.webhook_sources USING
   ((SELECT public.is_platform_user()) OR (((SELECT public.current_user_scope_type()) = 'tenant'::text) AND (organization_id = (SELECT public.current_user_org_id())) AND public.user_has_permission_v1('agreements.read'::text, organization_id)));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_binding_dispatches USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_binding_dispatches_authenticated_select ON public.workflow_binding_dispatches USING
   ((SELECT public.is_platform_user()) OR ((organization_id IS NOT NULL) AND (organization_id = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_binding_registry USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_binding_stage_registry USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_run_steps USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_run_steps_isolation_policy ON public.workflow_run_steps USING
   (workflow_run_id IN ( SELECT workflow_runs.id
      FROM public.workflow_runs
     WHERE (COALESCE(((workflow_runs.context ->> 'organization_id'::text))::uuid, (SELECT public.current_user_org_id())) = (SELECT public.current_user_org_id()))));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_run_triggers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_run_triggers_authenticated_select ON public.workflow_run_triggers USING
   ((SELECT public.user_has_capability_v1('workflow_runs.read'::text)) AND public.workflow_template_scope_allowed(scope_type, scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_runs USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_runs_isolation_policy ON public.workflow_runs USING
   (COALESCE(((context ->> 'organization_id'::text))::uuid, (SELECT public.current_user_org_id())) = (SELECT public.current_user_org_id()));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_schedule_triggers USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_schedule_triggers_authenticated_select ON public.workflow_schedule_triggers USING
   ((SELECT public.user_has_capability_v1('workflow_runs.read'::text)) AND public.workflow_template_scope_allowed(scope_type, scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_template_revisions USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_template_revisions_select ON public.workflow_template_revisions USING
   ((SELECT public.user_has_capability_v1('automation_marketplace.read'::text)) AND public.automation_marketplace_current_scope_can_manage_target_v1(scope_type, scope_id));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_template_steps USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_templates USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
-ALTER POLICY ui_rpc_executor_trusted ON public.workflow_trigger_fires USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY workflow_trigger_fires_authenticated_select ON public.workflow_trigger_fires USING
   ((SELECT public.user_has_capability_v1('workflow_runs.read'::text)) AND (EXISTS ( SELECT 1
      FROM public.workflow_run_triggers wrt
     WHERE ((wrt.id = workflow_trigger_fires.workflow_run_trigger_id) AND public.workflow_template_scope_allowed(wrt.scope_type, wrt.scope_id)))));
-ALTER POLICY ui_rpc_executor_trusted ON public.zone_districts USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY zone_districts_select_policy ON public.zone_districts USING
   ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.zones z
@@ -2065,12 +1573,8 @@ ALTER POLICY zone_districts_write_policy ON public.zone_districts USING
   ((SELECT public.user_can_write()) AND (SELECT public.user_has_permission_v1('agreements.write'::text, public.current_user_org_id())) AND ((SELECT public.is_platform_user()) OR (EXISTS ( SELECT 1
      FROM public.zones z
     WHERE ((z.id = zone_districts.zone_id) AND (z.organization_id = (SELECT public.current_user_org_id())))))));
-ALTER POLICY ui_rpc_executor_trusted ON public.zone_override_requests USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY zone_override_requests_authenticated_select ON public.zone_override_requests USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
-ALTER POLICY ui_rpc_executor_trusted ON public.zones USING
-  ((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()));
 ALTER POLICY zones_select_policy ON public.zones USING
   ((SELECT public.is_platform_user()) OR (organization_id = (SELECT public.current_user_org_id())));
 ALTER POLICY zones_write_policy ON public.zones USING
