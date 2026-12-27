@@ -9,6 +9,13 @@ const test = globalThis.test ?? require("node:test").test;
 const repo = path.resolve(__dirname, "../../..");
 const devUrl = "https://dev.example.invalid";
 const otherUrl = "https://other.example.invalid";
+// Hosted builds refuse reserved test domains.
+const hostedUrl = ["https:", "", ["api", "masarx-synthetic", "com"].join(".")].join("/");
+const hosted = {
+  LANDING_SITE_URL: hostedUrl.replace("api", "www"),
+  LANDING_TURNSTILE_SITE_KEY: "0x4AAAAAAASynthetic",
+  NEXT_PUBLIC_SUPABASE_URL: hostedUrl,
+};
 const intake = {
   LANDING_CONTACT_ENDPOINT: `${devUrl}/marketing-lead-intake`,
   LANDING_TENANT_SIGNUP_ENDPOINT: `${devUrl}/tenant-signup-intake`,
@@ -45,8 +52,9 @@ function withBuild(env, check) {
 
 for (const env of ["dev", "stg", "prod"]) {
   test(`landing robots rules and localized warnings in ${env}`, () => {
-    const origin = env === "dev" ? devUrl : otherUrl;
+    const origin = env === "dev" ? devUrl : hostedUrl;
     withBuild({
+      ...(env === "dev" ? {} : hosted),
       DEPLOY_ENV: env,
       NEXT_PUBLIC_SUPABASE_URL: origin,
       ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, origin)])),
@@ -92,6 +100,7 @@ for (const env of ["dev", "stg", "prod"]) {
 
 test("staging rejects a Landing intake endpoint on a different origin without logging it", () => {
   withBuild({
+    ...hosted,
     DEPLOY_ENV: "stg",
     LANDING_CONTACT_ENDPOINT: `${otherUrl}/marketing-lead-intake`,
   }, (result) => {
@@ -100,6 +109,27 @@ test("staging rejects a Landing intake endpoint on a different origin without lo
     assert.ok(!result.stderr.includes("example.invalid"));
   });
 });
+
+for (const [label, change, reason] of [
+  ["no backend address", { NEXT_PUBLIC_SUPABASE_URL: "" }, "NEXT_PUBLIC_SUPABASE_URL is required"],
+  ["a loopback backend", { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" }, "NEXT_PUBLIC_SUPABASE_URL must be"],
+  ["a loopback site address", { LANDING_SITE_URL: "http://127.0.0.1:3333" }, "LANDING_SITE_URL must be"],
+  ["no site address", { LANDING_SITE_URL: "" }, "LANDING_SITE_URL is required"],
+  ["no Turnstile site key", { LANDING_TURNSTILE_SITE_KEY: "" }, "LANDING_TURNSTILE_SITE_KEY must be"],
+  ["a Turnstile test key", { LANDING_TURNSTILE_SITE_KEY: `1x${"0".repeat(20)}AA` }, "LANDING_TURNSTILE_SITE_KEY must be"],
+  ["a secret public key", { NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret"],
+  ["a local app link", { LANDING_APP_URL: "http://localhost:3000" }, "LANDING_APP_URL must be"],
+]) {
+  test(`production refuses ${label}`, () => {
+    withBuild({
+      ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, hostedUrl)])),
+      ...hosted, DEPLOY_ENV: "prod", ...change,
+    }, (result) => {
+      assert.equal(result.status, 1);
+      assert.ok(result.stderr.includes(reason), result.stderr);
+    });
+  });
+}
 
 test("dev builds with all endpoints empty and disables every form", () => {
   const emptyEndpoints = Object.fromEntries(Object.keys(intake).map((name) => [name, ""]));

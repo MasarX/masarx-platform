@@ -3,6 +3,7 @@ import {
   deriveChildTraceparent,
   extractToken,
   invokeSupabaseRpcWithAuthFallback,
+  isEdgeSmokeRequest,
   logStructured,
   normalizeHeaderKey,
   parseRequestBody,
@@ -309,9 +310,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  const smokeAllow = Deno.env.get("EDGE_SMOKE_ALLOW");
-  const smokeHeader = req.headers.get("x-smoke-test");
-  if (smokeAllow === "1" && smokeHeader === "edge-allow") {
+  if (isEdgeSmokeRequest(req)) {
     return jsonResponse(202, { status: "accepted_smoke" }, "edge.smoke.accepted", "info");
   }
 

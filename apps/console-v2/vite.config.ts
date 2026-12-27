@@ -3,11 +3,17 @@ import react from '@vitejs/plugin-react';
 import { TanStackRouterVite } from '@tanstack/router-vite-plugin';
 import { visualizer } from 'rollup-plugin-visualizer';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { resolveDevServerAllowedHosts } from './dev-server-allowed-hosts';
 import { preloadFirstLanguage } from './first-language-preload';
 import { applyConsoleV2LiveFontsHtml, buildConsoleV2LiveFontsMarkup } from './live-fonts';
+
+// CommonJS and shared with the deploy scripts, so it is loaded at run time instead of bundled into this config.
+const { isHostedRelease, validatePublicBuildConfig } = createRequire(path.join(__dirname, 'package.json'))(
+  '../../scripts/ops/vercel/validate-build.js',
+);
 
 // The dialog base under Drawer, Modal and Palette. Every screen loads it, so it is one file.
 const DIALOG_PACKAGES =
@@ -56,6 +62,21 @@ export default defineConfig(({ command, mode }) => {
   const analyze = env.ANALYZE === '1' || process.env.ANALYZE === '1';
   const seedMode = process.env.VITE_USE_SEED ?? env.VITE_USE_SEED;
   const seedEnabled = seedMode !== 'false';
+  if (command === 'build') {
+    const buildEnv = { ...env, ...process.env };
+    if (seedEnabled && isHostedRelease(buildEnv)) {
+      throw new Error('Console V2 must build with VITE_USE_SEED=false for staging and production.');
+    }
+    // A live build without these settings would run on in-memory data instead of the backend.
+    if (!seedEnabled) {
+      validatePublicBuildConfig(buildEnv, {
+        urlName: 'VITE_SUPABASE_URL',
+        keyName: 'VITE_SUPABASE_ANON_KEY',
+        required: true,
+        optionalUrls: ['VITE_AUTH_REDIRECT_URL', 'VITE_CONSOLE_AUTH_REDIRECT_URL'],
+      });
+    }
+  }
   const cspNonce = process.env.CONSOLE_V2_CSP_NONCE_PLACEHOLDER;
   // Console V2 uses the shared UI for label design, for the signed-in role's name (#2261: the user_type lookup value
   // catalog and its fallback) and for seeded role template names (#2298: the role_template catalog). All other screens

@@ -7,6 +7,7 @@ const vm = require("vm");
 const esbuild = require("esbuild");
 const { loadEnv } = require("../utils/load-env");
 const { parseFlagArgs } = require("../utils/cli-args");
+const { hostedUrlProblem, isHostedRelease, validatePublicBuildConfig } = require("../ops/vercel/validate-build");
 const { readSharedUiTokenCss } = require("./landing-shared-tokens");
 const PUBLIC_ASSETS = require("../../packages/config/public-assets.json");
 
@@ -98,6 +99,18 @@ function isLocalSiteUrl(value) {
     );
   } catch {
     return false;
+  }
+}
+
+// Staging and production must not publish a site with local addresses or without working form protection.
+function validateHostedLandingConfig(env) {
+  validatePublicBuildConfig(env, { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] });
+  if (!isHostedRelease(env)) return;
+  const siteUrlProblem = hostedUrlProblem(env.LANDING_SITE_URL);
+  if (siteUrlProblem) throw new Error(`LANDING_SITE_URL ${siteUrlProblem}.`);
+  const siteKey = String(env.LANDING_TURNSTILE_SITE_KEY || "").trim();
+  if (!siteKey || /^[123]x0{10,}[A-F]{2}$/.test(siteKey)) {
+    throw new Error("LANDING_TURNSTILE_SITE_KEY must be a real Turnstile site key, not empty or a Cloudflare test key.");
   }
 }
 
@@ -669,6 +682,7 @@ function main() {
     LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: process.env.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT,
     LANDING_TRACKING_ENDPOINT: process.env.LANDING_TRACKING_ENDPOINT,
   };
+  validateHostedLandingConfig(process.env);
   const formsDisabled = isDev && !Object.values(intakeEndpoints).some((value) => value?.trim());
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!formsDisabled && (isDev || supabaseUrl?.trim())) {
