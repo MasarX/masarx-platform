@@ -89,23 +89,21 @@ function diskFromMetrics(text, config, purge = false) {
 }
 
 // Existing WAL is already counted in disk usage. The transaction guard carries the remaining
-// rewrite budget forward between phases. The preflight only needs to admit one bounded batch,
-// so it must not reserve the whole rewrite or the provider's max_wal_size.
+// rewrite budget forward between phases, so preflight must reserve the phase-one footprint that
+// guard will require before it admits the apply transaction.
 function rewriteReserve(preview, config) {
   if (!isBytes(preview?.copy_bytes) || !isBytes(preview.wal_bytes) || !isBytes(preview.wal_insert_bytes)
     || !positive(preview.wal_segment_bytes)) throw new Error('missing rewrite size or WAL readings');
-  const batchCopyBytes = 2 * config.purge.rewriteBatchPayloadBytes
-    + config.purge.rewriteBatchRows * config.purge.copyRowOverheadBytes
-    + config.purge.copyLeafOverheadBytes;
-  // Bound full-page images, index WAL and segment allocation for the next restore batch.
-  const batchWalBytes = 4 * config.purge.rewriteBatchPayloadBytes + 2 * preview.wal_segment_bytes;
-  const reserveBytes = batchCopyBytes + batchWalBytes + config.purge.spillBytes + config.purge.reserveBytes;
-  if (!isBytes(reserveBytes)) throw new Error('invalid rewrite reserve');
   // Keep a leaf allowance for catalog, index and receipt allocation in the total transaction budget.
   const copyLimit = preview.copy_bytes + config.purge.copyLeafOverheadBytes;
+  if (!isBytes(copyLimit)) throw new Error('invalid rewrite reserve');
   const walLimit = 2 * copyLimit + 2 * preview.wal_segment_bytes;
-  return { batch_copy_bytes: batchCopyBytes, batch_wal_bytes: batchWalBytes,
-    copy_limit: copyLimit, wal_limit: walLimit, reserve_bytes: reserveBytes };
+  if (!isBytes(walLimit)) throw new Error('invalid rewrite reserve');
+  // Match phase one of dev-database-purge-guard.sql, where all scratch and durable files are
+  // still outstanding and no existing WAL credit has been applied.
+  const reserveBytes = 2 * copyLimit + walLimit + config.purge.spillBytes + config.purge.reserveBytes;
+  if (!isBytes(reserveBytes)) throw new Error('invalid rewrite reserve');
+  return { copy_limit: copyLimit, wal_limit: walLimit, reserve_bytes: reserveBytes };
 }
 
 function headroom(disk, reserveBytes, config) {
