@@ -452,7 +452,7 @@
     mapLocateInFlight: false,
     mapLocateSeq: 0,
     mapStatus: { key: '', tone: 'neutral', raw: false },
-    liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, map: null, rect: null },
+    liveDelivery: { view: 'none', data: null, timer: null, lastFetchAt: 0, finished: false, map: null, rect: null },
     proof: { view: 'none', data: null, items: [], dialogIndex: -1 },
     options: { view: 'none', data: null },
     feedback: { view: 'none', submitted: null },
@@ -2122,6 +2122,13 @@
 
   const LIVE_DELIVERY_POLL_MS = 60000;
   const LIVE_DELIVERY_STATUSES = new Set(['live', 'too_far', 'hidden', 'paused']);
+  // The courier is done with these shipments, so asking again every minute can bring nothing new.
+  const FINISHED_SHIPMENT_STATUSES = new Set(['delivered', 'cancelled', 'returned', 'return_to_origin']);
+
+  function readShipmentStatus(payload) {
+    const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
+    return String(tracking?.shipment?.status || '').trim().toLowerCase();
+  }
 
   function readLiveDelivery(payload) {
     const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
@@ -2326,19 +2333,24 @@
     window.clearTimeout(state.liveDelivery.timer);
     state.liveDelivery.timer = null;
     if (state.trackingStage !== 'results' || !state.trackingSessionToken) return;
-    if (document.visibilityState === 'hidden') return;
+    if (state.liveDelivery.finished || document.visibilityState === 'hidden') return;
     state.liveDelivery.timer = window.setTimeout(fetchLiveDelivery, Math.max(0, delay));
   }
 
-  function applyLiveDelivery(payload) {
+  function showLiveDelivery(payload) {
     const live = readLiveDelivery(payload);
+    state.liveDelivery.finished = FINISHED_SHIPMENT_STATUSES.has(readShipmentStatus(payload));
     setLiveDeliveryView(live ? 'data' : 'none', live);
+  }
+
+  function applyLiveDelivery(payload) {
+    showLiveDelivery(payload);
     scheduleLiveDeliveryPoll();
   }
 
   function startLiveDelivery(payload) {
-    const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
-    const status = String(tracking?.shipment?.status || '').trim().toLowerCase();
+    const status = readShipmentStatus(payload);
+    state.liveDelivery.finished = FINISHED_SHIPMENT_STATUSES.has(status);
     // live_delivery is null outside out-for-delivery, so other statuses need no session fetch.
     if (status !== 'out_for_delivery') {
       setLiveDeliveryView('none');
@@ -2374,8 +2386,7 @@
         }
         return;
       }
-      const live = readLiveDelivery(data);
-      setLiveDeliveryView(live ? 'data' : 'none', live);
+      showLiveDelivery(data);
     } catch {
       if (!isCurrentTrackingRequest(request)) return;
       setLiveDeliveryView('error', state.liveDelivery.data);
@@ -2410,9 +2421,7 @@
   }
 
   function shouldLoadProof(payload) {
-    const tracking = payload && typeof payload === 'object' ? payload.tracking || payload : null;
-    const status = String(tracking?.shipment?.status || '').trim().toLowerCase();
-    return status === 'delivered' || isProofPartial(payload);
+    return readShipmentStatus(payload) === 'delivered' || isProofPartial(payload);
   }
 
   function formatProofTime(value, options = { hour: 'numeric', minute: '2-digit' }) {
