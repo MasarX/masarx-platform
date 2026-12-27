@@ -136,9 +136,12 @@ test('separates case-variant branches at the same SHA and serializes the same re
 test('runs the complete hosted suite only on main and allows disposable branch diagnostics', () => {
   expect(nightly.on).toEqual({
     schedule: [{ cron: '17 */6 * * *' }],
-    workflow_dispatch: { inputs: { expected_sha: {
-      description: 'Commit SHA for branch verification (required off main) or main promotion (optional)', type: 'string',
-    } } },
+    workflow_dispatch: { inputs: {
+      expected_sha: {
+        description: 'Commit SHA for branch verification (required off main) or main promotion (optional)', type: 'string',
+      },
+      rearm_at: { description: 'Reviewed UTC timestamp after the latest failed DEV database apply', type: 'string' },
+    } },
   });
   expect(nightly.permissions).toEqual({});
   expect(nightly.concurrency).toBeUndefined();
@@ -313,11 +316,20 @@ test('only the main DEV calls inherit secrets after Tier 3 succeeds', () => {
     permissions: { actions: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
-    with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
+    with: {
+      environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}', rearm_at: '${{ inputs.rearm_at }}',
+    },
   });
   expect(workflow('deploy.yml').jobs.database.if).toContain(
     "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)",
   );
+});
+
+test('passes an explicit DEV re-arm timestamp through the promotion call', () => {
+  expect(nightly.jobs['promote-dev'].with.rearm_at).toBe('${{ inputs.rearm_at }}');
+  expect(workflow('deploy.yml').on.workflow_call.inputs.rearm_at).toEqual({ type: 'string' });
+  const guard = workflow('deploy.yml').jobs.database.steps.find(step => step.id === 'apply_guard');
+  expect(guard.env.DEV_DB_REARMED_AT).toBe('${{ inputs.rearm_at || vars.DEV_DB_REARMED_AT }}');
 });
 
 test('partitions all hosted-extended suites 1-to-1 across the 2 matrix shards with zero overlap', () => {

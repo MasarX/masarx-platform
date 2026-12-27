@@ -8,6 +8,9 @@ name: Nightly full suite
       expected_sha:
         description: Commit SHA for branch verification (required off main) or main promotion (optional)
         type: string
+      rearm_at:
+        description: Reviewed UTC timestamp after the latest failed DEV database apply
+        type: string
 
 permissions: {}
 
@@ -74,6 +77,7 @@ jobs:
       environment: dev
       mode: deploy
       expected_sha: ${{ github.sha }}
+      rearm_at: ${{ inputs.rearm_at }}
 
   publish-dev-images:
     needs: [classify-ref, tier3]
