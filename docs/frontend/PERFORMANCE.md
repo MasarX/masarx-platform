@@ -133,3 +133,25 @@ configured delay.
 ## Images
 
 No `next/image` usage; icons are inline SVG React components.
+
+## Repeatable benchmark evidence
+
+Run `npm run bench:frontend -- --json` for a bounded, dependency-free evidence
+report. The harness always uses 10,000 synthetic rows and reports the rendered
+window, select-all plus import batching, the tracking-map request plan used by
+the existing Console V2 mocks, and byte totals when existing build outputs are
+present.
+
+The report includes elapsed milliseconds for the in-memory operations for
+comparison between runs. Those timings are observational and are not pass/fail
+limits because shared runners have different CPU scheduling. The request count
+is a mock contract plan, so it describes expected query calls rather than a
+live network waterfall. Build snapshots are marked `unavailable` until the
+corresponding build output exists. Marker update throttling is also reported as
+`unavailable` because no standalone throttling utility is exposed in the
+supported frontend surfaces.
+
+The Console V2 Vitest suite remains the browser-rendering check. Its
+`DataTable.speed.test.tsx` coverage exercises the 10,000-row virtualized table,
+and this harness covers deterministic selection and import processing without
+changing production behavior.
