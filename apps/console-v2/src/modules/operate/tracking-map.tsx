@@ -27,7 +27,7 @@ import { useCapability, useIdentity } from '@/lib/identity';
 import { useLiveConnection } from '@/lib/live-connection';
 import { useResolveSettings, useResourceList } from '@/lib/queries';
 import { openShipmentContextDrawer } from './shipment-drawer';
-import { mapNumber, useTrackedShipments, type TrackedShipment } from './tracking-map-data';
+import { mapNumber, useLatestFrameValue, useTrackedShipments, type TrackedShipment } from './tracking-map-data';
 import { placeLabel, ShipmentList, StatusLegend, urgencyOrder } from './tracking-map-list';
 import { MapSettingsPanel, type MapPolicyValue } from './tracking-map-settings';
 import { STATUS_GROUPS, StatusShape, statusLabel, type StatusGroup } from './tracking-map-status';
@@ -36,10 +36,10 @@ import {
   fitToPlot,
   groupPins,
   panView,
+  projectInViewport,
   projector,
   zoomView,
   type PinGroup,
-  type PlottedShipment,
   type Viewport,
 } from './tracking-map-view';
 import './tracking-map.css';
@@ -112,6 +112,8 @@ function matchesSearch(item: TrackedShipment, needle: string): boolean {
   ].some((value) => String(value ?? '').toLowerCase().includes(needle));
 }
 
+type LocatedShipment = { location: { lat: number; lng: number } };
+
 export function TrackingMapModule() {
   const { t, tCount, fmtNumber, locale } = useI18n();
   const { width: W, height: H, setSvg } = useMapSize(600);
@@ -158,27 +160,24 @@ export function TrackingMapModule() {
   const project = useMemo(() => (view ? projector(view, W, H) : null), [view, W, H]);
 
   const needle = search.trim().toLowerCase();
-  const { items } = tracked;
+  const liveItems = useLatestFrameValue(tracked.items);
+  const items = liveItems;
   const matches = useMemo(
     () => items.filter((item) => !needle || matchesSearch(item, needle)).sort(urgencyOrder),
     [items, needle],
   );
   const unlocated = useMemo(() => matches.filter((item) => !item.location), [matches]);
   const located = useMemo(
-    () =>
-      project
-        ? matches.flatMap((item): PlottedShipment[] =>
-            item.location ? [{ ...item, location: item.location, ...project(item.location.lat, item.location.lng) }] : [],
-          )
-        : [],
-    [matches, project],
+    () => matches.filter((item): item is TrackedShipment & LocatedShipment => item.location != null),
+    [matches],
   );
-  const inside = useMemo(
-    () => located.filter(({ x, y }) => x >= 0 && y >= 0 && x <= W && y <= H),
-    [located, W, H],
+  const projected = useMemo(
+    () => (project ? projectInViewport(matches, project, W, H) : { visible: [], outsideCount: 0 }),
+    [matches, project, W, H],
   );
+  const inside = projected.visible;
   const shown = useMemo(() => inside.filter((item) => !hidden.has(item.group)), [inside, hidden]);
-  const outsideCount = located.length - inside.length;
+  const outsideCount = projected.outsideCount;
   // Every group the tenant has keeps its legend row, so rows do not jump while the map moves.
   const legendCounts = useMemo(() => {
     const counts = new Map<StatusGroup, number>();
@@ -190,13 +189,53 @@ export function TrackingMapModule() {
     () => groupPins(shown, { enabled: clusteringEnabled, gridPx, minCount }),
     [shown, clusteringEnabled, gridPx, minCount],
   );
+  const hubMarkers = useMemo(() => (hubsData?.rows ?? []).map(toHubMarker), [hubsData?.rows]);
+  const missingHubMarkers = hubMarkers.filter((hub) => !hub.located);
+  const overlay = useMemo(() => {
+    if (!project) return { pins: [], counts: [], namedHubs: [], districts: [] };
+    // Reserve the actual rendered footprints before placing names. Zoom and
+    // resize both change which points are clustered and which labels fit.
+    const layout = mapLayout(W, H);
+    const pins = groups.flatMap((group) => (group.members.length === 1 ? group.members : []));
+    for (const pin of pins) layout.reserve(pin, 18, 18);
+    const visibleHubs = hubMarkers.flatMap((hub) => {
+      if (!hub.located) return [];
+      const point = project(hub.lat, hub.lng);
+      if (point.x < 0 || point.y < 0 || point.x > W || point.y > H) return [];
+      layout.reserve(point, 22, 22);
+      return [{ ...hub, ...point }];
+    });
+    const counts = groups
+      .filter((group) => group.members.length > 1)
+      .map((cluster) => {
+        const count = fmtNumber(cluster.members.length);
+        const radius = Math.max(14, count.length * 4 + 6);
+        const point = layout.place(cluster, 2 * radius + 2, 2 * radius + 2);
+        if (!point) layout.reserve(cluster, 8, 8);
+        return { cluster, count, radius, point };
+      });
+    const placeName = (point: { x: number; y: number }, name: string) => layout.place(point, name.length * 9 + 10, 22);
+    const namedHubs = visibleHubs.map((hub) => ({ ...hub, namePosition: placeName(hub, hub.label) }));
+    const districts = (districtsData?.rows ?? []).flatMap((district) => {
+      if (typeof district.centroid_lat !== 'number' || typeof district.centroid_lng !== 'number') return [];
+      const centroid = project(district.centroid_lat, district.centroid_lng);
+      if (centroid.x < 0 || centroid.y < 0 || centroid.x > W || centroid.y > H) return [];
+      const localName = locale === 'ar' ? district.name_arabic ?? district.name_ar : null;
+      const name = localName ?? district.name_canonical ?? district.name;
+      if (!name) return [];
+      const point = placeName(centroid, name);
+      return point ? [{ ...point, id: district.id, name }] : [];
+    });
+    return { pins, counts, namedHubs, districts };
+  }, [districtsData?.rows, fmtNumber, groups, hubMarkers, locale, project, W, H]);
+  const { pins, counts, namedHubs, districts } = overlay;
 
   function moveTo(next: Viewport) {
     setChosenView(next);
     if (listMode !== 'unlocated') setListMode('view');
   }
 
-  function zoomToPoints(points: PlottedShipment[]) {
+  function zoomToPoints(points: readonly LocatedShipment[]) {
     const { lat, lng } = policyValue.zoom_padding ?? {};
     if (lat == null || lng == null) {
       pushToast(t('trackingMap.toast.zoomUnavailable'), 'warn');
@@ -338,48 +377,8 @@ export function TrackingMapModule() {
   }
   if (!view || !project) return frame(<StateView kind="loading" />);
 
-  const hubMarkers = (hubsData?.rows ?? []).map(toHubMarker);
-  const missingHubMarkers = hubMarkers.filter((hub) => !hub.located);
-
   const legend = fill(tCount('trackingMap.legend', minCount), { grid: fmtNumber(gridPx) });
   const wrapLegend = locale === 'ar' || W < legend.length * 9 + 24;
-  const layout = mapLayout(W, H);
-  const inView = ({ x, y }: { x: number; y: number }) => x >= 0 && y >= 0 && x <= W && y <= H;
-
-  // Reserve the actual rendered footprints before placing names. Zoom and
-  // resize both change which points are clustered and which labels fit.
-  const pins = groups.flatMap((group) => (group.members.length === 1 ? group.members : []));
-  for (const pin of pins) layout.reserve(pin, 18, 18);
-  const visibleHubs = hubMarkers.flatMap((hub) => {
-    if (!hub.located) return [];
-    const point = project(hub.lat, hub.lng);
-    if (!inView(point)) return [];
-    layout.reserve(point, 22, 22);
-    return [{ ...hub, ...point }];
-  });
-  const counts = groups
-    .filter((group) => group.members.length > 1)
-    .map((cluster) => {
-      const count = fmtNumber(cluster.members.length);
-      const radius = Math.max(14, count.length * 4 + 6);
-      const point = layout.place(cluster, 2 * radius + 2, 2 * radius + 2);
-      if (!point) layout.reserve(cluster, 8, 8);
-      return { cluster, count, radius, point };
-    });
-  function placeName(point: { x: number; y: number }, name: string) {
-    return layout.place(point, name.length * 9 + 10, 22);
-  }
-  const namedHubs = visibleHubs.map((hub) => ({ ...hub, namePosition: placeName(hub, hub.label) }));
-  const districts = (districtsData?.rows ?? []).flatMap((district) => {
-    if (typeof district.centroid_lat !== 'number' || typeof district.centroid_lng !== 'number') return [];
-    const centroid = project(district.centroid_lat, district.centroid_lng);
-    if (!inView(centroid)) return [];
-    const localName = locale === 'ar' ? district.name_arabic ?? district.name_ar : null;
-    const name = localName ?? district.name_canonical ?? district.name;
-    if (!name) return [];
-    const point = placeName(centroid, name);
-    return point ? [{ ...point, id: district.id, name }] : [];
-  });
 
   const place = typeof listMode === 'object' ? listMode : null;
   const listItems =

@@ -57,6 +57,39 @@ export interface PinGroup {
   samePlace: boolean;
 }
 
+/**
+ * Projects only the points that can be painted in the current viewport.
+ *
+ * Keeping the cull in the projection pass avoids retaining a second array of
+ * every projected shipment on each live refresh. `outsideCount` remains
+ * available for the search affordance, while the returned array is the only
+ * collection that proceeds to grouping and SVG layout.
+ */
+export function projectInViewport(
+  shipments: TrackedShipment[],
+  project: (lat: number, lng: number) => { x: number; y: number },
+  width: number,
+  height: number,
+  overscan = 0,
+): { visible: PlottedShipment[]; outsideCount: number } {
+  const minX = -Math.max(0, overscan);
+  const minY = -Math.max(0, overscan);
+  const maxX = width + Math.max(0, overscan);
+  const maxY = height + Math.max(0, overscan);
+  const visible: PlottedShipment[] = [];
+  let outsideCount = 0;
+  for (const item of shipments) {
+    if (!item.location) continue;
+    const position = project(item.location.lat, item.location.lng);
+    if (position.x < minX || position.y < minY || position.x > maxX || position.y > maxY) {
+      outsideCount += 1;
+      continue;
+    }
+    visible.push({ ...item, location: item.location, ...position });
+  }
+  return { visible, outsideCount };
+}
+
 function toPinGroup(key: string, x: number, y: number, members: PlottedShipment[]): PinGroup {
   const [first] = members;
   return {

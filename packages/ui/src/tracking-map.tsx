@@ -7,6 +7,8 @@ import type { TrackingMapConfiguration } from "./tracking-map-policy";
 // Web Mercator's finite square-world latitude boundary. MapLibre clamps beyond
 // this extent; reject instead so a pin never appears at an invented position.
 const MERCATOR_MAX_LATITUDE = Math.atan(Math.sinh(Math.PI)) * 180 / Math.PI;
+const TRACKING_CLUSTER_RADIUS = 50;
+const TRACKING_CLUSTER_MAX_ZOOM = 14;
 
 export type TrackingMapPin = {
   id: string;
@@ -119,7 +121,8 @@ function TrackingMapScene({ pins, policy, labels }: TrackingMapProps & {
           if (disposed || failed) return;
           try {
             stage = "source";
-            map.addSource("tracking-pins", { type: "geojson", data: {
+            map.addSource("tracking-pins", { type: "geojson", cluster: true,
+              clusterRadius: TRACKING_CLUSTER_RADIUS, clusterMaxZoom: TRACKING_CLUSTER_MAX_ZOOM, data: {
               type: "FeatureCollection", features: pins.map(pin => ({
                 type: "Feature", id: pin.id, properties: { id: pin.id },
                 geometry: { type: "Point", coordinates: [pin.longitude, pin.latitude] },
@@ -127,7 +130,19 @@ function TrackingMapScene({ pins, policy, labels }: TrackingMapProps & {
             } });
             // MapLibre paint cannot read CSS variables, so the shared accent is resolved here.
             const accent = getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim();
+            map.addLayer({ id: "tracking-clusters", type: "circle", source: "tracking-pins",
+              filter: ["has", "point_count"],
+              paint: {
+                "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 50, 26],
+                "circle-color": ["step", ["get", "point_count"], "#51bbd6", 10, "#f1f075", 50, "#f28cb1"],
+                "circle-stroke-width": 2, "circle-stroke-color": "#ffffff",
+              } });
+            map.addLayer({ id: "tracking-cluster-count", type: "symbol", source: "tracking-pins",
+              filter: ["has", "point_count"],
+              layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 12 },
+              paint: { "text-color": "#111827" } });
             map.addLayer({ id: "tracking-points", type: "circle", source: "tracking-pins",
+              filter: ["!", ["has", "point_count"]],
               paint: { "circle-radius": 7, "circle-color": accent ? `rgb(${accent.split(/\s+/).join(",")})` : "#0b6442",
                 "circle-stroke-width": 2, "circle-stroke-color": "#ffffff" } });
             togglePin.current = (pin) => {
@@ -156,6 +171,17 @@ function TrackingMapScene({ pins, policy, labels }: TrackingMapProps & {
               const id = event.features?.[0]?.id;
               const pin = pins.find((entry) => entry.id === id);
               if (pin) togglePin.current?.(pin);
+            });
+            map.on("click", "tracking-clusters", (event) => {
+              const feature = event.features?.[0];
+              const clusterId = feature?.properties?.cluster_id;
+              const source = map.getSource("tracking-pins") as { getClusterExpansionZoom?: (id: number) => Promise<number> } | undefined;
+              if (typeof clusterId !== "number" || !source?.getClusterExpansionZoom) return;
+              void source.getClusterExpansionZoom(clusterId).then((zoom) => {
+                const coordinates = (feature?.geometry as { type?: string; coordinates?: [number, number] } | undefined)?.coordinates;
+                if (!coordinates || disposed || failed) return;
+                map.easeTo({ center: coordinates, zoom });
+              }).catch(() => undefined);
             });
             map.on("idle", () => {
               if (!disposed && !failed && map.loaded()) {
