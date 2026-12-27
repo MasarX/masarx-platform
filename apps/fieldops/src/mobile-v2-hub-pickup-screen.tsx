@@ -3,6 +3,7 @@
 
 import * as React from "react";
 import {
+  FlatList,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,7 +28,10 @@ import {
   hkText,
   useHkLocale,
 } from "./mobile-v2-hub-kit";
-import { formatMobileV2CurrencyCompact, formatMobileV2ParcelCount } from "./mobile-v2-ops-helpers";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2ParcelCount,
+} from "./mobile-v2-ops-helpers";
 import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
 import { resolveFieldOpsInputStyle } from "./mobile-v2-text";
 import { MOBILE_V2_RADII, type MobileV2Theme } from "./mobile-v2-themes";
@@ -84,35 +88,67 @@ export function MobileV2HubPickupScreen(
   if (active === undefined) {
     return (
       <HkScreen theme={theme} locale={props.locale} style={props.style}>
-        <HkEmpty theme={theme} icon="user" title={copy.emptyTitle} body={copy.emptyBody} />
+        <HkEmpty
+          theme={theme}
+          icon="user"
+          title={copy.emptyTitle}
+          body={copy.emptyBody}
+        />
       </HkScreen>
     );
   }
   const digits = num(MOBILE_V2_HUB_PICKUP_CODE_LENGTH);
   const parcels = formatMobileV2ParcelCount(active.parcels, locale);
-  const cash = formatMobileV2CurrencyCompact(active.codSar, active.codCurrency ?? props.currency, { locale });
+  const cash = formatMobileV2CurrencyCompact(
+    active.codSar,
+    active.codCurrency ?? props.currency,
+    { locale },
+  );
   const codeReady = otp.trim().length === MOBILE_V2_HUB_PICKUP_CODE_LENGTH;
-  const step = (index: number) => <HkTile theme={theme} text={num(index)} size={36} solid={codeReady} />;
+  const step = (index: number) => (
+    <HkTile theme={theme} text={num(index)} size={36} solid={codeReady} />
+  );
 
   // Only a role with the release permission enters the code and hands over.
   const hasReleasePermission = active.hasReleasePermission === true;
-  const actionInProgress = props.releasing === true || props.retryingCode === true;
+  const actionInProgress =
+    props.releasing === true || props.retryingCode === true;
   const releaseDisabled = active.canRelease !== true || actionInProgress;
   const { codeIssue } = active;
-  const canSendCode = props.onRetryCode !== undefined &&
-    Boolean(active.canRetryCode || active.codeReissueDispatchId || active.codeRecoveryChallengeId);
+  const canSendCode =
+    props.onRetryCode !== undefined &&
+    Boolean(
+      active.canRetryCode ||
+      active.codeReissueDispatchId ||
+      active.codeRecoveryChallengeId,
+    );
   const canRecoverCode = canSendCode && Boolean(active.codeRecoveryChallengeId);
-  const codeActionLabel = canRecoverCode ? codeCopy.recoverCode
-    : active.codeReissueDispatchId || codeIssue === "code_reissue_required" ? codeCopy.reissueCode
-    : codeIssue === "intake_actor_not_authorized" ? codeCopy.sendCode : codeCopy.retryCode;
-  const codeStatus = canRecoverCode ? codeCopy.verifyRecipientBeforeRecovery
-    : codeIssue ? codeCopy.codeIssues[codeIssue]
-    : active.codePending ? codeCopy.codePending
-    : canSendCode && active.codeReissueDispatchId ? codeCopy.codeNotReceived
-    : !hasReleasePermission ? codeCopy.askDeskToRelease : null;
-  const askDeskToSendCode = !hasReleasePermission && !canSendCode &&
-    (codeIssue === "intake_actor_not_authorized" || codeIssue === "code_expired" ||
-      codeIssue === "code_reissue_required" || codeIssue === "recipient_phone_invalid" || codeIssue === "dispatch_failed");
+  const codeActionLabel = canRecoverCode
+    ? codeCopy.recoverCode
+    : active.codeReissueDispatchId || codeIssue === "code_reissue_required"
+      ? codeCopy.reissueCode
+      : codeIssue === "intake_actor_not_authorized"
+        ? codeCopy.sendCode
+        : codeCopy.retryCode;
+  const codeStatus = canRecoverCode
+    ? codeCopy.verifyRecipientBeforeRecovery
+    : codeIssue
+      ? codeCopy.codeIssues[codeIssue]
+      : active.codePending
+        ? codeCopy.codePending
+        : canSendCode && active.codeReissueDispatchId
+          ? codeCopy.codeNotReceived
+          : !hasReleasePermission
+            ? codeCopy.askDeskToRelease
+            : null;
+  const askDeskToSendCode =
+    !hasReleasePermission &&
+    !canSendCode &&
+    (codeIssue === "intake_actor_not_authorized" ||
+      codeIssue === "code_expired" ||
+      codeIssue === "code_reissue_required" ||
+      codeIssue === "recipient_phone_invalid" ||
+      codeIssue === "dispatch_failed");
 
   return (
     <KeyboardAvoidingView
@@ -122,29 +158,32 @@ export function MobileV2HubPickupScreen(
       <HkScreen
         theme={theme}
         locale={props.locale}
-        footer={!hasReleasePermission ? undefined : (
-          <FxButton
-            theme={theme}
-            variant="success"
-            full
-            size="lg"
-            icon="check"
-            onPress={props.onRelease}
-            disabled={releaseDisabled}
-            accessibilityLabel={fill(copy.releaseParcelsA11y, { parcels })}
-          >
-            {fill(copy.releaseParcelsButton, { parcels })}
-          </FxButton>
-        )}
+        footer={
+          !hasReleasePermission ? undefined : (
+            <FxButton
+              theme={theme}
+              variant="success"
+              full
+              size="lg"
+              icon="check"
+              onPress={props.onRelease}
+              disabled={releaseDisabled}
+              accessibilityLabel={fill(copy.releaseParcelsA11y, { parcels })}
+            >
+              {fill(copy.releaseParcelsButton, { parcels })}
+            </FxButton>
+          )
+        }
       >
         {queue.length < 2 ? null : (
-          <ScrollView
+          <FlatList
             testID="mobile-v2-hub-pickup-queue"
+            data={queue}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ columnGap: 8 }}
-          >
-            {queue.map((q) => {
+            keyExtractor={(item) => item.id}
+            renderItem={({ item: q }) => {
               const on = q.id === active.id;
               return (
                 <Pressable
@@ -152,7 +191,9 @@ export function MobileV2HubPickupScreen(
                   testID={`mobile-v2-hub-pickup-${q.id}`}
                   onPress={() => props.onSelect(q.id)}
                   accessibilityRole="button"
-                  accessibilityLabel={fill(copy.selectCustomerA11y, { customer: q.customer })}
+                  accessibilityLabel={fill(copy.selectCustomerA11y, {
+                    customer: q.customer,
+                  })}
                   accessibilityState={{ selected: on }}
                   style={{
                     minWidth: 150,
@@ -166,23 +207,59 @@ export function MobileV2HubPickupScreen(
                     backgroundColor: on ? theme.accentSoft : theme.surface,
                   }}
                 >
-                  <Text style={{ ...text.title, fontSize: 14 }}>{q.customer}</Text>
-                  <Text style={text.sub}>{formatMobileV2ParcelCount(q.parcels, locale)}</Text>
+                  <Text style={{ ...text.title, fontSize: 14 }}>
+                    {q.customer}
+                  </Text>
+                  <Text style={text.sub}>
+                    {formatMobileV2ParcelCount(q.parcels, locale)}
+                  </Text>
                 </Pressable>
               );
-            })}
-          </ScrollView>
+            }}
+            initialNumToRender={6}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            removeClippedSubviews
+          />
         )}
 
         <HkCard theme={theme} accent>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", columnGap: 10 }}>
-            <View style={{ flex: 1, minWidth: 0, rowGap: 4, alignItems: "flex-start" }}>
-              <Text style={{ ...text.heading, fontSize: 19, lineHeight: 26 }}>{active.customer}</Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              columnGap: 10,
+            }}
+          >
+            <View
+              style={{
+                flex: 1,
+                minWidth: 0,
+                rowGap: 4,
+                alignItems: "flex-start",
+              }}
+            >
+              <Text style={{ ...text.heading, fontSize: 19, lineHeight: 26 }}>
+                {active.customer}
+              </Text>
               <FxLtrText style={text.code}>{active.phone}</FxLtrText>
             </View>
             {active.heldDays > 0 ? (
-              <FxChip theme={theme} dense tone={active.priority === "high" ? "warning" : "neutral"}>
-                {fill(selectFieldOpsPluralForm(copy, "heldDaysChip", locale, active.heldDays), { days: num(active.heldDays) })}
+              <FxChip
+                theme={theme}
+                dense
+                tone={active.priority === "high" ? "warning" : "neutral"}
+              >
+                {fill(
+                  selectFieldOpsPluralForm(
+                    copy,
+                    "heldDaysChip",
+                    locale,
+                    active.heldDays,
+                  ),
+                  { days: num(active.heldDays) },
+                )}
               </FxChip>
             ) : null}
           </View>
@@ -190,7 +267,15 @@ export function MobileV2HubPickupScreen(
             theme={theme}
             items={[
               { label: copy.parcelsLabel, value: num(active.parcels) },
-              ...(active.codSar > 0 ? [{ label: copy.codLabel, value: cash, tone: "warning" as const }] : []),
+              ...(active.codSar > 0
+                ? [
+                    {
+                      label: copy.codLabel,
+                      value: cash,
+                      tone: "warning" as const,
+                    },
+                  ]
+                : []),
             ]}
           />
         </HkCard>
@@ -198,9 +283,16 @@ export function MobileV2HubPickupScreen(
         {codeStatus || canSendCode ? (
           <HkCard theme={theme}>
             {codeStatus ? (
-              <Text accessibilityLiveRegion="polite" style={{ ...text.sub, color: theme.ink }}>{codeStatus}</Text>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{ ...text.sub, color: theme.ink }}
+              >
+                {codeStatus}
+              </Text>
             ) : null}
-            {askDeskToSendCode ? <Text style={text.sub}>{codeCopy.askDeskToSendCode}</Text> : null}
+            {askDeskToSendCode ? (
+              <Text style={text.sub}>{codeCopy.askDeskToSendCode}</Text>
+            ) : null}
             {canSendCode ? (
               <FxButton
                 theme={theme}
@@ -231,12 +323,18 @@ export function MobileV2HubPickupScreen(
             <HkRow
               theme={theme}
               current={!codeReady}
-              lead={codeReady
-                ? <HkTile theme={theme} icon="check" tone="success" size={36} />
-                : <HkTile theme={theme} text={num(1)} size={36} solid />}
+              lead={
+                codeReady ? (
+                  <HkTile theme={theme} icon="check" tone="success" size={36} />
+                ) : (
+                  <HkTile theme={theme} text={num(1)} size={36} solid />
+                )
+              }
               title={copy.verifyRecipientHeading}
-              sub={codeReady ? copy.verifyDone : fill(copy.verifyHint, { digits })}
-              below={(
+              sub={
+                codeReady ? copy.verifyDone : fill(copy.verifyHint, { digits })
+              }
+              below={
                 <TextInput
                   value={otp}
                   editable={!releaseDisabled}
@@ -252,15 +350,25 @@ export function MobileV2HubPickupScreen(
                   autoComplete="one-time-code"
                   textContentType="oneTimeCode"
                   style={resolveFieldOpsInputStyle(
-                    { ...hkInput(theme, direction), alignSelf: "stretch", marginTop: 6, fontSize: 18 },
+                    {
+                      ...hkInput(theme, direction),
+                      alignSelf: "stretch",
+                      marginTop: 6,
+                      fontSize: 18,
+                    },
                     otp,
                     copy.otpPlaceholder,
                   )}
                 />
-              )}
+              }
             />
             {active.codSar > 0 ? (
-              <HkRow theme={theme} lead={step(2)} title={fill(copy.collectCodButton, { amount: cash })} sub={copy.collectHint} />
+              <HkRow
+                theme={theme}
+                lead={step(2)}
+                title={fill(copy.collectCodButton, { amount: cash })}
+                sub={copy.collectHint}
+              />
             ) : null}
             <HkRow
               theme={theme}

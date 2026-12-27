@@ -6,14 +6,45 @@
 // via formatMobileV2CurrencyCompact so no currency symbol is hardcoded.
 
 import * as React from "react";
-import { ScrollView, Text as NativeText, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import {
+  FlatList,
+  Text as NativeText,
+  View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from "react-native";
 import { createFieldOpsText } from "./mobile-v2-text";
 
-import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
-import { formatFieldOpsSubmittedTime, getStrings, resolveDirectionForLocale, resolveLocaleCode } from "./i18n";
+import {
+  StatusAnnouncer,
+  statusAnnouncementProps,
+} from "./mobile-status-announcement";
+import {
+  formatFieldOpsSubmittedTime,
+  getStrings,
+  resolveDirectionForLocale,
+  resolveLocaleCode,
+} from "./i18n";
 import { FxIcon } from "./mobile-v2-icon";
-import { FxButton, FxCard, FxCol, FxLtrText, FxRow } from "./mobile-v2-primitives";
-import { AK_SCREEN, AkFigure, AkFooter, AkGroup, AkLabel, AkNote, AkRow, AkTile, akText } from "./mobile-v2-account-kit";
+import {
+  FxButton,
+  FxCard,
+  FxCol,
+  FxLtrText,
+  FxRow,
+} from "./mobile-v2-primitives";
+import {
+  AK_SCREEN,
+  AkFigure,
+  AkFooter,
+  AkGroup,
+  AkLabel,
+  AkNote,
+  AkRow,
+  AkTile,
+  akText,
+} from "./mobile-v2-account-kit";
 import type { MobileV2CashDropLastDrop } from "./mobile-v2-cash-drop-screen";
 import {
   formatMobileV2Amount,
@@ -67,11 +98,19 @@ export function projectMobileV2CodLedgerTotals(
     currency: s.currency === undefined ? currency : s.currency,
     amount: s.amount,
   });
-  const paid = totalMobileV2CodByCurrency(stops.filter((s) => s.state === "paid").map(entry));
+  const paid = totalMobileV2CodByCurrency(
+    stops.filter((s) => s.state === "paid").map(entry),
+  );
   return Object.freeze(
     totalMobileV2CodByCurrency(stops.map(entry)).map((t) => {
-      const collected = paid.find((p) => p.currency === t.currency)?.amount ?? 0;
-      return Object.freeze({ currency: t.currency, collected, expected: t.amount, armedExpected: collected });
+      const collected =
+        paid.find((p) => p.currency === t.currency)?.amount ?? 0;
+      return Object.freeze({
+        currency: t.currency,
+        collected,
+        expected: t.amount,
+        armedExpected: collected,
+      });
     }),
   );
 }
@@ -117,30 +156,54 @@ export function MobileV2CodLedgerScreen(
 ): React.ReactElement {
   const { theme, collected, expected, stops } = props;
   const lastHandoff = props.lastHandoff ?? null;
-  const lastHandoffCurrency = lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
+  const lastHandoffCurrency =
+    lastHandoff?.currency ?? MOBILE_V2_LEGACY_CASH_DROP_CURRENCY;
   const currency = props.currency ?? null;
-  const unrecorded = stops.filter((stop) => stop.amount > 0 && (stop.currency === null || (stop.currency === undefined && currency === null)));
-  const unrecordedPaid = props.hasUnrecordedCash === true || unrecorded.some((stop) => stop.state === "paid");
+  const unrecorded = stops.filter(
+    (stop) =>
+      stop.amount > 0 &&
+      (stop.currency === null ||
+        (stop.currency === undefined && currency === null)),
+  );
+  const unrecordedPaid =
+    props.hasUnrecordedCash === true ||
+    unrecorded.some((stop) => stop.state === "paid");
   const locale = resolveLocaleCode(props.locale);
   const strings = getStrings(locale);
   // Digits follow the full display locale (ar-AE Latin, ar-SA Arabic-Indic); the language picks only the catalog.
   const displayLocale = props.locale ?? locale;
-  const amount = (value: number, options?: Parameters<typeof formatMobileV2Amount>[2]) =>
-    formatMobileV2Amount(value, displayLocale, options);
+  const amount = (
+    value: number,
+    options?: Parameters<typeof formatMobileV2Amount>[2],
+  ) => formatMobileV2Amount(value, displayLocale, options);
   const money = (
     value: number,
     code: string | null | undefined,
     exact = false,
     signDisplay?: Intl.NumberFormatOptions["signDisplay"],
-  ) => formatMobileV2CurrencyCompact(value, code, { locale: displayLocale, exact, signDisplay });
+  ) =>
+    formatMobileV2CurrencyCompact(value, code, {
+      locale: displayLocale,
+      exact,
+      signDisplay,
+    });
   const signed = (value: number, code?: string) =>
     code === undefined
       ? amount(value, { signDisplay: "exceptZero" })
       : money(value, code, false, "exceptZero");
   const copy = strings.codLedgerCard;
-  const savedHandoff = lastHandoff === null ? null : resolveSavedCashDropLines(
-    lastHandoff, formatFieldOpsSubmittedTime(lastHandoff.submittedAt, displayLocale, props.timeZone), displayLocale,
-  );
+  const savedHandoff =
+    lastHandoff === null
+      ? null
+      : resolveSavedCashDropLines(
+          lastHandoff,
+          formatFieldOpsSubmittedTime(
+            lastHandoff.submittedAt,
+            displayLocale,
+            props.timeZone,
+          ),
+          displayLocale,
+        );
   // Variance compares against the *armed* expected (cash that completed
   // stops imply you should hold), not the route total. At day start the
   // armed value is 0, so variance=0 (green/success) — the driver only
@@ -162,12 +225,25 @@ export function MobileV2CodLedgerScreen(
           variance: signed(v, t.currency),
         };
       })
-    : [{ key: currency ?? "total", collected: amount(collected), expected: amount(expected), left: amount(Math.max(0, expected - collected)), difference: variance, variance: signed(variance) }];
+    : [
+        {
+          key: currency ?? "total",
+          collected: amount(collected),
+          expected: amount(expected),
+          left: amount(Math.max(0, expected - collected)),
+          difference: variance,
+          variance: signed(variance),
+        },
+      ];
   const differences = heroLines.filter((line) => line.difference !== 0);
   const direction = resolveDirectionForLocale(locale);
   const text = akText(theme, direction);
   type HeroLine = (typeof heroLines)[number];
-  const renderHeroValues = (pick: (l: HeroLine) => string, style: (l: HeroLine) => TextStyle, ltr = mixed) =>
+  const renderHeroValues = (
+    pick: (l: HeroLine) => string,
+    style: (l: HeroLine) => TextStyle,
+    ltr = mixed,
+  ) =>
     heroLines.map((l) => {
       const valueStyle: TextStyle = {
         fontSize: mixed ? 16 : 22,
@@ -188,117 +264,214 @@ export function MobileV2CodLedgerScreen(
       );
     });
 
+  const renderStop = React.useCallback(
+    ({ item: s }: { item: MobileV2CodLedgerStop }) => {
+      const isPaid = s.state === "paid";
+      const stopCurrency = s.currency === undefined ? currency : s.currency;
+      const seq = formatMobileV2Amount(s.seq, displayLocale, {
+        useGrouping: false,
+      });
+      return (
+        <AkRow
+          theme={theme}
+          dir={direction}
+          leading={
+            <AkTile
+              theme={theme}
+              size={36}
+              tone={isPaid ? "success" : "neutral"}
+            >
+              {seq}
+            </AkTile>
+          }
+          title={s.customer}
+          sub={copy.stopRef
+            .replace("{id}", () => s.id)
+            .replace("{seq}", () => seq)}
+          right={
+            <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
+              <FxLtrText style={{ ...text.value, fontSize: 15 }}>
+                {money(s.amount, stopCurrency, true)}
+              </FxLtrText>
+              <Text
+                style={{
+                  ...text.sub,
+                  fontSize: 12,
+                  color: isPaid ? theme.success : theme.muted,
+                }}
+              >
+                {stopCurrency === null
+                  ? strings.eor.cashUnassigned
+                  : isPaid
+                    ? copy.stopCollected
+                    : copy.stopToCollect}
+              </Text>
+            </FxCol>
+          }
+        />
+      );
+    },
+    [
+      copy,
+      currency,
+      direction,
+      displayLocale,
+      strings.eor.cashUnassigned,
+      text.sub,
+      text.value,
+      theme,
+    ],
+  );
+
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
-      <ScrollView
-        style={{ flex: 1 }}
+      <FlatList
+        data={stops}
+        renderItem={renderStop}
+        keyExtractor={(item) => item.id}
+        getItemLayout={(_, index) => ({ length: 56, offset: 56 * index, index })}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={9}
+        removeClippedSubviews
         contentContainerStyle={AK_SCREEN}
-      >
-        <AkGroup theme={theme}>
-          <View style={{ padding: 14, rowGap: 12 }}>
-            <FxRow gap={20} align="flex-start" wrap>
-              <AkFigure theme={theme} dir={direction} label={strings.codLedger.collected}>
-                {renderHeroValues((l) => l.collected, () => ({ color: theme.ink }))}
-              </AkFigure>
-              <AkFigure theme={theme} dir={direction} label={strings.codLedger.expected}>
-                {renderHeroValues((l) => l.expected, () => ({ color: theme.muted }))}
-              </AkFigure>
-              <AkFigure theme={theme} dir={direction} label={strings.codLedger.left}>
-                {renderHeroValues((l) => l.left, () => ({ color: theme.warning }))}
-              </AkFigure>
-            </FxRow>
-            {mixed || expected <= 0 ? null : (
-              <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.borderStrong, overflow: "hidden" }}>
-                <View
-                  style={{
-                    height: "100%",
-                    width: `${Math.min(100, Math.max(0, (collected / expected) * 100))}%`,
-                    backgroundColor: theme.accent,
-                  }}
-                />
-              </View>
-            )}
-            {/* Shown only when the cash held is not what the finished stops add up to. */}
-            {differences.map((line) => (
-              <FxRow key={line.key} justify="space-between" align="center">
-                <Text style={text.sub}>{strings.codLedger.variance}</Text>
-                <FxLtrText dir="ltr" style={{ ...text.value, fontSize: 16, color: theme.warning }}>{line.variance}</FxLtrText>
-              </FxRow>
-            ))}
-          </View>
-        </AkGroup>
-
-        {/* Latest backend handoff readback */}
-        {lastHandoff !== null && savedHandoff !== null ? (
-          <AkGroup theme={theme}>
-            <AkRow
-              theme={theme}
-              dir={direction}
-              icon="check"
-              tone="success"
-              title={copy.handoffSaved}
-              sub={savedHandoff.state}
-              right={(
-                <FxLtrText style={{ ...text.value, fontSize: 16 }}>
-                  {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
-                </FxLtrText>
-              )}
-              below={(
-                <>
-                  <Text style={text.sub}>
-                    {strings.codLedger.expected}{" "}
-                    <FxLtrText>
-                      {money(lastHandoff.expectedSar, lastHandoffCurrency, true)}
+        ListHeaderComponent={
+          <>
+            <AkGroup theme={theme}>
+              <View style={{ padding: 14, rowGap: 12 }}>
+                <FxRow gap={20} align="flex-start" wrap>
+                  <AkFigure
+                    theme={theme}
+                    dir={direction}
+                    label={strings.codLedger.collected}
+                  >
+                    {renderHeroValues(
+                      (l) => l.collected,
+                      () => ({ color: theme.ink }),
+                    )}
+                  </AkFigure>
+                  <AkFigure
+                    theme={theme}
+                    dir={direction}
+                    label={strings.codLedger.expected}
+                  >
+                    {renderHeroValues(
+                      (l) => l.expected,
+                      () => ({ color: theme.muted }),
+                    )}
+                  </AkFigure>
+                  <AkFigure
+                    theme={theme}
+                    dir={direction}
+                    label={strings.codLedger.left}
+                  >
+                    {renderHeroValues(
+                      (l) => l.left,
+                      () => ({ color: theme.warning }),
+                    )}
+                  </AkFigure>
+                </FxRow>
+                {mixed || expected <= 0 ? null : (
+                  <View
+                    style={{
+                      height: 5,
+                      borderRadius: 3,
+                      backgroundColor: theme.borderStrong,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <View
+                      style={{
+                        height: "100%",
+                        width: `${Math.min(100, Math.max(0, (collected / expected) * 100))}%`,
+                        backgroundColor: theme.accent,
+                      }}
+                    />
+                  </View>
+                )}
+                {/* Shown only when the cash held is not what the finished stops add up to. */}
+                {differences.map((line) => (
+                  <FxRow key={line.key} justify="space-between" align="center">
+                    <Text style={text.sub}>{strings.codLedger.variance}</Text>
+                    <FxLtrText
+                      dir="ltr"
+                      style={{
+                        ...text.value,
+                        fontSize: 16,
+                        color: theme.warning,
+                      }}
+                    >
+                      {line.variance}
                     </FxLtrText>
-                  </Text>
-                  <Text style={{ ...text.sub, color: lastHandoff.varianceSar === 0 ? theme.success : theme.warning }}>
-                    {strings.codLedger.variance} {amount(lastHandoff.varianceSar, { exact: true, signDisplay: "exceptZero" })}
-                  </Text>
-                  <Text style={{ ...text.sub, fontSize: 12 }}>{savedHandoff.decision}</Text>
-                </>
-              )}
-            />
-          </AkGroup>
-        ) : null}
+                  </FxRow>
+                ))}
+              </View>
+            </AkGroup>
 
-        {stops.length === 0 ? null : <AkLabel theme={theme} dir={direction}>{copy.perStop}</AkLabel>}
-        {stops.length === 0 ? null : (
-          <AkGroup theme={theme}>
-            {stops.map((s) => {
-              const isPaid = s.state === "paid";
-              const stopCurrency = s.currency === undefined ? currency : s.currency;
-              // A sequence number is an identifier: app digits, no grouping.
-              const seq = formatMobileV2Amount(s.seq, displayLocale, { useGrouping: false });
-              return (
+            {/* Latest backend handoff readback */}
+            {lastHandoff !== null && savedHandoff !== null ? (
+              <AkGroup theme={theme}>
                 <AkRow
-                  key={s.id}
                   theme={theme}
                   dir={direction}
-                  leading={<AkTile theme={theme} size={36} tone={isPaid ? "success" : "neutral"}>{seq}</AkTile>}
-                  title={s.customer}
-                  sub={copy.stopRef.replace("{id}", () => s.id).replace("{seq}", () => seq)}
-                  right={(
-                    <FxCol gap={2} style={{ alignItems: "flex-end", flexShrink: 1 }}>
-                      {/* Pin the currency run LTR so trailing strong-RTL currency
-                          symbols (e.g. د.إ) cannot flip the amount to symbol-first. */}
-                      <FxLtrText style={{ ...text.value, fontSize: 15 }}>
-                        {money(s.amount, stopCurrency, true)}
-                      </FxLtrText>
-                      <Text style={{ ...text.sub, fontSize: 12, color: isPaid ? theme.success : theme.muted }}>
-                        {stopCurrency === null ? strings.eor.cashUnassigned : isPaid ? copy.stopCollected : copy.stopToCollect}
+                  icon="check"
+                  tone="success"
+                  title={copy.handoffSaved}
+                  sub={savedHandoff.state}
+                  right={
+                    <FxLtrText style={{ ...text.value, fontSize: 16 }}>
+                      {money(lastHandoff.actualSar, lastHandoffCurrency, true)}
+                    </FxLtrText>
+                  }
+                  below={
+                    <>
+                      <Text style={text.sub}>
+                        {strings.codLedger.expected}{" "}
+                        <FxLtrText>
+                          {money(
+                            lastHandoff.expectedSar,
+                            lastHandoffCurrency,
+                            true,
+                          )}
+                        </FxLtrText>
                       </Text>
-                    </FxCol>
-                  )}
+                      <Text
+                        style={{
+                          ...text.sub,
+                          color:
+                            lastHandoff.varianceSar === 0
+                              ? theme.success
+                              : theme.warning,
+                        }}
+                      >
+                        {strings.codLedger.variance}{" "}
+                        {amount(lastHandoff.varianceSar, {
+                          exact: true,
+                          signDisplay: "exceptZero",
+                        })}
+                      </Text>
+                      <Text style={{ ...text.sub, fontSize: 12 }}>
+                        {savedHandoff.decision}
+                      </Text>
+                    </>
+                  }
                 />
-              );
-            })}
-          </AkGroup>
-        )}
-      </ScrollView>
+              </AkGroup>
+            ) : null}
+
+            {stops.length === 0 ? null : (
+              <AkLabel theme={theme} dir={direction}>
+                {copy.perStop}
+              </AkLabel>
+            )}
+          </>
+        }
+      />
       <AkFooter theme={theme}>
         {unrecorded.length > 0 || unrecordedPaid ? (
           <AkNote theme={theme} dir={direction} icon="alert" tone="warning">
-            {strings.today.codExcluded} {unrecordedPaid
+            {strings.today.codExcluded}{" "}
+            {unrecordedPaid
               ? strings.cashDrop.currencyRequiredToSign
               : strings.stop.collectionCurrencyRecovery}
           </AkNote>
@@ -328,7 +501,9 @@ export function MobileV2CodLedgerScreen(
               >
                 {getStrings(locale).liveReads.codMixedCurrencyHandover}
               </Text>
-              <StatusAnnouncer message={getStrings(locale).liveReads.codMixedCurrencyHandover} />
+              <StatusAnnouncer
+                message={getStrings(locale).liveReads.codMixedCurrencyHandover}
+              />
             </FxRow>
           </FxCard>
         ) : null}
@@ -350,7 +525,10 @@ export function MobileV2CodLedgerScreen(
 }
 
 /** Helpers exported for tests / preview wiring. */
-export function computeMobileV2CodVariance(collected: number, expected: number): number {
+export function computeMobileV2CodVariance(
+  collected: number,
+  expected: number,
+): number {
   const safeCollected = Number.isFinite(collected) ? collected : 0;
   const safeExpected = Number.isFinite(expected) ? expected : 0;
   return safeCollected - safeExpected;
