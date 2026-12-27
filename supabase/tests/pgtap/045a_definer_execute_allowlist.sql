@@ -437,7 +437,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.complete_request_context(uuid,boolean,integer)', '{anon,authenticated}', 'pre-existing; remediation S3-S6', 'postgres'),
   ('public.compose_label_payload(uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.compute_bank_account_balance_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.compute_delivery_attempt_projection_v1(uuid, uuid, uuid, uuid, text, text, jsonb, timestamp with time zone)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.compute_kpi_rollup_v1(text,date,integer,uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.compute_kpi_rollup_v2(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -789,19 +788,17 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.resolve_mobile_sync_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_mobile_visibility_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_navigation_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
-  ('public.resolve_ndr_branch_next_action_v2(jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.resolve_ops_alert_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_pickup_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_pod_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_pricing_policy(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_route_stop_payment_terms_v1(uuid,uuid,uuid,uuid,numeric,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_scan_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.resolve_settings_row_from_context(text,jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.resolve_settings_scope_context_v1(text,uuid)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_settlement_policy(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_shipment_promise_policy(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.resolve_support_case_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.resolve_tabular_import_policy_v1(jsonb)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.resolve_ux_safety_policy(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.respond_route_run_assignment_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.restore_driver_v1(jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -823,7 +820,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.route_run_assignments_normalize_response_state_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.route_run_execution_manifest_current_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_run_prepare_partner_handoff_v1(uuid,uuid[],text,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
-  ('public.route_run_scan_out_reconciliation_v1(uuid)', '{authenticated}', 'pre-existing; follow-up review', 'postgres'),
   ('public.route_run_stop_totals_v1(uuid)', '{authenticated}', 'Route stop count and cash total; checks route read access itself', 'postgres'),
   ('public.route_run_sync_stop_task_metadata_v1(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.route_runs_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
@@ -1217,7 +1213,6 @@ SELECT set_eq(
     FROM pg_temp.definer_execute_allowlist entry
     CROSS JOIN LATERAL unnest(entry.roles) AS caller(role_name)
    WHERE entry.signature IN (
-     'public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)',
      'public.integration_plugin_hash_payload_v1(jsonb)',
      'public.marketplace_application_status_by_token_v1(text)',
      'public.marketplace_application_status_by_token_v1(uuid)',
@@ -1225,15 +1220,10 @@ SELECT set_eq(
      'public.marketplace_matching_suggestions_v1(uuid,integer)',
      'public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)',
      'public.marketplace_private_pool_contains_v1(jsonb,uuid)',
-     'public.marketplace_profile_network_visible_v1(text,text)',
-     'public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)',
-     'public.resolve_ndr_branch_next_action_v2(jsonb)',
-     'public.resolve_tabular_import_policy_v1(jsonb)',
-     'public.route_run_scan_out_reconciliation_v1(uuid)'
+     'public.marketplace_profile_network_visible_v1(text,text)'
    )
       AND has_function_privilege(caller.role_name, to_regprocedure(entry.signature), 'EXECUTE')$$,
   $$VALUES
-    ('public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)', 'authenticated'),
     ('public.integration_plugin_hash_payload_v1(jsonb)', 'authenticated'),
     ('public.marketplace_application_status_by_token_v1(text)', 'authenticated'),
     ('public.marketplace_application_status_by_token_v1(uuid)', 'authenticated'),
@@ -1243,11 +1233,7 @@ SELECT set_eq(
     ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'anon'),
     ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'authenticated'),
     ('public.marketplace_private_pool_contains_v1(jsonb,uuid)', 'authenticated'),
-    ('public.marketplace_profile_network_visible_v1(text,text)', 'authenticated'),
-    ('public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)', 'authenticated'),
-    ('public.resolve_ndr_branch_next_action_v2(jsonb)', 'authenticated'),
-    ('public.resolve_tabular_import_policy_v1(jsonb)', 'authenticated'),
-    ('public.route_run_scan_out_reconciliation_v1(uuid)', 'authenticated')$$,
+    ('public.marketplace_profile_network_visible_v1(text,text)', 'authenticated')$$,
   'verified direct callers retain only their exact supported roles'
 );
 
