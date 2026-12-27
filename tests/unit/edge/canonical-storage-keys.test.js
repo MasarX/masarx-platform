@@ -290,3 +290,63 @@ describe.each([
     expect(from).toHaveBeenCalledWith('tabular-imports');
   });
 });
+
+describe('batched import file signing in the Edge function', () => {
+  const importKey = index => `${organizationId}/imports/recipients/${index}.csv`;
+  const artifact = (storage_key, storage_bucket = 'tabular-imports') => ({ storage_bucket, storage_key });
+  const signAll = async keys => ({ data: keys.map(key => ({ error: null, signedUrl: `signed:${key}` })), error: null });
+  const hydrate = async (createSignedUrls, artifacts) => {
+    const { hydrateArtifacts } = functions('resource-import-studio', ['hydrateArtifacts'], {
+      asRecord, IMPORT_BUCKET: 'tabular-imports', SIGNED_URL_TTL_SECONDS: 3600,
+    });
+    const from = jest.fn(() => ({ createSignedUrls }));
+    const run = await hydrateArtifacts({ storage: { from } }, { organization_id: organizationId, artifacts });
+    return { artifacts: run.artifacts, from };
+  };
+
+  test.each([[0, []], [1, [1]], [100, [100]], [101, [100, 1]], [250, [100, 100, 50]]])(
+    'signs %i files in batches of %j', async (count, sizes) => {
+      const sign = jest.fn(signAll);
+      const input = Array.from({ length: count }, (_, index) => artifact(importKey(index)));
+      const { artifacts } = await hydrate(sign, input);
+      expect(sign.mock.calls.map(([keys]) => keys.length)).toEqual(sizes);
+      expect(artifacts).toEqual(input.map(entry => ({ ...entry, signed_url: `signed:${entry.storage_key}` })));
+    });
+
+  test('never sends a foreign key or another bucket in a mixed batch, and keeps the order', async () => {
+    const sign = jest.fn(signAll);
+    const input = [artifact(foreignKey), artifact(importKey(1)), artifact(importKey(2), 'labels'), artifact(importKey(3))];
+    const { artifacts } = await hydrate(sign, input);
+    expect(sign.mock.calls).toEqual([[[importKey(1), importKey(3)], 3600]]);
+    expect(artifacts).toEqual([
+      input[0], { ...input[1], signed_url: `signed:${importKey(1)}` },
+      input[2], { ...input[3], signed_url: `signed:${importKey(3)}` },
+    ]);
+  });
+
+  test('signs a repeated file once and returns the link on every entry', async () => {
+    const sign = jest.fn(signAll);
+    const { artifacts } = await hydrate(sign, [artifact(importKey(1)), artifact(importKey(1))]);
+    expect(sign.mock.calls).toEqual([[[importKey(1)], 3600]]);
+    expect(artifacts.map(entry => entry.signed_url)).toEqual([`signed:${importKey(1)}`, `signed:${importKey(1)}`]);
+  });
+
+  test('a file that cannot be signed does not shift or remove the other links', async () => {
+    const sign = async keys => ({
+      data: keys.map((key, index) => index === 1 ? { error: 'not found', signedUrl: null } : { error: null, signedUrl: `signed:${key}` }),
+      error: null,
+    });
+    const { artifacts } = await hydrate(sign, [1, 2, 3].map(index => artifact(importKey(index))));
+    expect(artifacts.map(entry => entry.signed_url)).toEqual([`signed:${importKey(1)}`, undefined, `signed:${importKey(3)}`]);
+  });
+
+  test.each([
+    ['rejects', async () => { throw new Error('offline'); }],
+    ['returns an error', async () => ({ data: null, error: { message: 'offline' } })],
+  ])('keeps every file and the other batches when one batch %s', async (_label, fail) => {
+    const sign = keys => keys.includes(importKey(0)) ? fail() : signAll(keys);
+    const { artifacts } = await hydrate(sign, Array.from({ length: 101 }, (_, index) => artifact(importKey(index))));
+    expect(artifacts).toHaveLength(101);
+    expect(artifacts.filter(entry => entry.signed_url)).toEqual([{ ...artifact(importKey(100)), signed_url: `signed:${importKey(100)}` }]);
+  });
+});
