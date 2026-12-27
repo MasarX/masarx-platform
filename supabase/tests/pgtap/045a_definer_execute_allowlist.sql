@@ -1328,8 +1328,10 @@ SELECT results_eq(
   'Planted negative detects the unlisted authenticated EXECUTE grant'
 );
 
-INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner)
-VALUES ('public.definer_execute_guard_fixture_v1()', '{anon,authenticated}', 'pgTAP fixture', current_user);
+INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) VALUES
+  ('public.support_message_is_customer_facing_v1(text,text)', '{authenticated}', 'RLS helper reads only customer-facing lookup metadata; it returns no caller or tenant data', 'postgres'),
+  ('public.support_message_is_customer_facing_v1(uuid,text,text)', '{authenticated}', 'RLS helper reads only organization-scoped customer-facing lookup metadata; it returns no caller or tenant data', 'postgres'),
+  ('public.definer_execute_guard_fixture_v1()', '{anon,authenticated}', 'pgTAP fixture', current_user);
 
 -- Mutation: accept an entry if any listed role has EXECUTE. This assertion must fail.
 SELECT results_eq(
