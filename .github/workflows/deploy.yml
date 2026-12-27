@@ -1514,7 +1514,6 @@ jobs:
     needs: [console, portal]
     if: >-
       success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'
-    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -2074,7 +2073,7 @@ jobs:
         run: node scripts/ci-hosted/stg-journeys.mjs
 
   summary:
-    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof, stg-release-journeys]
+    needs: [database, label-render-probe, console, console-v2, console-v2-stg, portal, landing, landing-stg, ingress, api-caller-proof, signed-in-journeys, stg-release-journeys]
     if: ${{ always() && inputs.mode == 'deploy' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 5 || 1 }}
@@ -2123,6 +2122,8 @@ jobs:
         env:
           DATABASE_READY: ${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}
           STAGING_PUBLISHERS: ${{ needs.database.outputs.staging_publishers }}
+          STG_JOURNEYS_RESULT: ${{ needs.stg-release-journeys.result }}
+          STG_JOURNEYS_HEALTHY: ${{ needs.stg-release-journeys.outputs.staging_healthy }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
@@ -2130,6 +2131,8 @@ jobs:
 
           if os.environ['DATABASE_READY'] != 'true':
               raise SystemExit('::error::Staging database and Edge health did not succeed.')
+          if os.environ['STG_JOURNEYS_RESULT'] != 'success' or os.environ['STG_JOURNEYS_HEALTHY'] != 'true':
+              raise SystemExit('::error::Signed-in staging journeys did not pass.')
           publishers = json.loads(os.environ['STAGING_PUBLISHERS'] or '[]')
           if not publishers:
               raise SystemExit('::error::The staging publisher inventory is missing.')
@@ -2142,3 +2145,13 @@ jobs:
           if failures:
               raise SystemExit(f'::error::Required staging publishers did not pass health checks: {", ".join(failures)}')
           PY
+      - name: Require signed-in DEV journeys
+        if: env.DEPLOY_ENV == 'dev'
+        env:
+          DEV_JOURNEYS_RESULT: ${{ needs.signed-in-journeys.result }}
+        run: |
+          set -euo pipefail
+          [[ "$DEV_JOURNEYS_RESULT" == success ]] || {
+            echo '::error::Signed-in DEV journeys did not pass.'
+            exit 1
+          }
