@@ -92,6 +92,9 @@ jobs:
             echo '::error::Source archive does not match the recorded main-train checksum.'
             exit 1
           fi
+          jq -e --arg sha "$RELEASE_SHA" --arg digest "${checksum%% *}" \
+            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest' \
+            release-manifest.json > /dev/null
           gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
             --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
