@@ -22,6 +22,11 @@ CREATE TABLE public.finance_events_2199_01_p0 PARTITION OF public.finance_events
   FOR VALUES FROM ('2199-01-01') TO ('2199-02-01');
 SELECT is(pg_temp.partitions_without_index(), 0::bigint, 'a new monthly partition gets the wallet index');
 
+-- With this few rows the planner may cost the older account index the same. Drop it for this transaction only, so
+-- the plan checks show that the wallet index can serve both reads. This runs before the inserts, because an index
+-- cannot be dropped while its table has pending trigger events.
+DROP INDEX IF EXISTS public.idx_finance_events_account;
+
 -- One user id holds a wallet in two organizations. Other drivers make the wallet a small part of the ledger.
 CREATE TEMP TABLE f AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS other_org, gen_random_uuid() AS driver;
 INSERT INTO public.organizations(id, name, slug)
@@ -78,7 +83,10 @@ SELECT throws_ok(format('UPDATE public.finance_events SET amount = 1 WHERE organ
   'a posted row cannot be changed') FROM f;
 SELECT throws_ok(format('DELETE FROM public.finance_events WHERE organization_id = %L', org), '2F003', NULL,
   'a posted row cannot be deleted') FROM f;
-SELECT throws_ok('TRUNCATE public.finance_events', '2F003', NULL, 'the ledger cannot be emptied');
+-- CASCADE gets past the foreign key check, so the append-only trigger is what refuses. The message must name the
+-- ledger, because the settlement table that CASCADE also reaches has a guard with the same error code.
+SELECT throws_ok('TRUNCATE public.finance_events CASCADE', '2F003',
+  'finance_events is append-only (immutable); use the canonical write path to add a new row instead', 'the ledger cannot be emptied');
 SELECT is((SELECT count(*) FROM pg_partition_tree('public.finance_events') p JOIN pg_class c ON c.oid = p.relid
   WHERE NOT c.relrowsecurity AND c.relname <> 'finance_events_2199_01_p0'), 0::bigint,
   'row security is on for the ledger and its partitions');
