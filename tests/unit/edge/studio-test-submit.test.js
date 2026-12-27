@@ -8,7 +8,8 @@ describe('Studio private test submission', () => {
   function fixture() {
     const material = { data: { source_id: source, headers: { 'x-webhook-token': 'private-token' } } };
     return { body: { source_id: source, actor_id: 'forged', payload: { event: { id: event } } }, bearer: 'user-bearer',
-      userClient: { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: actor } } }) } },
+      userClient: { auth: { getUser: jest.fn().mockResolvedValue({ data: { user: { id: actor } } }) },
+        rpc: jest.fn().mockResolvedValue({ data: null, error: null }) },
       serviceClient: { rpc: jest.fn(() => ({ then: resolve => resolve(material) })) },
       functionsBaseUrl: 'http://rvzwwjlztwwisjthghnipgjr.example.invalid:54321/functions/v1/', fetchImpl: jest.fn().mockResolvedValue({ ok: true, status: 202, body: { cancel: jest.fn() } }) };
   }
@@ -37,6 +38,19 @@ describe('Studio private test submission', () => {
   test('unverified actor never reaches material resolver', async () => {
     const f = fixture(); f.userClient.auth.getUser.mockResolvedValue({ error: new Error('secret') });
     await expect(submitStudioTest(f)).rejects.toThrow('studio.test.authentication_required');
+    expect(f.serviceClient.rpc).not.toHaveBeenCalled(); expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+  test.each([['PT401', 'Auth session revoked'], ['PT403', 'mfa_required'], ['PT403', 'support_access_view_only'],
+    ['42501', 'Capability denied: integration_plugins.write']])('a session the database refuses (%s %s) never reaches the service key', async (code, message) => {
+    const f = fixture(); f.userClient.rpc.mockResolvedValue({ data: null, error: { code, message } });
+    await expect(submitStudioTest(f)).rejects.toMatchObject({ status: 403, code: 'studio.test.access_denied' });
+    expect(f.userClient.rpc).toHaveBeenCalledWith('assert_capability_v1', {
+      p_capability_key: 'integration_plugins.write', p_scope_type: null, p_scope_id: null });
+    expect(f.serviceClient.rpc).not.toHaveBeenCalled(); expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+  test('an unreachable database guard refuses the submission', async () => {
+    const f = fixture(); f.userClient.rpc.mockRejectedValue(new Error('offline'));
+    await expect(submitStudioTest(f)).rejects.toMatchObject({ status: 403, code: 'studio.test.access_denied' });
     expect(f.serviceClient.rpc).not.toHaveBeenCalled(); expect(f.fetchImpl).not.toHaveBeenCalled();
   });
   test.each(['foreign', 'denied', 'not-test-enabled', 'stale-token'])('material denial %s never dispatches or leaks error', async reason => {
