@@ -1081,6 +1081,23 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
   });
 
+  test('selects only affected pure unit tests and avoids unrelated config-only fixtures', () => {
+    const gate = readWorkflow('ci-gate.yml').jobs['ci-gate'];
+    const changes = gate.steps.find(step => step.id === 'changes');
+    const selected = gate.steps.find(step => step.name === 'Run selected pure in-memory unit tests');
+    const full = gate.steps.find(step => step.name === 'Run full pure in-memory unit suite');
+    const summary = gate.steps.find(step => step.name === 'Summarize unit test selection');
+    expect(changes.run).toContain("printf 'unit_full=%s\\n' \"$unit_full\" >> \"$GITHUB_OUTPUT\"");
+    expect(changes.run).toContain('.github/*|config/*|scripts/ci-hosted/*|scripts/ops/ci/*|tests/unit/ops/*workflow*.test.*');
+    expect(selected.if).toBe("steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests != ''");
+    expect(selected.run).toContain('--maxWorkers=2');
+    expect(selected.run).toContain('--runTestsByPath');
+    expect(full.if).toBe("steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia' && steps.changes.outputs.unit_full == 'true'");
+    expect(full.run).toContain('--maxWorkers=2');
+    expect(summary.if).toContain("steps.changes.outputs.unit_full != 'true'");
+    expect(summary.run).toContain('workflow/config-only changes do not require pure in-memory unit tests');
+  });
+
   test('binds Auth stack proof scripts to the workflow commit', () => {
     const file = 'console-v2-auth-stack.yml';
     const { steps } = readWorkflow(file).jobs.stack;

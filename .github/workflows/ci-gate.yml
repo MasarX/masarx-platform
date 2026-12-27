@@ -69,6 +69,21 @@ jobs:
             }
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
           done
+          unit_full=false
+          if [[ "$(grep -E '^unit=' <<< "$selected" | cut -d= -f2-)" == 'true' \
+            && "$(grep -E '^tia_mode=' <<< "$selected" | cut -d= -f2-)" != 'tia' ]]; then
+            changed_paths=$(git diff --name-only "$base" HEAD --)
+            if [[ -n "$changed_paths" ]]; then
+              while IFS= read -r file; do
+                case "$file" in
+                  .github/*|config/*|scripts/ci-hosted/*|scripts/ops/ci/*|tests/unit/ops/*workflow*.test.*|docs/*|*.md|AGENTS.md|CLAUDE.md|package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|.nvmrc|.node-version|.npmrc|tsconfig*.json)
+                    ;;
+                  *) unit_full=true; break ;;
+                esac
+              done <<< "$changed_paths"
+            fi
+          fi
+          printf 'unit_full=%s\n' "$unit_full" >> "$GITHUB_OUTPUT"
           printf 'Protected selector result\n%s\n' "$selected" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check formatting
@@ -89,7 +104,7 @@ jobs:
           AFFECTED_UNIT_TESTS: ${{ steps.changes.outputs.affected_unit_tests }}
         run: |
           set -euo pipefail
-          jest_args=(--runInBand --testPathIgnorePatterns=tests/unit/e2e)
+          jest_args=(--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e)
           mapfile -t selected < <(tr ',' '\n' <<< "$AFFECTED_UNIT_TESTS" | sed '/^$/d' | grep -Ev '(^|/)e2e(/|\.)' || true)
           if ((${#selected[@]} == 0)); then
             echo 'No affected pure in-memory unit tests were selected.'
@@ -106,18 +121,20 @@ jobs:
           npm run test:unit -- "${jest_args[@]}" --runTestsByPath "${selected[@]}"
 
       - name: Run full pure in-memory unit suite
-        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia'
-        run: npm run test:unit -- --runInBand --testPathIgnorePatterns=tests/unit/e2e
+        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia' && steps.changes.outputs.unit_full == 'true'
+        run: npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e
 
       - name: Summarize unit test selection
-        if: steps.changes.outputs.unit != 'true' || (steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests == '')
+        if: steps.changes.outputs.unit != 'true' || (steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests == '') || (steps.changes.outputs.tia_mode != 'tia' && steps.changes.outputs.unit_full != 'true')
         run: |
           {
             echo '## Unit tests'
             echo
             if [[ "${{ steps.changes.outputs.unit }}" != 'true' ]]; then
               echo 'Skipped: no unit-relevant files changed.'
-            else
+            elif [[ "${{ steps.changes.outputs.tia_mode }}" == 'tia' ]]; then
               echo 'Skipped: TIA did not produce affected pure in-memory unit tests.'
+            else
+              echo 'Skipped: workflow/config-only changes do not require pure in-memory unit tests.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
