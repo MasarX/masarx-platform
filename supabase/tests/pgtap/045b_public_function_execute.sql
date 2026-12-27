@@ -175,6 +175,14 @@ SELECT is_empty(
     AND NOT EXISTS (
       SELECT 1
       FROM (VALUES
+        ('anon', 'public.build_workflow_schedule_trigger_context_v1(workflow_schedule_triggers, text, uuid, timestamp with time zone, uuid)'::regprocedure::oid),
+        ('authenticated', 'public.build_workflow_schedule_trigger_context_v1(workflow_schedule_triggers, text, uuid, timestamp with time zone, uuid)'::regprocedure::oid),
+        ('anon', 'public.find_extent(regclass,text)'::regprocedure::oid),
+        ('authenticated', 'public.find_extent(regclass,text)'::regprocedure::oid),
+        ('anon', 'public.cleanup_expired_geocodes(integer)'::regprocedure::oid),
+        ('authenticated', 'public.cleanup_expired_geocodes(integer)'::regprocedure::oid),
+        ('anon', 'public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)'::regprocedure::oid),
+        ('authenticated', 'public.clone_workflow_template_service_v1(uuid,text,uuid,text,jsonb)'::regprocedure::oid),
         ('anon', 'public.assert_label_template_published(uuid,uuid)'::regprocedure::oid),
         ('authenticated', 'public.assert_label_template_published(uuid,uuid)'::regprocedure::oid),
         ('anon', 'public.audit_redact_row(text,text,jsonb)'::regprocedure::oid),

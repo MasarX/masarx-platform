@@ -285,8 +285,8 @@ GRANT EXECUTE ON FUNCTION public.resolve_shipment_create_duplicate_v1(uuid,text,
 REVOKE EXECUTE ON FUNCTION public.resolve_shipment_operation_policy_v1(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_shipment_operation_policy_v1(jsonb) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.resolve_tabular_import_policy_v1(jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.resolve_tabular_import_policy_v1(jsonb) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.resolve_tabular_import_policy_v1(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_tabular_import_policy_v1(jsonb) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.resolve_task_policy(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_task_policy(jsonb) TO service_role;
@@ -312,8 +312,8 @@ GRANT EXECUTE ON FUNCTION public.resolve_workflow_binding_v1(text,text,jsonb) TO
 REVOKE EXECUTE ON FUNCTION public.resolve_workflow_context_org_id(jsonb,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_workflow_context_org_id(jsonb,uuid) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.should_skip_outbound_call_for_opt_out(text,uuid,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.should_skip_outbound_call_for_opt_out(text,uuid,jsonb) TO service_role;
