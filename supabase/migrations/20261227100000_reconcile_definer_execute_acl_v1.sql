@@ -99,8 +99,8 @@ GRANT EXECUTE ON FUNCTION public.get_root_scope_type_key_v1() TO service_role;
 REVOKE EXECUTE ON FUNCTION public.integration_plugin_default_workflow_binding_v1(text,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.integration_plugin_default_workflow_binding_v1(text,uuid) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.integration_plugin_hash_payload_v1(jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.integration_plugin_hash_payload_v1(jsonb) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.integration_plugin_hash_payload_v1(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.integration_plugin_hash_payload_v1(jsonb) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.integration_plugin_next_version_no_v1(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.integration_plugin_next_version_no_v1(uuid) TO service_role;
@@ -150,11 +150,11 @@ GRANT EXECUTE ON FUNCTION public.marketplace_policy_default_v1(text) TO service_
 REVOKE EXECUTE ON FUNCTION public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb) TO anon, authenticated, service_role;
 
-REVOKE EXECUTE ON FUNCTION public.marketplace_private_pool_contains_v1(jsonb,uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.marketplace_private_pool_contains_v1(jsonb,uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.marketplace_private_pool_contains_v1(jsonb,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.marketplace_private_pool_contains_v1(jsonb,uuid) TO authenticated, service_role;
 
-REVOKE EXECUTE ON FUNCTION public.marketplace_profile_network_visible_v1(text,text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.marketplace_profile_network_visible_v1(text,text) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.marketplace_profile_network_visible_v1(text,text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.marketplace_profile_network_visible_v1(text,text) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.marketplace_system_org_id_v1() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.marketplace_system_org_id_v1() TO service_role;

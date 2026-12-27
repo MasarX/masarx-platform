@@ -115,11 +115,11 @@ The initial hosted replay reported unlisted grants and corrected signature spell
 The batch migrations removed unsupported client-role access from the legacy
 onboarding helpers and the typed credential-rotation/import overloads. The final
 reconciliation migration applies the same per-signature rule to the remaining
-legacy `public` functions. Ten signatures retain client execution because current Marketplace, Console V2
+legacy `public` functions. Thirteen signatures retain client execution because current Marketplace, Console V2
 or resource-import callers invoke them directly. All other
 reconciled signatures retain only the owner and `service_role` operational path.
 
-The ten retained direct-caller signatures are listed in the allowlist test and checked
+The thirteen retained direct-caller signatures are listed in the allowlist test and checked
 against the exact overloads. The migration does not alter global default
 privileges.
 
