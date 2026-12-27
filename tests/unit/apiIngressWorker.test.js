@@ -55,6 +55,23 @@ describe('api-ingress-worker resolveIngress', () => {
     });
   });
 
+  test.each([
+    ['no upstream', { UPSTREAM_ORIGIN: '' }],
+    ['an invalid upstream', { UPSTREAM_ORIGIN: 'not a url' }],
+    ['no rewrite rules', { REWRITE_RULES_JSON: undefined }],
+    ['malformed rewrite rules', { REWRITE_RULES_JSON: '{' }],
+    ['an empty rule list', { REWRITE_RULES_JSON: '[]' }],
+  ])('reports not ready on /healthz with %s, without naming the setting', async (_case, override) => {
+    const env = { ...baseEnv(), ...override };
+    for (const method of ['GET', 'HEAD']) {
+      const res = await workerFetch(new Request('https://ingress.example.invalid/healthz', { method }), env);
+      expect(res.status).toBe(503);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      const body = await res.text();
+      expect(body).toBe(method === 'HEAD' ? '' : JSON.stringify({ ok: false, service: 'masarx-api-ingress-worker' }));
+    }
+  });
+
   test('serves unauthenticated HEAD /healthz without body', async () => {
     const env = baseEnv();
     const res = await workerFetch(new Request('https://vomhkplympywspxymnstltsw.example.invalid/healthz', { method: 'HEAD' }), env);

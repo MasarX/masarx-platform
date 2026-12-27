@@ -9,6 +9,12 @@ export async function submitStudioTest({ body, bearer, userClient, serviceClient
   const { data: identity, error: identityError } = await userClient.auth.getUser(bearer)
     .catch(() => fail('studio.test.authentication_required'));
   if (identityError || !uuid(identity?.user?.id)) fail('studio.test.authentication_required');
+  // Auth knows only that the login exists. A database call as the caller also applies the request guard: a session ended
+  // elsewhere, a missing second factor or view-only support access stops here, before the service key is used.
+  const { error: refused } = await Promise.resolve(userClient.rpc('assert_capability_v1', {
+    p_capability_key: 'integration_plugins.write', p_scope_type: null, p_scope_id: null,
+  })).catch(() => ({ error: true }));
+  if (refused) throw Object.assign(new Error('studio.test.access_denied'), { status: 403, code: 'studio.test.access_denied' });
   // Never consume body.actor_id, claims, organization_id or supplied credentials.
   const { data: material, error } = await Promise.resolve(
     serviceClient.rpc('integration_studio_test_material_v1', {
