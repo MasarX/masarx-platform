@@ -1,8 +1,12 @@
 name: Deploy staging
 
 'on':
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+']
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Exact main commit admitted for staging
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -44,12 +48,23 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the release tag and required CI check
+      - name: Verify the exact main commit and required CI check
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ONLY: 'true'
-        run: bash scripts/deploy/verify-release-tag.sh
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            bash scripts/deploy/verify-release-tag.sh
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+            [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+            bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$EXPECTED_SHA" gh
+            printf 'sha=%s\n' "$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+            printf 'kind=main\n' >> "$GITHUB_OUTPUT"
+
       - name: Guard staging database history
         env:
           GH_TOKEN: ${{ github.token }}

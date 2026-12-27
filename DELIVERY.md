@@ -3,8 +3,8 @@
 ## Environments
 
 - **CI**: isolated runner-local Supabase/Postgres, Jest/Vitest, and Playwright stacks. Never connect CI to shared environments.
-- **DEV**: active integration environment promoted after nightly full-suite runs via [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) and [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
-- **Staging (`stg`)**: configured and paused until release candidates (`v*-rc.*`) are tagged for [`.github/workflows/deploy-stg.yml`](.github/workflows/deploy-stg.yml).
+- **DEV**: active integration environment promoted by [`.github/workflows/main-deploy.yml`](.github/workflows/main-deploy.yml) after the full suite passes.
+- **Staging (`stg`)**: configured and paused. The main deploy train promotes the exact attested release digest after DEV smoke checks and rollback handling.
 - **Production (`prod`)**: configured and paused; production deploys require explicit owner approval and pass [`.github/workflows/production-preflight.yml`](.github/workflows/production-preflight.yml).
 
 ### Signed-in DEV sweep
@@ -33,33 +33,31 @@
 
 ## Deploys
 
-- **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **DEV and staging**: [`.github/workflows/main-deploy.yml`](.github/workflows/main-deploy.yml) runs on `main` pushes or dispatch, validates the full suite, builds one immutable source bundle, signs and attests its manifest, then promotes the exact digest through DEV and staging.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
-- **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
-- **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
+- **Staging**: [`.github/workflows/deploy-stg.yml`](.github/workflows/deploy-stg.yml) is reusable by the main train, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
+- **Releases**: pushing a `v*` tag creates a post-live snapshot only. Tags do not deploy or promote an unverified commit.
 - **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
 - **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
 
-### Landing archive retention and rollback
+### Release bundle retention and rollback
 
-Download `landing.tar.gz` and `SHA256SUMS` from the last good release (or qualified staging attempt) into a fresh directory and verify before restoring:
+Download `masarx-release.tar.gz`, `SHA256SUMS`, and `release-manifest.json` from the post-live snapshot into a fresh directory and verify before restoring:
 
 ```bash
 set -euo pipefail
-printf '%s  landing.tar.gz\n' "$LANDING_DIGEST" | cmp SHA256SUMS -
 sha256sum --check --strict SHA256SUMS
-gh attestation verify landing.tar.gz --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/deploy-stg.yml" \
-  --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
-  --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
-  | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
-    'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+jq -e --arg sha "$RELEASE_SHA" \
+  '.commit == $sha and .ref == "refs/heads/main"' release-manifest.json
+gh attestation verify release-manifest.json --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/main-deploy.yml" \
+  --source-digest "$RELEASE_SHA" --format json > /dev/null
 ```
 
 ## Gaps
 
 - Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`nightly.yml` / `deploy.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
-- Staging and production deployments remain paused until release sign-off.
+- Production remains environment-review gated until release sign-off. Staging can remain paused independently of the continuous main train.
 
 ## Security
 

@@ -1,4 +1,4 @@
-name: Release on tag
+name: Post-live version snapshot
 
 'on':
   push:
@@ -19,102 +19,75 @@ env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
-  verify:
-    permissions:
-      contents: read
-      checks: read
-      actions: read
-    uses: ./.github/workflows/verify-release-tag.yml
-
-  publish:
-    needs: verify
-    if: needs.verify.outputs.kind == 'version'
+  snapshot:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
       attestations: read
       contents: write
-      issues: read
-      pull-requests: read
     env:
       RELEASE_TAG: ${{ github.ref_name }}
-      RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+      RELEASE_SHA: ${{ github.sha }}
     steps:
-      - name: Check out release-note sources at the verified commit
+      - name: Check out release-note sources at the live commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ needs.verify.outputs.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
             .github/release.yml
             scripts/ci-hosted/milestone-release-notes.cjs
           sparse-checkout-cone-mode: false
-      - name: Select the staging run for the exact release commit
-        id: candidate
+      - name: Require an annotated post-live version tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! candidate="$(gh api --paginate --slurp \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA&per_page=100" \
-            | jq -er --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" --arg repo "$GITHUB_REPOSITORY_ID" '
-              [.[].workflow_runs[]
-                | select(.head_sha == $sha and (.head_repository.id | tostring) == $repo)
-                | select(.event == "push" or .event == "workflow_dispatch")
-                | select((.head_branch // "") | startswith($tag + "-rc.") and (ltrimstr($tag + "-rc.") | test("^[1-9][0-9]*$")))]
+          set -euo pipefail
+          [[ "$GITHUB_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git cat-file -t "$GITHUB_REF")" == tag ]]
+          [[ "$(git rev-parse "$GITHUB_REF^{commit}")" == "$RELEASE_SHA" ]]
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
+      - name: Select the successful main deploy run for this live commit
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          candidate="$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/main-deploy.yml/runs?head_sha=$RELEASE_SHA&per_page=100" \
+            | jq -er --arg sha "$RELEASE_SHA" '
+              [.[].workflow_runs[] | select(.head_sha == $sha)
+                | select(.status == "completed" and .conclusion == "success")]
               | max_by(.run_number)
-              | select(.status == "completed" and .conclusion == "success")
-              | select((.id | tostring | test("^[1-9][0-9]*$")) and (.run_attempt | tostring | test("^[1-9][0-9]*$")))
-              | [.id, .run_attempt, .head_branch] | @tsv')"; then
-            echo '::error::The latest matching staging run must succeed on the exact release SHA.'
-            exit 1
-          fi
-          IFS=$'\t' read -r run attempt tag <<< "$candidate"
-          printf 'run=%s\nattempt=%s\ntag=%s\n' "$run" "$attempt" "$tag" >> "$GITHUB_OUTPUT"
-      - name: Download the archive from that staging attempt
+              | select((.id | tostring | test("^[1-9][0-9]*$")))
+              | .id | tostring')"
+          printf 'id=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+      - name: Download the live release bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.candidate.outputs.run }}
-          name: landing-candidate-${{ steps.candidate.outputs.attempt }}
+          run-id: ${{ steps.run.outputs.id }}
+          name: release-bundle-${{ github.sha }}
           path: release
-      - name: Verify the staging checksum and provenance
-        id: archive
+      - name: Verify the live bundle and provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ steps.candidate.outputs.tag }}
-          ATTESTED_RUNNER_ENVIRONMENT: github-hosted
         run: |
+          set -euo pipefail
           cd release
-          test -s landing.tar.gz
-          checksum="$(sha256sum landing.tar.gz)"
-          if ! cmp -s SHA256SUMS <(printf '%s\n' "$checksum"); then
-            echo '::error::Landing archive does not match the recorded staging checksum.'
-            exit 1
-          fi
-          gh attestation verify landing.tar.gz --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/deploy-stg.yml" \
-            --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
-            --source-ref "refs/tags/$CANDIDATE_TAG" --format json \
-            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
-              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
-          printf 'digest=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
-      - name: Publish GitHub release
+          sha256sum --check --strict SHA256SUMS
+          jq -e --arg sha "$RELEASE_SHA" '.commit == $sha and .ref == "refs/heads/main"' release-manifest.json
+          gh attestation verify release-manifest.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main-deploy.yml" \
+            --source-digest "$RELEASE_SHA" --format json > /dev/null
+      - name: Publish post-live GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_TAG: ${{ steps.candidate.outputs.tag }}
-          STAGING_RUN: ${{ steps.candidate.outputs.run }}
-          STAGING_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
-          LANDING_DIGEST: ${{ steps.archive.outputs.digest }}
         run: |
+          set -euo pipefail
           node scripts/ci-hosted/milestone-release-notes.cjs > release/notes.md
-          ref="$(jq -rn --arg ref "refs/tags/$RELEASE_TAG" '$ref | @uri')"
-          if ! current_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" ||
-             [[ "$current_sha" != "$RELEASE_SHA" ]]; then
-            echo '::error::Release tag no longer resolves to the verified commit.'
-            exit 1
-          fi
-          gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" \
-            --notes-file release/notes.md
+          gh release create "$RELEASE_TAG" release/masarx-release.tar.gz release/SHA256SUMS release/release-manifest.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --notes-file release/notes.md
