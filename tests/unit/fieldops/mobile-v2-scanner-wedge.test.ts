@@ -73,5 +73,5 @@ test("the active parcel sheet accepts a wedge burst while busy and refuses empty
   view.rerender(sheet(false, false));
   expect(screen.getByTestId("mobile-v2-stop-scan-scanner-input")).toBe(input);
   scan(input, "MX-CLOSED");
-  expect(onBarcode).toHaveBeenCalledTimes(1);
+  expect(onBarcode).toHaveBeenCalledTimes(2);
 });

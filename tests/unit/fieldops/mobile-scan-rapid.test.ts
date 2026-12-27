@@ -26,6 +26,7 @@ function makeHit(overrides: Partial<RapidScanHit> = {}): RapidScanHit {
 function makeStop(overrides: Partial<StopSnapshotLike> = {}): StopSnapshotLike {
   return {
     stopId: overrides.stopId ?? "stop-x",
+    tenantId: overrides.tenantId ?? null,
     reference: overrides.reference ?? null,
     shipmentId: overrides.shipmentId ?? null,
     parcelBarcodes: overrides.parcelBarcodes ?? null,
