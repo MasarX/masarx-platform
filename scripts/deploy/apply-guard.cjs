@@ -256,7 +256,7 @@ async function evaluate(get, env, record) {
       for await (const run of pages(get, `${history.workflow}?${branchFilter}created=${created}`, 'workflow_runs')) {
         // A completed run cannot contain a job that finished after the run was updated.
         if (latest && run.status === 'completed' && Date.parse(run.updated_at) < latest.completedAt) continue;
-        for await (const apply of databaseApplies(get, env, run, isTag, history, latest?.completedAt)) {
+        for await (const apply of databaseApplies(get, env, run, stagingDeploy, history, latest?.completedAt)) {
           const { conclusion, completedAt } = apply;
           if (!latest || completedAt > latest.completedAt ||
               (completedAt === latest.completedAt && conclusion !== 'success')) {
@@ -272,7 +272,7 @@ async function evaluate(get, env, record) {
     record(`G2: previous apply at run ${latest.id} concluded success`);
   } else {
     if (latest.reason) record(`G2: ${latest.reason} at run ${latest.id}`);
-    const rearmed = isTag ? env.DB_REARMED_AT : env.DEV_DB_REARMED_AT;
+    const rearmed = stagingDeploy ? env.DB_REARMED_AT : env.DEV_DB_REARMED_AT;
     const rearmedAt = Date.parse(rearmed);
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(rearmed ?? '') ||
         !(rearmedAt > latest.completedAt && rearmedAt <= now)) {
