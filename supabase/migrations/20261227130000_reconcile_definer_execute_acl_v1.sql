@@ -399,8 +399,8 @@ GRANT EXECUTE ON FUNCTION public.workflow_binding_stage_template_id_v1(jsonb) TO
 REVOKE EXECUTE ON FUNCTION public.workflow_binding_stage_value_v1(jsonb,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.workflow_binding_stage_value_v1(jsonb,text,text) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.workflow_template_scope_contract_valid_v1(text,uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.workflow_template_scope_contract_valid_v1(text,uuid) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.workflow_template_scope_contract_valid_v1(text,uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.workflow_template_scope_contract_valid_v1(text,uuid) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.workflow_template_supports_inbound_shipment_create_v1(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.workflow_template_supports_inbound_shipment_create_v1(uuid) TO service_role;
