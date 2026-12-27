@@ -82,8 +82,8 @@ jobs:
       - name: Typecheck frontend applications
         run: npm run typecheck:frontend
 
-      - name: Run affected pure in-memory unit tests
-        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.affected_unit_tests != ''
+      - name: Run selected pure in-memory unit tests
+        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests != ''
         shell: bash
         env:
           AFFECTED_UNIT_TESTS: ${{ steps.changes.outputs.affected_unit_tests }}
@@ -105,11 +105,19 @@ jobs:
           done
           npm run test:unit -- "${jest_args[@]}" --runTestsByPath "${selected[@]}"
 
-      - name: Summarize skipped unit tests
-        if: steps.changes.outputs.unit != 'true' || steps.changes.outputs.affected_unit_tests == ''
+      - name: Run full pure in-memory unit suite
+        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia'
+        run: npm run test:unit -- --runInBand --testPathIgnorePatterns=tests/unit/e2e
+
+      - name: Summarize unit test selection
+        if: steps.changes.outputs.unit != 'true' || (steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests == '')
         run: |
           {
             echo '## Unit tests'
             echo
-            echo 'Skipped: no affected pure in-memory unit tests were selected.'
+            if [[ "${{ steps.changes.outputs.unit }}" != 'true' ]]; then
+              echo 'Skipped: no unit-relevant files changed.'
+            else
+              echo 'Skipped: TIA did not produce affected pure in-memory unit tests.'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -121,9 +121,11 @@ beforeAll(() => {
   required = requiredPaths();
 });
 
-test('the Auth stack PR filter lists the qualification driver and its checkout dependencies', () => {
+test('the Auth stack is reusable and is no longer a direct pull request trigger', () => {
   const { on } = parse(fs.readFileSync(path.join(root, workflow), 'utf8'));
-  expectPathFilter(on?.pull_request?.paths, required);
+  expect(on?.pull_request).toBeUndefined();
+  expect(on?.workflow_call).toBeNull();
+  expect(on?.workflow_dispatch).toBeNull();
 });
 
 test.each([

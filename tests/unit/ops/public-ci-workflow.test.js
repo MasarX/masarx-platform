@@ -353,9 +353,8 @@ test('follows workspace npm commands through local modules and file reads', () =
 describe('public CI workflow contract', () => {
   test('validates pull requests and full suites with read-only permissions', () => {
     expect(workflow.name).toBe('ci');
-    expect(workflow.on.pull_request.types).toEqual(publicCiPrTypes);
-    expect(workflow.on.pull_request.types).not.toContain('labeled');
-    expect(Object.keys(workflow.on)).toEqual(['pull_request', 'workflow_call', 'workflow_dispatch']);
+    expect(Object.keys(workflow.on)).toEqual(['workflow_call', 'workflow_dispatch']);
+    expect(workflow.on.pull_request).toBeUndefined();
     expect(workflow.on.push).toBeUndefined();
     expect(workflow.on.workflow_call).toBeNull();
     expect(workflow.on.workflow_dispatch).toBeDefined();
@@ -496,7 +495,7 @@ describe('public CI workflow contract', () => {
     expect(steps.find(step => step.id === 'edge_prep_inputs').run).toContain(release);
     expect(steps.find(step => step.id === 'edge_runtime').if).toContain("steps.edge_prep.outcome == 'success'");
     expect(steps.find(step => step.id === 'edge_preview').if).toContain("steps.edge_runtime.outcome == 'success'");
-    expect(readWorkflow('renderer-upgrade-rehearsal.yml').on.pull_request.paths).toContain(release);
+    expect(readWorkflow('renderer-upgrade-rehearsal.yml').on.pull_request).toBeUndefined();
     expect(readWorkflow('warm-ci-npm-cache.yml').on.push.paths).toContain(release);
   });
 
@@ -658,10 +657,12 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('keeps only the PR graph light and runs the full graph on branch dispatch', () => {
+  test('keeps ci-gate as the light PR graph and runs the full graph on branch dispatch', () => {
     const readCalledWorkflow = name => readWorkflow(path.basename(name));
-    const ciCounts = Object.fromEntries(['pull_request', 'schedule', 'workflow_call', 'workflow_dispatch']
+    const ciCounts = Object.fromEntries(['schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
+    const prGate = readWorkflow('ci-gate.yml');
+    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(1);
     // The production counter must match the widest evaluated dispatch graph.
     const counts = [];
     for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
@@ -685,14 +686,14 @@ unzip() { printf 'unpacked\n'; }
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
     // Full CI runs one policy pin (#2659) before its dependents. Without it the graph keeps the 22-job bound,
     // and with it peak concurrency is unchanged.
-    expect(ciCounts).toEqual({ pull_request: 6, schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
+    expect(ciCounts).toEqual({ schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
     const { 'policy-base': pin, ...unpinnedJobs } = workflow.jobs;
     expect(pin.needs).toBeUndefined();
     const withoutPin = Object.fromEntries(Object.entries(unpinnedJobs).map(([id, job]) => [id,
       { ...job, needs: job.needs && [].concat(job.needs).filter(need => need !== 'policy-base') }]));
     const unpinnedCounts = Object.fromEntries(Object.keys(ciCounts)
       .map(event => [event, countHostedJobs(withoutPin, event, readCalledWorkflow)]));
-    expect(unpinnedCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
+    expect(unpinnedCounts).toEqual({ schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
     for (const event of Object.keys(ciCounts)) {
       expect(peakHostedJobs(workflow.jobs, event, readCalledWorkflow)).toBe(peakHostedJobs(withoutPin, event, readCalledWorkflow));
     }
@@ -727,7 +728,6 @@ unzip() { printf 'unpacked\n'; }
         [full[0], ...full.slice(2, -2), 'database-replay-build', 'visual-baselines', 'ci-gate'], 'ci-gate'],
       [branchDispatch, { suites: 'pgtap' }, diagnostic, 'pgTAP dispatch gate'],
       [branchDispatch, { suites: 'pgtap', regenerate_visual_baselines: true }, diagnostic, 'pgTAP dispatch gate'],
-      ['pull_request', {}, ['append-only', 'unit', 'ui', 'console-v2-visual', 'ci-gate'], 'ci-gate'],
       ['workflow_call', {}, full, 'ci-gate'],
       ['push', {}, full, 'ci-gate'],
       ['schedule', {}, full, 'ci-gate'],
@@ -737,7 +737,6 @@ unzip() { printf 'unpacked\n'; }
       expect({ event, inputs, jobs: jobs.sort(), gateName })
         .toEqual({ event, inputs, jobs: [...expected].sort(), gateName: expectedGate });
     }
-    expect(successfulJobGraph('pull_request', {}, true)).toEqual({ jobs: ['ci-gate'], gateName: 'ci-gate' });
     for (const job of Object.values(workflow.jobs)) {
       for (const step of job.steps ?? []) {
         expect(step.run ?? '').not.toMatch(/\$\{\{[^}]*\binputs(?:\.suites\b|\[['"]suites['"]\])/);
@@ -757,9 +756,8 @@ unzip() { printf 'unpacked\n'; }
     expect(guard.run).toContain('node scripts/ci-hosted/migrations.cjs "$base"');
     expect(jobs['ci-gate'].needs).toContain('append-only');
     const base = 'a'.repeat(40);
-    for (const event of ['pull_request', 'schedule', 'workflow_dispatch']) {
-      const command = event === 'pull_request'
-        ? '/fixture/guards/scripts/ci-hosted/base-guard.cjs migrations.cjs' : 'scripts/ci-hosted/migrations.cjs';
+    for (const event of ['schedule', 'workflow_dispatch']) {
+      const command = 'scripts/ci-hosted/migrations.cjs';
       const result = spawnSync('bash', ['-eo', 'pipefail', '-c', [
         'git() { if [[ "$1" == rev-parse ]]; then echo "$BASE"; else return 0; fi; }',
         'node() { echo "$*"; return 7; }',
@@ -786,10 +784,6 @@ unzip() { printf 'unpacked\n'; }
       for (const event of ['schedule', 'workflow_call', 'workflow_dispatch']) {
         expect(selected(job, event)).toBe(true);
         expect(selected(job, event, { cancelled: true })).toBe(false);
-      }
-      for (const action of publicCiPrTypes) {
-        expect(selected(job, 'pull_request', { action })).toBe(!fullJobs.includes(name));
-        expect(selected(job, 'pull_request', { action, draft: true })).toBe(false);
       }
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', { replay: true })).toBe(false);
@@ -850,31 +844,20 @@ unzip() { printf 'unpacked\n'; }
     }
   });
 
-  test('skips draft PR jobs and triggers the full PR selection on ready for review', () => {
-    const draftGuards = {
-      'console-v2-auth-stack.yml': ['stack'],
-      'public-ci.yml': ['append-only', 'unit', 'ui'],
-      'renderer-upgrade-rehearsal.yml': ['rehearsal'],
-      'verify-console-v2-worker.yml': ['console-v2-worker'],
-    };
+  test('uses ci-gate as the sole pull request trigger and keeps full suites reusable', () => {
+    const draftGuards = { 'ci-gate.yml': ['ci-gate'] };
     const pullRequestWorkflows = fs.readdirSync(workflowDir)
       .filter(file => /\.ya?ml$/.test(file) && workflowEvents(readWorkflow(file).on).includes('pull_request'));
     expect(pullRequestWorkflows.sort()).toEqual(Object.keys(draftGuards).sort());
     for (const [file, guards] of Object.entries(draftGuards)) {
       const definition = readWorkflow(file);
-      const expectedTypes = file === 'public-ci.yml' ? publicCiPrTypes : readyTypes;
-      expect(definition.on.pull_request.types).toEqual(expectedTypes);
-      for (const id of guards) expect(definition.jobs[id].if).toContain('!github.event.pull_request.draft');
+      expect(definition.on.pull_request.types).toEqual(readyTypes);
+      for (const id of guards) expect(definition.jobs[id]).toBeDefined();
     }
-    for (const id of ['unit', 'ui']) {
-      expect(workflow.jobs[id].needs).toEqual(['policy-base']);
-      expect(workflow.jobs[id].if).toContain('!github.event.pull_request.draft');
-      expect(workflow.jobs[id].if).toContain('!cancelled()');
+    for (const file of ['public-ci.yml', 'console-v2-auth-stack.yml', 'renderer-upgrade-rehearsal.yml', 'verify-console-v2-worker.yml']) {
+      expect(readWorkflow(file).on.pull_request).toBeUndefined();
     }
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
-    expect(workflow.jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if).toBe(
-      "${{ !cancelled() && env.DRAFT_REQUEST != 'true' && github.event_name == 'pull_request' && steps.evidence.outcome == 'success' }}",
-    );
   });
 
   test('parses workflow YAML and requires a step list for each runner job', () => {
@@ -996,42 +979,9 @@ unzip() { printf 'unpacked\n'; }
       'actions/cache/restore', 'actions/cache/save', 'actions/checkout', 'actions/dependency-review-action',
       'actions/download-artifact', 'actions/setup-java', 'actions/setup-node', 'actions/upload-artifact',
     ];
-    const checkoutExceptions = {
-      // The PR workflow's own code lives here. It runs against the separate pinned subject.
-      'console-v2-auth-stack.yml/stack/workflow': { path: 'workflow' },
-      // The pinned qualification subject supplies schema, configuration and locked dependencies.
-      'console-v2-auth-stack.yml/stack/candidate': { path: 'candidate', ref: '${{ steps.pin.outputs.sha }}' },
-      // Load verdict policy from the trusted target base so the candidate cannot change its own gate.
-      'public-ci.yml/ci-gate/verdict-checkout': {
-        ref: '${{ env.VERDICT_BASE }}',
-        if: "${{ !cancelled() && steps.verdict-base.outcome == 'success' }}",
-      },
-      'public-ci.yml/ci-gate/database-policy': {
-        ref: '${{ steps.evidence.outputs.base }}',
-        if: "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}",
-      },
-      // Only test inventory comes from the tested tree, in a separate checkout.
-      'public-ci.yml/ci-gate/database-checkout': {
-        ref: '${{ github.sha }}',
-        path: 'tested',
-        if: databaseCheckoutCondition,
-      },
-    };
+    const checkoutExceptions = {};
     const baseReads = {
-      ...Object.fromEntries(['append-only', 'unit', 'ui'].map(job => [
-        'public-ci.yml/' + job + '/guards', ['git show "$base:$file" > "$dir/$file"'],
-      ])),
-      'public-ci.yml/append-only/changes': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
-      // The PR cannot change the enforcement of append-only migrations or install policy.
-      'public-ci.yml/append-only/Migrations are append-only': [
-        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base" || result=$?',
-      ],
-      'public-ci.yml/append-only/Check candidate install policy with base code': [
-        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" install-policy.cjs',
-      ],
-      // The tests use the trusted harness to prevent the candidate from changing how its checks run.
-      'public-ci.yml/unit/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
-      'public-ci.yml/ui/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
+      'ci-gate.yml/ci-gate/changes': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
     };
     const checkouts = {};
     const reads = {};
@@ -1117,46 +1067,18 @@ unzip() { printf 'unpacked\n'; }
     expect(directDownloads).toEqual([]);
     expect(treeChanges).toEqual({});
     // These inline commands need no repository files before checkout.
-    expect(beforeCheckout.sort()).toEqual([
-      'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
-      'public-ci.yml/ci-gate/Require the complete producer set',
-      'public-ci.yml/ci-gate/evidence',
-      'public-ci.yml/ci-gate/verdict-base',
-      'public-ci.yml/database-build/Record database job start',
-      'public-ci.yml/database-pgtap/Record database job start',
-      'public-ci.yml/database-replay-build/Record database job start',
-      'public-ci.yml/policy-base/pin',
-    ]);
-    // Both proof commands name the driver in the first checkout explicitly (asserted below).
-    expect(nondefaultDirectories).toEqual([
-      'console-v2-auth-stack.yml/stack/proof',
-      'console-v2-auth-stack.yml/stack/timeout-proof',
-    ]);
+    expect(beforeCheckout).toEqual([]);
+    expect(nondefaultDirectories).toEqual([]);
   });
 
-  test('checks the workflow commit immediately after checkout in each public PR code job', () => {
-    const guard = workflow.jobs['append-only'].steps[1];
-    expect(guard).toMatchObject({ id: 'pr-workflow-checkout', if: "github.event_name == 'pull_request'" });
-    expect(guard['continue-on-error']).toBeUndefined();
-    for (const job of ['append-only', 'unit', 'ui']) {
-      const [first, second] = workflow.jobs[job].steps;
-      expect(first.uses).toMatch(checkout);
-      expect(second).toEqual(guard);
-    }
-
-    const cwd = path.resolve(workflowDir, '../..');
-    const checkoutHead = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd, encoding: 'utf8', timeout: 5000 });
-    expect(checkoutHead.status).toBe(0);
-    const head = checkoutHead.stdout.trim();
-    const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
-    const run = sha => spawnSync(bash, ['--noprofile', '--norc', '-eo', 'pipefail', '-s'], {
-      cwd, input: guard.run, env: { ...process.env, BASH_ENV: '', GITHUB_WORKFLOW_SHA: sha },
-      encoding: 'utf8', timeout: 5000, windowsHide: true,
-    });
-    expect(run(head).status).toBe(0);
-    const mismatch = run('0'.repeat(40));
-    expect(mismatch.status).toBe(1);
-    expect(mismatch.stdout).toContain(`PR checkout ${head} differs from workflow commit`);
+  test('checks out the merge revision in the dedicated PR gate', () => {
+    const gate = readWorkflow('ci-gate.yml');
+    expect(gate.on.pull_request.types).toEqual(readyTypes);
+    expect(gate.permissions).toEqual({ contents: 'read' });
+    const checkoutStep = gate.jobs['ci-gate'].steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkoutStep.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
+    expect(checkoutStep.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
+    expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
   });
 
   test('binds Auth stack proof scripts to the workflow commit', () => {
@@ -1191,7 +1113,8 @@ unzip() { printf 'unpacked\n'; }
   test('rehearses the candidate migrations and bundles on renderer and pg_net retirement PRs', () => {
     const rehearsal = readWorkflow('renderer-upgrade-rehearsal.yml');
     const { steps } = rehearsal.jobs.rehearsal;
-    expect(rehearsal.on.pull_request.paths).toContain('supabase/migrations/*_retire_pg_net_extension_v1.sql');
+    expect(rehearsal.on.pull_request).toBeUndefined();
+    expect(rehearsal.on.workflow_dispatch).toBeNull();
     expect(steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref).toBeUndefined();
     expect(steps.find(step => step.id === 'rehearse')).toMatchObject({
       env: { REHEARSAL_MAIN_SHA: "${{ github.event_name == 'pull_request' && github.sha || '' }}" },

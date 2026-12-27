@@ -637,8 +637,15 @@ for (const { job, output, legs } of Object.values(prLayout)) {
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only.
-assert.equal(prAdmission.planned, 7);
+// The dedicated gate is the sole pull-request workflow. Full CI remains reusable and is never a PR trigger.
+assert.equal(prAdmission.planned, 1);
+const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
+assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
+assert.deepEqual(ciGateWorkflow.permissions, { contents: 'read' });
+assert.equal(Object.keys(ciGateWorkflow.jobs).length, 1);
+assert.equal(ciGateWorkflow.jobs['ci-gate'].name, 'ci-gate');
+assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 1);
+assert.equal(countHostedJobs(hostedWorkflows['./.github/workflows/public-ci.yml'].jobs, 'pull_request', readHostedWorkflow), 0);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -678,7 +685,7 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
 // Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin.
 for (const [event, expected, pin] of [
-  ['pull_request', 6, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
+  ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
 ]) {
   assert.equal(policyPinAllowance(ciJobs, event, readHostedWorkflow, policyPin.file), pin, event);
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow) - pin, expected, event);

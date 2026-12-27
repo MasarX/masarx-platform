@@ -805,10 +805,8 @@ describe('public CI workflow contract', () => {
     expect(securityGates).toContain('--summary-file "$RUNNER_TEMP/security-scan-summary.json"');
   });
 
-  test('routes the Console V2 Worker check from build and imported workspace inputs', () => {
-    const paths = readWorkflow('verify-console-v2-worker.yml').on.pull_request.paths;
-    expect(paths.indexOf('apps/console-v2/**')).toBeLessThan(paths.indexOf('!apps/console-v2/scripts/lint-capabilities.mjs'));
-    expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
+  test('keeps the Console V2 Worker check reusable after PR trigger consolidation', () => {
+    expect(readWorkflow('verify-console-v2-worker.yml').on).toEqual({ workflow_dispatch: null });
   });
 
   test('sets the Console V2 Worker timeout from the measured p95 under r57 max(3, ceil(p95 * 1.5))', () => {
