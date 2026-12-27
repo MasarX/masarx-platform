@@ -37,6 +37,13 @@ SELECT ok(
   , 'membership policy retains the correlated profile and organization isolation guard'
 );
 
+SELECT is(
+  (SELECT p.provolatile FROM pg_proc p
+    WHERE p.oid = 'public.user_has_resource_capability_v1(text,text,text,uuid)'::regprocedure),
+  's',
+  'capability helper is STABLE before initPlan caching'
+);
+
 SELECT ok(
   EXISTS (
     SELECT 1
