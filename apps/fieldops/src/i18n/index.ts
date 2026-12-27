@@ -15,6 +15,24 @@ export type StringsSchema = FieldOpsStrings;
 export const LOCALE_BUNDLES = { en: EN_STRINGS, ar: AR_STRINGS };
 export const SUPPORTED_LOCALES: LocaleCode[] = ["en", "ar"];
 
+const TIME_FORMATTER_CACHE_LIMIT = 12;
+type FieldOpsTimeFormatter = {
+  timeZone: string | null;
+  format: (date: Date) => string;
+  formatRange: (start: Date, end: Date) => string;
+};
+const timeFormatterCache = new Map<string, FieldOpsTimeFormatter>();
+const dayFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function cacheFormatter<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const value = create();
+  cache.set(key, value);
+  if (cache.size > TIME_FORMATTER_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
 export function resolveLocaleCode(value: unknown): LocaleCode {
   if (typeof value !== "string") return "en";
   return value.trim().toLowerCase().split(/[-_]/, 1)[0] === "ar" ? "ar" : "en";
@@ -61,25 +79,31 @@ export {
 } from "./plural";
 
 /** Use the organization zone returned by ui_me_v1, whose default is UTC. `formatRange` shows a window as one value. */
-export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: string | null, withDate = false) {
+export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: string | null, withDate = false): FieldOpsTimeFormatter {
   const locale = resolveLocaleCode(displayLocale);
   const zone = timeZone ?? "UTC";
+  const cacheKey = `${locale}|${zone}|${withDate ? "date" : "time"}|${resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale)}`;
+  const cached = timeFormatterCache.get(cacheKey);
+  if (cached) return cached;
   try {
-    const clock = new Intl.DateTimeFormat(locale, {
-      timeZone: zone,
-      calendar: "gregory",
-      hourCycle: "h12",
-      ...(withDate ? ({ year: "numeric", month: "short", day: "numeric" } as const) : {}),
-      hour: "numeric",
-      minute: "2-digit",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
+    const formatter = cacheFormatter(timeFormatterCache, cacheKey, () => {
+      const clock = new Intl.DateTimeFormat(locale, {
+        timeZone: zone,
+        calendar: "gregory",
+        hourCycle: "h12",
+        ...(withDate ? ({ year: "numeric", month: "short", day: "numeric" } as const) : {}),
+        hour: "numeric",
+        minute: "2-digit",
+        numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
+      });
+      const formatRange = (start: Date, end: Date) =>
+        // Engines without Intl.DateTimeFormat#formatRange join both times with the catalog's range template.
+        typeof clock.formatRange === "function"
+          ? clock.formatRange(start, end)
+          : formatFieldOpsTemplate(getStrings(locale).taskControls.timeRange, { start: clock.format(start), end: clock.format(end) }, displayLocale);
+      return { timeZone: zone, format: (date: Date) => clock.format(date), formatRange };
     });
-    const formatRange = (start: Date, end: Date) =>
-      // Engines without Intl.DateTimeFormat#formatRange join both times with the catalog's range template.
-      typeof clock.formatRange === "function"
-        ? clock.formatRange(start, end)
-        : formatFieldOpsTemplate(getStrings(locale).taskControls.timeRange, { start: clock.format(start), end: clock.format(end) }, displayLocale);
-    return { timeZone: zone, format: (date: Date) => clock.format(date), formatRange };
+    return formatter;
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     const unavailable = () => getStrings(locale).shell.unavailable;
@@ -90,15 +114,21 @@ export function createFieldOpsTimeFormatter(displayLocale: string, timeZone: str
 /** The weekday and date of an instant in the organization zone, such as "Friday 25 December"; empty when the zone is unknown. */
 export function formatFieldOpsDay(date: Date, displayLocale: string, timeZone: string | null): string {
   try {
-    // en-GB orders the day before the month, as the Arabic form does.
-    return new Intl.DateTimeFormat(resolveLocaleCode(displayLocale) === "ar" ? "ar" : "en-GB", {
-      timeZone: timeZone ?? "UTC",
-      calendar: "gregory",
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      numberingSystem: resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale),
-    }).format(date);
+    const locale = resolveLocaleCode(displayLocale) === "ar" ? "ar" : "en-GB";
+    const zone = timeZone ?? "UTC";
+    const numberingSystem = resolveNumberingSystem(STATIC_NUMERAL_SYSTEM, displayLocale);
+    const formatter = cacheFormatter(dayFormatterCache, `${locale}|${zone}|${numberingSystem}`, () =>
+      // en-GB orders the day before the month, as the Arabic form does.
+      new Intl.DateTimeFormat(locale, {
+        timeZone: zone,
+        calendar: "gregory",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        numberingSystem,
+      })
+    );
+    return formatter.format(date);
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return "";
