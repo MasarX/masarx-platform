@@ -175,8 +175,10 @@ test('service clients retain SDK credential handling for both JWT and secret key
   }
 });
 
+// The database lets only a caller with this right submit a test.
+const tester = { allowed: ['integration_plugins.write'], expectedScope: null };
 test.each(['header.payload.signature', 'sb_secret_private'])('test_request retains SDK key-plane handling for %s', async key => {
-  const f = fixture({ key, output: { source_id: pluginVersion, headers: { 'x-webhook-token': 'PRIVATE TOKEN' } } });
+  const f = fixture({ ...tester, key, output: { source_id: pluginVersion, headers: { 'x-webhook-token': 'PRIVATE TOKEN' } } });
   const payload = { event: { id: organization, type: 'shipment.created' } };
   const result = await f.request('test_request', { source_id: pluginVersion, actor_id: 'forged', payload });
   assert.equal(result.status, 202);
@@ -195,7 +197,7 @@ test.each(['header.payload.signature', 'sb_secret_private'])('test_request retai
   assert(!JSON.stringify(result.json).includes('PRIVATE TOKEN'));
 });
 test('test_request uses the injected internal Functions base for exactly one intake dispatch', async () => {
-  const f = fixture({ functionsUrl: 'http://rvzwwjlztwwisjthghnipgjr.example.invalid:54321/functions/v1',
+  const f = fixture({ ...tester, functionsUrl: 'http://rvzwwjlztwwisjthghnipgjr.example.invalid:54321/functions/v1',
     output: { source_id: pluginVersion, headers: { 'x-webhook-token': 'PRIVATE TOKEN' } } });
   const payload = { event: { id: organization, type: 'shipment.created' } };
   const result = await f.request('test_request', { source_id: pluginVersion, payload });
@@ -207,7 +209,7 @@ test('test_request uses the injected internal Functions base for exactly one int
   assert.equal(dispatches[0].options.body, JSON.stringify(payload));
 });
 test('test_request falls back to the hosted database Functions base', async () => {
-  const f = fixture({ functionsUrl: '',
+  const f = fixture({ ...tester, functionsUrl: '',
     output: { source_id: pluginVersion, headers: { 'x-webhook-token': 'PRIVATE TOKEN' } } });
   const payload = { event: { id: organization, type: 'shipment.created' } };
   const result = await f.request('test_request', { source_id: pluginVersion, payload });
@@ -217,13 +219,21 @@ test('test_request falls back to the hosted database Functions base', async () =
   assert.equal(dispatches[0].url, 'https://database.example.test/functions/v1/webhook-receiver');
 });
 test.each(['authentication', 'material'])('test_request %s denial never dispatches or leaks private errors', async denial => {
-  const f = fixture({ authenticated: denial !== 'authentication', rpcError: denial === 'material' });
+  const f = fixture({ ...tester, authenticated: denial !== 'authentication', rpcError: denial === 'material' });
   const result = await f.request('test_request', { source_id: pluginVersion, payload: { event: { id: organization } } });
   assert.equal(result.status, 400);
   assert.equal(result.json.error.code, denial === 'authentication' ? 'studio.test.authentication_required' : 'studio.test.source_unavailable');
   assert.equal(f.calls.filter(call => call.lane === 'fetch').length, 0);
   assert.equal(f.calls.filter(call => call.lane === 'private').length, denial === 'authentication' ? 0 : 1);
   assert(!JSON.stringify(result.json).includes('PRIVATE'));
+});
+
+test('test_request refused by the database for the caller never uses the service key', async () => {
+  const f = fixture({ allowed: ['mappings.write'], expectedScope: null, output: { source_id: pluginVersion, headers: { 'x-webhook-token': 'PRIVATE TOKEN' } } });
+  const result = await f.request('test_request', { source_id: pluginVersion, payload: { event: { id: organization } } });
+  assert.equal(result.status, 403);
+  assert.equal(result.json.error.code, 'studio.test.access_denied');
+  assert.equal(f.calls.filter(call => call.lane === 'private' || call.lane === 'fetch').length, 0);
 });
 
 test.each(['parse', 'infer'])('profile7 writer %s accepts empty input without creating a draft', async endpoint => {

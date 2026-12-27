@@ -29,6 +29,17 @@ test('refuses a missing publication or mismatched environment without calling th
   expect(probe).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['ingress', { ...stage, STG_HEALTH_ORIGIN: 'https://private.example.invalid' }, 'Staging ingress health failed reason=missing staging publication'],
+  ['console', { ...stage, DEPLOY_ENV: 'dev' }, 'Staging console health failed reason=staging target required'],
+  ['private-surface', stage, 'Staging unknown health failed reason=missing staging publication'],
+])('the %s staging check exits with a reason and no address', (surface, env, message) => {
+  const result = spawnSync(process.execPath, ['scripts/deploy/stg-health.cjs', surface], {
+    cwd: resolve(__dirname, '../../..'), env: { PATH: process.env.PATH, ...env }, encoding: 'utf8',
+  });
+  expect(result).toMatchObject({ status: 1, stdout: '', stderr: message + '\n' });
+});
+
 test('checks only the Edge inventory deployed to staging and rejects a platform failure', async () => {
   const ref = 'a'.repeat(20);
   const anon = ['header', Buffer.from(JSON.stringify({ role: 'anon', ref })).toString('base64url'), 'signature'].join('.');

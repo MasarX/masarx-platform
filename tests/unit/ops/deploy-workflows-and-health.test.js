@@ -192,7 +192,8 @@ describe('Post-deploy health check summary and Worker auto-rollback', () => {
         .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
         .mockResolvedValueOnce(response(activeCandidate))
         .mockResolvedValueOnce(response({ id: rollbackId }))
-        .mockResolvedValueOnce(response(restoredPrevious));
+        .mockResolvedValueOnce(response(restoredPrevious))
+        .mockResolvedValueOnce(new Response('<html>previous</html>'));
 
       const log = { log: jest.fn(), error: jest.fn() };
       jest.useFakeTimers();
@@ -206,13 +207,14 @@ describe('Post-deploy health check summary and Worker auto-rollback', () => {
       jest.useRealTimers();
 
       await expect(pending).resolves.toBe(false);
-      expect(fetchSpy).toHaveBeenCalledTimes(6);
+      expect(fetchSpy).toHaveBeenCalledTimes(7);
       expect(log.error.mock.calls).toEqual([['console-v2 health=failed reason=http-503']]);
       expect(log.log.mock.calls).toEqual([['console-v2 rollback=restored']]);
 
       const summary = readFileSync(fixture.summaryPath, 'utf8');
       expect(summary).toContain('### Post-deploy health & rollback');
       expect(summary).toContain('| console-v2 | failed (http-503) | restored |');
+      expect(summary).not.toContain('Needs an operator');
     } finally {
       jest.useRealTimers();
       rmSync(fixture.directory, { recursive: true, force: true });
