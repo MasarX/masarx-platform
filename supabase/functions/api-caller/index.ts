@@ -81,6 +81,8 @@ type DenoNetworkRuntime = {
 const denoNetwork = Deno as unknown as DenoNetworkRuntime;
 
 const textEncoder = new TextEncoder();
+// A renewed lease lasts 12 minutes, so one this fresh still covers finalization.
+const LEASE_FRESH_MS = 60_000;
 
 const SUPABASE_URL = readEnv("EDGE_SUPABASE_URL", ["SUPABASE_URL", "API_URL"]);
 const RENDERER_ENDPOINT = readEnv("LABEL_RENDERER_INVOKE_URL") ||
@@ -433,6 +435,7 @@ const executeClaimedJob = async (
 
   let callResult: CallResponse;
   let dispatchError: string | undefined;
+  let leaseRenewedAt: number | null = null;
   const isRenderer = typeof dispatch.renderer_credential_ref === "string";
   const isSensitiveMessage = dispatch.sensitive_recipient_message === true;
 
@@ -451,7 +454,9 @@ const executeClaimedJob = async (
         },
       }
       : await resolveJobEgressPolicy(client, jobId);
+    const renewalStartedAt = Date.now();
     await renewClaimedLease(client, jobId, leaseToken);
+    leaseRenewedAt = renewalStartedAt;
     const sendDispatch = isRenderer
       ? await authorizeRendererSend(
         mergedDispatch,
@@ -484,9 +489,12 @@ const executeClaimedJob = async (
     };
   }
 
-  // Refresh again after the bounded network operation so even a near-600-second
-  // call has a full ownership window for compare-and-swap finalization.
-  await renewClaimedLease(client, jobId, leaseToken);
+  // Refresh again after a slow network operation so even a near-600-second call
+  // has a full ownership window for compare-and-swap finalization. After a quick
+  // call this is redundant: the finalizers check the same token and expiry.
+  if (leaseRenewedAt === null || Date.now() - leaseRenewedAt >= LEASE_FRESH_MS) {
+    await renewClaimedLease(client, jobId, leaseToken);
+  }
 
   // v0.1.0 rejects the gateway role before it can render or print.
   if (
