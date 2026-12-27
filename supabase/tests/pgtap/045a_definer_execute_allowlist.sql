@@ -1129,6 +1129,9 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.marketplace_application_status_v1(uuid)', '{anon,authenticated}', 'reviewed: direct Marketplace client caller', 'postgres'),
   ('public.marketplace_matching_suggestions_v1(uuid,integer)', '{authenticated}', 'reviewed: direct Marketplace client caller', 'postgres'),
   ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', '{anon,authenticated}', 'reviewed: direct Marketplace client caller', 'postgres'),
+  ('public.marketplace_private_pool_contains_v1(jsonb,uuid)', '{authenticated}', 'reviewed: authenticated marketplace request visibility policy calls the exact helper', 'postgres'),
+  ('public.marketplace_profile_network_visible_v1(text,text)', '{authenticated}', 'reviewed: authenticated marketplace participant-profile RLS policy calls the exact helper', 'postgres'),
+  ('public.integration_plugin_hash_payload_v1(jsonb)', '{authenticated}', 'reviewed: hosted plugin redaction contract calls the exact helper under its authenticated test role', 'postgres'),
   ('public.zone_update_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres');
 
 -- Extension members are out of scope and are reviewed with their extensions.
@@ -1204,12 +1207,15 @@ SELECT set_eq(
      'public.marketplace_application_status_by_token_v1(uuid)',
      'public.marketplace_application_status_v1(uuid)',
      'public.marketplace_matching_suggestions_v1(uuid,integer)',
-     'public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)'
+     'public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)',
+     'public.marketplace_private_pool_contains_v1(jsonb,uuid)',
+     'public.marketplace_profile_network_visible_v1(text,text)',
+     'public.integration_plugin_hash_payload_v1(jsonb)'
    )
      AND has_function_privilege(caller.role_name, to_regprocedure(entry.signature), 'EXECUTE')$$,
   $$VALUES
     ('public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)', 'authenticated'),
-    ('public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)', 'authenticated'),
+    ('public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,jsonb)', 'authenticated'),
     ('public.resolve_ndr_branch_next_action_v2(jsonb)', 'authenticated'),
     ('public.resolve_tabular_import_policy_v1(jsonb)', 'authenticated'),
     ('public.route_run_scan_out_reconciliation_v1(uuid)', 'authenticated'),
@@ -1219,7 +1225,10 @@ SELECT set_eq(
     ('public.marketplace_application_status_v1(uuid)', 'authenticated'),
     ('public.marketplace_matching_suggestions_v1(uuid,integer)', 'authenticated'),
     ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'anon'),
-    ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'authenticated')$$,
+    ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'authenticated'),
+    ('public.marketplace_private_pool_contains_v1(jsonb,uuid)', 'authenticated'),
+    ('public.marketplace_profile_network_visible_v1(text,text)', 'authenticated'),
+    ('public.integration_plugin_hash_payload_v1(jsonb)', 'authenticated')$$,
   'verified direct callers retain only their exact supported roles'
 );
 
