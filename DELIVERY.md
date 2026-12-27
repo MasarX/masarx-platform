@@ -33,10 +33,11 @@
 
 ## Deploys
 
-- **DEV**: promoted from `main` by `nightly.yml` (`promote-dev` -> `deploy.yml`, `publish-dev-images` -> `dev-container-images.yml`), or manually via `workflow_dispatch`.
+- **DEV and staging**: `.github/workflows/main.yml` is the continuous delivery train for pushes to `main` and manual runs pinned to the selected main SHA. It runs the full existing verification suite, creates one attested immutable source artifact, promotes that exact artifact to DEV, then staging, and requires post-deploy health and signed-in smoke checks. DEV health checks invoke the existing rollback path when a publication fails. Staging rollback remains an operator action through the provider's previous deployment because the configured providers do not share a common rollback API.
+- **Legacy DEV diagnostics**: `nightly.yml` remains available for its existing scheduled diagnostics and branch evidence compatibility. It is no longer the continuous promotion entry point.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
-- **Staging**: triggered by an immutable `v*-rc.*` tag (`deploy-stg.yml`), which runs `deploy.yml`, qualifies the landing archive with provenance attestation, and rehearses backup/restore via [`.github/workflows/stg-backup.yml`](.github/workflows/stg-backup.yml).
-- **Releases**: pushing a `v*` tag runs [`.github/workflows/release-on-tag.yml`](.github/workflows/release-on-tag.yml), which verifies the tag and CI gate via [`.github/workflows/verify-release-tag.yml`](.github/workflows/verify-release-tag.yml), verifies the staging artifact and provenance, and publishes the GitHub release.
+- **Staging**: the continuous train promotes from `main`. `deploy-stg.yml` is retained as a manual release-candidate recovery workflow and no longer runs from a tag push.
+- **Releases**: pushing an annotated `v*` tag creates a post-live GitHub release snapshot. It verifies the exact commit and successful `main.yml` run, then publishes the already-attested source artifact and manifest. A version tag is never a deployment prerequisite.
 - **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
 - **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
 
@@ -60,6 +61,10 @@ gh attestation verify landing.tar.gz --repo "$REPO" \
 
 - Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`nightly.yml` / `deploy.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
 - Staging and production deployments remain paused until release sign-off.
+
+### Provider deployment boundaries
+
+The current Vercel, Cloudflare, and Supabase integrations use their existing scoped deployment credentials and provider CLIs. They do not provide a single interoperable digest promotion or rollback API that can accept the GitHub artifact digest across all surfaces. The main train therefore seals and attests one immutable source artifact, verifies it at each promotion boundary, and passes the exact commit to the existing provider-native builds. Production remains outside the automatic train and requires the `prod` GitHub Environment review through the manual production preflight path.
 
 ## Security
 

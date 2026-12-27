@@ -1,0 +1,193 @@
+name: Main delivery train
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Optional full SHA to verify before running the main train
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: main-delivery-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI: 'true'
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  verify-ref:
+    name: Verify the main commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+    steps:
+      - name: Pin the exact main commit
+        id: ref
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ -n "$EXPECTED_SHA" && "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo '::error::expected_sha must match the selected main commit.'
+            exit 1
+          fi
+          printf 'sha=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  verification:
+    name: Full integration, pgTAP, browser, and mobile verification
+    needs: verify-ref
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+      security-events: write
+    uses: ./.github/workflows/nightly-suite.yml
+    with:
+      mode: main
+      expected_sha: ${{ needs.verify-ref.outputs.sha }}
+
+  build-artifact:
+    name: Build and attest the immutable release artifact
+    needs: [verify-ref, verification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact_name: ${{ steps.metadata.outputs.artifact_name }}
+      artifact_sha256: ${{ steps.metadata.outputs.artifact_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ needs.verify-ref.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build one deterministic source artifact
+        id: metadata
+        env:
+          RELEASE_SHA: ${{ needs.verify-ref.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          mkdir -p "$RUNNER_TEMP/release"
+          git archive --format=tar.gz --prefix="masarx-$RELEASE_SHA/" "$RELEASE_SHA" > "$RUNNER_TEMP/release/source.tar.gz"
+          digest="$(sha256sum "$RUNNER_TEMP/release/source.tar.gz" | cut -d' ' -f1)"
+          jq -n --arg commit "$RELEASE_SHA" --arg tree "$(git rev-parse "$RELEASE_SHA^{tree}")" --arg digest "$digest" \
+            '{schema: 1, commit: $commit, tree: $tree, artifact: "source.tar.gz", artifact_sha256: $digest}' \
+            > "$RUNNER_TEMP/release/release-manifest.json"
+          printf '%s  source.tar.gz\n' "$digest" > "$RUNNER_TEMP/release/SHA256SUMS"
+          printf 'artifact_name=release-%s\nartifact_sha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the immutable source artifact
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
+          create-storage-record: false
+      - name: Upload the release manifest and artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: release-${{ needs.verify-ref.outputs.sha }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          include-hidden-files: false
+
+  publish-dev-images:
+    name: Publish the verified DEV runtime images
+    needs: [verify-ref, verification]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/dev-container-images.yml
+    secrets: inherit
+
+  promote-dev:
+    name: Promote the exact artifact to DEV
+    needs: [verify-ref, verification, build-artifact]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
+    with:
+      environment: dev
+      mode: deploy
+      expected_sha: ${{ needs.verify-ref.outputs.sha }}
+      artifact_name: ${{ needs.build-artifact.outputs.artifact_name }}
+      artifact_sha256: ${{ needs.build-artifact.outputs.artifact_sha256 }}
+
+  promote-stg:
+    name: Promote the exact artifact to staging
+    needs: [verify-ref, verification, build-artifact, promote-dev]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
+    with:
+      environment: stg
+      mode: deploy
+      continuous_stg: true
+      expected_sha: ${{ needs.verify-ref.outputs.sha }}
+      artifact_name: ${{ needs.build-artifact.outputs.artifact_name }}
+      artifact_sha256: ${{ needs.build-artifact.outputs.artifact_sha256 }}
+
+  rollback-hook:
+    name: Record rollback hook after a failed promotion
+    needs: [promote-dev, promote-stg]
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Record the failed artifact and operator rollback path
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '## Promotion rollback hook'
+            echo
+            echo "The continuous promotion for \`$RELEASE_SHA\` failed."
+            echo 'DEV rollback is executed by deploy.yml health checks. Staging rollback requires the provider-native previous deployment and remains an operator action because the configured Vercel, Cloudflare, and Supabase integrations do not expose a common rollback API.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  train-summary:
+    name: Main train summary
+    needs: [promote-dev, promote-stg]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require both non-production promotions
+        env:
+          DEV_RESULT: ${{ needs.promote-dev.result }}
+          STG_RESULT: ${{ needs.promote-stg.result }}
+        run: |
+          set -euo pipefail
+          printf 'DEV=%s\nSTG=%s\n' "$DEV_RESULT" "$STG_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$DEV_RESULT" == success && "$STG_RESULT" == success ]]
