@@ -48,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
           for file in changes.cjs workspace-tia.cjs; do
@@ -71,7 +72,7 @@ jobs:
           printf 'Protected selector result\n%s\n' "$selected" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check formatting
-        run: npm run format:check
+        run: node scripts/ci-hosted/tasks.cjs source --base "${{ steps.changes.outputs.base }}" --head HEAD
 
       - name: Run source and frontend lint
         run: |
