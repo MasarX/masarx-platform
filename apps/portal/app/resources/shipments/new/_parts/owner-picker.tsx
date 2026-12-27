@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { createUiClient } from "@masarx/api";
 import { Combobox } from "@masarx/ui/client";
@@ -37,57 +38,51 @@ export function OwnerPicker({
 }) {
   const t = useTranslations("portal.create");
   const [query, setQuery] = React.useState("");
-  const [attempt, setAttempt] = React.useState(0);
-  const [loaded, setLoaded] = React.useState<{
-    key: string;
-    rows: Owner[];
-    failed: boolean;
-  }>({ key: "", rows: [], failed: false });
-  const key = `${attempt}:${query}`;
-  const loading = loaded.key !== key;
-  const { rows, failed } = loaded;
+  const [asked, setAsked] = React.useState("");
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => setAsked(query), query ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const owners = useQuery({
+    queryKey: ["portal-owner-picker", resource, asked],
+    queryFn: async () => {
+      const filters = buildListFilters({
+        base: { status: "active" },
+        picked: {},
+        q: asked,
+        searchKeys: ["name"],
+      });
+      const list = await createUiClient().listResource(
+        resource,
+        filters,
+        50,
+        0,
+        { key: "name", direction: "asc" },
+      );
+      return list.items
+        .map((row) => ({
+          id: String(row.id ?? ""),
+          name: String(row.name ?? ""),
+        }))
+        .filter((row) => row.id) as Owner[];
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+  const rows = owners.data ?? [];
+  const failed = owners.isError;
+  const loading = query !== asked || owners.isPending;
   const chooseOnlyOne = React.useEffectEvent((owner: Owner) =>
     onlyOne?.(owner),
   );
-
+  const chosenEmptyResult = React.useRef<string | null>(null);
   React.useEffect(() => {
-    let current = true;
-    const timer = window.setTimeout(
-      async () => {
-        try {
-          const filters = buildListFilters({
-            base: { status: "active" },
-            picked: {},
-            q: query,
-            searchKeys: ["name"],
-          });
-          const list = await createUiClient().listResource(
-            resource,
-            filters,
-            50,
-            0,
-            { key: "name", direction: "asc" },
-          );
-          if (!current) return;
-          const owners = list.items
-            .map((row) => ({
-              id: String(row.id ?? ""),
-              name: String(row.name ?? ""),
-            }))
-            .filter((row) => row.id);
-          setLoaded({ key, rows: owners, failed: false });
-          if (!query && owners.length === 1) chooseOnlyOne(owners[0]!);
-        } catch {
-          if (current) setLoaded({ key, rows: [], failed: true });
-        }
-      },
-      query ? 250 : 0,
-    );
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [resource, query, key]);
+    if (!owners.isSuccess || asked || rows.length !== 1) return;
+    const resultKey = `${resource}:${asked}`;
+    if (chosenEmptyResult.current === resultKey) return;
+    chosenEmptyResult.current = resultKey;
+    chooseOnlyOne(rows[0]!);
+  }, [asked, chooseOnlyOne, owners.isSuccess, resource, rows]);
 
   const options =
     value.id && !rows.some((row) => row.id === value.id)
@@ -141,7 +136,7 @@ export function OwnerPicker({
             <button
               type="button"
               className="min-h-[24px] font-semibold underline"
-              onClick={() => setAttempt((count) => count + 1)}
+              onClick={() => void owners.refetch()}
             >
               {t("retry")}
             </button>
