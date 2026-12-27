@@ -16,8 +16,15 @@
 
 - **Pull requests**: [`.github/workflows/public-ci.yml`](.github/workflows/public-ci.yml) runs `append-only` (append-only migrations, install policy, helper self-checks, dependency review), `unit` (Unit Jest, ESLint, frontend lint, `lint:docs:ssot`, TypeScript typecheck), `ui` (Ui Jest, Console V2 Vitest), and `console-v2-visual` (when visual surfaces change). `ci-gate` is the required status check on `main`.
 - **Path-filtered PR workflows**: [`.github/workflows/console-v2-auth-stack.yml`](.github/workflows/console-v2-auth-stack.yml), [`.github/workflows/verify-console-v2-worker.yml`](.github/workflows/verify-console-v2-worker.yml), and [`.github/workflows/renderer-upgrade-rehearsal.yml`](.github/workflows/renderer-upgrade-rehearsal.yml).
-- **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero DB build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests and [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml)).
+- **Full suite and nightly**: [`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) calls [`.github/workflows/nightly-suite.yml`](.github/workflows/nightly-suite.yml) (full `public-ci.yml` with from-zero DB build, pgTAP shards, integration tests, app builds, Playwright E2E, signed-in journeys, FieldOps Android Detox, plus extended browser/Edge tests). CodeQL, GHCR retention, and repository health/security checks run from [`.github/workflows/scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 - **Mobile CI**: [`.github/workflows/fieldops-android-ci.yml`](.github/workflows/fieldops-android-ci.yml), [`.github/workflows/fieldops-android-detox.yml`](.github/workflows/fieldops-android-detox.yml), [`.github/workflows/fieldops-ios-a11y.yml`](.github/workflows/fieldops-ios-a11y.yml), and [`.github/workflows/fieldops-play-internal.yml`](.github/workflows/fieldops-play-internal.yml).
+
+
+## Scheduled workflow model
+
+The delivery target is three workflow roles. `ci-gate` handles fast pull-request checks, the main deploy workflow handles full-suite verification and promotion, and [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml) handles scheduled CodeQL, GHCR retention, and deep repository health/security checks. One-off diagnostic, probe, sweep, and cache YAMLs are manual-only or retired from scheduling. Reusable operator scripts remain under `scripts/`.
+
+When migrating a scheduled check, move its bounded command and least-privilege permissions into the scheduled workflow, keep a manual dispatch path only when an operator needs it, and preserve the existing check name until branch rulesets and open pull requests have migrated. Do not edit the required `ci-gate` workflow or the main deploy workflow as part of this migration.
 
 ## Test policy
 
@@ -85,3 +92,8 @@ gh attestation verify landing.tar.gz --repo "$REPO" \
 - Report vulnerabilities per [SECURITY.md](SECURITY.md). Never commit secrets, real customer data, or `.env` files.
 - Keep `NPM_CONFIG_IGNORE_SCRIPTS=true` in workflows and pin GitHub Actions to commit SHAs.
 - See [docs/guides/DATA_SAFETY.md](docs/guides/DATA_SAFETY.md) and [docs/security/role-access-matrix.md](docs/security/role-access-matrix.md).
+
+## Deviations and review dates
+
+- Provider OIDC federation is preferred for deploy credentials. The repository currently has no evidence of configured provider-side federation for Vercel, Cloudflare, or Supabase, so existing environment-scoped tokens remain until each provider integration is confirmed. Review by **2027-03-31**.
+- Hosted integration exceptions in [`config/ci/hosted-integration-exceptions.json`](config/ci/hosted-integration-exceptions.json) carry the same **2027-03-31** review date.
