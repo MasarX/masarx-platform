@@ -18,6 +18,8 @@ test('landed list-read migration stays byte-for-byte pinned', () => {
 
 test('trusted executor policy rewrites live in the isolated migration', () => {
   const source = readFileSync(trustedPolicyMigration, 'utf8');
-  expect(source).toContain('Isolate trusted executor policy rewrites');
-  expect(source.match(/\bALTER\s+POLICY\s+ui_rpc_executor_trusted\b/gi)).toHaveLength(208);
+  expect(source).toContain('Apply trusted executor policy rewrites only when a policy is out of date');
+  expect(source).toContain('using_expression IS DISTINCT FROM desired_using');
+  expect(source).toContain("p.polname = 'ui_rpc_executor_trusted'");
+  expect(source).toContain("'ALTER POLICY %I ON %I.%I USING %s'");
 });
