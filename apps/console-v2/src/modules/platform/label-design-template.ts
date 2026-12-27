@@ -169,5 +169,6 @@ export function labelDesignTemplateSummary(
 
 /** The result's message, which the data source already translates; a bare error code is a machine value, so it shows the catalog text instead. */
 export function describeDraftError(t: Translate, error?: Record<string, unknown> | null): string {
+  if (error?.code === 'draft_out_of_date') return t('upgradeNotice.labelDrafts.refused');
   return nonEmptyString(error?.message) ?? t('platformLabels.labelDesign.errors.unknown');
 }

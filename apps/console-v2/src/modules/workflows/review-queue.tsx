@@ -1295,6 +1295,8 @@ export function ReviewQueueModule() {
           t(
             String((err as Error)?.message).includes('settings_override_changed')
               ? 'settingsOverrides.failed.changed'
+              : String((err as Error)?.message).includes('settings_change_superseded')
+              ? 'upgradeNotice.settingsRequest'
               : 'workflowReviewQueue.reviewQueueModule.taskActionCouldNot',
           ),
           'danger',

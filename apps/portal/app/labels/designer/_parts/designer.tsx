@@ -129,7 +129,7 @@ export function Designer({
   } = useAssets(state, dispatch);
   const loadBoxes = useShipmentBoxes(dispatch);
   const { loadSamplePayload, previewDraft } = usePreview(state, dispatch);
-  const { createDraft, saveDraft, publishDraft } = useDraftActions(
+  const { createDraft, saveDraft, publishDraft, continueInNewDraft } = useDraftActions(
     state,
     dispatch,
     scope,
@@ -486,6 +486,30 @@ export function Designer({
           ) : null
         }
       />
+
+      {canWrite && draft?.superseded_at ? (
+        <Notice
+          tone="warning"
+          role="status"
+          data-testid={`${prefix}-out-of-date`}
+          actions={
+            <ActionButton
+              size="sm"
+              disabled={locked || !goodCode}
+              busy={state.busyAction === "continue"}
+              onClick={() => void run("continue", continueInNewDraft)}
+            >
+              {t("outOfDate.continue")}
+            </ActionButton>
+          }
+        >
+          <p className="font-medium">{t("outOfDate.title")}</p>
+          <details className="text-[13px]">
+            <summary>{t("outOfDate.why")}</summary>
+            {t("outOfDate.text")}
+          </details>
+        </Notice>
+      ) : null}
 
       {state.pageError ? (
         <Notice
