@@ -2,6 +2,8 @@ import {
   appendRapidScan,
   clearRapidScanBuffer,
   createRapidScanBuffer,
+  createRapidScanLookup,
+  lookupStopForBarcode,
   matchStopForBarcode,
   passesMod10,
   passesMod11,
@@ -233,6 +235,30 @@ describe("rapid scan buffer", () => {
     const cleared = clearRapidScanBuffer(buffer);
     expect(cleared.hits).toEqual([]);
     expect(cleared.maxSize).toBe(4);
+  });
+});
+
+describe("rapid scan lookup", () => {
+  test("precomputes reference, shipment and parcel matches with strict priority", () => {
+    const reference = makeStop({ stopId: "reference", tenantId: "tenant-a", reference: "AB-1", parcelBarcodes: ["shared"] });
+    const shipment = makeStop({ stopId: "shipment", tenantId: "tenant-a", shipmentId: "AB-1", parcelBarcodes: ["SHIP-PARCEL"] });
+    const parcel = makeStop({ stopId: "parcel", tenantId: "tenant-a", parcelBarcodes: ["PARCEL-1"] });
+    const lookup = createRapidScanLookup([reference, shipment, parcel], "tenant-a");
+
+    expect(lookupStopForBarcode(" ab-1 ", lookup, "tenant-a")?.stopId).toBe("reference");
+    expect(lookupStopForBarcode("ship-parcel", lookup, "tenant-a")?.stopId).toBe("shipment");
+    expect(lookupStopForBarcode("parcel-1", lookup, "tenant-a")?.stopId).toBe("parcel");
+  });
+
+  test("does not expose a row from another tenant", () => {
+    const lookup = createRapidScanLookup([
+      makeStop({ stopId: "other", tenantId: "tenant-b", reference: "TWO" }),
+      makeStop({ stopId: "mine", tenantId: "tenant-a", reference: "ONE" }),
+    ], "tenant-a");
+
+    expect(lookupStopForBarcode("two", lookup, "tenant-a")).toBeNull();
+    expect(lookupStopForBarcode("one", lookup, "tenant-a")?.stopId).toBe("mine");
+    expect(lookupStopForBarcode("one", lookup, "tenant-b")).toBeNull();
   });
 });
 

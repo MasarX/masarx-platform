@@ -41,9 +41,19 @@ export type RapidScanBuffer = {
 
 export type StopSnapshotLike = {
   stopId: string;
+  /** The tenant that owns the stop. Lookups discard rows from other tenants. */
+  tenantId?: string | null;
   reference?: string | null;
   shipmentId?: string | null;
   parcelBarcodes?: string[] | null;
+};
+
+/** Precomputed scan indexes. Build once when the manifest changes, then scan lookup is O(1). */
+export type RapidScanLookup = {
+  readonly tenantId: string;
+  readonly references: ReadonlyMap<string, StopSnapshotLike>;
+  readonly shipmentIds: ReadonlyMap<string, StopSnapshotLike>;
+  readonly parcelBarcodes: ReadonlyMap<string, StopSnapshotLike>;
 };
 
 // ---------------------------------------------------------------------------
@@ -219,6 +229,45 @@ export function clearRapidScanBuffer(buffer: RapidScanBuffer): RapidScanBuffer {
   };
 }
 
+/**
+ * Builds the three priority indexes used by the scanner. A row is only added
+ * when it belongs to the active tenant, so a stale cross-tenant manifest can
+ * never produce a match. First row wins to retain the server's stable order.
+ */
+export function createRapidScanLookup(
+  stops: ReadonlyArray<StopSnapshotLike>,
+  tenantId: string,
+): RapidScanLookup {
+  const references = new Map<string, StopSnapshotLike>();
+  const shipmentIds = new Map<string, StopSnapshotLike>();
+  const parcelBarcodes = new Map<string, StopSnapshotLike>();
+  const activeTenant = tenantId.trim();
+  for (const stop of stops) {
+    if (activeTenant && stop.tenantId !== activeTenant) continue;
+    const reference = normalizeForMatch(stop.reference);
+    if (reference && !references.has(reference)) references.set(reference, stop);
+    const shipmentId = normalizeForMatch(stop.shipmentId);
+    if (shipmentId && !shipmentIds.has(shipmentId)) shipmentIds.set(shipmentId, stop);
+    for (const parcel of Array.isArray(stop.parcelBarcodes) ? stop.parcelBarcodes : []) {
+      const code = normalizeForMatch(parcel);
+      if (code && !parcelBarcodes.has(code)) parcelBarcodes.set(code, stop);
+    }
+  }
+  return Object.freeze({ tenantId: activeTenant, references, shipmentIds, parcelBarcodes });
+}
+
+/** Resolves a barcode against a precomputed, tenant-bound scan lookup. */
+export function lookupStopForBarcode(
+  barcode: string,
+  lookup: RapidScanLookup,
+  tenantId: string = lookup.tenantId,
+): StopSnapshotLike | null {
+  if (tenantId.trim() !== lookup.tenantId) return null;
+  const needle = normalizeForMatch(barcode);
+  if (!needle) return null;
+  return lookup.references.get(needle) ?? lookup.shipmentIds.get(needle) ?? lookup.parcelBarcodes.get(needle) ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Match-to-stop resolver
 // ---------------------------------------------------------------------------
@@ -233,35 +282,6 @@ export function matchStopForBarcode(
   barcode: string,
   stops: StopSnapshotLike[]
 ): StopSnapshotLike | null {
-  const needle = normalizeForMatch(barcode);
-  if (!needle) return null;
   if (!Array.isArray(stops) || stops.length === 0) return null;
-
-  // Priority 1: reference exact match.
-  for (const stop of stops) {
-    const reference = normalizeForMatch(stop.reference);
-    if (reference && reference === needle) {
-      return stop;
-    }
-  }
-
-  // Priority 2: shipment id exact match.
-  for (const stop of stops) {
-    const shipmentId = normalizeForMatch(stop.shipmentId);
-    if (shipmentId && shipmentId === needle) {
-      return stop;
-    }
-  }
-
-  // Priority 3: parcel barcode list includes.
-  for (const stop of stops) {
-    const parcels = Array.isArray(stop.parcelBarcodes) ? stop.parcelBarcodes : [];
-    for (const parcel of parcels) {
-      if (normalizeForMatch(parcel) === needle) {
-        return stop;
-      }
-    }
-  }
-
-  return null;
+  return lookupStopForBarcode(barcode, createRapidScanLookup(stops, ""));
 }
