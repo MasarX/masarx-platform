@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { renderWithProviders } from '../test/render';
 import { DataTable, type DataTableColumn } from './DataTable';
+import { getVirtualTableWindow } from './DataTable.virtualization';
 
 interface Row extends Record<string, unknown> {
   id: string;
@@ -92,6 +93,47 @@ describe('DataTable speed', () => {
 
     expect(screen.getByText(/10,?000 selected/)).toBeInTheDocument();
     expect(host).toBeInTheDocument();
+  });
+
+  it('keeps a 10k-row table bounded to the viewport window and reports its full row count', () => {
+    const { container } = renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(10_000)} />);
+    const visibleRows = container.querySelectorAll('tbody tr:not([aria-hidden="true"])');
+
+    expect(visibleRows.length).toBeLessThan(50);
+    expect(screen.getByText('AWB-0')).toBeInTheDocument();
+    expect(screen.queryByText('AWB-9999')).toBeNull();
+  });
+
+  it('uses the scroll host height when sizing the rendered window', () => {
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0);
+      return 0;
+    });
+    const { container } = renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(10_000)} />);
+    const host = container.querySelector('.dt')!;
+    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 90 });
+
+    act(() => {
+      host.scrollTop = 30 * 100;
+      fireEvent.scroll(host);
+    });
+
+    expect(container.querySelectorAll('tbody tr:not([aria-hidden="true"])')).toHaveLength(23);
+  });
+
+  it('bounds virtual windows at both ends of a 10k-row list', () => {
+    expect(getVirtualTableWindow(10_000, 0, 600, 30)).toEqual({
+      start: 0,
+      end: 40,
+      padTop: 0,
+      padBottom: 298_800,
+    });
+    expect(getVirtualTableWindow(10_000, 9_999, 600, 30)).toEqual({
+      start: 9_960,
+      end: 10_000,
+      padTop: 298_800,
+      padBottom: 0,
+    });
   });
 
   it('shows rows after a filter shortens a list that was scrolled far down', () => {
