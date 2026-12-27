@@ -28,6 +28,7 @@ it.each(['en', 'ar'] as const)('shows the full application link name in %s', asy
   const { findByRole } = renderWithProviders(<DriversModule />, { capabilities: ['all'], locale });
   const label = { en, ar }[locale].fleetDrivers.actions.reviewApplicationsLabel;
   const link = await findByRole('link', { name: label });
-  expect(link).toHaveTextContent(label);
+  expect(link).toHaveAccessibleName(label);
+  expect(link.textContent?.trim()).toBe(label);
   expect(link).toHaveAttribute('href', '/operate/fleet/driver-applications');
 });
