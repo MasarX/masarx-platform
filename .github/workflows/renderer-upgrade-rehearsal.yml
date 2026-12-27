@@ -5,15 +5,6 @@ name: Renderer upgrade rehearsal
   workflow_dispatch:
   schedule:
     - cron: '37 0 * * *'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
-    paths:
-      - '.github/workflows/renderer-upgrade-rehearsal.yml'
-      - 'config/ci/hosted-integration-images.json'
-      - 'scripts/edge/runtime-image-contract.cjs'
-      - 'scripts/ci-hosted/renderer-upgrade-rehearsal.cjs'
-      - 'supabase/migrations/*_retire_pg_net_extension_v1.sql'
 
 permissions:
   contents: read

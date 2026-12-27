@@ -1,0 +1,105 @@
+name: ci-gate
+
+'on':
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gate-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+  NX_DAEMON: 'false'
+  NX_SKIP_NX_CACHE: 'true'
+  NX_NO_CLOUD: 'true'
+
+jobs:
+  ci-gate:
+    name: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the pull request merge revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up the locked Node.js toolchain and shared npm cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+          package-manager-cache: false
+
+      - name: Install locked workspace dependencies once
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Select affected pure unit tests from the protected base selector
+        id: changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          selector_dir="$RUNNER_TEMP/ci-gate-selector"
+          mkdir -p "$selector_dir"
+          for file in changes.cjs workspace-tia.cjs; do
+            if [[ "$(git ls-tree "$base" -- "scripts/ci-hosted/$file")" != '100644 blob '* ]]; then
+              echo "::error::Missing base selector scripts/ci-hosted/$file"
+              exit 1
+            fi
+            git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"
+            [[ -s "$selector_dir/$file" ]]
+          done
+          selected=$(GITHUB_EVENT_NAME=pull_request CI_COMPUTE_TIA=1 \
+            node "$selector_dir/changes.cjs" "$base" --with-tia)
+          for key in unit tia_mode affected_unit_tests; do
+            value=$(grep -E "^${key}=" <<< "$selected" | head -n1 | cut -d= -f2- || true)
+            [[ -n "$value" || "$key" == affected_unit_tests ]] || {
+              echo "::error::Selector did not return $key"
+              exit 1
+            }
+            printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
+          done
+          printf 'Protected selector result\n%s\n' "$selected" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run source and frontend lint
+        run: |
+          npm run lint:source
+          npm run lint:frontend
+
+      - name: Typecheck frontend applications
+        run: npm run typecheck:frontend
+
+      - name: Run affected pure in-memory unit tests
+        if: steps.changes.outputs.unit == 'true'
+        shell: bash
+        env:
+          TIA_MODE: ${{ steps.changes.outputs.tia_mode }}
+          AFFECTED_UNIT_TESTS: ${{ steps.changes.outputs.affected_unit_tests }}
+        run: |
+          set -euo pipefail
+          jest_args=(--runInBand --testPathIgnorePatterns=tests/unit/e2e)
+          if [[ "$TIA_MODE" == full ]]; then
+            npm run test:unit -- "${jest_args[@]}"
+            exit 0
+          fi
+          mapfile -t selected < <(tr ',' '\n' <<< "$AFFECTED_UNIT_TESTS" | sed '/^$/d' | grep -Ev '(^|/)e2e(/|\.)' || true)
+          if ((${#selected[@]} == 0)); then
+            echo 'No pure in-memory unit tests are affected.'
+            exit 0
+          fi
+          for file in "${selected[@]}"; do
+            [[ -f "$file" ]] || { echo "::error::Selected unit test is missing: $file"; exit 1; }
+          done
+          npm run test:unit -- "${jest_args[@]}" --runTestsByPath "${selected[@]}"

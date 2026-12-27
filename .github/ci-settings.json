@@ -65,7 +65,7 @@
       "*"
     ]
   },
-  "pr_workflow": "public-ci.yml",
+  "pr_workflow": "ci-gate.yml",
   "dispatch_pr_workflow": false,
   "preview_host": null,
   "context_budget": "config/docs/ssot-critical-docs.json",
