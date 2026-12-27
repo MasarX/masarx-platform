@@ -18,7 +18,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(17);
+SELECT plan(18);
 
 CREATE OR REPLACE FUNCTION pg_temp.test_driver_hos_select_rls_initplan_v1()
 RETURNS SETOF TEXT
@@ -76,8 +76,9 @@ BEGIN
   RETURN NEXT ok(
     v_policy_qual IS NOT NULL
       AND v_policy_cmd = 'SELECT'
-      AND v_policy_roles = ARRAY['authenticated']::name[],
-    'driver_hours_of_service_select_policy exists for SELECT to authenticated'
+      AND v_policy_roles @> ARRAY['authenticated', 'ui_rpc_executor']::name[]
+      AND v_policy_roles <@ ARRAY['authenticated', 'ui_rpc_executor']::name[],
+    'driver_hours_of_service_select_policy exists for SELECT to exactly authenticated and ui_rpc_executor'
   );
 
   RETURN NEXT ok(
