@@ -763,32 +763,30 @@ describe('public CI workflow contract', () => {
     expect(workflow.jobs['ci-gate'].needs).toContain('append-only');
   });
 
-  test('scans both CodeQL categories on main, scheduled, manual and nightly runs', () => {
-    const codeql = readWorkflow('codeql.yml');
-    const { analyze } = codeql.jobs;
-    expect(Object.keys(codeql.on)).toEqual(['push', 'schedule', 'workflow_dispatch', 'workflow_call']);
-    expect(workflowSource('codeql.yml')).not.toContain('pull_request');
-    expect(codeql.on.push.branches).toEqual(['main']);
-    expect(codeql.on.schedule).toHaveLength(1);
-    expect(codeql.on.workflow_call).toBeNull();
-    expect(codeql.concurrency.group).toBe('codeql-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}');
-    expect(codeql.concurrency['cancel-in-progress']).toBe(false);
-    expect(codeql.jobs.changes).toBeUndefined();
-    expect(codeql.jobs['cache-maintenance'].steps[0].with).toEqual({
-      ref: 'refs/heads/main', 'persist-credentials': false,
-    });
-    expect(analyze.steps.map(step => step.uses)).toEqual([
+  test('scans both CodeQL categories from the consolidated scheduled workflow', () => {
+    const scheduled = readWorkflow('scheduled-security-health.yml');
+    const { codeql } = scheduled.jobs;
+    expect(Object.keys(scheduled.on)).toEqual(['schedule', 'workflow_dispatch']);
+    expect(workflowSource('scheduled-security-health.yml')).not.toContain('pull_request');
+    expect(scheduled.on.schedule).toHaveLength(1);
+    expect(scheduled.on.workflow_dispatch.inputs.deep_checks).toMatchObject({ type: 'boolean', default: true });
+    expect(scheduled.permissions).toEqual({});
+    expect(scheduled.concurrency.group).toBe('scheduled-security-health-${{ github.ref }}');
+    expect(scheduled.concurrency['cancel-in-progress']).toBe(false);
+    expect(codeql.if).toContain("github.repository == 'MasarX/masarx-platform'");
+    expect(codeql.if).toContain("github.ref == 'refs/heads/main'");
+    expect(codeql.permissions).toEqual({ contents: 'read', 'security-events': 'write' });
+    expect(codeql.strategy['max-parallel']).toBeUndefined();
+    expect(codeql.steps.map(step => step.uses)).toEqual([
       expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
       expect.stringMatching(/^github\/codeql-action\/init@[a-f0-9]{40}$/),
       expect.stringMatching(/^github\/codeql-action\/analyze@[a-f0-9]{40}$/),
     ]);
-    expect(analyze.needs).toBeUndefined();
-    expect(analyze.if).toBe('${{ !cancelled() }}');
-    expect(analyze.strategy.matrix).toEqual({
+    expect(codeql.needs).toBeUndefined();
+    expect(codeql.strategy.matrix).toEqual({
       language: ['javascript-typescript', 'actions'],
     });
-    expect(analyze.strategy['max-parallel']).toBe("${{ github.workflow != 'CodeQL' && 1 || 2 }}");
-    expect(analyze.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
+    expect(codeql.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
       .toBe('/language:${{ matrix.language }}');
   });
 

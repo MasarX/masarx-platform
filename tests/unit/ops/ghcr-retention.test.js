@@ -36,22 +36,22 @@ function makeVersion({ id, daysAgo, tags = [], updatedDaysAgo = daysAgo }) {
 describe('GHCR package retention workflow', () => {
   test('workflow uses least privilege, 40-char pinned actions, 5-minute timeout, concurrency and safe dry-run defaults', () => {
     const workflow = parse(
-      readFileSync(join(repo, '.github/workflows/ghcr-package-retention.yml'), 'utf8'),
+      readFileSync(join(repo, '.github/workflows/scheduled-security-health.yml'), 'utf8'),
     );
 
     expect(workflow.permissions).toEqual({});
     expect(workflow.concurrency).toEqual({
-      group: 'ghcr-package-retention',
+      group: 'scheduled-security-health-${{ github.ref }}',
       'cancel-in-progress': false,
     });
     expect(workflow.on.schedule).toHaveLength(1);
-    expect(workflow.on.workflow_dispatch.inputs.dry_run).toMatchObject({
+    expect(workflow.on.workflow_dispatch.inputs.deep_checks).toMatchObject({
       type: 'boolean',
       default: true,
     });
 
-    expect(Object.keys(workflow.jobs)).toEqual(['prune']);
-    const { prune } = workflow.jobs;
+    expect(Object.keys(workflow.jobs)).toEqual(['codeql', 'ghcr-retention', 'deep-health-security']);
+    const { 'ghcr-retention': prune } = workflow.jobs;
     expect(prune.if).toContain("github.repository == 'MasarX/masarx-platform'");
     expect(prune.if).toContain("github.ref == 'refs/heads/main'");
     expect(prune.if).toContain('github.ref_protected');
@@ -74,8 +74,7 @@ describe('GHCR package retention workflow', () => {
     expect(runStep).toBeDefined();
     expect(runStep.env.GITHUB_TOKEN).toBe('${{ github.token }}');
     expect(runStep.env.GHCR_ORG).toBe('MasarX');
-    expect(runStep.env.DRY_RUN).toContain("github.event_name == 'schedule' && 'false'");
-    expect(runStep.env.DRY_RUN).toContain("inputs.dry_run == false && 'false' || 'true'");
+    expect(runStep.env.DRY_RUN).toBe('false');
   });
 });
 
