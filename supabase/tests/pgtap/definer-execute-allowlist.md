@@ -116,14 +116,18 @@ The batch migrations removed unsupported client-role access from the legacy
 onboarding helpers and the typed credential-rotation/import overloads. The final
 reconciliation migration applies the same per-signature rule to the remaining
 legacy `public` functions. Eight signatures retain client execution because current Marketplace callers invoke
-them directly. The existing `public.workflow_template_scope_contract_valid_v1(text,uuid)`
-and `public.resolve_settings_row_from_context(text,jsonb)` authenticated grants also
-remain because workflow-template scope and sender-scope regression tests require them. All other reconciled signatures retain only the owner and
+them directly. Authenticated execution also remains for
+`public.workflow_template_scope_contract_valid_v1(text,uuid)`,
+`public.resolve_settings_row_from_context(text,jsonb)`,
+`public.resolve_tabular_import_policy_v1(jsonb)`, and
+`public.route_run_scan_out_reconciliation_v1(uuid)` because their existing
+workflow, sender, resource-import and route-execution contracts require it. All other reconciled signatures retain only the owner and
 `service_role` operational path.
 
 The eight retained direct-caller signatures are listed in the allowlist test and checked
-against the exact overloads. The workflow scope validator and settings context resolver
-are covered by their existing access-boundary tests. The migration does not alter global default privileges.
+against the exact overloads. The workflow scope validator, settings context resolver,
+resource-import policy and route reconciliation are covered by their existing
+access-boundary tests. The migration does not alter global default privileges.
 
 ## Feature flag implementation entries
 
