@@ -4,10 +4,9 @@ import {
   getUiDefaults,
   resolveUiMessages,
 } from "@masarx/config";
+import { getCachedDateTimeFormatter, getCachedNumberFormatter } from "./intl-cache";
 
 const uiDefaults = getUiDefaults();
-const DATE_TIME_FORMATTER_CACHE = new Map<string, Intl.DateTimeFormat>();
-const NUMBER_FORMATTER_CACHE = new Map<string, Intl.NumberFormat>();
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MACHINE_LOOKUP_VALUE_PATTERN = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
@@ -487,28 +486,15 @@ function parseDate(value: unknown) {
   return null;
 }
 
-function serializeFormatOptions(options?: Record<string, unknown> | null) {
-  if (!options) return "";
-  const entries = Object.entries(options)
-    .filter(([, value]) => value !== undefined)
-    .sort(([left], [right]) => left.localeCompare(right));
-  return JSON.stringify(entries);
-}
-
 function resolveDateFormatter(
   locale: string,
   options?: Record<string, unknown> | null
 ) {
-  const key = `${locale}:${serializeFormatOptions(options)}`;
-  const cached = DATE_TIME_FORMATTER_CACHE.get(key);
-  if (cached) return cached;
   try {
-    const formatter = new Intl.DateTimeFormat(
+    return getCachedDateTimeFormatter(
       locale,
       options as Intl.DateTimeFormatOptions
     );
-    DATE_TIME_FORMATTER_CACHE.set(key, formatter);
-    return formatter;
   } catch {
     return null;
   }
@@ -582,15 +568,11 @@ function formatNumberValue(
 ) {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   try {
-    const key = `${locale}:${serializeFormatOptions(options)}`;
-    const cached = NUMBER_FORMATTER_CACHE.get(key);
-    if (cached) return cached.format(value);
     // Intl.NumberFormat throws on null options; pass undefined so plain number columns format.
-    const formatter = new Intl.NumberFormat(
+    const formatter = getCachedNumberFormatter(
       locale,
       (options ?? undefined) as Intl.NumberFormatOptions | undefined
     );
-    NUMBER_FORMATTER_CACHE.set(key, formatter);
     return formatter.format(value);
   } catch {
     return String(value);
