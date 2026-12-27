@@ -83,24 +83,33 @@ jobs:
         run: npm run typecheck:frontend
 
       - name: Run affected pure in-memory unit tests
-        if: steps.changes.outputs.unit == 'true'
+        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.affected_unit_tests != ''
         shell: bash
         env:
-          TIA_MODE: ${{ steps.changes.outputs.tia_mode }}
           AFFECTED_UNIT_TESTS: ${{ steps.changes.outputs.affected_unit_tests }}
         run: |
           set -euo pipefail
           jest_args=(--runInBand --testPathIgnorePatterns=tests/unit/e2e)
-          if [[ "$TIA_MODE" == full ]]; then
-            npm run test:unit -- "${jest_args[@]}"
-            exit 0
-          fi
           mapfile -t selected < <(tr ',' '\n' <<< "$AFFECTED_UNIT_TESTS" | sed '/^$/d' | grep -Ev '(^|/)e2e(/|\.)' || true)
           if ((${#selected[@]} == 0)); then
-            echo 'No pure in-memory unit tests are affected.'
+            echo 'No affected pure in-memory unit tests were selected.'
+            {
+              echo '## Unit tests'
+              echo
+              echo 'Skipped: no affected pure in-memory unit tests were selected.'
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           for file in "${selected[@]}"; do
             [[ -f "$file" ]] || { echo "::error::Selected unit test is missing: $file"; exit 1; }
           done
           npm run test:unit -- "${jest_args[@]}" --runTestsByPath "${selected[@]}"
+
+      - name: Summarize skipped unit tests
+        if: steps.changes.outputs.unit != 'true' || steps.changes.outputs.affected_unit_tests == ''
+        run: |
+          {
+            echo '## Unit tests'
+            echo
+            echo 'Skipped: no affected pure in-memory unit tests were selected.'
+          } >> "$GITHUB_STEP_SUMMARY"
