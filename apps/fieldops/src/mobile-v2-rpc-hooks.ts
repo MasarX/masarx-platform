@@ -30,6 +30,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
+import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
 
 import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
@@ -1136,16 +1137,17 @@ export function useMobileV2OutboxDrainer(params: {
         inFlight = false;
       }
     };
-    runRef.current = run;
+    const scheduler = createFieldOpsSyncScheduler((trigger: MobileSyncTrigger) => run(trigger));
+    runRef.current = (trigger) => scheduler.schedule(trigger);
     // Initial drain on mount (when there's already a connected client
     // we may have queued entries from a previous offline run).
-    void run("auto");
+    void scheduler.schedule("auto");
     const interval = setInterval(() => {
-      void run("auto");
+      void scheduler.schedule("auto");
     }, Math.max(5_000, tickMs));
     // Online event triggers an immediate reconnect drain — most browsers/native
     // emit the event before reconnect-dependent React-query refetches.
-    const onlineHandler = () => void run("reconnect");
+    const onlineHandler = () => void scheduler.schedule("reconnect");
     const eventTarget =
       typeof globalThis !== "undefined" &&
       typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function"
