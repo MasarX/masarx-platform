@@ -16,6 +16,34 @@ export type EvidenceTransport = {
   register: (record: PendingEvidence) => Promise<string>;
 };
 
+export const MOBILE_POD_UPLOAD_BATCH_SIZE = 2;
+export const MOBILE_POD_UPLOAD_MAX_PASSES = 3;
+export const MOBILE_POD_UPLOAD_BACKOFF_BASE_MS = 750;
+export const MOBILE_POD_UPLOAD_BACKOFF_MAX_MS = 8_000;
+
+export type PendingEvidenceDrainOptions = {
+  readonly batchSize?: number;
+  readonly maxPasses?: number;
+  readonly isOnline?: () => boolean;
+  readonly sleep?: (milliseconds: number) => Promise<void>;
+};
+
+export type PendingEvidenceDrainResult = {
+  readonly processed: number;
+  readonly failed: number;
+  readonly remaining: number;
+  readonly offline: boolean;
+};
+
+export function evidenceRetryBackoffMs(pass: number): number {
+  const safePass = Math.max(0, Math.min(10, Math.floor(pass)));
+  return Math.min(MOBILE_POD_UPLOAD_BACKOFF_MAX_MS, MOBILE_POD_UPLOAD_BACKOFF_BASE_MS * (2 ** safePass));
+}
+
+function wipeBytes(bytes: ArrayBuffer): void {
+  new Uint8Array(bytes).fill(0);
+}
+
 export function evidenceScopeKey(scope: EvidenceScope): string {
   const parts = [scope.organizationId, scope.actorId, scope.subjectId, scope.commandKey, scope.bucket, scope.registrationRpc];
   if (parts.some(part => typeof part !== "string" || !part.trim())) throw new Error("evidence_scope_missing");
@@ -24,8 +52,19 @@ export function evidenceScopeKey(scope: EvidenceScope): string {
 
 export function encodeEvidenceBytes(value: ArrayBuffer): string {
   const bytes = new Uint8Array(value);
+  const BufferCtor = (globalThis as {
+    Buffer?: { from: (input: Uint8Array) => { toString: (encoding: "base64") => string } };
+  }).Buffer;
+  if (BufferCtor !== undefined) return BufferCtor.from(bytes).toString("base64");
   let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  // Chunking avoids a large intermediate argument list and keeps base64
+  // staging responsive on runtimes without a native Buffer implementation.
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    const end = Math.min(offset + 0x8000, bytes.length);
+    let chunk = "";
+    for (let index = offset; index < end; index += 1) chunk += String.fromCharCode(bytes[index] ?? 0);
+    binary += chunk;
+  }
   return globalThis.btoa(binary);
 }
 function decodeBytes(value: string): ArrayBuffer {
@@ -169,9 +208,10 @@ export function createPendingEvidence(store: KeyValueStore) {
         if (record.phase === "uploading") throw new Error("evidence_upload_unconfirmed");
         if (record.phase === "pending") {
           record = await update(scope, id, epoch, value => ({ ...value, phase: "uploading", attempts: value.attempts + 1 }));
+          const uploadBytes = decodeBytes(record.bytes);
           try {
             assertCurrent(epoch);
-            await transport.upload(record, decodeBytes(record.bytes));
+            await transport.upload(record, uploadBytes);
           } catch (error) {
             const status = errorStatus(error);
             const rejected = status >= 400 && status < 500 && status !== 409;
@@ -181,6 +221,10 @@ export function createPendingEvidence(store: KeyValueStore) {
               permanent: rejected && status !== 429,
             }));
             throw error;
+          } finally {
+            // The durable base64 remains in the store. Release the temporary
+            // decoded buffer as soon as the transport has consumed it.
+            wipeBytes(uploadBytes);
           }
           record = await update(scope, id, epoch, value => ({ ...value, phase: "uploaded", errorCode: undefined }));
         }
@@ -208,6 +252,63 @@ export function createPendingEvidence(store: KeyValueStore) {
       return work;
     },
   };
+}
+
+/**
+ * Drain durable POD evidence in small batches. A failed row stays in storage,
+ * so a connectivity change or a later app launch can resume from its phase.
+ * The injected sleep keeps tests deterministic and lets production yield to
+ * the UI thread between bounded retry passes.
+ */
+export async function drainPendingEvidence(
+  evidence: Pick<ReturnType<typeof createPendingEvidence>, "list" | "settle">,
+  scope: EvidenceScope,
+  transport: EvidenceTransport,
+  options: PendingEvidenceDrainOptions = {},
+): Promise<PendingEvidenceDrainResult> {
+  const batchSize = Math.max(1, Math.min(10, Math.floor(options.batchSize ?? MOBILE_POD_UPLOAD_BATCH_SIZE)));
+  const maxPasses = Math.max(1, Math.min(5, Math.floor(options.maxPasses ?? MOBILE_POD_UPLOAD_MAX_PASSES)));
+  const isOnline = options.isOnline ?? (() => true);
+  const sleep = options.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  }));
+  let processed = 0;
+  const failedIds = new Set<string>();
+  let offline = false;
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    if (!isOnline()) {
+      offline = true;
+      break;
+    }
+    const pending = (await evidence.list(scope))
+      .filter((record) => record.phase !== "registered" && record.permanent !== true)
+      .slice(0, batchSize);
+    if (pending.length === 0) break;
+    for (const record of pending) {
+      if (!isOnline()) {
+        offline = true;
+        break;
+      }
+      try {
+        await evidence.settle(scope, record.id, transport);
+        processed += 1;
+      } catch {
+        failedIds.add(record.id);
+      }
+      // Yield between records so a low-end device can paint and handle input.
+      await Promise.resolve();
+    }
+    if (offline) break;
+    const remaining = (await evidence.list(scope)).some((record) =>
+      record.phase !== "registered" && record.permanent !== true,
+    );
+    if (!remaining || pass + 1 >= maxPasses) break;
+    await sleep(evidenceRetryBackoffMs(pass));
+  }
+  const remaining = (await evidence.list(scope)).filter((record) =>
+    record.phase !== "registered" && record.permanent !== true,
+  ).length;
+  return { processed, failed: failedIds.size, remaining, offline };
 }
 
 // The outbox becomes the durable owner before local evidence can be pruned.

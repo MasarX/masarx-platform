@@ -51,6 +51,7 @@ import {
   type MobileV2PodCapturedArtifact,
   type MobileV2SignaturePoint,
 } from "./mobile-v2-pod-artifacts";
+import { mobilePodCameraCaptureOptions, prepareMobilePodMedia } from "./mobile-pod-media";
 import {
   FxButton,
   FxCard,
@@ -394,25 +395,25 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     }
     try {
       const photo = await camera.takePictureAsync({
-        quality: 0.55,
-        base64: true,
-        // Apply the camera orientation before public tracking strips EXIF.
-        skipProcessing: cameraCapture.kind !== "photo",
-        // expo-camera on web returns PNG unless told otherwise, and tracking hides a photo whose type does not match.
-        imageType: "jpg",
+        ...mobilePodCameraCaptureOptions("photo"),
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         setCaptureError(strings.pod.cameraNoImage);
         return;
       }
+      const prepared = prepareMobilePodMedia({
+        kind: "photo",
+        base64,
+        mimeType: typeof photo.mimeType === "string" ? photo.mimeType : null,
+      });
       const artifact = await registerArtifact({
         kind: cameraCapture.kind,
         method: cameraCapture.method,
-        mimeType: "image/jpeg",
-        extension: "jpg",
+        mimeType: prepared.mimeType,
+        extension: prepared.extension,
         capturedAt: new Date().toISOString(),
-        base64,
+        base64: prepared.base64,
         metadata: {
           proof_type: cameraCapture.method,
           artifact_kind: cameraCapture.kind,
@@ -424,7 +425,10 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
       if (cameraCapture.usage === "fail") {
         setHasPhoto(true);
       } else {
-        setPreviews((current) => ({ ...current, [cameraCapture.method]: base64.startsWith("data:") ? base64 : `data:image/jpeg;base64,${base64}` }));
+        setPreviews((current) => ({
+          ...current,
+          [cameraCapture.method]: `data:${prepared.mimeType};base64,${prepared.base64}`,
+        }));
       }
       setCameraCapture(null);
     } catch (error) {

@@ -1,4 +1,4 @@
-import { createPendingEvidence, encodeEvidenceBytes, evidenceScopeKey, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear,
+import { createPendingEvidence, drainPendingEvidence, encodeEvidenceBytes, evidenceRetryBackoffMs, evidenceScopeKey, handoffPendingEvidence, clearEvidenceLocalState, replaceEvidenceManagerAfterClear,
   type PendingEvidence, type EvidenceScope } from "../../../apps/fieldops/src/mobile-pending-evidence";
 import { createMemoryKeyValueStore } from "../../../apps/fieldops/src/mobile-memory-store";
 
@@ -27,6 +27,55 @@ async function fixture() {
 }
 
 describe("composer pending evidence lifecycle", () => {
+  test("drains in bounded batches with deterministic exponential backoff", async () => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record("one"), 3);
+    await evidence.stage(scope, record("two"), 3);
+    await evidence.stage(scope, record("three"), 3);
+    const waits: number[] = [];
+    let online = true;
+    const result = await drainPendingEvidence(evidence, scope, transport, {
+      batchSize: 2,
+      maxPasses: 2,
+      sleep: async (milliseconds) => { waits.push(milliseconds); },
+      isOnline: () => online,
+    });
+    expect(result).toMatchObject({ processed: 3, failed: 0, remaining: 0, offline: false });
+    expect(transport.upload).toHaveBeenCalledTimes(3);
+    expect(waits).toEqual([evidenceRetryBackoffMs(0)]);
+    online = false;
+    expect(await drainPendingEvidence(evidence, scope, transport, { isOnline: () => online }))
+      .toMatchObject({ processed: 0, remaining: 0, offline: true });
+  });
+
+  test("keeps a failed row durable and bounds retry passes", async () => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record(), 2);
+    transport.upload.mockRejectedValue({ status: 503 });
+    const waits: number[] = [];
+    const result = await drainPendingEvidence(evidence, scope, transport, {
+      maxPasses: 3,
+      sleep: async (milliseconds) => { waits.push(milliseconds); },
+    });
+    expect(result).toMatchObject({ processed: 0, failed: 1, remaining: 1 });
+    expect(transport.upload).toHaveBeenCalledTimes(1);
+    expect(waits).toEqual([evidenceRetryBackoffMs(0), evidenceRetryBackoffMs(1)]);
+    expect((await evidence.list(scope))[0]).toMatchObject({ phase: "uploading", errorCode: "evidence_upload_unconfirmed" });
+  });
+
+  test("resumes a durable offline capture when connectivity returns", async () => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record(), 2);
+    let online = false;
+    const offline = await drainPendingEvidence(evidence, scope, transport, { isOnline: () => online });
+    expect(offline).toMatchObject({ offline: true, processed: 0, remaining: 1 });
+    expect(transport.upload).not.toHaveBeenCalled();
+    online = true;
+    const resumed = await drainPendingEvidence(evidence, scope, transport, { isOnline: () => online });
+    expect(resumed).toMatchObject({ offline: false, processed: 1, remaining: 0 });
+    expect((await evidence.list(scope))[0]).toMatchObject({ phase: "registered", artifactId: "artifact" });
+  });
+
   test.each(["photo", "signature"] as const)("persists %s bytes before upload, then registration identity", async kind => {
     const { store, evidence, transport } = await fixture();
     await evidence.stage(scope, record("capture", kind), 2);
@@ -47,6 +96,23 @@ describe("composer pending evidence lifecycle", () => {
     const evidence = createPendingEvidence(store);
     await expect(evidence.stage(scope, record(), 2)).rejects.toThrow("disk_full");
     expect(transport.upload).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])("wipes decoded upload bytes after %s transport", async shouldFail => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record(), 2);
+    let decoded: ArrayBuffer | null = null;
+    transport.upload.mockImplementation(async (_record, bytes) => {
+      decoded = bytes;
+      if (shouldFail) throw new TypeError("offline");
+    });
+    if (shouldFail) {
+      await expect(evidence.settle(scope, "capture", transport)).rejects.toThrow();
+    } else {
+      await evidence.settle(scope, "capture", transport);
+    }
+    expect(decoded).not.toBeNull();
+    expect([...new Uint8Array(decoded as ArrayBuffer)].every(value => value === 0)).toBe(true);
   });
 
   test("registration transient failure retries once and preserves uploaded phase for later recovery", async () => {

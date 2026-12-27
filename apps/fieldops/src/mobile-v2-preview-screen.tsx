@@ -588,6 +588,14 @@ import {
 
 import type { KeyValueStore } from "@masarx/mobile-core";
 import {
+  createPendingEvidence,
+  drainPendingEvidence,
+  encodeEvidenceBytes,
+  type EvidenceScope,
+  type EvidenceTransport,
+  type PendingEvidence,
+} from "./mobile-pending-evidence";
+import {
   MobileV2IncidentSheet,
   resolveMobileV2IncidentTypesState,
   type MobileV2IncidentType,
@@ -1022,6 +1030,25 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     ?? (isShowcase ? MOBILE_V2_PREVIEW_CONNECTIVITY : MOBILE_V2_UNKNOWN_CONNECTIVITY);
   const online = connectivity.online;
   const queueCount = connectivity.queueCount;
+  const podEvidence = React.useMemo(
+    () => props.incidentCacheStore === undefined || props.incidentCacheStore === null
+      ? null
+      : createPendingEvidence(props.incidentCacheStore),
+    [props.incidentCacheStore],
+  );
+  const podEvidenceScope = React.useMemo<EvidenceScope | null>(() => {
+    const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
+    const actorId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
+    if (organizationId === null || actorId === null) return null;
+    return {
+      organizationId,
+      actorId,
+      subjectId: "pod",
+      commandKey: "artifact_capture",
+      bucket: MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET,
+      registrationRpc: "register_mobile_artifact_v1",
+    };
+  }, [mobileRpc.policyContext]);
   // #2200: the showcase fixtures mark their dead entries "failed"; a showcase
   // "Clear dead" hides them, as the native shell's store clear removes them.
   const [showcaseDeadCleared, setShowcaseDeadCleared] = React.useState(false);
@@ -3149,6 +3176,42 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     [podPolicy, liveStop.proofChecklist],
   );
 
+  const podEvidenceTransport = React.useMemo<EvidenceTransport | null>(() => {
+    if (mobileRpc.supabase === null) return null;
+    return {
+      upload: async (record, bytes) => {
+        const result = await mobileRpc.supabase!.storage.from(record.bucket).upload(record.storageKey, bytes, {
+          contentType: record.mimeType,
+          upsert: false,
+        });
+        if (result.error !== null) throw result.error;
+      },
+      register: async (record) => {
+        const result = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase!, "api").rpc(
+          record.registrationRpc,
+          { p_artifact: record.payload },
+        );
+        if (result.error !== null) throw result.error;
+        const artifactId = resolveMobileV2ArtifactId(result.data);
+        if (artifactId === null) throw new Error("POD artifact registration did not return an artifact id.");
+        return artifactId;
+      },
+    };
+  }, [mobileRpc.supabase]);
+
+  React.useEffect(() => {
+    if (podEvidence === null || podEvidenceScope === null || podEvidenceTransport === null || !online) return;
+    let active = true;
+    void drainPendingEvidence(podEvidence, podEvidenceScope, podEvidenceTransport, {
+      isOnline: () => active && online,
+    }).catch((error: unknown) => {
+      logDebugFailure("failed to drain POD evidence", error);
+    });
+    return () => {
+      active = false;
+    };
+  }, [online, podEvidence, podEvidenceScope, podEvidenceTransport]);
+
   const registerPodArtifact = React.useCallback(async (
     input: MobileV2PodArtifactCaptureInput,
   ): Promise<MobileV2PodCapturedArtifact> => {
@@ -3180,48 +3243,83 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       extension: input.extension,
       uniqueId: newIdempotencyKey(),
     });
-    const upload = await mobileRpc.supabase.storage.from(storageBucket).upload(storageKey, bytes, {
-      contentType: input.mimeType,
-      upsert: false,
-    });
-    if (upload.error !== null) throw upload.error;
-
-    const registerResult = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase, "api").rpc("register_mobile_artifact_v1", {
-      p_artifact: {
-        organization_id: organizationId,
-        storage_bucket: storageBucket,
-        storage_key: storageKey,
-        mime_type: input.mimeType,
-        size_bytes: bytes.byteLength,
-        source_system: "fieldops_mobile_v2",
-        metadata: {
-          app: "fieldops",
-          surface: "mobile_v2_pod",
-          route_stop_id: activeStopId,
-          tracking: liveStop.id,
-          customer_name: liveStop.customerName,
-          proof_type: input.method,
-          artifact_kind: input.kind,
-          captured_at: capturedAt,
-          ...(location === null ? {} : { location }),
-          ...(input.metadata ?? {}),
-        },
+    const payload: Record<string, unknown> = {
+      organization_id: organizationId,
+      storage_bucket: storageBucket,
+      storage_key: storageKey,
+      mime_type: input.mimeType,
+      size_bytes: bytes.byteLength,
+      source_system: "fieldops_mobile_v2",
+      metadata: {
+        app: "fieldops",
+        surface: "mobile_v2_pod",
+        route_stop_id: activeStopId,
+        tracking: liveStop.id,
+        customer_name: liveStop.customerName,
+        proof_type: input.method,
+        artifact_kind: input.kind,
+        captured_at: capturedAt,
+        ...(location === null ? {} : { location }),
+        ...(input.metadata ?? {}),
       },
-    });
-    if (registerResult.error !== null) throw registerResult.error;
-    const artifactId = resolveMobileV2ArtifactId(registerResult.data);
-    if (artifactId === null) {
-      throw new Error("POD artifact registration did not return an artifact id.");
-    }
-    return {
-      artifactId,
-      kind: input.kind,
-      method: input.method,
-      capturedAt,
-      storageKey,
-      location,
     };
-  }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase]);
+    try {
+      if (podEvidence !== null) {
+        if (podEvidenceScope === null || podEvidenceTransport === null) {
+          throw new Error("POD evidence actor context is missing.");
+        }
+        const record: PendingEvidence = {
+          id: storageKey,
+          kind: input.kind === "signature" ? "signature" : "photo",
+          storageKey,
+          bucket: storageBucket,
+          mimeType: input.mimeType,
+          capturedAt,
+          registrationRpc: podEvidenceScope.registrationRpc,
+          payload,
+          bytes: encodeEvidenceBytes(bytes),
+          phase: "pending",
+          attempts: 0,
+        };
+        await podEvidence.stage(podEvidenceScope, record, 8);
+        if (!online) throw new Error("pod_evidence_offline");
+        const settled = await podEvidence.settle(podEvidenceScope, record.id, podEvidenceTransport);
+        if (!settled.artifactId) throw new Error("POD artifact registration did not return an artifact id.");
+        return {
+          artifactId: settled.artifactId,
+          kind: input.kind,
+          method: input.method,
+          capturedAt,
+          storageKey,
+          location,
+        };
+      }
+      const upload = await mobileRpc.supabase.storage.from(storageBucket).upload(storageKey, bytes, {
+        contentType: input.mimeType,
+        upsert: false,
+      });
+      if (upload.error !== null) throw upload.error;
+
+      const registerResult = await getMobileV2SupabaseSchemaClient(mobileRpc.supabase, "api").rpc("register_mobile_artifact_v1", { p_artifact: payload });
+      if (registerResult.error !== null) throw registerResult.error;
+      const artifactId = resolveMobileV2ArtifactId(registerResult.data);
+      if (artifactId === null) {
+        throw new Error("POD artifact registration did not return an artifact id.");
+      }
+      return {
+        artifactId,
+        kind: input.kind,
+        method: input.method,
+        capturedAt,
+        storageKey,
+        location,
+      };
+    } finally {
+      // The capture is persisted by the server. Do not retain a full decoded
+      // image in the JS heap after upload or registration fails.
+      new Uint8Array(bytes).fill(0);
+    }
+  }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
     if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {
