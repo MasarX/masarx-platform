@@ -73,13 +73,16 @@ jobs:
         env:
           ARTIFACT_NAME: ${{ inputs.artifact_name }}
           EXPECTED_SHA256: ${{ inputs.artifact_sha256 }}
+          EXPECTED_COMMIT: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           if [[ -z "$ARTIFACT_NAME" && -z "$EXPECTED_SHA256" ]]; then
             printf '%s\n' 'No release artifact was supplied by a legacy caller.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ARTIFACT_NAME" =~ ^release-[0-9a-f]{40}$ ]]
+          [[ "$ARTIFACT_NAME" == "release-$EXPECTED_COMMIT" ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
       - name: Download the release artifact from this run
         if: inputs.artifact_name != ''
