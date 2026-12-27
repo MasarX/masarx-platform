@@ -37,6 +37,9 @@ function withBuild(env, check) {
         ...process.env,
         ENV_FILE: "",
         LANDING_SITE_URL: "https://landing.example.invalid",
+        // CI sets a loopback app link for its own site build; hosted builds here must not inherit it.
+        LANDING_APP_URL: "",
+        LANDING_DOCS_URL: "",
         LANDING_DRIVER_STATUS_ENDPOINT: "",
         NEXT_PUBLIC_SUPABASE_URL: devUrl,
         ...intake,
