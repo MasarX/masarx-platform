@@ -115,14 +115,13 @@ const matchesDomainPattern = (host, pattern) => {
   return normalizedHost === normalizedPattern;
 };
 
-const matchesDomainDenyPattern = (host, pattern) => {
+export const matchesDomainDenyPattern = (host, pattern) => {
   const normalizedHost = normaliseHostname(host);
   const normalizedPattern = normaliseHostname(pattern);
   if (!normalizedHost || !normalizedPattern) return false;
   if (normalizedPattern === "*") return true;
-  const suffix = normalizedPattern.startsWith("*.")
-    ? normalizedPattern.slice(2)
-    : normalizedPattern;
+  // ".example.com" and "*.example.com" both deny example.com and everything under it.
+  const suffix = normalizedPattern.replace(/^\*?\./, "");
   return normalizedHost === suffix || normalizedHost.endsWith(`.${suffix}`);
 };
 

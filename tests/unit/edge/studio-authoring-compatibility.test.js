@@ -120,6 +120,10 @@ test.each(['blocked.provider.test', 'child.blocked.provider.test'])('deny beats 
   const result = await fixture().review({ request_config: { url_template: `https://${host}` } });
   expect(codes(result)).toContain('egress_domain_denied');
 });
+test.each(['blocked.test', 'api.blocked.test'])('a deny entry with a leading dot covers %s', async (host) => {
+  const f = fixture({ value: { ...policy, domain_allowlist: [], domain_denylist: ['.blocked.test'] } });
+  expect(codes(await f.review({ request_config: { url_template: `https://${host}` } }))).toContain('egress_domain_denied');
+});
 test('exact allowlist does not admit subdomains and wildcard deny includes its root', async () => {
   const f = fixture({ value: { ...policy, domain_allowlist: ['api.provider.test'], domain_denylist: ['*.blocked.test'] } });
   expect(codes(await f.review({ request_config: { url_template: 'https://child.api.provider.test' } })))

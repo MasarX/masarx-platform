@@ -3,7 +3,7 @@ import { previewRuntimeMapping } from "./studio-mapping-preview.mjs";
 import { submitStudioTest } from "./studio-test-submit.mjs";
 import { readStudioTest } from "./studio-test-readback.mjs";
 import { projectStudioPayload } from "./studio-response.mjs";
-import { isPublicIpAddress } from "../api-caller/egress.mjs";
+import { isPublicIpAddress, matchesDomainDenyPattern } from "../api-caller/egress.mjs";
 import {
   buildErrorEnvelope,
   databaseErrorCodeForLog,
@@ -1057,14 +1057,11 @@ const isPrivateOrLocalHost = (host: string): boolean => {
   return (lowered.includes(":") || /^[\d.]+$/.test(lowered)) && !isPublicIpAddress(lowered);
 };
 
-const hostMatchesPolicy = (host: string, pattern: string, deny = false): boolean => {
+const hostMatchesPolicy = (host: string, pattern: string): boolean => {
   const name = host.toLowerCase().replace(/\.$/, "");
   const rule = pattern.trim().toLowerCase().replace(/\.$/, "");
   if (rule === "*") return true;
-  const suffix = rule.startsWith("*.") ? rule.slice(2) : rule;
-  return deny
-    ? name === suffix || name.endsWith(`.${suffix}`)
-    : rule.startsWith("*.") ? name.endsWith(`.${suffix}`) : name === rule;
+  return rule.startsWith("*.") ? name.endsWith(rule.slice(1)) : name === rule;
 };
 
 const resolveStudioEgressPreview = async (
@@ -1341,7 +1338,7 @@ const buildStudioReview = async (
             settings_resolution_id: egressResolutionId,
           });
         }
-        if (domainDenylist.some((pattern) => hostMatchesPolicy(parsed.hostname, pattern, true))) {
+        if (domainDenylist.some((pattern) => matchesDomainDenyPattern(parsed.hostname, pattern))) {
           pushDiagnostic(diagnostics, { level: "error", blocking: true, code: "egress_domain_denied",
             fieldPath: `${outbound.fieldPrefix}.url_template`, message: `Provider host is denied (${parsed.hostname}).`,
             why: "The tenant egress denylist takes precedence over the allowlist.",
