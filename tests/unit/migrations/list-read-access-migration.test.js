@@ -16,12 +16,13 @@ test('landed list-read migration stays byte-for-byte pinned', () => {
   expect(createHash('sha256').update(source).digest('hex')).toBe(expected);
 });
 
-test('trusted executor policy rewrites live in the isolated migration', () => {
+test('trusted executor reconciliation skips equivalent PostgreSQL 17 policy text', () => {
   const source = readFileSync(trustedPolicyMigration, 'utf8');
-  expect(source).toContain('Apply trusted executor policy rewrites only when a policy is out of date');
-  expect(source).toContain('pg_get_expr(polqual, polrelid) IS DISTINCT FROM');
-  expect(source).toContain("polname = 'ui_rpc_executor_trusted'");
-  expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.addresses USING');
-  expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.zones USING');
-  expect(source).not.toContain('EXECUTE format');
+  expect(source).toContain('catalog-driven');
+  expect(source).toContain("regexp_replace(pg_get_expr(polqual, polrelid), '\\s+', '', 'g') IS DISTINCT FROM regexp_replace");
+  expect(source).toContain('PostgreSQL 17 formats initplan expressions with extra whitespace');
+  expect(source).toContain("p.polname = 'ui_rpc_executor_trusted'");
+  expect(source).toContain('p.polqual IS NOT NULL');
+  expect(source).toContain("'ALTER POLICY %I ON %I.%I USING %s'");
+  expect(source).not.toContain('ALTER POLICY ui_rpc_executor_trusted ON public.');
 });
