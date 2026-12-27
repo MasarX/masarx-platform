@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(43);
+SELECT plan(44);
 
 CREATE TEMP TABLE wso(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wso(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'step_a', 'tpl_client', 'tpl_sender', 'tpl_open', 'mapping_a', 'mapping_b', 'client_a', 'client_b', 'sender_a', 'sender_b', 'shipment_a', 'shipment_b', 'task_a', 'task_b', 'recipient_a', 'recipient_b']);
@@ -56,7 +56,7 @@ CREATE FUNCTION pg_temp.after_patch(p_defaults jsonb, p_context jsonb DEFAULT '{
   SELECT COALESCE(r->>'reason', 'went on') || CASE WHEN lower(r->>'org') = pg_temp.i('org_a')::text THEN '' ELSE ', moved' END
     FROM pg_temp.run_with_step('context_set_defaults', jsonb_build_object('mode', 'overwrite', 'defaults', p_defaults), p_context) r;
 $$;
-SELECT is(pg_temp.after_patch(jsonb_build_object('organization_id', pg_temp.i('org_b'))), 'workflow_run_organization_mismatch', 'a step cannot move the run to another organization');
+SELECT is(pg_temp.after_patch(jsonb_build_object('organization_id', pg_temp.i('org_b'))), 'workflow_run_reference_outside_organization', 'a step cannot move the run to another organization');
 SELECT is(pg_temp.after_patch(jsonb_build_object('organization_id', value)), 'workflow_run_organization_mismatch', 'a step cannot clear the organization: ' || value::text) FROM (VALUES ('null'::jsonb), ('""')) v(value);
 SELECT is(pg_temp.after_patch(jsonb_build_object('organization_id', upper(pg_temp.i('org_a')::text))), 'went on', 'a step can repeat it in capitals');
 SELECT is(pg_temp.after_patch('{"note":"x"}'), 'went on', 'a step can leave it out');
@@ -123,7 +123,9 @@ INSERT INTO tasks(id, organization_id, task_type_id, status, priority)
 SELECT pg_temp.i('task_' || o), pg_temp.i('org_' || o), tt.id, 'completed', 50 FROM unnest(ARRAY['a', 'b']) o JOIN task_types tt ON tt.organization_id = pg_temp.i('org_' || o) AND tt.key = 'wso_task';
 INSERT INTO wso_result SELECT 'task_' || o, pg_temp.run_with_step('task_completion_effects', '{}', jsonb_build_object('payload',
   jsonb_build_object('task_id', pg_temp.i('task_' || o), 'task_event_id', gen_random_uuid()))) FROM unnest(ARRAY['a', 'b']) o;
-SELECT is(r->>'reason', 'task_completion_effects: task is outside the workflow run scope', 'a run does not finish a task of another organization') FROM wso_result WHERE key = 'task_b';
+SELECT is(r->>'reason', 'workflow_run_reference_outside_organization', 'a run does not finish a task of another organization') FROM wso_result WHERE key = 'task_b';
+SELECT throws_ok(format('SELECT * FROM public.workflow_run_steps s JOIN public.workflow_runs w ON w.id = s.workflow_run_id, workflow_handlers.execute_task_completion_effects_v1(s, w) WHERE w.context #>> ''{payload,task_id}'' = %L', pg_temp.i('task_b')),
+  '42501', 'task_completion_effects: task is outside the workflow run scope', 'nor does the handler itself');
 SELECT isnt(r->>'reason', 'task_completion_effects: task is outside the workflow run scope', 'a run finishes a task of its own organization') FROM wso_result WHERE key = 'task_a';
 
 
@@ -156,12 +158,12 @@ END;
 $$;
 SELECT is(pg_temp.open_run('tpl_client', '{}', NULL), 'went on', 'a run of a client template goes on');
 SELECT is(pg_temp.open_run('tpl_client', '{}', 'org_a'), 'org_a', 'and a step can name the organization of the template');
-SELECT is(pg_temp.open_run('tpl_client', '{}', 'org_b'), 'workflow_run_organization_mismatch', 'but no other');
-SELECT is(pg_temp.open_run('tpl_client', jsonb_build_object('client_id', pg_temp.i('client_b')), 'org_b'), 'workflow_run_organization_mismatch', 'not even when the context names a client of the other');
+SELECT is(pg_temp.open_run('tpl_client', '{}', 'org_b'), 'workflow_run_reference_outside_organization', 'but no other');
+SELECT is(pg_temp.open_run('tpl_client', jsonb_build_object('client_id', pg_temp.i('client_b')), 'org_b'), 'workflow_run_reference_outside_organization', 'not even when the context names a client of the other');
 SELECT is(pg_temp.open_run('tpl_open', jsonb_build_object('client_id', pg_temp.i('client_a')), NULL), 'went on', 'a run of a shared template goes on for a client');
 SELECT is(pg_temp.open_run('tpl_open', jsonb_build_object('client_id', pg_temp.i('client_a')), 'org_a'), 'org_a', 'and a step can name the organization of the client');
-SELECT is(pg_temp.open_run('tpl_open', jsonb_build_object('client_id', pg_temp.i('client_a')), 'org_b'), 'workflow_run_organization_mismatch', 'but no other');
-SELECT is(pg_temp.open_run('tpl_open', '{}', 'org_b'), 'workflow_run_organization_mismatch', 'a step cannot choose an organization for a run that has none');
+SELECT is(pg_temp.open_run('tpl_open', jsonb_build_object('client_id', pg_temp.i('client_a')), 'org_b'), 'workflow_run_reference_outside_organization', 'but no other');
+SELECT is(pg_temp.open_run('tpl_open', '{}', 'org_b'), 'workflow_run_reference_outside_organization', 'a step cannot choose an organization for a run that has none');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -121,6 +121,9 @@ DECLARE
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Workflow polling fixture', 'workflow-polling-' || v_org);
+  -- A label call carries the organization of its run, and only that organization's runs read the response.
+  UPDATE public.outbound_calls SET context = context || jsonb_build_object('organization_id', v_org)
+   WHERE sql_request_id = v_receipt_id;
   v_run.id := gen_random_uuid();
   v_run.metadata := '{}'::jsonb;
   v_step.id := gen_random_uuid();
