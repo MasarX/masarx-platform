@@ -1,0 +1,19 @@
+{
+  "expires_at": "2027-03-31",
+  "allowed_signatures": [
+    "@storybook/builder-webpack5|high|sha256:b7e70170045316bab9d2812e4201657334f8e709e4c561748414bf254e3750d7",
+    "@storybook/nextjs|high|sha256:0d49c9f0edc0196117537d388f535e8473c91746a25f5dea38ad7cf9eee5d56a",
+    "@storybook/react-webpack5|high|sha256:da15e3ff886313b61bc9470cf32f8b59836f444dcf84225d9397f41c167ae39f",
+    "@types/jsdom|high|sha256:bf0557c739fd74fd40fc2a97cfef3f1d5379f72692142d4a5c73182648ea2d3b",
+    "css-select|high|sha256:15786d29bb1f60255bcd1cd6884c667385f7153d87be5fe15cc7167e8c4271a8",
+    "domutils|high|sha256:3eb782da134e8c2417aceadd637b5d2bb0ae0a73438f7867ff2c5f531c4534e1",
+    "html-webpack-plugin|high|sha256:6246b9a2172da815391dbeca61b29573e3c2117d670c324bbac0da2076eb6eda",
+    "htmlparser2|high|sha256:6a254d03ec16a91b53e8a0c95a74a468cef6f4f5f39d3d6c239bc86d0eb9bd6a",
+    "jest-environment-jsdom|high|sha256:b5b1dcaf1eb33554c59d8508ffa0b4ae808e07d063da0b448954b9766f672072",
+    "jsdom|high|sha256:90640065fac91b892fad5e11cbbe240cbfb41dd2e524a8a5ac28fec1353c8924",
+    "parse5|high|sha256:1695a2c7e07914fb7534153d66e17a411cd5a7254b45fc9dbd479dc2f4ac0472",
+    "pretty-error|high|sha256:5f4d554b6b8561428e4caff0bcfe7c8affcd60713c5303321ee3bee50ff98188",
+    "react-native-svg|high|sha256:6d1bdf6a651da58d2b895b2045bdcdb275c1fac0b2dd4771172f88c8be87ce85",
+    "renderkid|high|sha256:edb7db958d675d639db8d75d20b9db1d3c36e034ad8cceb1a75217d37d96f5f6"
+  ]
+}

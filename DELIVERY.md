@@ -24,6 +24,8 @@
 
 The delivery target is three workflow roles. `ci-gate` handles fast pull-request checks, the main deploy workflow handles full-suite verification and promotion, and [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml) handles scheduled CodeQL, GHCR retention, and deep repository health/security checks. One-off diagnostic, probe, sweep, and cache YAMLs are manual-only or retired from scheduling. Reusable operator scripts remain under `scripts/`.
 
+The deep security check writes its audit artifacts to the runner temporary directory and evaluates the live report against the expiring accepted-risk signatures in [`config/ci/security-audit-baseline.json`](config/ci/security-audit-baseline.json). GHCR retention stays dry-run by default for manual dispatch and prunes only on scheduled runs or an explicit manual opt-in.
+
 When migrating a scheduled check, move its bounded command and least-privilege permissions into the scheduled workflow, keep a manual dispatch path only when an operator needs it, and preserve the existing check name until branch rulesets and open pull requests have migrated. Do not edit the required `ci-gate` workflow or the main deploy workflow as part of this migration.
 
 ## Test policy

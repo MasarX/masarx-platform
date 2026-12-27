@@ -788,6 +788,11 @@ describe('public CI workflow contract', () => {
     });
     expect(codeql.steps.find(step => step.uses?.startsWith('github/codeql-action/analyze@')).with.category)
       .toBe('/language:${{ matrix.language }}');
+    const deepHealth = scheduled.jobs['deep-health-security'];
+    const securityGates = deepHealth.steps.find(step => step.name === 'Run repository security gates').run;
+    expect(securityGates).toContain('--audit-file "$RUNNER_TEMP/npm-audit.json"');
+    expect(securityGates).toContain('--baseline-file config/ci/security-audit-baseline.json');
+    expect(securityGates).toContain('--summary-file "$RUNNER_TEMP/security-scan-summary.json"');
   });
 
   test('routes the Console V2 Worker check from build and imported workspace inputs', () => {
