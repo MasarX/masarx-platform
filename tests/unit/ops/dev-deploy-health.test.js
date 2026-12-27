@@ -115,7 +115,7 @@ test('accepts a main page after a same-origin redirect and an API health respons
   const request = jest.fn()
     .mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: '/sign-in' } }))
     .mockResolvedValueOnce(new Response('sign-in'))
-    .mockResolvedValueOnce(new Response('ok'));
+    .mockResolvedValueOnce(Response.json({ ok: true }));
   await checkHealth({ origin }, request);
   await checkHealth({ origin, path: '/healthz' }, request);
   expect(request.mock.calls.map(([url]) => url.pathname)).toEqual(['/', '/sign-in', '/healthz']);
@@ -239,6 +239,43 @@ test('logs only surface outcomes and skips publication receipts from other attem
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+test('a failed-job rerun cannot report earlier publications as healthy', async () => {
+  const key = 'fixture-key';
+  const { env, receipt } = publicationFixture('landing', { origin }, key);
+  const directory = mkdtempSync(join(tmpdir(), 'dev-health-summary-'));
+  const summary = join(directory, 'summary.md');
+  const request = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('healthy'));
+  const log = { log: jest.fn(), error: jest.fn() };
+  try {
+    await expect(runHealth({
+      ...env, GITHUB_RUN_ATTEMPT: '3', GITHUB_STEP_SUMMARY: summary,
+      LANDING_PUBLICATION: receipt, CLOUDFLARE_API_TOKEN: key,
+    }, log)).resolves.toBe(false);
+    expect(readFileSync(summary, 'utf8')).toContain('| landing | failed (stale-publication) | unavailable |');
+    expect(readFileSync(summary, 'utf8')).toContain('Needs an operator: landing.');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  expect(request).not.toHaveBeenCalled();
+  expect(log.error.mock.calls).toEqual([['landing health=stale-publication']]);
+  expect(log.log.mock.calls).toEqual([['landing rollback=unavailable']]);
+});
+
+test('fails if no surface was published', async () => {
+  const log = { log: jest.fn(), error: jest.fn() };
+  await expect(runHealth({ GITHUB_RUN_ATTEMPT: '1' }, log)).resolves.toBe(false);
+  expect(log.error.mock.calls).toEqual([['health=no-publications']]);
+});
+
+test.each([
+  ['a placeholder page', () => new Response('<html>ok</html>')],
+  ['a not-ready response', () => Response.json({ ok: false })],
+])('rejects HTTP 200 from /healthz with %s', async (_case, respond) => {
+  const request = jest.fn(async () => respond());
+  await expect(checkHealth({ origin, path: '/healthz' }, request, jest.fn())).rejects.toThrow(/^invalid-health-response$/);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
 const responseBody = 'private response body';
 test.each([
   ['http-503', () => new Response(responseBody, { status: 503 })],
@@ -329,7 +366,7 @@ test.each([
     [`${script}/schedules`, 'GET', schedulesUnavailable ? new Response(responseBody, { status: 503 }) : response(schedules)],
   ];
   if (verified) {
-    requests.push([`${origin}/healthz`, 'GET', new Response('healthy')]);
+    requests.push([`${origin}/healthz`, 'GET', Response.json({ ok: true })]);
   } else {
     requests.push([`${script}/deployments`, 'GET', response(version(active))]);
     if (!otherVersionActive) {
@@ -337,6 +374,7 @@ test.each([
         [`${script}/schedules`, 'GET', response(schedules)],
         [`${script}/deployments`, 'POST', response({ id: rollbackId })],
         [`${script}/deployments/${rollbackId}`, 'GET', response({ id: rollbackId, versions: rollbackTraffic(previous) })],
+        [`${origin}/healthz`, 'GET', Response.json({ ok: true })],
       );
     }
   }
@@ -395,7 +433,7 @@ test.each([
     [prefix + '/deployments/' + rollbackId, 'GET'],
   ]);
   expect(JSON.parse(request.mock.calls[3][1].body)).toEqual(schedules);
-  expect(log.log).toHaveBeenCalledWith('ingress rollback=restored');
+  expect(log.log).toHaveBeenCalledWith('ingress rollback=restored-unverified');
   expect(log.error).not.toHaveBeenCalled();
 });
 
@@ -413,6 +451,48 @@ test('keeps the scheduled handler deployed if ingress schedule restoration canno
   expect(cf.mock.calls).toEqual([
     ['/deployments'], ['/schedules'], ['/schedules', [], 'PUT'], ['/schedules'],
   ]);
+});
+
+test('reports a restored Worker that is still unhealthy', async () => {
+  jest.useFakeTimers();
+  const previous = 'a'.repeat(8) + '-aaaa-aaaa-aaaa-' + 'a'.repeat(12);
+  const candidate = previous.replaceAll('a', 'b');
+  const key = 'fixture-key';
+  const { env, receipt } = publicationFixture('console-v2', { name: 'console-v2-dev', previous, candidate, origin }, key);
+  jest.spyOn(global, 'fetch').mockImplementation(async (url, { method } = {}) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/') return new Response(null, { status: 503 });
+    const result = method === 'POST' ? { id: rollbackId }
+      : pathname.endsWith(rollbackId) ? { id: rollbackId, versions: rollbackTraffic(previous) }
+        : { deployments: [{ versions: rollbackTraffic(candidate) }] };
+    return Response.json({ success: true, result });
+  });
+  const log = { log: jest.fn(), error: jest.fn() };
+  const outcome = runHealth({
+    ...env, CONSOLE_V2_PUBLICATION: receipt,
+    CLOUDFLARE_CONSOLE_V2_API_TOKEN: key, CLOUDFLARE_CONSOLE_V2_ACCOUNT_ID: 'a'.repeat(32),
+  }, log);
+  await jest.advanceTimersByTimeAsync(40_000);
+  await expect(outcome).resolves.toBe(false);
+  expect(log.log.mock.calls).toEqual([['console-v2 rollback=restored-unhealthy']]);
+});
+
+const aliasRow = deploymentId => ({ alias: new URL(origin).hostname, projectId: 'fixture-project', deploymentId });
+const previousDeployment = { id: 'previous', projectId: 'fixture-project', readyState: 'READY', target: 'preview' };
+test.each([
+  ['the alias moved to another deployment', 'previous', [aliasRow('other')], 'Active DEV web alias moved'],
+  ['there is no previous deployment', null, [aliasRow('candidate')], 'No previous DEV web deployment to restore'],
+  ['the previous deployment is not ready', 'previous',
+    [aliasRow('candidate'), { ...previousDeployment, readyState: 'ERROR' }], 'Previous DEV web deployment binding failed'],
+  ['the readback still shows the candidate', 'previous',
+    [aliasRow('candidate'), previousDeployment, {}, aliasRow('candidate')], 'Could not confirm the restored DEV web alias'],
+])('alias rollback fails closed when %s', async (_case, previous, replies, message) => {
+  const env = { VERCEL_ORG_ID: 'fixture-team', VERCEL_PROJECT_ID: 'fixture-project', VERCEL_TOKEN: 'fixture-key' };
+  const domain = { name: new URL(origin).hostname, projectId: 'fixture-project', verified: true };
+  const request = jest.fn();
+  for (const reply of [domain, ...replies]) request.mockResolvedValueOnce(Response.json(reply));
+  await expect(restoreDevAlias('console', { origin, candidate: 'candidate', previous }, env, request)).rejects.toThrow(message);
+  expect(request).toHaveBeenCalledTimes(replies.length + 1);
 });
 
 test('reassigns the dev alias only to an earlier preview in the configured project', async () => {

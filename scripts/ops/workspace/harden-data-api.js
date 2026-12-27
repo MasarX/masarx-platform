@@ -14,6 +14,9 @@ const { resolveSupabaseJwtSigningSecretByRestAuth } = require('./jwt-rest-auth')
 const { resolveJwtIssuer } = require('./edge-db-jwt');
 const { resolveTraceContext, emitTrace } = require('./trace-log');
 
+// A connection that never answers must fail the check instead of hanging the run.
+const REQUEST_TIMEOUT_MS = 10_000;
+
 function die(msg) {
   console.error(`[harden-data-api] ${msg}`);
   process.exit(1);
@@ -89,6 +92,13 @@ function isTransientNetworkError(err) {
   );
 }
 
+// Report only the failure class: raw messages can contain the project address.
+function describeNetworkFailure(err) {
+  if (err?.name === 'TimeoutError') return 'timeout';
+  const code = String(err?.cause?.code || err?.code || '');
+  return /^[A-Z][A-Z0-9_]+$/.test(code) ? code : 'network error';
+}
+
 function isMissingPostgrestConfigError(err) {
   const status = Number(err?.status || 0);
   if (status !== 404) return false;
@@ -146,7 +156,8 @@ function isTransientPropagationFailure(err) {
   return detail.includes('rest error=fetch failed')
     || detail.includes('rest status=503 code=pgrst002')
     || detail.includes('rest error=socket hang up')
-    || detail.includes('rest error=timeout');
+    || detail.includes('rest error=timeout')
+    || detail.includes('rest error=the operation was aborted due to timeout');
 }
 
 async function sleep(ms) {
@@ -224,6 +235,7 @@ async function http(method, path, token, body) {
   const res = await fetch(url, {
     method,
     headers,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -258,6 +270,7 @@ async function probeInvalidSchema({ baseUrl, apiKey, bearerToken, schema }) {
   }
   const res = await fetch(`${baseUrl}/rest/v1/spatial_ref_sys?select=srid&limit=1`, {
     headers,
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await res.text();
   let json = null;
@@ -281,7 +294,7 @@ async function probeGraphqlDisabled({ baseUrl, apiKey, bearerToken, intervalMs }
         method: 'POST',
         headers,
         redirect: 'manual',
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         body: JSON.stringify({ query: 'query { __schema { queryType { name } } }' }),
       });
       status = res.status;
@@ -292,7 +305,7 @@ async function probeGraphqlDisabled({ baseUrl, apiKey, bearerToken, intervalMs }
       }
       const transient = err?.name === 'TimeoutError' || isTransientNetworkError(err);
       if (!transient || attempt === 2) {
-        throw new Error(`GraphQL check failed: request or response read failed (attempt=${attempt}).`);
+        throw new Error(`GraphQL check failed: request or response read failed (attempt=${attempt}): ${describeNetworkFailure(err)}.`);
       }
       console.warn(`[harden-data-api] GraphQL network failure (attempt=${attempt}). Retrying in ${intervalMs}ms.`);
       await sleep(intervalMs);
