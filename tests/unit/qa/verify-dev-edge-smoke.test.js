@@ -52,11 +52,11 @@ test('matches handler JSON and rejects a platform error or a rejected request wi
 });
 
 test.each([
-  ['expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 503 })],
-  ['unexpected-body', async () => Response.json({ error: 'private detail' }, { status: 401 })],
-  ['unexpected-body', async () => new Response('<html>private detail</html>', { status: 401 })],
-  ['timeout', async () => { throw new DOMException('private detail', 'TimeoutError'); }],
-])('explains a failed smoke as %s without printing the response', async (reason, probe) => {
+  ['a wrong status', 'expected-status-401', async () => Response.json({ error: 'private detail' }, { status: 503 })],
+  ['another JSON body', 'unexpected-body', async () => Response.json({ error: 'private detail' }, { status: 401 })],
+  ['a page instead of JSON', 'unexpected-body', async () => new Response('<html>private detail</html>', { status: 401 })],
+  ['no answer in time', 'timeout', async () => { throw new DOMException('private detail', 'TimeoutError'); }],
+])('explains %s as %s without printing the response', async (_case, reason, probe) => {
   const results = await verifySmoke(ref, anonKey, origins, probe);
   expect(results.find(result => result.name === 'label-renderer')).toMatchObject({ outcome: 'FAIL', reason });
   expect(JSON.stringify(results)).not.toContain('private detail');
