@@ -772,10 +772,10 @@ export async function readDispatcher(origin, {
     let pendingSignIn = 'password sign-in request';
     let passwordUrlSeen = false;
     let passwordPostIntercepted = false;
-    const checkBrowserStage = (stage, check, code) => checkDispatcherStage(() => {
+    const checkBrowserStage = (stage, check, code, readStatus) => checkDispatcherStage(() => {
       if (!pendingSignIn) return stage;
       return `${stage} with ${pendingSignIn} pending, password URL seen=${passwordUrlSeen}, password POST intercepted=${passwordPostIntercepted}`;
-    }, check, undefined, code);
+    }, check, readStatus, code);
     // Verify the user and policy with the same session before the app can use it.
     await page.route(url => {
       if (url.pathname !== '/auth/v1/token' || url.searchParams.get('grant_type') !== 'password') return false;
@@ -848,10 +848,23 @@ export async function readDispatcher(origin, {
     const signInDeadline = checkBrowserStage('dispatcher sign-in wait', () => new Promise((_, reject) => {
       signInTimer = setTimeout(() => reject(new DOMException('', 'TimeoutError')), dispatcherSignInWaitMs);
     }), dispatcherError);
+    const shipmentsListStartedAt = performance.now();
+    let shipmentsListStatus;
     await Promise.all([
       Promise.race([dispatcher.promise, signInDeadline]),
       checkBrowserStage('ui_me_v1', () => waitForLiveRpc(page, 'ui_me_v1')),
-      checkBrowserStage('shipments resource list', () => waitForLiveResourceList(page, 'shipments')),
+      checkBrowserStage('shipments resource list', async () => {
+        try {
+          const response = await waitForLiveResourceList(page, 'shipments');
+          shipmentsListStatus = typeof response?.status === 'function' ? response.status() : response?.status;
+          const successful = typeof response?.ok === 'function' ? response.ok() : response?.ok;
+          requireValue(!response || successful, dispatcherError);
+          return response;
+        } finally {
+          const durationMs = Math.round(performance.now() - shipmentsListStartedAt);
+          console.log(`DEV_DISPATCHER_SHIPMENTS_LIST status=${shipmentsListStatus ?? 'timeout'} duration_ms=${durationMs}`);
+        }
+      }, dispatcherError, () => shipmentsListStatus),
       checkBrowserStage('Console navigation and sign-in UI', () =>
         gotoSurface(page, '/operate/shipments', formCredentials, checkConsoleOrigin)),
     ]);
