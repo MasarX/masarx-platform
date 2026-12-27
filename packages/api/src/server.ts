@@ -6,6 +6,7 @@ import {
 } from "@masarx/auth/server";
 import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
+import { buildListResourceArgs, type UiListResourceOptions } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
   requestAccessPolicyChangeWithCompat,
@@ -209,25 +210,14 @@ const getUiServerClient = cache(() => {
     filters?: Record<string, unknown>,
     limit: number = 50,
     offset: number = 0,
-    sort?: UiSort | null
-  ) =>
-    memoize(
-      buildCacheKey("ui_list_resource_v1", {
-        p_resource: resource,
-        p_filters: filters ?? {},
-        p_limit: limit,
-        p_offset: offset,
-        p_sort: sort ?? null,
-      }),
-      () =>
-        rpc<UiResourceList>("ui_list_resource_v1", {
-          p_resource: resource,
-          p_filters: filters ?? {},
-          p_limit: limit,
-          p_offset: offset,
-          p_sort: sort ?? null,
-        })
+    sort?: UiSort | null,
+    options?: UiListResourceOptions | null
+  ) => {
+    const args = buildListResourceArgs(resource, filters, limit, offset, sort, options);
+    return memoize(buildCacheKey("ui_list_resource_v1", args), () =>
+      rpc<UiResourceList>("ui_list_resource_v1", args)
     );
+  };
   const resourceMetrics = (
     resource: string,
     filters?: Record<string, unknown>,
