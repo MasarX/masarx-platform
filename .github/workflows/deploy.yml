@@ -27,6 +27,8 @@ name: Deploy dev
         default: deploy
       expected_sha:
         type: string
+      rearm_at:
+        type: string
       stg_database_binding:
         type: string
       artifact_name:
@@ -727,7 +729,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          DEV_DB_REARMED_AT: ${{ vars.DEV_DB_REARMED_AT }}
+          DEV_DB_REARMED_AT: ${{ inputs.rearm_at || vars.DEV_DB_REARMED_AT }}
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
