@@ -190,7 +190,9 @@ async function evaluate(get, env, record) {
     : devWorkflow;
   if (!workflowFile) throw new Error('Invalid GITHUB_WORKFLOW_REF');
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
-  const isTag = env.GITHUB_REF?.startsWith('refs/tags/');
+  const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
+  const continuousStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
+  const stagingDeploy = releaseCandidateTag || continuousStaging;
 
   const tip = await mainTip(get);
   const maxHistoryDays = 400;
@@ -200,7 +202,7 @@ async function evaluate(get, env, record) {
     throw new Error(`DB_APPLY_HISTORY_DAYS must be a positive whole number of days, at most ${maxHistoryDays}`);
   }
 
-  if (!isTag && env.GITHUB_EVENT_NAME === 'push') {
+  if (!stagingDeploy && env.GITHUB_EVENT_NAME === 'push') {
     let replacement;
     if (env.GITHUB_SHA !== tip) {
       for await (const run of pages(get, `${workflow}?branch=main&event=push&head_sha=${tip}`, 'workflow_runs')) {
@@ -220,7 +222,7 @@ async function evaluate(get, env, record) {
     }
     record('G1: no superseding push');
     record('G3: not applicable to push');
-  } else if (!isTag) {
+  } else if (!stagingDeploy) {
     record(workflowFile === 'nightly.yml' ? 'G1: promotion runs after Tier 3 checks' : 'G1: not applicable to dispatch');
     if (env.EXPECTED_SHA !== tip || env.GITHUB_SHA !== tip) {
       record('G3: expected_sha must equal both the main tip and github.sha');
@@ -231,13 +233,18 @@ async function evaluate(get, env, record) {
 
   const now = Date.now();
   const historyStart = new Date(now - Number(historyDays) * 24 * 60 * 60 * 1000);
-  if (isTag && !(await releaseRefAllowed(get, env, record, tip))) return 'refused';
+  if (releaseCandidateTag && !(await releaseRefAllowed(get, env, record, tip))) return 'refused';
+  if (continuousStaging && (env.EXPECTED_SHA !== env.GITHUB_SHA || env.GITHUB_SHA !== tip)) {
+    record('G3: continuous staging SHA must match both github.sha and the main tip');
+    return 'refused';
+  }
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
-  const histories = [{ workflow, branches: isTag ? [''] : deploymentBranches,
-    checkName: isTag ? 'deploy / database' : 'database', caller: isTag ? 'deploy' : undefined }];
-  if (!isTag && workflowFile === 'nightly.yml') {
+  const histories = [{ workflow, branches: stagingDeploy ? [''] : deploymentBranches,
+    checkName: releaseCandidateTag ? 'deploy / database' : continuousStaging ? 'promote-stg / database' : 'database',
+    caller: releaseCandidateTag ? 'deploy' : undefined }];
+  if (!stagingDeploy && workflowFile === 'nightly.yml') {
     histories[0].branches = ['main'];
     histories[0].checkName = 'promote-dev / database';
     histories[0].caller = 'promote-dev';
