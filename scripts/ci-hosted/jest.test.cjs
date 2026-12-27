@@ -109,7 +109,7 @@ for (const [reason, change] of [
   ['duplicate replacing a missing partition', rows => { rows[1] = rows[0]; }],
   ['same-count native ID substitution', rows => { rows[1].ids = digest(['case1', 'replacement']); }],
   ['same-count file substitution', rows => { rows[1].files = digest(['other']); }],
-  ['wrong attempt', rows => { rows[0].provenance.run_attempt = '2'; }],
+  ['wrong attempt', rows => { rows[0].provenance.run_attempt = '0'; }],
   ['stale merge', rows => { rows[1].provenance.tested_sha = 'd'.repeat(40); }],
   ['wrong physical job', rows => { rows[1].physicalJob = 'unit/2'; }],
   ['wrong producer leg', rows => { rows[1].provenance.leg = '2'; }],
@@ -124,6 +124,22 @@ for (const [reason, change] of [
     assert.throws(() => check(), /logical partition/i);
   });
 }
+
+test('producer reruns with a newer attempt retain the run, workflow and SHA binding', () => {
+  const { plan, reports, check } = fixture();
+  const rerun = row => ({ ...row, provenance: { ...row.provenance, run_attempt: '2' } });
+  const rerunPlan = plan.map(rerun);
+  const rerunReports = Object.fromEntries(Object.entries(reports)
+    .map(([job, rows]) => [job, rows.map(rerun)]));
+  check(rerunPlan, rerunReports);
+
+  for (const key of ['run_id', 'workflow', 'workflow_sha', 'tested_sha']) {
+    const invalid = fixture();
+    invalid.reports['unit/1'][0].provenance.run_attempt = '2';
+    invalid.reports['unit/1'][0].provenance[key] = 'wrong';
+    assert.throws(() => invalid.check(), /logical partition/i);
+  }
+});
 
 test('reports cannot reassign themselves or change the protected plan', () => {
   const { plan, reports, check } = fixture(['1', '2']);

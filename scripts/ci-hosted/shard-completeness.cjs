@@ -82,13 +82,32 @@ function terminalPartition(context, suite, logicalShard, files, ids) {
     status: files.length ? 'complete' : 'empty' };
 }
 
+const validRunAttempt = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) &&
+  Number.isSafeInteger(Number(value));
+
+// A producer job can be rerun after the gate has pinned attempt one. Keep every
+// provenance field bound to the gate and permit only a newer, valid attempt.
+function assertPartitionBinding(actual, expected, message) {
+  const expectedAttempt = expected?.provenance?.run_attempt;
+  const actualAttempt = actual?.provenance?.run_attempt;
+  const rerun = actualAttempt !== expectedAttempt;
+  if (rerun) {
+    assert(validRunAttempt(expectedAttempt) && validRunAttempt(actualAttempt) &&
+      Number(actualAttempt) > Number(expectedAttempt), message);
+  }
+  const normalized = rerun
+    ? { ...actual, provenance: { ...actual.provenance, run_attempt: expectedAttempt } }
+    : actual;
+  assert.deepEqual(normalized, expected, message);
+}
+
 // The gate owns the layout. Never count successful jobs or accept a report's
 // claimed physical job as proof of the output slot it arrived on.
 function verifyPartitions(context, suite, layout, plan, reports) {
   assert.equal(context.run_attempt, '1', 'Invalid logical partition attempt');
   assert(Array.isArray(plan) && plan.length && plan.length === layout.length, 'Missing or invalid partition plan');
   const expected = partitionPlan(context, suite, plan, layout);
-  assert.deepEqual(plan, expected, 'Invalid logical partition plan binding');
+  plan.forEach((row, index) => assertPartitionBinding(row, expected[index], 'Invalid logical partition plan binding'));
   const pending = new Map();
   for (const row of expected) {
     for (const value of [row.files, row.ids]) {
@@ -111,7 +130,7 @@ function verifyPartitions(context, suite, layout, plan, reports) {
     for (const report of rows) {
       const row = pending.get(report?.logicalShard);
       assert(row && row.physicalJob === job, 'Duplicate, misplaced or unexpected logical partition for ' + job);
-      assert.deepEqual(report, { ...row, status: row.files.count ? 'complete' : 'empty' },
+      assertPartitionBinding(report, { ...row, status: row.files.count ? 'complete' : 'empty' },
         'Incomplete or mismatched logical partition ' + suite + ' ' + row.logicalShard);
       pending.delete(row.logicalShard);
     }
