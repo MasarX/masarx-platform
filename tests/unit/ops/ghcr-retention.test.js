@@ -49,6 +49,10 @@ describe('GHCR package retention workflow', () => {
       type: 'boolean',
       default: true,
     });
+    expect(workflow.on.workflow_dispatch.inputs.dry_run).toMatchObject({
+      type: 'boolean',
+      default: true,
+    });
 
     expect(Object.keys(workflow.jobs)).toEqual(['codeql', 'ghcr-retention', 'deep-health-security']);
     const { 'ghcr-retention': prune } = workflow.jobs;
@@ -74,7 +78,8 @@ describe('GHCR package retention workflow', () => {
     expect(runStep).toBeDefined();
     expect(runStep.env.GITHUB_TOKEN).toBe('${{ github.token }}');
     expect(runStep.env.GHCR_ORG).toBe('MasarX');
-    expect(runStep.env.DRY_RUN).toBe('false');
+    expect(runStep.env.DRY_RUN).toContain("github.event_name == 'schedule' && 'false'");
+    expect(runStep.env.DRY_RUN).toContain("inputs.dry_run == false && 'false' || 'true'");
   });
 });
 

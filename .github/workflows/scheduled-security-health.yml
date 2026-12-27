@@ -9,6 +9,10 @@ name: Scheduled security and health
         description: Run the repository health and security checks
         type: boolean
         default: true
+      dry_run:
+        description: Preview GHCR package retention without deleting anything
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -72,7 +76,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GHCR_ORG: MasarX
-          DRY_RUN: 'false'
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || (inputs.dry_run == false && 'false' || 'true') }}
         run: node scripts/ci-hosted/ghcr-retention.cjs
 
   deep-health-security:
@@ -99,8 +103,16 @@ jobs:
           npm run lint:workflow-bindings
       - name: Run repository security gates
         run: |
-          npm run security:audit:inventory
-          npm run security:scan:gate
+          npm run security:scan:gate -- \
+            --baseline-file config/ci/security-audit-baseline.json \
+            --audit-file "$RUNNER_TEMP/npm-audit.json" \
+            --inventory-file "$RUNNER_TEMP/security-vulnerability-inventory.json" \
+            --matrix-file "$RUNNER_TEMP/security-priority-matrix.md" \
+            --summary-file "$RUNNER_TEMP/security-scan-summary.json"
+          npm run security:audit:inventory -- \
+            --audit-file "$RUNNER_TEMP/npm-audit.json" \
+            --out "$RUNNER_TEMP/security-vulnerability-inventory.json" \
+            --matrix-out "$RUNNER_TEMP/security-priority-matrix.md"
       - name: Run hosted CI self-check
         run: node scripts/ci-hosted/selfcheck.cjs
       - name: Validate documentation sources of truth
