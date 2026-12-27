@@ -1,9 +1,10 @@
 -- Reconcile the trusted executor policies after the large list-read migration.
 -- The earlier migration remains immutable. This pass is catalog-driven so it can
 -- repair a failed apply without carrying another 400-table lock list.
--- PostgreSQL 17 formats initplan expressions with extra whitespace. Normalize only
--- whitespace before comparing, otherwise equivalent policies would be rewritten and
--- reacquire AccessExclusive locks, recreating the migration deadlock.
+-- PostgreSQL 17 deparses equivalent initplan expressions with formatting differences.
+-- Normalize whitespace and optional public qualification before comparing, otherwise
+-- equivalent policies would be rewritten and reacquire AccessExclusive locks,
+-- recreating the migration deadlock.
 BEGIN;
 SET LOCAL lock_timeout = '30s';
 
@@ -11,7 +12,7 @@ DO $trusted_executor_policies$
 DECLARE
   policy_row RECORD;
   desired_using CONSTANT text := '((SELECT public.is_platform_user()) OR (SELECT public.ui_rpc_request_is_service_v1()))';
-  desired_normalized CONSTANT text := regexp_replace(desired_using, '\s+', '', 'g');
+  desired_normalized CONSTANT text := regexp_replace(regexp_replace(desired_using, '\s+', '', 'g'), 'public\.', '', 'g');
 BEGIN
   FOR policy_row IN
     SELECT n.nspname AS schema_name,
@@ -26,7 +27,7 @@ BEGIN
        AND p.polqual IS NOT NULL
      ORDER BY c.oid
   LOOP
-    IF regexp_replace(policy_row.using_expression, '\s+', '', 'g') IS DISTINCT FROM desired_normalized THEN
+    IF regexp_replace(regexp_replace(policy_row.using_expression, '\s+', '', 'g'), 'public\.', '', 'g') IS DISTINCT FROM desired_normalized THEN
       EXECUTE format(
         'ALTER POLICY %I ON %I.%I USING %s',
         policy_row.policy_name,

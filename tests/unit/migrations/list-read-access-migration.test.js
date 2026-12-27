@@ -19,10 +19,10 @@ test('landed list-read migration stays byte-for-byte pinned', () => {
 test('trusted executor reconciliation skips equivalent PostgreSQL 17 policy text', () => {
   const source = readFileSync(trustedPolicyMigration, 'utf8');
   expect(source).toContain('catalog-driven');
-  expect(source).toContain("regexp_replace(desired_using, '\\s+', '', 'g')");
-  expect(source).toContain("regexp_replace(policy_row.using_expression, '\\s+', '', 'g')");
+  expect(source).toContain("regexp_replace(regexp_replace(desired_using, '\\s+', '', 'g'), 'public\\.', '', 'g')");
+  expect(source).toContain("regexp_replace(regexp_replace(policy_row.using_expression, '\\s+', '', 'g'), 'public\\.', '', 'g')");
   expect(source).toContain('IS DISTINCT FROM desired_normalized');
-  expect(source).toContain('PostgreSQL 17 formats initplan expressions with extra whitespace');
+  expect(source).toContain('PostgreSQL 17 deparses equivalent initplan expressions with formatting differences');
   expect(source).toContain("p.polname = 'ui_rpc_executor_trusted'");
   expect(source).toContain('p.polqual IS NOT NULL');
   expect(source).toContain("'ALTER POLICY %I ON %I.%I USING %s'");
