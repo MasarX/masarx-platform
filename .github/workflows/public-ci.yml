@@ -1614,9 +1614,10 @@ jobs:
             throw new Error('Invalid Ui Jest run ID or checkout SHA');
           }
           const { isDeepStrictEqual } = require('node:util');
+          const { provenanceMatches } = require('./scripts/ci-hosted/shard-completeness.cjs');
           const context = JSON.parse(process.env.GATE_PROVENANCE);
           const keys = (value, expected) => value && isDeepStrictEqual(Object.keys(value).sort(), expected);
-          const matches = (actual, producer_job, leg = '') => isDeepStrictEqual(actual, { ...context, producer_job, leg });
+          const matches = (actual, producer_job, leg = '') => provenanceMatches(actual, { ...context, producer_job, leg });
           const selector = JSON.parse(process.env.SELECTOR);
           const unit = JSON.parse(process.env.UNIT_SHARDS);
           const reports = JSON.parse(UI_SHARDS);

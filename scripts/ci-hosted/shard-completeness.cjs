@@ -1,6 +1,29 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
+
+// A GitHub Actions rerun keeps the same run ID, workflow and checkout SHA while
+// incrementing run_attempt. A producer rerun can therefore be newer than the
+// gate's pinned first-attempt context. Keep every other provenance field exact,
+// and only accept a newer attempt that belongs to this active workflow run.
+function provenanceMatches(actual, expected, { latestAttempt = process.env.GITHUB_RUN_ATTEMPT } = {}) {
+  if (!actual || !expected || typeof actual !== 'object' || typeof expected !== 'object') return false;
+  const { run_attempt: actualAttempt, ...actualRest } = actual;
+  const { run_attempt: expectedAttempt, ...expectedRest } = expected;
+  if (!isDeepStrictEqual(actualRest, expectedRest)) return false;
+  if (!/^[1-9]\d*$/.test(String(actualAttempt)) || !/^[1-9]\d*$/.test(String(expectedAttempt))) return false;
+  if (String(actualAttempt) === String(expectedAttempt)) return true;
+  if (!/^[1-9]\d*$/.test(String(latestAttempt))) return false;
+  return BigInt(actualAttempt) > BigInt(expectedAttempt) && BigInt(actualAttempt) <= BigInt(latestAttempt);
+}
+
+function partitionRowsMatch(actual, expected) {
+  if (!actual || !expected || typeof actual !== 'object' || typeof expected !== 'object') return false;
+  const { provenance: actualProvenance, ...actualRest } = actual;
+  const { provenance: expectedProvenance, ...expectedRest } = expected;
+  return isDeepStrictEqual(actualRest, expectedRest) && provenanceMatches(actualProvenance, expectedProvenance);
+}
 
 // Deterministic proof that a set of shards partitions an inventory with
 // 100% coverage, zero gaps, zero overlaps, zero unexpected files and zero empty shards.
@@ -88,7 +111,7 @@ function verifyPartitions(context, suite, layout, plan, reports) {
   assert.equal(context.run_attempt, '1', 'Invalid logical partition attempt');
   assert(Array.isArray(plan) && plan.length && plan.length === layout.length, 'Missing or invalid partition plan');
   const expected = partitionPlan(context, suite, plan, layout);
-  assert.deepEqual(plan, expected, 'Invalid logical partition plan binding');
+  assert(plan.every((row, index) => partitionRowsMatch(row, expected[index])), 'Invalid logical partition plan binding');
   const pending = new Map();
   for (const row of expected) {
     for (const value of [row.files, row.ids]) {
@@ -111,7 +134,7 @@ function verifyPartitions(context, suite, layout, plan, reports) {
     for (const report of rows) {
       const row = pending.get(report?.logicalShard);
       assert(row && row.physicalJob === job, 'Duplicate, misplaced or unexpected logical partition for ' + job);
-      assert.deepEqual(report, { ...row, status: row.files.count ? 'complete' : 'empty' },
+      assert(partitionRowsMatch(report, { ...row, status: row.files.count ? 'complete' : 'empty' }),
         'Incomplete or mismatched logical partition ' + suite + ' ' + row.logicalShard);
       pending.delete(row.logicalShard);
     }
@@ -167,4 +190,4 @@ function weightedShards(inventory, seconds, count, { label = 'weighted', jobs = 
 }
 
 module.exports = { verifyShardPartition, measuredDefault, shardSkew, weightedShards,
-  prLayout, evidence, partitionPlan, terminalPartition, verifyPartitions, takeProofOutput };
+  prLayout, evidence, partitionPlan, terminalPartition, verifyPartitions, provenanceMatches, takeProofOutput };

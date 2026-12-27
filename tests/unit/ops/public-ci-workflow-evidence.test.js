@@ -291,7 +291,9 @@ describe('public CI workflow contract', () => {
       expect(verify(shards, inventory, '2', { SELECTOR: JSON.stringify({ ...selector, pr_pin_attempt: '2' }) }).status).toBe(1);
       expect(verify(shards, inventory, '2', { UNIT_SHARDS: '{}' }).status).toBe(1);
       const later = { ...JSON.parse(ui_shard_1), provenance: { ...provenance('ui', '1'), run_attempt: '2' } };
-      expect(verify({ ...shards, ui_shard_1: JSON.stringify(later) }, inventory, '2').status).toBe(1);
+      expect(verify({ ...shards, ui_shard_1: JSON.stringify(later) }, inventory, '2').status).toBe(0);
+      const mismatchedRerun = { ...later, provenance: { ...later.provenance, run_id: '2' } };
+      expect(verify({ ...shards, ui_shard_1: JSON.stringify(mismatchedRerun) }, inventory, '2').status).toBe(1);
 
       fs.rmSync(reports, { recursive: true });
       fs.rmSync(output);

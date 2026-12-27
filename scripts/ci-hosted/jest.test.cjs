@@ -74,7 +74,7 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
 });
 
 const { createHash } = require('node:crypto');
-const { verifyPartitions } = require('./shard-completeness.cjs');
+const { provenanceMatches, verifyPartitions } = require('./shard-completeness.cjs');
 const context = {
   schema: 1, repo: 'example/project', base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),
   tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
@@ -101,6 +101,40 @@ test('native partitions are complete with separate or shared physical jobs', () 
     const { reports, check } = fixture(layout);
     reports['unit/1'].reverse();
     check();
+  }
+});
+
+test('accepts successful producer reruns while retaining run, workflow and SHA provenance', () => {
+  const { plan, reports, check } = fixture();
+  const previousAttempt = process.env.GITHUB_RUN_ATTEMPT;
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  try {
+    const rerunPlan = structuredClone(plan);
+    const rerunReports = structuredClone(reports);
+    rerunPlan[0].provenance.run_attempt = '2';
+    rerunReports['unit/1'][0].provenance.run_attempt = '2';
+    check(rerunPlan, rerunReports);
+
+    const mixedPlan = structuredClone(plan);
+    const mixedReports = structuredClone(reports);
+    mixedPlan[0].provenance.run_attempt = '2';
+    mixedReports['unit/1'][0].provenance.run_attempt = '2';
+    check(mixedPlan, mixedReports);
+
+    const tooNew = structuredClone(plan);
+    tooNew[0].provenance.run_attempt = '3';
+    assert.throws(() => check(tooNew), /logical partition/i);
+
+    const wrongRun = structuredClone(plan);
+    wrongRun[0].provenance.run_attempt = '2';
+    wrongRun[0].provenance.run_id = '999';
+    assert.throws(() => check(wrongRun), /logical partition/i);
+    assert(provenanceMatches({ ...context, run_attempt: '2' }, context));
+    assert(!provenanceMatches({ ...context, run_attempt: '3' }, context));
+    assert(!provenanceMatches({ ...context, run_attempt: '2', tested_sha: 'd'.repeat(40) }, context));
+  } finally {
+    if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+    else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
   }
 });
 
