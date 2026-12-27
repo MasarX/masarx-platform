@@ -2059,8 +2059,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     // waiting on disk or network for each key event.
     if (pickup === null) {
       const tenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id") ?? "";
-      if (tenantId) {
-        const pipelineKey = `${tenantId}:${activeStopTaskId}`;
+      // Query data can briefly retain the previous stop while navigation is
+      // settling. Fall back to the existing server path until the readback is
+      // for this active stop, never index stale parcels under a new task.
+      if (tenantId && liveStop.id === activeStopId) {
+        const pipelineKey = `${tenantId}:${activeStopId}:${activeStopTaskId}`;
         if (stopScanPipelineRef.current?.key !== pipelineKey) {
           const lookup = createFieldOpsScanLookup(
             liveStop.parcels
@@ -2170,6 +2173,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     }
   }, [
     activeRouteDepartureOpsSessionId,
+    activeStopId,
     activeStopTaskId,
     ctx.locale,
     liveStop.parcels,
