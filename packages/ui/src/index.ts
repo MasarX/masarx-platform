@@ -167,6 +167,7 @@ export {
   PortalShipmentListLoading,
   PortalShipmentListPage,
 } from "./portal-shipment-list-page";
+export { pointAppHomeNavigationAt, resolveAppLandingHref } from "./app-landing";
 export { ShipmentResourcePage } from "./shipment-resource-page";
 export { WarehouseTransferManifestCreateForm } from "./warehouse-transfer-manifest-create-form";
 export { WarehouseTransferManifestCreatePage } from "./warehouse-transfer-manifest-create-page";

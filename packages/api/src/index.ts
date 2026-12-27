@@ -517,6 +517,7 @@ export type UiShipmentReportingConfig = { enabled: false } | {
 
 export type UiDashboardConfig = {
   shipment_reporting?: UiShipmentReportingConfig | null;
+  landing?: Record<string, Array<{ user_types: string[]; path: string }> | null> | null;
   max_sections?: number | null;
   max_items_per_section?: number | null;
   max_actions?: number | null;
