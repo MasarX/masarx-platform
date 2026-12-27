@@ -111,8 +111,10 @@
   "change": "Change or cancel",
   "changeOpen": "Change or cancel",
   "changeNone": "Nothing can be changed while the shipment is: {status}.",
+  "changeRouteFrozen": "The delivery route is final. You can no longer change or cancel this shipment.",
   "blockedStatus": "not available while the shipment is: {status}",
   "blockedWindow": "the time to cancel has passed",
+  "blockedRouteFrozen": "the delivery route is final",
   "blocked": "not available now",
   "changes": {
     "modify": "Shipment details",
