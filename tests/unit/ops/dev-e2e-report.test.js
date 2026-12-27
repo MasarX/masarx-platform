@@ -393,6 +393,13 @@ test('protected DEV journey report retains only fixed per-case diagnostics', () 
 
   try {
     const [consoleSpec, dispatchSpec, portalSpec] = journeySpecs;
+    expect(describeCase({
+      spec: consoleSpec,
+      title: 'finance viewer can open the Console Dashboard',
+      variant: 'desktop-light',
+      outcome: 'failed',
+      error: { message: 'SIGN_IN_FAILED/SHELL_NOT_READY' },
+    })).toMatchObject({ failureCategory: 'SIGN_IN_FAILED/SHELL_NOT_READY' });
     reporter.onBegin({}, { suites: [
       { title: 'desktop-light', suites: [
         file(consoleSpec, browserCase('finance viewer can open the Console Dashboard', 'failed',
