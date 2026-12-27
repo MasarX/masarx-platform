@@ -48,7 +48,10 @@ jobs:
   publish:
     name: publish / Image digest manifest
     needs: ci-gate
-    if: ${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}
+    if: >-
+      ${{ (github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) ||
+      github.workflow_ref == format('{0}/.github/workflows/main.yml@refs/heads/main', github.repository)) &&
+      needs.ci-gate.outputs.attempt == github.run_attempt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     environment: dev-container-images
