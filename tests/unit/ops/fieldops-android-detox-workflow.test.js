@@ -29,9 +29,14 @@ const tree = 'b'.repeat(40);
 const archiveReader = 'scripts/ops/mobile/fieldops-detox-archive.cjs';
 const verifyReceipt = workflow.jobs.detox.steps.find(step => step.name === 'Verify signed-build receipt');
 
-test('workflow_run smoke tests check out the commit that produced the signed APK', () => {
+test('workflow_run smoke tests align with the commit that produced the signed APK', () => {
   const checkout = workflow.jobs.detox.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  expect(checkout?.with?.ref).toBe('${{ github.event.workflow_run.head_sha || github.sha }}');
+  expect(checkout?.with?.ref).toBe('${{ github.sha }}');
+  const align = workflow.jobs.detox.steps.find(step => step.name === 'Align workflow-run tests with the signed APK source');
+  expect(align?.if).toBe("github.event_name == 'workflow_run'");
+  expect(align?.env?.APK_SOURCE_SHA).toBe('${{ github.event.workflow_run.head_sha }}');
+  expect(align?.run).toContain('git fetch --no-tags --depth=1 origin "$APK_SOURCE_SHA"');
+  expect(align?.run).toContain('git checkout --detach "$APK_SOURCE_SHA"');
 });
 
 test('the signing build and smoke verification use the same locked Detox archive reader', () => {
