@@ -645,7 +645,15 @@ assert.deepEqual(ciGateWorkflow.permissions, { contents: 'read' });
 assert.equal(Object.keys(ciGateWorkflow.jobs).length, 1);
 assert.equal(ciGateWorkflow.jobs['ci-gate'].name, 'ci-gate');
 assert.equal(countHostedJobs(ciGateWorkflow.jobs, 'pull_request', readHostedWorkflow), 1);
-assert.equal(countHostedJobs(hostedWorkflows['./.github/workflows/public-ci.yml'].jobs, 'pull_request', readHostedWorkflow), 0);
+assert.ok(!workflowEvents(hostedWorkflows['./.github/workflows/public-ci.yml'].on).includes('pull_request'));
+const ciGateSteps = ciGateWorkflow.jobs['ci-gate'].steps;
+const selectedUnit = ciGateSteps.find(step => step.name === 'Run selected pure in-memory unit tests');
+const fullUnit = ciGateSteps.find(step => step.name === 'Run full pure in-memory unit suite');
+assert.equal(selectedUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests != ''");
+assert.ok(selectedUnit?.run.includes('--runTestsByPath'));
+assert.ok(selectedUnit?.run.includes('grep -Ev'));
+assert.equal(fullUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia'");
+assert.ok(fullUnit?.run.includes('npm run test:unit -- --runInBand --testPathIgnorePatterns=tests/unit/e2e'));
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
