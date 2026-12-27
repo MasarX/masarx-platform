@@ -93,8 +93,8 @@ GRANT EXECUTE ON FUNCTION public.find_shipment_by_tracking_v1(uuid,text) TO serv
 REVOKE EXECUTE ON FUNCTION public.get_outbound_edge_dispatch_timeout_v1(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_outbound_edge_dispatch_timeout_v1(uuid) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.get_root_scope_type_key_v1() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_root_scope_type_key_v1() TO service_role;
+REVOKE EXECUTE ON FUNCTION public.get_root_scope_type_key_v1() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_root_scope_type_key_v1() TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.integration_plugin_default_workflow_binding_v1(text,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.integration_plugin_default_workflow_binding_v1(text,uuid) TO service_role;
@@ -249,11 +249,11 @@ GRANT EXECUTE ON FUNCTION public.resolve_label_print_targets_v1(uuid,jsonb) TO s
 REVOKE EXECUTE ON FUNCTION public.resolve_label_target_payload(text,uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_label_target_payload(text,uuid,uuid) TO service_role;
 
-REVOKE EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb) TO authenticated, service_role;
 
-REVOKE EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) TO service_role;
+REVOKE EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.resolve_organization_id_for_scope_v1(text,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_organization_id_for_scope_v1(text,uuid) TO service_role;
