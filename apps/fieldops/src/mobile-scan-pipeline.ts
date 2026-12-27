@@ -171,7 +171,10 @@ export function createFieldOpsScanOutboxPersistence(
 ): FieldOpsScanPersistence {
   return {
     persistBatch: async (events) => {
-      await Promise.all(events.map((event) => outbox.enqueue(buildEntry(event))));
+      // SQLite insert completion order is part of scan ordering. Keep this
+      // loop async so the scanner event remains non-blocking, while avoiding
+      // Promise.all's nondeterministic commit order.
+      for (const event of events) await outbox.enqueue(buildEntry(event));
     },
   };
 }

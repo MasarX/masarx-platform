@@ -2080,7 +2080,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               initialBarcodes: liveStop.parcels.filter((parcel) => parcel.status === "scanned").map((parcel) => parcel.code),
               persistence: {
                 persistBatch: async (events) => {
-                  setStopScanBusy(true);
+                  if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(true);
                   try {
                     for (const event of events) {
                       const eventArgs = event.payload.args as { readonly p_scan: Record<string, unknown> };
@@ -2092,18 +2092,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                         isRetryable: isRetryableRpcError,
                       });
                       emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode: eventMode });
-                      setStopScanStatus(
-                        outcome.kind === "confirmed"
-                          ? { tone: "success", text: copy.confirmed.replace("{code}", () => event.barcode) }
-                          : outcome.kind === "unconfirmed"
-                            ? { tone: "info", text: copy.notConfirmed }
-                            : outcome.kind === "queued"
-                              ? { tone: "info", text: copy.queued }
-                              : { tone: "error", text: copy.refused },
-                      );
+                      if (stopScanPipelineRef.current?.key === pipelineKey) {
+                        setStopScanStatus(
+                          outcome.kind === "confirmed"
+                            ? { tone: "success", text: copy.confirmed.replace("{code}", () => event.barcode) }
+                            : outcome.kind === "unconfirmed"
+                              ? { tone: "info", text: copy.notConfirmed }
+                              : outcome.kind === "queued"
+                                ? { tone: "info", text: copy.queued }
+                                : { tone: "error", text: copy.refused },
+                        );
+                      }
                     }
                   } finally {
-                    setStopScanBusy(false);
+                    if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(false);
                   }
                 },
               },
@@ -7043,7 +7045,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               setLoaderScans((current) => [...current, draft.entry]);
             }}
             onUndoLast={() => {
-              setLoaderScans(loaderScans.slice(0, -1));
+              setLoaderScans((current) => {
+                const next = current.slice(0, -1);
+                loaderScanIndexRef.current = new Set(createMobileV2LoaderScanIndex(next));
+                return next;
+              });
             }}
             onSubmit={() => {
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
