@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createRpc, listUiLookupValues, readUiSettingValue } from "./rpc";
 import { normalizeUiScopeType } from "./scope-normalize";
+import { buildListResourceArgs, type UiListResourceOptions } from "./pagination";
 import { attachMarketplaceClient } from "./marketplace-client";
 import {
   requestAccessPolicyChangeWithCompat,
@@ -369,15 +370,13 @@ export function createUiClientFromSupabase(
       filters?: Record<string, unknown>,
       limit: number = 50,
       offset: number = 0,
-      sort?: UiSort | null
+      sort?: UiSort | null,
+      options?: UiListResourceOptions | null
     ) =>
-      rpc<UiResourceList>("ui_list_resource_v1", {
-        p_resource: resource,
-        p_filters: filters ?? {},
-        p_limit: limit,
-        p_offset: offset,
-        p_sort: sort ?? null,
-      }),
+      rpc<UiResourceList>(
+        "ui_list_resource_v1",
+        buildListResourceArgs(resource, filters, limit, offset, sort, options)
+      ),
     resourceMetrics: (
       resource: string,
       filters?: Record<string, unknown>,
