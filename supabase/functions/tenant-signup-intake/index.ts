@@ -289,11 +289,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const requestId = asString(rpcBody.id);
   const autoApprove = Boolean(rpcBody.auto_approve);
+  // A match may be somebody else's request: never trigger approval side effects on it.
+  const matchedExisting = Boolean(rpcBody.deduped);
 
   let queueStatus = asString(rpcBody.status) || "under_review";
   let autoApproveResult: JsonRecord | null = null;
 
-  if (autoApprove && requestId) {
+  if (autoApprove && requestId && !matchedExisting) {
     autoApproveResult = await observe("auto_approve", () => approveTenantSignupRequest({
       serviceClient,
       requestId,
@@ -312,10 +314,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  // A match may be somebody else's request: answer like a new one, with the reference of this attempt.
-  const matchedExisting = Boolean(rpcBody.deduped);
+  const autoApproveApplied = matchedExisting ? autoApprove : (autoApprove && autoApproveResult?.ok === true);
   if (matchedExisting) {
-    queueStatus = autoApprove && autoApproveResult?.ok === true ? "approved" : "pending";
+    queueStatus = autoApprove ? "approved" : "pending";
   }
 
   return json(
@@ -326,7 +327,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       request_id: (matchedExisting ? asString(rpcBody.attempt_id) || crypto.randomUUID() : requestId) || null,
       queue_status: queueStatus,
       auto_approve: autoApprove,
-      auto_approve_applied: autoApprove && autoApproveResult?.ok === true,
+      auto_approve_applied: autoApproveApplied,
     },
     cors.headers,
   );

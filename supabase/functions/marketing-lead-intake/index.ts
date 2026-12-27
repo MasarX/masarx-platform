@@ -355,7 +355,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return json(400, { ok: false, error: { code: "invalid_json" } }, cors.headers);
   }
 
-  const email = asString(payload?.email);
+  const email = asString(payload?.email).toLowerCase();
   // Backward-compatible alias support for legacy landing payloads.
   const company = asString(payload?.company) || asString(payload?.organization_name) || asString(payload?.organizationName);
   const volume = asString(payload?.volume);
@@ -468,7 +468,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    return json(200, { ...(bodyObj as JsonRecord) }, cors.headers);
+    // A match may belong to another submitter: return only an opaque reference without internal workflow IDs.
+    const matchedExisting = Boolean(bodyObj.deduped);
+    const publicId = matchedExisting
+      ? asString(bodyObj.attempt_id) || crypto.randomUUID()
+      : asString(bodyObj.id) || crypto.randomUUID();
+    return json(200, { ok: true, id: publicId }, cors.headers);
   }
 
   return json(200, { ok: true, result: rpcBody }, cors.headers);
