@@ -120,14 +120,19 @@ them directly. Authenticated execution also remains for
 `public.workflow_template_scope_contract_valid_v1(text,uuid)`,
 `public.resolve_settings_row_from_context(text,jsonb)`,
 `public.resolve_tabular_import_policy_v1(jsonb)`, and
-`public.route_run_scan_out_reconciliation_v1(uuid)` because their existing
-workflow, sender, resource-import and route-execution contracts require it. All other reconciled signatures retain only the owner and
+`public.route_run_scan_out_reconciliation_v1(uuid)`,
+`public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)`,
+`public.resolve_ndr_branch_next_action_v2(jsonb)`, and
+`public.get_root_scope_type_key_v1()` because their existing workflow, sender,
+resource-import, route-execution, NDR policy and scope-hierarchy contracts require
+it. All other reconciled signatures retain only the owner and
 `service_role` operational path.
 
 The eight retained direct-caller signatures are listed in the allowlist test and checked
 against the exact overloads. The workflow scope validator, settings context resolver,
-resource-import policy and route reconciliation are covered by their existing
-access-boundary tests. The migration does not alter global default privileges.
+resource-import policy, route reconciliation, NDR policy and scope hierarchy are
+covered by their existing access-boundary tests. The migration does not alter
+global default privileges.
 
 ## Feature flag implementation entries
 
