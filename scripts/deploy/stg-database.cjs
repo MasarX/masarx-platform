@@ -27,7 +27,8 @@ async function jsonRequest(request, url, token, options, provider) {
 async function stagingTarget(env, { bind = false, request = fetch } = {}) {
   const ref = env.SUPABASE_PROJECT_REF;
   const candidateContext = candidate.test(env.GITHUB_REF ?? '');
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+  const supportedEvent = env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+  if (env.GITHUB_ACTIONS !== 'true' || !supportedEvent || env.GITHUB_RUN_ATTEMPT !== '1' ||
       env.DEPLOY_TARGET_ENV !== 'stg' || (!candidateContext && !continuousMain(env)) ||
       (!candidateContext && !env.GITHUB_WORKFLOW_REF?.includes('/.github/workflows/main.yml@refs/heads/main')) ||
       (candidateContext && env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/deploy-stg.yml@' + env.GITHUB_REF) ||
