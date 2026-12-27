@@ -23,11 +23,11 @@
     "copyLeafOverheadBytes": 1048576,
     "rewriteBatchRows": 512,
     "rewriteBatchPayloadBytes": 8388608,
-    "scopeRows": 4096,
+    "scopeRows": 8192,
     "maxLeaves": 64,
     "maxPhaseReadings": 4096,
     "workMemKiB": 4096,
     "maintenanceWorkMemKiB": 16384,
-    "spillBytes": 33554432
+    "spillBytes": 67108864
   }
 }
