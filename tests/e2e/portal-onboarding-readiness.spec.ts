@@ -17,7 +17,6 @@ test.describe("portal onboarding readiness", () => {
   test("readiness page renders the client-safe subset", async ({
     page,
   }, testInfo) => {
-    test.slow();
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }

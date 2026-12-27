@@ -55,7 +55,6 @@ test.describe("resource detail title screenshots", () => {
 
   for (const config of appConfigs) {
     test(`${config.label} captures narrow detail drawer titles`, async ({ page }) => {
-      test.setTimeout(300_000);
       await page.setViewportSize(drawerViewport);
 
       const user = demoContext.users.find(
