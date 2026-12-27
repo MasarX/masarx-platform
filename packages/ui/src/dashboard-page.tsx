@@ -33,6 +33,7 @@ import {
 import { resolveShipmentReporting } from "./dashboard-shipment-reporting";
 import { ContextNotice } from "./context-notice";
 import { createUiTranslator, localizeNavigation, resolveUiLocale } from "./i18n";
+import { getCachedNumberFormatter } from "./intl-cache";
 import type { AbstractIntlMessages } from "next-intl";
 import { buildTestId } from "./test-ids";
 import { normalizeAppHref } from "./navigation-paths";
@@ -142,7 +143,7 @@ const stringValue = (value: unknown) => {
 
 const formatCount = (value: number | null | undefined, locale?: string) => {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return new Intl.NumberFormat(resolveUiLocale(locale)).format(value);
+  return getCachedNumberFormatter(resolveUiLocale(locale)).format(value);
 };
 
 const DASHBOARD_APP_ROOTS = ["/console", "/portal"];

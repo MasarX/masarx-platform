@@ -232,7 +232,7 @@ export function Navigation({
   onNavigate,
   onToggleSection,
 }: NavigationProps) {
-  const t = createUiTranslator("ui.navigation");
+  const t = React.useMemo(() => createUiTranslator("ui.navigation"), []);
   if (!sections || sections.length === 0) {
     return (
       <div
