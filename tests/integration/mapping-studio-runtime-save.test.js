@@ -1063,6 +1063,8 @@ describeIfDb("mapping studio runtime save", () => {
       ]),
     );
 
+    // Only the import functions store runs, so the fixture is written as the database owner.
+    await client.query("RESET ROLE");
     const runId = randomUUID();
     await client.query(
       `INSERT INTO public.tabular_import_runs (
@@ -1152,6 +1154,11 @@ describeIfDb("mapping studio runtime save", () => {
       ],
     );
 
+    await setAuthContext(client, userId, {
+      organization_id: orgId,
+      scope_type: "tenant",
+      scope_id: orgId,
+    });
     const getRunResult = await client.query(
       `SELECT public.ui_get_tabular_import_run_v1($1::uuid) AS run`,
       [runId],
@@ -1657,12 +1664,6 @@ describeIfDb("mapping studio runtime save", () => {
       "integration test stale task_type_catalog override",
       client,
     );
-    await setAuthContext(client, userId, {
-      organization_id: orgId,
-      scope_type: "tenant",
-      scope_id: orgId,
-    });
-
     const runId = randomUUID();
     await client.query(
       `INSERT INTO public.tabular_import_runs (
@@ -1761,6 +1762,11 @@ describeIfDb("mapping studio runtime save", () => {
       ],
     );
 
+    await setAuthContext(client, userId, {
+      organization_id: orgId,
+      scope_type: "tenant",
+      scope_id: orgId,
+    });
     const startResult = await client.query(
       `SELECT public.ui_start_tabular_import_run_v1($1::uuid, $2::jsonb) AS run`,
       [runId, JSON.stringify({ mode: "none" })],
