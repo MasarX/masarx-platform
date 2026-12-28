@@ -1,18 +1,34 @@
 import securityHeaders from '../../../apps/shared/security-headers.js';
 
-const { buildFieldopsSecurityHeaders, buildSecurityHeaders } = securityHeaders;
+const { buildFieldopsSecurityHeaders, buildSecurityHeaders, buildStaticSecurityHeaders } = securityHeaders;
+
+function staticResponseHeaders(extra = {}) {
+  const headers = new Headers(extra);
+  for (const { key, value } of buildStaticSecurityHeaders()) {
+    headers.set(key, value);
+  }
+  return headers;
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.origin !== env.DEV_ORIGIN) return new Response(null, { status: 404 });
+    if (url.origin !== env.DEV_ORIGIN) {
+      return new Response(null, { status: 404, headers: staticResponseHeaders({ 'Cache-Control': 'no-store' }) });
+    }
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+      return new Response(null, {
+        status: 405,
+        headers: staticResponseHeaders({ Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }),
+      });
     }
 
     const fieldops = env.FIELDOPS_BASE_PATH;
     if (fieldops && url.pathname === fieldops) {
-      return new Response(null, { status: 307, headers: { Location: `${fieldops}/${url.search}` } });
+      return new Response(null, {
+        status: 307,
+        headers: staticResponseHeaders({ Location: `${fieldops}/${url.search}`, 'Cache-Control': 'no-store' }),
+      });
     }
     if (fieldops && url.pathname.startsWith(`${fieldops}/`)) {
       if (url.pathname === `${fieldops}/`) url.pathname += 'index.html';
