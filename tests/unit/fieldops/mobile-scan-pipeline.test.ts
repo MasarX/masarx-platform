@@ -44,6 +44,23 @@ describe("FieldOps scan pipeline", () => {
     expect(pipeline.pendingCount()).toBe(0);
   });
 
+  test("default outbox IDs retain the decimal sequence across the first ten scans", () => {
+    const rows = lookupRows(10);
+    const pipeline = createFieldOpsScanPipeline({
+      tenantId: "tenant-a",
+      lookup: createFieldOpsScanLookup(rows),
+      persistence: { persistBatch: async () => {} },
+      schedule: () => {},
+    });
+
+    rows.forEach(({ barcode }, index) => {
+      expect(pipeline.accept({ barcode, payload: {} })).toMatchObject({
+        kind: "accepted",
+        event: { id: `fieldops-scan-${index + 1}` },
+      });
+    });
+  });
+
   test("returns unknown and duplicate outcomes without persisting either", async () => {
     const writes: FieldOpsScanEvent[][] = [];
     const pipeline = createFieldOpsScanPipeline({
