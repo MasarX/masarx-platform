@@ -39,7 +39,7 @@ describe('react-hooks/exhaustive-deps suppression guard', () => {
     });
 
     expect(violations).toEqual([]);
-  }, 20000);
+  });
 });
 
 describe('useLatestCallback', () => {

@@ -182,11 +182,17 @@ BEGIN
   RETURN NEXT ok(request_guard.support_session_allows_v1('POST', '/rpc/support_access_end_v1'), 'and can be ended');
   RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/ui_execute_command_v1'), 'but runs no command');
   RETURN NEXT ok(NOT request_guard.support_session_allows_v1('PATCH', '/recipients'), 'changes no record');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/auth_get_active_role_v1'), 'submits no device proof: that function asks this first');
+  RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/resolve_tabular_import_policy_v1'), 'uploads no import file: that function asks this first');
   RETURN NEXT ok(NOT request_guard.support_session_allows_v1('POST', '/rpc/does_not_exist'), 'and calls nothing unknown');
   PERFORM set_config('request.method', 'POST', true), set_config('request.path', '/rpc/ui_execute_command_v1', true);
   RETURN NEXT throws_ok('SELECT request_guard.enforce_privileged_session_v1()', 'PT403', 'support_access_view_only', 'the request guard enforces it');
   PERFORM pg_temp.act_as(admin);
   RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'users without a session are not affected');
+  PERFORM pg_temp.act_as(driver);
+  PERFORM set_config('request.path', '/rpc/auth_get_active_role_v1', true);
+  RETURN NEXT lives_ok('SELECT request_guard.enforce_privileged_session_v1()', 'a driver may ask for their own role');
+  RETURN NEXT lives_ok('SELECT * FROM api.auth_get_active_role_v1()', 'and gets an answer');
   PERFORM set_config('request.method', '', true), set_config('request.path', '', true);
   PERFORM pg_temp.act_as(staff);
   RETURN NEXT throws_ok(format('INSERT INTO storage.objects (bucket_id, name, owner) VALUES (''fieldops-evidence'', %L, %L)', acme || '/designer/a.png', staff),

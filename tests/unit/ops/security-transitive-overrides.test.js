@@ -141,4 +141,15 @@ describe('security transitive overrides', () => {
     }
   });
 
+
+  // domutils 4 dropped exports that css-select 4-5 and htmlparser2 6 call, so its parents move instead.
+  test('every domutils consumer moves to a parent that supports the patched release', () => {
+    const { overrides } = readJson('package.json');
+    const versions = lockVersions(readJson('package-lock.json'), 'domutils');
+    expect(overrides['css-select']).toBe('7.0.0');
+    expect(overrides.htmlparser2).toBe('12.0.0');
+    expect(overrides).not.toHaveProperty('domutils');
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.every(({ version }) => semver.gte(version, '4.1.0'))).toBe(true);
+  });
 });

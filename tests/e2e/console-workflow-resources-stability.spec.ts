@@ -33,7 +33,6 @@ test.describe("console workflow resources stability", () => {
   });
 
   test("workflow surfaces do not crash with hook ordering errors", async ({ page }) => {
-    test.setTimeout(180_000);
     if (!demoContext.available) {
       test.skip(true, demoContext.reason ?? "Demo accounts missing.");
     }

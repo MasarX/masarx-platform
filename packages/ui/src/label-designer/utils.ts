@@ -43,7 +43,7 @@ export function safeObject(value: unknown): Record<string, unknown> {
 export function parseDraftRows(value: unknown): DraftRow[] {
   if (!Array.isArray(value)) return [];
   return value
-    .map((row) => {
+    .map((row): DraftRow | null => {
       const record = safeObject(row);
       const id = asText(record.id);
       const scopeType = asText(record.scope_type) as ScopeType;
@@ -59,6 +59,7 @@ export function parseDraftRows(value: unknown): DraftRow[] {
         status: asText(record.status) || "draft",
         updated_at: asText(record.updated_at) || null,
         published_at: asText(record.published_at) || null,
+        superseded_at: asText(record.superseded_at) || null,
       };
     })
     .filter((row): row is DraftRow => Boolean(row));

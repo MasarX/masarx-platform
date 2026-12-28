@@ -17,7 +17,6 @@ test.describe("console UI stability", () => {
   );
 
   test("super admin can open table panels without runtime errors", async ({ page }) => {
-    test.setTimeout(300_000);
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }

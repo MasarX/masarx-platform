@@ -66,7 +66,7 @@ describe('lint-capabilities script', () => {
     }
     expect(code, diagnostic).toBe(0);
     expect(stdout).toMatch(/All capabilities aligned/);
-  }, 20000);
+  });
 
   it('exits 1 with stderr listing the bogus key when FE registers a string the backend never declares', () => {
     // Synthetic FE registry with a deliberately invented capability that

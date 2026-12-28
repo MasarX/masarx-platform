@@ -123,7 +123,6 @@ for (const config of appConfigs) {
     test(`${config.label} bulk actions show missing capability reason`, async ({
       page,
     }) => {
-      test.setTimeout(600_000);
       let candidate:
         | {
             user: { email: string; scope_type?: string };

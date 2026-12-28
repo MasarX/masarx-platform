@@ -8,12 +8,19 @@ const serviceKey = readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]) 
 
 Deno.serve((req: Request) => handleAndroidIntegrityIngress(req, async (token: string) => {
   if (!url || !anonKey || !serviceKey) throw new Error("Android integrity service unavailable");
-  const response = await integrityFetch(`${url}/auth/v1/user`, {
-    headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
-  });
-  if (response.status === 401 || response.status === 403) return null;
-  if (!response.ok) throw new Error("Session lookup unavailable");
-  return (await response.json()).id;
+  const headers = { apikey: anonKey, Authorization: `Bearer ${token}` };
+  const [user, session] = await Promise.all([
+    integrityFetch(`${url}/auth/v1/user`, { headers }),
+    // The database refuses a session that ended, needs a second factor or may only view. Every FieldOps account may ask this.
+    integrityFetch(`${url}/rest/v1/rpc/auth_get_active_role_v1`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", "Content-Profile": "api" },
+      body: "{}",
+    }),
+  ]);
+  if ([user, session].some(({ status }) => status === 401 || status === 403)) return null;
+  if (!user.ok || !session.ok) throw new Error("Session lookup unavailable");
+  return (await user.json()).id;
 }, async (body: Record<string, unknown>) => {
   const response = await integrityFetch(`${url}/functions/v1/fieldops-android-integrity-verify`, {
     method: "POST",
