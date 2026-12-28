@@ -104,3 +104,34 @@ describe('Import studio file type error in Arabic', () => {
     expect(within(error).getByText(/^نوع الملف \.txt غير مقبول لاستيراد shipments\. الصيغ المقبولة: /)).toBeInTheDocument();
   });
 });
+
+describe.each([
+  {
+    locale: 'en' as const,
+    uploadButton: 'Upload file',
+    fileInput: 'CSV/XLS/XLSX file',
+    prepareButton: 'Prepare file',
+    refused: 'Only MasarX staff can import this kind of record. Choose another one.',
+  },
+  {
+    locale: 'ar' as const,
+    uploadButton: 'رفع ملف',
+    fileInput: 'ملف CSV/XLS/XLSX',
+    prepareButton: 'تجهيز الملف',
+    refused: 'هذا النوع من السجلات يستورده فريق مسار إكس فقط. اختر نوعًا آخر.',
+  },
+])('Import studio refusal ($locale)', (c) => {
+  it('says in the app language why this kind of record cannot be imported', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'resource_import_studio_prepare_v1').mockRejectedValue(
+      new Error('tabular_import_prepare_v1 shipments cannot be imported here: only platform staff can import it'),
+    );
+    renderWithProviders(<ImportsModule />, { locale: c.locale, capabilities: CAPS });
+
+    await user.click(await screen.findByRole('button', { name: c.uploadButton }));
+    await user.upload(await screen.findByLabelText(c.fileInput), importFile('shipments.csv', 64));
+    await user.click(screen.getByRole('button', { name: c.prepareButton }));
+
+    expect(within(await screen.findByTestId('resource-import-studio-error')).getByText(c.refused)).toBeInTheDocument();
+  });
+});
