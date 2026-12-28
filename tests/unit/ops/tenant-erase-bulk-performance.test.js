@@ -120,6 +120,7 @@ function script() {
     -- The stored files and the owner of a run have their own coverage on the full schema.
     CREATE FUNCTION public.tenant_stored_files_v1(uuid, integer) RETURNS jsonb LANGUAGE sql AS 'SELECT NULL::jsonb';
     CREATE FUNCTION public.workflow_run_organization_v1(jsonb, uuid) RETURNS text LANGUAGE sql AS $$ SELECT $1 ->> 'organization_id' $$;
+    CREATE FUNCTION public.resolve_workflow_context_org_id(jsonb, uuid) RETURNS uuid LANGUAGE sql AS $$ SELECT ($1 ->> 'organization_id')::uuid $$;
     ${definitions.organization_lifecycle}
     ${names.map(name => definitions[name]).join('\n')}
 

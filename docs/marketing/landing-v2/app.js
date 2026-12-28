@@ -1066,7 +1066,11 @@
       } else {
         // Definite rejection: editable corrections must create a new payload, not replay old bytes.
         driverDocumentsPending = false; driverDocumentsRetry = ''; driverDocumentsPayload = null;
-        setDriverDocumentsStatus('driver_documents_failed');
+        setDriverDocumentsStatus(
+          data?.error?.code === 'unsupported_document_file_type'
+            ? 'driver_documents_unsupported_type'
+            : 'driver_documents_failed'
+        );
       }
     } catch {
       if (stillCurrent()) setDriverDocumentsStatus(driverDocumentsPending ? 'driver_documents_pending' : 'driver_documents_failed');

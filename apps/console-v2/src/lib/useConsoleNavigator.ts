@@ -5,6 +5,7 @@ import {
   resolveLegacyHashNavigation,
   type ConsoleNavigationTarget,
 } from './legacy-hash-navigation';
+import { normalizeSafeSameOriginHref } from './safe-url';
 
 function applyBrowserHistoryTarget(target: ConsoleNavigationTarget) {
   window.history.pushState(null, '', consoleTargetHref(target));
@@ -18,7 +19,8 @@ export function useConsoleNavigator() {
     (href: string) => {
       const target = resolveLegacyHashNavigation(href);
       if (!target) {
-        window.location.assign(href);
+        const safeFallback = normalizeSafeSameOriginHref(href);
+        if (safeFallback) window.location.assign(safeFallback);
         return;
       }
 

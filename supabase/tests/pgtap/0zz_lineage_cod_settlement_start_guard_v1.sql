@@ -147,7 +147,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',actor,'role','authenticated')::text,TRUE);
   RETURN NEXT throws_ok(format('SELECT public.start_workflow_run(%L::uuid,%L::jsonb)',template,input||jsonb_build_object('organization_id',foreign_org)),
-    '42501','COD settlement organization is outside caller scope','a foreign-organization identity is denied before any business lookup');
+    '42501','workflow_run_organization_mismatch','a foreign-organization identity is denied before any business lookup');
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L::uuid,%L::jsonb,TRUE)',template,input||jsonb_build_object('organization_id',foreign_org)),
     '22023','COD driver-shift start requires a valid organization, subject and time window','wrapped payload cannot contradict its authenticated outer organization');

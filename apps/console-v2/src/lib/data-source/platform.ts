@@ -53,6 +53,7 @@ import {
 import { hostedInviteRedirect } from '../hosted-redirect';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
+import { normalizeSafeExternalResourceUrl } from '../safe-url';
 import { asNonEmptyString, type ResourceRow } from './shared';
 import type { UiOnboardingReadiness } from '../../types/domain';
 
@@ -616,7 +617,7 @@ export async function ui_get_organization_logo_url_v1(organizationId: string): P
   const client = getSupabaseClient();
   if (client) {
     const reply = await invokeOrganizationProfile(client, { action: 'signed_url', organization_id: organizationId });
-    const url = asNonEmptyString(reply.signed_url);
+    const url = normalizeSafeExternalResourceUrl(asNonEmptyString(reply.signed_url));
     if (!url) throw new Error('logo_preview_failed');
     return url;
   }
