@@ -19,8 +19,15 @@ function provenanceMatches(actual, expected, { latestAttempt = process.env.GITHU
   if (latestAttempt !== undefined &&
       (BigInt(expectedAttempt) > BigInt(latestAttempt) || BigInt(actualAttempt) > BigInt(latestAttempt))) return false;
   if (String(actualAttempt) === String(expectedAttempt)) return true;
-  if (latestAttempt === undefined) return false;
-  return BigInt(actualAttempt) > BigInt(expectedAttempt);
+  if (BigInt(actualAttempt) > BigInt(expectedAttempt)) return true;
+  // A partial database PR rerun can reuse successful non-database evidence
+  // from an earlier attempt. Keep the entire provenance object bound to the
+  // active run and permit only an older attempt for selector/unit/UI outputs.
+  return process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true'
+    && process.env.GITHUB_EVENT_NAME === 'pull_request'
+    && process.env.DATABASE_REQUESTED === 'true'
+    && !['database-build', 'database-pgtap'].includes(actualRest.producer_job)
+    && BigInt(actualAttempt) < BigInt(expectedAttempt);
 }
 
 function partitionRowsMatch(actual, expected) {

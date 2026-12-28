@@ -75,6 +75,7 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
 
 const { createHash } = require('node:crypto');
 const { provenanceMatches, verifyPartitions } = require('./shard-completeness.cjs');
+const { isReusedDatabaseArtifact } = require('./database-result.cjs');
 const context = {
   schema: 1, repo: 'example/project', base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),
   tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
@@ -158,6 +159,36 @@ test('accepts a gate rerun and producer rerun at the active attempt', () => {
   } finally {
     if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
     else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
+  }
+});
+
+test('accepts only same-run prior-attempt pgTAP artifacts for a partial PR rerun', () => {
+  const options = { artifact: 'pgtap-summary-3', runId: '123', currentAttempt: 2, allow: true };
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-1/pgtap.json', options), true);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-2/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-999-1/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-0/pgtap.json', options), false);
+  assert.equal(isReusedDatabaseArtifact('pgtap-summary-3-123-1/pgtap.json', { ...options, allow: false }), false);
+});
+
+test('allows prior non-database partition evidence only under the explicit PR rerun policy', () => {
+  const previous = {
+    ALLOW_REUSED_DATABASE_ATTEMPT: process.env.ALLOW_REUSED_DATABASE_ATTEMPT,
+    GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME,
+    DATABASE_REQUESTED: process.env.DATABASE_REQUESTED,
+  };
+  process.env.ALLOW_REUSED_DATABASE_ATTEMPT = 'true';
+  process.env.GITHUB_EVENT_NAME = 'pull_request';
+  process.env.DATABASE_REQUESTED = 'true';
+  try {
+    assert.equal(provenanceMatches({ ...context, run_attempt: '1' }, { ...context, run_attempt: '2' }), true);
+    assert.equal(provenanceMatches({ ...context, run_attempt: '1', producer_job: 'database-pgtap' },
+      { ...context, run_attempt: '2', producer_job: 'database-pgtap' }), false);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 

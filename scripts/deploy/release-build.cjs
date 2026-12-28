@@ -7,6 +7,10 @@ const {
 } = require('node:fs');
 const { resolve, join } = require('node:path');
 const { validatePublicBuildConfig, isHostedRelease } = require('../ops/vercel/validate-build');
+const {
+  buildFieldopsSecurityHeaders,
+  buildStaticSecurityHeaders,
+} = require('../../apps/shared/security-headers.js');
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -90,6 +94,23 @@ function injectPublicConfig(root, surface) {
     else if (surface === 'landing') fail('is missing the Landing Turnstile site key');
   }
   if (replacements.length) replaceInTree(root, replacements);
+}
+
+function materializeConsoleV2Headers(output, fieldops) {
+  const staticHeaders = buildStaticSecurityHeaders().map(({ key, value }) => `  ${key}: ${value}`);
+  const rules = ['/*', ...staticHeaders];
+  if (fieldops) {
+    const options = {
+      supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim(),
+      trustedExternalDataOrigins: process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS ?? '',
+      mapTileOrigins: process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS ?? '',
+    };
+    const headers = buildFieldopsSecurityHeaders(options)
+      .filter(({ key, value }) => !staticHeaders.includes(`  ${key}: ${value}`));
+    rules.push('', '/fieldops/*', '  ! Permissions-Policy', '  ! Cache-Control',
+      ...headers.map(({ key, value }) => `  ${key}: ${value}`));
+  }
+  writeFileSync(join(output, '_headers'), `${rules.join('\n')}\n`);
 }
 
 function verify(root, expectedCommit, expectedSourceDigest, surface) {
@@ -204,6 +225,7 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
       }
     }
     injectPublicConfig(output, surface);
+    materializeConsoleV2Headers(output, process.env.DEPLOY_ENV !== 'stg' && existsSync(join(output, 'fieldops')));
     writeFileSync(join(process.env.RUNNER_TEMP || '/tmp', 'console-v2-wrangler.json'), JSON.stringify(config));
   }
 }
@@ -222,4 +244,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { materialize, surfaces, verify };
+module.exports = { materialize, materializeConsoleV2Headers, surfaces, verify };

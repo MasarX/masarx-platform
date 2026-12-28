@@ -10,6 +10,14 @@ const { validWall } = require('./file-cost.cjs');
 const { verifyShardPartition } = require('./shard-completeness.cjs');
 
 const PGTAP_SHARD_COUNT = 6;
+function isReusedDatabaseArtifact(file, { artifact, runId, currentAttempt, allow = false } = {}) {
+  if (!allow || !artifact || !runId || !Number.isSafeInteger(currentAttempt) || currentAttempt < 2) return false;
+  const producerDir = path.basename(path.dirname(file));
+  const prefix = `${artifact}-${runId}-`;
+  if (!producerDir.startsWith(prefix)) return false;
+  const reusedAttempt = Number(producerDir.slice(prefix.length));
+  return Number.isSafeInteger(reusedAttempt) && reusedAttempt >= 1 && reusedAttempt < currentAttempt;
+}
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
@@ -132,8 +140,12 @@ function main() {
       const artifact = build ? 'backend-summary' : 'pgtap-summary-' + String(row?.shard).split('/')[0];
       // download-artifact flattens a single match. Multiple matches must preserve the producer directory.
       const flat = build && files.length === 1 && file === name;
-      const reused = process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true'
-        && /^\d+-[1-9]\d+$/.test(path.basename(path.dirname(file)));
+      const reused = isReusedDatabaseArtifact(file, {
+        artifact,
+        runId: process.env.GITHUB_RUN_ID,
+        currentAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+        allow: process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true',
+      });
       if (!flat && file !== path.join(artifact + '-' + suffix, name) && !reused) {
         errors.push(`Invalid report artifact: ${file}`);
         return undefined;
@@ -170,4 +182,4 @@ function main() {
   if (!result.ok || errors.length) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { artifactIds, databaseResult, PGTAP_SHARD_COUNT };
+module.exports = { artifactIds, databaseResult, isReusedDatabaseArtifact, PGTAP_SHARD_COUNT };
