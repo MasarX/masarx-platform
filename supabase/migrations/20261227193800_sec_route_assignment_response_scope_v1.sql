@@ -114,6 +114,11 @@ BEGIN
       USING ERRCODE = '23514';
   END IF;
 
+  IF NOT v_is_service AND auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'respond_route_run_assignment_v1 requires authenticated user'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT rr.*
     INTO v_route_run
     FROM public.route_runs rr
@@ -139,11 +144,6 @@ BEGIN
   IF v_assignment.id IS NULL THEN
     RAISE EXCEPTION 'respond_route_run_assignment_v1 route_run % has no assignment to respond to', v_route_run_id
       USING ERRCODE = '23503';
-  END IF;
-
-  IF NOT v_is_service AND auth.uid() IS NULL THEN
-    RAISE EXCEPTION 'respond_route_run_assignment_v1 requires authenticated user'
-      USING ERRCODE = '42501';
   END IF;
 
   v_can_write := public.user_has_resource_capability_v1('routes', 'write', v_scope_type, v_scope_id);

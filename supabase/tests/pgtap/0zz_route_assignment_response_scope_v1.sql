@@ -3,7 +3,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(7);
+SELECT plan(8);
 
 CREATE FUNCTION pg_temp.act_as(p_user UUID) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claim.sub', p_user::text, TRUE),
@@ -55,6 +55,12 @@ BEGIN
   RETURN NEXT is(
     (SELECT assignment_status || ':' || assignment_version FROM public.route_run_assignments WHERE route_run_id = v_run),
     'assigned:1', 'the assignment did not change');
+
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', '', TRUE), set_config('request.jwt.claims', '{}', TRUE);
+  RETURN NEXT throws_ok(
+    format($q$SELECT * FROM public.respond_route_run_assignment_v1(jsonb_build_object('route_run_id', %L, 'response_status', 'acknowledged'))$q$, v_run),
+    '42501', 'respond_route_run_assignment_v1 requires authenticated user',
+    'a call without a signed-in person is refused before the run is looked up');
 
   PERFORM pg_temp.act_as(v_driver);
   SET LOCAL ROLE authenticated;
