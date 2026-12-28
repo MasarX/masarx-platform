@@ -144,7 +144,8 @@
       "statusUnknown": "Not possible at this stage of the delivery.",
       "disabled": "Your delivery company does not offer this change.",
       "other": "Not possible for this shipment right now.",
-      "window": "The time to cancel has passed."
+      "window": "The time to cancel has passed.",
+      "routeFrozen": "The delivery route is final."
     },
     "day": "Day",
     "currentDay": "Planned now",

@@ -1426,4 +1426,127 @@ describe('landing app language routing', () => {
       window.ResizeObserver = originalObserver;
     }
   });
+
+  test.each([
+    ['en', 'http://localhost/', 'http://localhost/drivers/status/', 'http://localhost/drivers/status/SECRET-DRIVER-TOKEN-123', '/drivers/status/'],
+    ['ar', 'http://localhost/ar/', 'http://localhost/ar/drivers/status/', 'http://localhost/ar/drivers/status/SECRET-DRIVER-TOKEN-456', '/ar/drivers/status/'],
+  ])('keeps applicant status token durable in localStorage across home visit, new tab, and reload while scrubbing URL tokens (%s)', async (lang, homeUrl, statusUrl, linkUrl, expectedStatusPath) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    const driverHtml = [
+      '<section id="drivers">',
+      '<form data-driver-status-form><input name="status_token"><button type="submit">Check</button></form>',
+      '<p data-driver-status-lookup></p>',
+      '</section>',
+    ].join('');
+    try {
+      // Row 1: Saved token in localStorage, opens /drivers/status/ -> field filled, token kept, status looked up.
+      loadLandingApp({
+        url: statusUrl,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', 'SAVED-LOCAL-TOKEN');
+        },
+        extraHtml: driverHtml,
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(document.querySelector('input[name="status_token"]').value).toBe('SAVED-LOCAL-TOKEN');
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBe('SAVED-LOCAL-TOKEN');
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ token: 'SAVED-LOCAL-TOKEN' });
+
+      // Row 2: Saved token in localStorage, opens home page -> existing token survives untouched.
+      fetchMock.mockClear();
+      loadLandingApp({
+        url: homeUrl,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', 'SAVED-LOCAL-TOKEN');
+        },
+        extraHtml: driverHtml,
+      });
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBe('SAVED-LOCAL-TOKEN');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Row 3: Opens /drivers/status/<token> -> scrubs URL, persists in localStorage, looks up status.
+      fetchMock.mockClear();
+      loadLandingApp({
+        url: linkUrl,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        extraHtml: driverHtml,
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(`${window.location.pathname}${window.location.search}`).toBe(expectedStatusPath);
+      expect(window.location.href).not.toContain('SECRET-');
+      const savedAfterLink = window.localStorage.getItem('masarx_driver_status_token_v1');
+      expect(savedAfterLink).toMatch(/^SECRET-DRIVER-TOKEN-/);
+
+      // Row 4 & reload: New tab or reload at /drivers/status/ (without token in URL) fills field and looks up status again.
+      fetchMock.mockClear();
+      window.sessionStorage.clear();
+      loadLandingApp({
+        url: statusUrl,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', savedAfterLink);
+        },
+        extraHtml: driverHtml,
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(document.querySelector('input[name="status_token"]').value).toBe(savedAfterLink);
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBe(savedAfterLink);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ token: savedAfterLink });
+    } finally {
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      window.sessionStorage.clear();
+    }
+  });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/?token=SECRET-QUERY-TOKEN&keep=1', '/drivers/status/?keep=1'],
+    ['en', 'http://localhost/drivers/apply/?token=SECRET-APPLY-TOKEN&keep=1', '/drivers/apply/?keep=1'],
+    ['ar', 'http://localhost/ar/drivers/apply/?token=SECRET-AR-APPLY-TOKEN&keep=1', '/ar/drivers/apply/?keep=1'],
+  ])('scrubs ?token= from driver status and apply URLs while preserving other query params (%s, %s)', async (lang, url, expectedPath) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    try {
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        extraHtml: [
+          '<section id="drivers">',
+          '<form data-driver-form><input name="full_name"></form>',
+          '<form data-driver-status-form><input name="status_token"><button type="submit">Check</button></form>',
+          '<p data-driver-status-lookup></p>',
+          '</section>',
+        ].join(''),
+      });
+      if (url.includes('/drivers/status/')) {
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      }
+      expect(`${window.location.pathname}${window.location.search}`).toBe(expectedPath);
+      expect(window.location.href).not.toContain('SECRET-');
+    } finally {
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });
