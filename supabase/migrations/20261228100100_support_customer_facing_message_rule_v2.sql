@@ -319,7 +319,9 @@ DECLARE
   v_digest text;
   v_before jsonb;
   v_after jsonb;
+  v_live jsonb;
   v_added jsonb;
+  v_removed jsonb;
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
@@ -329,25 +331,38 @@ BEGIN
   END IF;
   SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
   SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
-  v_added := jsonb_build_array(jsonb_build_object(
+  SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name), '[]'::jsonb)
+    INTO v_live FROM public.ui_rpc_executor_privilege_plan_v1() p;
+  SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
+    INTO v_added
+    FROM jsonb_array_elements(v_live) entry
+   WHERE NOT v_after @> jsonb_build_array(entry);
+  SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
+    INTO v_removed
+    FROM jsonb_array_elements(v_after) entry
+   WHERE NOT v_live @> jsonb_build_array(entry);
+  IF NOT v_added @> jsonb_build_array(jsonb_build_object(
     'object_kind', 'function',
     'object_id', 'public.support_message_is_customer_facing_v1(text,text)'::regprocedure::oid,
     'privilege', 'EXECUTE',
     'column_name', NULL
-  ));
+  )) THEN
+    RAISE EXCEPTION 'Support customer-facing helper is missing from the privilege plan delta';
+  END IF;
 
   INSERT INTO public.marketplace_review_readback_state_v1(key, value)
   VALUES ('support_customer_facing_message_rule_v2', jsonb_build_object(
     'predecessor_seal', v_seal,
     'plan_before', v_before,
     'plan_after', v_after,
-    'added', v_added
+    'added', v_added,
+    'removed', v_removed
   ));
-  UPDATE public.marketplace_review_readback_state_v1 SET value = (
-    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
-      entry->>'privilege', entry->>'column_name')
-    FROM jsonb_array_elements(value || v_added) entry
-  ) WHERE key IN ('plan_before', 'plan_after');
+  UPDATE public.marketplace_review_readback_state_v1
+     SET value = v_live
+   WHERE key IN ('plan_before', 'plan_after');
 
   IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
         FROM public.ui_rpc_executor_privilege_plan_v1() p)
