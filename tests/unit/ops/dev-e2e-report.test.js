@@ -51,10 +51,9 @@ test.each([
   }
 });
 
-test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
-  expect(workflow.on.push).toBeUndefined();
+test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
   expect(job.needs).toEqual(['console', 'portal']);
-  expect(job['continue-on-error']).toBe(true);
+  expect(job['continue-on-error']).toBeUndefined();
   expect(job.if).toBe("success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
   expect(job.steps[0].with).toMatchObject({
     ref: '${{ github.sha }}',

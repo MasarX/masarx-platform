@@ -381,7 +381,11 @@ function ciCoverage(files, quarantine) {
   ]) {
     step(job, command);
     checkCommand(readJson('package.json').scripts['test:' + kind]);
-    const listJest = (...args) => listJson('npm', ['run', '--silent', 'test:' + kind, '--', '--listTests', '--json', '--runInBand', ...args]);
+    // Invoke Jest directly for inventory. Running through npm also runs the test
+    // pre-hook, which emits sync diagnostics before Jest's JSON and breaks the
+    // machine-readable inventory contract.
+    const listJest = (...args) => listJson(process.execPath, [require.resolve('jest/bin/jest'),
+      '--config', path.resolve('config/tooling', config), '--listTests', '--json', '--runInBand', ...args]);
     const inventory = listJest();
     const coveredFiles = addFiles(covered, inventory);
     if (kind === 'ui:fieldops') {
@@ -546,6 +550,7 @@ function ciCoverage(files, quarantine) {
   addFiles(covered, playwrightFiles(devConfig, {
     ...process.env, CONSOLE_BASE_URL: 'https://console.example.invalid', PORTAL_BASE_URL: 'https://portal.example.invalid',
     E2E_REQUIRE_BASE_URLS: 'true', ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
+    RUNNER_TEMP: os.tmpdir(), GITHUB_STEP_SUMMARY: path.join(os.tmpdir(), 'suite-coverage-summary.md'),
   }));
   covered.add(devConfig);
 

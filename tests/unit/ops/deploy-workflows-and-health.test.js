@@ -95,26 +95,47 @@ describe('Deploy and nightly workflow security and structure', () => {
     },
   );
 
-  test('DEV, staging and release workflows use native GitHub Actions environments, workflow_call promotion and attestation', () => {
+  test('the main train owns promotion while diagnostics and release workflows remain independently gated', () => {
     const nightly = readWorkflow('nightly.yml').doc;
     const deploy = readWorkflow('deploy.yml').doc;
     const deployStg = readWorkflow('deploy-stg.yml').doc;
     const releaseOnTag = readWorkflow('release-on-tag.yml').doc;
+    const main = readWorkflow('main.yml').doc;
 
-    // Tier 3 promotes to DEV via workflow_call (no schedule trigger inside deploy.yml)
+    // Nightly runs diagnostics only. The main train owns DEV and staging promotion.
     expect(nightly.on.schedule).toBeDefined();
     expect(deploy.on.schedule).toBeUndefined();
     expect(deploy.on.workflow_call).toBeDefined();
-    expect(nightly.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(nightly.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
+    expect(nightly.jobs['promote-dev']).toBeUndefined();
+    expect(nightly.jobs['publish-dev-images']).toBeUndefined();
+    expect(main.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
+    expect(main.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
+    expect(main.jobs['promote-stg'].uses).toBe('./.github/workflows/deploy.yml');
+    expect(main.jobs['promote-stg'].with).toMatchObject({ environment: 'stg', mode: 'deploy' });
+    expect(deploy.on.workflow_call.inputs.artifact_run_id).toMatchObject({ type: 'string' });
+    expect(deploy.jobs.database.steps.find(step => step.name === 'Download the release artifact from this run').with)
+      .toMatchObject({ 'github-token': '${{ github.token }}', 'run-id': '${{ inputs.artifact_run_id || github.run_id }}' });
+    expect(deployStg.jobs.admit.outputs).toMatchObject({
+      artifact_run_id: '${{ steps.artifact_run.outputs.run }}',
+      artifact_name: '${{ steps.artifact_verify.outputs.name }}',
+      artifact_sha256: '${{ steps.artifact_verify.outputs.sha256 }}',
+    });
+    expect(deployStg.jobs.admit.steps.find(step => step.id === 'artifact_run').run).toContain('workflows/main.yml/runs?head_sha=$RELEASE_SHA');
+    expect(deployStg.jobs.admit.steps.find(step => step.id === 'artifact_verify').run).toContain('release-manifest.json');
+    expect(deployStg.jobs.deploy.with).toMatchObject({
+      artifact_run_id: '${{ needs.admit.outputs.artifact_run_id }}',
+      artifact_name: '${{ needs.admit.outputs.artifact_name }}',
+      artifact_sha256: '${{ needs.admit.outputs.artifact_sha256 }}',
+    });
 
     const publisher = readWorkflow('dev-container-images.yml').doc;
-    expect(nightly.jobs['publish-dev-images'].uses).toBe('./.github/workflows/dev-container-images.yml');
-    expect(publisher.on.workflow_call).toBeNull();
+    expect(main.jobs['publish-dev-images'].uses).toBe('./.github/workflows/dev-container-images.yml');
+    expect(publisher.on.workflow_call).toBeDefined();
     expect(publisher.jobs.publish.environment).toBe('dev-container-images');
 
-    // Staging and release are tag-push triggered
-    expect(deployStg.on.push.tags).toBeDefined();
+    // Staging is an explicit, admitted dispatch. Release snapshots remain tag-push triggered.
+    expect(deployStg.on.workflow_dispatch).toBeDefined();
+    expect(deployStg.on.push).toBeUndefined();
     expect(deployStg.on.schedule).toBeUndefined();
     expect(releaseOnTag.on.push.tags).toBeDefined();
 

@@ -36,6 +36,9 @@ jobs:
       target: ${{ steps.target.outputs.binding }}
       receipt: ${{ steps.receipt.outputs.id }}
       baseline: ${{ steps.baseline.outputs.sha }}
+      artifact_run_id: ${{ steps.artifact_run.outputs.run }}
+      artifact_name: ${{ steps.artifact_verify.outputs.name }}
+      artifact_sha256: ${{ steps.artifact_verify.outputs.sha256 }}
     env: &stg-db-env
       DEPLOY_ENV: stg
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
@@ -54,6 +57,49 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ONLY: 'true'
         run: bash scripts/deploy/verify-release-tag.sh
+      - name: Resolve the successful main train for the admitted commit
+        id: artifact_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          candidate="$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA&per_page=100" \
+            | jq -er --arg sha "$RELEASE_SHA" '
+              [.[].workflow_runs[]
+                | select(.head_sha == $sha)
+                | select(.event == "push" or .event == "workflow_dispatch")
+                | select(.status == "completed" and .conclusion == "success")
+                | select((.id | tostring | test("^[1-9][0-9]*$")) and (.run_attempt | tostring | test("^[1-9][0-9]*$")))]
+              | max_by(.run_number)
+              | [.id, .run_attempt] | @tsv')"
+          IFS=$'\t' read -r run attempt <<< "$candidate"
+          printf 'run=%s\nattempt=%s\n' "$run" "$attempt" >> "$GITHUB_OUTPUT"
+      - name: Download the admitted immutable release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.artifact_run.outputs.run }}
+          name: release-${{ steps.verify.outputs.sha }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Verify the admitted artifact manifest and digest
+        id: artifact_verify
+        env:
+          RELEASE_SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-artifact"
+          test -s release-manifest.json
+          test -s source.tar.gz
+          test -s SHA256SUMS
+          digest="$(sha256sum source.tar.gz | cut -d' ' -f1)"
+          printf '%s  source.tar.gz\n' "$digest" | cmp SHA256SUMS -
+          jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
+            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest' \
+            release-manifest.json >/dev/null
+          printf 'name=release-%s\nsha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Guard staging database history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,6 +187,9 @@ jobs:
       mode: deploy
       expected_sha: ${{ needs.admit.outputs.sha }}
       stg_database_binding: ${{ needs.admit.outputs.target }}
+      artifact_run_id: ${{ needs.admit.outputs.artifact_run_id }}
+      artifact_name: ${{ needs.admit.outputs.artifact_name }}
+      artifact_sha256: ${{ needs.admit.outputs.artifact_sha256 }}
 
   qualify-landing:
     needs: deploy
