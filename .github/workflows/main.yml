@@ -3267,7 +3267,8 @@ jobs:
       ${{ needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.main-gate.result == 'success' &&
-      needs.build-container-image.result == 'success' }}
+      needs.build-container-image.result == 'success' &&
+      needs.android-sign.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: dev
@@ -3301,8 +3302,10 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID_CONSOLE: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
           VERCEL_PROJECT_ID_PORTAL: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          # Build with fixed runtime markers. Deployment jobs replace these markers after
+          # verifying the archive digest, so the same signed build can serve DEV and STG.
+          NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_runtime_placeholder'
           CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
           CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
@@ -3350,9 +3353,9 @@ jobs:
 
           DEPLOY_ENV=dev GITHUB_REF=refs/heads/main \
             CONSOLE_V2_DEV_ORIGIN="$CONSOLE_V2_DEV_ORIGIN" \
-            SUPABASE_PROJECT_REF="$(printf '%s' "$NEXT_PUBLIC_SUPABASE_URL" | sed -nE 's#https://([a-z]{20})\.supabase\.co/?#\1#p')" \
-            VITE_USE_SEED=false VITE_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
-            VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            SUPABASE_PROJECT_REF="aaaaaaaaaaaaaaaaaaaa" \
+            VITE_USE_SEED=false VITE_SUPABASE_URL="https://aaaaaaaaaaaaaaaaaaaa.supabase.co" \
+            VITE_SUPABASE_ANON_KEY="sb_publishable_runtime_placeholder" \
             node scripts/deploy/console-v2-dev.mjs build
           mkdir -p "$RUNNER_TEMP/console-v2-build/dist"
           cp -a apps/console-v2/dist/. "$RUNNER_TEMP/console-v2-build/dist/"
@@ -3360,13 +3363,13 @@ jobs:
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$release/builds/console-v2.tar.gz" -C "$RUNNER_TEMP/console-v2-build" .
 
-          LANDING_SITE_URL="https://dev.${CLOUDFLARE_PAGES_PROJECT_LANDING}.pages.dev" \
-            LANDING_CONTACT_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/marketing-lead-intake" \
-            LANDING_TENANT_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/tenant-signup-intake" \
-            LANDING_DRIVER_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-signup-intake" \
-            LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-application-status" \
-            LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-application-documents" \
-            LANDING_TRACKING_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/public-shipment-tracking" \
+          LANDING_SITE_URL="https://landing.runtime.invalid" \
+            LANDING_CONTACT_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/marketing-lead-intake" \
+            LANDING_TENANT_SIGNUP_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/tenant-signup-intake" \
+            LANDING_DRIVER_SIGNUP_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/driver-signup-intake" \
+            LANDING_DRIVER_APPLICATION_STATUS_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/driver-application-status" \
+            LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/driver-application-documents" \
+            LANDING_TRACKING_ENDPOINT="https://aaaaaaaaaaaaaaaaaaaa.supabase.co/functions/v1/public-shipment-tracking" \
             npm run build:landing
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$release/builds/landing.tar.gz" -C dist/landing .
@@ -3405,32 +3408,17 @@ jobs:
           fi
           test -x "$apksigner"
       - name: Attach the signed FieldOps mobile artifact for this commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fieldops-android-ci-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mobile-release
+      - name: Verify the signed FieldOps mobile artifact for this commit
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_BUILD_TOOLS: '36.0.0'
         run: |
           set -euo pipefail
-          candidates=
-          for attempt in 1 2 3; do
-            found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fieldops-android-ci-$attempt&per_page=100" | jq -r --arg sha "$GITHUB_SHA" '
-              .artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and
-                .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == $sha) |
-              [.created_at, .id, .name, .workflow_run.id] | @tsv')
-            candidates+="$found"$'\n'
-          done
-          selected=$(sed '/^$/d' <<< "$candidates" | sort -r | head -n1)
-          if [[ -z "$selected" ]]; then
-            echo "::error::No signed FieldOps mobile artifact exists for $GITHUB_SHA. This release is non-promotable; run fieldops-android on main first."
-            exit 1
-          fi
-          IFS=$'\t' read -r _ artifact_id artifact_name source_run <<< "$selected"
-          [[ "$artifact_id" =~ ^[1-9][0-9]*$ && "$artifact_name" =~ ^fieldops-android-ci-[1-9][0-9]*$ && "$source_run" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$source_run/jobs?per_page=100" | jq -e '
-            any(.jobs[]; .name == "FieldOps Android sign" and .conclusion == "success")' > /dev/null
           mobile_release="$RUNNER_TEMP/mobile-release"
-          mkdir -p "$mobile_release"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/fieldops-mobile.zip"
-          unzip -q "$RUNNER_TEMP/fieldops-mobile.zip" -d "$mobile_release"
           apk="$mobile_release/fieldops.apk"
           test_apk="$mobile_release/fieldops-androidTest.apk"
           receipt="$mobile_release/receipt.json"
@@ -3689,12 +3677,14 @@ jobs:
               rm -rf .vercel/output
               mkdir -p .vercel/output
               tar -xzf "release/$archive" -C .vercel/output
+              node scripts/deploy/materialize-runtime-config.cjs "$surface" .vercel/output
               ;;
             console-v2)
               rm -rf "$RUNNER_TEMP/console-v2-release" apps/console-v2/dist
               mkdir -p "$RUNNER_TEMP/console-v2-release" apps/console-v2/dist
               tar -xzf "release/$archive" -C "$RUNNER_TEMP/console-v2-release"
               cp -a "$RUNNER_TEMP/console-v2-release/dist/." apps/console-v2/dist/
+              node scripts/deploy/materialize-runtime-config.cjs console-v2 apps/console-v2/dist
               mkdir -p "$GITHUB_WORKSPACE/apps/console-v2/dist/__deploy"
               printf '%s\n' "$GITHUB_SHA" > "$GITHUB_WORKSPACE/apps/console-v2/dist/__deploy/${DEPLOY_ENV}-build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.txt"
               jq --arg assets "$GITHUB_WORKSPACE/apps/console-v2/dist" \
@@ -3712,6 +3702,8 @@ jobs:
               rm -rf "$RUNNER_TEMP/landing-pages"
               mkdir -p "$RUNNER_TEMP/landing-pages"
               cp -a dist/landing/. "$RUNNER_TEMP/landing-pages/"
+              LANDING_SITE_URL="https://${DEPLOY_ENV}.${CLOUDFLARE_PAGES_PROJECT_LANDING}.pages.dev" \
+                node scripts/deploy/materialize-runtime-config.cjs landing "$RUNNER_TEMP/landing-pages"
               ;;
             *) echo "::error::Unknown release surface $surface"; exit 1 ;;
           esac
@@ -4067,6 +4059,8 @@ jobs:
       STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-console
@@ -4168,6 +4162,8 @@ jobs:
       CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
       CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
@@ -4268,6 +4264,8 @@ jobs:
       STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-portal
@@ -4450,6 +4448,9 @@ jobs:
       STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-landing
@@ -5870,6 +5871,9 @@ jobs:
       STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
       RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id }}
       RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
       RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest }}
@@ -5969,7 +5973,7 @@ jobs:
     steps: *deploy-portal-steps
 
   stg-ingress:
-    needs: [admit, stg-database]
+    needs: [admit, stg-admit, stg-database]
     if: >-
       ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
@@ -6054,7 +6058,7 @@ jobs:
         run: node scripts/ci-hosted/stg-journeys.mjs
 
   stg-summary:
-    needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys]
+    needs: [admit, stg-admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys]
     if: >-
       ${{ always() && needs.admit.outputs.lane == 'train' &&
       needs.stg-database.result != 'skipped' }}
@@ -6334,11 +6338,14 @@ jobs:
 
   android-build:
     name: FieldOps Android build
+    # Build the signed mobile input before the hosted gate. The artifact is only admitted into
+    # the release bundle after main-gate succeeds, while this ordering keeps detox acyclic.
     needs: [admit]
     if: needs.admit.outputs.lane == 'fieldops-android'
     runs-on: ubuntu-24.04
     env:
       ANDROID_BUILD_TOOLS: '36.0.0'
+      ADMITTED_LANE: ${{ needs.admit.outputs.lane }}
     timeout-minutes: 21
     permissions:
       contents: read
@@ -6364,8 +6371,10 @@ jobs:
           commit=$(git rev-parse HEAD)
           tree=$(git rev-parse 'HEAD^{tree}')
           test "$commit" = "$GITHUB_SHA"
-          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh ||
-            bash scripts/ops/mobile/fieldops-apk-bootstrap-gate.sh "$GITHUB_REPOSITORY" "$commit"
+          if [[ "$ADMITTED_LANE" != train ]]; then
+            bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$commit" gh ||
+              bash scripts/ops/mobile/fieldops-apk-bootstrap-gate.sh "$GITHUB_REPOSITORY" "$commit"
+          fi
           printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

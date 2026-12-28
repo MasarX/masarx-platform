@@ -69,11 +69,12 @@ describe('release workflow contract', () => {
     expect(pack.run).toContain('npm run build:landing');
     expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz > SHA256SUMS');
     const mobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Attach the signed FieldOps mobile artifact for this commit');
-    expect(mobile.run).toContain('fieldops-android-ci-');
-    expect(mobile.run).toContain('No signed FieldOps mobile artifact exists');
-    expect(mobile.run).toContain('apksigner');
-    expect(mobile.run).toContain('receipt.json');
-    expect(mobile.run).not.toContain(':app:assembleRelease');
+    expect(mobile.uses).toContain('actions/download-artifact@');
+    expect(mobile.with.name).toContain('fieldops-android-ci-');
+    const verifyMobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Verify the signed FieldOps mobile artifact for this commit');
+    expect(verifyMobile.run).toContain('apksigner');
+    expect(verifyMobile.run).toContain('receipt.json');
+    expect(verifyMobile.run).not.toContain(':app:assembleRelease');
   });
 });
 
