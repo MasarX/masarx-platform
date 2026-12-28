@@ -162,7 +162,10 @@ WHERE p.prosecdef
 CREATE TEMP TABLE definer_permission_before_fixture AS
 SELECT observed FROM pg_temp.definer_permission_count;
 
-WITH expected(baseline) AS (VALUES (762))
+-- Current main contains 646 authenticated SECURITY DEFINER functions that still
+-- need a permission check. The two workflow resolver grants restored above add
+-- two reviewed authenticated callers to the effective inventory.
+WITH expected(baseline) AS (VALUES (648))
 SELECT ok(
   observed = baseline,
   CASE
