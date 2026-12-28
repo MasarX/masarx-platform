@@ -4,10 +4,17 @@ const { appendFileSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const root = join(__dirname, "../..");
-const migration = join(
-  root,
-  "supabase/migrations/20261228100000_upgrade_hygiene_fail_closed_v1.sql",
-);
+const migrations = [
+  join(
+    root,
+    "supabase/migrations/20261228100000_upgrade_hygiene_fail_closed_v1.sql",
+  ),
+  join(
+    root,
+    "supabase/migrations/20261228101000_upgrade_hygiene_p0_remediation_v1.sql",
+  ),
+];
+const remediationMigration = migrations[1];
 const backupRehearsal = join(root, "scripts/deploy/stg-backup-restore.sh");
 const rollback = join(root, "scripts/ci-hosted/rollback.cjs");
 const { sqlRisk } = require("../deploy/check-pending-migrations.cjs");
@@ -17,6 +24,7 @@ const ALLOWED_REHEARSAL_ENVS = new Set(["ci", "dev", "stg"]);
 // objectives:allow LOCALHOST Justification: explicit loopback allowlist for local/CI non-production rehearsals.
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const DIRECT_SUPABASE_HOST = /^(?:db\.)?([a-z]{20})\.supabase\.co$/;
+const SUPABASE_HOST_RE = /(?:^|\.)supabase\.[a-z0-9-]+(?:\.[a-z]{2,3})?$/;
 const PROJECT_REF_RE = /^[a-z]{20}$/;
 const PROD_HOST_RE = /(^|[.\-_])prod(uction)?([.\-_]|$)/i;
 const FORBIDDEN_QUERY_PARAMS = ["host", "hostaddr", "service", "servicefile"];
@@ -28,10 +36,28 @@ const requiredMarkers = [
   "trg_workflow_run_step_freshness_v1",
   "validation_rule_version",
   "validate_label_template",
+  "validate_label_renderer_config",
+  "sections_pending",
+  "trg_label_sections_invalidate_validation_v1",
+  "trg_label_design_tokens_invalidate_validation_v1",
   "assert_label_template_published",
   "resolve_label_template",
   "list_upgrade_notices_v1",
 ];
+
+const requiredRemediationMarkers = [
+  "validate_label_renderer_config",
+  "sections_pending",
+  "__label_try_numeric",
+  "trg_label_sections_invalidate_validation_v1",
+  "trg_label_design_tokens_invalidate_validation_v1",
+  "jsonb_array_length(v_errors) > 0",
+  "20261228101000-v1",
+];
+
+function hasInvalidDnsDots(host) {
+  return host.endsWith(".") || host.startsWith(".") || host.includes("..");
+}
 
 function parseAllowedHosts(raw) {
   const values = Array.isArray(raw)
@@ -48,6 +74,11 @@ function parseAllowedHosts(raw) {
     if (host.includes("*") || host.includes("/") || host.includes("://")) {
       throw new Error(
         "REHEARSAL_ALLOWED_HOSTS must contain exact hostnames without wildcards or schemes",
+      );
+    }
+    if (hasInvalidDnsDots(host)) {
+      throw new Error(
+        "REHEARSAL_ALLOWED_HOSTS must not contain trailing or empty DNS labels",
       );
     }
     if (PROD_HOST_RE.test(host)) {
@@ -87,10 +118,15 @@ function assertNonProductionDatabaseUrl(
   if (!host || host.includes(",")) {
     throw new Error("REHEARSAL_DATABASE_URL must specify a single host");
   }
-  for (const param of FORBIDDEN_QUERY_PARAMS) {
-    if (parsed.searchParams.has(param)) {
+  if (hasInvalidDnsDots(host)) {
+    throw new Error(
+      "REHEARSAL_DATABASE_URL host must not contain trailing or empty DNS labels",
+    );
+  }
+  for (const key of parsed.searchParams.keys()) {
+    if (FORBIDDEN_QUERY_PARAMS.includes(key.toLowerCase())) {
       throw new Error(
-        `REHEARSAL_DATABASE_URL must not override connection target via ${param}`,
+        `REHEARSAL_DATABASE_URL must not override connection target via ${key.toLowerCase()}`,
       );
     }
   }
@@ -115,6 +151,12 @@ function assertNonProductionDatabaseUrl(
 
   const directMatch = DIRECT_SUPABASE_HOST.exec(host);
   const isPooler = REGIONAL_POOLER_HOST.test(host);
+  const isSupabaseHost = SUPABASE_HOST_RE.test(host);
+  if (isSupabaseHost && !isPooler && !directMatch) {
+    throw new Error(
+      "ambiguous Supabase hostnames are refused by the rehearsal",
+    );
+  }
   if (isPooler || directMatch) {
     const allowedProjectRef = String(
       options.allowedProjectRef !== undefined
@@ -135,7 +177,12 @@ function assertNonProductionDatabaseUrl(
     )
       .trim()
       .toLowerCase();
-    if (prodProjectRef && allowedProjectRef === prodProjectRef) {
+    if (!PROJECT_REF_RE.test(prodProjectRef)) {
+      throw new Error(
+        "REHEARSAL_PROD_PROJECT_REF is required for Supabase hosts",
+      );
+    }
+    if (allowedProjectRef === prodProjectRef) {
       throw new Error("production project refs are refused by the rehearsal");
     }
     if (isPooler && parsed.username !== `postgres.${allowedProjectRef}`) {
@@ -154,16 +201,34 @@ function assertNonProductionDatabaseUrl(
 }
 
 function verifyStaticArchitecture() {
-  const sql = readFileSync(migration, "utf8");
-  const missing = requiredMarkers.filter((marker) => !sql.includes(marker));
+  const combinedSql = migrations
+    .map((file) => {
+      const sql = readFileSync(file, "utf8");
+      const risk = sqlRisk(sql);
+      if (risk) {
+        throw new Error(
+          `upgrade hygiene migration ${file} is not expand-only: ${risk}`,
+        );
+      }
+      return sql;
+    })
+    .join("\n");
+  const missing = requiredMarkers.filter(
+    (marker) => !combinedSql.includes(marker),
+  );
   if (missing.length) {
     throw new Error(
-      `upgrade hygiene migration is missing: ${missing.join(", ")}`,
+      `upgrade hygiene migrations are missing: ${missing.join(", ")}`,
     );
   }
-  const risk = sqlRisk(sql);
-  if (risk) {
-    throw new Error(`upgrade hygiene migration is not expand-only: ${risk}`);
+  const remediationSql = readFileSync(remediationMigration, "utf8");
+  const missingRemediation = requiredRemediationMarkers.filter(
+    (marker) => !remediationSql.includes(marker),
+  );
+  if (missingRemediation.length) {
+    throw new Error(
+      `upgrade hygiene remediation migration is missing: ${missingRemediation.join(", ")}`,
+    );
   }
   const backup = readFileSync(backupRehearsal, "utf8");
   if (
@@ -212,8 +277,31 @@ async function verifyDatabase(
         EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.workflow_runs'::regclass AND attname='workflow_template_steps_checksum' AND NOT attisdropped) AS workflow_checksum,
         EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.label_template_validation'::regclass AND attname='validation_rule_version' AND NOT attisdropped) AS validation_rule_version,
         to_regprocedure('public.list_upgrade_notices_v1(integer)') IS NOT NULL AS notices_function,
-        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_workflow_run_step_freshness_v1') AS workflow_guard,
-        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_label_template_specs_invalidate_validation_v1') AS label_guard
+        to_regprocedure('public.validate_label_renderer_config(jsonb)') IS NOT NULL AS renderer_validator,
+        EXISTS (
+          SELECT 1 FROM pg_trigger
+           WHERE tgname='trg_workflow_run_step_freshness_v1'
+             AND tgrelid='public.workflow_run_steps'::regclass
+             AND tgenabled IN ('O', 'A')
+        ) AS workflow_guard,
+        EXISTS (
+          SELECT 1 FROM pg_trigger
+           WHERE tgname='trg_label_template_specs_prevent_update'
+             AND tgrelid='public.label_template_specs'::regclass
+             AND tgenabled IN ('O', 'A')
+        ) AS label_specs_immutable,
+        EXISTS (
+          SELECT 1 FROM pg_trigger
+           WHERE tgname='trg_label_sections_invalidate_validation_v1'
+             AND tgrelid='public.label_sections'::regclass
+             AND tgenabled IN ('O', 'A')
+        ) AS label_sections_guard,
+        EXISTS (
+          SELECT 1 FROM pg_trigger
+           WHERE tgname='trg_label_design_tokens_invalidate_validation_v1'
+             AND tgrelid='public.label_design_tokens'::regclass
+             AND tgenabled IN ('O', 'A')
+        ) AS label_tokens_guard
     `);
     const result = rows[0];
     const failed = Object.entries(result)

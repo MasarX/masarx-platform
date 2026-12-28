@@ -103,7 +103,11 @@ SELECT set_config(
 SET LOCAL ROLE authenticated;
 
 -- All registry assertions use the same authenticated context and unchanged settings.
-SELECT set_config('test.run_directory_registry', public.ui_read_registry_v1()::text, true);
+DO $$
+BEGIN
+  PERFORM set_config('test.run_directory_registry', public.ui_read_registry_v1()::text, true);
+END;
+$$;
 
 SELECT ok(
   EXISTS (

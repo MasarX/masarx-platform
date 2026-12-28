@@ -5,6 +5,7 @@ const {
 
 const SYNTHETIC_NON_PROD_REF = "abcdefghijklmnopqrst";
 const SYNTHETIC_OTHER_REF = "zyxwvutsrqponmlkjihg";
+const SYNTHETIC_PROD_REF = "pqrstuvwxyzabcdefghi";
 
 test("static rehearsal proves the backup, rollback and upgrade guard paths are wired", () => {
   expect(verifyStaticArchitecture()).toEqual({
@@ -31,6 +32,7 @@ test.each([
     {
       allowedHosts: "aws-0-eu-central-1.pooler.supabase.com",
       allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
     },
   ],
   [
@@ -40,6 +42,7 @@ test.each([
     {
       allowedHosts: `db.${SYNTHETIC_NON_PROD_REF}.supabase.co`,
       allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
     },
   ],
 ])(
@@ -77,6 +80,42 @@ test.each([
     /without wildcards/,
   ],
   [
+    "trailing-dot-loopback-host-refused",
+    "postgres://localhost./masarx",
+    "ci",
+    {},
+    /trailing or empty DNS labels/,
+  ],
+  [
+    "trailing-dot-supabase-direct-host-refused",
+    `postgresql://postgres@db.${SYNTHETIC_NON_PROD_REF}.supabase.co.:5432/postgres`,
+    "dev",
+    {
+      allowedHosts: `db.${SYNTHETIC_NON_PROD_REF}.supabase.co.`,
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
+    /trailing or empty DNS labels/,
+  ],
+  [
+    "trailing-dot-supabase-pooler-host-refused",
+    `postgresql://postgres.${SYNTHETIC_NON_PROD_REF}@aws-0-eu-central-1.pooler.supabase.com.:5432/postgres`,
+    "stg",
+    {
+      allowedHosts: "aws-0-eu-central-1.pooler.supabase.com.",
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
+    /trailing or empty DNS labels/,
+  ],
+  [
+    "trailing-dot-in-allowlist-refused",
+    "postgresql://db.stg.example.test/masarx",
+    "stg",
+    { allowedHosts: "db.stg.example.test." },
+    /trailing or empty DNS labels/,
+  ],
+  [
     "production-host-refused-even-if-allowlisted",
     "postgres://db.production.example/masarx",
     "stg",
@@ -87,8 +126,75 @@ test.each([
     "supabase-pooler-missing-project-ref",
     `postgresql://postgres.${SYNTHETIC_NON_PROD_REF}@aws-0-eu-central-1.pooler.supabase.com:5432/postgres`,
     "stg",
-    { allowedHosts: "aws-0-eu-central-1.pooler.supabase.com" },
+    {
+      allowedHosts: "aws-0-eu-central-1.pooler.supabase.com",
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
     /REHEARSAL_ALLOWED_PROJECT_REF is required/,
+  ],
+  [
+    "supabase-pooler-missing-prod-project-ref",
+    `postgresql://postgres.${SYNTHETIC_NON_PROD_REF}@aws-0-eu-central-1.pooler.supabase.com:5432/postgres`,
+    "stg",
+    {
+      allowedHosts: "aws-0-eu-central-1.pooler.supabase.com",
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+    },
+    /REHEARSAL_PROD_PROJECT_REF is required/,
+  ],
+  [
+    "supabase-direct-missing-prod-project-ref",
+    `postgresql://postgres@db.${SYNTHETIC_NON_PROD_REF}.supabase.co:5432/postgres`,
+    "dev",
+    {
+      allowedHosts: `db.${SYNTHETIC_NON_PROD_REF}.supabase.co`,
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+    },
+    /REHEARSAL_PROD_PROJECT_REF is required/,
+  ],
+  [
+    "supabase-direct-invalid-prod-project-ref",
+    `postgresql://postgres@db.${SYNTHETIC_NON_PROD_REF}.supabase.co:5432/postgres`,
+    "dev",
+    {
+      allowedHosts: `db.${SYNTHETIC_NON_PROD_REF}.supabase.co`,
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: "invalid-ref",
+    },
+    /REHEARSAL_PROD_PROJECT_REF is required/,
+  ],
+  [
+    "ambiguous-supabase-pooler-host-refused",
+    `postgresql://postgres.${SYNTHETIC_NON_PROD_REF}@custom.pooler.supabase.com:5432/postgres`,
+    "stg",
+    {
+      allowedHosts: "custom.pooler.supabase.com",
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
+    /ambiguous Supabase hostnames are refused/,
+  ],
+  [
+    "ambiguous-supabase-replica-host-refused",
+    `postgresql://postgres@replica.${SYNTHETIC_NON_PROD_REF}.supabase.co:5432/postgres`,
+    "stg",
+    {
+      allowedHosts: `replica.${SYNTHETIC_NON_PROD_REF}.supabase.co`,
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
+    /ambiguous Supabase hostnames are refused/,
+  ],
+  [
+    "ambiguous-supabase-alt-tld-host-refused",
+    `postgresql://postgres@db.${SYNTHETIC_NON_PROD_REF}.supabase.net:5432/postgres`,
+    "stg",
+    {
+      allowedHosts: `db.${SYNTHETIC_NON_PROD_REF}.supabase.net`,
+      allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
+    },
+    /ambiguous Supabase hostnames are refused/,
   ],
   [
     "supabase-pooler-mismatched-project-ref",
@@ -97,6 +203,7 @@ test.each([
     {
       allowedHosts: "aws-0-eu-central-1.pooler.supabase.com",
       allowedProjectRef: SYNTHETIC_NON_PROD_REF,
+      prodProjectRef: SYNTHETIC_PROD_REF,
     },
     /username must match/,
   ],
