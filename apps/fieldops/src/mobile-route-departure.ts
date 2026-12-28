@@ -73,6 +73,37 @@ export async function enqueueRouteDeparture(
 export function routeDepartureRequestState(entry: OutboxEntry | null | undefined) {
   return !entry ? "none" : entry.status === "dead" ? "blocked" : "pending";
 }
+const REVOKED_SESSION_AUTH_CODES = new Set([
+  "pt401",
+  "session_not_found",
+  "session_expired",
+  "session_revoked",
+  "refresh_token_not_found",
+]);
+
+function asRevokedSessionError(error: unknown): unknown {
+  if (!error || typeof error !== "object") return error;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code !== "string" || !REVOKED_SESSION_AUTH_CODES.has(code.trim().toLowerCase())) {
+    return error;
+  }
+  if (code === "PT401") return error;
+  const message = error instanceof Error
+    ? error.message
+    : typeof (error as { message?: unknown }).message === "string"
+      ? (error as { message: string }).message
+      : "Auth session revoked";
+  return Object.assign(new Error(message), { code: "PT401", status: 401, cause: error });
+}
+
+function isAuthSessionMissing(error: unknown): boolean {
+  return Boolean(
+    error &&
+      typeof error === "object" &&
+      (error as { name?: unknown }).name === "AuthSessionMissingError",
+  );
+}
+
 export function createRouteDepartureExecutor(
   client: ReturnType<typeof createMobileClient>, execute: RpcExecutor,
   executeBound: (executor: RpcExecutor, args: Record<string, unknown>) => Promise<unknown> =
@@ -82,15 +113,14 @@ export function createRouteDepartureExecutor(
     if (rpc !== ROUTE_DEPARTURE_RPC) return execute(rpc, args, transport);
     if (transport !== "rpc") throw new Error("Departure requires canonical RPC transport.");
     const { context, input } = departureArgs(args);
-    const user = await boundedCompletionRead(() => client.auth.getUser());
-    if (user.error) throw user.error;
-    if (user.data.user?.id !== context.actor) throw new Error("Departure account changed.");
     const sessionResult = await boundedCompletionRead(() => client.auth.getSession());
-    if (sessionResult.error) throw sessionResult.error;
+    if (sessionResult.error) throw asRevokedSessionError(sessionResult.error);
     const session = sessionResult.data.session;
     if (session?.user.id !== context.actor || !session.access_token)
       throw new Error("Departure session is unavailable.");
     const token = session.access_token;
+    // Check scope via PostgREST before GoTrue getUser() so a server-revoked session raises PT401
+    // (requeuing the departure instead of marking it dead) and triggers revocation cleanup.
     // Both reads and mutation reuse genuine transport-error classification under the verified token.
     const bound = (signal?: AbortSignal) => createSupabaseExecutor({ rpc: (name: string, payload: Record<string, unknown>) => {
       const request = client.schema("api").rpc(name, payload).setHeader("Authorization", `Bearer ${token}`);
@@ -99,8 +129,27 @@ export function createRouteDepartureExecutor(
     const me = await boundedCompletionRead(signal => bound(signal)("ui_me_v1", {}, "rpc"));
     const verified = completionScopeFromMe(me, context.actor);
     if (!verified || verified.scope !== context.scope) throw new Error("Departure scope changed.");
+    const user = await boundedCompletionRead(() => client.auth.getUser());
+    if (user.error) {
+      const normalized = asRevokedSessionError(user.error);
+      if (normalized !== user.error) throw normalized;
+      if (isAuthSessionMissing(user.error)) {
+        // auth-js turns GoTrue's 403 session_not_found into AuthSessionMissingError and clears
+        // the local session. Only treat that as PT401 when the session we just held is now gone.
+        const after = await boundedCompletionRead(() => client.auth.getSession()).catch(() => null);
+        if (after && !after.error && after.data.session === null) {
+          throw Object.assign(new Error("Auth session revoked"), {
+            code: "PT401",
+            status: 401,
+            cause: user.error,
+          });
+        }
+      }
+      throw user.error;
+    }
+    if (user.data.user?.id !== context.actor) throw new Error("Departure account changed.");
     const current = await boundedCompletionRead(() => client.auth.getSession());
-    if (current.error) throw current.error;
+    if (current.error) throw asRevokedSessionError(current.error);
     if (current.data.session?.user.id !== context.actor || current.data.session.access_token !== token)
       throw new Error("Departure session changed before dispatch.");
     return executeBound(bound(), { p_input: input });
