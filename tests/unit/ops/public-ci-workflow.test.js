@@ -13,6 +13,7 @@ const {
 } = require('../../../scripts/ci-hosted/hosted-workflow-budget.cjs');
 const { PGTAP_SHARD_COUNT } = require('../../../scripts/ci-hosted/database-result.cjs');
 const { select, selectConsoleV2Vitest } = require('../../../scripts/ci-hosted/changes.cjs');
+const { selectGateUnitTests } = require('../../../scripts/ci-hosted/gate-unit-tests.cjs');
 
 const {
   body, browserEvent, checkout, coldBuildEvent, databaseCheckoutCondition, downloadArtifact, fullEvent, fullJobs,
@@ -1081,21 +1082,52 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
   });
 
-  test('selects only affected pure unit tests and avoids unrelated config-only fixtures', () => {
-    const gate = readWorkflow('ci-gate.yml').jobs['ci-gate'];
-    const changes = gate.steps.find(step => step.id === 'changes');
-    const selected = gate.steps.find(step => step.name === 'Run selected pure in-memory unit tests');
-    const full = gate.steps.find(step => step.name === 'Run full pure in-memory unit suite');
-    const summary = gate.steps.find(step => step.name === 'Summarize unit test selection');
-    expect(changes.run).toContain("printf 'unit_full=%s\\n' \"$unit_full\" >> \"$GITHUB_OUTPUT\"");
-    expect(changes.run).toContain('.github/*|config/*|scripts/ci-hosted/*|scripts/ops/ci/*|tests/unit/ops/*workflow*.test.*');
-    expect(selected.if).toBe("steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode == 'tia' && steps.changes.outputs.affected_unit_tests != ''");
-    expect(selected.run).toContain('--maxWorkers=2');
-    expect(selected.run).toContain('--runTestsByPath');
-    expect(full.if).toBe("steps.changes.outputs.unit == 'true' && steps.changes.outputs.tia_mode != 'tia' && steps.changes.outputs.unit_full == 'true'");
-    expect(full.run).toContain('--maxWorkers=2');
-    expect(summary.if).toContain("steps.changes.outputs.unit_full != 'true'");
-    expect(summary.run).toContain('workflow/config-only changes do not require pure in-memory unit tests');
+  test('runs either the selected or the full pure unit suite in the PR gate, or reports the skip', () => {
+    const { steps } = readWorkflow('ci-gate.yml').jobs['ci-gate'];
+    const named = name => steps.find(step => step.name === name);
+    const selected = named('Run selected pure in-memory unit tests');
+    const full = named('Run full pure in-memory unit suite');
+    const skipped = named('Summarize skipped unit tests');
+    expect(steps.find(step => step.id === 'changes').run)
+      .toContain('gate=$(node scripts/ci-hosted/gate-unit-tests.cjs "$base" <<< "$selected")');
+    expect(selected.run).toContain('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath');
+    expect(full.run).toBe('npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
+    const runs = (step, outputs) => runInNewContext(step.if, { steps: { changes: { outputs } } });
+    for (const unit of ['true', 'false']) {
+      for (const unit_full of ['true', 'false']) {
+        for (const unit_tests of ['', 'tests/unit/a.test.js']) {
+          const outputs = { unit, unit_full, unit_tests };
+          const expected = unit === 'false' ? skipped : unit_full === 'true' ? full : unit_tests ? selected : skipped;
+          expect([selected, full, skipped].filter(step => runs(step, outputs))).toEqual([expected]);
+        }
+      }
+    }
+  });
+
+  test('selects the tests that read a workflow, config or document change without the full suite', () => {
+    const root = path.resolve(workflowDir, '../..');
+    const pick = (files, tiaMode = 'full', affected = '') => selectGateUnitTests(
+      files, { unit: 'true', tia_mode: tiaMode, affected_unit_tests: affected }, { root });
+    const own = 'tests/unit/ops/public-ci-workflow.test.js';
+
+    const gate = pick(['.github/workflows/ci-gate.yml', 'scripts/ci-hosted/selfcheck.cjs', own]);
+    expect(gate.full).toBe(false);
+    // workflow-timeout-limits lists the workflow directory and never names ci-gate.yml.
+    expect(gate.tests).toEqual(expect.arrayContaining([own, 'tests/unit/ops/workflow-timeout-limits.test.js']));
+    expect(pick(['config/edge/functions.json']).tests).toContain('tests/unit/edge/functions-registry.test.js');
+    // The selector calls a document change "nothing affected", but some tests read documents.
+    expect(pick(['DELIVERY.md'], 'tia').tests.length).toBeGreaterThan(0);
+    // Only the tests/unit/e2e folder is left out, not pure tests whose names start with e2e.
+    expect(pick([], 'tia', 'tests/unit/e2e-env.test.ts,tests/unit/e2e/navigation.test.ts').tests)
+      .toEqual(['tests/unit/e2e-env.test.ts']);
+
+    for (const file of ['apps/console/src/a.ts', 'package-lock.json', 'package.json', '.nvmrc', 'tsconfig.base.json',
+      'config/tooling/jest.config.unit.js']) {
+      expect([file, pick(['.github/workflows/ci-gate.yml', file]).full]).toEqual([file, true]);
+    }
+    expect(pick([]).full).toBe(true);
+    expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))
+      .toEqual({ full: false, tests: [], unmatched: [] });
   });
 
   test('binds Auth stack proof scripts to the workflow commit', () => {
