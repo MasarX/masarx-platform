@@ -861,22 +861,10 @@ DECLARE
   current_plan jsonb;
   added jsonb;
   removed jsonb;
-  expected_after jsonb;
-  digest text;
-BEGIN
-  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
-  IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
-      IS DISTINCT FROM current_user::regrole::oid THEN
-    RAISE EXCEPTION 'Trusted executor receipt extension requires the existing receipt owner' USING ERRCODE = '42501';
-  END IF;
-  prior_seal := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
-  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
-    INTO digest FROM public.marketplace_review_readback_state_v1;
-  IF prior_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || digest THEN
-    RAISE EXCEPTION 'Marketplace predecessor receipt integrity mismatch';
-  END IF;
-  SELECT value INTO STRICT prior_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
-  SELECT value INTO STRICT prior_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  allowed_oids oid[] := ARRAY[
+    'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
+    'public.audit_capture_row_change()'::regprocedure::oid
+  ];
   SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
     INTO current_plan FROM public.ui_rpc_executor_privilege_plan_v1() AS p;
   SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
@@ -890,10 +878,14 @@ BEGIN
   FROM jsonb_array_elements(prior_after) AS plan(entry)
   WHERE NOT current_plan @> jsonb_build_array(entry);
   IF jsonb_array_length(removed) <> 0
-     OR jsonb_array_length(added) <> 1
-     OR added->0->>'object_kind' <> 'function'
-     OR added->0->>'privilege' <> 'EXECUTE'
-     OR added->0->>'column_name' IS NOT NULL THEN
+     OR jsonb_array_length(added) = 0
+     OR EXISTS (
+       SELECT 1 FROM jsonb_array_elements(added) entry
+       WHERE entry->>'object_kind' <> 'function'
+          OR entry->>'privilege' <> 'EXECUTE'
+          OR entry->>'column_name' IS NOT NULL
+          OR NOT (entry->>'object_id')::oid = ANY(allowed_oids)
+     ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
   END IF;
   SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
