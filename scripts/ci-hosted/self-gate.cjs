@@ -140,12 +140,19 @@ function evaluateSelfGate({
       source: 'trusted_base_selector',
     };
     if (selectivePush) {
+      const pushSelected = {
+        ...selected,
+        // The non-PR main train requires UI inventories and Console V2 coverage even when the
+        // unit selector narrows the Jest lane. Keep those lanes fail-closed and always present.
+        ui: 'true',
+        console_v2_vitest: 'true',
+      };
       const selector = require(changesPath);
       const files = selector.changedPaths(base, (command, args, options) =>
         execFileSync(command, args, { ...options, cwd }));
       if (isCiOnlyChange(files)) {
         return {
-          ...selected,
+          ...pushSelected,
           unit: 'false',
           ui: 'true',
           console_v2_vitest: 'true',
@@ -154,7 +161,7 @@ function evaluateSelfGate({
           source: 'trusted_current_selector_ci_only',
         };
       }
-      return { ...selected, source: 'trusted_current_selector' };
+      return { ...pushSelected, source: 'trusted_current_selector' };
     }
     return selected;
   } catch (err) {

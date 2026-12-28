@@ -102,6 +102,8 @@ test('main push skips pure unit execution for workflow and CI configuration chan
     assert.equal(res.console_v2_vitest, 'true');
     assert.equal(res.tia_mode, 'full');
     assert.equal(res.affected_unit_tests, '');
+    assert.equal(res.ui, 'true');
+    assert.equal(res.console_v2_vitest, 'true');
     assert.equal(res.typecheck, 'true');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -125,6 +127,8 @@ test('main push selects affected unit tests for source changes', () => {
     const res = evaluateSelfGate({ cwd: tmp, event: 'push', runnerTemp: tmp, withTia: true });
     assert.equal(res.source, 'trusted_current_selector');
     assert.equal(res.unit, 'true');
+    assert.equal(res.ui, 'true');
+    assert.equal(res.console_v2_vitest, 'true');
     assert.equal(res.tia_mode, 'tia');
     assert.equal(res.affected_unit_tests, 'tests/unit/calc.test.js');
   } finally {

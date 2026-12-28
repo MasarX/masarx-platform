@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [surface, rootArg] = process.argv.slice(2);
+const root = path.resolve(rootArg || process.cwd());
+const replacements = new Map([
+  ['https://aaaaaaaaaaaaaaaaaaaa.supabase.co', String(process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()],
+  ['sb_publishable_runtime_placeholder', String(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()],
+]);
+if (surface === 'landing') {
+  replacements.set('https://landing.runtime.invalid', String(process.env.LANDING_SITE_URL || '').trim());
+}
+
+for (const [marker, value] of replacements) {
+  if (!value) throw new Error(`Missing runtime configuration for ${surface}: ${marker}`);
+  if (/^https:\/\//.test(marker) && !/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(value)) {
+    throw new Error(`Invalid runtime URL for ${surface}`);
+  }
+}
+
+const ignored = new Set(['.git']);
+const files = [];
+function walk(directory) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (ignored.has(entry.name)) continue;
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) walk(file);
+    else if (entry.isFile()) files.push(file);
+  }
+}
+walk(root);
+
+let replacementsMade = 0;
+for (const file of files) {
+  const before = fs.readFileSync(file);
+  let after = before;
+  for (const [marker, value] of replacements) {
+    const markerBytes = Buffer.from(marker);
+    const valueBytes = Buffer.from(value);
+    let offset = 0;
+    while ((offset = after.indexOf(markerBytes, offset)) !== -1) {
+      after = Buffer.concat([after.subarray(0, offset), valueBytes, after.subarray(offset + markerBytes.length)]);
+      offset += valueBytes.length;
+      replacementsMade += 1;
+    }
+  }
+  if (!after.equals(before)) fs.writeFileSync(file, after);
+}
+
+if (!replacementsMade) throw new Error(`No runtime markers found in ${surface} archive at ${root}`);
+process.stdout.write(`Materialized ${replacementsMade} runtime markers for ${surface}.\n`);
