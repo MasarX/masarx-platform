@@ -69,6 +69,10 @@ test.describe("portal section preferences", () => {
         page, basePath, authTestId: "portal-auth-required", email: secondaryUser.email,
         password: demoContext.password ?? "", scopeType: secondaryUser.scope_type ?? null,
       });
+      await page.goto(`${basePath}/overview`, {
+        waitUntil: "domcontentloaded",
+        timeout: 20_000,
+      });
       await waitForDashboardHealthReady(page, "portal", secondaryUser.email);
       await assertSingleAppShellSidebar(page, "portal");
       await expect(healthContent).toHaveCount(1);
