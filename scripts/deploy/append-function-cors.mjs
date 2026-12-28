@@ -13,6 +13,8 @@ const allowedOriginKeys = {
     'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS',
   ],
   PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ['PUBLIC_TRACKING_CORS_ALLOW_ORIGINS'],
+  // Optional extra HTTPS origins for workflow_runs.output_url in ui-resource-download.
+  UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: ['UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
 };
 
 const lines = [];
@@ -24,6 +26,9 @@ for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
     // Leave the secret unset: the receiver then denies cross-origin preflights, and no empty value reaches `secrets set`.
     // shortcut: an origin set by an earlier deploy stays until removed with `secrets unset`; add that step if an environment drops its Console V2 origin.
     counts.push(`${variable}: 0 origin(s)`);
+    continue;
+  }
+  if (!value && variable === 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS') {
     continue;
   }
   if (!value) {

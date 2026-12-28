@@ -310,11 +310,25 @@ async function fetchDriverSignupWithTimeout(
   }
 }
 
-function readErrorMessage(status: number, body: JsonRecord): string {
+export type MobileV2DriverSignupRequestError = Error & {
+  readonly code: string;
+  readonly status: number;
+};
+
+function createDriverSignupRequestError(status: number, body: JsonRecord): MobileV2DriverSignupRequestError {
   const error = asRecord(body.error);
   const message = trim(error.message);
   const code = trim(error.code);
-  return message || code || `request_failed_${status}`;
+  return Object.assign(new Error(message || code || `request_failed_${status}`), {
+    code,
+    status,
+  });
+}
+
+export function isDriverApplicationRateLimitedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; status?: unknown };
+  return record.status === 429 || record.code === "rate_limited";
 }
 
 function parseSignupResult(body: JsonRecord): MobileV2DriverSignupResult {
@@ -445,7 +459,7 @@ export async function submitMobileV2DriverSignup(input: {
   );
   const body = parseJson(await response.text());
   if (!response.ok || body.ok === false) {
-    throw new Error(readErrorMessage(response.status, body));
+    throw createDriverSignupRequestError(response.status, body);
   }
   const result = parseSignupResult(body);
   // The server gives no status token when the details match an earlier application, and does not say so.
@@ -479,7 +493,7 @@ export async function readMobileV2DriverApplicationStatus(input: {
   );
   const body = parseJson(await response.text());
   if (!response.ok || body.ok === false) {
-    throw new Error(readErrorMessage(response.status, body));
+    throw createDriverSignupRequestError(response.status, body);
   }
   return parseStatusResult(body);
 }

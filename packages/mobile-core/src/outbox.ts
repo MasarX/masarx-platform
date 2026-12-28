@@ -70,6 +70,10 @@ export type OutboxStore = {
   update: (id: string, patch: Partial<OutboxEntry>) => Promise<void>;
   remove: (id: string, expected?: OutboxEntryVersion) => Promise<void>;
   clear: (params?: { status?: OutboxEntryStatus[] }) => Promise<number>;
+  clearIfSynced?: (params?: {
+    keyValueTableName?: string;
+    hasUnsyncedKeyValue?: (key: string, value: unknown) => boolean;
+  }) => Promise<{ preservedUnsyncedWork: boolean }>;
   recoverStaleInFlight?: (params: { olderThanMs: number }) => Promise<number>;
   /** Rejects once the signed-in user is no longer the owner of this store. Checked before each send. */
   assertCurrent?: () => Promise<void>;
