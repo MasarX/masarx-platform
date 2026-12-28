@@ -9382,11 +9382,8 @@ function RouteSurfaceDetailExtensions({
             metadata: {
               channel,
               template_id: templateId ?? null,
-              contact_target: contact.label,
               contact_role: contact.role,
               contact_source: contact.source,
-              customer_name: customerName,
-              phone: contact.phone,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
