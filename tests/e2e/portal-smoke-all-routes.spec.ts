@@ -57,7 +57,6 @@ test.describe("portal smoke -- all routes", () => {
   test("smoke each discovered route", async ({ page }) => {
     const routes = discoveredRoutes ?? [];
     expect(routes.length).toBeGreaterThan(0);
-    test.setTimeout(120_000 + routes.length * 90_000);
 
     for (const fullPath of routes) {
       const label = routeLabel(fullPath, portalBasePath);

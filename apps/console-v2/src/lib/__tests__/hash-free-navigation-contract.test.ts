@@ -37,5 +37,5 @@ describe('Console V2 navigation contract', () => {
     });
 
     expect(violations).toEqual([]);
-  }, 20000);
+  });
 });

@@ -22,6 +22,9 @@ case "$1" in
       *' pg_dump '*)
         [[ $FAIL_STAGE != dump && -f "$RUNNER_TEMP/fixture-ready" ]] || exit 1
         printf 'synthetic dump' ;;
+      *supabase_migrations.schema_migrations*)
+        [[ $FAIL_STAGE != source-inventory ]] || exit 0
+        printf 'migrations|3|%s\\ntables|2|%s\\n' ${'a'.repeat(32)} ${'b'.repeat(32)} ;;
       *pg_catalog.pg_roles*) printf 'CREATE ROLE fixture NOLOGIN;\\n' ;;
       *' pg_restore --list '*)
         [[ $(cat) == 'synthetic dump' && $FAIL_STAGE != inventory ]] || exit 1
@@ -40,6 +43,10 @@ case "$1" in
       *' pg_restore '*)
         cat >/dev/null
         [[ $FAIL_STAGE != restore ]] ;;
+      *supabase_migrations.schema_migrations*)
+        [[ $FAIL_STAGE != restored-inventory ]] || exit 1
+        if [[ $FAIL_STAGE == protection ]]; then tables=${'c'.repeat(32)}; else tables=${'b'.repeat(32)}; fi
+        printf 'migrations|3|%s\\ntables|2|%s\\n' ${'a'.repeat(32)} "$tables" ;;
       *' COPY '*)
         printf '1\\trestore-alpha\\n'
         if [[ $FAIL_STAGE == checksum ]]; then printf '2\\tchanged\\n'; else printf '2\\trestore-beta\\n'; fi ;;
@@ -148,6 +155,7 @@ function runRestoreRehearsalCase(failStage, failure, host = poolerHost, legacyDu
       expect(receipt).toBe(`Staging backup rehearsal failed: ${failure}\n`);
     } else {
       expect(receipt).toContain('Synthetic row count `2`, expected `2`');
+      expect(receipt).toContain('Restored migration history `3` and table protection `2` match the source');
       expect(receipt).toMatch(/expected SHA-256 `([a-f0-9]{64})`, restored `\1`/);
       expect(readFileSync(archive).includes('synthetic dump')).toBe(false);
     }
@@ -164,6 +172,9 @@ test.each([
   ['inventory', 'restore inventory'],
   ['restore', 'database restore'],
   ['checksum', 'restored fixture count or checksum'],
+  ['source-inventory', 'source inventory'],
+  ['restored-inventory', 'restored inventory'],
+  ['protection', 'restored migration history or table protection'],
 ])('runs the isolated synthetic restore with failure at %j', (failStage, failure, host = poolerHost) => {
   runRestoreRehearsalCase(failStage, failure, host, 'false');
 });
