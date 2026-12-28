@@ -114,13 +114,19 @@ function calledMaxParallel(strategy, callInputs) {
 
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
   const weights = {};
+  // Reusable workflows receive each declared input's default when the caller omits it.
+  // Use those defaults while evaluating non-PR call graphs so optional replay inputs do
+  // not make both the cold and replay database producers appear active.
+  const effectiveInputs = callInputs
+    ? Object.fromEntries(Object.entries(callInputs).map(([name, definition]) => [name, definition?.default]))
+    : dispatchInputs;
   for (const [id, job] of Object.entries(jobs)) {
     const condition = conditionText(job.if);
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
     const absent = name => (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
-    if (inputGuardSkips(condition, name => (absent(name) ? null : dispatchInputs[name]))) continue;
+    if (inputGuardSkips(condition, name => (absent(name) ? null : effectiveInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
     if (inputGuard && callInputs && !Object.hasOwn(callInputs, inputGuard[1])) continue;

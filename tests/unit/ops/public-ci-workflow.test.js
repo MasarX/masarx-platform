@@ -357,7 +357,11 @@ describe('public CI workflow contract', () => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_call', 'workflow_dispatch']);
     expect(workflow.on.pull_request).toBeUndefined();
     expect(workflow.on.push).toBeUndefined();
-    expect(workflow.on.workflow_call).toBeNull();
+    expect(workflow.on.workflow_call.inputs).toMatchObject({
+      suites: { type: 'string', default: 'all' },
+      regenerate_visual_baselines: { type: 'boolean', default: false },
+      reuse_database_replay: { type: 'boolean', default: false },
+    });
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
@@ -714,7 +718,6 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.on.workflow_dispatch.inputs.suites).toMatchObject({
       type: 'choice', options: ['all', 'pgtap'], default: 'all',
     });
-    expect(workflow.on.workflow_call?.inputs?.suites).toBeUndefined();
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
       .toBe("${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}");
     const full = ['policy-base', 'database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'build-console',
@@ -1137,6 +1140,12 @@ unzip() { printf 'unpacked\n'; }
     expect(pick(['tests/ui/a.test.tsx'], 'tia').full).toBe(false);
     expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))
       .toEqual({ full: false, tests: [], unmatched: [] });
+    expect(selectGateUnitTests(['apps/console-v2/src/a.tsx'], {
+      unit: 'false', tia_mode: 'full', affected_unit_tests: '',
+    })).toEqual({ full: true, tests: [], unmatched: [] });
+    expect(selectGateUnitTests(['apps/console-v2/src/a.tsx'], {
+      unit: 'true', tia_mode: 'full', affected_unit_tests: 'tests/unit/ops/public-ci-workflow.test.js',
+    })).toEqual({ full: true, tests: [], unmatched: [] });
   });
 
   test('binds Auth stack proof scripts to the workflow commit', () => {
@@ -1185,7 +1194,7 @@ unzip() { printf 'unpacked\n'; }
     const build = workflow.jobs['database-replay-build'];
     const shards = workflow.jobs['database-pgtap'];
     expect(workflow.on.workflow_dispatch.inputs.reuse_database_replay).toMatchObject({ type: 'boolean', default: false });
-    expect(workflow.on.workflow_call?.inputs?.reuse_database_replay).toBeUndefined();
+    expect(workflow.on.workflow_call.inputs.reuse_database_replay).toMatchObject({ type: 'boolean', default: false });
     expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
     expect(coldBuild.if).toBe(coldBuildEvent);
     expect(build.if).toBe(replayEvent);

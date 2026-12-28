@@ -165,7 +165,11 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   }
   expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
   expect(suite.jobs['hosted-ci'].permissions.actions).toBe('read');
-  expect(publicCi.on.workflow_call).toBeNull();
+  expect(publicCi.on.workflow_call.inputs).toMatchObject({
+    suites: { type: 'string', default: 'all' },
+    regenerate_visual_baselines: { type: 'boolean', default: false },
+    reuse_database_replay: { type: 'boolean', default: false },
+  });
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');

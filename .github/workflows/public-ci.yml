@@ -2,6 +2,22 @@ name: ci
 
 'on':
   workflow_call:
+    inputs:
+      suites:
+        description: CI suites to run from a reusable workflow caller
+        type: string
+        required: false
+        default: all
+      regenerate_visual_baselines:
+        description: Regenerate Console V2 visual baseline candidates for Design review
+        type: boolean
+        required: false
+        default: false
+      reuse_database_replay:
+        description: Measure pgTAP shards using the from-zero database build artifact
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       suites:
