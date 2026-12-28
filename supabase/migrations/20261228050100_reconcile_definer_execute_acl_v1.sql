@@ -117,6 +117,9 @@ GRANT EXECUTE ON FUNCTION public.integration_plugin_scope_belongs_org_v1(text,uu
 REVOKE EXECUTE ON FUNCTION public.integration_plugin_source_mapping_config_v1(text,jsonb,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.integration_plugin_source_mapping_config_v1(text,jsonb,jsonb) TO service_role;
 
+REVOKE EXECUTE ON FUNCTION public.invoke_label_renderer(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.invoke_label_renderer(integer) TO service_role;
+
 REVOKE EXECUTE ON FUNCTION public.invoke_label_renderer_print_sync_v1(uuid,uuid,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.invoke_label_renderer_print_sync_v1(uuid,uuid,jsonb) TO service_role;
 

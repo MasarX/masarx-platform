@@ -537,7 +537,6 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.integration_plugin_validate_v1(uuid,jsonb,boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.integration_plugin_versions_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.inventory_movements_enforce_org_match_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
-  ('public.invoke_label_renderer(integer)', '{anon}', 'audit-static: anon lacks public schema USAGE', 'postgres'),
   ('public.is_platform_user()', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.issue_mobile_attestation_challenge_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.label_designer_archive_draft(uuid,text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
