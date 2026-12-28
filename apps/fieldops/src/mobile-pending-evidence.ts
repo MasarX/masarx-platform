@@ -192,8 +192,6 @@ export function createPendingEvidence(store: KeyValueStore) {
         if (!Number.isInteger(maxItems) || maxItems < 1 || records.filter(entry =>
           !(entry.kind === "signature" && record.kind === "signature")).length >= maxItems)
           throw new Error("evidence_limit");
-        if (record.evidenceTag && records.some(entry => entry.evidenceTag === record.evidenceTag))
-          throw new Error("evidence_tag");
         await save(key, [...records, record], epoch);
         return record;
       });

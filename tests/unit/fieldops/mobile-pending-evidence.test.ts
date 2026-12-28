@@ -240,10 +240,11 @@ describe("composer pending evidence lifecycle", () => {
     expect((await evidence.list(scope)).map(row => row.id)).toEqual(["new"]);
   });
 
-  test("duplicate evidence tags fail before network", async () => {
+  test("repeated evidence tags remain stageable for safe retakes", async () => {
     const { evidence } = await fixture();
     await evidence.stage(scope, { ...record("one"), evidenceTag: "front" }, 2);
-    await expect(evidence.stage(scope, { ...record("two"), evidenceTag: "front" }, 2)).rejects.toThrow("evidence_tag");
+    await evidence.stage(scope, { ...record("two"), evidenceTag: "front" }, 2);
+    expect(await evidence.list(scope)).toHaveLength(2);
   });
 
   test("explicit local discard does not call a remote deletion seam", async () => {
