@@ -880,7 +880,6 @@ BEGIN
         WHERE NOT current_plan @> jsonb_build_array(entry)
         ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
   IF jsonb_array_length(removed) <> 0
-     OR jsonb_array_length(added) = 0
      OR EXISTS (
        SELECT 1 FROM jsonb_array_elements(added) entry
        WHERE entry->>'object_kind' <> 'function'
@@ -897,20 +896,22 @@ BEGIN
     RAISE EXCEPTION 'Unexpected executor plan ordering after trusted policy rewrite';
   END IF;
 
-  INSERT INTO public.marketplace_review_readback_state_v1(key, value) VALUES (
-    'trusted_executor_policy_extension_v1',
-    jsonb_build_object('predecessor_seal', prior_seal, 'plan_before', prior_before,
-      'plan_after', prior_after, 'added', added)
-  );
-  UPDATE public.marketplace_review_readback_state_v1 SET value = (
-    SELECT jsonb_agg(entry)
-    FROM (SELECT entry FROM jsonb_array_elements(value || added) AS plan(entry)
-          ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered
-  ) WHERE key IN ('plan_before', 'plan_after');
-  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
-    INTO digest FROM public.marketplace_review_readback_state_v1;
-  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
-    'marketplace_review_readback_state_v1:sha256:' || digest);
+  IF jsonb_array_length(added) > 0 THEN
+    INSERT INTO public.marketplace_review_readback_state_v1(key, value) VALUES (
+      'trusted_executor_policy_extension_v1',
+      jsonb_build_object('predecessor_seal', prior_seal, 'plan_before', prior_before,
+        'plan_after', prior_after, 'added', added)
+    );
+    UPDATE public.marketplace_review_readback_state_v1 SET value = (
+      SELECT jsonb_agg(entry)
+      FROM (SELECT entry FROM jsonb_array_elements(value || added) AS plan(entry)
+            ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered
+    ) WHERE key IN ('plan_before', 'plan_after');
+    SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')),'hex')
+      INTO digest FROM public.marketplace_review_readback_state_v1;
+    EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+      'marketplace_review_readback_state_v1:sha256:' || digest);
+  END IF;
 END;
 $receipt$;
 
