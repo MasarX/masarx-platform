@@ -65,8 +65,8 @@ export function NavigationNext({
   scopeType,
   scopeId,
 }: NavigationNextProps) {
-  const t = createUiTranslator("ui.navigation");
-  const resourceT = createUiTranslator("ui.resourcePage");
+  const t = React.useMemo(() => createUiTranslator("ui.navigation"), []);
+  const resourceT = React.useMemo(() => createUiTranslator("ui.resourcePage"), []);
   const pathname = usePathname();
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const navigationDefaults = uiDefaults.navigation;
@@ -329,6 +329,23 @@ export function NavigationNext({
     },
     [reportNavEvent, toggleSectionCollapsed]
   );
+  const renderNavigationLink = React.useCallback(
+    (
+      item: NavigationItem,
+      options: { className: string; active: boolean; onNavigate?: () => void },
+      content: React.ReactNode,
+    ) => (
+      <Link
+        href={item.href ?? "#"}
+        className={options.className}
+        aria-current={options.active ? "page" : undefined}
+        onClick={options.onNavigate}
+      >
+        {content}
+      </Link>
+    ),
+    [],
+  );
 
   React.useEffect(() => {
     const shortcut = navigationDefaults.toggleShortcut;
@@ -403,16 +420,7 @@ export function NavigationNext({
         basePath={safeBasePath ?? undefined}
         favorites={favorites}
         collapsedSections={collapsedSections}
-        renderLink={(item, options, content) => (
-          <Link
-            href={item.href ?? "#"}
-            className={options.className}
-            aria-current={options.active ? "page" : undefined}
-            onClick={options.onNavigate}
-          >
-            {content}
-          </Link>
-        )}
+        renderLink={renderNavigationLink}
         onToggleSection={handleSectionToggle}
         onToggleFavorite={handleToggleFavorite}
         onNavigate={handleNavigate}
