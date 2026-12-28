@@ -863,7 +863,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   const job = jobs['console-v2'];
   const [guard] = job.steps;
   const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  const build = job.steps.find(step => step.name === 'Materialize the verified immutable Console V2 build');
+  const build = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
   const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
@@ -939,13 +939,17 @@ test.each([
   expect(result.stderr).toBe('');
 });
 
-test('the Next.js Console build binds redirect origins to their own environments', () => {
+test('the immutable Console build is produced once and deploy jobs only materialize it', () => {
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
-  const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
-  expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
-  expect(env.CONSOLE_V2_ORIGIN).toBe(
-    "${{ (env.DEPLOY_ENV == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || (env.DEPLOY_ENV == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || '' }}",
-  );
+  const bundle = jobs['build-bundle'];
+  const bundleBuild = bundle.steps.find(step => step.run?.includes('build_vercel console'));
+  expect(bundleBuild.run).toContain('build_vercel portal');
+  expect(bundleBuild.run).toContain('node scripts/deploy/console-v2-dev.mjs build');
+  for (const id of ['console', 'portal', 'console-v2-stg']) {
+    const job = jobs[id];
+    expect(job.steps.some(step => step.name === 'Materialize the verified immutable release surface')).toBe(true);
+    expect(job.steps.some(step => step.run?.includes('vercel build'))).toBe(false);
+  }
 });
 
 const dispatcherCredentialDiagnostic =
