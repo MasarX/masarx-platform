@@ -33,6 +33,12 @@ export const readEnv = (primary, fallbacks = []) => {
   return "";
 };
 
+// The smoke shortcut answers before authentication, so staging and production ignore a flag left on by mistake.
+export const isEdgeSmokeRequest = (req) =>
+  !["stg", "prod"].includes(readEnv("EDGE_ENVIRONMENT")) &&
+  readEnv("EDGE_SMOKE_ALLOW") === "1" &&
+  req.headers.get("x-smoke-test") === "edge-allow";
+
 // The inbound gateway and the worker's configured gateway can be on different networks.
 export const resolveSupabaseUrl = (configuredUrl) => {
   try {
