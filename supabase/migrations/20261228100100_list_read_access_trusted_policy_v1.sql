@@ -894,9 +894,9 @@ BEGIN
        WHERE entry->>'object_kind' <> 'function'
           OR entry->>'privilege' <> 'EXECUTE'
           OR entry->>'column_name' IS NOT NULL
-          OR ((entry->>'object_id')::oid)::regprocedure::text NOT IN (
-            'public.ui_rpc_request_is_service_v1()',
-            'public.audit_capture_row_change()'
+          OR ((entry->>'object_id')::oid)::regprocedure NOT IN (
+            'public.ui_rpc_request_is_service_v1()'::regprocedure,
+            'public.audit_capture_row_change()'::regprocedure
           )
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
