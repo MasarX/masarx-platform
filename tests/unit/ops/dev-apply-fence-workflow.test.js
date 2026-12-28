@@ -13,7 +13,7 @@ test('DEV database deployment uses one advisory-lock fence for the migration pus
   expect(fence).toBeGreaterThan(-1);
   expect(staging).toBeGreaterThan(fence);
   expect(deploy).toContain('if [[ "$DEPLOY_ENV" == dev ]]; then');
-  expect(deploy).toContain('else\n            "$cli" db push --linked --yes');
+  expect(deploy).toMatch(/else\s+"\$cli" db push --linked --yes/);
   expect(deploy).not.toContain('cron_paused');
   expect(deploy).not.toContain('bash scripts/deploy/pause-dev-cron.sh');
   expect(deploy).not.toContain('bash scripts/deploy/drain-pg-net.sh');
