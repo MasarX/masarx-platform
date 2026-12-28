@@ -10,6 +10,30 @@ function staticResponseHeaders(extra = {}) {
   return headers;
 }
 
+function isConfiguredOrigin(value) {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.origin === value && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function buildHealthResponse(method, env) {
+  const ready = typeof env?.ASSETS?.fetch === 'function'
+    && isConfiguredOrigin(env?.SUPABASE_URL)
+    && typeof env?.NONCE_PLACEHOLDER === 'string'
+    && env.NONCE_PLACEHOLDER.trim().length > 0;
+  return new Response(method === 'HEAD' ? null : JSON.stringify({ ok: ready, service: 'console-v2' }), {
+    status: ready ? 200 : 503,
+    headers: staticResponseHeaders({
+      'Cache-Control': 'no-store',
+      'Content-Type': 'application/json; charset=utf-8',
+    }),
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -21,6 +45,9 @@ export default {
         status: 405,
         headers: staticResponseHeaders({ Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }),
       });
+    }
+    if (url.pathname === '/healthz') {
+      return buildHealthResponse(request.method, env);
     }
 
     const fieldops = env.FIELDOPS_BASE_PATH;

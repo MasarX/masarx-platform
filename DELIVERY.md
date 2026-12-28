@@ -51,19 +51,20 @@ When migrating a scheduled check, move its bounded command and least-privilege p
 
 ### Post-deploy health and rollback
 
-The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job; it blocks the release and does not roll back.
+The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) after every publisher. If a publisher or a health check fails, the job fails and restores every surface it can. Staging runs [`stg-health.cjs`](scripts/deploy/stg-health.cjs) in each publishing job; it blocks the release and does not roll back. For unified multi-surface readiness, fast smoke verification, and automatic rollback (owner-gated in `prod`), use [`post-deploy-verify.cjs`](scripts/deploy/post-deploy-verify.cjs).
 
-| Surface | Health check | Automatic DEV rollback |
+| Surface | Health check | Automatic rollback |
 | --- | --- | --- |
-| Console, Portal | `/` returns a page | Previous Vercel alias |
-| Console V2 | `/` returns a page | Previous Worker version |
+| Console, Portal | `/healthz` returns 200 with `ok: true` (503 if unconfigured); Portal `/` returns a page and Console optionally validates legacy redirect | Previous Vercel alias |
+| Console V2 | `/healthz` returns 200 with `ok: true` (503 if bindings missing) and `/` returns a page | Previous Worker version |
 | Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules |
-| Landing | `/` returns a page | None; use the archive steps below |
+| Landing | `/healthz` returns 200 with `ok: true` and `/` returns a page | Previous Pages production deployment (`prod` only, owner-approved); `dev`/`stg` use archive restore below |
 | Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward |
 
 The job summary lists each surface's rollback outcome:
 
 - `restored`: the previous version is active and passed the same health check. `unchanged`: it was already active.
+- `owner-approval-required`: production rollback was withheld until explicit owner approval (`PROD_ROLLBACK_APPROVED=true`).
 - `restored-unhealthy`, `restored-unverified`, `unavailable` or `failed`: an operator must check that surface.
 
 Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json); no monitor reads them yet. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
