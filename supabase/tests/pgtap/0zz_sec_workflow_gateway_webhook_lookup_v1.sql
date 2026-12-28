@@ -4,10 +4,10 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(58);
 
 CREATE TEMP TABLE wrg(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
-INSERT INTO wrg(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'staff', 'provider_a', 'provider_b', 'source_a', 'source_b', 'reply_a', 'reply_b', 'policy_a', 'policy_b', 'event_a', 'event_b', 'hook_a', 'hook_b', 'message_a', 'message_b', 'cancel_a', 'cancel_b', 'update_a', 'update_b', 'create_a', 'create_b', 'log_b', 'tpl_next', 'missing']);
+INSERT INTO wrg(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'staff', 'provider_a', 'provider_b', 'source_a', 'source_b', 'reply_a', 'reply_b', 'policy_a', 'policy_b', 'event_a', 'event_b', 'hook_a', 'hook_b', 'message_a', 'message_b', 'cancel_a', 'cancel_b', 'update_a', 'update_b', 'create_a', 'create_b', 'log_b', 'tpl_next', 'tpl_create', 'mapping', 'provider_shared', 'wait_a', 'wait_b', 'wait_c', 'wait_d', 'wait_e', 'old_run', 'old_step', 'missing']);
 GRANT SELECT ON wrg TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM wrg WHERE key = $1 $$;
 CREATE FUNCTION pg_temp.act(p_key text) RETURNS void LANGUAGE sql AS $$
@@ -67,9 +67,15 @@ INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) 
 INSERT INTO workflow_template_steps(workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled) VALUES (pg_temp.i('tpl_next'), 1, 'next', 'success', 'context_set_defaults', 'v1', true);
 -- Each tenant has a provider, a carrier source and a message source with one received webhook each, and one gateway request per shipped route.
 INSERT INTO providers(id, organization_id, name, provider_type) SELECT pg_temp.i('provider_' || o), pg_temp.i('org_' || o), 'Provider ' || o, '3pl' FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO providers(id, organization_id, name, provider_type) VALUES (pg_temp.i('provider_shared'), '00000000-0000-0000-0000-000000000000', 'Shared provider ' || pg_temp.i('provider_shared'), '3pl');
+INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) VALUES (pg_temp.i('tpl_create'), 'wrg create', 1, 'active', 'tenant', pg_temp.i('org_a'));
+INSERT INTO workflow_template_steps(workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled) VALUES (pg_temp.i('tpl_create'), 1, 'create', 'success', 'shipment_create', 'v1', true);
+-- The mapping of the messages belongs to this test: a shared one can differ between databases.
+INSERT INTO mapping_configs(id, mapping_type, mapping_key, mapping_config, mapping_version, notes) VALUES (pg_temp.i('mapping'), 'webhook_inbound', 'wrg::' || pg_temp.i('mapping'),
+  '{"transforms": {"communication": {"recipient": ["contacts.0.wa_id", "messages.0.from"], "message_id": ["messages.0.id"], "reply_text": ["messages.0.text.body", "messages.0.button.text"], "correlation_id": ["messages.0.context.id"]}}}', 1, 'pgTAP');
 INSERT INTO webhook_sources(id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, rate_limit_per_hour, enabled, sender_id)
-SELECT pg_temp.i(k.kind || '_' || o), pg_temp.i('org_' || o), 'wrg-' || k.kind || pg_temp.i(k.kind || '_' || o), k.kind, k.provider_type, gen_random_uuid()::text,
-       (SELECT m.id FROM mapping_configs m WHERE m.mapping_key = 'dialog360_reply::communication.reply'), 100, true, pg_temp.i('sender_' || o)
+SELECT pg_temp.i(k.kind || '_' || o), pg_temp.i('org_' || o), CASE k.kind WHEN 'reply' THEN 'dialog360_reply' ELSE 'wrg-source' || pg_temp.i('source_' || o) END, k.kind, k.provider_type, gen_random_uuid()::text,
+       pg_temp.i('mapping'), 100, true, pg_temp.i('sender_' || o)
   FROM unnest(ARRAY['a', 'b']) o, (VALUES ('source', 'logestechs_3pl'), ('reply', 'communications')) k(kind, provider_type);
 INSERT INTO webhook_inbox(id, webhook_source_id, organization_id, provider_type, correlation_id, raw_payload, transformed_payload)
 SELECT pg_temp.i('hook_' || o), pg_temp.i('source_' || o), CASE o WHEN 'b' THEN pg_temp.i('org_b') END, 'logestechs_3pl', gen_random_uuid(), '{}',
@@ -194,8 +200,94 @@ SELECT is((SELECT p.opted_out FROM recipient_preferences p WHERE p.recipient_id 
 CREATE FUNCTION pg_temp.wait_for(p_request text) RETURNS jsonb LANGUAGE sql AS $$ SELECT pg_temp.use('wait_for_shipment', '{}', jsonb_build_object('api_gateway_request_id', pg_temp.i(p_request))); $$;
 SELECT is(pg_temp.wait_for('create_b'), pg_temp.wait_for('missing'), 'wait_for_shipment goes on waiting if only another organization has a shipment for the request');
 SELECT is(pg_temp.wait_for('create_a')->>'step', 'completed', 'and finds the own shipment');
-SELECT is(pg_temp.use('dispatch_followup_workflow', '{}', jsonb_build_object('webhook_id', pg_temp.i('hook_b'), 'workflow', jsonb_build_object('template_id', pg_temp.i('tpl_next'))))->>'step', 'completed', 'a follow-up starts');
+SELECT is(pg_temp.use('dispatch_followup_workflow', '{}', jsonb_build_object('webhook_id', pg_temp.i('hook_b'), 'workflow', jsonb_build_object('template_id', pg_temp.i('tpl_next'))))->>'step', 'completed', 'a follow-up is handled');
+SELECT is((SELECT count(*)::int FROM workflow_runs r WHERE r.workflow_template_id = pg_temp.i('tpl_next')), 1, 'and starts');
 SELECT is((SELECT decision_inputs FROM decision_log WHERE id = pg_temp.i('log_b')), '{}', 'and leaves the response record of another organization alone');
+
+-- 6. Ids that a step finds deeper in the context, or that the run hands on to the next one.
+UPDATE wrg_state SET state = pg_temp.state_of(pg_temp.i('org_b'));
+-- The first run plans the shipment and starts a second one, which creates it.
+CREATE FUNCTION pg_temp.create_next(p_client text, p_more jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_run uuid; v_step jsonb;
+BEGIN
+  v_step := pg_temp.use('dispatch_followup_workflow', '{}', jsonb_build_object('followup_template_id', pg_temp.i('tpl_create'), 'workflow', jsonb_build_object('context_patch', jsonb_build_object('client_id', pg_temp.i(p_client),
+    'planned_tracking_number', (SELECT s.tracking_number FROM shipments s WHERE s.id = pg_temp.i('shipment_b')), 'metadata', '{"note": "of a"}'::jsonb, 'shipment', '{"cod_amount": "9999"}'::jsonb,
+    'recipient', '{"name": "Next person", "phone": "+966500000061"}'::jsonb, 'address', '{"line1": "Next street", "city": "Jeddah"}'::jsonb) || p_more)));
+  SELECT r.id INTO v_run FROM workflow_runs r WHERE r.workflow_template_id = pg_temp.i('tpl_create') AND r.workflow_status = 'pending';
+  PERFORM progress_workflow_run(v_run);
+  RETURN (SELECT jsonb_build_object('first', v_step->>'step', 'step', s.step_status, 'answer', regexp_replace(concat(s.last_error, s.operation_result), '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'id', 'g')) FROM workflow_run_steps s WHERE s.workflow_run_id = v_run);
+END;
+$$;
+SELECT is(pg_temp.create_next('client_b'), pg_temp.create_next('missing'), 'shipment_create answers a client of another organization like a missing one, also if an earlier run handed it on');
+SELECT pg_temp.b_unchanged('and changes no shipment of the other organization');
+SELECT is(pg_temp.create_next('client_a', jsonb_build_object('sender_id', pg_temp.i('sender_b'), 'planned_tracking_number', 'WRGNEW'))->>'step', 'completed', 'with the own client the shipment is created');
+SELECT is((SELECT concat_ws(' ', o.name, s.cod_amount::int, COALESCE(s.sender_id::text, 'no sender')) FROM shipments s JOIN organizations o ON o.id = s.organization_id WHERE s.tracking_number = 'WRGNEW'), 'Step org_a 9999 no sender', 'in the own organization and without a sender of another one');
+SELECT is(pg_temp.create_next('client_a', jsonb_build_object('sender_id', pg_temp.i('sender_a'), 'planned_tracking_number', 'WRGNEW', 'client_reference_number', 'REF-A'))->>'step', 'completed', 'the same number again is handled');
+SELECT is((SELECT client_reference_number FROM shipments WHERE tracking_number = 'WRGNEW'), 'REF-A', 'and fills in what the own shipment did not have yet');
+
+-- 7. The provider and the route of a gateway call.
+CREATE FUNCTION pg_temp.send_with(p_more jsonb) RETURNS jsonb LANGUAGE sql AS $$ SELECT pg_temp.send('update_a', 'shipment_a', p_more); $$;
+CREATE FUNCTION pg_temp.calls_to(p_provider text) RETURNS int LANGUAGE sql AS $$ SELECT count(*)::int FROM outbound_calls c WHERE c.target_id = pg_temp.i(p_provider) AND c.context->>'api_gateway_request_id' = pg_temp.i('update_a')::text AND c.status <> 'completed'; $$;
+SELECT is(pg_temp.send_with(jsonb_build_object('provider_id', pg_temp.i('provider_b'))), pg_temp.send_with(jsonb_build_object('provider_id', pg_temp.i('missing'))), 'a provider of another organization gets the answer of a missing one');
+SELECT is(pg_temp.calls_to('provider_b'), 0, 'and is not called');
+SELECT is(pg_temp.send_with(jsonb_build_object('route_id', (SELECT r.id FROM api_routes r WHERE r.id NOT IN (SELECT route_id FROM api_gateway_requests WHERE id = pg_temp.i('update_a')) LIMIT 1)))->>'step', 'failed', 'a route that is not the one of the request is not used');
+SELECT is(pg_temp.send_with(jsonb_build_object('provider_id', pg_temp.i('provider_shared')))->>'step', 'completed', 'a shared provider of the platform is called');
+SELECT is(pg_temp.calls_to('provider_shared'), 1, 'for the own request');
+CREATE FUNCTION pg_temp.names_of(p_org text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.send('update_a', 'shipment_a', '{}', jsonb_build_object('sender_id', pg_temp.i('sender_' || p_org), 'source_id', pg_temp.i('source_' || p_org), 'address_id', pg_temp.i('address_' || p_org)));
+  RETURN (SELECT concat_ws(' ', (SELECT string_agg(w.key, ' ' ORDER BY w.key) FROM wrg w WHERE w.id::text IN (c.context->>'sender_id', c.context->>'source_id', c.context->>'address_id')))
+    FROM api_gateway_requests g JOIN outbound_calls c ON c.id = g.outbound_call_id WHERE g.id = pg_temp.i('update_a'));
+END;
+$$;
+SELECT is(pg_temp.names_of('a'), 'address_a sender_a source_a', 'the call names the sender, the source and the address of the run');
+SELECT is(pg_temp.names_of('b'), '', 'but not those of another organization');
+
+-- 8. A direct call from before 20261226160000: its run names the organization only inside the call.
+SELECT set_config('app.workflow_run_id', pg_temp.i('old_run')::text, true), set_config('app.workflow_run_step_id', pg_temp.i('old_step')::text, true);
+INSERT INTO workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata)
+VALUES (pg_temp.i('old_run'), '99990000-0000-0000-0000-000000350000', 1, 'legacy_bridge', 'in_progress', jsonb_build_object('legacy_auto_attach', true, 'job_context', jsonb_build_object('organization_id', pg_temp.i('org_a'))), '{"legacy_auto_attach": true}');
+INSERT INTO workflow_run_steps(id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, handler_key, handler_version, max_retries)
+VALUES (pg_temp.i('old_step'), pg_temp.i('old_run'), '99990000-0000-0000-0000-000000350101', 1, 'in_progress', 'legacy_outbound_job', 'outbound_http', 'v1', 3);
+CREATE FUNCTION pg_temp.old_answer(p_request text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_call uuid; v_gateway jsonb := pg_temp.gateway(p_request, 'shipment_a')->'api_gateway'; v_result jsonb;
+BEGIN
+  PERFORM set_config('app.workflow_run_id', pg_temp.i('old_run')::text, true), set_config('app.workflow_run_step_id', pg_temp.i('old_step')::text, true);
+  INSERT INTO outbound_calls(workflow_run_step_id, call_type, target_type, target_id, method, url, body, status, response_status_code, response_body, context)
+  VALUES (pg_temp.i('old_step'), 'provider_api', 'provider', pg_temp.i('provider_a'), 'POST', 'https://example.com/ok', v_gateway->'request_body', 'completed', 200, '{}',
+    jsonb_build_object('organization_id', pg_temp.i('org_a'), 'api_gateway_request_id', v_gateway->'api_gateway_request_id', 'api_gateway_route_id', v_gateway->'route_id', 'api_gateway_path_params', v_gateway->'path_params'))
+  RETURNING id INTO v_call;
+  v_result := public.orchestrate_api_response_processing(v_call)->'processed_metadata';
+  RETURN COALESCE(v_result #>> '{postprocess,status}', v_result->>'reason');
+END;
+$$;
+SELECT is((SELECT context->>'organization_id' FROM workflow_runs WHERE id = pg_temp.i('old_run')), NULL, 'an old run of a direct call names no organization itself');
+SELECT is(pg_temp.old_answer('cancel_a'), 'cancelled', 'and the answer to its call is still handled');
+SELECT is(pg_temp.old_answer('cancel_b'), 'request_not_found', 'but only for a request of the organization that the call names');
+
+-- 9. Two organizations deliver to the same person. Each has a run that waits for the reply.
+UPDATE webhook_inbox SET raw_payload = jsonb_set(raw_payload, '{messages,0,text,body}', '"for a"'), transformed_payload = NULL WHERE id = pg_temp.i('message_a');
+UPDATE webhook_inbox SET raw_payload = jsonb_set(raw_payload, '{messages,0,text,body}', '"for b"'), transformed_payload = '{"communication": {"recipient": "966500000000", "message_id": "m-b", "correlation_id": "c-b", "reply_text": "for b"}}' WHERE id = pg_temp.i('message_b');
+CREATE FUNCTION pg_temp.replies() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(w.key || ': ' || COALESCE(r.context #>> '{communication,last_reply,payload,communication,reply_text}', 'none'), ', ' ORDER BY w.key) FROM wrg w JOIN workflow_runs r ON r.id = w.id WHERE w.key LIKE 'wait\__';
+$$;
+CREATE FUNCTION pg_temp.wait_run(p_key text, p_org text, p_communication jsonb) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('app.workflow_run_id', pg_temp.i(p_key)::text, true);
+  INSERT INTO workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata, created_at)
+  VALUES (pg_temp.i(p_key), '99990000-0000-0000-0000-000000350000', 1, 'enqueue_outbound_call', 'in_progress', jsonb_build_object('organization_id', pg_temp.i('org_' || p_org), 'client_id', pg_temp.i('client_' || p_org), 'communication', p_communication), '{}', clock_timestamp());
+  RETURN pg_temp.replies();
+END;
+$$;
+SELECT is(pg_temp.wait_run('wait_a', 'a', '{"recipient": "966500000000"}'), 'wait_a: none', 'a run does not get the reply that another organization received from the same person');
+SELECT is(pg_temp.wait_run('wait_b', 'b', '{"recipient": "966500000000"}'), 'wait_a: none, wait_b: for b', 'the run of that organization gets it');
+SELECT is(pg_temp.wait_run('wait_c', 'a', '{"correlation_id": "c-b"}'), 'wait_a: none, wait_b: for b, wait_c: none', 'the number of the conversation does not help either');
+SELECT is(pg_temp.wait_run('wait_d', 'a', '{"message_id": "m-b"}'), 'wait_a: none, wait_b: for b, wait_c: none, wait_d: none', 'nor does the number of the message');
+SELECT is(pg_temp.webhook_step('comms_reply', 'message_a')->>'step', 'completed', 'a reply to the own organization is handled');
+SELECT is(pg_temp.replies(), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d: none', 'and reaches the own waiting run, so no reply is lost');
+-- The run of the other organization is the newest one with this number.
+UPDATE workflow_runs SET created_at = now() + interval '1 day' WHERE id = pg_temp.i('wait_b');
+SELECT is(pg_temp.wait_run('wait_e', 'a', '{"recipient": "966500000000"}'), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d: none, wait_e: for a', 'a later run gets the last reply to its own organization');
 
 SELECT * FROM finish();
 ROLLBACK;

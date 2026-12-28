@@ -2,12 +2,16 @@
 -- Continues 20261227206000 with its helper workflow_run_record_id_v1. Any other id counts as missing:
 --
 --   * the helper now also knows received webhooks: they belong to the organization of their source;
---   * api_gateway_dispatch_outbound checks the gateway request;
+--   * api_gateway_dispatch_outbound checks the gateway request, its route, the sender, the source and the address, and takes a provider
+--     of its own organization or a shared one of the platform;
 --   * the answer of a provider is handled only if the request belongs to the organization of the run that made the call, whichever way
---     the call was created, and only addresses of that organization are used;
---   * shipment_status_update, comms_reply and shipment_create check the received webhook;
+--     the call was created, and only addresses of that organization are used. Runs from before 20261226160000 that the platform made for
+--     a direct call name their organization only in the call, and keep working;
+--   * shipment_status_update, comms_reply and shipment_create check the received webhook; shipment_create also checks the client and the
+--     sender, wherever the context names them, and fills in only shipments of its organization;
 --   * wait_for_shipment takes only a shipment of its own organization, whatever the shipment says about its request;
---   * dispatch_followup_workflow completes only the response record of its own organization.
+--   * dispatch_followup_workflow checks the received webhook and completes only the response record of its own organization;
+--   * a run that waits for the reply of a recipient gets only replies to its own organization, and only such a run is told about them.
 --
 -- Bodies start from the live definitions. No signature, data or grant changes, so the prior release keeps working.
 BEGIN;
@@ -71,6 +75,13 @@ BEGIN
     FROM public.workflow_run_steps s
     JOIN public.workflow_runs r ON r.id = s.workflow_run_id
    WHERE s.id = p_job.workflow_run_step_id;
+  -- Before 20261226160000 the platform wrapped a direct call in a run that names its organization only inside the call. No newer run is
+  -- without an organization, so only those old runs get here.
+  IF v_run.entry_point = 'legacy_bridge' AND v_run.workflow_template_id = '99990000-0000-0000-0000-000000350000'
+     AND v_run.metadata->>'legacy_auto_attach' = 'true' AND NULLIF(btrim(v_run.context->>'organization_id'), '') IS NULL
+     AND NULLIF(btrim(v_run.context #>> '{job_context,organization_id}'), '') IS NOT NULL THEN
+    v_run.context := v_run.context || jsonb_build_object('organization_id', v_run.context #>> '{job_context,organization_id}');
+  END IF;
   IF public.workflow_run_record_id_v1(v_run, 'public.api_gateway_requests', p_job.context->>'api_gateway_request_id') IS NULL THEN
     RETURN jsonb_build_object('handled', FALSE, 'handler', 'api_gateway', 'reason', 'request_not_found');
   END IF;
@@ -286,12 +297,17 @@ BEGIN
   v_corr := COALESCE(v_corr, public.current_correlation_id(), gen_random_uuid());
 
   v_request_id := public.workflow_run_record_id_v1(p_run, 'public.api_gateway_requests', v_api->>'api_gateway_request_id');
-  v_route_id := NULLIF(v_api->>'route_id', '')::uuid;
+  v_route_id := (SELECT r.route_id FROM public.api_gateway_requests r WHERE r.id = v_request_id AND r.route_id = NULLIF(v_api->>'route_id', '')::uuid);
   v_provider_id := NULLIF(v_api->>'provider_id', '')::uuid;
   v_org := NULLIF(v_ctx->>'organization_id', '')::uuid;
   v_client := NULLIF(v_ctx->>'client_id', '')::uuid;
-  v_sender := NULLIF(v_ctx->>'sender_id', '')::uuid;
-  v_source := NULLIF(v_ctx->>'source_id', '')::uuid;
+  v_sender := public.workflow_run_record_id_v1(p_run, 'public.senders', v_ctx->>'sender_id');
+  v_source := public.workflow_run_record_id_v1(p_run, 'public.webhook_sources', v_ctx->>'source_id');
+  -- Every organization may use a shared provider of the platform.
+  IF public.workflow_run_record_id_v1(p_run, 'public.providers', v_provider_id::text) IS NULL
+     AND NOT public.outbound_provider_in_organization_v1(v_provider_id, v_org) THEN
+    v_provider_id := NULL;
+  END IF;
 
   IF v_org IS NULL OR v_request_id IS NULL OR v_route_id IS NULL OR v_provider_id IS NULL THEN
     RAISE EXCEPTION 'api_gateway dispatch: missing required context (organization_id/api_gateway_request_id/route_id/provider_id)';
@@ -311,7 +327,7 @@ BEGIN
     RAISE EXCEPTION 'api_gateway dispatch: upstream_url missing in run.context.api_gateway';
   END IF;
 
-  v_address_id := NULLIF(v_ctx->>'address_id', '')::uuid;
+  v_address_id := public.workflow_run_record_id_v1(p_run, 'public.addresses', v_ctx->>'address_id');
 
   -- Optional: override address fields from SSOT effective destination address.
   BEGIN
@@ -1293,12 +1309,12 @@ DECLARE
         NULLIF(v_ctx_patch->>'organization_id', '')::UUID
     );
     v_client UUID := COALESCE(
-        NULLIF(v_ctx->>'client_id', '')::UUID,
-        NULLIF(v_ctx_patch->>'client_id', '')::UUID
+        public.workflow_run_record_id_v1(p_run, 'public.clients', v_ctx->>'client_id'),
+        public.workflow_run_record_id_v1(p_run, 'public.clients', v_ctx_patch->>'client_id')
     );
     v_sender UUID := COALESCE(
-        NULLIF(v_ctx->>'sender_id', '')::UUID,
-        NULLIF(v_ctx_patch->>'sender_id', '')::UUID
+        public.workflow_run_record_id_v1(p_run, 'public.senders', v_ctx->>'sender_id'),
+        public.workflow_run_record_id_v1(p_run, 'public.senders', v_ctx_patch->>'sender_id')
     );
     v_planned_id UUID := COALESCE(
         NULLIF(v_ctx->>'planned_shipment_id', '')::UUID,
@@ -1865,7 +1881,8 @@ BEGIN
            ),
            updated_at = now()
      WHERE id = v_row_id
-       AND client_id = v_client;
+       AND client_id = v_client
+       AND organization_id = v_org;
 
     IF v_operation = 'reused' THEN
       PERFORM public.log_decision(
@@ -1912,6 +1929,7 @@ BEGIN
            updated_at = now()
      WHERE id = v_row_id
        AND client_id = v_client
+       AND organization_id = v_org
        AND (
          ((public.shipments.client_reference_number IS NULL OR btrim(public.shipments.client_reference_number) = '') AND NULLIF(btrim(v_client_reference), '') IS NOT NULL)
          OR ((public.shipments.carrier_reference_number IS NULL OR btrim(public.shipments.carrier_reference_number) = '') AND NULLIF(btrim(v_carrier_reference), '') IS NOT NULL)
@@ -1996,7 +2014,7 @@ DECLARE
     );
     v_template_id UUID := NULLIF(v_followup#>>'{context_patch,followup_template_id}', '')::UUID;
     v_template_context JSONB := COALESCE(v_followup->'context_patch', '{}'::jsonb);
-    v_webhook_id UUID := NULLIF(v_context->>'webhook_id', '')::UUID;
+    v_webhook_id UUID := public.workflow_run_record_id_v1(p_run, 'public.webhook_inbox', v_context->>'webhook_id');
     v_organization_id UUID := NULLIF(v_context->>'organization_id', '')::UUID;
     v_correlation_id UUID := NULLIF(v_context->>'correlation_id', '')::UUID;
     v_followup_run_id UUID;
@@ -2329,6 +2347,70 @@ BEGIN
     'api_gateway_request_id', v_request_id
   );
   RETURN v_response;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.process_workflow_run_comm_reply()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+    v_comm JSONB := COALESCE(NEW.context->'communication', '{}'::jsonb);
+    v_recipient TEXT := NULLIF(v_comm->>'recipient', '');
+    v_message_id TEXT := NULLIF(v_comm->>'message_id', '');
+    v_correlation TEXT := NULLIF(v_comm->>'correlation_id', '');
+    v_webhook RECORD;
+    v_transformed JSONB;
+    v_organization_id UUID := public.resolve_workflow_context_org_id(NEW.context, NEW.workflow_template_id);
+BEGIN
+    -- Two organizations can deliver to the same person. A reply belongs to the organization whose source received it.
+    IF v_organization_id IS NULL OR v_recipient IS NULL AND v_message_id IS NULL AND v_correlation IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    -- Prefer message_id when present; otherwise fall back to correlation_id, then recipient.
+    SELECT wi.*, ws.mapping_config_id
+    INTO v_webhook
+    FROM webhook_inbox wi
+    JOIN webhook_sources ws ON ws.id = wi.webhook_source_id
+    WHERE ws.source_identifier = 'dialog360_reply'
+      AND ws.organization_id = v_organization_id
+      AND (
+        (v_message_id IS NOT NULL AND (
+            wi.raw_payload #>> '{entry,0,changes,0,value,messages,0,id}' = v_message_id OR
+            wi.raw_payload #>> '{entry,0,changes,0,value,messages,0,context,id}' = v_message_id OR
+            wi.transformed_payload #>> '{communication,message_id}' = v_message_id
+        ))
+        OR (v_message_id IS NULL AND v_correlation IS NOT NULL AND (
+            wi.transformed_payload #>> '{communication,correlation_id}' = v_correlation OR
+            wi.raw_payload #>> '{entry,0,changes,0,value,messages,0,context,id}' = v_correlation
+        ))
+        OR (v_message_id IS NULL AND v_correlation IS NULL AND v_recipient IS NOT NULL AND (
+            wi.raw_payload #>> '{entry,0,changes,0,value,contacts,0,wa_id}' = v_recipient OR
+            wi.transformed_payload #>> '{communication,recipient}' = v_recipient
+        ))
+      )
+    ORDER BY wi.created_at DESC
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+
+    v_transformed := COALESCE(
+        v_webhook.transformed_payload,
+        public.apply_mapping_config(v_webhook.raw_payload, v_webhook.mapping_config_id)
+    );
+
+    PERFORM worker_action_mark_communication_reply(
+        v_webhook.id,
+        jsonb_build_object('stop_reason','reply_received', 'organization_id', v_organization_id),
+        jsonb_build_object('transformed_payload', v_transformed)
+    );
+
+    RETURN NEW;
 END;
 $function$;
 
