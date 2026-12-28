@@ -9,6 +9,7 @@ const text = (value: unknown) => (typeof value === "string" ? value.trim() : "")
 export const STOPS = ["cancel", "return"];
 
 const APPLY_PROBLEMS: Record<string, string> = {
+  shipment_route_frozen: "route_frozen",
   shipment_status_not_allowed: "moved_on",
   shipment_delete_window_expired: "moved_on",
   shipment_return_already_open: "return_exists",

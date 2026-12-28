@@ -203,6 +203,71 @@ describe('api-caller bounded egress', () => {
     expect(guardedFetch).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['.blocked.example', 'blocked.example', false],
+    ['.blocked.example', 'api.blocked.example', false],
+    ['*.blocked.example', 'api.blocked.example', false],
+    ['.blocked.example', 'notblocked.example', true],
+  ])('denylist entry %s against %s sends: %s', async (entry, host, sent) => {
+    const guardedFetch = jest.fn(async () => new Response('ok'));
+    const request = egress.executeBoundedEgress({
+      url: `https://${host}/path`,
+      method: 'GET',
+      timeoutMs: 1000,
+      policy: basePolicy({ transportMode: 'guarded_proxy', domainAllowlist: [], domainDenylist: [entry] }),
+      resolveDns: publicDns,
+      guardedFetch,
+    });
+    if (sent) await request;
+    else await expect(request).rejects.toThrow('domain denied by policy');
+    expect(guardedFetch).toHaveBeenCalledTimes(sent ? 1 : 0);
+  });
+
+  test.each(['*.', '*..', ' *. ', '[*]', '.', ''])('allowlist entry %j allows no host', async (entry) => {
+    const guardedFetch = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: 'https://plugin.example/path',
+      method: 'GET',
+      timeoutMs: 1000,
+      policy: basePolicy({ transportMode: 'guarded_proxy', domainAllowlist: [entry] }),
+      resolveDns: publicDns,
+      guardedFetch,
+    })).rejects.toThrow('domain not present in allowlist');
+    expect(guardedFetch).not.toHaveBeenCalled();
+  });
+
+  test('only the bare star allows every host', () => {
+    expect(egress.matchesDomainPattern('plugin.example', '*')).toBe(true);
+    expect(egress.matchesDomainPattern('plugin.example', ' * ')).toBe(true);
+  });
+
+  test('extra trailing dots do not hide a host from the denylist', async () => {
+    expect(egress.matchesDomainDenyPattern('blocked.example..', '.blocked.example')).toBe(true);
+    const guardedFetch = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: 'https://plugin.example../path',
+      method: 'GET',
+      timeoutMs: 1000,
+      policy: basePolicy({ transportMode: 'guarded_proxy', domainAllowlist: [] }),
+      resolveDns: publicDns,
+      guardedFetch,
+    })).rejects.toThrow('target hostname is missing or invalid');
+    expect(guardedFetch).not.toHaveBeenCalled();
+  });
+
+  test('the allowlist of two policies without a shared domain matches no host', async () => {
+    const guardedFetch = jest.fn();
+    await expect(egress.executeBoundedEgress({
+      url: 'https://plugin.example/path',
+      method: 'GET',
+      timeoutMs: 1000,
+      policy: basePolicy({ transportMode: 'guarded_proxy', domainAllowlist: ['no domain is in both allowlists'] }),
+      resolveDns: publicDns,
+      guardedFetch,
+    })).rejects.toThrow('domain not present in allowlist');
+    expect(guardedFetch).not.toHaveBeenCalled();
+  });
+
   test('plain guarded allowlist entries match only the exact hostname', async () => {
     const guardedFetch = jest.fn(async () => new Response('ok'));
     await expect(egress.executeBoundedEgress({
