@@ -177,8 +177,8 @@ jobs:
             }
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
-          // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
-          const run_attempt = gate && pr ? '1' : attempt;
+          // Preserve the real attempt so reruns cannot be accepted as the original producer.
+          const run_attempt = attempt;
           const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
             workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
           appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\n');

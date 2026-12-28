@@ -364,6 +364,7 @@ describe('public CI workflow contract', () => {
     expect(jobs['ci-gate'].steps.find(step => step.id === 'evidence').env.PGTAP_ONLY).toBe('${{ inputs.suites == \'pgtap\' }}');
     expect(evidence).toContain("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE");
     expect(evidence).toContain('workflow_sha !== tested_sha');
+    expect(evidence).toContain('const run_attempt = attempt;');
     const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
     try {
       fs.mkdirSync(cwd, { recursive: true });
