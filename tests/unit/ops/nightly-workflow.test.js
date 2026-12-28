@@ -165,7 +165,10 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   }
   expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
   expect(suite.jobs['hosted-ci'].permissions.actions).toBe('read');
-  expect(publicCi.on.workflow_call).toBeNull();
+  expect(publicCi.on.workflow_call).toEqual({ inputs: {
+    expected_sha: { description: 'Commit SHA to test when called by the nightly suite', type: 'string', required: false },
+  } });
+  expect(suite.jobs['hosted-ci'].with).toEqual({ expected_sha: '${{ inputs.expected_sha || github.sha }}' });
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');

@@ -18,7 +18,7 @@ env:
 
 jobs:
   backup-restore:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -32,10 +32,20 @@ jobs:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - name: Verify the staging release candidate
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: node scripts/deploy/apply-guard.cjs release-ref
+      - name: Verify the manual main staging database guard
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
+          DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
+        run: node scripts/deploy/apply-guard.cjs
       - name: Verify the staging database admitted to this run
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
@@ -48,6 +58,7 @@ jobs:
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           STG_BACKUP_POOLER_HOST: ${{ secrets.STG_BACKUP_POOLER_HOST }}
           STG_BACKUP_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_BACKUP_PASSPHRASE: ${{ secrets.STG_BACKUP_PASSPHRASE }}

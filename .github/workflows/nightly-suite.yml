@@ -25,6 +25,8 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/public-ci.yml
+    with:
+      expected_sha: ${{ inputs.expected_sha || github.sha }}
 
   extended-tests:
     name: Extended local browser and Edge tests (${{ matrix.shard }})

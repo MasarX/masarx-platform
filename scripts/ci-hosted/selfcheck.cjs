@@ -562,7 +562,7 @@ const policyPin = {
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
   // Changing the pin script means reviewing it again and updating this digest in the same critical change.
-  runSha256: 'bda2f720eb5b4fb5e99603f70e6762a1d842dd89a4e670600193fb56bc872d52',
+  runSha256: '47484f8cc5113e84880de8a8a74c9d643aa846062a6cc899a1a58654466b67c8',
   workflow: { permissions: { contents: 'read' }, defaults: { run: { shell: 'bash' } } },
   inheritedEnv: /^(?:BASH_ENV|ENV|BASHOPTS|SHELLOPTS|BASH_FUNC_.*|GIT_.*|LD_.*|PATH|HOME|XDG_CONFIG_HOME|DEFAULT_BRANCH)$/,
 };

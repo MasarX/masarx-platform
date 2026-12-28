@@ -4,6 +4,11 @@ name: ci
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
+    inputs:
+      expected_sha:
+        description: Commit SHA to test when called by the nightly suite
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       suites:
@@ -51,6 +56,7 @@ env:
   LANDING_CONTACT_ENDPOINT: /__landing-contact
   LANDING_TENANT_SIGNUP_ENDPOINT: /__tenant-signup
   LANDING_ENABLE_INTAKE_MOCKS: '1'
+  CI_EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
 
 jobs:
   policy-base:
@@ -72,7 +78,7 @@ jobs:
           target_ref="refs/heads/$DEFAULT_BRANCH"
           git check-ref-format "$target_ref" || fail 'Invalid default branch.'
           if [[ "$GITHUB_REF" == "$target_ref" ]]; then
-            base="$GITHUB_SHA"
+            base="$CI_EXPECTED_SHA"
           else
             # Branch dispatch tests the branch but the default branch owns policy.
             target=$(timeout 30 git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
@@ -102,6 +108,7 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &gate_context
@@ -116,7 +123,7 @@ jobs:
           node - <<'NODE'
           const { appendFileSync } = require('node:fs');
           const { execFileSync } = require('node:child_process');
-          const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
+          const { GITHUB_REPOSITORY: repo, GITHUB_SHA: github_sha, CI_EXPECTED_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
             GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE } = process.env;
           const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
@@ -125,11 +132,12 @@ jobs:
           const pr = event === 'pull_request';
           const gate = job === 'ci-gate';
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8', timeout: 30000 }).trim();
-          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(tested_sha) || workflow_sha !== tested_sha ||
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(github_sha) || !sha.test(tested_sha) || !sha.test(workflow_sha) ||
               !workflow?.startsWith(repo + '/.github/workflows/') || !workflow.endsWith('@' + ref) ||
               !id.test(run_id) || !id.test(attempt) || !job || (leg && !id.test(leg))) {
             throw new Error('Invalid evidence context');
           }
+          if (pr && (workflow_sha !== github_sha || tested_sha !== github_sha)) throw new Error('Wrong pull request evidence SHA');
           if (!gate && git('rev-parse', 'HEAD') !== tested_sha) throw new Error('Wrong tested checkout');
           const remote = process.env.GITHUB_SERVER_URL + '/' + repo;
           const objects = process.env.RUNNER_TEMP + '/parents.git';
@@ -329,6 +337,7 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - *gate_context
@@ -443,6 +452,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &verify_pr_workflow_checkout
@@ -637,6 +647,7 @@ jobs:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
@@ -698,7 +709,7 @@ jobs:
           elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             git fetch --no-tags --filter=blob:none origin "$DEFAULT_BRANCH"
             if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
-              git fetch --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+              git fetch --no-tags --filter=blob:none --unshallow origin "$CI_EXPECTED_SHA"
             fi
             LOCAL_GATE_BASE_SHA=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
           fi
@@ -956,6 +967,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
@@ -1118,7 +1130,7 @@ jobs:
         env:
           FORCE_COLOR: '0'
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"
           for locale in en ar; do
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
@@ -1155,7 +1167,7 @@ jobs:
           SWEEP_CONSOLE_JOURNEYS: '1'
           FORCE_COLOR: '0'
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"
           node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
@@ -1199,6 +1211,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1263,6 +1276,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1317,6 +1331,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1438,6 +1453,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1478,6 +1494,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1630,7 +1647,7 @@ jobs:
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
         run: |
           node - <<'NODE'
-          const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
+          const { GITHUB_RUN_ID: run, CI_EXPECTED_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
           if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
             throw new Error('Invalid Ui Jest run ID or checkout SHA');
           }
@@ -1796,7 +1813,7 @@ jobs:
         if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           path: tested
           persist-credentials: false
           sparse-checkout: |
@@ -1811,7 +1828,7 @@ jobs:
           BUILD_ID: ${{ needs.database-build.outputs.summary_id || needs.database-replay-build.outputs.summary_id }}
           SHARD_IDS: ${{ toJSON(needs.database-pgtap.outputs) }}
         run: |
-          [[ "$(git rev-parse HEAD)" == "$POLICY_SHA" && "$(git -C tested rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$POLICY_SHA" && "$(git -C tested rev-parse HEAD)" == "$CI_EXPECTED_SHA" ]]
           [[ -s scripts/ci-hosted/database-result.cjs && ! -L scripts/ci-hosted/database-result.cjs ]]
           present=false
           migrations=$(git -C tested ls-tree HEAD -- supabase/migrations)

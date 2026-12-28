@@ -357,7 +357,9 @@ describe('public CI workflow contract', () => {
     expect(workflow.on.pull_request.types).not.toContain('labeled');
     expect(Object.keys(workflow.on)).toEqual(['pull_request', 'workflow_call', 'workflow_dispatch']);
     expect(workflow.on.push).toBeUndefined();
-    expect(workflow.on.workflow_call).toBeNull();
+    expect(workflow.on.workflow_call).toEqual({ inputs: {
+      expected_sha: { description: 'Commit SHA to test when called by the nightly suite', type: 'string', required: false },
+    } });
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
@@ -754,7 +756,9 @@ unzip() { printf 'unpacked\n'; }
     const appendOnly = jobs['append-only'];
     const guard = appendOnly.steps.find(step => step.name === 'Migrations are append-only');
     expect(appendOnly.needs).toEqual(['policy-base']);
-    expect(appendOnly.steps[0].with).toEqual({ 'persist-credentials': false, 'fetch-depth': 2 });
+    expect(appendOnly.steps[0].with).toEqual({
+      ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false, 'fetch-depth': 2,
+    });
     expect(guard.if).toBeUndefined();
     expect(guard.run).toContain("base=$(git rev-parse --verify 'HEAD^1^{commit}')");
     expect(guard.run).toContain('node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base"');
@@ -904,6 +908,12 @@ unzip() { printf 'unpacked\n'; }
     return { ref, repository, path, if: step.if };
   }
 
+  function defaultCheckoutSource(step) {
+    const source = checkoutSource(step);
+    if (source.ref === '${{ inputs.expected_sha || github.sha }}') source.ref = undefined;
+    return source;
+  }
+
   test.each([
     { ref: '${{ github.event.pull_request.head.sha }}' },
     { ref: '${{ github.head_ref }}' },
@@ -1021,7 +1031,7 @@ unzip() { printf 'unpacked\n'; }
       },
       // Only test inventory comes from the tested tree, in a separate checkout.
       'public-ci.yml/ci-gate/database-checkout': {
-        ref: '${{ github.sha }}',
+        ref: '${{ inputs.expected_sha || github.sha }}',
         path: 'tested',
         if: databaseCheckoutCondition,
       },
@@ -1066,7 +1076,7 @@ unzip() { printf 'unpacked\n'; }
               expect(checkouts[location]).toBeUndefined();
               checkouts[location] = checkoutSource(step);
             } else {
-              expect({ location, source: checkoutSource(step), onlyNamedCheckouts })
+              expect({ location, source: defaultCheckoutSource(step), onlyNamedCheckouts })
                 .toEqual({ location, source: {}, onlyNamedCheckouts: false });
               onlyNamedCheckouts = true;
             }
@@ -1223,7 +1233,9 @@ unzip() { printf 'unpacked\n'; }
       run: 'echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"',
     });
     expect(build.steps[1].uses).toMatch(checkout);
-    expect(checkoutSource(build.steps[1])).toEqual({});
+    expect(checkoutSource(build.steps[1])).toEqual({
+      ref: '${{ inputs.expected_sha || github.sha }}', repository: undefined, path: undefined, if: undefined,
+    });
     expect(shards.if.trim()).toBe(shardEvent);
     expect(PGTAP_SHARD_COUNT).toBe(6);
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));

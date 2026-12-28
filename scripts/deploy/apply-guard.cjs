@@ -207,7 +207,7 @@ async function evaluate(get, env, record) {
   const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
   const continuousStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
   const manualMainStaging = env.DEPLOY_ENV === 'stg' && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
-    && env.GITHUB_REF === 'refs/heads/main' && workflowFile === 'deploy-stg.yml';
+    && env.GITHUB_REF === 'refs/heads/main';
   const stagingDeploy = releaseCandidateTag || continuousStaging || manualMainStaging;
 
   const tip = await mainTip(get);
