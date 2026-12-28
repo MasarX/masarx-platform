@@ -1313,7 +1313,8 @@
           ".github/workflows/main.yml/production-verify",
           ".github/workflows/main.yml/production-preflight",
           ".github/workflows/main.yml/visual-baselines",
-          ".github/workflows/scheduled-security-health.yml/admit"
+          ".github/workflows/scheduled-security-health.yml/admit",
+          ".github/workflows/main.yml/self-hosted-dev"
         ]
       },
       {

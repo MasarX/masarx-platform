@@ -69,6 +69,7 @@ describe('env-isolation-lint', () => {
       'CLOUDFLARE_WORKER_CONSOLE_V2',
       'CONSOLE_V2_DEV_ORIGIN',
       'CORS_ALLOW_ORIGIN',
+      'DEV_DEPLOY_TARGET',
       'LABEL_RENDERER_CORS_ALLOW_ORIGINS',
       'LANDING_CORS_ALLOW_ORIGINS',
       'LANDING_SITE_URL',

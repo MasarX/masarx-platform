@@ -4,6 +4,10 @@ Use `operation=dev-dry-run` in the [main workflow](../../.github/workflows/main.
 
 ## Dry run and apply
 
+### Self-hosted DEV target
+
+The main workflow publishes the same attested release bundle and a commit-bound pull-controller request artifact when the `dev` GitHub Environment variable `DEV_DEPLOY_TARGET` is `self-hosted`. The workflow then skips managed Supabase and hosted-surface publishers after verifying the bundle digest and commit. An operator-managed controller pulls the request and release bundle using its own private-host credentials, then owns extraction, runtime configuration, migrations and health checks. Hosted GitHub runners receive no private-host endpoint, key, or remote-command configuration.
+
 1. Dispatch `mode=dry-run` with `environment=dev` and the approved DEV `project_ref`. If the environment has a configured project reference, the input must match it.
 2. Open the successful run summary and record its commit SHA. Verify the pending migration count and, when there are pending migrations, the first and last filenames. Require `order=none` and `over_<limit>_min=false` on the `dry-run:` log line. Stop if the workflow fails, the plan is unknown, or the order or time check fails. The time flag measures the link and dry run. Use the apply summary to measure the apply itself.
 3. Compare the dry-run SHA with the current remote `main` tip. If it moved, repeat the dry run and review the new plan. Dispatch Nightly full suite from `main` with `expected_sha` set to the reviewed commit. The workflow passes its tested SHA to the apply guard, which refuses the run if `main` moves before it can apply.
