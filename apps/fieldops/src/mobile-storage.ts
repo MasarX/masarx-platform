@@ -42,6 +42,33 @@ export async function readSecureItem(key: string): Promise<string | null> {
   return secureStore.getItemAsync(key);
 }
 
+const IOS_DEVICE_ONLY_MIGRATED_KEY = "fieldops_ios_keychain_device_only_v1";
+const MIGRATION_STAGING_SUFFIX = ".kcmig";
+
+function stagingKeyFor(key: string): string {
+  return `${key}${MIGRATION_STAGING_SUFFIX}`;
+}
+
+function isIosMigrationEligible(secureStore: SecureStoreModule, key: string): boolean {
+  return (
+    Platform.OS === "ios" &&
+    typeof secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY === "number" &&
+    key !== IOS_DEVICE_ONLY_MIGRATED_KEY &&
+    !key.endsWith(MIGRATION_STAGING_SUFFIX)
+  );
+}
+
+function parseMigratedKeys(raw: string | null): Set<string> {
+  if (!raw) return new Set<string>();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set<string>();
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0));
+  } catch {
+    return new Set<string>();
+  }
+}
+
 export function createFieldOpsStorage(): MobileStorageAdapter {
   if (Platform.OS === "web") {
     const memory = new Map<string, string>();
@@ -94,6 +121,53 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
   }
 
   const blockedKeys = new Set<string>();
+  let migratedKeysPromise: Promise<Set<string>> | null = null;
+
+  function loadMigratedKeys(secureStore: SecureStoreModule): Promise<Set<string>> {
+    if (!migratedKeysPromise) {
+      migratedKeysPromise = secureStore
+        .getItemAsync(IOS_DEVICE_ONLY_MIGRATED_KEY)
+        .then(parseMigratedKeys)
+        .catch(() => new Set<string>());
+    }
+    return migratedKeysPromise;
+  }
+
+  async function markKeyMigrated(
+    secureStore: SecureStoreModule,
+    key: string,
+    options: SecureStoreOptions,
+  ): Promise<void> {
+    const migrated = await loadMigratedKeys(secureStore);
+    if (migrated.has(key)) return;
+    migrated.add(key);
+    try {
+      await secureStore.setItemAsync(
+        IOS_DEVICE_ONLY_MIGRATED_KEY,
+        JSON.stringify([...migrated]),
+        options,
+      );
+    } catch {
+      // Best-effort persistence of the migration set; key itself is already migrated.
+    }
+  }
+
+  // expo-secure-store updates kSecValueData without changing kSecAttrAccessible on existing iOS
+  // Keychain items. Stage a THIS_DEVICE_ONLY copy first so an interrupted delete+add never loses
+  // an existing user's session token.
+  async function migrateIosKeychainValue(
+    secureStore: SecureStoreModule,
+    key: string,
+    value: string,
+    options: SecureStoreOptions,
+  ): Promise<void> {
+    const stagedKey = stagingKeyFor(key);
+    await secureStore.setItemAsync(stagedKey, value, options);
+    await secureStore.deleteItemAsync(key);
+    await secureStore.setItemAsync(key, value, options);
+    await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
+    await markKeyMigrated(secureStore, key, options);
+  }
 
   return {
     getItem: async (key) => {
@@ -104,7 +178,35 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
         return null;
       }
       try {
-        return await secureStore.getItemAsync(key);
+        const value = await secureStore.getItemAsync(key);
+        if (!isIosMigrationEligible(secureStore, key)) return value;
+
+        const options: SecureStoreOptions = {
+          keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+        };
+        if (value === null) {
+          const stagedKey = stagingKeyFor(key);
+          const staged = await secureStore.getItemAsync(stagedKey).catch(() => null);
+          if (staged === null) return null;
+          try {
+            await secureStore.setItemAsync(key, staged, options);
+            await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
+            await markKeyMigrated(secureStore, key, options);
+          } catch {
+            // Keep the staged value and return it so the user is never signed out.
+          }
+          return staged;
+        }
+
+        const migrated = await loadMigratedKeys(secureStore);
+        if (!migrated.has(key)) {
+          try {
+            await migrateIosKeychainValue(secureStore, key, value, options);
+          } catch {
+            // Never lose or block an existing readable token if accessibility migration fails.
+          }
+        }
+        return value;
       } catch {
         blockedKeys.add(key);
         return null;
@@ -118,9 +220,18 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
       }
       try {
         if (typeof secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY === "number") {
-          await secureStore.setItemAsync(key, value, {
+          const options: SecureStoreOptions = {
             keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-          });
+          };
+          if (isIosMigrationEligible(secureStore, key)) {
+            const migrated = await loadMigratedKeys(secureStore);
+            if (!migrated.has(key)) {
+              await migrateIosKeychainValue(secureStore, key, value, options);
+              blockedKeys.delete(key);
+              return;
+            }
+          }
+          await secureStore.setItemAsync(key, value, options);
         } else {
           await secureStore.setItemAsync(key, value);
         }
@@ -137,6 +248,9 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
       }
       try {
         await secureStore.deleteItemAsync(key);
+        if (isIosMigrationEligible(secureStore, key)) {
+          await secureStore.deleteItemAsync(stagingKeyFor(key)).catch(() => undefined);
+        }
         blockedKeys.delete(key);
       } catch {
         blockedKeys.add(key);

@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
+import type { KeyValueStore, OutboxStore } from "@masarx/mobile-core";
 
 import { MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY } from "./mobile-attestation-envelope";
 import { stopBackgroundLocationTracking } from "./mobile-background-location";
@@ -70,4 +71,50 @@ export async function runFieldOpsLocalSignOut(steps: FieldOpsLocalSignOutSteps):
   await steps.clearStoredState();
   steps.clearQueryCache();
   return signedOut;
+}
+
+export interface FieldOpsRevokedSessionCleanupSteps {
+  readonly hasOfflineScope: boolean;
+  readonly outboxStore: Pick<OutboxStore, "list" | "clear">;
+  readonly cacheStore: Pick<KeyValueStore, "clear">;
+  readonly storage: MobileStorageAdapter;
+  readonly clearQueryCache: () => void;
+}
+
+/**
+ * Cleans up local session state when the server ends the session (PT401).
+ * Keeps owner-scoped SQLite outbox/cache rows intact when unsynced deliveries exist so
+ * they remain locked to this driver until they sign in again; wipes SQLite rows when
+ * no unsynced work remains.
+ */
+export async function runFieldOpsRevokedSessionCleanup(
+  steps: FieldOpsRevokedSessionCleanupSteps
+): Promise<{ preservedUnsyncedWork: boolean }> {
+  let preservedUnsyncedWork = false;
+  if (steps.hasOfflineScope) {
+    try {
+      const unsynced = await steps.outboxStore.list({
+        status: ["queued", "in_flight", "failed"],
+        limit: 1,
+      });
+      if (unsynced.length > 0) {
+        preservedUnsyncedWork = true;
+      } else {
+        await Promise.allSettled([steps.outboxStore.clear(), steps.cacheStore.clear()]);
+      }
+    } catch {
+      preservedUnsyncedWork = true;
+    }
+  }
+  if (Platform.OS !== "web") {
+    try {
+      await stopBackgroundLocationTracking();
+    } catch (error) {
+      logDebugFailure("failed to stop background location tracking on session revocation", error);
+    }
+  }
+  setMobileCrashReportingUser(null);
+  await Promise.allSettled([clearMobileTelemetryEvents(), clearStoredDeviceState(steps.storage)]);
+  steps.clearQueryCache();
+  return { preservedUnsyncedWork };
 }

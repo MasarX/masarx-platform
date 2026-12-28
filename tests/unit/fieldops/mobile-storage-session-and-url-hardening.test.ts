@@ -5,37 +5,110 @@ import {
 import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
 import { createMemorySqlite } from "./sqlite-memory-db";
 
+async function flushMicrotasks(turns = 6) {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+}
+
 describe("FieldOps storage, session revocation, and external URL hardening", () => {
   afterEach(() => {
     jest.resetModules();
     jest.restoreAllMocks();
   });
 
-  test("native SecureStore writes set AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY to keep tokens out of iOS backups", async () => {
+  test("native SecureStore writes set AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY and migrate legacy iOS entries without losing tokens", async () => {
+    // Model real iOS SecureStoreModule.swift: SecItemUpdate keeps the original kSecAttrAccessible
+    // unless the key is deleted and re-added.
+    const keychain = new Map<string, { value: string; accessible: number }>();
+    const WHEN_UNLOCKED = 6;
+    const AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY = 2;
+    keychain.set("sb-synthetic-auth-token", {
+      value: JSON.stringify({ access_token: "existing-ios-token" }),
+      accessible: WHEN_UNLOCKED,
+    });
+
     const secureStore = {
-      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 2,
-      getItemAsync: jest.fn(async () => null),
-      setItemAsync: jest.fn(async () => undefined),
-      deleteItemAsync: jest.fn(async () => undefined),
+      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+      getItemAsync: jest.fn(async (key: string) => keychain.get(key)?.value ?? null),
+      setItemAsync: jest.fn(async (key: string, value: string, options?: { keychainAccessible?: number }) => {
+        const existing = keychain.get(key);
+        if (existing) {
+          keychain.set(key, { value, accessible: existing.accessible });
+        } else {
+          keychain.set(key, { value, accessible: options?.keychainAccessible ?? WHEN_UNLOCKED });
+        }
+      }),
+      deleteItemAsync: jest.fn(async (key: string) => {
+        keychain.delete(key);
+      }),
     };
+    jest.resetModules();
     jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }), { virtual: true });
     jest.doMock("expo-secure-store", () => secureStore, { virtual: true });
 
     const { createFieldOpsStorage } = require("../../../apps/fieldops/src/mobile-storage");
     const storage = createFieldOpsStorage();
-    await storage.setItem("sb-synthetic-auth-token", JSON.stringify({ access_token: "synthetic" }));
 
-    expect(secureStore.setItemAsync).toHaveBeenCalledWith(
-      "sb-synthetic-auth-token",
-      JSON.stringify({ access_token: "synthetic" }),
-      { keychainAccessible: 2 },
+    // Reading an existing iOS token returns it (no sign-out) AND migrates accessibility in place.
+    const readValue = await storage.getItem("sb-synthetic-auth-token");
+    expect(readValue).toBe(JSON.stringify({ access_token: "existing-ios-token" }));
+    expect(keychain.get("sb-synthetic-auth-token")).toEqual({
+      value: JSON.stringify({ access_token: "existing-ios-token" }),
+      accessible: AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+    });
+    expect(keychain.has("sb-synthetic-auth-token.kcmig")).toBe(false);
+
+    // Subsequent write updates directly without re-running delete+add migration.
+    const deleteCallsAfterMigration = secureStore.deleteItemAsync.mock.calls.length;
+    await storage.setItem("sb-synthetic-auth-token", JSON.stringify({ access_token: "refreshed-token" }));
+    expect(keychain.get("sb-synthetic-auth-token")).toEqual({
+      value: JSON.stringify({ access_token: "refreshed-token" }),
+      accessible: AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+    });
+    expect(secureStore.deleteItemAsync.mock.calls.length).toBe(deleteCallsAfterMigration);
+  });
+
+  test("iOS Keychain migration recovers from an interrupted write and never drops a readable token on migration failure", async () => {
+    const keychain = new Map<string, string>([
+      ["sb-interrupted-token.kcmig", JSON.stringify({ access_token: "recovered-token" })],
+      ["sb-readonly-token", JSON.stringify({ access_token: "kept-token" })],
+    ]);
+    const secureStore = {
+      AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 2,
+      getItemAsync: jest.fn(async (key: string) => keychain.get(key) ?? null),
+      setItemAsync: jest.fn(async (key: string, value: string) => {
+        if (key === "sb-readonly-token.kcmig") throw new Error("temporary keychain busy");
+        keychain.set(key, value);
+      }),
+      deleteItemAsync: jest.fn(async (key: string) => {
+        keychain.delete(key);
+      }),
+    };
+    jest.resetModules();
+    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }), { virtual: true });
+    jest.doMock("expo-secure-store", () => secureStore, { virtual: true });
+
+    const { createFieldOpsStorage } = require("../../../apps/fieldops/src/mobile-storage");
+    const storage = createFieldOpsStorage();
+
+    await expect(storage.getItem("sb-interrupted-token")).resolves.toBe(
+      JSON.stringify({ access_token: "recovered-token" }),
     );
+    expect(keychain.get("sb-interrupted-token")).toBe(JSON.stringify({ access_token: "recovered-token" }));
+    expect(keychain.has("sb-interrupted-token.kcmig")).toBe(false);
+
+    await expect(storage.getItem("sb-readonly-token")).resolves.toBe(
+      JSON.stringify({ access_token: "kept-token" }),
+    );
+    expect(keychain.get("sb-readonly-token")).toBe(JSON.stringify({ access_token: "kept-token" }));
   });
 
   test("SQLite offline stores enable secure_delete and truncate WAL after clearing rows", async () => {
     const memory = createMemorySqlite();
     const execCalls: string[] = [];
     const baseOpen = memory.expoSqlite().openDatabaseAsync;
+    jest.resetModules();
     jest.doMock(
       "expo-sqlite",
       () => ({
@@ -78,6 +151,7 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
   });
 
   test("clearStoredDeviceState removes offline owner and active shift session keys alongside device keys", async () => {
+    jest.resetModules();
     jest.doMock("react-native", () => ({ Platform: { OS: "android" } }), { virtual: true });
     jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({ stopBackgroundLocationTracking: jest.fn() }));
     jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({ setMobileCrashReportingUser: jest.fn() }));
@@ -107,10 +181,99 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     );
   });
 
-  test("createMobileClient invokes onSessionRevoked cleanup before local sign-out on PT401", async () => {
+  test("runFieldOpsRevokedSessionCleanup preserves unsynced deliveries locked to the driver and wipes SQLite when empty", async () => {
+    const memory = createMemorySqlite();
+    const stopBackgroundLocationTracking = jest.fn(async () => undefined);
+    const setMobileCrashReportingUser = jest.fn();
+    const clearMobileTelemetryEvents = jest.fn(async () => undefined);
+    jest.resetModules();
+    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }), { virtual: true });
+    jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
+    jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({ stopBackgroundLocationTracking }));
+    jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({ setMobileCrashReportingUser }));
+    jest.doMock("../../../apps/fieldops/src/mobile-debug", () => ({ logDebugFailure: jest.fn() }));
+    jest.doMock("../../../apps/fieldops/src/mobile-telemetry", () => ({ clearMobileTelemetryEvents }));
+
+    try {
+      const { createSqliteKeyValueStore, createSqliteOutboxStore } =
+        require("../../../packages/mobile-core/src/sqlite") as typeof import("../../../packages/mobile-core/src/sqlite");
+      const { runFieldOpsRevokedSessionCleanup } = require("../../../apps/fieldops/src/mobile-sign-out");
+
+      const driverA = { userId: "driver-a", organizationId: "org-1" };
+      const driverB = { userId: "driver-b", organizationId: "org-1" };
+      const outboxA = createSqliteOutboxStore({ owner: driverA });
+      const cacheA = createSqliteKeyValueStore({ owner: driverA });
+      const outboxB = createSqliteOutboxStore({ owner: driverB });
+      const cacheB = createSqliteKeyValueStore({ owner: driverB });
+      await outboxA.init();
+      await cacheA.init();
+
+      // Include a failed entry with a future backoff next_attempt_at (which countPending() excludes).
+      await outboxA.enqueue({ id: "delivery-1", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-1" } });
+      await outboxA.update("delivery-1", {
+        status: "failed",
+        next_attempt_at: "2099-01-01T00:00:00.000Z",
+        updated_at: "2026-12-28T00:00:00.000Z",
+      });
+      await cacheA.set("pending-evidence:v1:delivery-1", { media: "synthetic" });
+
+      const removedKeys: string[] = [];
+      const clearQueryCache = jest.fn();
+      const storage = {
+        getItem: async () => null,
+        setItem: async () => undefined,
+        removeItem: async (key: string) => { removedKeys.push(key); },
+      };
+
+      const preservedResult = await runFieldOpsRevokedSessionCleanup({
+        hasOfflineScope: true,
+        outboxStore: outboxA,
+        cacheStore: cacheA,
+        storage,
+        clearQueryCache,
+      });
+
+      expect(preservedResult).toEqual({ preservedUnsyncedWork: true });
+      // Driver A's unsynced delivery and evidence stay intact until Driver A signs in again.
+      expect(await outboxA.list()).toMatchObject([{ id: "delivery-1", status: "failed" }]);
+      expect(await cacheA.get("pending-evidence:v1:delivery-1")).toEqual({ media: "synthetic" });
+      // Driver B on the same phone cannot see Driver A's preserved data.
+      expect(await outboxB.list()).toEqual([]);
+      expect(await cacheB.get("pending-evidence:v1:delivery-1")).toBeNull();
+      // Ephemeral/device/location/query state is still cleared immediately.
+      expect(stopBackgroundLocationTracking).toHaveBeenCalledTimes(1);
+      expect(setMobileCrashReportingUser).toHaveBeenCalledWith(null);
+      expect(clearMobileTelemetryEvents).toHaveBeenCalledTimes(1);
+      expect(clearQueryCache).toHaveBeenCalledTimes(1);
+      expect(removedKeys).toEqual(expect.arrayContaining(["fieldops_device_id_v1", "fieldops_offline_owner_v1"]));
+
+      // Once no unsynced deliveries remain (e.g. only dead/succeeded history), SQLite is wiped cleanly.
+      await outboxA.update("delivery-1", { status: "succeeded", updated_at: "2026-12-28T00:01:00.000Z" });
+      const wipedResult = await runFieldOpsRevokedSessionCleanup({
+        hasOfflineScope: true,
+        outboxStore: outboxA,
+        cacheStore: cacheA,
+        storage,
+        clearQueryCache,
+      });
+      expect(wipedResult).toEqual({ preservedUnsyncedWork: false });
+      expect(await outboxA.list()).toEqual([]);
+      expect(await cacheA.get("pending-evidence:v1:delivery-1")).toBeNull();
+    } finally {
+      memory.db.close();
+      jest.dontMock("expo-sqlite");
+    }
+  });
+
+  test("createMobileClient invokes onSessionRevoked once before local sign-out on PT401 and ignores temporary/misread 401s", async () => {
     const events: string[] = [];
+    let resolveSignOut!: () => void;
+    const signOutDone = new Promise<void>((resolve) => {
+      resolveSignOut = resolve;
+    });
     const signOut = jest.fn(async () => {
       events.push("signOut");
+      resolveSignOut();
       return { error: null };
     });
     const getSession = jest.fn(async () => ({
@@ -118,24 +281,30 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     }));
     let capturedFetch: ((input: string, init?: RequestInit) => Promise<Response>) | null = null;
 
-    jest.doMock(
-      "@supabase/supabase-js",
-      () => ({
-        createClient: (_url: string, _key: string, options: { global?: { fetch?: typeof capturedFetch } }) => {
-          capturedFetch = options?.global?.fetch ?? null;
-          return { auth: { getSession, signOut } };
-        },
-      }),
-      { virtual: true },
-    );
+    jest.resetModules();
+    jest.doMock("@supabase/supabase-js", () => ({
+      createClient: (_url: string, _key: string, options: { global?: { fetch?: typeof capturedFetch } }) => {
+        capturedFetch = options?.global?.fetch ?? null;
+        return { auth: { getSession, signOut } };
+      },
+    }));
+
+    const responses: Response[] = [
+      // 1. Expired JWT (not PT401)
+      new Response(JSON.stringify({ code: "PGRST301" }), { status: 401, headers: { "content-type": "application/json" } }),
+      // 2. Transient gateway/HTML 401
+      new Response("<html>401 Unauthorized</html>", { status: 401, headers: { "content-type": "text/html" } }),
+      // 3. PT401 from an untrusted third-party origin
+      new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
+      // 4. PT401 for an older/mismatched bearer token
+      new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
+      // 5 & 6. Two concurrent real PT401 responses for the active session (must deduplicate)
+      new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
+      new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
+    ];
 
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = jest.fn(async () =>
-      new Response(JSON.stringify({ code: "PT401" }), {
-        status: 401,
-        headers: { "content-type": "application/json" },
-      }),
-    ) as unknown as typeof fetch;
+    globalThis.fetch = jest.fn(async () => responses.shift()!) as unknown as typeof fetch;
 
     try {
       const { createMobileClient } = require("../../../packages/auth/src/mobile");
@@ -154,13 +323,43 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       });
 
       expect(capturedFetch).not.toBeNull();
+      // Non-PT401, non-JSON, wrong-origin, and mismatched-token 401s must never trigger wipe.
       await capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
         method: "POST",
         headers: { Authorization: "Bearer revoked-token" },
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
+        method: "POST",
+        headers: { Authorization: "Bearer revoked-token" },
+      });
+      await capturedFetch!("https://other-host.invalid/rest/v1/rpc/ui_me_v1", {
+        method: "POST",
+        headers: { Authorization: "Bearer revoked-token" },
+      });
+      await capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
+        method: "POST",
+        headers: { Authorization: "Bearer older-token" },
+      });
+      await flushMicrotasks();
+      expect(onSessionRevoked).not.toHaveBeenCalled();
+      expect(signOut).not.toHaveBeenCalled();
+
+      // Two concurrent real PT401 responses invoke cleanup + signOut exactly once, in order.
+      await Promise.all([
+        capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
+          method: "POST",
+          headers: { Authorization: "Bearer revoked-token" },
+        }),
+        capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_list_resource_v1", {
+          method: "POST",
+          headers: { Authorization: "Bearer revoked-token" },
+        }),
+      ]);
+      await signOutDone;
+      await flushMicrotasks();
 
       expect(onSessionRevoked).toHaveBeenCalledTimes(1);
+      expect(signOut).toHaveBeenCalledTimes(1);
       expect(signOut).toHaveBeenCalledWith({ scope: "local" });
       expect(events).toEqual(["onSessionRevoked", "signOut"]);
     } finally {
@@ -172,6 +371,7 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
   test("openMobileV2Url allows only safe external URL schemes and rejects dangerous schemes", async () => {
     const openURL = jest.fn(async () => undefined);
     const canOpenURL = jest.fn(async () => true);
+    jest.resetModules();
     jest.doMock(
       "react-native",
       () => ({

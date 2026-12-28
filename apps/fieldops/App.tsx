@@ -120,7 +120,7 @@ import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
 import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
-import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
+import { STORAGE_KEYS, clearStoredDeviceState, runFieldOpsLocalSignOut, runFieldOpsRevokedSessionCleanup } from "./src/mobile-sign-out";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
 import {
@@ -1638,12 +1638,13 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     [offlineStoreScope, prepareStores]
   );
   revokedCleanupRef.current = async () => {
-    if (offlineStoreScope) {
-      await Promise.allSettled([outboxStore.clear(), cacheStore.clear()]);
-    }
-    setMobileCrashReportingUser(null);
-    await Promise.allSettled([clearMobileTelemetryEvents(), clearStoredDeviceState(storage)]);
-    queryClient.clear();
+    await runFieldOpsRevokedSessionCleanup({
+      hasOfflineScope: Boolean(offlineStoreScope),
+      outboxStore,
+      cacheStore,
+      storage,
+      clearQueryCache: () => queryClient.clear(),
+    });
   };
 
   const outboxInitQuery = useQuery({

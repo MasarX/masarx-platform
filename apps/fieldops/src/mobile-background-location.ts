@@ -53,6 +53,7 @@ export type BackgroundTrackingSyncResult = {
 
 let backgroundSecureStorePromise: Promise<SecureStoreModule | null> | null = null;
 let backgroundStateBlocked = false;
+let backgroundStateMigrated = false;
 
 async function loadBackgroundSecureStore(): Promise<SecureStoreModule | null> {
   if (backgroundSecureStorePromise) return backgroundSecureStorePromise;
@@ -129,9 +130,18 @@ async function writeBackgroundState(state: BackgroundLocationState): Promise<voi
       return;
     }
     if (typeof secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY === "number") {
-      await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, JSON.stringify(normalized), {
-        keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-      });
+      const options = { keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+      const serialized = JSON.stringify(normalized);
+      if (Platform.OS === "ios" && !backgroundStateMigrated) {
+        const stagedKey = `${BACKGROUND_LOCATION_STATE_KEY}.kcmig`;
+        await secureStore.setItemAsync(stagedKey, serialized, options);
+        await secureStore.deleteItemAsync(BACKGROUND_LOCATION_STATE_KEY);
+        await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, serialized, options);
+        await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
+        backgroundStateMigrated = true;
+      } else {
+        await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, serialized, options);
+      }
     } else {
       await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, JSON.stringify(normalized));
     }
@@ -220,6 +230,9 @@ function ensureBackgroundClient() {
     supabaseAnonKey: publicConfig.supabaseAnonKey,
     storage: backgroundStorage,
     onRequestTrace: logMobileRequestTrace,
+    onSessionRevoked: async () => {
+      await stopBackgroundLocationTracking();
+    },
     onRequestFailure: (context) => {
       addMobileNetworkFailureBreadcrumb(context);
       const { method, url, status, statusText, correlationId, traceparent, error } = context;
