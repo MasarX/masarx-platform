@@ -24,11 +24,10 @@ function withHostedPlaywrightConfig(journeyEnv, verify, load = () => require('..
 }
 
 test('the signed-in workflow selects the disposable driver spec', () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
-  const backend = workflow.jobs.fieldops.steps.find((step) => step.id === 'backend');
+  const workflow = parse(read('.github/workflows/main.yml'));
+  const backend = workflow.jobs['signed-in-browser'].steps.find((step) => step.id === 'backend');
   expect(backend.run).toContain('disposable-backend.cjs start --download-signer');
-  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'journey');
+  const journey = workflow.jobs['signed-in-browser'].steps.find((step) => step.id === 'journey');
   expect(journey.env.FIELDOPS_HOSTED_JOURNEY).toBe('1');
   expect(journey.env.FIELDOPS_PR_HEAD).toBe('${{ github.event.pull_request.head.sha || github.sha }}');
   expect(journey.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
@@ -55,11 +54,11 @@ test('the signed-in workflow selects the disposable driver spec', () => {
 });
 
 test('the signed-in workflow selects both shipment specs and their evidence helpers', () => {
-  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
-  const shipment = jobs.fieldops.steps.find(step => step.id === 'shipments');
+  const { jobs } = parse(read('.github/workflows/main.yml'));
+  const shipment = jobs['signed-in-browser'].steps.find(step => step.id === 'shipments');
   expect(shipment.env.SHIPMENT_HOSTED_JOURNEY).toBe('1');
   expect(shipment.run).toMatch(/\btest -c playwright\.fieldops\.config\.ts\b/);
-  const evidence = jobs.fieldops.steps.find(step => step.id === 'shipment_evidence');
+  const evidence = jobs['signed-in-browser'].steps.find(step => step.id === 'shipment_evidence');
   expect(evidence.run).toContain('scripts/ci-hosted/shipment-browser-evidence.py');
 
   withHostedPlaywrightConfig(shipment.env, config => {
@@ -87,16 +86,16 @@ test('the signed-in workflow selects both shipment specs and their evidence help
 });
 
 test('the signed-in workflow selects the disposable Portal sender spec', () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  const journey = workflow.jobs.fieldops.steps.find((step) => step.id === 'portal-journeys');
+  const workflow = parse(read('.github/workflows/main.yml'));
+  const journey = workflow.jobs['signed-in-browser'].steps.find((step) => step.id === 'portal-journeys');
   expect(journey.env.SWEEP_PORTAL_JOURNEYS).toBe('1');
   expect(journey.run).toContain('node scripts/ci-hosted/portal-sender-fixture.cjs');
   expect(journey.run).toContain('test -c scripts/ci-hosted/preview-sweep.config.cjs');
 });
 
 test('the signed-in workflow runs tenant invitations using the shared backend, build and Chromium', () => {
-  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
-  const { steps, env } = jobs.fieldops;
+  const { jobs } = parse(read('.github/workflows/main.yml'));
+  const { steps, env } = jobs['signed-in-browser'];
   const backend = steps.find(step => step.id === 'backend');
   const invite = steps.find(step => step.id === 'tenant_invite');
   const teardown = steps.find(step => step.run === 'node scripts/ci-hosted/disposable-backend.cjs stop');
@@ -151,8 +150,8 @@ test('Portal shipment list assertions reach Playwright without a blanket catch',
 });
 
 test('uploads masked Portal evidence and the checkpoint trace after a browser failure', () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  const upload = workflow.jobs.fieldops.steps.find((step) => step.name === 'Upload Portal sender journey evidence');
+  const workflow = parse(read('.github/workflows/main.yml'));
+  const upload = workflow.jobs['signed-in-browser'].steps.find((step) => step.name === 'Upload Portal sender journey evidence');
   expect(upload.if).toContain("steps.portal-journeys.outcome == 'failure'");
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/portal-journey-results/*/sender_user-portal-tracking-*.png',
@@ -163,8 +162,8 @@ test('uploads masked Portal evidence and the checkpoint trace after a browser fa
 });
 
 test('uploads only named Portal shipment detail files and tracks every checkpoint', async () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  const { steps } = workflow.jobs.fieldops;
+  const workflow = parse(read('.github/workflows/main.yml'));
+  const { steps } = workflow.jobs['signed-in-browser'];
   const run = steps.find((step) => step.id === 'portal-shipment-detail');
   const filtered = run.run.match(/ROUTE_ASSERTION_FAILED\\\/portal-detail-\(([a-z|-]+)\)\)\$/)[1].split('|');
   const spec = read('tests/e2e/sender-shipment-detail.spec.ts');
@@ -204,8 +203,8 @@ test('uploads only named Portal shipment detail files and tracks every checkpoin
 });
 
 test('the signed-in workflow selects Console V2 live readiness and uploads its results', () => {
-  const workflow = parse(read('.github/workflows/signed-in-browser.yml'));
-  const { steps } = workflow.jobs.fieldops;
+  const workflow = parse(read('.github/workflows/main.yml'));
+  const { steps } = workflow.jobs['signed-in-browser'];
   const backend = steps.find((step) => step.id === 'backend');
   expect(backend.run).toContain('disposable-backend.cjs start --download-signer label-designer-assets');
   const readiness = steps.find((step) => step.id === 'console_readiness');
@@ -276,22 +275,16 @@ test('readback requires the exact event from the Events tab and both saved resol
 });
 
 test('includes the signed-in journey and both Android lanes in the full CI gate', () => {
-  const { jobs } = parse(read('.github/workflows/public-ci.yml'));
-  const signedIn = jobs['signed-in-browser'];
-  const android = jobs['fieldops-android-detox'];
-  expect(signedIn.uses).toBe('./.github/workflows/signed-in-browser.yml');
-  expect(android.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
-  expect(android.with).toEqual({ run_smoke: true, run_writes: true });
-  expect(jobs['signed-in-browser'].needs).toEqual(['database-replay-build']);
-  expect(jobs['fieldops-android-detox'].needs).toBeUndefined();
-  for (const name of ['signed-in-browser', 'fieldops-android-detox']) {
+  const { jobs } = parse(read('.github/workflows/main.yml'));
+  expect(jobs['signed-in-browser'].needs).toEqual(['admit', 'database-replay-build']);
+  for (const name of ['signed-in-browser', 'detox', 'fixture-detox']) {
     expect(jobs['ci-gate'].needs).toContain(name);
   }
 });
 
 test('runs the Portal sender detail in the signed-in journey before disposing of the backend', () => {
-  const { jobs } = parse(read('.github/workflows/signed-in-browser.yml'));
-  const { steps } = jobs.fieldops;
+  const { jobs } = parse(read('.github/workflows/main.yml'));
+  const { steps } = jobs['signed-in-browser'];
   const portal = steps.find(step => step.id === 'portal-shipment-detail');
   expect(portal.env).toMatchObject({ SWEEP_LOCALE: 'ar', SWEEP_PORTAL_DETAIL: '1' });
   expect(portal.run).toContain('node scripts/ci-hosted/portal-shipment-detail-fixture.cjs');
@@ -302,7 +295,7 @@ test('runs the Portal sender detail in the signed-in journey before disposing of
 });
 
 test('the signed-in shards together run every suite once, each on its own disposable backend', () => {
-  const { fieldops } = parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const { 'signed-in-browser': fieldops } = parse(read('.github/workflows/main.yml')).jobs;
   const { shard: shards } = fieldops.strategy.matrix;
   expect(fieldops.name).toBe('Signed-in journeys (${{ matrix.shard.name }})');
   expect(fieldops['timeout-minutes']).toBe('${{ matrix.shard.timeout }}');
@@ -336,7 +329,7 @@ test('the signed-in shards together run every suite once, each on its own dispos
 });
 
 test('the delivery journey runs the same commands in both languages before the backend is disposed of', () => {
-  const { steps } = parse(read('.github/workflows/signed-in-browser.yml')).jobs.fieldops;
+  const { steps } = parse(read('.github/workflows/main.yml')).jobs['signed-in-browser'];
   const [ar, en] = ['ar', 'en'].map(language => steps.find(step => step.id === `delivery_journey_${language}`));
   expect([ar.env.JOURNEY_LOCALE, en.env.JOURNEY_LOCALE]).toEqual(['ar', 'en']);
   expect(ar.run).toBe(en.run);

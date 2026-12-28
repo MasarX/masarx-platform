@@ -1,12 +1,14 @@
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const { createRequire } = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const ts = require('typescript');
 const { parse } = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
 const driver = path.join(root, 'scripts/ci-hosted/console-v2-auth-qualification.cjs');
-const workflow = '.github/workflows/console-v2-auth-stack.yml';
+const workflow = '.github/workflows/scheduled-security-health.yml';
 
 function checkoutDependencies(file) {
   const resolve = createRequire(file).resolve;
@@ -105,9 +107,7 @@ function requiredPaths() {
     if (/\.[cm]?js$/.test(file)) checkoutDependencies(file).forEach(walk);
   }
   walk(driver);
-  for (const name of fs.readdirSync(path.join(root, '.github/workflows'))) {
-    if (/^console-v2-auth.*\.yml$/.test(name)) walk(path.join(root, '.github/workflows', name));
-  }
+  walk(path.join(root, workflow));
   return [...visited].sort();
 }
 
@@ -121,9 +121,39 @@ beforeAll(() => {
   required = requiredPaths();
 });
 
-test('the Auth stack PR filter lists the qualification driver and its checkout dependencies', () => {
-  const { on } = parse(fs.readFileSync(path.join(root, workflow), 'utf8'));
-  expectPathFilter(on?.pull_request?.paths, required);
+test('the stack proof pins the same source as the full qualification and checks its own workflow commit', () => {
+  const { jobs } = parse(fs.readFileSync(path.join(root, workflow), 'utf8'));
+  const { env, steps } = jobs['console-v2-auth-stack'];
+  const { CANDIDATE_SHA: sha, CANDIDATE_TREE: tree } = jobs['console-v2-auth-qualification'].env;
+  const pin = steps.find(step => step.id === 'pin');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-pin-'));
+  const git = (...args) => execFileSync('git', ['-C', path.join(directory, 'workflow'), '-c', 'user.name=Fixture',
+    '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  try {
+    fs.mkdirSync(path.join(directory, 'workflow'));
+    git('init', '--quiet', '--template=');
+    git('commit', '--quiet', '--allow-empty', '-m', 'fixture');
+    const output = path.join(directory, 'output');
+    const run = overrides => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', pin.run], {
+      cwd: directory, encoding: 'utf8',
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_WORKFLOW_SHA: git('rev-parse', 'HEAD'), ...env, ...overrides },
+    }).status;
+    expect(run({})).toBe(0);
+    expect(fs.readFileSync(output, 'utf8')).toBe(`sha=${sha}\ntree=${tree}\n`);
+    for (const overrides of [{ GITHUB_WORKFLOW_SHA: 'b'.repeat(40) }, { QUALIFIED_SHA: '' }, { QUALIFIED_TREE: 'main' }]) {
+      expect(run(overrides)).not.toBe(0);
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  expect(steps.find(step => step.with?.path === 'candidate').with.ref).toBe('${{ steps.pin.outputs.sha }}');
+});
+
+test('the Auth stack runs daily and on demand, never on a pull request', () => {
+  const { on, jobs } = parse(fs.readFileSync(path.join(root, workflow), 'utf8'));
+  expect(on?.pull_request).toBeUndefined();
+  expect(on.workflow_dispatch.inputs.operation.options).toContain('console-v2-auth-stack');
+  expect(jobs['console-v2-auth-stack'].if).toContain("needs.admit.outputs.lane == 'security-health'");
 });
 
 test.each([

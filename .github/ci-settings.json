@@ -14,7 +14,7 @@
   "slow_by_nature": [],
   "lane_paths": {
     "lane:security": [
-      ".github/workflows/codeql.yml",
+      ".github/workflows/scheduled-security-health.yml",
       "packages/auth/*",
       "SECURITY.md"
     ],
@@ -65,7 +65,7 @@
       "*"
     ]
   },
-  "pr_workflow": "public-ci.yml",
+  "pr_workflow": "ci-gate.yml",
   "dispatch_pr_workflow": false,
   "preview_host": null,
   "context_budget": "config/docs/ssot-critical-docs.json",

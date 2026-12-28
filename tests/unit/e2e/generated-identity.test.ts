@@ -21,8 +21,8 @@ test("the fixture module exposes no standalone identity creator", () => {
 });
 
 test("the disposable invite step supplies the generated fixture settings", () => {
-  const workflow = parse(readFileSync(join(root, ".github/workflows/signed-in-browser.yml"), "utf8"));
-  const invite = workflow.jobs.fieldops.steps.find((step: { id: string }) => step.id === "tenant_invite");
+  const workflow = parse(readFileSync(join(root, ".github/workflows/main.yml"), "utf8"));
+  const invite = workflow.jobs["signed-in-browser"].steps.find((step: { id: string }) => step.id === "tenant_invite");
   expect(invite.env).toMatchObject({ E2E_ALLOW_MUTATIONS: "1", E2E_MUTATION_ENV: "dedicated" });
 });
 

@@ -220,7 +220,7 @@ test('ignores environment claims in request headers and server-resolved job fiel
 });
 
 test('DEV deploy writes the environment marker and verifies its digest before uploading functions', () => {
-  const deployPath = resolve(__dirname, '../../../.github/workflows/deploy.yml');
+  const deployPath = resolve(__dirname, '../../../.github/workflows/main.yml');
   const workflow = yaml.parse(readFileSync(deployPath, 'utf8'));
   const { run } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
   const write = 'if [[ "$DEPLOY_ENV" == dev ]]; then\n  printf \'EDGE_ENVIRONMENT=%s\\n\' "$DEPLOY_ENV" >> "$secret_file"\nfi';
@@ -259,7 +259,7 @@ test.each(['stg', 'prod'])('%s refuses direct transport even for an exactly allo
 });
 
 test.each(['stg', 'dev', undefined])('staging only accepts its own Edge environment marker digest (%s)', marker => {
-  const deployPath = resolve(__dirname, '../../../.github/workflows/deploy.yml');
+  const deployPath = resolve(__dirname, '../../../.github/workflows/main.yml');
   const workflow = yaml.parse(readFileSync(deployPath, 'utf8'));
   const { run } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
   const mint = run.match(/node <<'NODE'\n([\s\S]+?)\nNODE/);

@@ -6,7 +6,7 @@ Once the change is on DEV, repeat the journey with the [signed-in DEV sweep](../
 
 ## Run a journey
 
-Run `npm run verify:app -- --app <app>` from the repository root on an authorized Linux runner with the locked workspace and Chromium installed. Each invocation replaces `test-results/verification/<app>.json` with one Playwright JSON report. The command returns Playwright's exit status and fails if Playwright exits successfully without a valid report. Keep signed-in reports with the restricted test evidence. [Testing guide](TESTING_GUIDE.md#hosted-suite-coverage) · [Browser job](../../.github/workflows/public-ci.yml) · [Playwright JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter)
+Run `npm run verify:app -- --app <app>` from the repository root on an authorized Linux runner with the locked workspace and Chromium installed. Each invocation replaces `test-results/verification/<app>.json` with one Playwright JSON report. The command returns Playwright's exit status and fails if Playwright exits successfully without a valid report. Keep signed-in reports with the restricted test evidence. [Testing guide](TESTING_GUIDE.md#hosted-suite-coverage) · [Browser job](../../.github/workflows/main.yml) · [Playwright JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter)
 
 Use `--out <path>` to choose the report file. Relative paths start at the repository root. Put launcher options before any Playwright arguments. For example, `npm run verify:app -- --app landing --out test-results/signup.json --grep 'organization signup'` runs the matching signup tests. Add `--dry-run` to see the selected config without starting Playwright. The launcher keeps raw browser output out of the job log.
 
@@ -22,7 +22,7 @@ For a synthetic COD shipment created without a currency, check the stored curren
 
 ### Console and Portal
 
-Run in the GitHub-hosted UI job of the full suite, after installing the dependencies and browser. The preview sweep launches both Next.js apps with a synthetic auth and data fixture and an egress guard. Each command runs the named app's signed-in journeys on desktop and phone in light and dark, then removes its temporary sweep files. English is the default. Set `SWEEP_LOCALE=ar` to verify Arabic. Use the hosted signed-in journey step for screenshot evidence. [Full suite](../../DELIVERY.md#checks) · [Hosted UI job](../../.github/workflows/public-ci.yml) · [Preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs)
+Run in the GitHub-hosted UI job of the full suite, after installing the dependencies and browser. The preview sweep launches both Next.js apps with a synthetic auth and data fixture and an egress guard. Each command runs the named app's signed-in journeys on desktop and phone in light and dark, then removes its temporary sweep files. English is the default. Set `SWEEP_LOCALE=ar` to verify Arabic. Use the hosted signed-in journey step for screenshot evidence. [Full suite](../../DELIVERY.md#checks) · [Hosted UI job](../../.github/workflows/main.yml) · [Preview sweep configuration](../../scripts/ci-hosted/preview-sweep.config.cjs)
 
 ```bash
 npm run verify:app -- --app console
@@ -39,7 +39,7 @@ npm run verify:app -- --app landing
 
 ### FieldOps
 
-Use the `fieldops` leg of the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+Use the `fieldops` leg of the [signed-in browser workflow](../../.github/workflows/main.yml)
 to start the disposable loopback backend, seed the generated driver accounts and
 export the web app. Run the command below in the journey step after setup.
 The [FieldOps configuration](../../playwright.fieldops.config.ts) serves the

@@ -11,14 +11,13 @@ commit=${2:?commit}
 [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main ]] ||
   refuse 'it needs a manual run on main.'
 
-# Look at the same runs the smoke job selects its build from.
-runs=$(gh api "repos/$repo/actions/workflows/fieldops-android-ci.yml/runs?branch=main&status=success&per_page=20" \
-  --jq '.workflow_runs[].id') || refuse 'could not read earlier builds.'
-for run in $runs; do
-  usable=$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" \
-    --jq '[.artifacts[] | select((.name | startswith("fieldops-android-ci-")) and .expired == false)] | length') ||
+# Look at the same artifacts the smoke job selects its build from.
+for attempt in 1 2 3; do
+  usable=$(gh api "repos/$repo/actions/artifacts?name=fieldops-android-ci-$attempt&per_page=100" \
+    --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and
+      .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') ||
     refuse 'could not read stored builds.'
-  [[ "$usable" == 0 ]] || refuse "run $run still has a usable build, so the full suite can run."
+  [[ "$usable" == 0 ]] || refuse 'main still has a usable build, so the full suite can run.'
 done
 
 head=$(gh api "repos/$repo/commits/$commit/pulls" \

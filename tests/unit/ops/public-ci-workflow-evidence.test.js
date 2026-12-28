@@ -338,9 +338,9 @@ describe('public CI workflow contract', () => {
       expect(jobs[name].steps.find(step => step.id === 'evidence').env.POLICY_BASE)
         .toBe('${{ needs.policy-base.outputs.base }}');
     }
-    expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
-    expect(jobs['policy-base'].needs).toBeUndefined();
-    expect(jobs['ci-gate'].steps[0].run).toContain("full_only_jobs = {'policy-base', ");
+    expect(jobs['policy-base'].if).toMatch(/lane == 'train' .*lane == 'nightly' .*lane == 'hosted-ci'\) && !cancelled\(\) \}\}$/);
+    expect(jobs['policy-base'].needs).toEqual(['admit']);
+    expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-pin-'));
     const cwd = path.join(root, 'example/project');
@@ -372,8 +372,8 @@ describe('public CI workflow contract', () => {
       git('switch', '-qc', 'topic');
       git('commit', '-q', '--allow-empty', '-m', 'branch under test');
       const tested = git('rev-parse', 'HEAD');
-      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, CI_EXPECTED_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
-        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/topic' };
+      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/main.yml@refs/heads/topic' };
 
       expect(run(pinStep, dispatch).status).toBe(0);
       expect(outputs()).toEqual({ base: pinned });
@@ -422,7 +422,7 @@ describe('public CI workflow contract', () => {
         expect(run(evidence, { ...dispatch, POLICY_BASE: pin, GITHUB_JOB: 'ci-gate' }).stderr).toContain(error);
       }
       expect(run(evidence, { ...dispatch, GITHUB_JOB: 'append-only' }).stderr).toContain('Invalid evidence base');
-      const onMain = { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/main' };
+      const onMain = { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/main.yml@refs/heads/main' };
       git('switch', '-q', 'main');
       const mainRun = { ...onMain, GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
       expect(run(pinStep, mainRun).status).toBe(0);
@@ -433,8 +433,8 @@ describe('public CI workflow contract', () => {
         .toContain('Wrong default-branch policy pin');
       expect(run(evidence, { ...mainRun, GITHUB_JOB: 'append-only' }).stderr).toContain('Wrong default-branch policy pin');
       expect(run(evidence, { GITHUB_EVENT_NAME: 'pull_request', POLICY_BASE: pinned, GITHUB_JOB: 'unit', GITHUB_REF: 'refs/pull/1/merge',
-        GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
-        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' }).stderr)
+        GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/main.yml@refs/pull/1/merge' }).stderr)
         .toContain('Unexpected policy pin');
       git('switch', '-q', 'topic');
 
@@ -662,7 +662,7 @@ describe('public CI workflow contract', () => {
     const detect = ui.steps.find(step => step.id === 'typecheck-subject');
     const typecheck = ui.steps.find(step => step.name === 'Typecheck present apps in parallel');
     expect(ui.permissions ?? workflow.permissions).toEqual({ contents: 'read' });
-    expect(ui.needs).toEqual(['policy-base']);
+    expect(ui.needs).toEqual(['admit', 'policy-base']);
     expect(ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(detect.if).toBe('${{ !cancelled() && matrix.shard == 1 }}');
     expect(detect.run).toBe('node scripts/ci-hosted/tasks.cjs detect typecheck');
@@ -760,7 +760,12 @@ describe('public CI workflow contract', () => {
     expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(consoleSeed));
   });
 
-  test('reviews pull request dependencies at high severity inside the required append-only job', () => {
+  test('reviews pull request dependencies at high severity inside the required pull request gate', () => {
+    expect(readWorkflow('ci-gate.yml').jobs['ci-gate'].steps.find(step => step.name === 'Review dependency changes')).toEqual({
+      name: 'Review dependency changes',
+      uses: expect.stringMatching(/^actions\/dependency-review-action@[a-f0-9]{40}$/),
+      with: { 'fail-on-severity': 'high' },
+    });
     const appendOnly = workflow.jobs['append-only'];
     const review = appendOnly.steps.find(step => step.name === 'Review dependency changes');
     expect(review).toBeDefined();
@@ -784,13 +789,10 @@ describe('public CI workflow contract', () => {
     const { codeql } = scheduled.jobs;
     expect(Object.keys(scheduled.on)).toEqual(['schedule', 'workflow_dispatch']);
     expect(workflowSource('scheduled-security-health.yml')).not.toContain('pull_request');
-    expect(scheduled.on.schedule).toHaveLength(1);
-    expect(scheduled.on.workflow_dispatch.inputs.deep_checks).toMatchObject({ type: 'boolean', default: true });
-    expect(scheduled.permissions).toEqual({});
-    expect(scheduled.concurrency.group).toBe('scheduled-security-health-${{ github.ref }}');
-    expect(scheduled.concurrency['cancel-in-progress']).toBe(false);
-    expect(codeql.if).toContain("github.repository == 'MasarX/masarx-platform'");
-    expect(codeql.if).toContain("github.ref == 'refs/heads/main'");
+    expect(scheduled.on.schedule).toContainEqual({ cron: '17 4 * * *' });
+    expect(scheduled.jobs.admit.steps[0].run).toContain("'schedule:17 4 * * *') lane=security-health");
+    expect(scheduled.permissions).toEqual({ contents: 'read' });
+    expect(codeql.if).toBe("needs.admit.outputs.lane == 'security-health' && github.repository == 'MasarX/masarx-platform'");
     expect(codeql.permissions).toEqual({ contents: 'read', 'security-events': 'write' });
     expect(codeql.strategy['max-parallel']).toBeUndefined();
     expect(codeql.steps.map(step => step.uses)).toEqual([
@@ -798,7 +800,7 @@ describe('public CI workflow contract', () => {
       expect.stringMatching(/^github\/codeql-action\/init@[a-f0-9]{40}$/),
       expect.stringMatching(/^github\/codeql-action\/analyze@[a-f0-9]{40}$/),
     ]);
-    expect(codeql.needs).toBeUndefined();
+    expect(codeql.needs).toEqual(['admit']);
     expect(codeql.strategy.matrix).toEqual({
       language: ['javascript-typescript', 'actions'],
     });
@@ -811,10 +813,11 @@ describe('public CI workflow contract', () => {
     expect(securityGates).toContain('--summary-file "$RUNNER_TEMP/security-scan-summary.json"');
   });
 
-  test('routes the Console V2 Worker check from build and imported workspace inputs', () => {
-    const paths = readWorkflow('verify-console-v2-worker.yml').on.pull_request.paths;
-    expect(paths.indexOf('apps/console-v2/**')).toBeLessThan(paths.indexOf('!apps/console-v2/scripts/lint-capabilities.mjs'));
-    expect(paths).toEqual(expect.arrayContaining(['packages/api/**', 'packages/auth/**', 'packages/config/**', 'packages/ui/**']));
+  test('runs the Console V2 Worker and Auth stack proofs daily and on demand', () => {
+    const { jobs } = readWorkflow('scheduled-security-health.yml');
+    for (const lane of ['console-v2-worker', 'console-v2-auth-stack']) {
+      expect(jobs[lane].if).toBe(`\${{ needs.admit.outputs.lane == 'security-health' || needs.admit.outputs.lane == '${lane}' }}`);
+    }
   });
 
   test('sets the Console V2 Worker timeout from the measured p95 under r57 max(3, ceil(p95 * 1.5))', () => {

@@ -1,6 +1,6 @@
 # DEV database apply and recovery
 
-Use [Deploy dev](../../.github/workflows/deploy.yml) for the dry run and [Nightly full suite](../../.github/workflows/nightly.yml) for promotion from `main`. The [delivery policy](../../DELIVERY.md#deploys) defines the apply guards and approval requirements.
+Use `operation=dev-dry-run` in the [main workflow](../../.github/workflows/main.yml) for the dry run. Pushes to `main` promote through the same workflow. The [delivery policy](../../DELIVERY.md#deploys) defines the apply guards and approval requirements.
 
 ## Dry run and apply
 

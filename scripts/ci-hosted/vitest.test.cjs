@@ -50,7 +50,7 @@ test('the PR gate reconciles UI, FieldOps and native Vitest IDs against independ
   const { verifyPrPartitions } = require('./test-selection-guard.cjs');
   const context = { schema: 1, repo: 'example/project', run_id: '1', run_attempt: '1', producer_job: 'ci-gate', leg: '',
     base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), tested_sha: 'c'.repeat(40), workflow_sha: 'c'.repeat(40),
-    workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' };
+    workflow: 'example/project/.github/workflows/main.yml@refs/pull/1/merge' };
   const inventory = { provenance: { ...context, producer_job: 'unit', leg: '1' } };
   const ui = {};
   const selection = { provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: true };

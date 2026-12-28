@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DEV database size report and fixture audit purge (#1534). Only .github/workflows/dev-database-size.yml runs this,
+# DEV database size report and fixture audit purge (#1534). Only .github/workflows/scheduled-security-health.yml runs this,
 # after its DEV target, ref, environment-marker and input checks.
 # Environment: MODE (size-report or purge), FULL_REPORT, APPLY (true or false), SUPABASE_PROJECT_REF,
 # SUPABASE_ACCESS_TOKEN, PGPASSWORD, GITHUB_STEP_SUMMARY and RUNNER_TEMP.

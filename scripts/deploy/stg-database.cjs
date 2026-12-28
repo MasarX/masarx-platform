@@ -31,15 +31,9 @@ async function jsonRequest(request, url, token, options, provider) {
 
 async function stagingTarget(env, { bind = false, request = fetch } = {}) {
   const ref = env.SUPABASE_PROJECT_REF;
-  const candidateContext = candidate.test(env.GITHUB_REF ?? '');
-  const continuousContext = continuousMain(env)
-    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@refs/heads/main`;
-  const manualContext = manualMainDispatch(env);
-  const supportedEvent = env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch';
-  if (env.GITHUB_ACTIONS !== 'true' || !supportedEvent || env.GITHUB_RUN_ATTEMPT !== '1' ||
-      env.DEPLOY_TARGET_ENV !== 'stg' ||
-      (!candidateContext && !continuousContext && !manualContext) ||
-      (candidateContext && env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/deploy-stg.yml@' + env.GITHUB_REF) ||
+  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_RUN_ATTEMPT !== '1' ||
+      env.DEPLOY_TARGET_ENV !== 'stg' || !candidate.test(env.GITHUB_REF ?? '') ||
+      env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/main.yml@' + env.GITHUB_REF ||
       !/^[a-z]{20}$/.test(ref ?? '') || !env.SUPABASE_ACCESS_TOKEN ||
       env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, '') !== 'https://' + ref + '.supabase.co') {
     throw new Error('Staging database configuration or candidate context could not be verified.');

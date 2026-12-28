@@ -60,28 +60,14 @@ esac
 `;
 
 test('uploads only the encrypted archive after a successful rehearsal called by a staging candidate', () => {
-  const workflow = parse(readFileSync(join(root, '.github/workflows/stg-backup.yml'), 'utf8'));
-  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  const workflow = parse(readFileSync(join(root, '.github/workflows/main.yml'), 'utf8'));
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  const job = workflow.jobs['backup-restore'];
+  const job = workflow.jobs['stg-backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
-  expect(job.env).toEqual({ DEPLOY_ENV: 'stg' });
-  expect(job.if).toBe("github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')");
-  expect(workflow.on.workflow_call.inputs).toEqual({
-    expected_sha: { type: 'string', required: true },
-    stg_database_binding: { type: 'string', required: true },
-  });
-  expect(job.steps.at(-6)).toMatchObject({
-    if: "github.ref_type == 'tag'",
-    run: 'node scripts/deploy/apply-guard.cjs release-ref',
-  });
-  expect(job.steps.at(-5)).toMatchObject({
-    if: "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
-    env: { DEPLOY_ENV: 'stg' },
-    run: 'node scripts/deploy/apply-guard.cjs',
-  });
+  expect(job.if).toBe("needs.admit.outputs.lane == 'staging'");
+  expect(job.steps.at(-5).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
   expect(job.steps.at(-4)).toMatchObject({
-    env: { EXPECTED_SHA: '${{ inputs.expected_sha }}', STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
+    env: { STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}' },
     run: 'node scripts/deploy/stg-database.cjs verify',
   });
   expect(job.steps.at(-3).run).toBe(`bash ${script}`);

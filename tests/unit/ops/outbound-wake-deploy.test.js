@@ -5,8 +5,8 @@ const { randomUUID } = require('node:crypto');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
-const readout = workflow.jobs['api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run;
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
+const readout = workflow.jobs['dev-api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run;
 const deploy = workflow.jobs.database.steps.find(step => step.id === 'deploy');
 const deployCommand = 'bash scripts/deploy/sync-outbound-wake-endpoint.sh';
 

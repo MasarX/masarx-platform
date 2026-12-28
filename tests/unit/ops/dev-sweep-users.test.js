@@ -8,12 +8,12 @@ const { buildSupabaseProjectUrl } = require('../../../scripts/ops/workspace/prev
 const { journeyAccounts, sweepFixtureKeys } = require('../../../scripts/deploy/dev-journey-accounts.cjs');
 
 const root = resolve(__dirname, '../../..');
-const workflowPath = '.github/workflows/dev-sweep-users.yml';
+const workflowPath = '.github/workflows/scheduled-security-health.yml';
 const scriptPath = 'scripts/deploy/dev-sweep-users.mjs';
 const helperPath = 'scripts/dev/fetch-sweep-credentials.mjs';
 const read = path => readFileSync(join(root, path), 'utf8');
 const workflow = parse(read(workflowPath));
-const job = workflow.jobs.provision;
+const job = workflow.jobs['dev-sweep-users'];
 const { SWEEP_RECIPIENT_SHA256: pin, SWEEP_RECIPIENT_HOSTED_SHA256: hostedPin } = job.steps.find(step => step.run).env;
 const roles = JSON.parse(read('config/dev/sweep-roles.json'));
 const localCertName = 'sweep-recipient.crt';
@@ -25,16 +25,15 @@ const dispatch = {
 };
 
 test('sweep provisioning has one canonical DEV main dispatch job and only uploads an encrypted artifact', () => {
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-  expect(workflow.on.workflow_dispatch.inputs.environment.options).toEqual(['dev']);
+  expect(workflow.on.workflow_dispatch.inputs.operation.options).toContain('dev-sweep-users');
+  expect(job.steps.find(step => step.run).env.DEPLOY_ENV).toBe('dev');
   expect(workflow.on.workflow_dispatch.inputs.owner_accounts).toMatchObject({ type: 'boolean', default: false });
   expect(job.steps.find(step => step.run).env.SWEEP_OWNER_ACCOUNTS).toBe('${{ inputs.owner_accounts }}');
-  expect(Object.keys(workflow.jobs)).toEqual(['provision']);
   expect(job.environment).toBe('dev');
-  expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.environment == 'dev' && github.ref == 'refs/heads/main' && github.repository == 'MasarX/masarx-platform'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-users' && github.repository == 'MasarX/masarx-platform'");
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  const database = parse(read('.github/workflows/deploy.yml')).jobs.database;
+  const database = parse(read('.github/workflows/main.yml')).jobs.database;
   expect(job.concurrency).toEqual(database.concurrency);
   expect(job.steps[0].uses).toBe(database.steps.find(step => step.uses?.startsWith('actions/checkout')).uses);
   expect(job.steps[0].with['persist-credentials']).toBe(false);
@@ -44,8 +43,10 @@ test('sweep provisioning has one canonical DEV main dispatch job and only upload
     name: 'dev-sweep-credentials', path: '${{ runner.temp }}/dev-sweep-credentials.cms',
     'if-no-files-found': 'error', 'retention-days': 1, 'include-hidden-files': false,
   });
-  for (const path of readdirSync(join(root, '.github/workflows')).filter(path => path !== 'dev-sweep-users.yml')) {
-    expect(read(`.github/workflows/${path}`)).not.toMatch(/dev-sweep-users\.(?:yml|mjs)|dev-sweep-credentials/);
+  for (const path of readdirSync(join(root, '.github/workflows'))) {
+    for (const [id, other] of Object.entries(parse(read(`.github/workflows/${path}`)).jobs)) {
+      if (id !== 'dev-sweep-users') expect(JSON.stringify(other)).not.toMatch(/dev-sweep-users\.mjs|dev-sweep-credentials/);
+    }
   }
 });
 
@@ -66,7 +67,7 @@ test.each([
 });
 
 test('sweep delivery source contains no literal account address, hostname or credential', () => {
-  const source = [scriptPath, helperPath, workflowPath, 'config/dev/sweep-roles.json'].map(read).join('\n');
+  const source = [...[scriptPath, helperPath, 'config/dev/sweep-roles.json'].map(read), JSON.stringify(job)].join('\n');
   expect(source).not.toMatch(/[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i);
   expect(source).not.toMatch(/(?:https?:\/\/|\b)(?:[a-z0-9-]+\.)+(?:com|co|org|net|io|app|dev|invalid)\b/i);
   expect(source).not.toMatch(/['"`](?:sbp_|sb_secret_|eyJ)[\w.-]{16,}['"`]|-----BEGIN .*PRIVATE KEY-----/);
@@ -106,9 +107,11 @@ test('the signed-in sweep rule in DESIGN links to the dev procedure in DELIVERY'
   const reviewSection = read('DESIGN.md').split('### Review and sweeps')[1].split('\n### ')[0];
   const delivery = read('DELIVERY.md');
   expect(reviewSection.match(/^.*DELIVERY\.md#signed-in-dev-sweep.*$/gm)).toHaveLength(1);
-  expect(reviewSection).not.toContain(workflowPath);
+  // DESIGN links the procedure. Only DELIVERY names the operation.
+  expect(reviewSection).not.toContain('dev-sweep-users');
   expect(delivery.split('## Environments')[1].split('\n## ')[0]).toContain('### Signed-in DEV sweep');
   expect(delivery).toContain(`](${workflowPath})`);
+  expect(delivery).toContain('operation=dev-sweep-users');
 });
 
 test('sweep recipient certificate is public and matches the workflow fingerprint pin', () => {

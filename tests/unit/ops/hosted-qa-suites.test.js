@@ -22,7 +22,7 @@ const quarantine = require('../../../config/ci/test-suite-quarantine.json');
 const manifest = require('../../../package.json');
 const fixtures = require('../../integration/helpers/tenant-utils.js');
 
-const workflow = () => parse(fs.readFileSync('.github/workflows/public-ci.yml', 'utf8'));
+const workflow = () => parse(fs.readFileSync('.github/workflows/main.yml', 'utf8'));
 const entries = Object.keys(manifest.scripts).filter(name => /^test:(?:edge-smoke|qa:cases)/.test(name));
 const fixtureValue = () => randomBytes(24).toString('hex');
 const db = new URL('postgresql://127.0.0.1:15422/postgres');

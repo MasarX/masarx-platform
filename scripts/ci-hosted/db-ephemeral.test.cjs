@@ -139,10 +139,7 @@ test('supabase/config.toml and deploy workflows never enable non-durable Postgre
   const forbidden = /\b(?:fsync|synchronous_commit|full_page_writes)\s*=\s*['"]?off['"]?|\bcheckpoint_timeout\s*=\s*['"]?30min['"]?/i;
   for (const file of [
     'supabase/config.toml',
-    '.github/workflows/deploy.yml',
-    '.github/workflows/deploy-stg.yml',
-    '.github/workflows/production-preflight.yml',
-    '.github/workflows/stg-backup.yml',
+    '.github/workflows/main.yml',
   ]) {
     const content = fs.readFileSync(file, 'utf8');
     assert.equal(forbidden.test(content), false, `Non-durable Postgres setting must never appear in ${file}`);

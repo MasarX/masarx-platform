@@ -31,7 +31,7 @@ beforeAll(() => {
   };
   git('init', '--template=');
   beforePolicy = commit('Before the tag policy');
-  const workflow = '.github/workflows/release-on-tag.yml';
+  const workflow = '.github/workflows/main.yml';
   mkdirSync(join(repo, '.github/workflows'), { recursive: true });
   writeFileSync(join(repo, workflow), 'name: Synthetic tag workflow\n');
   git('add', workflow);

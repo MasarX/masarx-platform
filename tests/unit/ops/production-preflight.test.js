@@ -73,15 +73,16 @@ const success = { id: 10, head_branch: admission.tag, head_sha: admission.sha, e
 const inventoryResponse = runs => JSON.stringify([{ workflow_runs: runs }]);
 
 test('reads the production workflow by exact SHA and returns its latest successful matching run ID', () => {
-  const exec = jest.fn().mockReturnValue(JSON.stringify([
+  const exec = jest.fn().mockReturnValueOnce(JSON.stringify([
     { workflow_runs: [success, { ...success, id: 20, head_branch: 'v0.3.0' }] },
     { workflow_runs: [{ ...success, id: 15 }] },
-  ]));
+  ])).mockReturnValueOnce(JSON.stringify([{ jobs: [{ name: 'production-preflight', conclusion: 'success' }] }]));
   expect(requireProductionPreflight(admission, exec)).toBe(15);
-  expect(exec).toHaveBeenCalledTimes(1);
+  expect(exec).toHaveBeenCalledTimes(2);
+  expect(exec.mock.calls[1][1].at(-1)).toBe(`repos/${admission.repo}/actions/runs/15/jobs?per_page=100`);
   expect(exec).toHaveBeenCalledWith('python', [
     '-I', admission.appRun, '--org', 'example', '--repo', 'platform', 'gh', 'api', '--paginate', '--slurp',
-    `repos/${admission.repo}/actions/workflows/production-preflight.yml/runs?head_sha=${admission.sha}&event=workflow_dispatch&per_page=100`,
+    `repos/${admission.repo}/actions/workflows/main.yml/runs?head_sha=${admission.sha}&event=workflow_dispatch&per_page=100`,
   ], expect.any(Object));
 });
 
@@ -96,6 +97,16 @@ test.each([
 ])('refuses production apply for %s', (_label, runs) => {
   const exec = jest.fn().mockReturnValue(inventoryResponse(runs));
   expect(() => requireProductionPreflight(admission, exec)).toThrow('must complete successfully');
+});
+
+test.each([
+  ['no jobs', [{ jobs: [] }]],
+  ['another operation on the tag', [{ jobs: [{ name: 'production-preflight', conclusion: 'skipped' }, { name: 'admit', conclusion: 'success' }] }]],
+  ['only the unreviewed verification', [{ jobs: [{ name: 'production-verify', conclusion: 'success' }] }]],
+  ['an invalid job inventory', {}],
+])('refuses production apply when the successful run has %s', (_label, jobs) => {
+  const exec = jest.fn().mockReturnValueOnce(inventoryResponse([success])).mockReturnValueOnce(JSON.stringify(jobs));
+  expect(() => requireProductionPreflight(admission, exec)).toThrow('must pass the prod environment review');
 });
 
 test('refuses production apply when preflight evidence cannot be read', () => {
@@ -263,27 +274,27 @@ test('deploys the verified frozen Edge artifact to production inside the Supabas
   ]);
 });
 
-const source = readFileSync(resolve(__dirname, '../../../.github/workflows/production-preflight.yml'), 'utf8');
-const workflow = parse(source);
+const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
+const { 'production-verify': verify, 'production-preflight': preflight } = workflow.jobs;
 
 test('serializes the prod approval check behind tag verification with no apply step', () => {
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-  expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(workflow.env).toMatchObject({ NPM_CONFIG_IGNORE_SCRIPTS: 'true' });
-  expect(Object.keys(workflow.jobs)).toEqual(['verify', 'preflight']);
-  const { verify, preflight } = workflow.jobs;
+  for (const job of [verify, preflight]) expect(job.if).toBe("needs.admit.outputs.lane == 'production-preflight'");
+  // No other job may wait on the prod reviewer or run in prod.
+  expect(Object.entries(workflow.jobs).filter(([, job]) => (job.environment?.name ?? job.environment) === 'prod').map(([id]) => id))
+    .toEqual(['production-preflight']);
   expect(verify.environment).toBeUndefined();
   expect(verify.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
   expect(verify.steps[1].with).toMatchObject({ ref: '${{ github.ref }}', 'persist-credentials': false });
   expect(verify.steps[2].run).toContain('refs/remotes/origin/main');
   expect(verify.steps[2].run).toContain('bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$EXPECTED_SHA"');
-  expect(preflight.needs).toBe('verify');
+  expect(preflight.needs).toEqual(['admit', 'production-verify']);
+  expect(preflight.name).toBe('production-preflight');
   expect(preflight.permissions).toEqual({});
   expect(preflight.environment).toEqual({ name: 'prod', deployment: false });
   expect(preflight.concurrency).toEqual({ group: 'production-preflight', 'cancel-in-progress': false });
   expect(preflight.steps).toHaveLength(1);
   expect(preflight.steps[0].run).toMatch(/^printf .*\n\s+"\$GITHUB_REF_NAME" "\$EXPECTED_SHA" >> "\$GITHUB_STEP_SUMMARY"\n$/);
-  expect(source).not.toMatch(/secrets\.|\b(?:supabase|psql|wrangler|vercel)\b/i);
+  expect(JSON.stringify([verify, preflight])).not.toMatch(/secrets\.|\b(?:supabase|psql|wrangler|vercel)\b/i);
 });
 
 test.each([
@@ -293,7 +304,7 @@ test.each([
   ['refs/tags/v00.2.0', 'a'.repeat(40), 1],
   ['refs/tags/v0.2.0', 'a'.repeat(39), 1],
 ])('enforces the pre-approval shell guard for %s (case %#)', (ref, sha, status) => {
-  const result = spawnSync(bash, ['-c', workflow.jobs.verify.steps[0].run], {
+  const result = spawnSync(bash, ['-c', verify.steps[0].run], {
     env: { ...process.env, GITHUB_REF: ref, EXPECTED_SHA: sha }, encoding: 'utf8', windowsHide: true,
   });
   expect(result.error).toBeUndefined();

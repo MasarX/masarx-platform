@@ -75,7 +75,9 @@ function installInputs(revision, read = git) {
     .map(name => [name, read(['show', `${revision}:${name}`])]));
 }
 function enforceWorkflowInventory(files) {
-  if (!files.has('.github/workflows/public-ci.yml')) throw new Error('Required workflow is missing');
+  for (const name of ['ci-gate', 'main', 'scheduled-security-health']) {
+    if (!files.has(`.github/workflows/${name}.yml`)) throw new Error('Required workflow is missing: ' + name);
+  }
   const invalid = [...files.keys()].filter(file => file.startsWith('.github/workflows/') && !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file));
   if (invalid.length) throw new Error('Workflow must be a YAML file directly in the workflow directory');
 }

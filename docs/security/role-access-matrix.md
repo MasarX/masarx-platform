@@ -206,7 +206,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [marketplace-journey]: ../../supabase/tests/pgtap/0zz_marketplace_two_company_journey_v1.sql
 [marketplace-lifecycle]: ../../supabase/tests/pgtap/0zz_marketplace_contract_lifecycle_v1.sql
 [postgrest]: ../../tests/integration/security/api-schema-boundary.test.js
-[public-ci]: ../../.github/workflows/public-ci.yml
+[public-ci]: ../../.github/workflows/main.yml
 [public-execute]: ../../supabase/tests/pgtap/045b_public_function_execute.sql
 [receiver-auth]: ../../tests/unit/edge/webhook-receiver-handler.test.js
 [renderer-auth]: ../../tests/unit/edge/label-renderer-auth.test.js

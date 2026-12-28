@@ -72,8 +72,8 @@ function validate(input) {
 }
 
 test('the DEV workflow buffers validated output before publishing it', () => {
-  const workflow = yaml.parse(readFileSync(path.join(root, '.github/workflows/dev-executor-plan-diagnostic.yml'), 'utf8'));
-  const step = workflow.jobs['executor-plan'].steps.find(({ run }) => run?.includes(filter));
+  const workflow = yaml.parse(readFileSync(path.join(root, '.github/workflows/scheduled-security-health.yml'), 'utf8'));
+  const step = workflow.jobs['dev-diagnostic'].steps.find(({ run }) => run?.includes(filter));
   expect(step.run).toContain('BEGIN READ ONLY;');
   expect(step.run).toContain('-f scripts/deploy/dev-extension-public-acl.sql');
   expect(step.run).toContain([

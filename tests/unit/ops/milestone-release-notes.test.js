@@ -78,9 +78,9 @@ test('uses GitHub release categories and fetches the generator at the verified S
   ]);
   expect(changelog.exclude.labels).toContain('ignore-for-release');
   expect(changelog.exclude.authors).toEqual(expect.arrayContaining(['dependabot[bot]', 'renovate[bot]']));
-  const { publish } = parse('.github/workflows/release-on-tag.yml').jobs;
+  const { snapshot: publish } = parse('.github/workflows/main.yml').jobs;
   expect(publish.steps[0].with).toMatchObject({
-    ref: '${{ needs.verify.outputs.sha }}', 'fetch-depth': 0, 'persist-credentials': false,
+    ref: '${{ github.sha }}', 'fetch-depth': 0, 'persist-credentials': false,
   });
   expect(publish.steps[0].with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
     '.github/release.yml', 'scripts/ci-hosted/milestone-release-notes.cjs',

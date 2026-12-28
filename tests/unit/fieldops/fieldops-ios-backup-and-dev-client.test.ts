@@ -3,6 +3,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { promisify } from "util";
+import { parse } from "yaml";
 
 const execFileAsync = promisify(execFile);
 const loadPublicEnvMock = jest.fn();
@@ -258,11 +259,12 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
   }, 60000);
 
   test("Play internal release workflow sets FIELDOPS_DISABLE_DEV_CLIENT_SCHEME=1", () => {
-    const workflow = fs.readFileSync(
-      path.join(REPO_ROOT, ".github/workflows/fieldops-play-internal.yml"),
-      "utf8",
+    const { jobs } = parse(fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/main.yml"), "utf8"));
+    const builds = jobs["fieldops-play-internal"].steps.filter(
+      (step: { env?: Record<string, string> }) => step.env?.NEXT_PUBLIC_SUPABASE_URL,
     );
-    expect(workflow).toContain("FIELDOPS_DISABLE_DEV_CLIENT_SCHEME: '1'");
+    expect(builds).toHaveLength(1);
+    expect(builds[0].env.FIELDOPS_DISABLE_DEV_CLIENT_SCHEME).toBe("1");
   });
 
   test("iOS no-backup plugin patches Expo 55 Swift AppDelegate idempotently to exclude SQLite, WAL/SHM, and photo paths", () => {

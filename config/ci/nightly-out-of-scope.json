@@ -2,7 +2,7 @@
   {
     "name": "Hosted Console V2 accessibility checks",
     "reason": "The hosted CI browser job owns the seed-mode Vite server, egress guard and axe report.",
-    "covered_by": "Console V2 axe in .github/workflows/public-ci.yml.",
+    "covered_by": "Console V2 axe in .github/workflows/main.yml.",
     "suites": [
       "scripts/ci-hosted/playwright.console-a11y.config.cjs"
     ]
@@ -10,7 +10,7 @@
   {
     "name": "Hosted Console V2 seed browser configuration",
     "reason": "The hosted browser job owns its seed-mode Vite server and egress guard. Nightly runs the same seed specs through the Console V2 workspace command.",
-    "covered_by": "Console V2 seed-mode E2E in .github/workflows/public-ci.yml.",
+    "covered_by": "Console V2 seed-mode E2E in .github/workflows/main.yml.",
     "suites": [
       "scripts/ci-hosted/playwright.console-seed.config.cjs"
     ]
@@ -18,7 +18,7 @@
   {
     "name": "Hosted application speed checks",
     "reason": "The hosted CI build jobs own the production builds, synthetic fixture and browser measurement.",
-    "covered_by": "Build (console) and Build (portal and landing) in .github/workflows/public-ci.yml.",
+    "covered_by": "Build (console) and Build (portal and landing) in .github/workflows/main.yml.",
     "suites": [
       "scripts/ci-hosted/playwright.app-speed.config.cjs"
     ]
@@ -85,7 +85,7 @@
   {
     "name": "Hosted Edge smoke alias and QA cases",
     "reason": "Uses the disposable backend restored by the hosted database job.",
-    "covered_by": "Database pgTAP in .github/workflows/public-ci.yml.",
+    "covered_by": "Database pgTAP in .github/workflows/main.yml.",
     "suites": ["test:edge-smoke:cloud", "test:qa:cases", "test:qa:cases:cloud"]
   },
   {
@@ -98,7 +98,7 @@
   {
     "name": "k6 performance",
     "reason": "Runs in the scheduled workflow with a dedicated disposable backend.",
-    "covered_by": ".github/workflows/load-performance.yml",
+    "covered_by": ".github/workflows/scheduled-security-health.yml",
     "suites": ["test:load", "test:load:cloud"]
   },
   {
@@ -110,7 +110,7 @@
   {
     "name": "Hosted CI content-addressed task cache wrapper",
     "reason": "CI helper wrapper verified directly by its unit suite and hit-verification check on every PR.",
-    "covered_by": "Check proposed helper behavior in .github/workflows/public-ci.yml.",
+    "covered_by": "Check proposed helper behavior in .github/workflows/main.yml.",
     "suites": ["test:cached"]
   }
 ]

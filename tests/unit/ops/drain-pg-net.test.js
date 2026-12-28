@@ -8,7 +8,7 @@ const { parse } = require('yaml');
 const root = resolve(__dirname, '../../..');
 const retirement = '20261206183000_retire_pg_net_extension_v1.sql';
 const migrations = ['20261205161000_cutover.sql', retirement, '20261206223321_later.sql'];
-const deploy = parse(readFileSync(join(root, '.github/workflows/deploy.yml'), 'utf8'))
+const deploy = parse(readFileSync(join(root, '.github/workflows/main.yml'), 'utf8'))
   .jobs.database.steps.find(step => step.id === 'deploy').run;
 const status = (clear, unsettled = 0) =>
   `${clear} {"unsettled_jobs": ${unsettled}, "queued_or_sending": 0, "retained_responses": ${clear === 't' ? 0 : 3}}`;

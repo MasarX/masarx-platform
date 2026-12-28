@@ -5,7 +5,7 @@ const {
 } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
 
 const plan = nightlyPlan();
-const extended = ({ suite }) => suite.jobs['extended-tests'];
+const extended = ({ main }) => main.jobs['extended-tests'];
 const producer = input => extended(input).steps.find(step => step.run?.includes('nightly-full.sh'));
 
 test('requires the scheduled, gated nightly jobs and both browser shards', () => {
@@ -14,12 +14,12 @@ test('requires the scheduled, gated nightly jobs and both browser shards', () =>
 });
 
 test.each([
-  ['schedule', input => { delete input.nightly.on.schedule; }],
-  ['workflow call', input => { input.nightly.jobs.tier3.uses = './unrelated.yml'; }],
+  ['schedule', input => { delete input.main.on.schedule; }],
+  ['suite lane', input => { extended(input).if = extended(input).if.replace("'train'", "'other'"); }],
   ['matrix shard', input => { extended(input).strategy.matrix.shard.pop(); }],
   ['command step', input => { extended(input).steps = extended(input).steps.filter(step => step !== producer(input)); }],
-  ['gate dependency', input => { input.suite.jobs['nightly-gate'].needs = ['hosted-ci']; }],
-  ['gate success condition', input => { input.suite.jobs['nightly-gate'].if = 'always()'; }],
+  ['gate dependency', input => { input.main.jobs['main-gate'].needs = ['admit', 'ci-gate']; }],
+  ['gate success condition', input => { input.main.jobs['main-gate'].steps[0].run = 'true'; }],
   ['optional job', input => { extended(input)['continue-on-error'] = true; }],
   ['optional step', input => { producer(input)['continue-on-error'] = true; }],
   ['skipped step', input => { producer(input).if = 'false'; }],
@@ -274,7 +274,7 @@ describe('Playwright browser legs reconcile selected and terminal test IDs (#237
     expect(reconcile([...planned, planned[0]], report(rows), 0, config).reasons).toEqual(['DUPLICATE_PLANNED_TEST_IDS']);
   });
 
-  const workflowText = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8');
+  const workflowText = fs.readFileSync('.github/workflows/main.yml', 'utf8');
   const ci = parse(workflowText);
   const tasks = fs.readFileSync('scripts/ci-hosted/tasks.cjs', 'utf8');
   const browserServers = fs.readFileSync('scripts/ci-hosted/browser-servers.cjs', 'utf8');

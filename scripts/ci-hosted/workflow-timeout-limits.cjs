@@ -98,13 +98,17 @@ function indexSamples(workflows, timings, today) {
   return samples;
 }
 
+// The suites that validate main run in both of these lanes. Deploy, release and manual lanes are not CI.
+const runsIn = (job, lane) => String(job.if).includes(`needs.admit.outputs.lane == '${lane}'`);
+
 function activeCi(workflow, job) {
   if (job.if === false || job.if === '${{ false }}' || /^github\.event_name == 'workflow_dispatch'(?: && |$)/.test(job.if)) {
     return false;
   }
+  if (String(job.if).includes('needs.admit.outputs.lane') && !(runsIn(job, 'train') && runsIn(job, 'nightly'))) return false;
   return workflowEvents(workflow.on ?? {}).some(event =>
     ['pull_request', 'pull_request_target'].includes(event)
-    || (event === 'push' && !workflow.on.push?.tags));
+    || (event === 'push' && (workflow.on.push?.branches || !workflow.on.push?.tags)));
 }
 
 function checkJob(key, workflow, job, sample, gaps, today) {

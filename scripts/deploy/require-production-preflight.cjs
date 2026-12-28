@@ -109,15 +109,17 @@ function requireProductionPreflight({ appRun, repo, tag, sha }, exec = execFileS
 
   const [org, name] = repo.split('/');
   // https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
-  const endpoint = `repos/${repo}/actions/workflows/production-preflight.yml/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`;
-  let pages;
-  try {
-    pages = JSON.parse(exec('python', [
-      '-I', appRun, '--org', org, '--repo', name, 'gh', 'api', '--paginate', '--slurp', endpoint,
-    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, windowsHide: true }));
-  } catch {
-    throw new Error('could not read production preflight runs');
-  }
+  const endpoint = `repos/${repo}/actions/workflows/main.yml/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`;
+  const read = path => {
+    try {
+      return JSON.parse(exec('python', [
+        '-I', appRun, '--org', org, '--repo', name, 'gh', 'api', '--paginate', '--slurp', path,
+      ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000, windowsHide: true }));
+    } catch {
+      throw new Error('could not read production preflight runs');
+    }
+  };
+  const pages = read(endpoint);
   if (!Array.isArray(pages) || !pages.every(page => Array.isArray(page?.workflow_runs))) {
     throw new Error('invalid production preflight run inventory');
   }
@@ -132,6 +134,12 @@ function requireProductionPreflight({ appRun, repo, tag, sha }, exec = execFileS
   }
   if (latest?.status !== 'completed' || latest.conclusion !== 'success') {
     throw new Error('latest production preflight for the release tag and SHA must complete successfully');
+  }
+  // main.yml also runs other operations. Only the job behind the prod environment reviewer is a preflight.
+  const jobPages = read(`repos/${repo}/actions/runs/${latest.id}/jobs?per_page=100`);
+  if (!Array.isArray(jobPages) || !jobPages.some(page => Array.isArray(page?.jobs)
+      && page.jobs.some(job => job?.name === 'production-preflight' && job.conclusion === 'success'))) {
+    throw new Error('latest production preflight for the release tag and SHA must pass the prod environment review');
   }
   return latest.id;
 }

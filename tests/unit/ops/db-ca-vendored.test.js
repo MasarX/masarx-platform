@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../../..');
 const certificatePath = 'config/certs/supabase-prod-ca-2021.crt';
 const certificateSha256 = '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7';
 const read = file => readFileSync(path.join(root, file), 'utf8');
-const { jobs } = yaml.parse(read('.github/workflows/deploy.yml'));
+const { jobs } = yaml.parse(read('.github/workflows/main.yml'));
 
 test('workflows and scripts have no reference to the public database CA download URL', () => {
   const downloads = ['.github/workflows', 'scripts'].flatMap(dir =>
@@ -37,7 +37,7 @@ function expectPinnedCertificate(source) {
 }
 
 test.each([
-  ['api-schemas', 'Read renderer JWT claims'],
+  ['dev-api-schemas', 'Read renderer JWT claims'],
 ])('deploy %s checks out and verifies the committed database CA', (job, stepName) => {
   const { steps } = jobs[job];
   const index = steps.findIndex(step => step.name === stepName);

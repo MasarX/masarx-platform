@@ -9,7 +9,7 @@ const { origin, ports } = require('../../../scripts/ci-hosted/preview-sweep-fixt
 const root = resolve(__dirname, '../../..');
 const ownedSpecs = Object.values(hostedSpecs).flat();
 const previewSweepModes = Object.keys(hostedSpecs).filter(mode => mode.startsWith('SWEEP_'));
-const workflows = ['public-ci.yml', 'signed-in-browser.yml'].map(name =>
+const workflows = ['main.yml'].map(name =>
   parse(readFileSync(join(root, '.github/workflows', name), 'utf8')));
 
 jest.mock('@playwright/test', () => ({ defineConfig: config => config }));

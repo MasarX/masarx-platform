@@ -36,16 +36,14 @@ describe('workflow job timeout limits', () => {
     expect(timings.runs).toBeGreaterThanOrEqual(25);
     expect(timings.first_run).toBeGreaterThan(0);
     expect(timings.last_run).toBeGreaterThanOrEqual(timings.first_run);
-    const primaryWorkflow = workflows[timings.workflow];
-    expect(Object.keys(timings.jobs).sort()).toEqual(Object.keys(primaryWorkflow.jobs).sort());
-    for (const id of Object.keys(primaryWorkflow.jobs)) {
+    // The primary sample covers hosted CI: the gate and every producer it requires.
+    const { jobs } = workflows[timings.workflow];
+    const hosted = ['ci-gate', ...jobs['ci-gate'].needs.filter(id => id !== 'admit')];
+    expect(Object.keys(timings.jobs).sort()).toEqual(hosted.sort());
+    for (const id of hosted) {
       expect(timings.jobs[id]).toHaveProperty('p95_minutes');
     }
-    for (const sample of [timings.nightly_dispatch, timings.dev_container_images]) {
-      const runners = Object.entries(workflows[sample.workflow].jobs).filter(([, job]) => job['runs-on']);
-      expect(Object.keys(sample.jobs).sort()).toEqual(runners.map(([id]) => id).sort());
-    }
-    expect(workflows['.github/workflows/fieldops-android-detox.yml'].jobs.detox['timeout-minutes']).toBe(20);
+    expect(workflows['.github/workflows/main.yml'].jobs.detox['timeout-minutes']).toBe(20);
   });
 
   test.each([[0.5, 3], [2, 3], [4, 6], [4.1, 7]])('p95 %s passes at cap %i and fails one minute above', (p95, cap) => {
@@ -146,6 +144,16 @@ describe('workflow job timeout limits', () => {
     const workflows = { [file]: { on: event, jobs: { test: runner(3) } } };
     const timings = { workflow: file, measured_at: today, jobs: {}, timeout_review: review };
     expect(evaluateTimeouts(workflows, timings, today).errors).toContainEqual(expect.stringContaining('active CI'));
+  });
+
+  test('an exception covers main lanes that do not validate, but never a suite', () => {
+    const lane = (...names) => ({ ...runner(3), if: names.map(name => `needs.admit.outputs.lane == '${name}'`).join(' || ') });
+    const errors = job => evaluateTimeouts({ [file]: { on: { push: { branches: ['main'], tags: ['v*'] } }, jobs: { test: job } } },
+      { workflow: file, measured_at: today, jobs: {}, timeout_review: review }, today).errors;
+    for (const job of [lane('train'), lane('staging'), lane('manual')]) expect(errors(job)).toEqual([]);
+    for (const job of [lane('train', 'nightly'), lane('train', 'nightly', 'hosted-ci'), runner(3)]) {
+      expect(errors(job)).toContainEqual(expect.stringContaining('active CI'));
+    }
   });
 
   test('shortcut measurements must still be fresh and positive', () => {

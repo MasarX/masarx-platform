@@ -19,7 +19,6 @@ import hosted_job_window as report
 REPO = "example/project"
 ROOT = Path(__file__).resolve().parents[3]
 PLANNER = ROOT / "scripts" / "ci-hosted" / "hosted-workflow-budget.cjs"
-MAIN_PUSH = ("codeql", "warm-ci-npm-cache", "main-fast-guard", "privacy-on-push", "pr-hygiene")
 # Settings the retired cross-run controller read. None of them may change or hold a plan.
 LEGACY_SETTINGS = ("HOSTED_RUNNER_JOB_CAP", "HOSTED_RUNNER_CACHE_DIR", "HOSTED_RUNNER_RESERVE_SOURCE_DIR",
                    "HOSTED_RUNNER_REPOSITORIES", "HOSTED_RUNNER_CAP_REPOSITORY",
@@ -69,23 +68,19 @@ def commit(directory, files, message):
 
 
 def synthetic_repository(directory, reserve, planned, ci_extra=""):
-    """Return (candidate, main) SHAs. The candidate also widens its own main guard, which the reserve must ignore."""
+    """Return (candidate, main) SHAs. The candidate also widens its own main workflow, which the reserve must ignore."""
     directory.mkdir()
     git(directory, "init", "--quiet")
-    files = {name: workflow(name, "push") for name in MAIN_PUSH}
-    files.update({"main-fast-guard": workflow("main-fast-guard", "push", reserve),
-                  "deploy": workflow("deploy", "workflow_dispatch"), "ci": workflow("ci", "pull_request")})
+    files = {"main": workflow("main", "push", reserve), "ci": workflow("ci", "pull_request"),
+             "scheduled": workflow("scheduled", "workflow_dispatch")}
     main = commit(directory, files, "Synthetic main")
-    files.update({"main-fast-guard": workflow("main-fast-guard", "push", reserve + 7),
+    files.update({"main": workflow("main", "push", reserve + 7),
                   "ci": workflow("ci", "pull_request", planned, ci_extra)})
     return commit(directory, files, "Synthetic candidate"), main
 
 
 def expected_plan(reserve, planned):
-    widths = {name: 1 for name in MAIN_PUSH}
-    widths["main-fast-guard"] = reserve
-    return {"planned": planned, "reserve": {f"./.github/workflows/{name}.yml": width for name, width in widths.items()},
-            "downstream": []}
+    return {"planned": planned, "reserve": {"./.github/workflows/main.yml": reserve}, "downstream": []}
 
 
 def clean_environment(**extra):

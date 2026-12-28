@@ -6,9 +6,9 @@ const yaml = require('yaml');
 const { publishInternalDraft, validatePublicDevConfig } = require('../../../scripts/ops/mobile/fieldops-play-internal.cjs');
 const android = require('../../../config/ci/fieldops-android.json');
 
-const workflowPath = path.resolve(__dirname, '../../../.github/workflows/fieldops-play-internal.yml');
+const workflowPath = path.resolve(__dirname, '../../../.github/workflows/main.yml');
 const workflow = yaml.parse(fs.readFileSync(workflowPath, 'utf8'));
-const { 'reject-non-main': rejectNonMain, publish } = workflow.jobs;
+const { 'fieldops-play-internal': publish } = workflow.jobs;
 const [preflight, checkout] = publish.steps;
 const upload = publish.steps.at(-1);
 const inputNames = [
@@ -20,31 +20,16 @@ const inputNames = [
 ];
 
 test('admits only manual main runs and checks out their exact SHA', () => {
-  expect(workflow.on).toEqual({ workflow_dispatch: null });
-  expect(Object.keys(workflow.jobs)).toEqual(['reject-non-main', 'publish']);
-  expect(publish.if).toBe("github.ref == 'refs/heads/main'");
+  // Admission refuses this operation away from main (nightly-workflow.test.js).
+  expect(publish.if).toBe("needs.admit.outputs.lane == 'fieldops-play-internal'");
   expect(publish.environment).toBe('play-internal');
   expect(publish.permissions).toEqual({ contents: 'read', actions: 'read', checks: 'read' });
-  expect(workflow.permissions).toEqual({});
   expect(checkout.with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
   expect(android.package_name).toBe('com.masarx.fieldops.ci');
   const build = publish.steps.find(step => step['working-directory'] === 'apps/fieldops');
   expect(build.run).toContain('jq -er .package_name ../../config/ci/fieldops-android.json');
   expect(build.run).toContain(':app:bundleRelease');
   expect(Object.values(build.env).join()).not.toContain('secrets.');
-});
-
-test('fails non-main dispatch without opening the publishing environment', () => {
-  expect(rejectNonMain.if).toBe("github.ref != 'refs/heads/main'");
-  expect(rejectNonMain.environment).toBeUndefined();
-  expect(rejectNonMain.permissions).toBeUndefined();
-  expect(rejectNonMain.env).toBeUndefined();
-  expect(rejectNonMain.steps).toHaveLength(1);
-  const [step] = rejectNonMain.steps;
-  expect(step.env).toBeUndefined();
-  const result = spawnSync('bash', ['-c', step.run], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-  expect(result.status).toBe(1);
-  expect(result.stdout).toContain('::error::Dispatch FieldOps Play internal testing from refs/heads/main.');
 });
 
 test('uses semicolon-separated SDK package paths in the shared Android install step', () => {
