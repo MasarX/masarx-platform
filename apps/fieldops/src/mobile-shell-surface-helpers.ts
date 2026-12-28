@@ -1211,6 +1211,14 @@ export function formatRouteStopDetailChips(
   ].filter((chip): chip is string => Boolean(chip));
 }
 
+function sanitizeDialablePhone(phone: string): string | null {
+  const beforeControl = phone.trim().split(/[?#;,]/, 1)[0] ?? "";
+  if (/[*#]/.test(beforeControl)) return null;
+  const compact = beforeControl.replace(/[\s().-]+/g, "");
+  if (!/^\+?[0-9]+$/.test(compact)) return null;
+  return compact;
+}
+
 export function buildNavigationUrl(params: {
   provider: string;
   platform: MobilePlatform;
@@ -1221,7 +1229,7 @@ export function buildNavigationUrl(params: {
   const destination = `${params.latitude},${params.longitude}`;
 
   if (provider.includes("apple") && params.platform === "ios") {
-    return `http://maps.apple.com/?daddr=${encodeURIComponent(destination)}`;
+    return `https://maps.apple.com/?daddr=${encodeURIComponent(destination)}`;
   }
   if (provider.includes("waze")) {
     return `https://waze.com/ul?ll=${encodeURIComponent(destination)}&navigate=yes`;
@@ -1240,13 +1248,16 @@ export function buildChannelUrl(params: {
   if (!phone) return null;
 
   if (params.channel === "call") {
-    return `tel:${phone}`;
+    const dialable = sanitizeDialablePhone(phone);
+    return dialable ? `tel:${dialable}` : null;
   }
 
   if (params.channel === "sms") {
+    const dialable = sanitizeDialablePhone(phone);
+    if (!dialable) return null;
     const message = params.message?.trim() ?? "";
-    if (!message) return `sms:${phone}`;
-    return `sms:${phone}?body=${encodeURIComponent(message)}`;
+    if (!message) return `sms:${dialable}`;
+    return `sms:${dialable}?body=${encodeURIComponent(message)}`;
   }
 
   const waPhone = normalizePhoneForWhatsApp(phone);
