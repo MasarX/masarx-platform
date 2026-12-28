@@ -9,23 +9,27 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
--- Tenant definitions share category identifiers with the global catalog. Replace
--- the historical single-scope uniqueness constraint with scope-aware uniqueness
--- so a tenant override can coexist with its global definition.
-ALTER TABLE public.lookup_definitions
-  DROP CONSTRAINT IF EXISTS lookup_definitions_category_key;
-CREATE UNIQUE INDEX IF NOT EXISTS lookup_definitions_global_category_key
-  ON public.lookup_definitions (category)
-  WHERE scope_type = 'global' AND organization_id IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS lookup_definitions_tenant_category_key
-  ON public.lookup_definitions (organization_id, category)
-  WHERE scope_type = 'tenant' AND organization_id IS NOT NULL;
-ALTER TABLE public.lookup_definitions
-  DROP CONSTRAINT IF EXISTS lookup_definitions_scope_org_ck;
-ALTER TABLE public.lookup_definitions
-  ADD CONSTRAINT lookup_definitions_scope_org_ck
-  CHECK ((scope_type = 'global' AND organization_id IS NULL)
-      OR (scope_type = 'tenant' AND organization_id IS NOT NULL));
+-- Tenant-specific customer-facing classifications live in a separate
+-- override catalog so the historical lookup definition/value uniqueness
+-- contracts and their ON CONFLICT callers remain valid.
+CREATE TABLE IF NOT EXISTS public.lookup_value_overrides (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  lookup_definition_id UUID NOT NULL REFERENCES public.lookup_definitions(id) ON DELETE CASCADE,
+  organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  value TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'active',
+  effective_from TIMESTAMPTZ,
+  effective_until TIMESTAMPTZ,
+  archived_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT lookup_value_overrides_unique UNIQUE (lookup_definition_id, organization_id, value)
+);
+CREATE INDEX IF NOT EXISTS idx_lookup_value_overrides_lookup_org
+  ON public.lookup_value_overrides (lookup_definition_id, organization_id, value)
+  WHERE archived_at IS NULL;
+ALTER TABLE public.lookup_value_overrides ENABLE ROW LEVEL SECURITY;
 
 -- Preserve the existing customer-facing contract on the global seed rows. Do
 -- not rewrite tenant-owned lookup rows when this migration is replayed.
@@ -128,6 +132,22 @@ AS $$
           )
         )
       )
+    UNION ALL
+    SELECT
+      (override.metadata->>'customer_facing') = 'true' AS customer_facing,
+      2 AS precedence
+    FROM public.lookup_definitions direction_definition
+    JOIN public.lookup_value_overrides override
+      ON override.lookup_definition_id = direction_definition.id
+    CROSS JOIN caller
+    WHERE caller.organization_id IS NOT NULL
+      AND direction_definition.category = 'support_message_direction'
+      AND override.organization_id = caller.organization_id
+      AND override.value = p_direction
+      AND override.status = 'active'
+      AND override.archived_at IS NULL
+      AND (override.effective_from IS NULL OR override.effective_from <= now())
+      AND (override.effective_until IS NULL OR override.effective_until > now())
   ),
   channel_candidates AS (
     SELECT
@@ -171,6 +191,22 @@ AS $$
           )
         )
       )
+    UNION ALL
+    SELECT
+      (override.metadata->>'customer_facing') = 'true' AS customer_facing,
+      2 AS precedence
+    FROM public.lookup_definitions channel_definition
+    JOIN public.lookup_value_overrides override
+      ON override.lookup_definition_id = channel_definition.id
+    CROSS JOIN caller
+    WHERE caller.organization_id IS NOT NULL
+      AND channel_definition.category = 'support_message_channel'
+      AND override.organization_id = caller.organization_id
+      AND override.value = p_channel
+      AND override.status = 'active'
+      AND override.archived_at IS NULL
+      AND (override.effective_from IS NULL OR override.effective_from <= now())
+      AND (override.effective_until IS NULL OR override.effective_until > now())
   )
   SELECT COALESCE(
     (SELECT customer_facing FROM direction_candidates ORDER BY precedence DESC LIMIT 1),
@@ -182,7 +218,7 @@ AS $$
   );
 $$;
 
-REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT)
   TO authenticated, service_role, ui_rpc_executor;
 
