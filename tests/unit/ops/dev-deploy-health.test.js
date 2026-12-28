@@ -32,7 +32,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   for (const name of job.needs.filter(name => name !== 'label-render-probe')) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
-  expect(deploy.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
+  expect(deploy.concurrency).toMatchObject({ 'cancel-in-progress': false });
   expect(job.steps.at(-1).env).not.toHaveProperty('DEV_WEB_ORIGINS');
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
@@ -70,7 +70,7 @@ test('DEV database jobs run in sequence, including when the label probe fails or
 test('DEV apply, diagnostics and manual database jobs share the non-cancelling release queue', () => {
   const lock = { group: 'dev-release', 'cancel-in-progress': false, queue: 'max' };
   const deployLock = {
-    ...lock,
+    'cancel-in-progress': false,
     group: `\${{ (inputs.environment || 'dev') == 'dev' && '${lock.group}' || format('deploy-run-{0}', github.run_id) }}`,
   };
   const backendBinding = /\b(?:vars|secrets)\s*(?:\.\s*|\[\s*['"])\w*(?:SUPABASE_\w+|DATABASE_URL\w*|DEV_SWEEP_JOURNEY_PASSWORDS)\b/i;

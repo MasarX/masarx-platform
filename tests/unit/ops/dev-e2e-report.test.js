@@ -67,7 +67,7 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(job.permissions).toBeUndefined();
-  expect(job.concurrency).toEqual({ group: 'dev-e2e-report', queue: 'max', 'cancel-in-progress': false });
+  expect(job.concurrency).toEqual({ group: 'dev-e2e-report', 'cancel-in-progress': false });
   const otherJobs = Object.values(workflow.jobs).filter(candidate => candidate !== job);
   expect(otherJobs.map(candidate => candidate.concurrency?.group)).not.toContain(job.concurrency.group);
   const origins = {

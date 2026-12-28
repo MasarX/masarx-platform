@@ -592,9 +592,11 @@ function policyPinAllowance(jobs, event, readWorkflow, file) {
   return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
 }
 
+// The full suite and the promotions and image publication that follow it occupy separate runner waves.
+const peakLimitedWorkflows = ['./.github/workflows/main.yml', './.github/workflows/nightly.yml'];
+
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
-  const total = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
+  const total = (peakLimitedWorkflows.includes(file) ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   const pinned = policyPinAllowance(jobs, event, readWorkflow, file);
   const count = total - pinned;
   assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})` +
@@ -652,6 +654,7 @@ assert.equal(nightlySchedule.planned, 22);
 assert.deepEqual(nightlySchedule.downstream, []);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
+  './.github/workflows/main.yml': 22,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
