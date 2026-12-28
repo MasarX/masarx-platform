@@ -368,10 +368,26 @@ function checkOnAddedColumns(action, columns) {
   return end === action.length && checkUsesAddedColumns(action.slice(open + 1, close), columns);
 }
 
+// The previous release keeps writing rows during a rollout or rollback and does not know the new column.
+function addsRequiredColumn(action) {
+  if (keyword(action[0]) !== 'add' || addedConstraintKinds.has(keyword(action[1]))) return false;
+  const outer = tokensAtLevel(action).map(keyword);
+  const required = outer.some((word, index) =>
+    word === 'not' && outer[index + 1] === 'null' || word === 'primary' && outer[index + 1] === 'key');
+  return required && !outer.some(word => ['default', 'generated'].includes(word) || /^(?:small|big)?serial[248]?$/.test(word));
+}
+
+// Turning row security off exposes every tenant's rows; detaching a partition takes its rows out of the table.
+function weakensTable(action) {
+  const words = action.map(keyword).join(' ');
+  return /^(?:disable|no force) row level security$/.test(words) || words.startsWith('detach partition ');
+}
+
 function destructiveAlter(tokens) {
   const outer = tokensAtLevel(tokens);
   const domain = keyword(outer[1]) === 'domain';
   const table = keyword(outer[1]) === 'table';
+  if (table && alterTableActions(tokens).some(action => addsRequiredColumn(action) || weakensTable(action))) return true;
   let exemptChecks;
   return outer.some((token, index) => {
     const word = keyword(token);

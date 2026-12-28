@@ -83,6 +83,17 @@ describe('DataTable speed', () => {
     expect(drawnRows().size).toBeLessThanOrEqual(4);
   });
 
+  it('keeps 10k-row rendering bounded and selects every row for bulk processing', () => {
+    const { container } = renderWithProviders(<DataTable<Row> columns={COLS} rows={makeRows(10_000)} />);
+    const host = container.querySelector('.dt')!;
+
+    expect(screen.getAllByRole('checkbox', { name: 'Select row' }).length).toBeLessThan(100);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+
+    expect(screen.getByText(/10,?000 selected/)).toBeInTheDocument();
+    expect(host).toBeInTheDocument();
+  });
+
   it('shows rows after a filter shortens a list that was scrolled far down', () => {
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
       callback(0);

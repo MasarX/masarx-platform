@@ -39,7 +39,6 @@ test.describe("portal wildcard surfaces", () => {
     null;
 
   test("wildcard users can save views and download record assets", async ({ page }) => {
-    test.setTimeout(600_000);
     if (!wildcardUser) {
       test.skip(true, "No wildcard demo user available.");
     }
