@@ -15,7 +15,17 @@ const installer = 'scripts/edge/install-pinned-deno.sh';
 test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree before using DEV credentials', jobName => {
   const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
   const job = workflow.jobs[jobName];
-  const stepName = jobName === 'database' ? 'Materialize the verified immutable Edge build' : 'Verify Edge frozen lock';
+  if (jobName === 'database') {
+    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    const deploy = job.steps.find(step => step.id === 'deploy');
+    expect(materialize.run).toContain('surface=edge');
+    expect(materialize.run).toContain('tar -xzf "release/$archive" -C "$EDGE_FROZEN_WORKDIR"');
+    expect(deploy.run).toContain('verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"');
+    expect(deploy.run).toContain('--workdir "$EDGE_FROZEN_WORKDIR"');
+    expect(job.steps.indexOf(deploy)).toBeGreaterThan(job.steps.indexOf(materialize));
+    return;
+  }
+  const stepName = 'Verify Edge frozen lock';
   const build = job.steps.find(step => step.name === stepName);
   const install = job.steps.find(step => step.name === 'Install pinned Deno');
   const before = job.steps.slice(0, job.steps.indexOf(build));

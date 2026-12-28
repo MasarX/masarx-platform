@@ -30,6 +30,15 @@ describe('resolve-orchestrator-targets', () => {
   });
   afterAll(() => fs.rmSync(workflowRoot, { recursive: true, force: true }));
 
+  test('the active deploy registry dispatches only the consolidated main workflow', () => {
+    const registry = loadDeploySurfaceRegistry({}).registry;
+    const workflowFiles = registry.surfaces.flatMap(surface => {
+      const entrypoint = surface.deploy?.entrypoint ?? {};
+      return [entrypoint.workflow_file, ...Object.values(entrypoint.workflow_file_by_stage ?? {})].filter(Boolean);
+    });
+    expect(new Set(workflowFiles)).toEqual(new Set(['main.yml']));
+  });
+
   test('resolves dev targets from registry without approval environments', () => {
     const out = resolveTargets({
       stage: 'dev',
@@ -49,7 +58,7 @@ describe('resolve-orchestrator-targets', () => {
 
     const consoleTarget = targets.find((t) => t.surface_id === 'console');
     expect(consoleTarget).toBeTruthy();
-    expect(consoleTarget.workflow_id).toBe('deploy-console.yml');
+    expect(consoleTarget.workflow_id).toBe('main.yml');
     expect(consoleTarget.approval_env_surface).toBe('');
     expect(JSON.parse(consoleTarget.dispatch_inputs_json)).toEqual({
       environment: 'dev',
@@ -58,7 +67,7 @@ describe('resolve-orchestrator-targets', () => {
 
     const dbTarget = targets.find((t) => t.surface_id === 'db');
     expect(dbTarget).toBeTruthy();
-    expect(dbTarget.workflow_id).toBe('deploy-dev.yml');
+    expect(dbTarget.workflow_id).toBe('main.yml');
     expect(JSON.parse(dbTarget.dispatch_inputs_json)).toEqual({
       ref: 'abc1234',
     });
@@ -104,7 +113,7 @@ describe('resolve-orchestrator-targets', () => {
 
     const consoleTarget = targets.find((t) => t.surface_id === 'console');
     expect(consoleTarget).toBeTruthy();
-    expect(consoleTarget.workflow_id).toBe('deploy-console.yml');
+    expect(consoleTarget.workflow_id).toBe('main.yml');
     expect(consoleTarget.approval_env_surface).toBe('');
     const consoleInputs = JSON.parse(consoleTarget.dispatch_inputs_json);
     expect(consoleInputs).toEqual({
@@ -115,7 +124,7 @@ describe('resolve-orchestrator-targets', () => {
 
     const dbTarget = targets.find((t) => t.surface_id === 'db');
     expect(dbTarget).toBeTruthy();
-    expect(dbTarget.workflow_id).toBe('deploy-stg-promote.yml');
+    expect(dbTarget.workflow_id).toBe('main.yml');
     const dbInputs = JSON.parse(dbTarget.dispatch_inputs_json);
     expect(dbInputs).toEqual({
       ref: 'abc1234',
@@ -139,7 +148,7 @@ describe('resolve-orchestrator-targets', () => {
 
     const t = targets[0];
     expect(t.surface_id).toBe('docs');
-    expect(t.workflow_id).toBe('publish-public-docs.yml');
+    expect(t.workflow_id).toBe('main.yml');
     expect(t.approval_env_surface).toBe('');
     expect(JSON.parse(t.dispatch_inputs_json)).toEqual({
       skip_approval: 'true',

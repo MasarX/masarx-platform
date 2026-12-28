@@ -173,8 +173,8 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
               surface_label: 'لوحة التحكم (المرحلة التجريبية)',
               stage: 'stg',
               deploy_environment: 'console-stg',
-              stage_workflow_file: 'deploy-console.yml',
-              evidence_workflow_file: 'deploy-console.yml',
+              stage_workflow_file: 'main.yml',
+              evidence_workflow_file: 'main.yml',
               workflow_name: 'Deploy Console',
               artifact_name: 'console-stg-deploy-evidence',
               json_entry_suffix: 'console-deploy-evidence-manifest.json',
@@ -202,7 +202,7 @@ describe('ReleaseProofModule i18n and RTL isolation', () => {
     fireEvent.click(await screen.findByText('لوحة التحكم (المرحلة التجريبية)'));
     const panel = await screen.findByTestId('release-proof-panel');
     for (const token of [
-      'deploy-console.yml',
+      'main.yml',
       'console-stg',
       'console-stg-deploy-evidence',
       'console-deploy-evidence-manifest.json',

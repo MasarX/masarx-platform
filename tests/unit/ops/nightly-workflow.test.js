@@ -210,6 +210,7 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   expect(admission.if).toBeUndefined();
   expect(admission.env).toEqual({ EXPECTED_SHA: '${{ github.sha }}' });
   expect(admission.run).toContain('node scripts/ci-hosted/console-rotation-captures.cjs');
+  expect(admission.run).toContain('EXPECTED_SHA');
   expect(admission.run).toContain('"$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"');
   expect(upload.if).toBeUndefined();
   expect(upload.with.name).toBe('console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');

@@ -78,7 +78,7 @@ test('routes the attested candidate archive separately from version publication'
     if: "steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'",
     with: {
       name: 'landing-candidate-${{ github.run_attempt }}',
-      path: 'release/landing.tar.gz\nrelease/SHA256SUMS\n',
+      path: 'release/landing-candidate/landing.tar.gz\nrelease/landing-candidate/SHA256SUMS\n',
       'if-no-files-found': 'error', 'retention-days': 7,
     },
   });
