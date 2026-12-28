@@ -17,7 +17,7 @@ AS $function$
     -- cannot look filled here and blank to the api-caller.
     SELECT side, blank, jsonb_typeof(item) AS kind, btrim(item #>> '{}', blank) AS entry
       FROM (VALUES ('base', p_base), ('plugin', p_plugin)) AS lists(side, list)
-     CROSS JOIN (VALUES (E' \t\n\r\f\x0B\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF')) AS b(blank)
+     CROSS JOIN (VALUES (U&' \0009\000A\000D\000C\000B\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')) AS b(blank)
      CROSS JOIN LATERAL jsonb_array_elements(CASE
        WHEN list IS NULL OR jsonb_typeof(list) = 'null' THEN '[]'::jsonb
        WHEN jsonb_typeof(list) = 'array' THEN list
