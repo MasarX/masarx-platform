@@ -79,12 +79,18 @@ Download `source.tar.gz`, `release-manifest.json`, `build-manifest.json`, and `S
 set -euo pipefail
 sha256sum --check --strict SHA256SUMS
 grep -Fxq "$SOURCE_DIGEST  source.tar.gz" SHA256SUMS
-gh attestation verify source.tar.gz --repo "$REPO" \
-  --signer-workflow "$REPO/.github/workflows/main.yml" \
-  --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
-  --source-ref "refs/heads/main" --format json \
-  | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
-    'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+verify_attested_subject() {
+  local subject="$1"
+  gh attestation verify "$subject" --repo "$REPO" \
+    --signer-workflow "$REPO/.github/workflows/main.yml" \
+    --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+    --source-ref "refs/heads/main" --format json \
+    | jq -e --arg runner "${ATTESTED_RUNNER_ENVIRONMENT:?Set the expected attestation runner environment}" \
+      'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' > /dev/null
+}
+for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+  verify_attested_subject "$subject"
+done
 ```
 
 ## Gaps

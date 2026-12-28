@@ -56,16 +56,14 @@ if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "
   # Nightly check suites belong to the caller. nightly-gate requires the reusable CI, extended tests and code-scanning-gate.
   [ .[1] | evidence(["nightly-gate", "tier3 / nightly-gate"]; $tier3_suites) ] as $tier3
   | [ .[1] | evidence(["code-scanning-gate", "tier3 / code-scanning-gate"]; $tier3_suites) ] as $scan
-  | [ .[1] | evidence(["verification", "Main delivery train / verification"]; $main_suites) ] as $main_verification
-  | [ .[1] | evidence(["nightly-gate", "Main delivery train / nightly-gate", "tier3 / nightly-gate"]; $main_suites) ] as $main_nightly
-  | ($main_verification + $main_nightly) as $main
+  | [ .[1] | evidence(["nightly-gate", "Main delivery train / nightly-gate", "tier3 / nightly-gate",
+      "Full integration, pgTAP, browser, and mobile verification / nightly-gate"]; $main_suites) ] as $main_nightly
+  | $main_nightly as $main
   | ([ .[0] | evidence(["ci-gate"]; $suites) ] + $tier3 + $main | latest_passed)
     and ($tier3 | length == 0 or latest_passed)
     and ($scan | length == 0 or latest_passed)
-    and (($main_suites | length) == 0 or ((($main_verification | length) > 0)
-      and ($main_verification | latest_passed)
-      and (($main_nightly | length) > 0)
-      and ($main_nightly | latest_passed)))
+    and (($main_suites | length) == 0 or (($main_nightly | length) > 0)
+      and ($main_nightly | latest_passed))
 ' <<< "$checks"$'\n'"$tier3_checks" > /dev/null; then
   printf '%s\n' 'Release requires a successful ci-gate or nightly-gate from the latest qualifying check on the exact SHA, and a successful latest Tier 3 nightly-gate and code-scanning-gate when present.' >&2
   exit 1

@@ -20,7 +20,9 @@ import {
 } from './dev-synthetic-fixture.cjs';
 
 const env = process.env;
-const originVariables = { dev: 'CONSOLE_V2_DEV_ORIGIN', stg: 'CONSOLE_V2_STG_ORIGIN', prod: 'CONSOLE_V2_PROD_ORIGIN' };
+const originVariables = {
+  build: 'CONSOLE_V2_BUILD_ORIGIN', dev: 'CONSOLE_V2_DEV_ORIGIN', stg: 'CONSOLE_V2_STG_ORIGIN', prod: 'CONSOLE_V2_PROD_ORIGIN',
+};
 const deploymentLabel = { stg: 'staging', prod: 'production' }[env.DEPLOY_ENV] ?? 'DEV';
 const assets = resolve('apps/console-v2/dist');
 const worker = resolve('tooling/apps/console-v2-worker/index.mjs');
@@ -30,7 +32,7 @@ const { cloudflareApi, cloudflareFreeAssets } = JSON.parse(readFileSync(
 ));
 const { FIELDOPS_BASE_PATH, exportFieldopsWeb } = fieldopsHosting;
 const mapWorker = JSON.parse(readFileSync(new URL('../../packages/ui/map-worker-asset.json', import.meta.url), 'utf8'));
-const sha = env.GITHUB_SHA;
+const sha = env.CI_EXPECTED_SHA || env.GITHUB_SHA;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runNumberPattern = /^\d+$/;
 const entryScript = /<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"[^>]*>/;
@@ -98,7 +100,7 @@ export async function checkDispatcherStage(stage, check, readStatus, code) {
 
 export function targetOrigin(environment = env) {
   const variable = originVariables[environment.DEPLOY_ENV ?? 'dev'];
-  requireValue(variable, 'DEPLOY_ENV must be dev, stg or prod.');
+  requireValue(variable, 'DEPLOY_ENV must be dev, stg or prod. The build environment is also supported for immutable artifact creation.');
   const configured = environment[variable];
   const origin = normalizeTrustedOrigin(configured);
   requireValue(origin?.startsWith('https://') && origin === configured
@@ -619,7 +621,7 @@ export async function runDispatcherReadout(environment, readShipment, runFixture
   await checkDispatcherStage('readout preconditions', () => {
     requireValue(scope === 'tenant' && [...dispatcherRequired, ...optional].every(cap => /^[a-z_]+\.read$/.test(cap))
       && (staging ? isStagingDeployRef(environment) : isDevDispatcherWorkflow(environment))
-      && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.GITHUB_SHA || '')
+      && environment.GITHUB_ACTIONS === 'true' && shaPattern.test(environment.CI_EXPECTED_SHA || environment.GITHUB_SHA || '')
       && supabase.isCanonicalSupabaseProjectRef(projectRef)
       && normalizeTrustedOrigin(environment.VITE_SUPABASE_URL) === projectUrl,
     dispatcherError);

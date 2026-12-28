@@ -3,7 +3,7 @@
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const {
-  existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } = require('node:fs');
 const { resolve, join } = require('node:path');
 
@@ -81,7 +81,9 @@ function verify(root, expectedCommit, expectedSourceDigest, surface) {
   if (!surfaces.has(surface)) fail(`does not support surface ${surface}`);
   const release = readJson(join(root, 'release-manifest.json'));
   const builds = readJson(join(root, 'build-manifest.json'));
-  if (release.schema !== 1 || release.commit !== expectedCommit || release.artifact !== 'source.tar.gz') {
+  if (release.schema !== 1 || release.commit !== expectedCommit || release.artifact !== 'source.tar.gz' ||
+      !Number.isSafeInteger(release.build_run_id) || release.build_run_id < 1 ||
+      !Number.isSafeInteger(release.build_run_attempt) || release.build_run_attempt < 1) {
     fail('manifest commit does not match the admitted commit');
   }
   const source = join(root, 'source.tar.gz');
@@ -106,11 +108,11 @@ function verify(root, expectedCommit, expectedSourceDigest, surface) {
   } catch {
     fail('SHA256SUMS verification failed');
   }
-  return { archive, entry };
+  return { archive, entry, release };
 }
 
 function materialize(root, expectedCommit, expectedSourceDigest, surface) {
-  const { archive } = verify(root, expectedCommit, expectedSourceDigest, surface);
+  const { archive, release } = verify(root, expectedCommit, expectedSourceDigest, surface);
   if (surface === 'console' || surface === 'portal') {
     const output = resolve('.vercel/output');
     mkdirSync(output, { recursive: true });
@@ -149,6 +151,18 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     const config = readJson(join(staging, 'console-v2-wrangler.json'));
     const origin = process.env.CONSOLE_V2_TARGET_ORIGIN;
     if (typeof origin !== 'string' || !origin) fail('is missing the target Console V2 origin');
+    const workerName = process.env.CLOUDFLARE_WORKER_CONSOLE_V2?.trim();
+    if (!/^[a-z][a-z0-9-]{0,62}$/.test(workerName ?? '')) fail('is missing the target Console V2 Worker name');
+    const sourceRun = `${release.build_run_id}-${release.build_run_attempt}`;
+    const targetRun = `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+    if (!/^\d+-\d+$/.test(sourceRun) || !/^\d+-\d+$/.test(targetRun)) fail('has an invalid deployment run identity');
+    const buildMarker = `/__deploy/build-build-${sourceRun}.txt`;
+    const targetMarker = `/__deploy/${process.env.DEPLOY_ENV || 'dev'}-build-${targetRun}.txt`;
+    const buildMarkerFile = join(output, buildMarker.slice(1));
+    const targetMarkerFile = join(output, targetMarker.slice(1));
+    if (!existsSync(buildMarkerFile)) fail('is missing the environment-neutral Console V2 build marker');
+    renameSync(buildMarkerFile, targetMarkerFile);
+    config.name = workerName;
     config.assets = { ...config.assets, directory: output };
     config.vars = { ...config.vars, DEV_ORIGIN: origin };
     if (process.env.NEXT_PUBLIC_SUPABASE_URL) config.vars.SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');

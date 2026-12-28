@@ -48,6 +48,8 @@ test('only an admitted numbered release candidate can enter the serialized stagi
     env: { EXPECTED_ARTIFACT_SHA256: '${{ inputs.artifact_sha256 }}' },
     run: expect.stringContaining('EXPECTED_ARTIFACT_SHA256'),
   });
+  expect(staging.jobs.admit.steps.find(step => step.id === 'artifact_verify').run)
+    .toContain('((.build_run_id | type) == "number") and (.build_run_id > 0)');
   expect(staging.jobs.admit.permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
   expect(staging.jobs.deploy).toEqual({
     needs: ['admit', 'reset'],
@@ -90,7 +92,7 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   expect(buildRun).toContain('const archive = `builds/${surface}.tar.gz`');
   expect(buildRun).toContain('images_manifest_sha256');
   expect(buildRun).toContain("archive: 'builds/fieldops.aab'");
-  expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json builds/*');
+  expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json release-manifest.json build-manifest.json builds/*');
   expect(buildRun).toContain('tar --sort=name --mtime=');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
 

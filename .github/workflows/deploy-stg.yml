@@ -108,15 +108,22 @@ jobs:
           sha256sum --check --strict --status SHA256SUMS
           grep -Fxq "$digest  source.tar.gz" SHA256SUMS
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
-            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest and
+            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest and ((.build_run_id | type) == "number") and (.build_run_id > 0) and ((.build_run_attempt | type) == "number") and (.build_run_attempt > 0) and
              (.images | type == "object" and length > 0 and all(.[]; (.digest | test("^sha256:[a-f0-9]{64}$")))) and
              (.mobile_aab.archive == "builds/fieldops.aab" and (.mobile_aab.sha256 | test("^[a-f0-9]{64}$")))' \
             release-manifest.json >/dev/null
-          gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
-            --source-ref "refs/heads/main" --format json \
-            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
-              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          verify_attested_subject() {
+            local subject="$1"
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+              --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+              --source-ref "refs/heads/main" --format json \
+              | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+                'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          }
+          for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+            verify_attested_subject "$subject"
+          done
           printf 'name=release-%s\nsha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Guard staging database history
         env:

@@ -53,6 +53,8 @@ defaults:
 
 env:
   DEPLOY_ENV: ${{ inputs.environment || 'dev' }}
+  CI_EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
+  CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
   DEPLOY_CONTINUOUS_STG: ${{ inputs.continuous_stg && 'true' || 'false' }}
   RELEASE_ARTIFACT_NAME: ${{ inputs.artifact_name }}
   RELEASE_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
@@ -653,17 +655,24 @@ jobs:
           test -s source.tar.gz
           test -s SHA256SUMS
           jq -e --arg sha "$EXPECTED_COMMIT" --arg digest "$EXPECTED_SHA256" \
-            '.schema == 1 and .commit == $sha and .artifact_sha256 == $digest and .artifact == "source.tar.gz" and
+            '.schema == 1 and .commit == $sha and .artifact_sha256 == $digest and .artifact == "source.tar.gz" and ((.build_run_id | type) == "number") and (.build_run_id > 0) and ((.build_run_attempt | type) == "number") and (.build_run_attempt > 0) and
              (.images | type == "object" and length > 0 and all(.[]; (.digest | test("^sha256:[a-f0-9]{64}$")))) and
              (.mobile_aab.archive == "builds/fieldops.aab" and (.mobile_aab.sha256 | test("^[a-f0-9]{64}$")))' \
             release-manifest.json >/dev/null
           sha256sum --check --strict --status SHA256SUMS
           grep -Fxq "$EXPECTED_SHA256  source.tar.gz" SHA256SUMS
-          gh attestation verify source.tar.gz --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
-            --source-ref "refs/heads/main" --format json \
-            | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
-              'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          verify_attested_subject() {
+            local subject="$1"
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+              --signer-digest "$EXPECTED_COMMIT" --source-digest "$EXPECTED_COMMIT" \
+              --source-ref "refs/heads/main" --format json \
+              | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+                'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          }
+          for subject in source.tar.gz release-manifest.json build-manifest.json images-manifest.json builds/*.tar.gz builds/fieldops.aab; do
+            verify_attested_subject "$subject"
+          done
           printf 'Verified signed release artifact %s (%s).\n' "$EXPECTED_COMMIT" "$EXPECTED_SHA256" >> "$GITHUB_STEP_SUMMARY"
       - name: Require database configuration for ingress redaction
         if: steps.guard.outputs.configured != 'true'
@@ -1183,6 +1192,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
+    permissions:
+      actions: read
+      contents: read
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
@@ -1282,6 +1294,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: &dev-console-v2-timeout-minutes 20
     environment: dev
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: deploy-dev-console-v2
       cancel-in-progress: false
@@ -1387,6 +1402,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: stg
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: deploy-stg-console-v2
       cancel-in-progress: false
@@ -1450,6 +1468,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.environment == 'stg' && 35 || 5 }}
     environment: ${{ inputs.environment || 'dev' }}
+    permissions:
+      actions: read
+      contents: read
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency:
@@ -1637,6 +1658,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: dev
+    permissions:
+      actions: read
+      contents: read
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: &landing-concurrency
@@ -1771,6 +1795,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: ${{ inputs.environment || 'dev' }}
+    permissions:
+      actions: read
+      contents: read
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
     concurrency: *landing-concurrency

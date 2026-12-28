@@ -206,7 +206,8 @@ async function evaluate(get, env, record) {
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
   const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
   const continuousStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
-  const manualMainStaging = env.DEPLOY_ENV === 'stg' && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+  const manualMainStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG !== 'true'
+    && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && env.GITHUB_REF === 'refs/heads/main';
   const stagingDeploy = releaseCandidateTag || continuousStaging || manualMainStaging;
 

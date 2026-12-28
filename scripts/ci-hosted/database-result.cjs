@@ -13,21 +13,22 @@ const PGTAP_SHARD_COUNT = 6;
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
+  const expectedSha = env.CI_EXPECTED_SHA || env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
   const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
-    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
+    && context.tested_sha === expectedSha && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
     && context.workflow_sha === env.GITHUB_WORKFLOW_SHA
     && (env.GITHUB_EVENT_NAME === 'pull_request'
       ? /^[a-f0-9]{40}$/.test(context.head_sha || '')
-      : context.head_sha === env.GITHUB_SHA)
+      : context.head_sha === expectedSha)
     && /^[a-f0-9]{40}$/.test(context.base_sha);
   if (env.DATABASE_PRESENT === 'false') return { ok: ok && !build && env.PGTAP_RESULT === 'success' && shards.length === 0, markdown: 'Database subject absent; pgTAP skipped by design.\n' };
   ok = ok && env.DATABASE_PRESENT === 'true' && env.PGTAP_RESULT === 'success'
-    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '')
+    && /^[a-f0-9]{40}$/.test(expectedSha || '')
     && matchesProvenance(build, buildJob) && build.shard === undefined
-    && build?.sha === env.GITHUB_SHA && build?.ok === true
+    && build?.sha === expectedSha && build?.ok === true
     && Number.isInteger(build?.migrations) && build.migrations > 0 && build.migrations === build.migrationTotal
     && build?.migrationFailed === 0 && build?.migrationNotRun === 0 && build?.lint?.ok === true;
   const rollbackStages = (Array.isArray(build?.stages) ? build.stages : [])
@@ -51,7 +52,7 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
     const key = `${index}/${PGTAP_SHARD_COUNT}`;
     const matches = shards.filter(row => row.shard === key);
     const shard = matches.length === 1 ? matches[0] : undefined;
-    const passed = matchesProvenance(shard, 'database-pgtap', String(index)) && shard?.sha === env.GITHUB_SHA && shard?.ok === true && shard?.failed === 0
+    const passed = matchesProvenance(shard, 'database-pgtap', String(index)) && shard?.sha === expectedSha && shard?.ok === true && shard?.failed === 0
       && shard?.migrations === build?.migrationTotal && shard?.migrationFailed === 0 && shard?.migrationNotRun === 0
       && Number.isInteger(shard?.run) && shard.run > 0 && shard.run === shard.passed
       && Array.isArray(shard.selected) && shard.run === shard.selected.length && Array.isArray(shard.notRun) && shard.notRun.length === 0;

@@ -181,6 +181,23 @@ jobs:
           mkdir "$RUNNER_TEMP/build-apks"
           cp "$app" "$RUNNER_TEMP/build-apks/fieldops.apk"
           cp "$test_apk" "$RUNNER_TEMP/build-apks/fieldops-androidTest.apk"
+          # Rebuild the distributable AAB with neutral hosted settings. The APK pair above
+          # remains the disposable local-fixture build used by Detox.
+          unset FIELDOPS_ANDROID_EMULATOR_SUPABASE_URL
+          export FIELDOPS_BUILD_PROFILE=ci
+          export NEXT_PUBLIC_SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_ci_runtime
+          export EXPO_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL"
+          export EXPO_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          bash ../../scripts/ops/mobile/fieldops-android-ci.sh prebuild
+          android/gradlew -p android --no-daemon "${gradle_args[@]}" --init-script "$DETOX_PROJECT/android.init.gradle" \
+            -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 :app:bundleRelease
+          aab="$FIELDOPS_ANDROID_NATIVE_BUILD_ROOT/gradle-app/outputs/bundle/release/app-release.aab"
+          test -s "$aab"
+          if unzip -p "$aab" | strings | grep -Eiq '127\.0\.0\.1|localhost'; then
+            echo '::error::The distributable FieldOps AAB contains a local fixture endpoint.'
+            exit 1
+          fi
           cp "$aab" "$RUNNER_TEMP/build-apks/fieldops.aab"
           printf 'detox_version=%s\n' "$DETOX_VERSION" >> "$GITHUB_OUTPUT"
       - name: Stage APKs for CI signing

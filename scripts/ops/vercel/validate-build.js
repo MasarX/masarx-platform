@@ -198,7 +198,8 @@ function getDevWebAlias(surface, origins = '') {
 }
 
 async function assignAndVerifyDevAlias(surface, deploymentUrl, marker, env, request = fetch, record = () => {}) {
-  const { DEV_WEB_ORIGINS, VERCEL_PROJECT_ID, GITHUB_SHA, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  const { DEV_WEB_ORIGINS, VERCEL_PROJECT_ID, GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = env;
+  const GITHUB_SHA = env.CI_EXPECTED_SHA || env.GITHUB_SHA;
   const shaPattern = /^[a-f0-9]{40}$/;
   const alias = getDevWebAlias(surface, DEV_WEB_ORIGINS);
   if (!shaPattern.test(GITHUB_SHA) ||

@@ -11,6 +11,8 @@ name: Staging backup and restore rehearsal
         required: true
 
 permissions:
+  actions: read
+  checks: read
   contents: read
 
 env:
