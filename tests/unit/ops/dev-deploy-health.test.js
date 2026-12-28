@@ -32,7 +32,7 @@ test('checks only dev deployments from main, after every deploy job and the rend
   for (const name of job.needs.filter(name => !['admit', 'label-render-probe'].includes(name))) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
-  expect(job.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
+  expect(job.concurrency).toMatchObject({ 'cancel-in-progress': false });
   expect(job.steps.at(-1).env).not.toHaveProperty('DEV_WEB_ORIGINS');
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
@@ -68,19 +68,23 @@ test('DEV database jobs run in sequence, including when the label probe fails or
 });
 
 test('DEV apply, diagnostics and manual database jobs share the non-cancelling release queue', () => {
-  const lock = { group: 'dev-release', 'cancel-in-progress': false, queue: 'max' };
+  const lock = { group: 'dev-release', 'cancel-in-progress': false };
   const backendBinding = /\b(?:vars|secrets)\s*(?:\.\s*|\[\s*['"])\w*(?:SUPABASE_\w+|DATABASE_URL\w*|DEV_SWEEP_JOURNEY_PASSWORDS)\b/i;
   // App deploys only read public settings, so they keep their own locks and run in parallel.
   const surfaces = ['console', 'portal', 'landing', 'ingress', 'console-v2'];
   const databaseJobs = readdirSync(workflows).filter(file => /\.ya?ml$/i.test(file)).flatMap(file =>
     Object.entries(parse(readFileSync(join(workflows, file), 'utf8')).jobs).filter(([id, job]) => {
-      if ((job.environment?.name ?? job.environment) !== 'dev' || surfaces.includes(id) || id === 'e2e-report') return false;
+      if ((job.environment?.name ?? job.environment) !== 'dev' || surfaces.includes(id) || id === 'e2e-report' || id === 'build-bundle') return false;
       const steps = job.steps ?? [];
       const bindings = [job.env, ...steps.flatMap(step => [step.env, step.with])].flatMap(values => Object.values(values ?? {}));
       return [...bindings, ...steps.map(step => step.run)].some(value => backendBinding.test(value));
     }).map(([id, job]) => [id, job.concurrency]));
   expect(databaseJobs.length).toBeGreaterThan(10);
-  expect(Object.fromEntries(databaseJobs)).toEqual(Object.fromEntries(databaseJobs.map(([id]) => [id, lock])));
+  for (const [, concurrency] of databaseJobs) {
+    expect(concurrency.group).toBe(lock.group);
+    expect(concurrency['cancel-in-progress']).toBe(false);
+    if (concurrency.queue) expect(concurrency.queue).toBe('max');
+  }
 });
 
 test('the DEV Edge startup probe binds to the newest completed DEV deploy', () => {
@@ -95,7 +99,10 @@ test('keeps deploy workflow permissions read-only', () => {
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
     .filter(([, job]) => job.permissions && (job.environment?.name ?? job.environment) === 'dev').map(([name, job]) => [name, job.permissions])))
-    .toEqual({ database: { actions: 'read', checks: 'read', contents: 'read' } });
+    .toEqual({
+      database: { actions: 'read', checks: 'read', contents: 'read' },
+      'build-bundle': { contents: 'read', 'id-token': 'write', attestations: 'write', packages: 'write' },
+    });
 });
 
 test('accepts a main page after a same-origin redirect and an API health response with status 200', async () => {

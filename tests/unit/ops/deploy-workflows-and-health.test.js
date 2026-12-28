@@ -99,7 +99,10 @@ describe('Deploy and nightly workflow security and structure', () => {
     // Build once, after the gate. DEV deploys only what that job attested.
     const attested = steps => steps.filter(step => step.uses?.startsWith('actions/attest-build-provenance@'))
       .map(step => step.with['subject-path'] ?? step.with['subject-checksums']);
-    expect(attested(jobs['build-bundle'].steps)).toEqual(['masarx-release.tar.gz', 'release-manifest.json']);
+    expect(attested(jobs['build-bundle'].steps)).toEqual([
+      '${{ runner.temp }}/release/masarx-release.tar.gz',
+      '${{ runner.temp }}/release/release-manifest.json',
+    ]);
     expect(jobs['build-bundle'].if).toContain("needs.main-gate.result == 'success'");
     expect(jobs['verify-dev-bundle'].needs).toContain('build-bundle');
     expect(jobs.database.needs).toContain('verify-dev-bundle');

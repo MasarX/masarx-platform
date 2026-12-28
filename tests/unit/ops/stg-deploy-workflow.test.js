@@ -131,9 +131,9 @@ test('validates replay inputs before recording the wipe obligation and before mu
     target: '${{ steps.target.outputs.binding }}',
     receipt: '${{ steps.receipt.outputs.id }}',
     baseline: '${{ steps.baseline.outputs.sha }}',
-    artifact_run_id: '${{ steps.artifact_run.outputs.run }}',
-    artifact_name: '${{ steps.artifact_verify.outputs.name }}',
-    artifact_sha256: '${{ steps.artifact_verify.outputs.sha256 }}',
+    digest: '${{ needs.verify-stg-bundle.outputs.digest }}',
+    bundle_run_id: '${{ needs.verify-stg-bundle.outputs.run_id }}',
+    bundle_name: '${{ needs.verify-stg-bundle.outputs.artifact_name }}',
   });
   expect(admit.permissions.deployments).toBe('write');
   expect(reset.needs).toEqual(['admit', 'stg-admit']);
@@ -279,7 +279,7 @@ test.each([
     }
   });
 
-test('DEV and staging consume the attested Landing build output', () => {
+test('DEV and staging consume the attested Landing build and publish the matching Edge secret', () => {
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   expect(guard.env).toEqual({
     LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
@@ -288,25 +288,18 @@ test('DEV and staging consume the attested Landing build output', () => {
   });
   expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
-
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
-    const build = job.steps.find(step => step.name === 'Build landing and install locked CLIs');
-    const databaseJob = name === 'landing' ? 'database' : 'stg-database';
-    expect(job.needs).toContain(databaseJob);
-    expect(job.if).toContain(`needs.${databaseJob}.result == 'success'`);
-    expect(build.env.LANDING_TURNSTILE_SITE_KEY).toBe(guard.env.LANDING_TURNSTILE_SITE_KEY);
-    expect(Object.keys(build.env)).not.toContain('MARKETING_TURNSTILE_SECRET_KEY');
-    expect(Object.keys(build.env)).not.toContain('MARKETING_IP_HASH_SALT');
+    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(materialize.run).toContain('surface=landing');
+    expect(JSON.stringify(job)).not.toContain('npm run build:landing');
   }
-
   expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
   const writeSecret = `printf 'MARKETING_TURNSTILE_SECRET_KEY=%s\\n' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"`;
   const publish = deploy.run.match(/^"\$cli" secrets set .* --env-file "\$secret_file"$/gm);
   expect(publish).toHaveLength(1);
   expect(deploy.run.indexOf(writeSecret)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
   expect(deploy.run.indexOf(writeSecret)).toBeLessThan(deploy.run.indexOf(publish[0]));
-
   expect(deploy.env.MARKETING_IP_HASH_SALT).toBe('${{ secrets.MARKETING_IP_HASH_SALT }}');
   const writeSalt = `printf 'MARKETING_IP_HASH_SALT=%s\\n' "$MARKETING_IP_HASH_SALT" >> "$secret_file"`;
   expect(deploy.run.indexOf(writeSalt)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
@@ -544,9 +537,9 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
     expect(readFileSync(output, 'utf8').trim()).toBe(`url=${origin}`);
-    expect(landing.needs).toEqual(['admit', 'database']);
+    expect(landing.needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
     expect(landing.if).toContain("needs.admit.outputs.lane == 'train'");
-    expect(stagingLanding.needs).toEqual(['admit', 'stg-database', 'stg-ingress']);
+    expect(stagingLanding.needs).toEqual(['admit', 'stg-admit', 'stg-database', 'stg-ingress']);
     expect(stagingLanding.if).toContain("needs.admit.outputs.lane == 'staging'");
     expect(stagingLanding.if).toContain("needs.stg-ingress.result == 'success' && needs.stg-ingress.outputs.configured == 'true'");
     expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
@@ -598,20 +591,19 @@ test('DEV and staging download and verify only the locked Landing build output',
     'npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund',
   );
   for (const job of ['landing', 'landing-stg']) {
-    const download = workflow.jobs[job].steps.find(step => step.name === 'Download the immutable Landing build outputs');
-    expect(download.with.name).toBe('${{ inputs.artifact_name }}');
+    const download = workflow.jobs[job].steps.find(step => step.name === 'Download the attested immutable release bundle');
+    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(download.uses).toMatch(/^actions\/download-artifact@/);
+    expect(materialize.run).toContain('surface=landing');
     expect(JSON.stringify(workflow.jobs[job])).not.toContain('npm run build:landing');
   }
 });
 
 test.each([['dev', 'landing'], ['stg', 'landing-stg']])(
   '%s Landing materializes the signed build without rebuilding',
-  (environment, job) => {
-    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable Landing build');
-    expect(materialize.env.EXPECTED_COMMIT).toBe('${{ inputs.expected_sha }}');
-    expect(materialize.env.EXPECTED_SOURCE_DIGEST).toBe('${{ inputs.artifact_sha256 }}');
-    expect(materialize.run).toBe('node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" landing');
+  (_environment, job) => {
+    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(materialize.run).toContain('surface=landing');
     expect(JSON.stringify(workflow.jobs[job])).not.toMatch(/npm run build:landing|Build landing/);
-    expect(environment).toMatch(/^(dev|stg)$/);
   },
 );

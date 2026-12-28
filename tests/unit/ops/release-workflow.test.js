@@ -46,7 +46,7 @@ describe('release workflow contract', () => {
 
   test('pins GitHub-owned actions and verifies the bundle before publishing the same files', () => {
     for (const { uses } of [snapshot, stagingBundle, workflow.jobs['build-bundle'], workflow.jobs['qualify-landing']]
-      .flatMap(job => job.steps.filter(step => step.uses))) {
+      .flatMap(job => job.steps.filter(step => step.uses && !step.uses.startsWith('./')))) {
       expect(uses).toMatch(/^(actions|github)\/[\w/-]+@[a-f0-9]{40}$/);
       expect(body.split('\n').find(line => line.includes(uses))).toMatch(/ # v\d/);
     }
@@ -60,13 +60,17 @@ describe('release workflow contract', () => {
     expect(publication.run).toContain('--verify-tag');
   });
 
-  test('normalizes archive order, ownership and timestamps before checksumming', () => {
-    const pack = workflow.jobs.landing.steps.find(step => step.run?.includes('sha256sum landing.tar.gz'));
-    expect(pack.run).toContain('git show -s --format=%ct HEAD');
-    expect(pack.run).toContain('tar --sort=name --mtime="@$commit_time" --owner=0 --group=0 --numeric-owner');
-    expect(pack.run).toContain('gzip -n > release/landing.tar.gz');
-    expect(pack.run).toContain('sha256sum landing.tar.gz > SHA256SUMS');
-    expect(pack.run).toContain('tar -xzf release/landing.tar.gz -C "$RUNNER_TEMP/landing-pages"');
+  test('normalizes deployable surface archives before recording immutable digests', () => {
+    const pack = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/landing.tar.gz'));
+    const manifest = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/*.tar.gz'));
+    expect(pack.run).toContain('build_vercel console');
+    expect(pack.run).toContain('build_vercel portal');
+    expect(pack.run).toContain('tar --sort=name --mtime=\'@0\' --owner=0 --group=0 --numeric-owner');
+    expect(pack.run).toContain('npm run build:landing');
+    expect(pack.run).toContain('fieldops-android-ci.sh prebuild');
+    expect(pack.run).toContain(':app:assembleRelease');
+    expect(pack.run).toContain('fieldops.apk');
+    expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz > SHA256SUMS');
   });
 });
 
@@ -265,14 +269,24 @@ describe('Release bundle promotion and rollback', () => {
     // A tree has no commit to record, like an archive built from anything but the release commit.
     git(source, 'archive', '--format=tar.gz', '-o', archive, state === 'another commit in the archive' ? 'HEAD^{tree}' : 'HEAD');
     const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge', 'container-image', 'mobile'];
+    fs.mkdirSync(path.join(release, 'builds'));
+    const builds = Object.fromEntries(surfaces.map(surface => {
+      const file = `builds/${surface}.tar.gz`;
+      fs.writeFileSync(path.join(release, file), `fixture ${surface} bytes`);
+      return [surface, { file, sha256: createHash('sha256').update(fs.readFileSync(path.join(release, file))).digest('hex') }];
+    }));
     fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
       commit: state === 'another commit in the manifest' ? 'b'.repeat(40) : commit, ref: 'refs/heads/main',
-      bundle: { sha256: state === 'another digest in the manifest' ? 'c'.repeat(64) : digest },
+      bundle: { sha256: state === 'another digest in the manifest' ? 'c'.repeat(64) : digest }, builds,
     }));
+    fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }));
     if (state === 'changed archive') fs.appendFileSync(archive, 'changed');
     if (state === 'missing archive') fs.rmSync(archive);
     if (state !== 'missing checksum') {
-      fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  masarx-release.tar.gz\n`);
+      const sourceDigest = state === 'changed checksum' ? 'c'.repeat(64) : digest;
+      fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${sourceDigest}  masarx-release.tar.gz\n` +
+        surfaces.map(surface => `${builds[surface].sha256}  ${builds[surface].file}`).join('\n') + '\n');
     }
     const env = { ATTESTED: String(state !== 'invalid attestation'), GITHUB_SHA: commit, RELEASE_SHA: commit };
     expect(verification['working-directory']).toBe('release');

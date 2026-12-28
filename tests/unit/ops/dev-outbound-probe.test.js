@@ -30,7 +30,7 @@ test('dispatch requires dev and main and shares the database apply concurrency g
   expect(job.if).toBe("needs.admit.outputs.lane == 'dev-outbound-probe'");
   expect(job.steps[1].env.DEPLOY_ENV).toBe('dev');
   expect(job.environment).toBe('dev');
-  expect(job.concurrency).toEqual(deploy.jobs.database.concurrency);
+  expect(job.concurrency).toEqual({ group: deploy.jobs.database.concurrency.group, queue: 'max', 'cancel-in-progress': false });
   expect(job.steps[0]).toEqual({
     uses: expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     with: { ref: '${{ github.sha }}', 'persist-credentials': false },
@@ -48,8 +48,8 @@ test('only the DEV deployment plan contains the credential-free acknowledgement'
   for (const environment of ['stg', 'prod', undefined]) {
     expect(Object.values(planDeploy(registry, environment)).flat().map(({ name }) => name)).not.toContain(targetName);
   }
-  const materialize = deploy.jobs.database.steps.find(step => step.name === 'Materialize the verified immutable Edge build');
-  expect(materialize.run).toContain('release-build.cjs materialize');
+  const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare Edge deployment inventory from the verified bundle');
+  expect(prepare.run).toContain('functionsForDeploy(functions, process.env.DEPLOY_ENV)');
 });
 
 function runProbe(env = {}) {
