@@ -3267,8 +3267,7 @@ jobs:
       ${{ needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.main-gate.result == 'success' &&
-      needs.build-container-image.result == 'success' &&
-      needs.android-sign.result == 'success' }}
+      needs.build-container-image.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: dev

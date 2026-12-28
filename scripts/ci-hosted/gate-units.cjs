@@ -46,6 +46,7 @@ function planUnits(files, { select = selectWithTia, root = process.cwd() } = {})
   if (selection.unit !== true || selection.tia_mode !== 'tia') {
     return plan('full', `The import graph cannot bound the effect of: ${list(productSource)}.`);
   }
+  if (deletedContractTest) return plan('full', 'A CI contract test was deleted, so the full suite is required.');
   const affected = selection.affected_unit_tests.split(',').filter(Boolean);
   const tests = [...new Set([...affected.filter(file => !browserFixture.test(file)), ...existingContractTests])];
   if (tests.length) return plan('selected', `${tests.length} affected test files.`, tests);
