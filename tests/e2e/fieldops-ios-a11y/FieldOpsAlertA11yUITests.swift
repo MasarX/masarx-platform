@@ -69,7 +69,7 @@ final class FieldOpsAlertA11yUITests: XCTestCase {
 
     // 5. Mixed-currency COD ledger notice (MobileV2CodLedgerScreen)
     try advanceScenario(app, to: "cod_ledger")
-    let mixedCurrencyExpected = "This route has COD in more than one currency, so the app cannot record this handover yet. Hand the cash over with your supervisor at the cash desk."
+    let mixedCurrencyExpected = "This route has COD in more than one currency. Hand over each currency separately."
     try assertElementWithLabel(
       app,
       identifier: "mobile-v2-cod-ledger-mixed-currency-notice",

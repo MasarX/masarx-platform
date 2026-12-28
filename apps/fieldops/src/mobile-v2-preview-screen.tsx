@@ -337,6 +337,7 @@ import {
 } from "./mobile-v2-hold-decision-readback";
 import {
   MobileV2CashDropScreen,
+  type MobileV2CashDropLastDrop,
   type MobileV2CashDropPhotoCapture,
 } from "./mobile-v2-cash-drop-screen";
 import {
@@ -357,7 +358,9 @@ import {
   formatMobileV2WallClock,
   isolateFieldOpsValue,
   normalizeFieldOpsDigits,
-  resolveMobileV2CodHandover,
+  resolveMobileV2CashDropReadbacks,
+  resolveMobileV2CashDropReadbacksByCurrency,
+  resolveMobileV2CodHandovers,
 } from "./mobile-v2-ops-helpers";
 import { MobileV2SettlementsScreen } from "./mobile-v2-settlements-screen";
 import {
@@ -1589,19 +1592,25 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     routeRunId: activeRouteRunId,
   });
   const liveCashDrop: MobileV2CashDropEnvelope = cashDropRpc.data ?? EMPTY_MOBILE_V2_CASH_DROP;
-  const [cashCounted, setCashCounted] = React.useState<number | null>(null);
-  // #600: live counted cash starts empty; only the showcase pre-fills it.
-  const cashCountedEffective = cashCounted ?? (isShowcase ? liveCashDrop.expectedSar : null);
-  const [cashSupervisor, setCashSupervisor] = React.useState("");
+  const [selectedCashDropCurrency, setSelectedCashDropCurrency] = React.useState<string | null>(null);
+  const [cashCountedByRoute, setCashCountedByRoute] = React.useState<{
+    readonly routeRunId: string | null;
+    readonly byCurrency: Readonly<Record<string, number | null>>;
+  }>({ routeRunId: null, byCurrency: {} });
+  const [cashSupervisorByRoute, setCashSupervisorByRoute] = React.useState<{
+    readonly routeRunId: string | null;
+    readonly byCurrency: Readonly<Record<string, string>>;
+  }>({ routeRunId: null, byCurrency: {} });
+  const [verifiedCashDrops, setVerifiedCashDrops] = React.useState<{
+    readonly routeRunId: string | null;
+    readonly byCurrency: Readonly<Record<string, MobileV2CashDropLastDrop>>;
+  }>({ routeRunId: null, byCurrency: {} });
   const [cashPhoto, setCashPhoto] = React.useState<{
     artifactId: string;
     routeRunId: string | null;
+    currency: string | null;
     countedAmount: number | null;
   } | null>(null);
-  const cashPhotoArtifactId = cashPhoto !== null && cashPhoto.routeRunId === activeRouteRunId &&
-    (cashPhoto.countedAmount === null || cashPhoto.countedAmount === cashCountedEffective)
-    ? cashPhoto.artifactId
-    : null;
   const [cashPhotoCaptureBusy, setCashPhotoCaptureBusy] = React.useState(false);
   const [cashPhotoCaptureError, setCashPhotoCaptureError] = React.useState<string | null>(null);
   const SAMPLE_COD_LEDGER = MOBILE_V2_PREVIEW_COD_LEDGER;
@@ -1625,17 +1634,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const liveHasUnrecordedCash = unrecordedCashAmount !== undefined || unrecordedCashStopIds.length > 0;
   const liveCashDropMixed = liveCodLedgerMixed || routeCashTotals.filter((total) => total.currency !== null).length > 1;
   const ledgerHasOnlyUnrecordedStops = liveCodLedgerStops.length > 0 && liveCodLedgerTotals.length === 0;
-  const liveCashDropCurrency = isShowcase
+  const singleCashDropFallbackCurrency = isShowcase
     ? SAMPLE_COD_LEDGER.currency
-    : liveHasUnrecordedCash || liveCashDropMixed || ledgerHasOnlyUnrecordedStops
+    : liveHasUnrecordedCash || ledgerHasOnlyUnrecordedStops
       ? null
       : liveCashDrop.expectedCurrency === undefined
         ? liveCodLedgerSingle?.currency ?? null
         : liveCashDrop.expectedCurrency;
-  const liveCodLedgerCurrency = liveCodLedgerSingle?.currency ??
-    (liveCodLedgerStops.length === 0 ? liveCashDropCurrency : null);
-  const latestDrop = liveCashDrop.lastDrop;
-  const sameCurrencyDrop = latestDrop?.currency === liveCodLedgerCurrency ? latestDrop : null;
   const liveCodLedgerRouteExpected = liveCodLedgerSingle?.expected ?? 0;
   const liveCodLedgerRoutePaid = liveCodLedgerSingle?.collected ?? 0;
   const liveCodLedgerExpected = isShowcase
@@ -1643,6 +1648,114 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     : liveCodLedgerRouteExpected > 0
       ? liveCodLedgerRouteExpected
       : liveCashDrop.expectedSar;
+  const liveCashDropHandovers = React.useMemo(
+    () =>
+      resolveMobileV2CodHandovers({
+        routeCashTotals: isShowcase ? undefined : liveCashDrop.routeCashTotals,
+        ledgerTotals: isShowcase ? undefined : liveCodLedgerTotals,
+        hasUnrecordedCash: isShowcase ? false : liveHasUnrecordedCash || ledgerHasOnlyUnrecordedStops,
+        fallback:
+          singleCashDropFallbackCurrency === null
+            ? null
+            : { currency: singleCashDropFallbackCurrency, amount: liveCashDrop.expectedSar },
+      }),
+    [
+      isShowcase,
+      ledgerHasOnlyUnrecordedStops,
+      liveCashDrop.expectedSar,
+      liveCashDrop.routeCashTotals,
+      liveCodLedgerTotals,
+      liveHasUnrecordedCash,
+      singleCashDropFallbackCurrency,
+    ],
+  );
+  const liveCodLedgerHandovers = React.useMemo(
+    () =>
+      resolveMobileV2CodHandovers({
+        routeCashTotals: isShowcase ? undefined : liveCashDrop.routeCashTotals,
+        ledgerTotals: liveCodLedgerTotals,
+        hasUnrecordedCash: isShowcase ? false : liveHasUnrecordedCash || ledgerHasOnlyUnrecordedStops,
+        fallback:
+          singleCashDropFallbackCurrency === null
+            ? null
+            : { currency: singleCashDropFallbackCurrency, amount: liveCodLedgerExpected },
+      }),
+    [
+      isShowcase,
+      ledgerHasOnlyUnrecordedStops,
+      liveCashDrop.routeCashTotals,
+      liveCodLedgerExpected,
+      liveCodLedgerTotals,
+      liveHasUnrecordedCash,
+      singleCashDropFallbackCurrency,
+    ],
+  );
+  const activeCashDropHandover = React.useMemo(() => {
+    if (liveCashDropHandovers.length === 0) return null;
+    if (selectedCashDropCurrency !== null) {
+      const match = liveCashDropHandovers.find((entry) => entry.currency === selectedCashDropCurrency);
+      if (match !== undefined) return match;
+    }
+    return liveCashDropHandovers[0] ?? null;
+  }, [liveCashDropHandovers, selectedCashDropCurrency]);
+  const liveCashDropCurrency = activeCashDropHandover?.currency ?? null;
+  const liveCashDropExpected = activeCashDropHandover?.amount ?? liveCashDrop.expectedSar;
+  const cashCountedForCurrency =
+    liveCashDropCurrency !== null && cashCountedByRoute.routeRunId === activeRouteRunId
+      ? (cashCountedByRoute.byCurrency[liveCashDropCurrency] ?? null)
+      : null;
+  // #600: live counted cash starts empty; only the showcase pre-fills it.
+  const cashCountedEffective = cashCountedForCurrency ?? (isShowcase ? liveCashDropExpected : null);
+  const cashSupervisorEffective =
+    liveCashDropCurrency !== null && cashSupervisorByRoute.routeRunId === activeRouteRunId
+      ? (cashSupervisorByRoute.byCurrency[liveCashDropCurrency] ?? "")
+      : "";
+  const cashPhotoArtifactId =
+    cashPhoto !== null &&
+    cashPhoto.routeRunId === activeRouteRunId &&
+    cashPhoto.currency === liveCashDropCurrency &&
+    (cashPhoto.countedAmount === null || cashPhoto.countedAmount === cashCountedEffective)
+      ? cashPhoto.artifactId
+      : null;
+  const routeVerifiedDrops =
+    verifiedCashDrops.routeRunId === activeRouteRunId ? verifiedCashDrops.byCurrency : undefined;
+  const cashDropReadbacksByCurrency = React.useMemo(
+    () =>
+      resolveMobileV2CashDropReadbacksByCurrency({
+        lastDrop: liveCashDrop.lastDrop ?? null,
+        savedDropsByCurrency: routeVerifiedDrops,
+      }),
+    [liveCashDrop.lastDrop, routeVerifiedDrops],
+  );
+  const cashDropReadbacks = React.useMemo(
+    () =>
+      resolveMobileV2CashDropReadbacks({
+        lastDrop: liveCashDrop.lastDrop ?? null,
+        savedDropsByCurrency: routeVerifiedDrops,
+      }),
+    [liveCashDrop.lastDrop, routeVerifiedDrops],
+  );
+  const activeCashDropLastDrop =
+    liveCashDropHandovers.length > 1
+      ? (liveCashDropCurrency === null ? null : (cashDropReadbacksByCurrency[liveCashDropCurrency] ?? null))
+      : (liveCashDrop.lastDrop ?? null);
+  const recordVerifiedCashDrop = React.useCallback(
+    (drop: MobileV2CashDropLastDrop | null | undefined, currency: string) => {
+      if (drop == null) return;
+      setVerifiedCashDrops((prev) => ({
+        routeRunId: activeRouteRunId,
+        byCurrency: {
+          ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+          [currency]: drop,
+        },
+      }));
+    },
+    [activeRouteRunId],
+  );
+  const liveCodLedgerCurrency = liveCodLedgerSingle?.currency ??
+    (liveCodLedgerStops.length === 0 && !liveCashDropMixed ? liveCashDropCurrency : null);
+  const latestDrop = liveCashDrop.lastDrop;
+  const sameCurrencyDrop = latestDrop?.currency === liveCodLedgerCurrency ? latestDrop : null;
   const liveCodLedgerCollected = isShowcase
     ? SAMPLE_COD_LEDGER.collected
     : sameCurrencyDrop?.actualSar ?? liveCodLedgerRoutePaid;
@@ -4149,6 +4262,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         setCashPhoto({
           artifactId: `preview-cash-drop-${newIdempotencyKey()}`,
           routeRunId: activeRouteRunId,
+          currency: liveCashDropCurrency,
           countedAmount: countedSar,
         });
         setToast({
@@ -4196,9 +4310,9 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             route_run_id: activeRouteRunId,
             ...(collectingUnrecordedEvidence ? { route_stop_ids: unrecordedCashStopIds } : {}),
             ...(countedSar === null ? {} : {
-              expected_amount: liveCashDrop.expectedSar,
+              expected_amount: liveCashDropExpected,
               actual_amount: countedSar,
-              variance_amount: countedSar - liveCashDrop.expectedSar,
+              variance_amount: countedSar - liveCashDropExpected,
             }),
             currency: liveCashDropCurrency,
             proof_type: "cash_drop_envelope",
@@ -4213,7 +4327,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         reportEvidenceFailure(copy.evidenceRegistrationIncomplete);
         return;
       }
-      setCashPhoto({ artifactId, routeRunId: activeRouteRunId, countedAmount: countedSar });
+      setCashPhoto({
+        artifactId,
+        routeRunId: activeRouteRunId,
+        currency: liveCashDropCurrency,
+        countedAmount: countedSar,
+      });
       setToast({
         id: `cd-photo-${Date.now()}`,
         message: copy.envelopePhotoRegistered,
@@ -4229,7 +4348,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     activeRouteRunId,
     cashCountedEffective,
     isShowcase,
-    liveCashDrop.expectedSar,
+    liveCashDropExpected,
     liveCashDropCurrency,
     liveHasUnrecordedCash,
     mobileRpc.policyContext,
@@ -6206,16 +6325,20 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             codTotals={liveCodLedgerMixed ? liveCodLedgerTotals : undefined}
             stops={liveCodLedgerStops}
             lastHandoff={liveCashDrop.lastDrop ?? null}
+            lastHandoffs={cashDropReadbacks}
+            handoverOptions={liveCodLedgerHandovers}
             currency={liveCodLedgerCurrency}
             hasUnrecordedCash={liveHasUnrecordedCash}
-            onHandOver={() => {
+            submitting={signCashDropMutation.isPending}
+            onHandOver={(requestedCurrency) => {
               if (liveHasUnrecordedCash) return;
-              const handover = liveCashDropCurrency === null
-                ? null
-                : resolveMobileV2CodHandover(liveCodLedgerTotals, {
-                    amount: liveCodLedgerExpected,
-                    currency: liveCashDropCurrency,
-                  });
+              const normalizedRequested = requestedCurrency?.trim().toUpperCase();
+              const handover =
+                normalizedRequested !== undefined && normalizedRequested.length > 0
+                  ? (liveCodLedgerHandovers.find((entry) => entry.currency === normalizedRequested) ?? null)
+                  : liveCodLedgerHandovers.length === 1
+                    ? (liveCodLedgerHandovers[0] ?? null)
+                    : null;
               if (handover === null) {
                 setToast({
                   id: `cod-handoff-mixed-${Date.now()}`,
@@ -6241,10 +6364,11 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       routeRpc.refetch(),
                       eorRpc.refetch(),
                     ]);
+                    const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
                     if (
                       !isShowcase &&
                       !mobileV2CashDropMatchesWrite(
-                        cashDropReadback.data?.lastDrop ?? null,
+                        confirmedDrop,
                         write,
                         handoffAmount,
                         handoffAmount,
@@ -6257,6 +6381,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       });
                       return;
                     }
+                    recordVerifiedCashDrop(
+                      confirmedDrop ?? {
+                        decisionLogId: write.decision_log_id,
+                        state: write.state ?? "balanced",
+                        expectedSar: handoffAmount,
+                        actualSar: handoffAmount,
+                        varianceSar: 0,
+                        currency: handover.currency,
+                        submittedAt: new Date().toISOString(),
+                      },
+                      handover.currency,
+                    );
                     setToast({
                       id: `cod-handoff-${Date.now()}`,
                       message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
@@ -6301,47 +6437,74 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             theme={ctx.theme}
             locale={ctx.locale}
             timeZone={props.timeZone}
-            expectedSar={liveCashDrop.expectedSar}
+            expectedSar={liveCashDropExpected}
             countedSar={cashCountedEffective}
-            supervisorName={cashSupervisor}
+            supervisorName={cashSupervisorEffective}
             safeLocation={liveCashDrop.safeLocation}
-            lastDrop={liveCashDrop.lastDrop ?? null}
+            lastDrop={activeCashDropLastDrop}
             currency={liveCashDropCurrency}
-            mixedCurrencies={liveCashDropMixed && !liveHasUnrecordedCash}
+            currencyOptions={liveCashDropHandovers.length > 1 ? liveCashDropHandovers : undefined}
+            onSelectCurrency={(nextCurrency) => {
+              setSelectedCashDropCurrency(nextCurrency);
+              setCashPhotoCaptureError(null);
+            }}
+            mixedCurrencies={false}
             hasUnrecordedCash={liveHasUnrecordedCash}
             unrecordedAmount={unrecordedCashAmount}
+            submitting={signCashDropMutation.isPending}
             photoCaptured={cashPhotoArtifactId !== null}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
             photoCaptureError={cashPhotoCaptureError}
             requireCameraCapture={!isShowcase}
             onCountedChange={(next) => {
-              setCashCounted(next);
+              if (liveCashDropCurrency === null) return;
+              setCashCountedByRoute((prev) => ({
+                routeRunId: activeRouteRunId,
+                byCurrency: {
+                  ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                  [liveCashDropCurrency]: next,
+                },
+              }));
               if (next !== cashCountedEffective) {
-                setCashPhoto((photo) => photo?.countedAmount === null ? photo : null);
+                setCashPhoto((photo) =>
+                  photo?.countedAmount === null || photo?.currency !== liveCashDropCurrency
+                    ? photo
+                    : null,
+                );
                 setCashPhotoCaptureError(null);
               }
             }}
-            onSupervisorChange={setCashSupervisor}
+            onSupervisorChange={(next) => {
+              if (liveCashDropCurrency === null) return;
+              setCashSupervisorByRoute((prev) => ({
+                routeRunId: activeRouteRunId,
+                byCurrency: {
+                  ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                  [liveCashDropCurrency]: next,
+                },
+              }));
+            }}
             onCapturePhoto={registerCashDropArtifact}
             onSubmit={() => {
               const countedSar = cashCountedEffective;
-              if (countedSar === null || liveCashDropCurrency === null) return;
+              const targetCurrency = liveCashDropCurrency;
+              const expectedAmount = liveCashDropExpected;
+              const supervisor = cashSupervisorEffective.trim();
+              const photoId = countedSar !== expectedAmount ? cashPhotoArtifactId : null;
+              if (countedSar === null || targetCurrency === null) return;
               signCashDropMutation.mutate(
                 {
-                  p_expected_amount: liveCashDrop.expectedSar,
+                  p_expected_amount: expectedAmount,
                   p_actual_amount: countedSar,
-                  p_currency: liveCashDropCurrency,
+                  p_currency: targetCurrency,
                   p_route_run_id: activeRouteRunId,
                   // Variance writes require a supervisor name + photo id;
                   // pass-through preserves the migration's CHECK contract.
-                  p_supervisor_name: cashSupervisor.trim().length > 0 ? cashSupervisor : null,
+                  p_supervisor_name: supervisor.length > 0 ? supervisor : null,
                   // Variance photo evidence must be the persisted artifact id
                   // returned by register_mobile_artifact_v1.
-                  p_photo_id:
-                    countedSar !== liveCashDrop.expectedSar
-                      ? cashPhotoArtifactId
-                      : null,
+                  p_photo_id: photoId,
                 },
                 {
                   onSuccess: async (write) => {
@@ -6349,16 +6512,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       cashDropRpc.refetch(),
                       eorRpc.refetch(),
                     ]);
+                    const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
                     if (
                       !isShowcase &&
                       !mobileV2CashDropMatchesWrite(
-                        cashDropReadback.data?.lastDrop ?? null,
+                        confirmedDrop,
                         write,
-                        liveCashDrop.expectedSar,
+                        expectedAmount,
                         countedSar,
-                        countedSar !== liveCashDrop.expectedSar
-                          ? cashPhotoArtifactId
-                          : null,
+                        photoId,
                       )
                     ) {
                       setToast({
@@ -6368,15 +6530,36 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                       });
                       return;
                     }
+                    recordVerifiedCashDrop(
+                      confirmedDrop ?? {
+                        decisionLogId: write.decision_log_id,
+                        state: write.state ?? (countedSar === expectedAmount ? "balanced" : "variance"),
+                        expectedSar: expectedAmount,
+                        actualSar: countedSar,
+                        varianceSar: countedSar - expectedAmount,
+                        currency: targetCurrency,
+                        supervisorName: supervisor.length > 0 ? supervisor : null,
+                        photoId,
+                        photoArtifactRegistered: photoId !== null,
+                        submittedAt: new Date().toISOString(),
+                      },
+                      targetCurrency,
+                    );
                     setToast({
                       id: `cd-sub-${Date.now()}`,
                       message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, liveCashDropCurrency, { locale: ctx.locale }))
+                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, targetCurrency, { locale: ctx.locale }))
                       ),
                       kind: "success",
                     });
-                    setCashSupervisor("");
-                    setCashPhoto(null);
+                    setCashSupervisorByRoute((prev) => ({
+                      routeRunId: activeRouteRunId,
+                      byCurrency: {
+                        ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                        [targetCurrency]: "",
+                      },
+                    }));
+                    setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
                     setCashPhotoCaptureError(null);
                   },
                   onError: (err) => {
@@ -6386,8 +6569,14 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                         message: strings.delivered.waitingToSend,
                         kind: "info",
                       });
-                      setCashSupervisor("");
-                      setCashPhoto(null);
+                      setCashSupervisorByRoute((prev) => ({
+                        routeRunId: activeRouteRunId,
+                        byCurrency: {
+                          ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                          [targetCurrency]: "",
+                        },
+                      }));
+                      setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
                       setCashPhotoCaptureError(null);
                       return;
                     }

@@ -113,7 +113,7 @@ export const AR_STRINGS: FieldOpsStrings = {
     stopNotSelectedHint: "اختر محطة من مسارك لعرض تفاصيلها.",
     openRoute: "فتح المسار",
     stopRefreshFailed: "تعذّر تحديث هذه المحطة. تُعرض آخر تفاصيل محمّلة.",
-    codMixedCurrencyHandover: "في هذا المسار مبالغ دفع عند الاستلام بأكثر من عملة، لذا لا يمكن تسجيل هذا التسليم في التطبيق بعد. سلّم النقد مع مشرفك في مكتب النقد.",
+    codMixedCurrencyHandover: "في هذا المسار مبالغ دفع عند الاستلام بأكثر من عملة. سلّم كل عملة على حدة.",
   },
   listState: {
     loading: "جارٍ التحميل…",
@@ -2639,6 +2639,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     typeTotal: "كتابة المجموع",
     addNote: "إضافة ورقة {note}",
     removeNote: "إزالة ورقة {note}",
+    currencySelectorLabel: "العملة",
+    selectCurrency: "اختيار {currency}، المتوقع {amount}",
   },
   codLedger: {
     collected: "المحصّل",
@@ -2656,6 +2658,8 @@ export const AR_STRINGS: FieldOpsStrings = {
     stopRef: "المحطة {seq}",
     handOver: "تسليم لأمين الصندوق",
     handOverLabel: "تسليم النقد المحصّل لأمين الصندوق",
+    handOverCurrency: "تسليم {amount}",
+    handOverCurrencyLabel: "تسليم {amount} لأمين الصندوق",
     stopCollected: "تم التحصيل",
     stopToCollect: "للتحصيل",
   },
