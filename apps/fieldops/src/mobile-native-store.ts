@@ -28,36 +28,15 @@ function isBlockedDefaultDirectoryError(error: unknown) {
 
 type ExpoSqliteModule = typeof import("expo-sqlite");
 
-type ExpoSqliteRuntime = Pick<ExpoSqliteModule, "openDatabaseAsync" | "defaultDatabaseDirectory">;
-
-function normalizeExpoSqliteModule(value: unknown): ExpoSqliteRuntime | null {
-  const moduleValue = value && typeof value === "object" && "default" in value
-    ? (value as { default?: unknown }).default
-    : value;
-  const runtime = typeof moduleValue === "function" ? moduleValue() : moduleValue;
-  return runtime && typeof runtime === "object" && typeof (runtime as ExpoSqliteRuntime).openDatabaseAsync === "function"
-    ? runtime as ExpoSqliteRuntime
-    : null;
-}
-
-async function loadExpoSqlite(): Promise<ExpoSqliteRuntime | null> {
+async function loadExpoSqlite(): Promise<ExpoSqliteModule | null> {
   try {
-    const imported = normalizeExpoSqliteModule(await import("expo-sqlite"));
-    if (imported) return imported;
-    if (process.env.JEST_WORKER_ID) {
-      // Jest's virtual CommonJS mock is returned through require on hosted Node.
-      return normalizeExpoSqliteModule(require("expo-sqlite"));
-    }
-    return null;
+    return await import("expo-sqlite");
   } catch (error) {
     // Jest's Node runtime does not transform Expo's ESM-only package. The
     // SQLite stores are mocked in those tests, so leave tuning to the native
     // runtime instead of making unrelated FieldOps modules unparsable.
     const message = error instanceof Error ? error.message : String(error || "");
-    if (message.includes("Unexpected token 'export'")) {
-      if (process.env.JEST_WORKER_ID) return normalizeExpoSqliteModule(require("expo-sqlite"));
-      return null;
-    }
+    if (message.includes("Unexpected token 'export'")) return null;
     throw error;
   }
 }
