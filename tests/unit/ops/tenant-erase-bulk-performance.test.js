@@ -57,8 +57,11 @@ function stubTables(steps) {
     }
   }
   // Read by subqueries of other steps, or by the function itself.
-  tables.get('public.outbound_calls').set('shipment_id', 'uuid').set('context', 'jsonb');
+  tables.get('public.outbound_calls').set('shipment_id', 'uuid').set('context', 'jsonb').set('workflow_run_step_id', 'uuid');
   tables.get('public.integration_connections').set('credentials_vault_id', 'uuid');
+  tables.get('public.provider_auth_configs').set('credentials_vault_id', 'uuid');
+  tables.get('public.settings').set('cached_value', 'jsonb');
+  tables.get('public.settings_versions').set('value', 'jsonb');
   return [...tables].map(([table, columns]) => `
     CREATE TABLE ${table} (${[...columns].map(column => column.join(' ')).join(', ')});
     CREATE TRIGGER count_update AFTER UPDATE ON ${table} REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION bench.count_rows();
@@ -108,7 +111,7 @@ function script() {
     SET client_min_messages = warning;
     CREATE SCHEMA auth; CREATE SCHEMA bench; CREATE SCHEMA vault; CREATE SCHEMA extensions;
     CREATE TABLE public.organizations (id uuid PRIMARY KEY);
-    CREATE TABLE public.clients (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.providers (id uuid PRIMARY KEY, organization_id uuid);
     CREATE TABLE bench.statements (seq bigserial, table_name text, changed bigint);
     CREATE FUNCTION bench.count_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       INSERT INTO bench.statements (table_name, changed)
