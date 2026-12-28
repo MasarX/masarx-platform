@@ -152,7 +152,7 @@ jobs:
           set -euo pipefail
           jest_args=(--maxWorkers=2)
           case "$UNIT_MODE" in
-            full) jest_args+=(--testPathIgnorePatterns=tests/unit/e2e) ;;
+            full) jest_args+=("--testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js") ;;
             selected)
               mapfile -t selected < "$RUNNER_TEMP/unit-tests.txt"
               ((${#selected[@]} > 0)) || { echo '::error::The plan selected no unit tests.'; exit 1; }

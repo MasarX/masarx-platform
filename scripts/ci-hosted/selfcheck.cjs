@@ -690,7 +690,7 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   const units = find('Run pure in-memory unit tests');
   assert.equal(units.if, "steps.plan.outputs.mode != 'skip'");
   assert.match(units.run, /^jest_args=\(--maxWorkers=2\)$/m);
-  assert.match(units.run, /^ {2}full\) jest_args\+=\(--testPathIgnorePatterns=tests\/unit\/e2e\) ;;$/m);
+  assert.match(units.run, /^ {2}full\) jest_args\+=\("--testPathIgnorePatterns=tests\/unit\/e2e\|tests\/unit\/ops\/\.\*\\\\\.postgres\\\\\.test\\\\\.js"\) ;;$/m);
   assert.match(units.run, /jest_args\+=\(--runTestsByPath "\$\{selected\[@\]\}"\) ;;$/m);
   // The suites fail without these fixtures, and the Edge mirrors must exist before Jest starts.
   assert.match(find('Prepare the Edge unit fixtures').run, /^npm run edge:sync-shared$/m);
