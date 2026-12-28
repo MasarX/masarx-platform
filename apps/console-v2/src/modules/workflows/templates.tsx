@@ -57,6 +57,7 @@ import { fitZoom, layoutFlow } from '@/modules/workflows/_templates/flow-layout'
 import { useFmtDuration } from '@/modules/workflows/_shared/format';
 import { useWorkflowWord, type WorkflowWord } from '@/modules/workflows/_shared/words';
 import { NARROW_QUERY, useMedia } from '@/modules/workflows/_shared/use-media';
+import { isWorkflowPermissionError } from '@/modules/workflows/_shared/permission-error';
 import {
   compactReference,
   compactReferenceText,
@@ -1875,7 +1876,7 @@ export function TemplatesModule() {
       pushToast(t('toast.stepUpdated'), 'good');
       return true;
     } catch (err) {
-      pushToast(t('toast.stepUpdateFailed'), 'danger');
+      pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'toast.stepUpdateFailed'), 'danger');
       return false;
     }
   }
@@ -2129,7 +2130,7 @@ export function TemplatesModule() {
                 modal.close();
                 pushToast(fill(t('diff.restored'), { name: activeTemplate.name, version: sourceVersion }), 'good');
               } catch (err) {
-                pushToast(t('diff.restoreFailed'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'diff.restoreFailed'), 'danger');
               }
             }}
           />
@@ -2284,7 +2285,7 @@ export function TemplatesModule() {
                   'good',
                 );
               } catch (err) {
-                pushToast(t('create.failed'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'create.failed'), 'danger');
               }
             }}
           />
@@ -2366,7 +2367,7 @@ export function TemplatesModule() {
         try {
           await createWorkflowStepFromOperation(op, { firstStep: opts.firstStep });
         } catch (err) {
-          pushToast(t('steps.createFailed'), 'danger');
+          pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'steps.createFailed'), 'danger');
         }
       },
     });
@@ -2388,7 +2389,7 @@ export function TemplatesModule() {
       setActiveStepId(result.workflow_template_step_id);
       pushToast(fill(t('steps.duplicated'), { label: activeStep.label }), 'good');
     } catch (err) {
-      pushToast(t('steps.duplicateFailed'), 'danger');
+      pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'steps.duplicateFailed'), 'danger');
     }
   }
 
@@ -2431,7 +2432,7 @@ export function TemplatesModule() {
                 modal.close();
                 pushToast(fill(t('steps.deleted'), { label: activeStep.label }), 'good');
               } catch (err) {
-                pushToast(t('steps.deleteFailed'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'steps.deleteFailed'), 'danger');
               }
             }}
           />
@@ -2871,7 +2872,7 @@ export function TemplatesModule() {
                   pushToast(`${verb} - ${activeTemplate.name}`, 'good');
                 } catch (err) {
                   pushToast(
-                    t('topbar.statusFailed'),
+                    t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'topbar.statusFailed'),
                     'danger',
                   );
                 }
@@ -2920,7 +2921,7 @@ export function TemplatesModule() {
                 'good',
               );
             } catch (err) {
-              pushToast(t('topbar.publishFailed'), 'danger');
+              pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'topbar.publishFailed'), 'danger');
             }
           }}
           capability={CAP.WORKFLOWS_WRITE}
