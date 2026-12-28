@@ -549,46 +549,7 @@ export async function submitMobileV2RouteStopIncident(params: {
     throw new Error("route_stop_incident_invalid_request");
   }
 
-  let queueId = params.queueId?.trim() || "";
-  let reusedPendingQueueId = false;
-  if (!queueId && typeof params.outbox?.list === "function") {
-    const pending = await params.outbox
-      .list({ status: ["queued", "in_flight", "failed"], limit: 200 })
-      .catch(() => []);
-    const existing = pending.find((entry) => {
-      if (entry.rpc !== MOBILE_V2_INCIDENT_REPORT_RPC) return false;
-      const entryArgs =
-        entry.args !== null && typeof entry.args === "object"
-          ? (entry.args as Record<string, unknown>)
-          : null;
-      const entryParams =
-        entryArgs?.p_params !== null && typeof entryArgs?.p_params === "object"
-          ? (entryArgs.p_params as Record<string, unknown>)
-          : null;
-      return (
-        entryArgs?.p_selection_id === params.sourceTaskId &&
-        entryParams?.incident_type === incidentType &&
-        entryParams?.summary === summary
-      );
-    });
-    const existingParams =
-      existing?.args?.p_params !== null && typeof existing?.args?.p_params === "object"
-        ? (existing.args.p_params as Record<string, unknown>)
-        : null;
-    const existingKey =
-      typeof existingParams?.retry_key === "string" && existingParams.retry_key.trim().length > 0
-        ? existingParams.retry_key.trim()
-        : typeof existing?.id === "string" && existing.id.trim().length > 0
-          ? existing.id.trim()
-          : "";
-    if (existingKey.length > 0) {
-      queueId = existingKey;
-      reusedPendingQueueId = true;
-    }
-  }
-  if (!queueId) {
-    queueId = createOutboxId();
-  }
+  const queueId = params.queueId?.trim() || createOutboxId();
   const record: IncidentReadbackRecord = {
     version: 1,
     queueId,
@@ -606,14 +567,9 @@ export async function submitMobileV2RouteStopIncident(params: {
     artifactIds: normalizedArtifacts,
   });
 
-  if (!reusedPendingQueueId) {
-    await rememberIncidentReadback(params.cacheStore, record);
-  }
+  await rememberIncidentReadback(params.cacheStore, record);
 
   const enqueueForRetry = async (): Promise<MobileV2StopIncidentSubmitOutcome> => {
-    if (reusedPendingQueueId) {
-      return { status: "queued", queueId };
-    }
     if (params.outbox === undefined) {
       await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
       throw new Error("route_stop_incident_outbox_unavailable");
@@ -663,9 +619,7 @@ export async function submitMobileV2RouteStopIncident(params: {
     ) {
       return enqueueForRetry();
     }
-    if (!reusedPendingQueueId) {
-      await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
-    }
+    await forgetUnqueuedIncident(params.cacheStore, record).catch(() => undefined);
     throw error;
   }
 

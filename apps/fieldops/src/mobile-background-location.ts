@@ -249,8 +249,6 @@ function ensureBackgroundClient() {
   backgroundExecutor = createRouteDepartureExecutor(
     backgroundClient,
     createSupabaseExecutor(backgroundClient),
-    undefined,
-    { allowOwnerScopedV2: true },
   );
   return { client: backgroundClient, executor: backgroundExecutor };
 }
@@ -270,13 +268,21 @@ async function syncOutboxInBackground() {
 
     const session = await deps.client.auth.getSession();
     if (!session.data.session) return;
-    const stores = await openBackgroundStores(deps.client, session.data.session.user.id);
+    const ownerUserId = session.data.session.user.id;
+    const stores = await openBackgroundStores(deps.client, ownerUserId);
     if (!stores) return;
 
     const pending = await stores.outboxStore.countPending();
     if (pending <= 0) return;
 
-    await syncCompletionOutbox(stores.outbox, deps.executor, stores.readbackStore, () => resolveVerifiedCompletionScope(deps.client), {
+    const ownerBoundExecutor = createRouteDepartureExecutor(
+      deps.client,
+      createSupabaseExecutor(deps.client),
+      undefined,
+      { ownerUserId },
+    );
+
+    await syncCompletionOutbox(stores.outbox, ownerBoundExecutor, stores.readbackStore, () => resolveVerifiedCompletionScope(deps.client), {
       executeEntry: createFieldOpsOutboxEntryExecutor(deps.client, async () => (await readBackgroundState()).deviceId),
       limit: Math.min(BACKGROUND_SYNC_LIMIT, pending),
       shouldRetry: (error) => !(error instanceof FieldOpsOutboxRejection)

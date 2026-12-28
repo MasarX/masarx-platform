@@ -116,16 +116,20 @@ export function createRouteDepartureExecutor(
   client: ReturnType<typeof createMobileClient>, execute: RpcExecutor,
   executeBound: (executor: RpcExecutor, args: Record<string, unknown>) => Promise<unknown> =
     (executor, args) => executor(ROUTE_DEPARTURE_RPC, args, "rpc"),
-  options: { allowOwnerScopedV2?: boolean } = {},
+  options: { ownerUserId?: string | null } = {},
 ): RpcExecutor {
+  const validOwnerUserId =
+    typeof options.ownerUserId === "string" && uuid.test(options.ownerUserId)
+      ? options.ownerUserId
+      : null;
   return async (rpc, args, transport = "rpc") => {
     if (rpc !== ROUTE_DEPARTURE_RPC) return execute(rpc, args, transport);
     if (transport !== "rpc") throw new Error("Departure requires canonical RPC transport.");
-    const { context, input } = departureArgs(args, options.allowOwnerScopedV2 === true);
+    const { context, input } = departureArgs(args, validOwnerUserId !== null);
     const sessionResult = await boundedCompletionRead(() => client.auth.getSession());
     if (sessionResult.error) throw asRevokedSessionError(sessionResult.error);
     const session = sessionResult.data.session;
-    const expectedActor = context?.actor ?? session?.user.id ?? null;
+    const expectedActor = context?.actor ?? validOwnerUserId;
     if (!expectedActor || session?.user.id !== expectedActor || !session.access_token)
       throw new Error("Departure session is unavailable.");
     const token = session.access_token;

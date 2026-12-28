@@ -4,7 +4,7 @@ import { createRouteDepartureExecutor, ROUTE_DEPARTURE_RPC } from "./mobile-rout
 
 export const EXECUTE_FIELDOPS_OUTBOX_RPC = "execute_fieldops_outbox_entry_v1";
 export const DEAD_OUTBOX_RECORD_RPC = "record_fieldops_dead_outbox_entry_v1";
-type FieldOpsOutboxAttempt = Pick<OutboxEntry, "id" | "rpc" | "transport" | "args" | "created_at">;
+type FieldOpsOutboxAttempt = Pick<OutboxEntry, "id" | "rpc" | "transport" | "args" | "created_at" | "owner_user_id">;
 
 export class FieldOpsOutboxRejection extends Error {
   readonly code: unknown;
@@ -89,7 +89,9 @@ export function createFieldOpsOutboxEntryExecutor(
     };
 
     if (entry.rpc === ROUTE_DEPARTURE_RPC) {
-      return createRouteDepartureExecutor(client, execute, attempt, { allowOwnerScopedV2: true })(
+      return createRouteDepartureExecutor(client, execute, attempt, {
+        ownerUserId: entry.owner_user_id ?? null,
+      })(
         entry.rpc,
         entry.args,
         "rpc",

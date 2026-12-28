@@ -592,9 +592,10 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
     },
   );
 
-  test("Blocker 1: stop incident with photo is queued on report PT401 and attestation PT401, dedupes repeats, and resends once", async () => {
+  test("Blocker 1: stop incident with photo is queued on report PT401 and attestation PT401, preserves distinct photos, and resends cleanly", async () => {
     const memory = createMemorySqlite();
     const ARTIFACT_ID = "88888888-8888-4888-8888-888888888888";
+    const ARTIFACT_ID_2 = "88888888-8888-4888-8888-888888888889";
     try {
       const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
       const storeA = createSqliteOutboxStore({ owner: { userId: DRIVER_A, organizationId: ORG_A } });
@@ -641,8 +642,8 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       expect(firstOutcome.status).toBe("queued");
       expect(kvMap.size).toBeGreaterThan(0);
 
-      // Repeating the same stop incident while queued reuses the first queueId (strictly 1 row).
-      const repeatOutcome = await submitMobileV2RouteStopIncident({
+      // A second stop incident with a different photo gets its own queueId and row (zero silent photo loss).
+      const secondOutcome = await submitMobileV2RouteStopIncident({
         supabase: pt401Client,
         cacheStore,
         outbox: outboxA,
@@ -652,13 +653,15 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
         routeStopId: STOP_ID,
         incidentType: "damage",
         summary: "Box was wet",
-        artifactIds: [ARTIFACT_ID],
+        artifactIds: [ARTIFACT_ID_2],
         readScope: async () => null,
       });
-      expect(repeatOutcome).toEqual({ status: "queued", queueId: firstOutcome.queueId });
-      const rowsAfterRepeat = await storeA.list();
-      expect(rowsAfterRepeat).toHaveLength(1);
-      expect(rowsAfterRepeat[0]?.id).toBe(firstOutcome.queueId);
+      expect(secondOutcome.status).toBe("queued");
+      expect(secondOutcome.queueId).not.toBe(firstOutcome.queueId);
+      const rowsAfterSecond = await storeA.list();
+      expect(rowsAfterSecond).toHaveLength(2);
+      expect(JSON.stringify(rowsAfterSecond)).toContain(ARTIFACT_ID);
+      expect(JSON.stringify(rowsAfterSecond)).toContain(ARTIFACT_ID_2);
 
       // 1b) Attestation call throws PT401 -> caught inside try and queued cleanly.
       await storeA.clear();
@@ -732,10 +735,24 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
         p_args: { p_input: v2Input },
       }));
 
-      // Also verify background executor with allowOwnerScopedV2 dispatches a real V2 row once and rejects malformed ones.
+      // Also verify background executor bound to ownerUserId dispatches a real V2 row once for Driver A,
+      // refuses Driver B (P1-2), refuses unbound V2 rows without ownerUserId, and rejects malformed ones.
       await outboxA.enqueue({ rpc: ROUTE_DEPARTURE_RPC, args: { p_input: v2Input } });
+      const driverBClient = makeDepartureClient(DRIVER_B);
+      const driverBExec = createRouteDepartureExecutor(driverBClient.client, jest.fn(), undefined, { ownerUserId: DRIVER_A });
+      await expect(driverBExec(ROUTE_DEPARTURE_RPC, { p_input: v2Input }, "rpc")).rejects.toThrow(
+        /Departure session is unavailable/,
+      );
+      expect(driverBClient.server).not.toHaveBeenCalled();
+
+      const unboundExec = createRouteDepartureExecutor(driverBClient.client, jest.fn());
+      await expect(unboundExec(ROUTE_DEPARTURE_RPC, { p_input: v2Input }, "rpc")).rejects.toThrow(
+        /Invalid departure request fields/,
+      );
+      expect(driverBClient.server).not.toHaveBeenCalled();
+
       const bgClient = makeDepartureClient(DRIVER_A);
-      const bgExec = createRouteDepartureExecutor(bgClient.client, jest.fn(), undefined, { allowOwnerScopedV2: true });
+      const bgExec = createRouteDepartureExecutor(bgClient.client, jest.fn(), undefined, { ownerUserId: DRIVER_A });
       const bgSync = await outboxA.sync(bgExec, { shouldRetry });
       expect(bgSync).toMatchObject({ attempted: 1, succeeded: 1, failed: 0, dead: 0 });
       expect(await storeA.list()).toHaveLength(0);
@@ -784,32 +801,19 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
         throw new TypeError("Network request failed");
       }) as typeof fetch;
       try {
-        let isolatedCreateRouteDepartureExecutor!: typeof createRouteDepartureExecutor;
-        jest.isolateModules(() => {
-          jest.doMock(
-            "@masarx/auth/mobile",
-            () => require("../../../packages/auth/src/mobile"),
-          );
-          ({ createRouteDepartureExecutor: isolatedCreateRouteDepartureExecutor } =
-            require("../../../apps/fieldops/src/mobile-route-departure") as typeof import("../../../apps/fieldops/src/mobile-route-departure"));
+        const client = createMobileClient({
+          supabaseUrl,
+          supabaseAnonKey: "synthetic-anon-key",
+          storage,
         });
-        try {
-          const client = createMobileClient({
-            supabaseUrl,
-            supabaseAnonKey: "synthetic-anon-key",
-            storage,
-          });
-          const bgResult = await outbox.sync(
-            isolatedCreateRouteDepartureExecutor(client, createSupabaseExecutor(client), undefined, { allowOwnerScopedV2: true }),
-            { shouldRetry },
-          );
-          expect(bgResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 1, dead: 0 });
-          const saved = await store.get(request.id);
-          expect(saved?.status).toBe("failed");
-          expect(routeDepartureRequestState(saved)).toBe("pending");
-        } finally {
-          jest.dontMock("@masarx/auth/mobile");
-        }
+        const bgResult = await outbox.sync(
+          createRouteDepartureExecutor(client, createSupabaseExecutor(client), undefined, { ownerUserId: DRIVER_A }),
+          { shouldRetry },
+        );
+        expect(bgResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 1, dead: 0 });
+        const saved = await store.get(request.id);
+        expect(saved?.status).toBe("failed");
+        expect(routeDepartureRequestState(saved)).toBe("pending");
       } finally {
         global.fetch = originalFetch;
       }
@@ -832,7 +836,7 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
     }
   });
 
-  test("P1: stop scan on PT401 reports queued (not refused) and repeated writes reuse first idempotency key without duplicates", async () => {
+  test("P1: stop scan on PT401 reports queued, distinct follow-up writes keep own keys and rows without loss, and V2 screens show queued copy", async () => {
     const memory = createMemorySqlite();
     try {
       const createSqliteOutboxStore = loadIsolatedSqliteOutboxStore(memory);
@@ -865,10 +869,10 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       expect(scanOutcome).toEqual({ kind: "queued" });
       await store.clear();
 
-      // Repeating a cash drop while queued keeps strictly 1 outbox row and reuses the first idempotency key even on online retry.
+      // Two cash drops with different expected amounts/supervisors each keep their own key and row (never dropped or conflicting).
       const err1 = await signFieldopsCashDrop(ctx, {
-        p_expected_amount: 120,
-        p_actual_amount: 120,
+        p_expected_amount: 500,
+        p_actual_amount: 500,
         p_currency: "SAR",
         p_route_run_id: ROUTE_ID,
         p_supervisor_name: null,
@@ -880,17 +884,21 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       expect(typeof firstKey).toBe("string");
 
       const err2 = await signFieldopsCashDrop(ctx, {
-        p_expected_amount: 120,
-        p_actual_amount: 120,
+        p_expected_amount: 700,
+        p_actual_amount: 500,
         p_currency: "SAR",
         p_route_run_id: ROUTE_ID,
-        p_supervisor_name: null,
-        p_photo_id: null,
+        p_supervisor_name: "SUP-2",
+        p_photo_id: "88888888-8888-4888-8888-888888888882",
       }).catch((e: unknown) => e);
       expect(isMobileV2WriteQueued(err2)).toBe(true);
-      expect(await store.list()).toHaveLength(1);
+      const storedCashDrops = await store.list();
+      expect(storedCashDrops).toHaveLength(2);
+      const storedKeys = new Set(storedCashDrops.map((row) => row.args.p_idempotency_key));
+      expect(storedKeys.size).toBe(2);
+      expect(storedKeys.has(firstKey)).toBe(true);
 
-      // Even if the driver retries online before background drain clears the row, the same first key is sent.
+      // A second online cash drop uses a fresh key so it never conflicts (22023) with the waiting queued drop.
       const onlineClient = makeRpcSupabase(() => ({
         data: { decision_log_id: "dl-1", state: "balanced", currency: "SAR" },
         error: null,
@@ -899,15 +907,33 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       await signFieldopsCashDrop(
         { supabase: onlineClient, activeRole: "driver", outbox },
         {
-          p_expected_amount: 120,
-          p_actual_amount: 120,
+          p_expected_amount: 800,
+          p_actual_amount: 500,
           p_currency: "SAR",
           p_route_run_id: ROUTE_ID,
-          p_supervisor_name: null,
+          p_supervisor_name: "SUP-3",
           p_photo_id: null,
         },
       );
-      expect(onlineClient.__calls[0]?.params.p_idempotency_key).toBe(firstKey);
+      expect(onlineClient.__calls[0]?.params.p_idempotency_key).not.toBe(firstKey);
+
+      // Distinct follow-up actions (pre-shift "not fit" after "fit", retaken vehicle photos) both stay in the outbox.
+      await store.clear();
+      await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v2", {
+        p_shift_id: "88888888-8888-4888-8888-888888888881",
+        p_health_ok: true,
+        p_checked_item_ids: ["a"],
+        p_idempotency_key: newIdempotencyKey(),
+      }).catch(() => null);
+      await callRpcOrEnqueue(ctx, "pass_fieldops_pre_shift_gate_v2", {
+        p_shift_id: "88888888-8888-4888-8888-888888888881",
+        p_health_ok: false,
+        p_checked_item_ids: ["a", "not-fit"],
+        p_idempotency_key: newIdempotencyKey(),
+      }).catch(() => null);
+      const preShiftRows = await store.list();
+      expect(preShiftRows).toHaveLength(2);
+      expect(JSON.stringify(preShiftRows)).toContain("not-fit");
 
       // Verify EN and AR queued strings exist and all key V2 screen handlers check isMobileV2WriteQueued.
       expect(EN_STRINGS.delivered.waitingToSend).toBe("Saved, will send online");
