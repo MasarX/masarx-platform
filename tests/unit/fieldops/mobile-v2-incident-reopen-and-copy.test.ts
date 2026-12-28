@@ -11,6 +11,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, render, waitFor } from "@testing-library/react";
 
 import { MOBILE_V2_PREVIEW_INCIDENT_TYPES } from "../../../apps/fieldops/src/fixtures/mobile-v2-incident-fixtures";
+import { parseMobileV2IncidentTypeList } from "../../../apps/fieldops/src/mobile-v2-incident-types";
 import { MOBILE_V2_DEVICE_ID_STORAGE_KEY } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
 import type { MobileV2IncidentReadback } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import type { MobileV2IncidentSheetProps } from "../../../apps/fieldops/src/mobile-v2-sheet-incident";
@@ -20,6 +21,7 @@ const previewModule = "../../../apps/fieldops/src/mobile-v2-preview-screen";
 const moreModule = "../../../apps/fieldops/src/mobile-v2-more-screen";
 const sheetModule = "../../../apps/fieldops/src/mobile-v2-sheet-incident";
 const shellModule = "../../../apps/fieldops/src/mobile-v2-shell";
+const supervisorModule = "../../../apps/fieldops/src/mobile-v2-supervisor-screen";
 const themeContextModule = "../../../apps/fieldops/src/mobile-v2-theme-context";
 
 const DEVICE = "00000000-0000-4000-8000-000000001963";
@@ -167,6 +169,26 @@ function latestIncidentSheet(): MobileV2IncidentSheetProps {
   return sheet.props as unknown as MobileV2IncidentSheetProps;
 }
 
+function findElementOfType(node: React.ReactNode, targetType: unknown): AnyElement | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElementOfType(child, targetType);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  if (!React.isValidElement<Record<string, unknown>>(node)) return undefined;
+  if (node.type === targetType) return node;
+  return findElementOfType(node.props.children as React.ReactNode, targetType);
+}
+
+function latestSupervisorScreen() {
+  const { MobileV2SupervisorScreen } = require(supervisorModule) as typeof import("../../../apps/fieldops/src/mobile-v2-supervisor-screen");
+  const screenEl = findElementOfType(latestShell().children, MobileV2SupervisorScreen);
+  if (screenEl === undefined) throw new Error("Expected the supervisor Approvals screen");
+  return screenEl.props as unknown as import("../../../apps/fieldops/src/mobile-v2-supervisor-screen").MobileV2SupervisorScreenProps;
+}
+
 function collectNodeText(node: React.ReactNode): string[] {
   if (node === null || node === undefined || typeof node === "boolean") return [];
   if (typeof node === "string" || typeof node === "number") return [String(node)];
@@ -206,15 +228,17 @@ function mountLiveShell(
   apiRpc: jest.Mock,
   timeZone = "UTC",
   queryClient?: QueryClient,
+  activeRole: "driver" | "supervisor" = "driver",
+  publicRpc?: jest.Mock,
 ): ReturnType<typeof render> {
   mockLocale = locale;
   mockTrees.length = 0;
   const { MobileV2NativeShell } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
-  const rpc = jest.fn(async (name: string) =>
+  const rpc = publicRpc ?? jest.fn(async (name: string) =>
     name === "resolve_mobile_attestation_policy" ? { data: [], error: null } : { data: null, error: null });
   return render(React.createElement(MobileV2NativeShell, {
     supabase: { rpc, schema: () => ({ rpc: apiRpc }) } as unknown as React.ComponentProps<typeof MobileV2NativeShell>["supabase"],
-    activeRole: "driver",
+    activeRole,
     deviceId: DEVICE,
     timeZone,
     queryClient,
@@ -380,6 +404,71 @@ describe("FieldOps incident sheet reopen readback (#1963)", () => {
     expect(latestIncidentSheet().readbackError).toBeNull();
     view.unmount();
   });
+
+  test("passes resolved tenant incident policy types into supervisor Approvals in live mode (#1803)", async () => {
+    const tenantPolicy = {
+      version: 1,
+      types: [
+        {
+          id: "gate_delay",
+          label: "Gate delay",
+          labels: { en: "Gate delay", ar: "تأخير البوابة" },
+          icon: "alert",
+          severity: "med",
+          needs: ["statement"],
+        },
+      ],
+    };
+    const apiRpc = jest.fn(async (name: string) => {
+      if (name === "resolve_mobile_incident_policy_v1") {
+        return { data: [{ value: tenantPolicy }], error: null };
+      }
+      return { data: null, error: null };
+    });
+    const publicRpc = jest.fn(async (name: string) => {
+      if (name === "resolve_mobile_attestation_policy") return { data: [], error: null };
+      if (name === "resolve_fieldops_supervisor_queue_v1") {
+        return {
+          data: {
+            supervisor_name: "Fixture supervisor",
+            queue: [{
+              id: "incident:10000000-0000-4000-8000-000000001803",
+              kind: "incident",
+              driver: "Fixture driver",
+              ref: "INC-1803",
+              atMs: 1_800_000_000_000,
+              detail: "gate_delay · severity med · Gate locked",
+            }],
+            active_id: "incident:10000000-0000-4000-8000-000000001803",
+            can_decide: true,
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+
+    const view = mountLiveShell("ar-SA", apiRpc, "UTC", undefined, "supervisor", publicRpc);
+    act(() => latestShell().tabs.onPressTab({ id: "mobile-supervisor-today", label: "Approvals" }));
+
+    await waitFor(() => {
+      const sup = latestSupervisorScreen();
+      if (!sup.incidentTypes?.some((t) => t.id === "gate_delay" && t.labels?.ar === "تأخير البوابة")) {
+        throw new Error("Expected resolved tenant incident policy types on supervisor Approvals");
+      }
+    });
+    expect(latestSupervisorScreen().incidentTypes).toEqual([
+      {
+        id: "gate_delay",
+        label: "Gate delay",
+        labels: { en: "Gate delay", ar: "تأخير البوابة" },
+        icon: "alert",
+        severity: "med",
+        needs: ["statement"],
+      },
+    ]);
+    view.unmount();
+  });
 });
 
 describe("FieldOps incident sheet English and Arabic receipt copy (#1963)", () => {
@@ -469,5 +558,58 @@ describe("FieldOps incident sheet English and Arabic receipt copy (#1963)", () =
     expect(medAr).toContain("عطل في المركبة - الخطورة: متوسطة");
     expect(medAr).toContain("\u2068الآن\u2069");
     expect(medAr).not.toContain("Just now");
+  });
+
+  test("localizes tenant-defined bilingual incident types in the picker and receipt and keeps legacy single-label fallback (#1803)", () => {
+    const tenantTypes = parseMobileV2IncidentTypeList({
+      version: 1,
+      types: [
+        {
+          id: "gate_delay",
+          label: "Gate delay",
+          labels: { en: "Gate delay", ar: "تأخير البوابة" },
+          icon: "alert",
+          severity: "med",
+          needs: ["statement"],
+        },
+        {
+          id: "legacy_dock",
+          label: "Dock inspection",
+          icon: "flag",
+          severity: "low",
+          needs: ["statement"],
+        },
+      ],
+    });
+
+    const enTexts = renderIncidentSheetTexts(makeSheetProps({
+      locale: "en-SA",
+      types: tenantTypes,
+      latestIncident: { ...baseIncident, typeId: "gate_delay", severity: "med" },
+    }));
+    expect(enTexts).toContain("Gate delay");
+    expect(enTexts).toContain("Report: Gate delay");
+    expect(enTexts).toContain("Dock inspection");
+    expect(enTexts).toContain("Gate delay - Severity: Medium");
+    expect(enTexts).not.toContain("تأخير البوابة");
+
+    const arTexts = renderIncidentSheetTexts(makeSheetProps({
+      locale: "ar-SA",
+      types: tenantTypes,
+      latestIncident: { ...baseIncident, typeId: "gate_delay", severity: "med" },
+    }));
+    expect(arTexts).toContain("تأخير البوابة");
+    expect(arTexts).toContain("الإبلاغ: تأخير البوابة");
+    expect(arTexts).toContain("تأخير البوابة - الخطورة: متوسطة");
+    expect(arTexts).not.toContain("Gate delay");
+    // Legacy single-label custom type falls back safely to its configured label in Arabic.
+    expect(arTexts).toContain("Dock inspection");
+
+    const legacyArReceipt = renderIncidentSheetTexts(makeSheetProps({
+      locale: "ar-SA",
+      types: tenantTypes,
+      latestIncident: { ...baseIncident, typeId: "legacy_dock", severity: "low" },
+    }));
+    expect(legacyArReceipt).toContain("Dock inspection - الخطورة: منخفضة");
   });
 });

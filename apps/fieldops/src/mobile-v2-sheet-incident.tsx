@@ -21,9 +21,11 @@ import { isMobileV2IncidentReady } from "./mobile-v2-sheet-readiness";
 // Incident-type contract lives in the RN-free `mobile-v2-incident-types`
 // module so the RPC hooks layer + this sheet share one definition.
 // Re-exported here for backward compatibility with existing importers.
-import type {
-  MobileV2IncidentNeed,
-  MobileV2IncidentType,
+import {
+  findMobileV2IncidentType,
+  resolveMobileV2IncidentTypeLabel,
+  type MobileV2IncidentNeed,
+  type MobileV2IncidentType,
 } from "./mobile-v2-incident-types";
 import type { MobileV2IncidentReadback } from "./mobile-v2-rpc-hooks";
 import {
@@ -52,6 +54,7 @@ export type {
   MobileV2IncidentNeed,
   MobileV2IncidentSeverity,
   MobileV2IncidentType,
+  MobileV2IncidentTypeLabels,
 } from "./mobile-v2-incident-types";
 import {
   MOBILE_V2_FONT_SANS,
@@ -126,26 +129,16 @@ export function resolveMobileV2IncidentTypesState(input: {
   };
 }
 
-// The labels the server's default policy ships with. A type still carrying its default
-// shows this app's own words; a label the tenant changed is shown as written.
-const DEFAULT_POLICY_LABELS: Readonly<Record<string, string>> = {
-  collision: "Vehicle collision",
-  medical: "Medical emergency",
-  theft: "Theft / robbery",
-  damage: "Vehicle damage (no incident)",
-  complaint: "Customer complaint",
-  breakdown: "Vehicle breakdown",
-};
-
 function incidentTypeLabel(
   type: MobileV2IncidentType,
+  locale: string,
   strings: FieldOpsStrings,
 ): string {
-  const localized: Readonly<Record<string, string>> = strings.incident.types;
-  if (DEFAULT_POLICY_LABELS[type.id] === type.label) {
-    return localized[type.id] ?? type.label;
-  }
-  return formatMobileV2StopIncidentOptionLabel(type, strings);
+  const explicit = type.labels?.[resolveLocaleCode(locale)]?.trim();
+  if (explicit) return explicit;
+  const stopLabel = formatMobileV2StopIncidentOptionLabel(type, strings);
+  if (stopLabel !== type.label) return stopLabel;
+  return resolveMobileV2IncidentTypeLabel(type, locale, strings);
 }
 
 
@@ -177,7 +170,9 @@ export function MobileV2IncidentSheet(
   const strings = getStrings(locale);
   const copy = strings.incident;
   const picked = types.find((x) => x.id === props.selectedTypeId);
-  const latestIncidentType = types.find((x) => x.id === props.latestIncident?.typeId);
+  const latestIncidentType = props.latestIncident
+    ? findMobileV2IncidentType(types, props.latestIncident.typeId)
+    : undefined;
   const reqPhoto = picked?.needs.includes("photo") ?? false;
   const reqStatement = picked?.needs.includes("statement") ?? false;
   const evidenceArtifacts = props.evidenceArtifacts ?? [];
@@ -197,7 +192,7 @@ export function MobileV2IncidentSheet(
   const latestTypeLabel = latestIncident === null
     ? ""
     : latestIncidentType !== undefined
-      ? incidentTypeLabel(latestIncidentType, strings)
+      ? incidentTypeLabel(latestIncidentType, displayLocale, strings)
       : Object.hasOwn(copy.types, latestIncident.typeId)
         ? copy.types[latestIncident.typeId as keyof typeof copy.types]
         : isolateFieldOpsValue(latestIncident.typeId);
@@ -269,7 +264,7 @@ export function MobileV2IncidentSheet(
       <FxListCard theme={theme}>
         {types.map((i) => {
           const selected = props.selectedTypeId === i.id;
-          const typeLabel = incidentTypeLabel(i, strings);
+          const typeLabel = incidentTypeLabel(i, displayLocale, strings);
           const needs = i.needs.map((n) => incidentNeedLabel(n, copy)).join(locale === "ar" ? "، " : ", ");
           return (
             <FxListRow
