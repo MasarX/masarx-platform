@@ -123,3 +123,14 @@ test.each([
   expect(result.stdout).toBe('');
   expect(result.contents).toBe(existing);
 });
+
+test('appends optional UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS when set and rejects invalid values', () => {
+  const valid = runWriter({ UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 'https://cdn.example.test,https://files.example.test' });
+  expect(valid.status).toBe(0);
+  expect(valid.contents).toContain('UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS=https://cdn.example.test,https://files.example.test\n');
+  expect(valid.stdout).toContain('UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 2 origin(s)');
+
+  const invalid = runWriter({ UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 'http://cdn.example.test' });
+  expect(invalid.status).toBe(1);
+  expect(invalid.stderr).toContain('UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS must be a comma-separated list');
+});

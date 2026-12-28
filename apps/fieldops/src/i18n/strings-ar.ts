@@ -3476,6 +3476,7 @@ export const AR_STRINGS: FieldOpsStrings = {
   driverSignupFlow: {
     submitFailed: "تعذّر تأكيد طلبك. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.",
     statusFailed: "تعذّر تحميل حالة طلبك. حاول مرة أخرى.",
+    statusRateLimited: "طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.",
     backToSignIn: "العودة إلى تسجيل الدخول",
     backToMobileNumberA11y: "العودة إلى رقم الجوال",
     applicationSentTitle: "تم إرسال الطلب",
