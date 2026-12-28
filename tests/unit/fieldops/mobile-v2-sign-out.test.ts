@@ -72,10 +72,14 @@ describe("FieldOps V2 sign-out (#986)", () => {
 
   test("clears only the signed-in driver's native work and keeps another driver's unsent scans", async () => {
     const memory = createMemorySqlite();
-    jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
     try {
-      const { createSqliteKeyValueStore, createSqliteOutboxStore } =
-        require("@masarx/mobile-core/sqlite") as typeof import("@masarx/mobile-core/sqlite");
+      let createSqliteKeyValueStore!: typeof import("@masarx/mobile-core/sqlite").createSqliteKeyValueStore;
+      let createSqliteOutboxStore!: typeof import("@masarx/mobile-core/sqlite").createSqliteOutboxStore;
+      jest.isolateModules(() => {
+        jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
+        ({ createSqliteKeyValueStore, createSqliteOutboxStore } =
+          require("@masarx/mobile-core/sqlite") as typeof import("@masarx/mobile-core/sqlite"));
+      });
       const open = async (userId: string) => {
         const owner = { userId, organizationId: "org-synthetic" };
         const outboxStore = createSqliteOutboxStore({ owner });
