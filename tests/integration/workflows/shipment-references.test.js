@@ -286,7 +286,7 @@ describe('Shipment references (SSOT + client reference uniqueness)', () => {
 
     const { stepId: workflowStepId } = await createWorkflowContext(client, {
       scopeType: 'global',
-      context: {},
+      context: { organization_id: orgId },
       local: true,
     });
 
@@ -378,7 +378,7 @@ describe('Shipment references (SSOT + client reference uniqueness)', () => {
 
     const { stepId: workflowStepId } = await createWorkflowContext(client, {
       scopeType: 'global',
-      context: {},
+      context: { organization_id: orgId },
       local: true,
     });
 
@@ -468,7 +468,7 @@ describe('Shipment references (SSOT + client reference uniqueness)', () => {
 
     const { stepId: workflowStepId } = await createWorkflowContext(client, {
       scopeType: 'global',
-      context: {},
+      context: { organization_id: orgId },
       local: true,
     });
 
@@ -556,7 +556,7 @@ describe('Shipment references (SSOT + client reference uniqueness)', () => {
 
     const { stepId: workflowStepId } = await createWorkflowContext(client, {
       scopeType: 'global',
-      context: {},
+      context: { organization_id: orgId },
       local: true,
     });
 
@@ -634,7 +634,7 @@ describe('Shipment references (SSOT + client reference uniqueness)', () => {
 
     const { stepId: workflowStepId } = await createWorkflowContext(client, {
       scopeType: 'global',
-      context: {},
+      context: { organization_id: orgId },
       local: true,
     });
 

@@ -427,7 +427,7 @@ VALUES (
   1,
   'test',
   'pending',
-  jsonb_build_object('api_gateway_request_id', '99990000-0000-0000-0000-000000000111')
+  jsonb_build_object('organization_id', 'aaaaaaaa-0000-0000-0000-000000000111', 'api_gateway_request_id', '99990000-0000-0000-0000-000000000111')
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -622,7 +622,7 @@ BEGIN
       AND client_id='bbbbbbbb-0000-0000-0000-000000000111';
   GET DIAGNOSTICS v_count = ROW_COUNT;
   IF v_count <> 1 THEN RAISE EXCEPTION 'F823 owned shipment update did not affect exactly one row'; END IF;
-  v_run.context := jsonb_build_object('api_gateway_request_id',v_request);
+  v_run.context := jsonb_build_object('organization_id','aaaaaaaa-0000-0000-0000-000000000111','api_gateway_request_id',v_request);
   v_response := workflow_handlers.execute_wait_for_shipment_v1(v_step,v_run,'{}');
   INSERT INTO f823_wait_results(label,result) VALUES('success_precedence',to_jsonb(v_response));
 END;

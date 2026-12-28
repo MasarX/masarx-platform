@@ -46,12 +46,22 @@ function groupCaptures(entries) {
   const shared = new Map();
   for (const entry of entries) {
     if (entry.rootScope) {
-      groups.push({ role: entry.role, fixtureMode: entry.fixtureMode, entries: [entry] });
+      groups.push({
+        role: entry.role,
+        fixtureMode: entry.fixtureMode,
+        listResource: entry.listResource,
+        entries: [entry],
+      });
       continue;
     }
-    const key = `${entry.role}:${entry.fixtureMode}`;
+    const key = `${entry.role}:${entry.fixtureMode}:${entry.listResource ?? ''}`;
     if (!shared.has(key)) {
-      const group = { role: entry.role, fixtureMode: entry.fixtureMode, entries: [] };
+      const group = {
+        role: entry.role,
+        fixtureMode: entry.fixtureMode,
+        listResource: entry.listResource,
+        entries: [],
+      };
       shared.set(key, group);
       groups.push(group);
     }
@@ -132,7 +142,9 @@ for (const app of ['console', 'console-v2']) {
         }
 
         for (const group of captureGroups) {
-          const account = fixture.session(group.role, group.fixtureMode);
+          const account = fixture.session(group.role, group.fixtureMode, undefined, {
+            listErrorResource: group.listResource,
+          });
           const context = await browser.newContext({
             baseURL,
             viewport,
@@ -162,20 +174,28 @@ for (const app of ['console', 'console-v2']) {
             const page = await context.newPage();
             const heading = page.getByRole('main').getByRole('heading', { level: 1 });
             for (const [index, entry] of group.entries.entries()) {
-              if (index === 0 || !v2 || entry.rootScope) {
-                await page.goto(entry.route, { waitUntil: 'domcontentloaded' });
-              } else {
-                const previous = await heading.textContent();
-                await page.evaluate((path) => {
-                  history.pushState(null, '', path);
-                  dispatchEvent(new PopStateEvent('popstate'));
-                }, entry.route);
-                await expect(heading).not.toHaveText(previous);
+              try {
+                if (index === 0 || !v2 || entry.rootScope) {
+                  await page.goto(entry.route, { waitUntil: 'domcontentloaded' });
+                } else {
+                  const previous = await heading.textContent();
+                  await page.evaluate((path) => {
+                    history.pushState(null, '', path);
+                    dispatchEvent(new PopStateEvent('popstate'));
+                  }, entry.route);
+                  await expect(heading).not.toHaveText(previous);
+                }
+                if (!v2) {
+                  await expect(page.getByTestId(app + '-app-shell-account-open')).toBeVisible();
+                }
+                await captureScreen(page, entry);
+              } catch (error) {
+                console.log('\nSWEEP-FAIL', app, locale, theme, size, entry.state.split('-')[0], 'marker');
+                if (error instanceof Error) {
+                  console.log('SWEEP-ERROR ' + error.message.replaceAll('\n', '\nSWEEP-ERROR '));
+                }
+                throw error;
               }
-              if (!v2) {
-                await expect(page.getByTestId(app + '-app-shell-account-open')).toBeVisible();
-              }
-              await captureScreen(page, entry);
             }
           } finally {
             account.dispose();
