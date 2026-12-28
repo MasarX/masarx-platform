@@ -731,7 +731,7 @@ DECLARE
     -- The attempts of a call first, while the audit rows of the call still say whose it was.
     ['public.audit_table_changes', $$t.organization_id = '00000000-0000-0000-0000-000000000000' AND t.table_name = 'comms_attempts'
         AND COALESCE(t.row_new, t.row_old) ->> 'outbound_call_id' IN (SELECT COALESCE(b.row_new, b.row_old) ->> 'id' FROM public.audit_table_changes b
-          WHERE b.organization_id = '00000000-0000-0000-0000-000000000000' AND b.table_name = 'outbound_calls' 
+          WHERE b.organization_id = '00000000-0000-0000-0000-000000000000' AND b.table_name = 'outbound_calls'
           AND CASE
         WHEN COALESCE(NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,organization_id}', ''), NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,payload,organization_id}', '')) IS NOT NULL THEN COALESCE(NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,organization_id}', ''), NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,payload,organization_id}', '')) = $1::text
         WHEN COALESCE(b.row_new, b.row_old) #>> '{context,alert_trigger_id}' IS NOT NULL THEN COALESCE(b.row_new, b.row_old) #>> '{context,alert_trigger_id}' IN (
