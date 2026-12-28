@@ -863,10 +863,6 @@ DECLARE
   removed jsonb;
   expected_after jsonb;
   digest text;
-  allowed_oids oid[] := ARRAY[
-    'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
-    'public.audit_capture_row_change()'::regprocedure::oid
-  ];
 BEGIN
   LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
   IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
@@ -898,9 +894,9 @@ BEGIN
        WHERE entry->>'object_kind' <> 'function'
           OR entry->>'privilege' <> 'EXECUTE'
           OR entry->>'column_name' IS NOT NULL
-          OR NOT EXISTS (
-            SELECT 1 FROM unnest(allowed_oids) AS allowed(object_id)
-            WHERE allowed.object_id = (entry->>'object_id')::oid
+          OR (entry->>'object_id')::oid NOT IN (
+            'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
+            'public.audit_capture_row_change()'::regprocedure::oid
           )
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
