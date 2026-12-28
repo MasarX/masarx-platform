@@ -87,10 +87,26 @@ BEGIN
 END;
 $$;
 
+-- The other kinds of calls: a change of a shipment, a message, an update to a client and a label.
+CREATE TEMP TABLE simple AS SELECT s.*, gen_random_uuid() AS id, gen_random_uuid() AS token FROM (
+  SELECT 'change of a shipment' AS kind, 'provider_api' AS call_type, r.provider_id AS target, r.id AS route, '{}'::jsonb AS answer FROM api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_update_v1'
+  UNION ALL SELECT m.kind, m.call_type, CASE WHEN m.call_type <> 'client_webhook' THEN (SELECT id FROM providers ORDER BY id LIMIT 1) END, NULL, m.answer FROM (VALUES ('WhatsApp message', 'comms_whatsapp', '{"messages": [{"id": "wamid.1"}]}'::jsonb), ('SMS', 'comms_sms', '{"id": "1"}'), ('email', 'comms_email', '{"id": "1"}'), ('update to a client', 'client_webhook', '{}'), ('label', 'provider_api', '{"ok": true}')) AS m(kind, call_type, answer)) s;
+CREATE TEMP TABLE requests AS SELECT id AS call, gen_random_uuid() AS id FROM simple WHERE route IS NOT NULL;
+INSERT INTO api_gateway_requests (id, organization_id, client_id, sender_id, source_id, correlation_id, route_id, method, path, request_headers, request_body, received_at) SELECT q.id, org, client, sender, source, gen_random_uuid(), s.route, 'PUT', '/x', '{}', '{}', now() FROM requests q JOIN simple s ON s.id = q.call, f;
+CREATE TEMP TABLE simple_run AS SELECT start_workflow_run((SELECT id FROM workflow_templates WHERE name = 'api_gateway_shipment_update_default_v1' AND scope_type = 'global'), jsonb_build_object('organization_id', org, 'client_id', client)) AS id FROM f;
+SET LOCAL session_replication_role = replica;
+INSERT INTO outbound_calls (id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, renderer_credential_ref, context, edge_lease_token, lease_expires_at)
+SELECT s.id, s.call_type, CASE WHEN s.call_type = 'client_webhook' THEN 'client' ELSE 'provider' END, COALESCE(s.target, client), 'POST', 'https://example.invalid/x', '{}', '{}', 'in_progress_edge', 100, 0, 3, now(), gen_random_uuid(), (SELECT w.id FROM workflow_run_steps w JOIN simple_run r ON r.id = w.workflow_run_id ORDER BY w.sequence_order LIMIT 1), CASE WHEN s.kind = 'label' THEN gen_random_uuid() END,
+  jsonb_strip_nulls(jsonb_build_object('organization_id', org, 'client_id', client, 'api_gateway_request_id', q.id, 'api_gateway_route_id', s.route, 'api_gateway_path_params', jsonb_build_object('shipmentId', tracking, 'packageId', tracking))), s.token, now() + interval '5 minutes' FROM simple s LEFT JOIN requests q ON q.call = s.id, f;
+SET LOCAL session_replication_role = origin;
+SELECT is((SELECT count(*)::int FROM simple), 6, 'six other kinds of calls');
+SELECT is(pg_temp.as_caller(format('SELECT api.mark_claimed_edge_job_success_v1(%L, %L, 200, ''{}'', %L, 5)', id, token, answer)), 'done', kind || ': the answer is stored') FROM simple;
+SELECT is(o.status || ' ' || o.response_status_code || ' ' || (o.context ? 'answer_not_processed')::text, 'completed 200 false', s.kind || ': and processed') FROM simple s JOIN outbound_calls o USING (id);
+
 -- Every answer is stored at once, and the workflow goes on.
 CREATE TEMP TABLE calls AS SELECT kind, answer, pg_temp.make_call(kind, 3) AS id FROM kinds;
 SELECT is(pg_temp.round(id, answer), 'done', kind || ': the answer is stored') FROM calls;
-SELECT is(o.status || ' ' || s.step_status, 'completed completed', c.kind || ': the call and its workflow step are done') FROM calls c JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+SELECT is(concat_ws(' ', o.status, s.step_status, o.context->'answer_not_processed'), 'completed completed', c.kind || ': the call and its workflow step are done') FROM calls c JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
 SELECT is(pg_temp.round(id, answer), 'not sent', kind || ': the call does not go out again') FROM calls;
 SELECT is((SELECT status FROM shipments JOIN f ON shipments.id = f.shipment), 'cancelled', 'the shipment is canceled here too');
 SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.client_id = f.client AND s.tracking_number = f.tracking || '-NEW'), 1, 'the new shipment exists here once');
@@ -103,22 +119,24 @@ SELECT is(signed_in_service_v1(), x.answer, x.what) FROM (VALUES
   ('{"role": "authenticated", "sub": "a0000000-0000-4000-8000-000000000001"}', NULL, 'a person is no service'), ('{"role": "authenticated", "sub": "somebody"}', NULL, 'nor is a user with a broken id')) AS x(claims, answer, what), LATERAL (SELECT set_config('request.jwt.claims', x.claims, TRUE)) c;
 SELECT set_config('request.jwt.claims', '', TRUE);
 
--- The api-caller reads three settings on this path and no other.
-CREATE FUNCTION pg_temp.may_read(p_category TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+-- The api-caller reads three settings while it stores an answer, only for the organization of that call, and no other.
+CREATE FUNCTION pg_temp.may_read(p_category TEXT, p_call UUID, p_organization UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM set_config('request.jwt.claims', '{"role": "edge_api_caller_role", "sub": "edge-function"}', TRUE), set_config('role', 'edge_api_caller_role', TRUE);
-  PERFORM public.settings_policy_assert_context_scope_v1(p_category, (SELECT jsonb_build_object('organization_id', org, 'client_id', client) FROM pg_temp.f));
+  PERFORM set_config('app.answered_call_id', COALESCE(p_call::text, ''), TRUE), set_config('request.jwt.claims', '{"role": "edge_api_caller_role", "sub": "edge-function"}', TRUE), set_config('role', 'edge_api_caller_role', TRUE);
+  PERFORM public.settings_policy_assert_context_scope_v1(p_category, jsonb_build_object('organization_id', p_organization));
   PERFORM set_config('role', 'none', TRUE), set_config('request.jwt.claims', '', TRUE);
   RETURN 'yes';
 EXCEPTION WHEN insufficient_privilege THEN RETURN 'no';
 END;
 $$;
-GRANT SELECT ON f TO edge_api_caller_role;
 GRANT EXECUTE ON FUNCTION public.settings_policy_assert_context_scope_v1(TEXT, JSONB, JSONB, UUID) TO edge_api_caller_role;
-SELECT is(pg_temp.may_read(c.category), c.answer, format('the api-caller reads %s: %s', c.category, c.answer)) FROM (VALUES ('client_webhook_policy', 'yes'), ('label_design', 'yes'), ('geocoding_policy', 'yes'), ('access_control_policy', 'no'), ('cod_policy', 'no'), ('settlement_policy', 'no')) AS c(category, answer);
+SELECT is(pg_temp.may_read(c.category, id, org), c.answer, format('the api-caller reads %s: %s', c.category, c.answer)) FROM f, (SELECT id FROM calls WHERE kind = 'cancellation') k, (VALUES ('client_webhook_policy', 'yes'), ('label_design', 'yes'), ('geocoding_policy', 'yes'), ('access_control_policy', 'no'), ('cod_policy', 'no'), ('settlement_policy', 'no')) AS c(category, answer);
+SELECT is(pg_temp.may_read(c, NULL, org), 'no', format('without an answer to store it does not read %s', c)) FROM f, unnest(ARRAY['client_webhook_policy', 'label_design', 'geocoding_policy']) c;
+SELECT is(pg_temp.may_read(c, id, gen_random_uuid()), 'no', format('nor %s of another organization', c)) FROM calls, unnest(ARRAY['client_webhook_policy', 'label_design', 'geocoding_policy']) c WHERE kind = 'cancellation';
+SELECT is(COALESCE(current_setting('app.answered_call_id', TRUE), ''), '', 'nothing stays open after an answer') FROM (SELECT set_config('app.answered_call_id', '', TRUE)) x, LATERAL (SELECT pg_temp.round(pg_temp.make_call('geocoding', 3), (SELECT answer FROM kinds WHERE kind = 'geocoding'))) y;
 
 -- A call without a stored answer counts as an attempt, waits like one, and ends when none is left.
-CREATE TEMP TABLE lost AS SELECT pg_temp.make_call('new shipment', 3) AS id;
+CREATE TEMP TABLE lost AS SELECT pg_temp.make_call('geocoding', 3) AS id;
 CREATE TEMP TABLE rounds AS SELECT n, NULL::text AS sent, NULL::text AS status, NULL::int AS attempts, NULL::int AS wait FROM generate_series(1, 4) n;
 DO $$ DECLARE v_n INT; v_call UUID := (SELECT id FROM lost); v_sent TEXT;
 BEGIN
@@ -131,6 +149,13 @@ SELECT results_eq('SELECT n, sent, status, attempts, wait FROM rounds ORDER BY n
 SELECT is(o.error_message, 'no_result_reported: no result was stored for this call after 3 attempts', 'the call says why') FROM outbound_calls o JOIN lost USING (id);
 SELECT is(s.step_status, 'failed', 'and so its workflow step has failed') FROM outbound_calls o JOIN lost USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
 SELECT is((SELECT array_agg(d.decision_outcome ORDER BY (d.decision_inputs->>'retry_count')::int) FROM decision_log d JOIN lost ON d.resource_id = lost.id WHERE d.decision_point = 'requeue_expired_edge_jobs'), ARRAY['requeued', 'requeued', 'permanently_failed'], 'the decision log has all three');
+-- The provider can have created a new shipment, so that call never goes out a second time. The second one has repeated before.
+CREATE TEMP TABLE unsure AS SELECT pg_temp.make_call('new shipment', 3) AS id, what FROM unnest(ARRAY['a new shipment', 'one that repeated before']) what;
+INSERT INTO decision_log (organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, performed_by_system) SELECT org, 'edge_dispatch', 'outbound_call', id, 'requeue_expired_edge_jobs', 'requeued', 'requeue_expired_edge_jobs' FROM f, unsure, generate_series(1, 5) WHERE what = 'one that repeated before';
+SELECT is(pg_temp.round(id, NULL), 'nothing reported', what || ': nobody reports a result') FROM unsure;
+SELECT is(concat_ws(' ', o.status, s.step_status, o.error_message), 'permanently_failed failed shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again', what || ': the call and its workflow step have failed and say why') FROM unsure JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+SELECT is(pg_temp.round(id, NULL), 'not sent', what || ': it does not go out again') FROM unsure;
+SELECT is((SELECT count(*)::int FROM outbound_calls n JOIN workflow_run_steps w ON w.id = n.workflow_run_step_id WHERE w.workflow_run_id = s.workflow_run_id), 1, what || ': and its workflow makes no second call') FROM unsure JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
 CREATE TEMP TABLE late AS SELECT pg_temp.make_call('geocoding', 1) AS id;
 SELECT is(pg_temp.round(id, NULL), 'nothing reported', 'a worker stops before it reports') FROM late;
 SELECT is(o.status || ' ' || o.retry_count, 'pending_edge 1', 'one lost round does not end a call, also with a limit of one') FROM outbound_calls o JOIN late USING (id);

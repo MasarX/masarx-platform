@@ -189,8 +189,28 @@ BEGIN
 END;
 $function$;
 
--- Storing the answer of a provider needs three settings of the client: where a cancellation is reported, the label design for
--- a new shipment, and how sure a geocode must be. The api-caller can call no function that returns settings.
+-- Storing the answer of a provider needs three settings: where the client wants a cancellation reported, the label design for a
+-- new shipment, and how sure a geocode must be. The api-caller reads these three, only while it stores an answer, and only
+-- for the organization of that call.
+CREATE FUNCTION public.provider_answer_setting_allowed_v1(p_category TEXT, p_context JSONB, p_scope_path JSONB)
+RETURNS BOOLEAN LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+DECLARE
+  v_call UUID := public.mapping_studio_try_uuid_v1(current_setting('app.answered_call_id', TRUE));
+  v_organization UUID;
+BEGIN
+  IF v_call IS NULL OR p_category NOT IN ('client_webhook_policy', 'label_design', 'geocoding_policy') THEN
+    RETURN FALSE;
+  END IF;
+  SELECT COALESCE(public.outbound_call_organization_v1(o.workflow_run_step_id, o.shipment_id)::uuid, public.mapping_studio_try_uuid_v1(o.context->>'organization_id'))
+    INTO v_organization FROM public.outbound_calls o WHERE o.id = v_call;
+  RETURN v_organization IS NOT NULL
+    AND COALESCE(public.mapping_studio_try_uuid_v1(p_context->>'organization_id'),
+          (SELECT c.organization_id FROM public.clients c WHERE c.id = public.mapping_studio_try_uuid_v1(p_context->>'client_id')),
+          (SELECT public.resolve_organization_id_for_scope_v1(x->>'scope_type', public.mapping_studio_try_uuid_v1(x->>'scope_id')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_scope_path) = 'array' THEN p_scope_path ELSE '[]' END) x WHERE x->>'scope_type' <> 'global' LIMIT 1)) = v_organization
+    AND NOT EXISTS (SELECT 1 FROM public.clients c WHERE c.id = public.mapping_studio_try_uuid_v1(p_context->>'client_id') AND c.organization_id <> v_organization);
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.settings_policy_assert_context_scope_v1(p_category text, p_context jsonb, p_scope_path jsonb DEFAULT NULL::jsonb, p_bound_org uuid DEFAULT NULL::uuid)
  RETURNS void
  LANGUAGE plpgsql
@@ -232,7 +252,7 @@ BEGIN
   v_has_privileged_scope := COALESCE(v_role = 'service_role', FALSE);
   IF v_role = v_sql_role THEN
     v_has_privileged_scope := v_has_privileged_scope
-      OR COALESCE(v_role = 'edge_api_caller_role' AND p_category IN ('client_webhook_policy', 'label_design', 'geocoding_policy'), FALSE);
+      OR (v_role = 'edge_api_caller_role' AND public.provider_answer_setting_allowed_v1(p_category, v_context, p_scope_path));
     IF p_scope_path IS NOT NULL THEN
       v_has_privileged_scope := v_has_privileged_scope OR COALESCE(
         (v_role IN ('edge_api_gateway_role', 'edge_webhook_role', 'edge_api_caller_role', 'edge_label_renderer_role')
@@ -420,6 +440,7 @@ BEGIN
 
   -- The answer of the provider must not get lost when processing it fails. It is stored, and requeue_expired_edge_jobs()
   -- processes it again, without a new call.
+  PERFORM set_config('app.answered_call_id', p_job_id::text, TRUE);
   BEGIN
     PERFORM public.mark_outbound_call_success(
       p_job_id,
@@ -440,6 +461,7 @@ BEGIN
            lease_expires_at = now()
      WHERE id = p_job_id;
   END;
+  PERFORM set_config('app.answered_call_id', '', TRUE);
 END;
 $function$;
 
@@ -458,6 +480,7 @@ DECLARE
     v_wait INT;
     v_final BOOLEAN;
     v_answered BOOLEAN;
+    v_creates BOOLEAN;
 BEGIN
     IF to_regclass('public.outbound_calls') IS NULL THEN
         RETURN;
@@ -488,10 +511,13 @@ BEGIN
             END;
         END IF;
 
-        -- Nobody reported a result in time. That was an attempt like any other, so it counts and waits like one. The call gets at
-        -- least one more, because the worker can have stopped before it sent anything.
+        -- Nobody reported a result in time, so nobody knows what the provider did. A new shipment is not sent again: the provider
+        -- can have created it. Any other call counts as an attempt and waits like one. It gets at least one more, because the
+        -- worker can have stopped before it sent anything.
+        v_creates := NOT v_answered AND EXISTS (SELECT 1 FROM public.api_gateway_requests g JOIN public.api_routes r ON r.id = g.route_id
+          WHERE (g.outbound_call_id = v_record.id OR g.id = public.mapping_studio_try_uuid_v1(v_record.context->>'api_gateway_request_id')) AND r.policy#>>'{postprocess,mode}' = 'shipment_create_v1');
         v_attempts := v_record.retry_count + 1;
-        v_final := v_attempts >= GREATEST(v_record.max_retries, 2);
+        v_final := v_creates OR v_attempts >= GREATEST(v_record.max_retries, 2);
         SELECT p.value INTO v_policy FROM public.resolve_settings_row_from_context('outbound_retry_policy',
           jsonb_strip_nulls(COALESCE(v_record.context, '{}'::jsonb) || jsonb_build_object('organization_id', v_org_id))) p LIMIT 1;
         v_policy := public.jsonb_deep_merge(COALESCE(v_policy, '{}'::jsonb), COALESCE(v_policy->'call_type_overrides'->v_record.call_type, '{}'::jsonb));
@@ -504,7 +530,8 @@ BEGIN
             retry_count = v_attempts,
             lease_expires_at = CASE WHEN v_answered AND NOT v_final THEN now() + make_interval(secs => COALESCE(v_wait, 0)) END,
             edge_lease_token = NULL,
-            error_message = CASE WHEN v_final AND v_answered THEN format('answer_not_processed: the provider answered, but the answer could not be processed in %s attempts', v_attempts)
+            error_message = CASE WHEN v_creates THEN 'shipment_creation_unknown: the provider may have created this shipment; check with the provider before sending it again'
+                WHEN v_final AND v_answered THEN format('answer_not_processed: the provider answered, but the answer could not be processed in %s attempts', v_attempts)
                 WHEN v_final THEN format('no_result_reported: no result was stored for this call after %s attempts', v_attempts) ELSE error_message END,
             completed_at = CASE WHEN v_final THEN now() ELSE completed_at END,
             scheduled_at = CASE WHEN v_final OR v_answered THEN scheduled_at ELSE now() + make_interval(secs => COALESCE(v_wait, 0)) END
@@ -525,7 +552,7 @@ BEGIN
                 'max_retries', v_record.max_retries,
                 'lease_expires_at', v_record.lease_expires_at
             ),
-            p_decision_reason := CASE WHEN v_final THEN 'Edge lease expired and no attempt is left; the call failed.' WHEN v_answered THEN 'The stored answer could not be processed; it is tried again without a new call.' ELSE 'Edge lease expired; job returned to pending_edge queue.' END
+            p_decision_reason := CASE WHEN v_creates THEN 'Edge lease expired and the provider may have created the shipment; the call failed and is not sent again.' WHEN v_final THEN 'Edge lease expired and no attempt is left; the call failed.' WHEN v_answered THEN 'The stored answer could not be processed; it is tried again without a new call.' ELSE 'Edge lease expired; job returned to pending_edge queue.' END
         );
 
         IF v_final THEN
@@ -548,16 +575,7 @@ BEGIN
 END;
 $function$;
 
--- New shipments that repeated without a stored answer before this fix may already exist at the provider more than once. They
--- end here instead of going out again; a person compares them with the provider.
-UPDATE public.outbound_calls o
-   SET status = 'permanently_failed', completed_at = now(), lease_expires_at = NULL, edge_lease_token = NULL,
-       error_message = 'no_result_reported: this call repeated without a stored answer; compare the shipment with the provider before sending it again'
-  FROM public.api_gateway_requests g JOIN public.api_routes r ON r.id = g.route_id
- WHERE g.outbound_call_id = o.id AND r.policy#>>'{postprocess,mode}' = 'shipment_create_v1' AND o.status IN ('pending_edge', 'in_progress_edge') AND o.retry_count = 0
-   AND (SELECT count(*) FROM public.decision_log d WHERE d.resource_type = 'outbound_call' AND d.resource_id = o.id AND d.decision_point = 'requeue_expired_edge_jobs' AND d.created_at >= o.created_at) >= 2;
-
-REVOKE ALL ON FUNCTION public.signed_in_service_v1() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.signed_in_service_v1() TO service_role;
+REVOKE ALL ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB) TO service_role;
 
 COMMIT;
