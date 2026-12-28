@@ -3,8 +3,6 @@ const { randomUUID } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
-jest.setTimeout(120000);
-
 const root = resolve(__dirname, "../../..");
 const guardSourcePath = join(root, "scripts/deploy/empty-target-guard.sql");
 const guardPath = "/tmp/empty-target-guard.sql";
@@ -218,7 +216,7 @@ test("executes the PostgreSQL 17 empty-target guard for clean and drifted catalo
   } finally {
     runDocker(["rm", "-f", container]);
   }
-});
+}, 30_000);
 
 test("keeps the executable parent script wired to the SQL guard", () => {
   const script = readFileSync(
