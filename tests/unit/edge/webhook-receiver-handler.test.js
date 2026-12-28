@@ -519,6 +519,42 @@ describe('webhook full entrypoint canonical identity', () => {
     });
   });
 
+  // Database round trips per delivery. Only a delivery that starts work can own immediate jobs.
+  test.each([
+    ['new delivery', { status: 202, ack_outcome: 'ack_sent' }, 2, 1],
+    ['older response without an outcome', { status: 202 }, 2, 1],
+    ['replayed delivery', { status: 202, ack_outcome: 'ack_replayed' }, 1, 0],
+    ['replayed rejection', { status: 400, ack_outcome: 'ack_replayed' }, 1, 0],
+    ['recorded rejection', { status: 400, ack_outcome: 'ack_failed' }, 1, 0],
+  ])('%s uses only the database calls it needs', async (_label, outcome, databaseCalls, dispatches) => {
+    const app = loadHandler({
+      result: { ...outcome, body: { status: 'stored' }, correlation_id: CANONICAL_ID, webhook_id: INBOX_ID },
+      jobs: [{ job_id: 'job-round-trips' }],
+    });
+    const response = await app.handler(request());
+    await app.drain();
+    expect(response.status).toBe(outcome.status);
+    expect((await response.json()).correlation_id).toBe(CANONICAL_ID);
+    const paths = app.calls.map(call => new URL(call.url).pathname);
+    expect(paths.filter(name => name.startsWith('/rest/v1/rpc/'))).toHaveLength(databaseCalls);
+    expect(paths.filter(name => name === '/functions/v1/api-caller')).toHaveLength(dispatches);
+  });
+
+  test('a replayed delivery still signals a wake its intake reserved', async () => {
+    const intake = '/rest/v1/rpc/workflow_intake_webhook';
+    const app = loadHandler({
+      fetchImpl: target => target.pathname === intake
+        ? Response.json({ status: 202, webhook_id: INBOX_ID, ack_outcome: 'ack_replayed' }, {
+          headers: { 'x-masarx-inline-outbound-wake': '1' },
+        })
+        : new Response(null, { status: 202 }),
+    });
+    expect((await app.handler(request())).status).toBe(202);
+    await app.drain();
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([intake, inlineWake]);
+    expectInlineWake(app.calls[1]);
+  });
+
   test.each([
     ['missing token', { headers: { authorization: '' } }, 401],
     ['invalid JSON', { body: '{' }, 400],

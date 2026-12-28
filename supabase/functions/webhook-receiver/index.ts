@@ -466,7 +466,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // Post-intake low-latency edge dispatch (policy-driven via DB rows).
     // This is best-effort and MUST NOT block the provider webhook ack.
-    const webhookId = typeof data?.webhook_id === "string" ? data.webhook_id : "";
+    // A replayed or failed delivery starts no workflow run, so it has no new jobs to look up.
+    // The scheduled wake owns any job the original delivery left pending.
+    const startsNoWork = data?.ack_outcome === "ack_replayed" || data?.ack_outcome === "ack_failed";
+    const webhookId = !startsNoWork && typeof data?.webhook_id === "string" ? data.webhook_id : "";
     const wakeReserved = hasReservedInlineOutboundWake(rpcResult.response);
     if ((INTERNAL_JWT && webhookId) || wakeReserved) {
       const edgeRuntime = (globalThis as any).EdgeRuntime;
