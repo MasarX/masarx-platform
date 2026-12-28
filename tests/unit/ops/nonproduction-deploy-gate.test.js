@@ -457,6 +457,89 @@ function runExecutorPlan({
 
 const validReport = JSON.stringify({ seal_valid: true, delta: [] }, null, 2) + '\n';
 
+const managedDefaultAclPrivileges = {
+  r: ['DELETE', 'INSERT', 'MAINTAIN', 'REFERENCES', 'SELECT', 'TRIGGER', 'TRUNCATE', 'UPDATE'],
+  S: ['SELECT', 'UPDATE', 'USAGE'],
+  f: ['EXECUTE'],
+};
+const managedDefaultAclOwners = ['postgres', 'supabase_admin'];
+const managedDefaultAclGrantees = ['postgres', 'anon', 'authenticated', 'service_role'];
+
+function managedBootstrapCatalogFixture() {
+  const defaultAcls = managedDefaultAclOwners.flatMap(owner => Object.entries(managedDefaultAclPrivileges).map(
+    ([objtype, privileges]) => ({
+      oid: `${owner}-${objtype}`,
+      schema: 'public',
+      owner,
+      objtype,
+      grants: managedDefaultAclGrantees.flatMap(grantee => privileges.map(privilege => ({
+        grantor: owner, grantee, privilege, isGrantable: false,
+      }))),
+    }),
+  ));
+  return {
+    schemas: ['public', 'supabase_migrations', 'fixture_managed', 'fixture_extension'],
+    defaultAcls,
+    dependencies: defaultAcls.map(({ oid }) => ({ classid: 'pg_default_acl', objid: oid, deptype: 'a' })),
+  };
+}
+
+function isManagedBootstrapCatalog(catalog) {
+  const unmanagedSchemas = catalog.schemas.filter(schema => ![
+    'public', 'supabase_migrations', 'fixture_managed', 'fixture_extension',
+  ].includes(schema) && !schema.startsWith('pg_') && schema !== 'information_schema');
+  if (unmanagedSchemas.length > 0 || catalog.defaultAcls.length !== 6 || catalog.dependencies.length !== 6) return false;
+
+  const expectedAcls = managedDefaultAclOwners.flatMap(owner => Object.entries(managedDefaultAclPrivileges).map(
+    ([objtype, privileges]) => ({
+      oid: `${owner}-${objtype}`,
+      schema: 'public',
+      owner,
+      objtype,
+      grants: managedDefaultAclGrantees.flatMap(grantee => privileges.map(privilege => ({
+        grantor: owner, grantee, privilege, isGrantable: false,
+      }))),
+    }),
+  ));
+  const normalize = ({ oid, schema, owner, objtype, grants }) => JSON.stringify({
+    oid, schema, owner, objtype,
+    grants: grants.map(grant => ({ ...grant })).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+  });
+  if (catalog.defaultAcls.some(actual => !expectedAcls.some(expected => normalize(actual) === normalize(expected)))) return false;
+  return catalog.dependencies.every(dependency => dependency.classid === 'pg_default_acl' && dependency.deptype === 'a'
+    && expectedAcls.some(expected => expected.oid === dependency.objid));
+}
+
+test('models the managed default privilege baseline and fail-closed catalog drift', () => {
+  const baseline = managedBootstrapCatalogFixture();
+  expect(isManagedBootstrapCatalog(baseline)).toBe(true);
+
+  const cases = [
+    ['a changed grant', catalog => { catalog.defaultAcls[0].grants[0].privilege = 'UPDATE'; }],
+    ['an extra grant', catalog => { catalog.defaultAcls[1].grants.push({
+      grantor: 'postgres', grantee: 'PUBLIC', privilege: 'EXECUTE', isGrantable: false,
+    }); }],
+    ['an unexpected dependency', catalog => { catalog.dependencies.push({ classid: 'pg_class', objid: 'fixture', deptype: 'n' }); }],
+    ['an application schema', catalog => { catalog.schemas.push('fixture_application'); }],
+    ['a dependency with the wrong type', catalog => { catalog.dependencies[0].deptype = 'n'; }],
+  ];
+  for (const [name, mutate] of cases) {
+    const catalog = structuredClone(baseline);
+    mutate(catalog);
+    if (isManagedBootstrapCatalog(catalog)) throw new Error(`${name} was accepted as a managed baseline`);
+  }
+});
+
+test('the bootstrap guard uses the exact managed default privilege catalog baseline', () => {
+  const preapply = source('scripts/deploy/prepare-executor-plan.sh');
+  expect(preapply).toContain('expected_default_acl_grants');
+  expect(preapply).toContain('FROM pg_default_acl AS d');
+  expect(preapply).toContain("classid = 'pg_default_acl'::regclass");
+  expect(preapply).toContain("deptype = 'a'");
+  for (const role of [...managedDefaultAclOwners, ...managedDefaultAclGrantees]) expect(preapply).toContain(`'${role}'`);
+  for (const privilege of Object.values(managedDefaultAclPrivileges).flat()) expect(preapply).toContain(`'${privilege}'`);
+});
+
 test.each([
   ['executor on an empty target', { mode: 'executor' }, 'executor_plan_preapply=fresh'],
   ['default executor', { state: 'ready' }, 'executor_plan_preapply=ready'],
