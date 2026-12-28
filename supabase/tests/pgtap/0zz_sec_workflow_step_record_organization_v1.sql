@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(87);
+SELECT plan(97);
 
 CREATE TEMP TABLE wso(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wso(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'step_a', 'tpl_client', 'tpl_sender', 'tpl_open', 'mapping_a', 'mapping_b', 'client_a', 'client_b', 'sender_a', 'sender_b', 'shipment_a', 'shipment_b', 'task_a', 'task_b', 'recipient_a', 'recipient_b', 'staff', 'stranger']);
@@ -261,7 +261,8 @@ INSERT INTO users(id, organization_id, email, full_name, user_type, status, acce
 VALUES (pg_temp.i('staff'), '00000000-0000-0000-0000-000000000000', 'staff-' || pg_temp.i('staff') || '@example.test', 'Staff', 'ops_admin', 'active', 'platform');
 SELECT is(pg_temp.started_by(who, org), result, COALESCE(who, 'a worker') || ' starts a run for ' || COALESCE(org, 'nobody'))
   FROM (VALUES ('ops_a', NULL, 'org_a'), ('ops_a', 'org_a', 'org_a'), ('ops_a', 'org_b', 'workflow_run_organization_mismatch'),
-    ('ops_a', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000'), ('ops_a', 'no uuid', 'workflow_run_organization_mismatch'),
+    ('ops_a', '00000000-0000-0000-0000-000000000000', 'workflow_run_organization_mismatch'), ('staff', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000'),
+    ('stranger', '00000000-0000-0000-0000-000000000000', 'workflow_run_organization_mismatch'), ('ops_a', 'no uuid', 'workflow_run_organization_mismatch'),
     ('stranger', NULL, 'workflow_run_organization_mismatch'), ('staff', 'org_b', 'org_b'), (NULL, 'org_b', 'org_b'), (NULL, NULL, 'none')) v(who, org, result);
 -- An Edge Function calls with its name as the subject, which is no user id.
 CREATE FUNCTION pg_temp.started_by_edge(p_org text) RETURNS text LANGUAGE plpgsql AS $$
@@ -275,6 +276,37 @@ BEGIN
 END;
 $$;
 SELECT is(pg_temp.started_by_edge(org), COALESCE(org, 'none'), 'an Edge Function starts a run for ' || COALESCE(org, 'nobody')) FROM unnest(ARRAY['org_b', NULL]) org;
+-- A caller with the role of a user is a user, also without a valid user id.
+CREATE FUNCTION pg_temp.started_with(p_claims text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', p_claims, true), set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', '', true);
+  PERFORM public.start_workflow_run(pg_temp.i('tpl_open'), jsonb_build_object('organization_id', pg_temp.i('org_b'), 'idempotency_key', gen_random_uuid()));
+  PERFORM pg_temp.act(NULL);
+  RETURN 'started';
+EXCEPTION WHEN insufficient_privilege THEN
+  PERFORM pg_temp.act(NULL);
+  RETURN SQLERRM;
+END;
+$$;
+SELECT is(pg_temp.started_with(claims), 'workflow_run_organization_mismatch', 'nobody starts a run with ' || claims) FROM unnest(ARRAY['{"role":"anon"}', '{"role":"authenticated"}', '{"role":"authenticated","sub":"edge-function"}']) claims;
+
+-- How the organization is stored -----------------------------------------------------------------------------------------
+CREATE FUNCTION pg_temp.direct_run(p_context jsonb) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_run uuid := gen_random_uuid();
+BEGIN
+  PERFORM set_config('app.workflow_run_id', v_run::text, true);
+  INSERT INTO public.workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  VALUES (v_run, pg_temp.i('tpl_a'), 1, 'test', 'pending', p_context);
+  RETURN v_run;
+END;
+$$;
+CREATE TEMP TABLE wso_stored AS
+SELECT 'one notation' AS how, public.start_workflow_run(pg_temp.i('tpl_open'), jsonb_build_object('organization_id', ' ' || upper(pg_temp.i('org_a')::text))) AS id
+UNION ALL SELECT 'a context that was ' || c::text, pg_temp.direct_run(c) FROM unnest(ARRAY['[]', 'null', '7']::jsonb[]) c;
+SELECT is(r.context, jsonb_build_object('organization_id', pg_temp.i('org_a')), 'the organization is stored in ' || how) FROM wso_stored t JOIN workflow_runs r USING (id);
+CREATE TEMP TABLE wso_open AS SELECT public.start_workflow_run(pg_temp.i('tpl_open'), jsonb_build_object('idempotency_key', gen_random_uuid())) AS id;
+SELECT throws_ok(format('UPDATE public.workflow_runs SET workflow_template_id = %L WHERE id = %L', pg_temp.i('tpl_a'), id), '42501', 'workflow_run_organization_mismatch', 'another template does not give a run an organization') FROM wso_open;
+
 SELECT ok(NOT has_function_privilege(role, 'public.workflow_runs_keep_organization_v1()', 'EXECUTE'), role || ' cannot call the rule') FROM unnest(ARRAY['anon', 'authenticated']) role;
 
 SELECT * FROM finish();

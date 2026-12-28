@@ -4,7 +4,7 @@
 --   * workflow_runs_keep_organization_v1, a trigger on workflow_runs, covers every function that starts a run or rewrites
 --     its context. It settles the organization from the context, else the template, else the signed-in caller, else the
 --     client named at the start, and stores it in the context. A signed-in user who is not platform staff can start a run
---     only for their own organization or for the platform. After that no step can add, change or remove the organization,
+--     only for their own organization. After that no step can add, change or remove the organization,
 --     name a client of another one, or let the label state name another one. A refused step fails the run;
 --   * resolve_workflow_context_org_id returns the organization of the template before that of the client. For a client,
 --     sender or source template it returned the scope id of the template;
@@ -12,7 +12,9 @@
 --     and no longer takes one from the payload;
 --   * task_completion_effects acts only on a task of the run's organization, task_enqueue_dynamic refuses a task for
 --     another organization, as task_enqueue already does, and recipient_notification_dynamic writes only to a recipient
---     of the run's organization.
+--     of the run's organization;
+--   * tenant_erase_batch_v1 erases a run that names the tenant only in its payload without giving it an organization, and
+--     finds the audit rows of its steps.
 --
 -- A run that no one gave an organization finds no tenant record, and the engine ends it at its first decision, as before.
 -- Function bodies start from the live definitions. No signature, data or existing grant changes, so the prior release keeps working.
@@ -34,10 +36,13 @@ DECLARE
   v_client text := NULLIF(btrim(NEW.context->>'client_id'), '');
   v_client_org uuid;
   v_org uuid;
-  -- Edge Functions and workers call without a user id: their subject is a name, or missing.
-  v_subject text := COALESCE(NULLIF(current_setting('request.jwt.claim.sub', true), ''),
-    NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub');
-  v_is_user boolean := v_subject IS NOT NULL AND pg_input_is_valid(v_subject, 'uuid');
+  -- Edge Functions and workers have the role of the service, or no claims. Their subject is a name, or missing. Everyone
+  -- else is a user, also without a valid user id.
+  v_claims jsonb := NULLIF(current_setting('request.jwt.claims', true), '')::jsonb;
+  v_subject text := COALESCE(NULLIF(current_setting('request.jwt.claim.sub', true), ''), v_claims->>'sub');
+  v_has_user_id boolean := v_subject IS NOT NULL AND pg_input_is_valid(v_subject, 'uuid');
+  v_is_user boolean := v_has_user_id
+    OR COALESCE(NULLIF(current_setting('request.jwt.claim.role', true), ''), v_claims->>'role') IN ('anon', 'authenticated');
   v_caller_org uuid;
 BEGIN
   IF v_client IS NOT NULL AND pg_input_is_valid(v_client, 'uuid') THEN
@@ -45,27 +50,28 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
-    IF v_is_user THEN
+    IF v_has_user_id THEN
       v_caller_org := public.current_user_org_id();
     END IF;
     IF v_named IS NULL THEN
       v_org := COALESCE(public.resolve_workflow_context_org_id('{}', NEW.workflow_template_id), v_caller_org, v_client_org);
-      IF v_org IS NOT NULL THEN
-        NEW.context := COALESCE(NEW.context, '{}'::jsonb) || jsonb_build_object('organization_id', v_org);
-      END IF;
     ELSIF pg_input_is_valid(v_named, 'uuid') THEN
       v_org := v_named::uuid;
     END IF;
-    IF v_is_user AND (v_org IS NULL OR v_org NOT IN (c_platform, COALESCE(v_caller_org, c_platform)))
-       AND public.is_platform_user() IS NOT TRUE THEN
+    IF v_is_user AND (v_org IS NULL OR v_org IS DISTINCT FROM v_caller_org)
+       AND (v_has_user_id AND public.is_platform_user()) IS NOT TRUE THEN
       RAISE EXCEPTION 'workflow_run_organization_mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF v_org::text IS DISTINCT FROM NEW.context->>'organization_id' AND v_org IS NOT NULL THEN
+      NEW.context := CASE WHEN jsonb_typeof(NEW.context) = 'object' THEN NEW.context ELSE '{}'::jsonb END
+        || jsonb_build_object('organization_id', v_org);
     END IF;
   ELSE
     -- A run from before this rule can be without one. It belongs to its template, or else to its client.
     v_org := public.resolve_workflow_context_org_id(OLD.context, OLD.workflow_template_id);
-    IF (CASE WHEN v_named IS NULL THEN NULLIF(btrim(OLD.context->>'organization_id'), '') IS NOT NULL
-             WHEN pg_input_is_valid(v_named, 'uuid') THEN v_named::uuid IS DISTINCT FROM v_org
-             ELSE v_named IS DISTINCT FROM btrim(OLD.context->>'organization_id') END) THEN
+    IF public.resolve_workflow_context_org_id(NEW.context, NEW.workflow_template_id) IS DISTINCT FROM v_org
+       OR v_named IS NULL AND NULLIF(btrim(OLD.context->>'organization_id'), '') IS NOT NULL
+       OR NOT pg_input_is_valid(COALESCE(v_named, c_platform::text), 'uuid') AND v_named IS DISTINCT FROM btrim(OLD.context->>'organization_id') THEN
       RAISE EXCEPTION 'workflow_run_organization_mismatch' USING ERRCODE = '42501';
     END IF;
   END IF;
@@ -86,9 +92,9 @@ COMMENT ON FUNCTION public.workflow_runs_keep_organization_v1() IS
 -- The names sort before the audit trigger, so that it records the settled context.
 CREATE TRIGGER a01_workflow_run_settle_organization_v1 BEFORE INSERT ON public.workflow_runs
   FOR EACH ROW EXECUTE FUNCTION public.workflow_runs_keep_organization_v1();
-CREATE TRIGGER a01_workflow_run_keep_organization_v1 BEFORE UPDATE OF context ON public.workflow_runs
-  FOR EACH ROW WHEN ((OLD.context->'organization_id', OLD.context->'client_id', OLD.context#>'{label_print,organization_id}')
-    IS DISTINCT FROM (NEW.context->'organization_id', NEW.context->'client_id', NEW.context#>'{label_print,organization_id}'))
+CREATE TRIGGER a01_workflow_run_keep_organization_v1 BEFORE UPDATE OF context, workflow_template_id ON public.workflow_runs
+  FOR EACH ROW WHEN ((OLD.workflow_template_id, OLD.context->'organization_id', OLD.context->'client_id', OLD.context#>'{label_print,organization_id}')
+    IS DISTINCT FROM (NEW.workflow_template_id, NEW.context->'organization_id', NEW.context->'client_id', NEW.context#>'{label_print,organization_id}'))
   EXECUTE FUNCTION public.workflow_runs_keep_organization_v1();
 
 CREATE OR REPLACE FUNCTION public.resolve_workflow_context_org_id(p_context jsonb, p_workflow_template_id uuid)
@@ -1016,6 +1022,223 @@ BEGIN
   );
   v_resp.context_patch := jsonb_build_object(v_context_key, v_resp.operation_result);
   RETURN v_resp;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_started timestamptz := clock_timestamp();
+  v_state public.organization_lifecycle;
+  v_step text[];
+  v_count integer;
+  v_last uuid;
+  -- Table, the rows of organization $1, and the new values, or DELETE. ALL in front does every
+  -- row at once, for tables without a uuid id.
+  v_steps constant text[][] := ARRAY[
+    -- Sign-in accounts first, so no one can sign in while the rest runs.
+    ['auth.users', 't.id IN (SELECT u.id FROM public.users u WHERE u.organization_id = $1)', 'DELETE'],
+    ['public.users', 't.organization_id = $1',
+      $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased user', status = 'suspended'$$],
+    -- +999 is not assigned to any country. The digits keep the numbers different within a client.
+    ['public.recipients', 't.organization_id = $1',
+      $$name = 'Erased', email = NULL, external_id = NULL, phone_validation_message = NULL, communication_preferences = NULL,
+        phone_number = '+999' || lpad((('x' || substr(md5(t.id::text), 1, 10))::bit(40)::bigint % 100000000000)::text, 11, '0')$$],
+    ['public.recipient_channel_sessions', 't.recipient_id IN (SELECT r.id FROM public.recipients r WHERE r.organization_id = $1)', 'ALL DELETE'],
+    ['public.address_versions', 't.organization_id = $1', 'DELETE'],
+    ['public.addresses', 't.organization_id = $1',
+      $$raw_input = 'Erased', normalized_line1 = NULL, normalized_line2 = NULL, line1 = NULL, line2 = NULL, district = NULL,
+        postal_code = NULL, building_number = NULL, additional_directions = NULL, sa_short_code = NULL, coordinates = NULL$$],
+    ['public.geocodes', 't.organization_id = $1', 'DELETE'],
+    ['public.shipments', 't.organization_id = $1',
+      'special_instructions = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.shipment_actions', 't.organization_id = $1',
+      'notes = NULL, coordinates = NULL, action_data = public.jsonb_without_personal_data_v1(t.action_data)'],
+    ['public.scan_events', 't.organization_id = $1',
+      'device_id = NULL, coordinates = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.location_pings', 't.organization_id = $1', 'DELETE'],
+    ['public.mobile_attestation_events', 't.organization_id = $1', 'DELETE'],
+    ['public.mobile_attestation_challenges', 't.organization_id = $1', 'DELETE'],
+    ['public.user_devices', 't.organization_id = $1', 'DELETE'],
+    -- Proof of delivery, tracking links and labels. Their files are already gone.
+    ['public.contactless_pod_submissions', 't.organization_id = $1', 'DELETE'],
+    ['public.public_tracking_access_events', 't.organization_id = $1', 'DELETE'],
+    ['public.public_tracking_live_cells', 't.client_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)', 'ALL DELETE'],
+    ['public.tracking_sessions', 't.organization_id = $1', 'DELETE'],
+    ['public.labels', 't.organization_id = $1',
+      'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    -- Labels of branches and locations, in label_artifacts, hold no personal data and cannot change.
+    ['public.label_versions', 't.organization_id = $1 AND t.label_artifact_id IS NULL',
+      'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    ['public.label_jobs', 't.organization_id = $1',
+      'target_metadata = public.jsonb_without_personal_data_v1(t.target_metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+    -- Drivers: documents, health declarations and field reports.
+    ['public.driver_documents', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_kyc_docs', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_vehicle_photos', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_pre_shift_passes', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_cleaning_checks', 't.organization_id = $1', 'DELETE'],
+    ['public.fieldops_v2_incidents', 't.organization_id = $1',
+      'statement = NULL, photo_storage_path = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.driver_profiles', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.driver_hours_of_service', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.vehicle_events', 't.organization_id = $1', 'notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    -- Accepted evidence of a cash handover is a finance record that cannot change.
+    ['public.task_events', $$t.organization_id = $1 AND NOT t.payload ? 'cash_handover_evidence_version'$$,
+      'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_run_assignments', 't.organization_id = $1',
+      $$notes = NULL, refusal_reason = CASE WHEN t.refusal_reason IS NOT NULL THEN 'Erased' END, response_notes = NULL,
+        partner = CASE WHEN t.partner IS NOT NULL THEN jsonb_build_object('erased', TRUE) END,
+        response_metadata = public.jsonb_without_personal_data_v1(t.response_metadata),
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    -- The step above makes the table keep its old notes in here.
+    ['public.route_run_assignments', 't.organization_id = $1', $$metadata = t.metadata - 'previous_assignment'$$],
+    ['public.route_run_assignment_events', 't.organization_id = $1',
+      'notes = NULL, partner = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_stop_reassignment_events', 't.organization_id = $1',
+      'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.route_stops', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.route_load_manifest_actions', 't.organization_id = $1', $$ALL note = CASE WHEN t.note IS NOT NULL THEN 'Erased' END$$],
+    ['public.shipment_holds', 't.organization_id = $1',
+      'note = NULL, photo_storage_path = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.returns', 't.organization_id = $1', 'status_reason = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.return_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.zone_override_requests', 't.organization_id = $1',
+      $$request_reason = 'Erased', resolution_notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.ops_session_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.alert_triggers', 't.organization_id = $1',
+      $$message = 'Erased', resolution_notes = NULL, context = public.jsonb_without_personal_data_v1(t.context)$$],
+    ['public.ops_alerts', 't.organization_id = $1',
+      'message = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
+    ['public.ops_alert_events', 't.organization_id = $1', 'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.ops_quarantine', 't.organization_id = $1',
+      'reason = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
+    ['public.fieldops_hub_pickups', 't.organization_id = $1', 'phone_binding = NULL'],
+    ['public.tasks', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.manual_review_tasks', 't.organization_id = $1',
+      'resolution_notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.support_cases', 't.organization_id = $1',
+      $$subject = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.support_messages', 't.organization_id = $1',
+      'body = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.support_case_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
+    ['public.feedback_events', 't.organization_id = $1', 'comment = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    ['public.comms_reply_sessions', 't.organization_id = $1', 'DELETE'],
+    ['public.comms_reply_rate_limits', 't.organization_id = $1', 'ALL DELETE'],
+    ['public.tabular_import_run_rows', 't.organization_id = $1', 'DELETE'],
+    ['public.tabular_import_runs', 't.organization_id = $1', 'source_file_name = NULL'],
+    ['public.mapping_operation_reports', 't.organization_id = $1', 'DELETE'],
+    ['public.geocoding_alias_audit', 't.organization_id = $1', 'DELETE'],
+    ['public.ui_event_log', 't.organization_id = $1', 'DELETE'],
+    ['public.artifacts', 't.organization_id = $1', 'DELETE'],
+    ['public.api_gateway_requests', 't.organization_id = $1', 'DELETE'],
+    ['public.webhook_inbox', 't.organization_id = $1', 'DELETE'],
+    ['public.webhook_log', 't.organization_id = $1', 'DELETE'],
+    ['public.api_call_log', 't.organization_id = $1', 'DELETE'],
+    ['public.geocoding_attempts', 't.organization_id = $1', 'DELETE'],
+    ['public.comms_attempts', $$t.outbound_call_id IN (SELECT o.id FROM public.outbound_calls o LEFT JOIN public.shipments s ON s.id = o.shipment_id
+      WHERE s.organization_id = $1 OR o.context ->> 'organization_id' = $1::text)$$, 'DELETE'],
+    ['public.outbound_calls', $$t.id IN (SELECT o.id FROM public.outbound_calls o LEFT JOIN public.shipments s ON s.id = o.shipment_id
+      WHERE s.organization_id = $1 OR o.context ->> 'organization_id' = $1::text)$$, 'DELETE'],
+    ['public.domain_events', 't.organization_id = $1', 'DELETE'],
+    -- Runs keep their outcome but no input or output, and open ones never continue.
+    ['public.workflow_binding_dispatches', 't.organization_id = $1',
+      $$context = '{}'::jsonb, inline_progress_result = NULL, step_operation_result = NULL$$],
+    ['public.workflow_binding_simulations', 't.organization_id = $1', 'DELETE'],
+    ['public.workflow_run_steps', 't.workflow_run_id IN (SELECT r.id FROM public.workflow_runs r
+        WHERE public.workflow_run_organization_v1(r.context, r.workflow_template_id) = $1::text)',
+      $$operation_result = NULL, last_error = NULL, notes = NULL, metadata = NULL, runtime_state = '{}'::jsonb,
+        step_status = CASE WHEN t.step_status IN ('pending', 'in_progress') THEN 'skipped' ELSE t.step_status END$$],
+    ['public.workflow_runs', 'public.workflow_run_organization_v1(t.context, t.workflow_template_id) = $1::text',
+      -- An old run can name the tenant only in its payload. It keeps it there, because a run never gets another organization.
+      $$context = CASE WHEN public.resolve_workflow_context_org_id(t.context, t.workflow_template_id) = $1
+          THEN jsonb_build_object('organization_id', $1) ELSE jsonb_build_object('payload', jsonb_build_object('organization_id', $1)) END, failure_reason = NULL, last_error = NULL, metadata = NULL,
+        workflow_status = CASE WHEN t.workflow_status IN ('pending', 'in_progress', 'waiting', 'continue') THEN 'cancelled'
+          ELSE t.workflow_status END$$],
+    ['public.integration_connections', 't.organization_id = $1',
+      $$oauth_metadata = '{}'::jsonb, secret_hint = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.tenant_user_invite_requests', 't.organization_id = $1', 'DELETE'],
+    ['public.password_reset_intents', 't.organization_id = $1', 'DELETE'],
+    ['public.marketplace_participant_profiles', 't.organization_id = $1', $$contact_email = NULL, contact_phone = NULL, legal_name = NULL, display_name = 'Erased'$$],
+    ['public.tenant_signup_requests', 't.approved_organization_id = $1',
+      $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, notes = NULL,
+        marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL, page_url = NULL, referrer = NULL,
+        invite_redirect_to = NULL, last_error_message = NULL$$],
+    ['public.marketplace_participant_requests', 'COALESCE(t.approved_organization_id, t.requested_organization_id) = $1',
+      $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, experience_summary = NULL,
+        verification_documents = '{}'::jsonb, marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL,
+        page_url = NULL, referrer = NULL, invite_redirect_to = NULL, last_error_message = NULL,
+        decision_metadata = public.jsonb_without_personal_data_v1(t.decision_metadata)$$],
+    ['public.webhook_sources', 't.organization_id = $1', 'enabled = FALSE, auth_token = NULL'],
+    ['public.decision_log', 't.organization_id = $1',
+      'geocoding_match = NULL, decision_inputs = public.jsonb_without_personal_data_v1(t.decision_inputs)'],
+    -- Last, because the steps above record old values here. Tables without an organization column are
+    -- recorded under the zero organization.
+    ['public.audit_table_changes', 't.organization_id = $1', 'row_old = NULL, row_new = NULL'],
+    ['public.audit_table_changes', $$t.organization_id = '00000000-0000-0000-0000-000000000000'
+        AND t.table_name IN ('outbound_calls', 'tenant_signup_requests', 'marketplace_participant_requests', 'workflow_runs', 'workflow_run_steps')
+        AND (COALESCE(t.row_new, t.row_old) #>> '{context,organization_id}' = $1::text
+          OR COALESCE(t.row_new, t.row_old) #>> '{context,payload,organization_id}' = $1::text
+          OR COALESCE(t.row_new, t.row_old) ->> 'approved_organization_id' = $1::text
+          OR COALESCE(t.row_new, t.row_old) ->> 'requested_organization_id' = $1::text
+          OR (COALESCE(t.row_new, t.row_old) ->> 'workflow_run_id')::uuid IN (
+            SELECT r.id FROM public.workflow_runs r
+              WHERE public.workflow_run_organization_v1(r.context, r.workflow_template_id) = $1::text))$$, 'row_old = NULL, row_new = NULL']
+  ];
+BEGIN
+  SELECT * INTO v_state FROM public.organization_lifecycle WHERE organization_id = p_organization_id FOR UPDATE;
+  IF v_state.status IS DISTINCT FROM 'closed' THEN
+    RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023';
+  END IF;
+  IF v_state.erase_step = 0 THEN
+    v_state.erase_files := public.tenant_stored_files_v1(p_organization_id, 100);
+    UPDATE public.organization_lifecycle
+    SET erase_files = v_state.erase_files, erase_step = CASE WHEN v_state.erase_files IS NULL THEN 1 ELSE 0 END
+    WHERE organization_id = p_organization_id;
+    IF v_state.erase_files IS NOT NULL THEN
+      RETURN FALSE;
+    END IF;
+    v_state.erase_step := 1;
+    -- Its connections keep their row, so the stored credentials are overwritten instead of deleted.
+    PERFORM vault.update_secret(c.credentials_vault_id, 'erased') FROM public.integration_connections c
+    WHERE c.organization_id = p_organization_id AND c.credentials_vault_id IS NOT NULL;
+  END IF;
+  -- Erasing an address must not write a new version of it.
+  PERFORM set_config('app.address_versioning_skip', '1', TRUE);
+  -- Archived webhook sources lose their token too.
+  PERFORM set_config('app.webhook_source_archive_bypass', 'on', TRUE);
+
+  WHILE v_state.erase_step <= array_length(v_steps, 1) AND clock_timestamp() - v_started < interval '3 seconds' LOOP
+    v_step := ARRAY[v_steps[v_state.erase_step][1], v_steps[v_state.erase_step][2], v_steps[v_state.erase_step][3]];
+    IF v_step[3] LIKE 'ALL %' THEN
+      EXECUTE format(CASE v_step[3] WHEN 'ALL DELETE' THEN 'DELETE FROM %1$s t WHERE %2$s' ELSE 'UPDATE %1$s t SET %3$s WHERE %2$s' END,
+        v_step[1], v_step[2], substr(v_step[3], 5)) USING p_organization_id;
+      v_state.erase_step := v_state.erase_step + 1;
+      CONTINUE;
+    END IF;
+    EXECUTE format(
+      'WITH page AS MATERIALIZED (SELECT t.id FROM %1$s t WHERE %2$s AND t.id > $3 ORDER BY t.id LIMIT $2), changed AS ('
+        || CASE v_step[3] WHEN 'DELETE' THEN 'DELETE FROM %1$s t' ELSE 'UPDATE %1$s t SET %3$s' END
+        || ' WHERE t.id IN (SELECT id FROM page)) SELECT count(*), (array_agg(id ORDER BY id DESC))[1] FROM page',
+      v_step[1], v_step[2], v_step[3])
+    INTO v_count, v_last USING p_organization_id, p_batch, v_state.erase_after;
+    IF v_count < p_batch THEN
+      v_state.erase_step := v_state.erase_step + 1;
+      v_state.erase_after := '00000000-0000-0000-0000-000000000000';
+    ELSE
+      v_state.erase_after := v_last;
+    END IF;
+  END LOOP;
+
+  PERFORM set_config('app.address_versioning_skip', '0', TRUE);
+  PERFORM set_config('app.webhook_source_archive_bypass', 'off', TRUE);
+  UPDATE public.organization_lifecycle SET erase_step = v_state.erase_step, erase_after = v_state.erase_after
+  WHERE organization_id = p_organization_id;
+  RETURN v_state.erase_step > array_length(v_steps, 1);
 END;
 $function$;
 
