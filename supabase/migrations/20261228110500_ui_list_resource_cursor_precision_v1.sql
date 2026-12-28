@@ -1,4 +1,4 @@
--- Migration: preserve exact cursor values for JSON/JSONB, bigint, and numeric sorts.
+-- Migration: preserve exact cursor values for bigint and numeric sorts and fail closed for JSON/JSONB cursors.
 -- This append-only replacement retains the ui_list_resource_v1 contract and RLS behavior.
 --
 -- Migration: add keyset cursor pagination to ui_list_resource_v1 while preserving
@@ -220,6 +220,31 @@ BEGIN
     END IF;
   END IF;
 
+  -- Resolve column types before building ORDER BY or a cursor. PostgreSQL has no
+  -- ordering operators for json, so reject it explicitly instead of surfacing a
+  -- dynamic SQL error. JSONB can be ordered for offset reads, but cursor
+  -- continuation is intentionally unsupported because JSONB null and exact
+  -- numeric tokens need a typed cursor encoding.
+  SELECT format_type(a.atttypid, a.atttypmod)
+    INTO v_id_type
+    FROM pg_attribute a
+   WHERE a.attrelid = v_relid
+     AND a.attname = v_id_column
+     AND a.attnum > 0
+     AND NOT a.attisdropped;
+
+  SELECT format_type(a.atttypid, a.atttypmod)
+    INTO v_sort_type
+    FROM pg_attribute a
+   WHERE a.attrelid = v_relid
+     AND a.attname = v_sort_col
+     AND a.attnum > 0
+     AND NOT a.attisdropped;
+
+  IF lower(v_sort_type) = 'json' THEN
+    RAISE EXCEPTION 'ui_list_resource_v1 sorting is not supported for sort type json';
+  END IF;
+
   IF v_sort_col <> v_id_column AND v_id_column = ANY(v_projection_keys) THEN
     v_order_sql := format(
       '%I %s, %I %s',
@@ -289,24 +314,12 @@ BEGIN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_value must be scalar or null';
     END IF;
 
-    SELECT format_type(a.atttypid, a.atttypmod)
-      INTO v_id_type
-      FROM pg_attribute a
-     WHERE a.attrelid = v_relid
-       AND a.attname = v_id_column
-       AND a.attnum > 0
-       AND NOT a.attisdropped;
-
-    SELECT format_type(a.atttypid, a.atttypmod)
-      INTO v_sort_type
-      FROM pg_attribute a
-     WHERE a.attrelid = v_relid
-       AND a.attname = v_sort_col
-       AND a.attnum > 0
-       AND NOT a.attisdropped;
-
     IF v_id_type IS NULL OR v_sort_type IS NULL THEN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor column metadata not found';
+    END IF;
+
+    IF lower(v_sort_type) IN ('json', 'jsonb') THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor pagination is not supported for sort type %', lower(v_sort_type);
     END IF;
 
     IF v_sort_col = v_id_column THEN
@@ -337,14 +350,7 @@ BEGIN
         END IF;
       ELSE
         v_cursor_sort_val := v_cursor->>'sort_value';
-        -- JSON/JSONB cursor values must retain their JSON token, including string quotes.
-        -- Other PostgreSQL scalar types continue using their text representation.
-        v_cursor_sort_expr := CASE
-          WHEN lower(v_sort_type) IN ('json', 'jsonb') THEN
-            format('(%L)::%s', (v_cursor->'sort_value')::text, v_sort_type)
-          ELSE
-            format('(%L)::%s', v_cursor_sort_val, v_sort_type)
-        END;
+        v_cursor_sort_expr := format('(%L)::%s', v_cursor_sort_val, v_sort_type);
         IF v_sort_dir = 'asc' THEN
           v_keyset_where := format(
             '((%1$I > %2$s) OR (%1$I = %2$s AND %3$I > (%4$L)::%5$s) OR (%1$I IS NULL))',
@@ -435,6 +441,9 @@ BEGIN
      AND v_group_key IS NULL
      AND v_id_column = ANY(v_projection_keys)
      AND v_sort_col = ANY(v_projection_keys)
+     -- JSON/JSONB cursors are fail-closed. JSON has no PostgreSQL ordering
+     -- operators, while JSONB needs typed null and exact-number encoding.
+     AND lower(v_sort_type) NOT IN ('json', 'jsonb')
      AND jsonb_array_length(v_items) > 0 THEN
     v_last_item := v_items -> (jsonb_array_length(v_items) - 1);
     IF NULLIF(btrim(v_last_item ->> v_id_column), '') IS NOT NULL

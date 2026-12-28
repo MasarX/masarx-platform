@@ -3,7 +3,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(47);
+SELECT plan(48);
 
 CREATE TEMP TABLE cursor_test_ids AS
 SELECT
@@ -43,6 +43,7 @@ CREATE TABLE public.ui_test_cursor_feed (
   created_at TIMESTAMPTZ,
   label TEXT NOT NULL,
   scalar_jsonb JSONB NOT NULL,
+  scalar_json JSON,
   big_value BIGINT NOT NULL,
   precise_value NUMERIC(40, 12) NOT NULL
 );
@@ -70,6 +71,19 @@ SELECT id, org_b, created_at, label, scalar_jsonb, big_value, precise_value
     ('00000000-0000-0000-0000-0000000000b2'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'b-secret-1', '"foreign"'::jsonb, 1::bigint, 1::numeric),
     ('00000000-0000-0000-0000-0000000000b1'::uuid, '2026-12-27T10:30:00Z'::timestamptz, 'b-secret-2', '"foreign-old"'::jsonb, 0::bigint, 0::numeric)
   ) AS rows(id, created_at, label, scalar_jsonb, big_value, precise_value);
+
+-- JSONB null and high-precision numeric values are retained exactly in rows.
+UPDATE public.ui_test_cursor_feed
+   SET scalar_jsonb = CASE id
+     WHEN '00000000-0000-0000-0000-000000000006'::uuid THEN 'null'::jsonb
+     WHEN '00000000-0000-0000-0000-000000000005'::uuid THEN '9007199254740993126.12345678901234567890'::jsonb
+     ELSE scalar_jsonb
+   END,
+       scalar_json = CASE id
+     WHEN '00000000-0000-0000-0000-000000000006'::uuid THEN 'null'::json
+     WHEN '00000000-0000-0000-0000-000000000005'::uuid THEN '9007199254740993126.12345678901234567890'::json
+     ELSE scalar_jsonb::json
+   END;
 
 CREATE VIEW public.ui_test_cursor_feed_v1 WITH (security_invoker = true) AS
 SELECT id, organization_id, created_at, label
@@ -175,6 +189,16 @@ BEGIN
       'id_column', 'id',
       'scope_columns', jsonb_build_object('tenant', 'organization_id'),
       'default_sort', jsonb_build_object('column', 'scalar_jsonb', 'direction', 'asc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_json',
+      'label', 'UI JSON scalar cursor feed',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'scalar_json', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'scalar_json', 'direction', 'asc'),
       'total_strategy', 'exact'
     ),
     jsonb_build_object(
@@ -316,20 +340,35 @@ BEGIN
   END LOOP;
   RETURN NEXT is(jsonb_array_length(v_rep_all), 12, 'repeated-id view OFFSET fallback reads all 12 rows without skipping');
 
-  -- 5. JSONB scalar strings retain JSON quoting across cursor continuation.
+  -- 5. JSON and JSONB cursor continuation fail closed. JSONB offset reads keep
+  -- JSON null distinct from SQL NULL and expose high-precision numbers exactly,
+  -- while no unsafe cursor token is emitted.
   v_json1 := public.ui_list_resource_v1(
-    'ui_test_cursor_jsonb', '{}'::jsonb, 2, 0,
+    'ui_test_cursor_jsonb', '{}'::jsonb, 10, 0,
     jsonb_build_object('key', 'scalar_jsonb', 'direction', 'asc')
   );
-  v_json2 := public.ui_list_resource_v1(
-    'ui_test_cursor_jsonb', '{}'::jsonb, 2, 0,
-    jsonb_build_object('key', 'scalar_jsonb', 'direction', 'asc', 'cursor', v_json1->'next_cursor')
+  RETURN NEXT ok(v_json1->'next_cursor' = 'null'::jsonb, 'JSONB sort suppresses cursor emission');
+  RETURN NEXT ok((SELECT count(*) FROM jsonb_array_elements(v_json1->'items') AS elem WHERE elem->'scalar_jsonb' = 'null'::jsonb) = 1, 'JSONB JSON null remains a value in offset reads');
+  RETURN NEXT ok((SELECT count(*) FROM jsonb_array_elements(v_json1->'items') AS elem WHERE elem->>'scalar_jsonb' = '9007199254740993126.12345678901234567890') = 1, 'JSONB high-precision numeric text remains exact');
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_jsonb', '{}'::jsonb, 2, 0, '{"key":"scalar_jsonb","direction":"asc","cursor":{"sort_key":"scalar_jsonb","sort_direction":"asc","sort_value":null,"id":"00000000-0000-0000-0000-000000000006"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor pagination is not supported for sort type jsonb',
+    'rejects JSONB cursor continuation instead of conflating JSON null with SQL NULL'
   );
-  RETURN NEXT is(v_json1->'items'->0->>'label', 'a-older-2', 'JSONB scalar cursor page starts at first scalar');
-  RETURN NEXT is(v_json1->'items'->1->>'label', 'a-older-1', 'JSONB scalar cursor page returns second scalar');
-  RETURN NEXT is(v_json2->'items'->0->>'label', 'a-tie-lo', 'JSONB scalar cursor continues after quoted string');
-  RETURN NEXT is(v_json2->'items'->1->>'label', 'a-tie-hi', 'JSONB scalar cursor continues without skipping');
-  RETURN NEXT ok(v_json1->'next_cursor'->'sort_value' = '"alpha"'::jsonb, 'JSONB cursor preserves quoted scalar sort_value');
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_json', '{}'::jsonb, 2, 0, '{"key":"scalar_json","direction":"asc","cursor":{"sort_key":"scalar_json","sort_direction":"asc","sort_value":"9007199254740993126.12345678901234567890","id":"00000000-0000-0000-0000-000000000005"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 sorting is not supported for sort type json',
+    'rejects JSON cursor continuation before unsupported PostgreSQL comparison'
+  );
+
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_jsonb', '{}'::jsonb, 2, 0, '{"key":"scalar_jsonb","direction":"asc","cursor":{"sort_key":"scalar_jsonb","sort_direction":"asc","sort_value":"9007199254740993126.12345678901234567890","id":"00000000-0000-0000-0000-000000000005"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor pagination is not supported for sort type jsonb',
+    'rejects JSONB high-precision cursor continuation instead of coercing numeric precision'
+  );
 
   -- 6. Bigint and numeric cursor values stay exact strings across a JavaScript round trip.
   v_big1 := public.ui_list_resource_v1(

@@ -119,6 +119,25 @@ describe("resource feed keyset cursor pagination", () => {
       }).replace("9007199254740992", "9007199254740993")
     ).toString("base64url");
     expect(decodeResourceCursor(legacyUnsafeToken)?.sort_value).toBe("9007199254740993");
+
+    // JSONB JSON null and high-precision JSON/JSONB numbers remain explicit
+    // cursor scalars when a caller receives or stores a legacy token.
+    const jsonNullCursor: UiResourceCursor = {
+      sort_key: "metadata",
+      sort_direction: "asc",
+      sort_value: null,
+      id: "row-null",
+    };
+    const jsonbExactNumericCursor: UiResourceCursor = {
+      sort_key: "metadata",
+      sort_direction: "asc",
+      sort_value: "9007199254740993126.12345678901234567890",
+      id: "row-number",
+    };
+    expect(decodeResourceCursor(encodeResourceCursor(jsonNullCursor))).toEqual(jsonNullCursor);
+    expect(decodeResourceCursor(encodeResourceCursor(jsonbExactNumericCursor))).toEqual(
+      jsonbExactNumericCursor
+    );
   });
 
   test("normalizeResourceCursor fails closed on empty strings, missing sort_value, and non-finite numbers", () => {
@@ -422,6 +441,43 @@ describe("resource feed keyset cursor pagination", () => {
       legacyIds.push(...page.items.map((item) => `${item.id}:${item.copy}`));
     }
     expect(legacyIds).toEqual(["id-1:1", "id-2:1", "id-2:2", "id-3:1"]);
+  });
+
+  test("iterateResourceFeed uses OFFSET fallback when JSONB cursor continuation is declined", async () => {
+    const rows = [
+      { id: "json-null", scalar_jsonb: null },
+      { id: "json-number", scalar_jsonb: "9007199254740993126.12345678901234567890" },
+      { id: "json-string", scalar_jsonb: "alpha" },
+    ];
+    const calls: Array<{ offset: number; cursor: UiResourceCursor | null | undefined }> = [];
+    const ids: string[] = [];
+
+    for await (const page of iterateResourceFeed({
+      limit: 2,
+      sort: { key: "scalar_jsonb", direction: "asc" },
+      fetchPage: async ({ limit, offset, cursor }) => {
+        calls.push({ offset, cursor });
+        const items = rows.slice(offset, offset + limit);
+        return {
+          resource: "jsonb_feed",
+          items,
+          limit,
+          offset,
+          total: cursor ? null : rows.length,
+          total_strategy: cursor ? "cursor" : "exact",
+          has_more: offset + items.length < rows.length,
+          next_cursor: null,
+        };
+      },
+    })) {
+      ids.push(...page.items.map((item) => String(item.id)));
+    }
+
+    expect(ids).toEqual(["json-null", "json-number", "json-string"]);
+    expect(calls.map(({ offset, cursor }) => [offset, cursor])).toEqual([
+      [0, null],
+      [2, null],
+    ]);
   });
 
   test("iterateResourceFeed fails closed on malformed next_cursor or missing next_cursor on cursor-seeded feeds", async () => {
