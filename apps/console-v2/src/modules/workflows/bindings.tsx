@@ -90,6 +90,7 @@ import { fill, useI18n, type Translate } from '@/lib/i18n';
 import { BusinessActions } from './_bindings/business-actions';
 import { OwnVersions } from './_bindings/own-versions';
 import { businessStageName, workflowName } from './_shared/workflow-names';
+import { isWorkflowPermissionError } from './_shared/permission-error';
 
 // ---------- Domain types (UI-shaped) ----------
 //
@@ -1325,7 +1326,7 @@ export function BindingsModule() {
         pushToast(fill(t('workflowBindings.bindingsModule.previewCouldNotBe'), { label: String(label), message: String(message) }), 'warn');
         return false;
       }
-      pushToast(fill(t('workflowGaps.saveFailedShort'), { action: label }), 'danger');
+      pushToast(isWorkflowPermissionError(err) ? t('workflowBindings.bindingsModule.permissionMissing') : fill(t('workflowGaps.saveFailedShort'), { action: label }), 'danger');
       return false;
     }
   }
@@ -1640,7 +1641,7 @@ export function BindingsModule() {
                   'good',
                 );
               } catch (err) {
-                pushToast(t('workflowBindings.bindingsModule.workflowBindingCouldNot'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'workflowBindings.bindingsModule.permissionMissing' : 'workflowBindings.bindingsModule.workflowBindingCouldNot'), 'danger');
               }
             }}
           />

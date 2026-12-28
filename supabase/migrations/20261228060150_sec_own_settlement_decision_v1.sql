@@ -15,10 +15,6 @@
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 
--- An earlier form of this check asked who was behind the run. This one takes its place.
-DROP TRIGGER IF EXISTS trg_guard_own_settlement_v1 ON public.settlement_batches;
-DROP FUNCTION IF EXISTS public.guard_own_settlement_v1();
-
 CREATE FUNCTION public.guard_settlement_subject_v1()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -46,11 +42,8 @@ BEGIN
   END IF;
 
   IF v_step IS NULL THEN
-    -- Not auth.uid(): an Edge Function signs in with a name instead of a user id, and it is no person.
-    IF public.mapping_studio_try_uuid_v1(COALESCE(
-         NULLIF(current_setting('request.jwt.claim.sub', TRUE), ''),
-         NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->>'sub'
-       )) = ANY (v_subject) THEN
+    -- An Edge Function signs in with a name instead of a user id, and it is no person.
+    IF public.signed_in_person_v1() = ANY (v_subject) THEN
       RAISE EXCEPTION 'settlement_own_decision: a settlement is decided by somebody else than the person it is about'
         USING ERRCODE = '42501';
     END IF;
