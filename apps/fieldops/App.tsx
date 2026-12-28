@@ -6620,17 +6620,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 const clearEpoch = ++evidenceClearEpoch.current;
                 composerCaptureEpoch.current += 1;
                 await pendingEvidence.invalidate();
-                try {
-                  await clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any));
-                  await clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null);
-                  try {
-                    const result = await client.auth.signOut({ scope: "local" });
-                    if (result.error) throw result.error;
-                  } catch (error) {
-                    logDebugFailure("failed to sign out from diagnostics clear", error);
-                  }
-                } finally {
-                  await replaceEvidenceManagerAfterClear(async () => {
+                await runFieldOpsLocalSignOut({
+                  clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any)),
+                  clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
+                  signOutLocal: () => client.auth.signOut({ scope: "local" }),
+                  afterClear: () => replaceEvidenceManagerAfterClear(async () => {
                     const remaining = await client.auth.getSession();
                     if (remaining.error || !remaining.data.session) return null;
                     const verified = await client.auth.getUser();
@@ -6638,8 +6632,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                     return verified.data.user?.id ?? null;
                   }, sessionUserId, () => clearEpoch === evidenceClearEpoch.current &&
                     evidenceLifecycle.current?.manager === pendingEvidence,
-                  () => setEvidenceManagerRevision(current => current + 1));
-                }
+                  () => setEvidenceManagerRevision(current => current + 1)),
+                  clearStoredState: () => clearStoredDeviceState(storage),
+                  clearQueryCache: () => queryClient.clear(),
+                });
                 setMobileCrashReportingUser(null);
                 try {
                   await clearMobileTelemetryEvents();
@@ -9336,8 +9332,6 @@ function RouteSurfaceDetailExtensions({
             eventType: "mobile_route_navigate",
             metadata: {
               provider: navigationProvider,
-              latitude: coordinates?.latitude ?? null,
-              longitude: coordinates?.longitude ?? null,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
