@@ -24,7 +24,10 @@ test('DEV label renderer verification runs after Edge deploy independently of th
   expect(step.env.DEV_FIXTURE_TIMEOUT_MINUTES).toBe(probe['timeout-minutes']);
   expect(jobs.database.outputs.edge_deployed).toBe("${{ steps.deploy.outcome == 'success' }}");
   expect(jobs.database.steps).not.toContainEqual(expect.objectContaining({ run: command }));
-  for (const name of ['console', 'portal', 'landing', 'ingress']) expect(jobs[name].needs).toEqual(['admit', 'database']);
+  for (const name of ['console', 'portal', 'landing']) {
+    expect(jobs[name].needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
+  }
+  expect(jobs.ingress.needs).toEqual(['admit', 'database']);
   expect(jobs.summary.needs).toContain('label-render-probe');
 });
 

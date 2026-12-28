@@ -368,7 +368,11 @@ test('reads egress mode from deployed settings and fails closed on an absent or 
 test('reports the outcome of every DEV surface', () => {
   expect(workflow.jobs.summary.if).toBe("${{ needs.admit.outputs.lane == 'train' && always() && needs.database.result != 'skipped' }}");
   for (const target of ['console', 'console-v2', 'portal', 'landing', 'ingress']) {
-    const expectedNeeds = target === 'console-v2' ? ['admit', 'database', 'label-render-probe'] : ['admit', 'database'];
+    const expectedNeeds = target === 'ingress'
+      ? ['admit', 'database']
+      : target === 'console-v2'
+      ? ['admit', 'verify-dev-bundle', 'database', 'label-render-probe']
+      : ['admit', 'verify-dev-bundle', 'database'];
     expect(workflow.jobs[target].needs).toEqual(expectedNeeds);
     expect(workflow.jobs[target].if).toContain("needs.database.result == 'success'");
     expect(workflow.jobs.summary.needs).toContain(target);

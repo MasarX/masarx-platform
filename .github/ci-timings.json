@@ -1096,6 +1096,16 @@
           823,
           754
         ]
+      },
+      "build-container-image": {
+        "p95_minutes": 14.15,
+        "elapsed_seconds": [
+          840,
+          671,
+          849,
+          823,
+          754
+        ]
       }
     }
   },

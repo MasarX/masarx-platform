@@ -1579,9 +1579,9 @@
         "entrypoint": {
           "type": "workflow",
           "workflow_file_by_stage": {
-            "dev": "deploy-dev.yml",
-            "stg": "deploy-stg-promote.yml",
-            "prod": "deploy-prod.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {},
@@ -1591,7 +1591,7 @@
               "skip_approval": "true"
             }
           },
-          "workflow_file": "cloud-task.yml",
+          "workflow_file": "main.yml",
           "notes": "Uses scripts/ops/workspace/deploy.js via existing deploy workflows."
         }
       },
@@ -1723,11 +1723,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-landing-cloudflare-task.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-landing-dev.yml",
-            "stg": "deploy-landing-stg.yml",
-            "prod": "deploy-landing-prod.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {},
@@ -1845,11 +1845,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-console.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-console.yml",
-            "stg": "deploy-console.yml",
-            "prod": "deploy-console.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2026,11 +2026,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-portal.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-portal.yml",
-            "stg": "deploy-portal.yml",
-            "prod": "deploy-portal.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2165,11 +2165,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-api-ingress-worker.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-api-ingress-worker.yml",
-            "stg": "deploy-api-ingress-worker.yml",
-            "prod": "deploy-api-ingress-worker.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2276,11 +2276,11 @@
         },
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-mobile-fieldops.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-mobile-fieldops.yml",
-            "stg": "deploy-mobile-fieldops.yml",
-            "prod": "deploy-mobile-fieldops.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2376,9 +2376,9 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "publish-public-docs.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "prod": "publish-public-docs.yml"
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "prod": {

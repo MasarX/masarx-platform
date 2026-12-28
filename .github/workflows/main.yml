@@ -49,6 +49,30 @@ name: Main full suite and deploy train
       project_ref:
         description: 'dev-dry-run: DEV Supabase project ref (required before the deploy variable is set)'
         type: string
+      ref:
+        description: Exact target commit supplied by the deploy orchestrator
+        type: string
+      environment:
+        description: Target environment supplied by a legacy-compatible orchestrator
+        type: string
+      skip_approval:
+        description: Approval compatibility input
+        type: string
+      approval_issue_number:
+        description: Approval issue compatibility input
+        type: string
+      profile:
+        description: Mobile profile compatibility input
+        type: string
+      platform:
+        description: Mobile platform compatibility input
+        type: string
+      submit:
+        description: Mobile submit compatibility input
+        type: string
+      execute_release:
+        description: Mobile release compatibility input
+        type: string
 
 permissions:
   contents: read
@@ -3171,7 +3195,6 @@ jobs:
         shell: bash
         env:
           EXPECTED_SHA: ${{ github.sha }}
-          EXPECTED_RELEASE_DIGEST: ${{ env.RELEASE_DIGEST || needs.verify-dev-bundle.outputs.digest || needs.build-bundle.outputs.digest }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           node scripts/ci-hosted/console-rotation-captures.cjs \
