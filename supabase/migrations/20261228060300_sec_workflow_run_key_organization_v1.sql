@@ -4,14 +4,14 @@
 -- * The unique index takes the organization of the run as its last column. workflow_runs_keep_organization_v1 sets that organization
 --   when a run is created and keeps it. It now also gives it one spelling on every change, refuses a value that is no id, and drops
 --   an empty one. The index compares that spelling too, so it does not depend on the trigger. Keys do not change.
--- * public.start_workflow_run and public.domain_event_ended_run_v1 look for the run of the organization. A run from before
---   a run had to have an organization is found only by the one whose records it names, which workflow_context_names_only_org_v1
---   decides, or by a start that has no organization either. Only the lines for that change.
+-- * public.start_workflow_run and public.domain_event_ended_run_v1 look for the run that stores the organization. A run from before
+--   a run had to have one is found only by a start that has none either. A start for a value that is no id is refused before the
+--   lookup, so a first and a repeated one get the same answer. Only the lines for that change.
 -- * workflow_handlers.execute_label_print_prepare_v1 takes inputs from the run that started it and from a webhook source only if they
 --   belong to the organization of the run. Any other one counts as missing.
 -- * workflow_handlers.dispatch_followup_workflow_v1 takes only a run of the same organization for a follow-up that it already started.
 --
--- Signatures, owners and grants stay as they are. The new function is for the server only.
+-- Signatures, owners and grants stay as they are.
 --
 -- Every row that fits the previous index fits the new one, because the new one has the same columns and one more. Runs without an
 -- organization share one value, so their keys stay unique too. No function or client names the previous index. The functions and the
@@ -19,6 +19,9 @@
 -- The migration runs in a transaction, so the index is not built CONCURRENTLY. Starts and updates of runs wait while it builds, about
 -- a second for 200,000 runs on a local copy. From DROP INDEX to the end of the transaction, a few milliseconds, reads wait too.
 -- lock_timeout limits the wait for each lock. No row changes.
+-- An earlier row can hold an id in braces or without hyphens. The index reads it as no organization, which is safe: its key stays
+-- unique, its organization still finds it, and every new row gets the one spelling.
+-- On a database with earlier runs that store no organization, a repeated start of such a key can create one new run.
 -- Rollback: a later migration restores the previous function bodies. The previous index fits only while no key is used by two
 -- organizations.
 BEGIN;
@@ -31,38 +34,6 @@ CREATE UNIQUE INDEX idx_workflow_runs_unique_template_key_org
     ELSE '' END))
   WHERE idempotency_key IS NOT NULL;
 DROP INDEX public.idx_workflow_runs_unique_template_key;
-
-CREATE FUNCTION public.workflow_context_names_only_org_v1(p_context jsonb, p_organization_id uuid)
- RETURNS boolean
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'pg_catalog', 'pg_temp'
-AS $function$
-  WITH named AS (
-    SELECT n.kind, CASE WHEN pg_input_is_valid(n.id, 'uuid') THEN n.id::uuid END AS id
-      FROM (VALUES ('shipment', p_context->>'shipment_id'), ('address', p_context->>'address_id'), ('sender', p_context->>'sender_id'),
-        ('recipient', p_context->>'recipient_id'), ('webhook', p_context->>'webhook_id'), ('domain_event', p_context->>'domain_event_id'),
-        (p_context->>'resource_type', p_context->>'resource_id')) n(kind, id)
-     WHERE NULLIF(n.id, '') IS NOT NULL AND n.kind IN ('shipment', 'address', 'sender', 'recipient', 'webhook', 'domain_event')
-  )
-  SELECT p_organization_id = '00000000-0000-0000-0000-000000000000'
-    OR CASE WHEN NULLIF(p_context #>> '{payload,organization_id}', '') IS NOT NULL
-      THEN lower(btrim(p_context #>> '{payload,organization_id}')) = p_organization_id::text
-      ELSE COALESCE((SELECT bool_and(o.organization_id IS NOT DISTINCT FROM p_organization_id) FROM named n LEFT JOIN LATERAL (
-        -- The same id can belong to shipments or addresses of two organizations. Then each of them counts.
-        SELECT s.organization_id FROM public.shipments s WHERE n.kind = 'shipment' AND s.id = n.id
-        UNION ALL SELECT a.organization_id FROM public.addresses a WHERE n.kind = 'address' AND a.id = n.id
-        UNION ALL SELECT c.organization_id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE n.kind = 'sender' AND s.id = n.id
-        UNION ALL SELECT r.organization_id FROM public.recipients r WHERE n.kind = 'recipient' AND r.id = n.id
-        UNION ALL SELECT COALESCE(s.organization_id, w.organization_id) FROM public.webhook_inbox w LEFT JOIN public.webhook_sources s ON s.id = w.webhook_source_id
-          WHERE n.kind = 'webhook' AND w.id = n.id
-        UNION ALL SELECT e.organization_id FROM public.domain_events e WHERE n.kind = 'domain_event' AND e.id = n.id
-      ) o ON TRUE), FALSE) END;
-$function$;
-REVOKE ALL ON FUNCTION public.workflow_context_names_only_org_v1(jsonb, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.workflow_context_names_only_org_v1(jsonb, uuid) TO service_role;
-COMMENT ON FUNCTION public.workflow_context_names_only_org_v1(jsonb, uuid) IS
-  'Whether a workflow context without an organization names records of this organization and of no other. Always true for the platform.';
 
 CREATE OR REPLACE FUNCTION public.workflow_runs_keep_organization_v1()
  RETURNS trigger
@@ -152,8 +123,6 @@ DECLARE
     v_scope_type TEXT;
     v_scope_id UUID;
     v_org UUID;
-    v_old_run_id UUID;
-    v_old_context JSONB;
 BEGIN
     SELECT * INTO v_template
     FROM workflow_templates
@@ -194,25 +163,16 @@ BEGIN
             CASE WHEN pg_input_is_valid(COALESCE(NULLIF(current_setting('request.jwt.claim.sub', true), ''),
                 NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub', ''), 'uuid') THEN public.current_user_org_id() END) END;
         v_org := COALESCE(v_org, public.resolve_workflow_context_org_id(p_context, p_workflow_template_id));
+        IF pg_input_is_valid(NULLIF(btrim(p_context->>'organization_id'), ''), 'uuid') IS FALSE THEN
+            RAISE EXCEPTION 'workflow_run_organization_mismatch' USING ERRCODE = '42501';
+        END IF;
 
         SELECT r.id INTO v_run_id
         FROM workflow_runs r
         WHERE r.workflow_template_id = p_workflow_template_id
           AND r.idempotency_key = v_idem_key
-          AND public.resolve_workflow_context_org_id(r.context, r.workflow_template_id) IS NOT DISTINCT FROM v_org
+          AND CASE WHEN pg_input_is_valid(NULLIF(btrim(r.context->>'organization_id'), ''), 'uuid') THEN btrim(r.context->>'organization_id')::uuid END IS NOT DISTINCT FROM v_org
         LIMIT 1;
-        -- A run from before that rule can be without an organization. Only the one whose records it names finds it.
-        IF v_run_id IS NULL AND v_org IS NOT NULL THEN
-            SELECT r.id, r.context INTO v_old_run_id, v_old_context
-            FROM workflow_runs r
-            WHERE r.workflow_template_id = p_workflow_template_id
-              AND r.idempotency_key = v_idem_key
-              AND public.resolve_workflow_context_org_id(r.context, r.workflow_template_id) IS NULL
-            LIMIT 1;
-            IF v_old_run_id IS NOT NULL AND public.workflow_context_names_only_org_v1(v_old_context, v_org) THEN
-                v_run_id := v_old_run_id;
-            END IF;
-        END IF;
         IF v_run_id IS NOT NULL THEN
             PERFORM set_config('app.workflow_run_id', v_run_id::text, true);
             RETURN v_run_id;
@@ -257,7 +217,7 @@ BEGIN
         FROM workflow_runs r
         WHERE r.workflow_template_id = p_workflow_template_id
           AND r.idempotency_key = v_idem_key
-          AND public.resolve_workflow_context_org_id(r.context, r.workflow_template_id) IS NOT DISTINCT FROM v_org
+          AND CASE WHEN pg_input_is_valid(NULLIF(btrim(r.context->>'organization_id'), ''), 'uuid') THEN btrim(r.context->>'organization_id')::uuid END IS NOT DISTINCT FROM v_org
         LIMIT 1;
         IF v_run_id IS NULL THEN RAISE; END IF;
         PERFORM set_config('app.workflow_run_id', v_run_id::text, true);
@@ -334,8 +294,7 @@ AS $function$
         jsonb_strip_nulls(jsonb_build_object('domain_event_id', p_event.id, 'resource_type', p_event.resource_type,
           'resource_id', p_event.resource_id))
         || jsonb_strip_nulls(COALESCE(rule.policy->'context_patch', '{}'::jsonb)))
-      AND COALESCE(public.resolve_workflow_context_org_id(wr.context, wr.workflow_template_id) = p_event.organization_id,
-        public.workflow_context_names_only_org_v1(wr.context, p_event.organization_id))
+      AND CASE WHEN pg_input_is_valid(NULLIF(btrim(wr.context->>'organization_id'), ''), 'uuid') THEN btrim(wr.context->>'organization_id')::uuid END = p_event.organization_id
   )
   SELECT id FROM runs WHERE workflow_status IN ('completed', 'failed', 'cancelled', 'stopped') LIMIT 1;
 $function$;
