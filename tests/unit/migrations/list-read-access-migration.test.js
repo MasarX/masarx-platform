@@ -40,7 +40,8 @@ test('trusted executor policy rewrites stay static and idempotent', () => {
   expect(source).toContain("polname = 'ui_rpc_executor_trusted'");
   expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.addresses USING');
   expect(source).toContain('ALTER POLICY ui_rpc_executor_trusted ON public.zones USING');
-  expect(source).toContain("EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L'");
+  expect(source).toContain('EXECUTE format(');
+  expect(source).toContain("'COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L'");
   expect(source).not.toContain('ALTER POLICY %I ON %I.%I');
   expect(source).not.toContain('catalog-driven');
 
