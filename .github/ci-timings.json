@@ -1282,22 +1282,12 @@
     "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-28",
     "runs": 5,
-    "basis": "Projected from measured main workflow jobs (classify-ref, build-console, build-portal-landing, database edge prep, summary) before the first main delivery train push; resample after 25 green main pushes under #1044.",
+    "basis": "Projected from the measured staging rollback hook before the first main delivery train push; resample after 25 green main pushes under #1044.",
     "jobs": {
-      "verify-ref": {
-        "p95_minutes": 0.25
-      },
-      "build-artifact": {
-        "p95_minutes": 14.0
-      },
-      "stg_binding": {
-        "p95_minutes": 0.1
-      },
-      "rollback-hook": {
-        "p95_minutes": 0.1
-      },
-      "train-summary": {
-        "p95_minutes": 0.1
+      "stg-rollback": {
+        "p95_minutes": 3.0,
+        "runs": 5,
+        "reason": "The rollback job includes checkout and the bounded surface restoration hook. Keep its existing five-minute deadline until 25 green main delivery train runs are sampled."
       }
     }
   },
@@ -1406,13 +1396,6 @@
         "reason": "The SDK cache-hit sample omits the cold archive downloads. Measure a cold miss.",
         "jobs": [
           ".github/workflows/main.yml/detox"
-        ]
-      },
-      {
-        "status": "shortcut",
-        "reason": "The main delivery train build-artifact job packages Console, Portal, Console V2, Landing, and Edge once per commit and needs cold-build headroom until 25 main pushes are sampled.",
-        "jobs": [
-          ".github/workflows/main.yml/build-artifact"
         ]
       },
       {
