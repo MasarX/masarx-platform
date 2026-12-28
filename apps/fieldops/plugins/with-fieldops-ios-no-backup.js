@@ -13,7 +13,11 @@ const IOS_NO_BACKUP_SWIFT_LINES = [
   "  noBackup.isExcludedFromBackup = true",
   "  let excludeUrl: (URL) -> Void = { target in",
   "    var url = target",
-  "    try? url.setResourceValues(noBackup)",
+  "    do {",
+  "      try url.setResourceValues(noBackup)",
+  "    } catch {",
+  "      print(\"[fieldops-ios-no-backup] Failed to set isExcludedFromBackup flag\")",
+  "    }",
   "  }",
   "  let dbFiles = [\"fieldops.db\", \"fieldops.db-wal\", \"fieldops.db-shm\"]",
   "  if let documentsDir = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {",
@@ -55,8 +59,20 @@ const IOS_NO_BACKUP_SWIFT_LINES = [
 ];
 
 function applyIosNoBackupAppDelegate(contents) {
-  if (contents.includes(IOS_NO_BACKUP_BLOCK_BEGIN)) {
-    return contents;
+  const beginIndex = contents.indexOf(IOS_NO_BACKUP_BLOCK_BEGIN);
+  if (beginIndex !== -1) {
+    const endIndex = contents.indexOf(IOS_NO_BACKUP_BLOCK_END, beginIndex);
+    if (endIndex === -1) {
+      return contents;
+    }
+    const lineStart = contents.lastIndexOf("\n", beginIndex) + 1;
+    const indent = contents.slice(lineStart, beginIndex);
+    const snippet = IOS_NO_BACKUP_SWIFT_LINES.map((line) => `${indent}${line}`).join("\n");
+    return (
+      contents.slice(0, lineStart) +
+      snippet +
+      contents.slice(endIndex + IOS_NO_BACKUP_BLOCK_END.length)
+    );
   }
   const match = SWIFT_LAUNCH_ANCHOR.exec(contents);
   if (!match) {

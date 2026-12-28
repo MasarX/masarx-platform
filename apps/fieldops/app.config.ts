@@ -176,20 +176,23 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   type PluginEntry = NonNullable<ExpoConfig["plugins"]>[number];
   const normalizedBuildProfile = buildProfile?.toLowerCase();
+  const disableDevClientScheme = ["1", "true", "yes"].includes(
+    (readEnvString(process.env.FIELDOPS_DISABLE_DEV_CLIENT_SCHEME) ?? "").toLowerCase()
+  );
   const includeDevClient =
-    normalizedBuildProfile === "development" ||
-    normalizedBuildProfile === "ci" ||
-    (!isEasBuild && !normalizedBuildProfile);
+    !disableDevClientScheme &&
+    (normalizedBuildProfile === "development" ||
+      normalizedBuildProfile === "ci" ||
+      (!isEasBuild && !normalizedBuildProfile));
   const rawBasePlugins = (Array.isArray(config.plugins) ? [...config.plugins] : []) as PluginEntry[];
-  const basePlugins = includeDevClient
-    ? rawBasePlugins
-    : rawBasePlugins.filter((entry) => (typeof entry === "string" ? entry : entry[0]) !== "expo-dev-client");
-  if (
-    includeDevClient &&
-    !basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === "expo-dev-client")
-  ) {
-    basePlugins.push("expo-dev-client");
-  }
+  const basePlugins = rawBasePlugins.filter(
+    (entry) => (typeof entry === "string" ? entry : entry[0]) !== "expo-dev-client"
+  );
+  // Expo auto-applies expo-dev-client whenever it is in package.json; release profiles must
+  // explicitly pass addGeneratedScheme: false so no exp+ URL scheme is emitted in native manifests.
+  basePlugins.push(
+    includeDevClient ? "expo-dev-client" : ["expo-dev-client", { addGeneratedScheme: false }]
+  );
 
   const hasNotificationsPlugin = basePlugins.some((entry) => {
     if (typeof entry === "string") return entry === "expo-notifications";
