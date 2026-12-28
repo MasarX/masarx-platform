@@ -265,10 +265,12 @@
       "health_probe": {
         "kind": "http",
         "method": "GET",
-        "path": "/",
+        "path": "/healthz",
         "expected_status": 200,
         "timeout_ms": 5000,
-        "follow_same_origin_redirects": true
+        "expected_json": {
+          "ok": true
+        }
       },
       "availability_slo_pct": 99.9,
       "latency_p95_ms": 1000,
@@ -300,10 +302,12 @@
       "health_probe": {
         "kind": "http",
         "method": "GET",
-        "path": "/",
+        "path": "/healthz",
         "expected_status": 200,
         "timeout_ms": 5000,
-        "follow_same_origin_redirects": true
+        "expected_json": {
+          "ok": true
+        }
       },
       "availability_slo_pct": 99.9,
       "latency_p95_ms": 1500,
@@ -335,10 +339,12 @@
       "health_probe": {
         "kind": "http",
         "method": "GET",
-        "path": "/",
+        "path": "/healthz",
         "expected_status": 200,
         "timeout_ms": 5000,
-        "follow_same_origin_redirects": true
+        "expected_json": {
+          "ok": true
+        }
       },
       "availability_slo_pct": 99.5,
       "latency_p95_ms": 1500,
@@ -370,10 +376,12 @@
       "health_probe": {
         "kind": "http",
         "method": "GET",
-        "path": "/",
+        "path": "/healthz",
         "expected_status": 200,
         "timeout_ms": 5000,
-        "follow_same_origin_redirects": true
+        "expected_json": {
+          "ok": true
+        }
       },
       "availability_slo_pct": 99.9,
       "latency_p95_ms": 1000,

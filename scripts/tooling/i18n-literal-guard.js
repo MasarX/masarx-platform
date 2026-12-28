@@ -93,23 +93,28 @@ function calleeName(expr) {
   return '';
 }
 
+const TS_CANDIDATE_HINT = /(?:label|title|placeholder|text|description|message|hint|caption|heading|tooltip|eyebrow|subtitle|summary|helper|alt|header|toast|notify|alert|confirm|Error)/i;
+
 function scanSource(source, fileName = 'file.tsx') {
-  const kind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
-  const lines = source.split(/\r?\n/);
+  const isTsx = fileName.endsWith('.tsx');
+  if (!isTsx && (!/['"`]/.test(source) || !TS_CANDIDATE_HINT.test(source))) return [];
+  const kind = isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, kind);
+  let lines = null;
   const findings = [];
   const add = (node, text, why, test) => {
     const value = text.replace(/\s+/g, ' ').trim();
     if (!test.test(value)) return;
+    if (!lines) lines = source.split(/\r?\n/);
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
     if (lines[line] && lines[line].includes(ALLOW_MARKER)) return;
     findings.push({ line: line + 1, kind: why, text: value });
   };
 
-  const visit = (node) => {
+  const visit = (node, inJsxContainer = false) => {
     if (ts.isJsxText(node)) {
       add(node, node.text, 'jsx-text', LETTERS);
-    } else if (ts.isJsxExpression(node) && node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+    } else if (inJsxContainer && ts.isJsxExpression(node)) {
       for (const part of literalParts(node.expression)) add(part.node, part.text, 'jsx-text', LETTERS);
     } else if (ts.isJsxAttribute(node)) {
       const name = propName(node.name);
@@ -131,9 +136,10 @@ function scanSource(source, fileName = 'file.tsx') {
         for (const part of literalParts(args[0])) add(part.node, part.text, 'error', PROSE);
       }
     }
-    ts.forEachChild(node, visit);
+    const nextInJsx = ts.isJsxElement(node) || ts.isJsxFragment(node);
+    ts.forEachChild(node, (child) => visit(child, nextInJsx));
   };
-  visit(sf);
+  visit(sf, false);
   return findings;
 }
 

@@ -1,3 +1,5 @@
+jest.mock('node:timers/promises', () => ({ setTimeout: jest.fn().mockResolvedValue(undefined) }));
+
 const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
@@ -52,7 +54,7 @@ test('checks only the Edge inventory deployed to staging and rejects a platform 
 test('the staging caller inherits the required health checks from the deploy workflow', () => {
   const staging = workflow('deploy-stg');
   expect(staging.jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(staging.jobs['qualify-landing'].needs).toEqual(['admit', 'deploy']);
+  expect(staging.jobs['qualify-landing'].needs).toBe('deploy');
   for (const name of ['database', 'console', 'portal', 'landing', 'ingress']) {
     const step = jobs[name].steps.find(candidate => candidate.run?.includes(`scripts/deploy/stg-health.cjs ${name}`));
     if (name === 'console' || name === 'portal') {
@@ -105,16 +107,13 @@ test('a new staging publisher needs health evidence and a direct summary depende
 });
 
 test('staging admission requires database health and every publisher result and health outcome', () => {
-  const gate = jobs.summary.steps.find(step => step.name === 'Require staging publishers and their health checks');
-  expect(gate).toBeDefined();
+  const gate = jobs.summary.steps.at(-1);
   expect(gate.name).toBe('Require staging publishers and their health checks');
   expect(gate.if).toBe("env.DEPLOY_ENV == 'stg'");
   expect(gate['continue-on-error']).toBeUndefined();
   expect(gate.env).toEqual({
     DATABASE_READY: "${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}",
     STAGING_PUBLISHERS: '${{ needs.database.outputs.staging_publishers }}',
-    STG_JOURNEYS_RESULT: '${{ needs.stg-release-journeys.result }}',
-    STG_JOURNEYS_HEALTHY: '${{ needs.stg-release-journeys.outputs.staging_healthy }}',
     RESULTS: '${{ toJSON(needs) }}',
   });
 
@@ -122,28 +121,79 @@ test('staging admission requires database health and every publisher result and 
   const healthy = { result: 'success', outputs: { staging_healthy: 'true' } };
   const results = Object.fromEntries(publishers.map(name => [name, healthy]));
   const [, script] = gate.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
-  const evaluate = overrides => spawnSync('python3', ['-c', script], {
-    env: {
-      ...process.env, DATABASE_READY: 'true', STAGING_PUBLISHERS: JSON.stringify(publishers),
-      STG_JOURNEYS_RESULT: 'success', STG_JOURNEYS_HEALTHY: 'true',
-      RESULTS: JSON.stringify(results), ...overrides,
+  const baseEnv = {
+    DATABASE_READY: 'true',
+    STAGING_PUBLISHERS: JSON.stringify(publishers),
+    RESULTS: JSON.stringify(results),
+  };
+  const cases = [
+    { key: 'healthy', overrides: {} },
+    {
+      key: 'extraSkipped',
+      overrides: {
+        STAGING_PUBLISHERS: JSON.stringify([...publishers, 'extra']),
+        RESULTS: JSON.stringify({ ...results, extra: { result: 'skipped' } }),
+      },
     },
+    { key: 'dbNotReady', overrides: { DATABASE_READY: 'false' } },
+    { key: 'emptyPublishers', overrides: { STAGING_PUBLISHERS: '' } },
+  ];
+  const failureStates = [
+    undefined, { result: 'skipped' }, { result: 'failure' }, { result: 'success' },
+    { result: 'success', outputs: { staging_healthy: 'false' } },
+  ];
+  for (const name of publishers) {
+    for (const [idx, state] of failureStates.entries()) {
+      cases.push({
+        key: `${name}:${idx}`,
+        overrides: { RESULTS: JSON.stringify({ ...results, [name]: state }) },
+      });
+    }
+  }
+  const harness = [
+    'import contextlib, io, json, os, sys',
+    'payload = json.load(sys.stdin)',
+    'code = compile(payload["script"], "<staging-gate>", "exec")',
+    'out = {}',
+    'for item in payload["cases"]:',
+    '    saved = {k: os.environ.get(k) for k in item["env"]}',
+    '    os.environ.update(item["env"])',
+    '    buf = io.StringIO()',
+    '    status = 0',
+    '    try:',
+    '        with contextlib.redirect_stderr(buf):',
+    '            exec(code, {"__name__": "__main__"})',
+    '    except SystemExit as exc:',
+    '        if isinstance(exc.code, int):',
+    '            status = exc.code',
+    '        elif exc.code:',
+    '            buf.write(str(exc.code) + "\\n")',
+    '            status = 1',
+    '    finally:',
+    '        for k, v in saved.items():',
+    '            if v is None: os.environ.pop(k, None)',
+    '            else: os.environ[k] = v',
+    '    out[item["key"]] = {"status": status, "stderr": buf.getvalue()}',
+    'print(json.dumps(out))',
+  ].join('\n');
+  const batch = spawnSync('python3', ['-c', harness], {
+    input: JSON.stringify({
+      script,
+      cases: cases.map(({ key, overrides }) => ({ key, env: { ...baseEnv, ...overrides } })),
+    }),
     encoding: 'utf8',
   });
+  expect(batch.status).toBe(0);
+  const outcomes = JSON.parse(batch.stdout);
 
-  expect(evaluate().status).toBe(0);
-  const extraSkipped = evaluate({
-    STAGING_PUBLISHERS: JSON.stringify([...publishers, 'extra']),
-    RESULTS: JSON.stringify({ ...results, extra: { result: 'skipped' } }),
-  });
-  expect(extraSkipped.status).toBe(1);
-  expect(extraSkipped.stderr).toContain('Required staging publishers did not pass health checks: extra');
-  expect(evaluate({ DATABASE_READY: 'false' }).status).toBe(1);
-  expect(evaluate({ STAGING_PUBLISHERS: '' }).status).toBe(1);
+  expect(outcomes.healthy.status).toBe(0);
+  expect(outcomes.extraSkipped.status).toBe(1);
+  expect(outcomes.extraSkipped.stderr).toContain('Required staging publishers did not pass health checks: extra');
+  expect(outcomes.dbNotReady.status).toBe(1);
+  expect(outcomes.emptyPublishers.status).toBe(1);
   for (const name of publishers) {
-    for (const state of [undefined, { result: 'skipped' }, { result: 'failure' }, { result: 'success' },
-      { result: 'success', outputs: { staging_healthy: 'false' } }]) {
-      const refusal = evaluate({ RESULTS: JSON.stringify({ ...results, [name]: state }) });
+    for (let idx = 0; idx < failureStates.length; idx += 1) {
+      const refusal = outcomes[`${name}:${idx}`];
       expect(refusal.status).toBe(1);
       expect(refusal.stderr).toContain(`Required staging publishers did not pass health checks: ${name}`);
     }

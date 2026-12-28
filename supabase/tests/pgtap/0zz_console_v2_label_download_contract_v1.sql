@@ -4,12 +4,13 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(5);
 
-WITH registry AS (
-  SELECT public.ui_read_registry_v1() AS value
-),
-resources AS (
+-- All registry assertions use the same scope and unchanged settings.
+CREATE TEMP TABLE label_registry ON COMMIT DROP AS
+SELECT public.ui_read_registry_v1() AS value;
+
+WITH resources AS (
   SELECT resource
-    FROM registry,
+    FROM pg_temp.label_registry,
          jsonb_array_elements(COALESCE(value->'resources', '[]'::jsonb)) AS resource
 )
 SELECT is(
@@ -18,12 +19,9 @@ SELECT is(
   'labels resource exposes signed download file_url path'
 );
 
-WITH registry AS (
-  SELECT public.ui_read_registry_v1() AS value
-),
-resources AS (
+WITH resources AS (
   SELECT resource
-    FROM registry,
+    FROM pg_temp.label_registry,
          jsonb_array_elements(COALESCE(value->'resources', '[]'::jsonb)) AS resource
 )
 SELECT is(
@@ -32,12 +30,9 @@ SELECT is(
   'label_versions resource exposes signed download file_url path'
 );
 
-WITH registry AS (
-  SELECT public.ui_read_registry_v1() AS value
-),
-resources AS (
+WITH resources AS (
   SELECT resource
-    FROM registry,
+    FROM pg_temp.label_registry,
          jsonb_array_elements(COALESCE(value->'resources', '[]'::jsonb)) AS resource
 )
 SELECT is(
@@ -46,12 +41,9 @@ SELECT is(
   'label_jobs resource exposes signed download output_file_url path'
 );
 
-WITH registry AS (
-  SELECT public.ui_read_registry_v1() AS value
-),
-resources AS (
+WITH resources AS (
   SELECT resource
-    FROM registry,
+    FROM pg_temp.label_registry,
          jsonb_array_elements(COALESCE(value->'resources', '[]'::jsonb)) AS resource
 )
 SELECT is(

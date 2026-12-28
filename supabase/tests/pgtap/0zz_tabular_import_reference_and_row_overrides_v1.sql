@@ -39,10 +39,14 @@ SELECT has_function(
   'public.ui_tabular_import_profiles_v1(text, jsonb) exists for scope-aware profile lookup'
 );
 
+-- All registry assertions use the same scope and unchanged settings.
+CREATE TEMP TABLE import_registry ON COMMIT DROP AS
+SELECT public.ui_read_registry_v1() AS registry;
+
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       CROSS JOIN LATERAL jsonb_array_elements(resource.value->'columns') AS col(value)
      WHERE resource.value->>'key' = 'shipments'
        AND col.value->>'key' = resource.value#>>'{scope_columns,tenant}'
@@ -55,7 +59,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'recipients'
        AND column_value.value->>'key' = 'client_id'
@@ -67,7 +71,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS resource(value)
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.import_registry)->'resources') AS resource(value)
       JOIN LATERAL jsonb_array_elements(COALESCE(resource.value->'columns', '[]'::jsonb)) AS column_value(value) ON TRUE
      WHERE resource.value->>'key' = 'shipments'
        AND column_value.value->>'key' = 'sender_id'

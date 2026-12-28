@@ -37,6 +37,7 @@ DECLARE
   actor RECORD;
   detail JSONB;
   console_row JSONB;
+  actor_tasks JSONB;
   cases JSONB := '[]';
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
@@ -184,6 +185,20 @@ BEGIN
         NULL::jsonb, actor.label || ' needs an active role for closeout');
     END IF;
     EXECUTE format('SET LOCAL ROLE %I', actor.db_role);
+    -- Snapshot resolve_fieldops_tasks_v1() once per actor; the fixture loop is read-only.
+    IF actor.db_role = 'authenticated' AND (actor.capable_actions IS NULL OR actor.id = driver) THEN
+      SELECT COALESCE(
+        jsonb_object_agg(
+          t.task_id,
+          jsonb_strip_nulls(jsonb_build_object('present', TRUE, 'closeout', t.meta->'closeout'))
+        ),
+        '{}'::jsonb
+      )
+      INTO actor_tasks
+      FROM api.resolve_fieldops_tasks_v1() t;
+    ELSE
+      actor_tasks := NULL;
+    END IF;
     FOR fixture IN SELECT * FROM jsonb_to_recordset(cases)
       f(id UUID, state TEXT, reason_code TEXT, closed_at TEXT, box UUID, source TEXT) LOOP
       IF actor.capable_actions IS NULL THEN
@@ -191,9 +206,8 @@ BEGIN
           '42501', CASE WHEN actor.id = inactive_dispatcher THEN 'FieldOps route read requires an authorized active role' END,
           actor.label || ' cannot read ' || fixture.state || ' stop or parcels');
         IF actor.db_role = 'authenticated' THEN
-          RETURN NEXT ok(NOT EXISTS (
-            SELECT 1 FROM api.resolve_fieldops_tasks_v1() t WHERE t.task_id = 'stop:' || fixture.id
-          ), actor.label || ' has no task for ' || fixture.state || ' stop');
+          RETURN NEXT ok(NOT (actor_tasks ? ('stop:' || fixture.id)),
+            actor.label || ' has no task for ' || fixture.state || ' stop');
         END IF;
         CONTINUE;
       END IF;
@@ -217,8 +231,8 @@ BEGIN
           (SELECT p->>'state' FROM jsonb_array_elements(detail->'parcels') p WHERE p->>'id' = fixture.box::text),
           'Console shares the first parcel state for ' || fixture.state);
       ELSIF actor.id = driver THEN
-        RETURN NEXT is((SELECT t.meta->'closeout' FROM api.resolve_fieldops_tasks_v1() t
-           WHERE t.task_id = 'stop:' || fixture.id), CASE WHEN fixture.state <> 'skipped' THEN detail->'closeout' END,
+        RETURN NEXT is(actor_tasks -> ('stop:' || fixture.id) -> 'closeout',
+          CASE WHEN fixture.state <> 'skipped' THEN detail->'closeout' END,
           'Task and detail share the driver closeout for ' || fixture.state);
       END IF;
 

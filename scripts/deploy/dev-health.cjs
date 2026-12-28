@@ -372,6 +372,6 @@ if (require.main === module) main().catch(() => {
 });
 
 module.exports = {
-  HealthCheckFailure, activeWorkerVersion, checkHealth, isWorkerId, readPublication, readWorkerDeploymentVersion,
-  recordPublication, restoreWorker, runHealth,
+  HealthCheckFailure, activeWorkerVersion, checkHealth, checkIngressSchedules, isWorkerId, readPublication,
+  readWorkerDeploymentVersion, recordPublication, restoreWorker, rollBack, runHealth, workerApi, writeHealthSummary,
 };
