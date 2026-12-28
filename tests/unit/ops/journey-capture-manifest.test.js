@@ -329,9 +329,9 @@ describe('commit-stamped per-route manifest schema and validation', () => {
 });
 
 describe('journey route synthetic fixture capability and error contracts', () => {
-  async function rpc(role, mode, name, body = {}) {
+  async function rpc(role, mode, name, body = {}, options = {}) {
     const fixture = createJourneyRouteFixture();
-    const account = fixture.session(role, mode);
+    const account = fixture.session(role, mode, undefined, options);
     const result = {};
     const payload = Buffer.from(JSON.stringify(body));
     await fixture.handle({
@@ -396,7 +396,13 @@ describe('journey route synthetic fixture capability and error contracts', () =>
         status: 200,
         body: { items: [], total: 0, total_strategy: 'exact', total_is_estimate: false },
       });
-    await expect(rpc('manual_review_reader', 'list-error', 'ui_list_resource_v1', { p_resource: 'manual_review_tasks' }))
+    await expect(rpc(
+      'manual_review_reader',
+      'list-error',
+      'ui_list_resource_v1',
+      { p_resource: 'manual_review_tasks' },
+      { listErrorResource: 'manual_review_tasks' },
+    ))
       .resolves.toEqual({
         status: 400,
         body: { code: 'P0001', message: 'Synthetic read failure' },
@@ -408,15 +414,27 @@ describe('journey route synthetic fixture capability and error contracts', () =>
       });
   });
 
-  test('serves list-error while keeping settings healthy and metadata-error on ui_read_registry_v1', async () => {
-    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'route_plans' }))
-      .resolves.toEqual({
-        status: 400,
-        body: { code: 'P0001', message: 'Synthetic read failure' },
-      });
+  test('fails only the active screen listResource in list-error mode while keeping boot/shell lists healthy', async () => {
+    const empty = { items: [], total: 0, total_strategy: 'exact', total_is_estimate: false };
+    const fixture = createJourneyRouteFixture();
+    expect(() => fixture.session('dispatcher', 'list-error')).toThrow('listErrorResource');
+
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'settings_category_registry' }, { listErrorResource: 'route_runs' }))
+      .resolves.toEqual({ status: 200, body: empty });
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'ops_alerts' }, { listErrorResource: 'route_runs' }))
+      .resolves.toEqual({ status: 200, body: empty });
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'tasks' }, { listErrorResource: 'route_runs' }))
+      .resolves.toEqual({ status: 200, body: empty });
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'route_runs' }, { listErrorResource: 'route_runs' }))
+      .resolves.toEqual({ status: 400, body: { code: 'P0001', message: 'Synthetic read failure' } });
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'tasks' }, { listErrorResource: 'tasks' }))
+      .resolves.toEqual({ status: 400, body: { code: 'P0001', message: 'Synthetic read failure' } });
+    await expect(rpc('dispatcher', 'list-error', 'ui_list_resource_v1', { p_resource: 'settings_category_registry' }, { listErrorResource: 'tasks' }))
+      .resolves.toEqual({ status: 200, body: empty });
+
     const thresholds = await rpc('dispatcher', 'list-error', 'resolve_console_settings_v1', {
       p_category: 'route_plan_thresholds',
-    });
+    }, { listErrorResource: 'route_plans' });
     expect(thresholds.status).toBe(200);
     expect(thresholds.body[0].value).toEqual({ fail_count_warn: 2 });
 
@@ -425,16 +443,31 @@ describe('journey route synthetic fixture capability and error contracts', () =>
       body: { code: 'P0001', message: 'Synthetic read failure' },
     });
   });
+
+  test('declares a screen listResource for every list-error route-state capture', () => {
+    const listErrorCaptures = routeStateCaptures().filter(({ fixtureMode }) => fixtureMode === 'list-error');
+    expect(listErrorCaptures.map(({ state, listResource }) => [state, listResource])).toEqual([
+      ['dispatch-error', 'route_runs'],
+      ['exceptions-error', 'tasks'],
+      ['tracking-error', 'shipments'],
+      ['plans-error', 'route_plans'],
+      ['queue-error', 'manual_review_tasks'],
+      ['tasks-error', 'manual_review_tasks'],
+    ]);
+  });
 });
 
 describe('preview-sweep route-states spec contract', () => {
   const specSource = readFileSync(resolve(root, 'tests/preview-sweep/signed-in-route-states.spec.cjs'), 'utf8');
 
-  test('enforces commit binding, mask coverage, locale symmetry, and manifest generation', () => {
+  test('enforces commit binding, mask coverage, locale symmetry, failure logging, and manifest generation', () => {
     expect(specSource).toContain('COMMIT_SHA_RE.test(commit');
     expect(specSource).toContain('assertMasksUncovered(masks)');
     expect(specSource).toContain('[data-evidence-mask="context-identity"]');
     expect(specSource).toContain('writeJourneyRouteManifests(output, commit)');
+    expect(specSource).toContain('listErrorResource: group.listResource');
+    expect(specSource).toContain('SWEEP-FAIL');
+    expect(specSource).toContain('SWEEP-ERROR ');
     // Title format keeps locale as the only varying token between en and ar (suite-coverage checkPreviewLegs).
     expect(specSource).toContain("test(['journey-states', app, locale, theme, size].join(' ')");
   });

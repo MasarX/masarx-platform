@@ -2,7 +2,7 @@
 -- provisioning, API authorization and actual COMMIT/reconnect proof remain separate.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(8);
+SELECT plan(10);
 
 SELECT has_function('public', 'organization_onboarding_deferred_v1', ARRAY[]::text[],
   'canonical timing predicate exists');
@@ -57,5 +57,11 @@ SELECT * FROM pg_temp.check_onboarding_queued_enforcement();
 SELECT ok(NOT has_function_privilege('authenticated',
   'public.trigger_complete_deferred_tenant_onboarding_v1()', 'EXECUTE'),
   'completion helper gains no authenticated direct execute grant');
+SELECT ok(has_function_privilege('authenticated',
+  'public.organization_onboarding_deferred_v1()', 'EXECUTE'),
+  'deferred timing predicate remains executable by authenticated trigger writers');
+SELECT ok(has_function_privilege('anon',
+  'public.organization_onboarding_deferred_v1()', 'EXECUTE'),
+  'deferred timing predicate remains executable by anonymous trigger writers');
 SELECT * FROM finish();
 ROLLBACK;

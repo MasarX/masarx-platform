@@ -1,6 +1,11 @@
 BEGIN;
 
-SELECT plan(24);
+SELECT plan(25);
+
+SELECT ok(
+    NOT has_function_privilege('anon', 'public.invoke_label_renderer(integer)', 'EXECUTE'),
+    'anon cannot EXECUTE invoke_label_renderer(int)'
+);
 
 SELECT ok(
     NOT has_function_privilege('authenticated', 'public.invoke_label_renderer(integer)', 'EXECUTE'),

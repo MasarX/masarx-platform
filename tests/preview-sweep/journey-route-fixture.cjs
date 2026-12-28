@@ -203,7 +203,8 @@ function createJourneyRouteFixture() {
         if (required && !hasCap(required)) {
           return reply(403, { code: '42501', message: `Missing required capability: ${required}` });
         }
-        if (mode === 'list-error') {
+        // Fail only the list the screen under test displays so Console V2 boot/shell lists stay healthy.
+        if (mode === 'list-error' && resource === entry.listErrorResource) {
           return reply(400, { code: 'P0001', message: 'Synthetic read failure' });
         }
         return reply(200, emptyList);
@@ -213,10 +214,20 @@ function createJourneyRouteFixture() {
     return reply(404, { code: 'PGRST202', message: 'Synthetic RPC unavailable' });
   }
 
-  function session(role, mode, email = `${randomUUID()}@example.invalid`) {
+  function assertListErrorResource(resource) {
+    if (typeof resource !== 'string' || !resource.trim()) {
+      throw new Error('Journey fixture list-error mode requires a non-empty listErrorResource');
+    }
+    return resource.trim();
+  }
+
+  function session(role, mode, email = `${randomUUID()}@example.invalid`, options = {}) {
     if (!VALID_MODES.has(mode)) {
       throw new Error(`Invalid journey fixture mode: ${String(mode)}`);
     }
+    const listErrorResource = mode === 'list-error'
+      ? assertListErrorResource(options?.listErrorResource)
+      : null;
     const { required, optional, scope } = resolveRoleSpec(role);
     const user = {
       id: randomUUID(),
@@ -247,7 +258,7 @@ function createJourneyRouteFixture() {
       capabilities: [...required, ...optional],
     };
     const authorization = 'Bearer ' + authSession.access_token;
-    sessions.set(authorization, { session: authSession, identity, mode });
+    sessions.set(authorization, { session: authSession, identity, mode, listErrorResource });
     return {
       session: authSession,
       dispose: () => sessions.delete(authorization),
