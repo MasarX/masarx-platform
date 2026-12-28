@@ -382,7 +382,7 @@ BEGIN
     WHEN 'object' THEN (
       SELECT COALESCE(jsonb_object_agg(e.key, public.jsonb_without_personal_data_v1(e.value)), '{}'::jsonb)
       FROM jsonb_each(p_value) e
-      WHERE lower(e.key) !~ '(name|phone|mobile|email|address|line1|line2|raw_input|building|short_code|postal|direction|note|comment|summary|message|instruction|identity|national|signature|geostamp|coordinate|latitude|longitude|^lat$|^lng$|^lon$|location|contacts|^contact$|^recipients?$|^to$|^cc$|^body$|^text$|^subject$|^ip$|user_agent|reason|title|description)')
+      WHERE lower(e.key) !~ '(name|phone|mobile|email|address|district|line1|line2|raw_input|building|short_code|postal|direction|note|comment|summary|message|instruction|identity|national|signature|geostamp|coordinate|latitude|longitude|^lat$|^lng$|^lon$|location|contacts|^contact$|(^|_)recipients?$|^to$|^cc$|^body$|^text$|^subject$|^ip$|user_agent|reason|title|description)')
     WHEN 'array' THEN (
       SELECT COALESCE(jsonb_agg(public.jsonb_without_personal_data_v1(e.value) ORDER BY e.position), '[]'::jsonb)
       FROM jsonb_array_elements(p_value) WITH ORDINALITY e(value, position))
@@ -473,7 +473,11 @@ DECLARE
         reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.label_jobs', 't.organization_id = $1',
       $$target_metadata = public.jsonb_without_personal_data_v1(t.target_metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata),
-        reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END$$],
+        reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END,
+        error_reason = CASE WHEN t.error_reason IS NOT NULL THEN 'Erased' END,
+        retry_state = public.jsonb_without_personal_data_v1(t.retry_state)$$],
+    ['public.label_design_drafts', 't.organization_id = $1',
+      $$archive_reason = CASE WHEN t.archive_reason IS NOT NULL THEN 'Erased' END$$],
     -- Drivers: documents, health declarations and field reports.
     ['public.driver_documents', 't.organization_id = $1', 'DELETE'],
     ['public.fieldops_v2_kyc_docs', 't.organization_id = $1', 'DELETE'],
@@ -526,7 +530,18 @@ DECLARE
     ['public.ops_alert_events', 't.organization_id = $1', 'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
     ['public.ops_quarantine', 't.organization_id = $1',
       'reason = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
-    ['public.fieldops_hub_pickups', 't.organization_id = $1', 'phone_binding = NULL'],
+    ['public.provider_health_logs', $$t.organization_id = $1
+        OR (t.organization_id IS NULL AND t.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1))$$,
+      'error_message = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    -- A pickup without an issue must have a phone binding, so it gets an empty one.
+    ['public.fieldops_hub_pickups', 't.organization_id = $1',
+      $$phone_binding = CASE WHEN t.phone_binding IS NOT NULL THEN ''::bytea END,
+        issue_reason = CASE WHEN t.issue_reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.fieldops_v2_inductions', 't.organization_id = $1',
+      $$closed_reason = CASE WHEN t.closed_reason IS NOT NULL THEN 'Erased' END,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.fieldops_outbox_rejections', 't.organization_id = $1',
+      $$failure_reason = 'Erased'$$],
     -- Reasons and notes that people typed. The mark says that there was one.
     ['public.tasks', 't.organization_id = $1', $$metadata = public.jsonb_without_personal_data_v1(t.metadata),
         status_reason = CASE WHEN t.status_reason IS NOT NULL THEN 'Erased' END$$],
@@ -631,6 +646,10 @@ DECLARE
             SELECT s.id FROM public.shipments s WHERE s.organization_id = $1
         AND NOT EXISTS (SELECT 1 FROM public.shipments x WHERE x.id = s.id AND x.organization_id <> $1))))$$,
       $$context = jsonb_build_object('payload', jsonb_build_object('organization_id', $1))$$],
+    -- A run from before runs had an organization can name only a client. It is marked with the organization of that client.
+    ['public.workflow_runs', $$t.context ->> 'client_id' IN (SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1)
+      AND public.workflow_run_organization_v1(t.context, t.workflow_template_id) IS NULL$$,
+      $$context = jsonb_build_object('organization_id', $1)$$],
     -- An outbound call names its organization, or else its alert, its shipment or its run does. A run comes last, because calls
     -- of one worker pass could share the run of the first one. An id that shipments of two organizations have proves nothing.
     ['public.comms_attempts', $$t.outbound_call_id IN (SELECT o.id FROM public.outbound_calls o
@@ -691,16 +710,32 @@ DECLARE
       $$provider_id = NULL, runtime_auth_config_id = NULL, oauth_metadata = '{}'::jsonb, secret_hint = NULL,
         config = public.jsonb_without_personal_data_v1(t.config), metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
     ['public.provider_auth_configs', $$t.owner_organization_id = $1
-        OR t.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$, $$credentials = '{}'::jsonb$$],
-    -- Settings that name people to contact, and the contact of the organization itself. The cache holds copies.
-    ['public.settings_cache', 't.settings_scope_id = $1 OR t.settings_scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)', 'DELETE'],
-    ['public.settings', $$(t.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)) AND t.category
-        IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile')$$,
-      $$cached_value = CASE t.category WHEN 'organization_business_profile' THEN t.cached_value - 'contact_email' - 'contact_phone' ELSE '{}'::jsonb END$$],
-    ['public.settings_versions', $$(t.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)) AND t.category
-        IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile')$$,
-      $$value = CASE t.category WHEN 'organization_business_profile' THEN t.value - 'contact_email' - 'contact_phone' ELSE '{}'::jsonb END$$],
-    ['public.settings_versions', 't.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)', $$change_reason = CASE WHEN t.change_reason IS NOT NULL THEN 'Erased' END$$],
+        OR t.owner_organization_id IS NULL AND t.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$, $$credentials = '{}'::jsonb$$],
+    -- Settings that name people to contact, and the contact of the organization itself. A setting can belong to the organization or
+    -- to one of its clients, senders, webhook sources or providers. The cache holds copies.
+    ['public.settings_cache', $$t.settings_scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
+        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
+        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$, 'DELETE'],
+    ['public.settings', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
+        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
+        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1) AND t.category
+        IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile', 'provider_defaults')$$,
+      $$cached_value = CASE t.category WHEN 'organization_business_profile' THEN t.cached_value - 'contact_email' - 'contact_phone'
+        WHEN 'provider_defaults' THEN public.jsonb_without_personal_data_v1(t.cached_value) ELSE '{}'::jsonb END$$],
+    ['public.settings_versions', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
+        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
+        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1) AND t.category
+        IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile', 'provider_defaults')$$,
+      $$value = CASE t.category WHEN 'organization_business_profile' THEN t.value - 'contact_email' - 'contact_phone'
+        WHEN 'provider_defaults' THEN public.jsonb_without_personal_data_v1(t.value) ELSE '{}'::jsonb END$$],
+    ['public.settings_versions', $$t.scope_id IN (SELECT $1 UNION ALL SELECT c.id FROM public.clients c WHERE c.organization_id = $1
+        UNION ALL SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+        UNION ALL SELECT w.id FROM public.webhook_sources w WHERE w.organization_id = $1
+        UNION ALL SELECT v.id FROM public.providers v WHERE v.organization_id = $1)$$,
+      $$change_reason = CASE WHEN t.change_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.clients', 't.organization_id = $1', $$billing_settings = public.jsonb_without_personal_data_v1(t.billing_settings),
         suspension_reason = CASE WHEN t.suspension_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.tenant_user_invite_requests', 't.organization_id = $1', 'DELETE'],
@@ -715,11 +750,14 @@ DECLARE
     ['public.tenant_signup_requests', 't.approved_organization_id = $1',
       $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, notes = NULL,
         marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL, page_url = NULL, referrer = NULL,
-        invite_redirect_to = NULL, last_error_message = NULL$$],
+        invite_redirect_to = NULL, last_error_message = NULL,
+        review_reason = CASE WHEN t.review_reason IS NOT NULL THEN 'Erased' END,
+        decision_metadata = public.jsonb_without_personal_data_v1(t.decision_metadata)$$],
     ['public.marketplace_participant_requests', 'COALESCE(t.approved_organization_id, t.requested_organization_id) = $1',
       $$email = 'erased-' || t.id || '@erased.invalid', full_name = 'Erased', phone = NULL, experience_summary = NULL,
         verification_documents = '{}'::jsonb, marketing = '{}'::jsonb, metadata = '{}'::jsonb, ip_hash = NULL,
         page_url = NULL, referrer = NULL, invite_redirect_to = NULL, last_error_message = NULL,
+        review_reason = CASE WHEN t.review_reason IS NOT NULL THEN 'Erased' END,
         decision_metadata = public.jsonb_without_personal_data_v1(t.decision_metadata)$$],
     ['public.webhook_sources', 't.organization_id = $1', 'enabled = FALSE, auth_token = NULL'],
     ['public.decision_log', 't.organization_id = $1',
@@ -731,7 +769,7 @@ DECLARE
     -- The attempts of a call first, while the audit rows of the call still say whose it was.
     ['public.audit_table_changes', $$t.organization_id = '00000000-0000-0000-0000-000000000000' AND t.table_name = 'comms_attempts'
         AND COALESCE(t.row_new, t.row_old) ->> 'outbound_call_id' IN (SELECT COALESCE(b.row_new, b.row_old) ->> 'id' FROM public.audit_table_changes b
-          WHERE b.organization_id = '00000000-0000-0000-0000-000000000000' AND b.table_name = 'outbound_calls' 
+          WHERE b.organization_id = '00000000-0000-0000-0000-000000000000' AND b.table_name = 'outbound_calls'
           AND CASE
         WHEN COALESCE(NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,organization_id}', ''), NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,payload,organization_id}', '')) IS NOT NULL THEN COALESCE(NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,organization_id}', ''), NULLIF(COALESCE(b.row_new, b.row_old) #>> '{context,payload,organization_id}', '')) = $1::text
         WHEN COALESCE(b.row_new, b.row_old) #>> '{context,alert_trigger_id}' IS NOT NULL THEN COALESCE(b.row_new, b.row_old) #>> '{context,alert_trigger_id}' IN (
@@ -777,7 +815,10 @@ DECLARE
         -- A row of a partitioned table is recorded under the name of the partition.
         WHEN t.table_name LIKE 'settings%' THEN
           COALESCE(COALESCE(t.row_new, t.row_old) ->> 'scope_id', COALESCE(t.row_new, t.row_old) ->> 'settings_scope_id') IN (
-            SELECT $1::text UNION ALL SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1)
+            SELECT $1::text UNION ALL SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1
+            UNION ALL SELECT s.id::text FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1
+            UNION ALL SELECT w.id::text FROM public.webhook_sources w WHERE w.organization_id = $1
+            UNION ALL SELECT v.id::text FROM public.providers v WHERE v.organization_id = $1)
         ELSE FALSE END$$, 'row_old = NULL, row_new = NULL']
   ];
 BEGIN
@@ -799,7 +840,7 @@ BEGIN
     WHERE c.organization_id = p_organization_id AND c.credentials_vault_id IS NOT NULL;
     PERFORM vault.update_secret(a.credentials_vault_id, 'erased') FROM public.provider_auth_configs a
     WHERE a.credentials_vault_id IS NOT NULL AND (a.owner_organization_id = p_organization_id
-      OR a.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = p_organization_id));
+      OR a.owner_organization_id IS NULL AND a.provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = p_organization_id));
   END IF;
   -- Erasing an address must not write a new version of it.
   PERFORM set_config('app.address_versioning_skip', '1', TRUE);
