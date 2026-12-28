@@ -31,7 +31,7 @@ export type ChangeStatus = {
 export type StaffChange = {
   key: string;
   allowed: boolean;
-  reason: "status" | "window" | "other" | null;
+  reason: "status" | "window" | "routeFrozen" | "other" | null;
 };
 
 export type ShipmentCore =
@@ -91,11 +91,13 @@ async function readStaffChanges(id: string): Promise<StaffChange[]> {
     const reason =
       state.allowed === true
         ? null
-        : state.reason === "shipment_status_not_allowed"
-          ? "status"
-          : state.reason === "shipment_delete_window_expired"
-            ? "window"
-            : "other";
+        : state.reason === "shipment_route_frozen"
+          ? "routeFrozen"
+          : state.reason === "shipment_status_not_allowed"
+            ? "status"
+            : state.reason === "shipment_delete_window_expired"
+              ? "window"
+              : "other";
     return [{ key, allowed: state.allowed === true, reason }];
   });
 }

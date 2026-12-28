@@ -111,8 +111,10 @@
   "change": "تغيير أو إلغاء",
   "changeOpen": "تغيير أو إلغاء",
   "changeNone": "لا يمكن تغيير شيء ما دامت حالة الشحنة: {status}.",
+  "changeRouteFrozen": "اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها.",
   "blockedStatus": "غير متاح ما دامت حالة الشحنة: {status}",
   "blockedWindow": "انتهت مهلة الإلغاء",
+  "blockedRouteFrozen": "اعتُمد مسار التوصيل",
   "blocked": "غير متاح الآن",
   "changes": {
     "modify": "بيانات الشحنة",
