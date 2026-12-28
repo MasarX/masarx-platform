@@ -343,13 +343,13 @@ BEGIN
     INTO v_removed
     FROM jsonb_array_elements(v_after) entry
    WHERE NOT v_live @> jsonb_build_array(entry);
-  IF NOT v_added @> jsonb_build_array(jsonb_build_object(
+  IF v_added IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
     'object_kind', 'function',
     'object_id', 'public.support_message_is_customer_facing_v1(text,text)'::regprocedure::oid,
     'privilege', 'EXECUTE',
     'column_name', NULL
-  )) THEN
-    RAISE EXCEPTION 'Support customer-facing helper is missing from the privilege plan delta';
+  )) OR v_removed <> '[]'::jsonb THEN
+    RAISE EXCEPTION 'Unexpected privilege-plan delta for support customer-facing visibility: added %, removed %', v_added, v_removed;
   END IF;
 
   INSERT INTO public.marketplace_review_readback_state_v1(key, value)
@@ -357,12 +357,13 @@ BEGIN
     'predecessor_seal', v_seal,
     'plan_before', v_before,
     'plan_after', v_after,
-    'added', v_added,
-    'removed', v_removed
+    'added', v_added
   ));
-  UPDATE public.marketplace_review_readback_state_v1
-     SET value = v_live
-   WHERE key IN ('plan_before', 'plan_after');
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || v_added) entry
+  ) WHERE key IN ('plan_before', 'plan_after');
 
   IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
         FROM public.ui_rpc_executor_privilege_plan_v1() p)
