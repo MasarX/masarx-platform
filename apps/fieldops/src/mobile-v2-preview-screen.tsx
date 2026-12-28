@@ -225,7 +225,10 @@ import {
   buildMobileV2LoaderReadbackScans,
   isMobileV2LoaderReadbackScanEntry,
 } from "./mobile-v2-loader-readback";
-import { createMobileV2LoaderBarcodeScanEntry } from "./mobile-v2-loader-scan-input";
+import {
+  createMobileV2LoaderBarcodeScanEntry,
+  createMobileV2LoaderScanIndex,
+} from "./mobile-v2-loader-scan-input";
 import {
   buildMobileV2StartLoaderSessionInput,
   type MobileV2ActiveLoaderSession,
@@ -647,6 +650,10 @@ import {
   type FieldOpsStrings,
 } from "./i18n";
 import { mobileV2RouteLoadScanFailureMessage } from "./mobile-route-load-refusal";
+import {
+  createFieldOpsScanLookup,
+  createFieldOpsScanPipeline,
+} from "./mobile-scan-pipeline";
 
 import { resolveRuntimeMobilePlatform } from "./mobile-shell-platform";
 import type { MobileScanEntryMode } from "./mobile-shell-scan-input";
@@ -1474,6 +1481,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [loaderScans, setLoaderScans] = React.useState<MobileV2LoaderScanEntry[]>(
     () => (isShowcase ? ([...MOBILE_V2_PREVIEW_LOADER_SCANS] as MobileV2LoaderScanEntry[]) : []),
   );
+  // Scanner-wedge events arrive faster than React can commit 200 individual
+  // renders. Keep duplicate detection in memory and use functional updates so
+  // every event is ordered without a disk/network operation in the hot path.
+  const loaderScanIndexRef = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    loaderScanIndexRef.current = new Set(createMobileV2LoaderScanIndex(loaderScans));
+  }, [loaderScans]);
   const [activeLoaderSession, setActiveLoaderSession] = React.useState<MobileV2ActiveLoaderSession | null>(null);
   const [loaderSessionMutating, setLoaderSessionMutating] = React.useState(false);
   const [loaderSessionErrorCode, setLoaderSessionErrorCode] = React.useState<MobileV2SessionMessageCode | null>(null);
@@ -2000,6 +2014,10 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [stopScanBusy, setStopScanBusy] = React.useState(false);
   const [stopScanStatus, setStopScanStatus] = React.useState<MobileV2StopParcelScanStatus | null>(null);
   const stopScanInFlight = React.useRef(false);
+  const stopScanPipelineRef = React.useRef<{
+    readonly key: string;
+    readonly pipeline: ReturnType<typeof createFieldOpsScanPipeline>;
+  } | null>(null);
   // #678: set while the sheet scans a pickup's parcels instead of the active stop's.
   const [stopScanPickup, setStopScanPickup] = React.useState<{
     readonly id: string;
@@ -2010,7 +2028,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     mode: MobileScanEntryMode,
     reasonCode?: string,
   ): Promise<void> => {
-    if (stopScanInFlight.current) return;
+    if (stopScanPickup !== null && stopScanInFlight.current) return;
     const copy = strings.stopScan;
     if (registeredDeviceId === null) {
       setStopScanStatus({ tone: "error", text: copy.needsDevice });
@@ -2036,6 +2054,85 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       setStopScanStatus({ tone: "error", text: copy.needsStop });
       return;
     }
+
+    // A stop scan is accepted synchronously into a tenant-bound in-memory
+    // index. Its RPC/readback and owner-scoped SQLite outbox write run from a
+    // deferred batch, so a scanner wedge can deliver a 200-label burst without
+    // waiting on disk or network for each key event.
+    if (pickup === null) {
+      const tenantId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id") ?? "";
+      // Query data can briefly retain the previous stop while navigation is
+      // settling. Fall back to the existing server path until the readback is
+      // for this active stop, never index stale parcels under a new task.
+      if (tenantId && liveStop.id === activeStopId) {
+        const pipelineKey = `${tenantId}:${activeStopId}:${activeStopTaskId}`;
+        if (stopScanPipelineRef.current?.key !== pipelineKey) {
+          const lookup = createFieldOpsScanLookup(
+            liveStop.parcels
+              .filter((parcel) => parcel.code.trim() !== "")
+              .map((parcel) => ({
+                tenantId,
+                barcode: parcel.code,
+                parcelId: parcel.id,
+                stopId: activeStopTaskId,
+              })),
+          );
+          stopScanPipelineRef.current = {
+            key: pipelineKey,
+            pipeline: createFieldOpsScanPipeline({
+              tenantId,
+              lookup,
+              initialBarcodes: liveStop.parcels.filter((parcel) => parcel.status === "scanned").map((parcel) => parcel.code),
+              persistence: {
+                persistBatch: async (events) => {
+                  if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(true);
+                  try {
+                    for (const event of events) {
+                      const eventArgs = event.payload.args as { readonly p_scan: Record<string, unknown> };
+                      const eventMode = event.payload.mode as MobileScanEntryMode;
+                      const outcome = await submitMobileV2StopParcelScan({
+                        args: eventArgs,
+                        record: recordStopParcelScanMutation.mutateAsync,
+                        refetchStop: stopDetailRpc.refetch,
+                        isRetryable: isRetryableRpcError,
+                      });
+                      emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode: eventMode });
+                      if (stopScanPipelineRef.current?.key === pipelineKey) {
+                        setStopScanStatus(
+                          outcome.kind === "confirmed"
+                            ? { tone: "success", text: copy.confirmed.replace("{code}", () => event.barcode) }
+                            : outcome.kind === "unconfirmed"
+                              ? { tone: "info", text: copy.notConfirmed }
+                              : outcome.kind === "queued"
+                                ? { tone: "info", text: copy.queued }
+                                : { tone: "error", text: copy.refused },
+                        );
+                      }
+                    }
+                  } finally {
+                    if (stopScanPipelineRef.current?.key === pipelineKey) setStopScanBusy(false);
+                  }
+                },
+              },
+            }),
+          };
+        }
+        const result = stopScanPipelineRef.current.pipeline.accept({
+          id: String(args.p_scan.idempotency_key ?? ""),
+          barcode,
+          payload: { args, mode },
+        });
+        if (result.kind === "unknown") {
+          setStopScanStatus({ tone: "error", text: copy.refused });
+        } else if (result.kind === "duplicate") {
+          setStopScanStatus({ tone: "info", text: copy.notConfirmed });
+        } else {
+          setStopScanBusy(true);
+        }
+        return;
+      }
+    }
+
     stopScanInFlight.current = true;
     setStopScanBusy(true);
     try {
@@ -2078,9 +2175,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     }
   }, [
     activeRouteDepartureOpsSessionId,
+    activeStopId,
     activeStopTaskId,
     ctx.locale,
+    liveStop.parcels,
     livePickups,
+    mobileRpc.policyContext,
     pickupsRpc.refetch,
     recordStopParcelScanMutation.mutateAsync,
     registeredDeviceId,
@@ -7085,6 +7185,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 barcode,
                 time: clock.format(new Date()),
                 existingScans: loaderScans,
+                scanIndex: loaderScanIndexRef.current,
                 action: effectiveAction,
                 mode: loaderMode,
               });
@@ -7104,10 +7205,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                 });
                 return;
               }
-              setLoaderScans([...loaderScans, draft.entry]);
+              loaderScanIndexRef.current.add(draft.entry.code.trim().toUpperCase());
+              setLoaderScans((current) => [...current, draft.entry]);
             }}
             onUndoLast={() => {
-              setLoaderScans(loaderScans.slice(0, -1));
+              setLoaderScans((current) => {
+                const next = current.slice(0, -1);
+                loaderScanIndexRef.current = new Set(createMobileV2LoaderScanIndex(next));
+                return next;
+              });
             }}
             onSubmit={() => {
               const effectiveAction = resolveEffectiveLoaderAction(loaderPolicy, loaderActionKey);
