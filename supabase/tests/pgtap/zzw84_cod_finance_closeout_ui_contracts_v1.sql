@@ -400,6 +400,8 @@ SELECT ok(
   'ops_admin can record COD remittance from shipment_action payment collection id'
 );
 RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT set_config('request.jwt.claims', '', true);
 
 SET LOCAL ROLE postgres;
 SELECT is(

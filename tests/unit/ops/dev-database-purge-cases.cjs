@@ -7,6 +7,8 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const repo = path.resolve(__dirname, '../../..');
+const databaseSizeConfig = require('../../../config/dev/database-size.json');
+const purgeConfig = databaseSizeConfig.purge;
 const cutoff = Number(process.argv[4]);
 
 function rehearse(root, scenario) {
@@ -117,11 +119,15 @@ CREATE TABLE original_rows AS TABLE public.audit_table_changes;
 
 function plan({ psql }, apply, extra = {}) {
   const params = {
-    stmt: '20s', apply, cutoff, row_overhead: 512, leaf_overhead: 1048576, scope_rows: 4096,
-    phase_limit: require('../../../config/dev/database-size.json').purge.maxPhaseReadings,
-    max_leaves: 64, work_mem: '4096kB', maintenance_work_mem: '16384kB', spill_limit: '32768kB',
+    stmt: '20s', apply, cutoff, row_overhead: purgeConfig.copyRowOverheadBytes,
+    leaf_overhead: purgeConfig.copyLeafOverheadBytes, scope_rows: purgeConfig.scopeRows,
+    phase_limit: purgeConfig.maxPhaseReadings,
+    max_leaves: purgeConfig.maxLeaves, work_mem: `${purgeConfig.workMemKiB}kB`,
+    maintenance_work_mem: `${purgeConfig.maintenanceWorkMemKiB}kB`,
+    spill_limit: `${purgeConfig.spillBytes / 1024}kB`,
     copy_limit: 8 * 2 ** 20, wal_bytes: 0, wal_insert_bytes: 0, wal_limit: 64 * 2 ** 20,
-    batch_rows: 128, batch_payload_limit: 8388608, spill_bytes: 33554432, cushion_bytes: 200000000,
+    batch_rows: purgeConfig.rewriteBatchRows, batch_payload_limit: purgeConfig.rewriteBatchPayloadBytes,
+    spill_bytes: purgeConfig.spillBytes, cushion_bytes: purgeConfig.reserveBytes,
     leaf_script: '/tmp/purge-leaves.sql', batch_script: '/tmp/purge-batches.sql', run_id: 1,
     ...extra,
   };

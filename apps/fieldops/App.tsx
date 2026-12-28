@@ -120,7 +120,8 @@ import { SignInScreen } from "./src/mobile-v2-sign-in-screen";
 import { useFieldOpsBootLocale } from "./src/mobile-boot-locale";
 import { getPublicConfigFromExpo, readExtraString, resolveExpoExtra, type ExpoExtra } from "./src/mobile-public-config";
 import { createFieldOpsStorage } from "./src/mobile-storage";
-import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, flushPendingPushTokenClear, rememberStoredPushToken, runFieldOpsLocalSignOut, runFieldOpsRevokedSessionCleanup } from "./src/mobile-sign-out";
+import { isFieldOpsAuthOfflineReady, loadFieldOpsBootState } from "./src/mobile-boot-state";
+import { STORAGE_KEYS, clearOrQueuePushTokenOnSignOut, clearStoredDeviceState, runFieldOpsLocalSignOut } from "./src/mobile-sign-out";
 import { deleteTemporaryCameraPhoto } from "./src/mobile-camera-cleanup";
 import { StopAddressActions } from "./src/mobile-address-actions-controls";
 import { normalizeMobileAttestationPolicy } from "./src/mobile-attestation-policy";
@@ -1508,7 +1509,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const queryClient = useQueryClient();
   const safeAreaInsets = useSafeAreaInsets();
 
-  const revokedCleanupRef = React.useRef<() => Promise<void>>(async () => undefined);
   const client = React.useMemo(
     () =>
       createMobileClient({
@@ -1516,7 +1516,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         supabaseAnonKey: publicConfig.supabaseAnonKey,
         storage,
         onRequestTrace: logMobileRequestTrace,
-        onSessionRevoked: () => revokedCleanupRef.current(),
         onRequestFailure: (context) => {
           addMobileNetworkFailureBreadcrumb(context);
           const { method, url, status, statusText, correlationId, traceparent, error } = context;
@@ -1639,15 +1638,6 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         : createNativeKeyValueStore(offlineStoreScope, prepareStores),
     [offlineStoreScope, prepareStores]
   );
-  revokedCleanupRef.current = async () => {
-    await runFieldOpsRevokedSessionCleanup({
-      hasOfflineScope: Boolean(offlineStoreScope),
-      outboxStore,
-      cacheStore,
-      storage,
-      clearQueryCache: () => queryClient.clear(),
-    });
-  };
 
   const outboxInitQuery = useQuery({
     queryKey: ["outbox", "init", offlineScopeKey],
@@ -1843,8 +1833,14 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
     [authorizedThemeScope, devicePolicyQuery.data]
   );
 
+  const authOfflineReady = isFieldOpsAuthOfflineReady({
+    authReady: auth.ready,
+    hasSession: Boolean(auth.session),
+    offlineScopeBound,
+  });
+
   return (
-    <MobileThemeBoot cacheStore={cacheStore} cacheReady={authorizedThemeScope && cacheInitQuery.isSuccess} displayPolicy={displayPolicy}>
+    <MobileThemeBoot cacheStore={cacheStore} cacheReady={authOfflineReady && authorizedThemeScope && cacheInitQuery.isSuccess} displayPolicy={displayPolicy}>
       {({ selectedThemeMode, themeTokens, appliedTheme }) => {
       if (!auth.ready || bootLocale === null) {
         return (
@@ -2092,6 +2088,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   }, [syncScheduler]);
 
   const { me } = ctx;
+  const offlineScopeKey = React.useMemo(() => JSON.stringify([
+    sessionUserId,
+    readContextId(buildPolicyContextFromMe(me), "organization_id"),
+  ]), [me, sessionUserId]);
   React.useEffect(() => {
     const userRecord = asRecord(me?.user);
     const userIdRaw = userRecord.id;
@@ -2446,101 +2446,39 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     staleTime: MOBILE_SYNC_POLICY_STALE_TIME_MS,
   });
 
-  const diagnosticsToggleQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.diagnosticsEnabled],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.diagnosticsEnabled);
-      return typeof value === "boolean" ? value : null;
-    },
+  // Keep local preferences in one observer so boot performs one state update
+  // after storage is ready instead of one update per preference.
+  const bootStateQuery = useQuery({
+    queryKey: ["kv", "boot-state", offlineScopeKey],
+    queryFn: () => loadFieldOpsBootState(cacheStore),
     enabled: cacheInitSuccess,
     staleTime: Infinity,
   });
-
-  const visibilityModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.visibilityMode],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.visibilityMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-
-  const routeViewQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.routeView],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.routeView);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const scanInputModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.scanInputMode],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.scanInputMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const platformOverrideQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.platformOverride],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.platformOverride);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-
-  const simulatedSpeedQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.simulatedSpeedKph],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.simulatedSpeedKph);
-      return normalizeSpeedKph(value);
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const simulatedOfflineQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.simulatedOffline],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.simulatedOffline);
-      return typeof value === "boolean" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const localeModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.localeMode],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.localeMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const directionModeQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.directionMode],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.directionMode);
-      return typeof value === "string" ? value : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
-  const activeOpsSessionQuery = useQuery({
-    queryKey: ["kv", "get", KV_KEYS.activeOpsSession],
-    queryFn: async () => {
-      const value = await cacheStore.get(KV_KEYS.activeOpsSession);
-      return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-    },
-    enabled: cacheInitSuccess,
-    staleTime: Infinity,
-  });
+  const bootState = bootStateQuery.data;
+  const diagnosticsToggle = typeof bootState?.diagnostics_enabled_v1 === "boolean"
+    ? bootState.diagnostics_enabled_v1 : null;
+  const visibilityMode = typeof bootState?.visibility_mode_v1 === "string"
+    ? bootState.visibility_mode_v1 : null;
+  const routeView = typeof bootState?.route_view_v1 === "string"
+    ? bootState.route_view_v1 : null;
+  const scanInputMode = typeof bootState?.scan_input_mode_v1 === "string"
+    ? bootState.scan_input_mode_v1 : null;
+  const platformOverride = typeof bootState?.platform_override_v1 === "string"
+    ? bootState.platform_override_v1 : null;
+  const simulatedSpeed = normalizeSpeedKph(bootState?.simulated_speed_kph_v1);
+  const simulatedOffline = typeof bootState?.simulated_offline_v1 === "boolean"
+    ? bootState.simulated_offline_v1 : null;
+  const localeMode = typeof bootState?.locale_mode_v1 === "string"
+    ? bootState.locale_mode_v1 : null;
+  // Preserve the query-shaped read contract while keeping all preference reads in one observer.
+  const localeModeQuery = React.useMemo(() => ({ data: localeMode }), [localeMode]);
+  const directionMode = typeof bootState?.direction_mode_v1 === "string"
+    ? bootState.direction_mode_v1 : null;
+  const activeOpsSession = bootState?.fieldops_active_ops_session_v1 &&
+    typeof bootState.fieldops_active_ops_session_v1 === "object"
+    ? bootState.fieldops_active_ops_session_v1 as Record<string, unknown> : null;
   const activeDriverShift = React.useMemo(() => {
-    const value = activeOpsSessionQuery.data;
+    const value = activeOpsSession;
     if (!value) return null;
     const opsSessionId = coerceValueText(value.opsSessionId);
     if (!opsSessionId) return null;
@@ -2550,7 +2488,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       openedAt: coerceValueText(value.openedAt) ?? null,
       branchId: coerceValueText(value.branchId),
     };
-  }, [activeOpsSessionQuery.data]);
+  }, [activeOpsSession]);
 
   const diagnosticsPolicy = React.useMemo<MobileDiagnosticsPolicy>(
     () => normalizeMobileDiagnosticsPolicy(asRecord(diagnosticsPolicyQuery.data).value ?? null),
@@ -2561,10 +2499,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const diagnosticsEnabled = React.useMemo(() => {
     if (!diagnosticsPolicy.enabled) return false;
     if (diagnosticsAllowToggle) {
-      return diagnosticsToggleQuery.data ?? diagnosticsDefaultOn;
+      return diagnosticsToggle ?? diagnosticsDefaultOn;
     }
     return diagnosticsDefaultOn;
-  }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggleQuery.data]);
+  }, [diagnosticsAllowToggle, diagnosticsDefaultOn, diagnosticsPolicy.enabled, diagnosticsToggle]);
   const mobileSyncPolicy = React.useMemo(
     () => normalizeMobileSyncPolicyRow(mobileSyncPolicyQuery.data),
     [mobileSyncPolicyQuery.data]
@@ -2574,7 +2512,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       resolveConnectivitySnapshot({
         networkOnline: network.online,
         diagnosticsEnabled,
-        simulatedOffline: simulatedOfflineQuery.data,
+        simulatedOffline: simulatedOffline,
         outboxPendingCount: outboxCount,
         lastSyncSuccessAt,
         syncErrorCount,
@@ -2584,7 +2522,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [
       diagnosticsEnabled,
       network.online,
-      simulatedOfflineQuery.data,
+      simulatedOffline,
       outboxCount,
       lastSyncSuccessAt,
       syncErrorCount,
@@ -2613,11 +2551,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const selectedDirectionMode = React.useMemo<MobileDirectionMode>(
     () =>
       resolveEffectiveDirection({
-        storedValue: directionModeQuery.data,
+        storedValue: directionMode,
         locale: selectedLocaleMode,
         policy: displayPolicy,
       }),
-    [directionModeQuery.data, displayPolicy, selectedLocaleMode]
+    [directionMode, displayPolicy, selectedLocaleMode]
   );
   const styles = useFieldOpsStyles();
   const { setMode: setThemeMode } = useTheme();
@@ -2667,17 +2605,17 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   );
 
   const selectedVisibilityMode = React.useMemo(() => {
-    const candidate = visibilityModeQuery.data;
+    const candidate = visibilityMode;
     const allowedCandidate =
       typeof candidate === "string"
         ? visibilityPolicy.allowedVisibility.find((value) => value === candidate)
         : undefined;
     if (allowedCandidate) return allowedCandidate;
     return visibilityPolicy.defaultVisibility;
-  }, [visibilityModeQuery.data, visibilityPolicy.allowedVisibility, visibilityPolicy.defaultVisibility]);
+  }, [visibilityMode, visibilityPolicy.allowedVisibility, visibilityPolicy.defaultVisibility]);
 
   const selectedRouteView = React.useMemo<"list" | "orders_map">(() => {
-    const candidate = routeViewQuery.data;
+    const candidate = routeView;
     if (
       (candidate === "list" || candidate === "orders_map") &&
       mapPolicy.routeViews.includes(candidate)
@@ -2685,7 +2623,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       return candidate;
     }
     return mapPolicy.defaultRouteView;
-  }, [mapPolicy.defaultRouteView, mapPolicy.routeViews, routeViewQuery.data]);
+  }, [mapPolicy.defaultRouteView, mapPolicy.routeViews, routeView]);
   const runtimeMobilePlatform = React.useMemo<MobilePlatform>(
     () => resolveRuntimeMobilePlatform(Platform.OS),
     []
@@ -2697,10 +2635,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   const selectedPlatformOverride = React.useMemo(
     () =>
       resolveNormalizedPlatformOverride({
-        storedOverride: platformOverrideQuery.data,
+        storedOverride: platformOverride,
         allowedPlatforms: allowedMobilePlatforms,
       }),
-    [allowedMobilePlatforms, platformOverrideQuery.data]
+    [allowedMobilePlatforms, platformOverride]
   );
   const effectiveMobilePlatform = React.useMemo<MobilePlatform>(
     () =>
@@ -2712,11 +2650,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     [devicePolicy, diagnosticsEnabled, runtimeMobilePlatform, selectedPlatformOverride]
   );
   const effectiveSpeedKph = React.useMemo(() => {
-    if (diagnosticsEnabled && simulatedSpeedQuery.data != null) {
-      return simulatedSpeedQuery.data;
+    if (diagnosticsEnabled && simulatedSpeed != null) {
+      return simulatedSpeed;
     }
     return observedSpeedKph;
-  }, [diagnosticsEnabled, observedSpeedKph, simulatedSpeedQuery.data]);
+  }, [diagnosticsEnabled, observedSpeedKph, simulatedSpeed]);
   const drivingSafetyState = React.useMemo(
     () =>
       computeDrivingSafetyState({
@@ -2794,18 +2732,18 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     setSelectedResourceTitle(null);
   }, [drivingModeLocked, selectedResourceId]);
   React.useEffect(() => {
-    const storedOverride = platformOverrideQuery.data;
+    const storedOverride = platformOverride;
     if (storedOverride == null) return;
     if (selectedPlatformOverride) return;
     cacheStore
       .remove(KV_KEYS.platformOverride)
       .then(() => {
-        queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.platformOverride] });
+        queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
       })
       .catch((error) => {
         logDebugFailure("failed to clear stale platform override", error);
       });
-  }, [cacheStore, platformOverrideQuery.data, queryClient, selectedPlatformOverride]);
+  }, [cacheStore, platformOverride, queryClient, selectedPlatformOverride]);
 
   const mobileAttestationPolicy = React.useMemo(
     () => normalizeMobileAttestationPolicy(asRecord(mobileAttestationPolicyQuery.data).value ?? null),
@@ -2987,11 +2925,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   });
 
   React.useEffect(() => {
-    if (!effectiveOnline || !me?.user?.id) return;
-    void flushPendingPushTokenClear(storage, async (fn, args) => await client.rpc(fn as any, args as any)).catch(() => undefined);
-  }, [client, effectiveOnline, me?.user?.id, storage]);
-
-  React.useEffect(() => {
     if (!effectiveOnline) {
       failedPushTokenRef.current = null;
       return;
@@ -3016,7 +2949,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       .mutateAsync({ pushToken: tokenToSync, reason: "push_token_sync" })
       .then((nextDeviceId) => {
         if (!nextDeviceId) return;
-        void rememberStoredPushToken(storage, tokenToSync).catch(() => undefined);
         syncedPushTokenRef.current = tokenToSync;
         failedPushTokenRef.current = null;
       })
@@ -4785,6 +4717,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     async (events: Array<Record<string, unknown>>) => {
       if (!outboxInitSuccess) return;
       if (!events.length) return;
+
       const safeEvents = sanitizeMobileUiEventsForEnqueue(events);
       if (!safeEvents.length) return;
 
@@ -4979,7 +4912,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         openedAt,
         branchId: driverBranchId,
       });
-      queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.activeOpsSession] });
+      queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
     }).catch((error) => {
       Alert.alert(strings.more.driverShift, formatMobileV2UserError(error, strings.more.shiftStartFailed, strings.routeReadAccess.title));
     });
@@ -4989,7 +4922,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     void withDriverShiftLock(async () => {
       if (!activeDriverShift?.opsSessionId) {
         await cacheStore.remove(KV_KEYS.activeOpsSession);
-        queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.activeOpsSession] });
+        queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
         return;
       }
       if (!effectiveOnline) {
@@ -5012,7 +4945,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       });
       if (result.error) throw result.error;
       await cacheStore.remove(KV_KEYS.activeOpsSession);
-      queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.activeOpsSession] });
+      queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
     }).catch((error) => {
       Alert.alert(strings.more.driverShift, formatMobileV2UserError(error, strings.more.shiftEndFailed, strings.routeReadAccess.title));
     });
@@ -5034,7 +4967,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       composerCaptureEpoch.current += 1;
       await pendingEvidence.invalidate();
       await runFieldOpsLocalSignOut({
-        clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any)),
         clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
         signOutLocal: () => client.auth.signOut({ scope: "local" }),
         afterClear: () => replaceEvidenceManagerAfterClear(async () => {
@@ -6398,9 +6330,9 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                             onPress={() => {
                               void (async () => {
                                 try {
-                                  if (routeViewQuery.data === mode) return;
+                                  if (routeView === mode) return;
                                   await cacheStore.set(KV_KEYS.routeView, mode);
-                                  queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.routeView] });
+                                  queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
                                 } catch {
                                   Alert.alert("Unable to update view", "Could not save the selected route view. Try again.");
                                 }
@@ -6530,7 +6462,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               buildAttestationEnvelope={buildAttestationEnvelope}
               effectivePlatform={effectiveMobilePlatform}
               drivingModeLocked={drivingModeLocked}
-              storedScanInputMode={scanInputModeQuery.data}
+              storedScanInputMode={scanInputMode}
               online={effectiveOnline}
               syncing={syncMutation.isPending}
               scanContext={scanContext}
@@ -6540,7 +6472,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               onClearContext={() => setScanContext(null)}
               onSetScanInputMode={async (next) => {
                 await cacheStore.set(KV_KEYS.scanInputMode, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.scanInputMode] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
             />
           ) : activeScreen === "location" ? (
@@ -6584,14 +6516,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               diagnosticsEnabled={diagnosticsEnabled}
               diagnosticsAllowToggle={diagnosticsAllowToggle}
               diagnosticsDefaultOn={diagnosticsDefaultOn}
-              simulatedOffline={simulatedOfflineQuery.data}
+              simulatedOffline={simulatedOffline}
               selectedVisibilityMode={selectedVisibilityMode}
               selectedRouteView={selectedRouteView}
               visibilityPolicy={visibilityPolicy}
               mapPolicy={mapPolicy}
               driverSafetyPolicy={driverSafetyPolicy}
               drivingSafetyState={drivingSafetyState}
-              simulatedSpeedKph={simulatedSpeedQuery.data}
+              simulatedSpeedKph={simulatedSpeed}
               uxSafetyPolicy={uxSafetyPolicy}
               communicationPolicy={communicationPolicy}
               addressPolicy={addressPolicy}
@@ -6611,16 +6543,16 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               isMutatingDriverShift={isMutatingDriverShift}
               onSetDiagnostics={async (next) => {
                 await cacheStore.set(KV_KEYS.diagnosticsEnabled, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.diagnosticsEnabled] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSync={() => requestSync()}
               onSetVisibilityMode={async (next) => {
                 await cacheStore.set(KV_KEYS.visibilityMode, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.visibilityMode] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetRouteView={async (next) => {
                 await cacheStore.set(KV_KEYS.routeView, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.routeView] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetPlatformOverride={async (next) => {
                 if (next == null) {
@@ -6628,7 +6560,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 } else {
                   await cacheStore.set(KV_KEYS.platformOverride, next);
                 }
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.platformOverride] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetSimulatedOffline={async (next) => {
                 if (next == null) {
@@ -6636,7 +6568,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 } else {
                   await cacheStore.set(KV_KEYS.simulatedOffline, next);
                 }
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.simulatedOffline] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetSimulatedSpeed={async (next) => {
                 if (next == null) {
@@ -6645,16 +6577,16 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   await cacheStore.set(KV_KEYS.simulatedSpeedKph, next);
                 }
                 queryClient.invalidateQueries({
-                  queryKey: ["kv", "get", KV_KEYS.simulatedSpeedKph],
+                  queryKey: ["kv", "boot-state", offlineScopeKey],
                 });
               }}
               onSetLocaleMode={async (next) => {
                 await cacheStore.set(KV_KEYS.localeMode, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.localeMode] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetDirectionMode={async (next) => {
                 await cacheStore.set(KV_KEYS.directionMode, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.directionMode] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onSetThemeMode={async (next) => { await setThemeMode(next); }}
               onOpenModule={(key) => {
@@ -6673,7 +6605,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               outboxCount={outboxCount}
               diagnosticsEnabled={diagnosticsEnabled}
               allowUserToggle={diagnosticsAllowToggle}
-              toggleValue={diagnosticsToggleQuery.data ?? null}
+              toggleValue={diagnosticsToggle ?? null}
               defaultOn={diagnosticsDefaultOn}
               policyRow={diagnosticsPolicyQuery.data}
               cacheStore={cacheStore}
@@ -6681,7 +6613,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               storage={storage}
               onToggle={async (next) => {
                 await cacheStore.set(KV_KEYS.diagnosticsEnabled, next);
-                queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.diagnosticsEnabled] });
+                queryClient.invalidateQueries({ queryKey: ["kv", "boot-state", offlineScopeKey] });
               }}
               onClearLocal={async () => {
                 financialAdmission.current += 1;
@@ -6704,6 +6636,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                   clearStoredState: () => clearStoredDeviceState(storage),
                   clearQueryCache: () => queryClient.clear(),
                 });
+                setMobileCrashReportingUser(null);
+                try {
+                  await clearMobileTelemetryEvents();
+                } catch (error) {
+                  logDebugFailure("failed to clear telemetry during diagnostics clear", error);
+                }
+                await clearStoredDeviceState(storage);
+                queryClient.clear();
               }}
               onRetryDeviceRegistration={() => registerDeviceMutation.mutate(undefined)}
             />
@@ -9403,6 +9343,8 @@ function RouteSurfaceDetailExtensions({
         }
       })();
   }, [
+    coordinates?.latitude,
+    coordinates?.longitude,
     navigationProvider,
     navigationUrl,
     openExternalAndLog,
@@ -9453,7 +9395,7 @@ function RouteSurfaceDetailExtensions({
         }
       })();
     },
-    [openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
+    [customerName, openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
   );
   const contactChannels = ["call", "sms", "whatsapp"] as const;
 

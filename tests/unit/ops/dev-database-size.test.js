@@ -47,7 +47,11 @@ test('the size configuration is valid, warns before it fails and stays below the
   expect(config.disk.failRatio).toBeLessThan(config.disk.readOnlyRatio);
   expect(size.configValue(config, 'quotaBytes') * config.failRatio).toBe(450_000_000);
   expect(size.configValue(config, 'purge.rewriteBatchRows')).toBe(config.purge.rewriteBatchRows);
-  expect(config.purge.scopeRows).toBe(8192);
+  // The latest guarded DEV preview observed 8,193 subject events. Keep one
+  // bounded step of headroom for the synthetic fixture ledger without making
+  // the scope discovery unbounded.
+  expect(config.purge.scopeRows).toBe(16384);
+  expect(config.purge.scopeRows).toBeGreaterThan(8193);
   expect(config.purge.spillBytes).toBe(config.purge.scopeRows * 8192);
   expect(() => size.configValue(config, 'purge')).toThrow('unknown configuration path');
   expect(() => size.loadConfig(JSON.stringify({ ...config, warnRatio: 0.95 }))).toThrow('invalid');

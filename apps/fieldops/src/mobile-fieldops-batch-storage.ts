@@ -66,7 +66,7 @@ function normalizeRecord(record: MobileV2BatchRecord): MobileV2BatchRecord {
 }
 
 function normalizeRecords(records: ReadonlyArray<MobileV2BatchRecord>): ReadonlyArray<MobileV2BatchRecord> {
-  if (records.length > MAX_BATCH_RECORDS) throw new Error(`FieldOps batch exceeds ${MAX_BATCH_RECORDS} records.`);
+  if (records.length > MAX_BATCH_RECORDS) throw new Error("FieldOps batch exceeds the maximum record count.");
   const ids = new Set<string>();
   const idempotencyKeys = new Set<string>();
   return records.map((record) => {

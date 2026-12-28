@@ -45,6 +45,8 @@ DECLARE
   v_org uuid := gen_random_uuid();
   v_branch uuid := gen_random_uuid();
   v_user uuid := gen_random_uuid();
+  -- Somebody else than the person who decides.
+  v_driver uuid := gen_random_uuid();
   v_task_type uuid := gen_random_uuid();
   v_manager_task_type uuid := gen_random_uuid();
   v_open_batch uuid := gen_random_uuid();
@@ -135,8 +137,8 @@ BEGIN
     version
   )
   VALUES
-    (v_open_batch, v_org, 'cod', 'driver_shift', v_branch, 'driver', v_user, 'open', 1),
-    (v_approved_batch, v_org, 'cod', 'driver_shift', v_branch, 'driver', v_user, 'approved', 1);
+    (v_open_batch, v_org, 'cod', 'driver_shift', v_branch, 'driver', v_driver, 'open', 1),
+    (v_approved_batch, v_org, 'cod', 'driver_shift', v_branch, 'driver', v_driver, 'approved', 1);
 
   INSERT INTO public.tasks (
     id,

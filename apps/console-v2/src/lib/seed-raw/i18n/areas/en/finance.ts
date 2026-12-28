@@ -608,6 +608,7 @@ const messages = {
       transitionRunning: 'Settlement transition is already running.',
       approvalRunning: 'Settlement approval is already running.',
       approveNotAllowed: 'This settlement status does not allow approval.',
+      ownSettlement: 'This settlement is about you. Somebody else has to decide it.',
       rejectionRunning: 'Settlement rejection is already running.',
       rejectNotAllowed: 'This settlement status does not allow rejection.',
     },
