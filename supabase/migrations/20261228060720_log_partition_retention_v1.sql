@@ -5,6 +5,8 @@
 -- * archive_old_partitions drops an old partition of these logs, of the table audit and of the settings resolutions. Until now it moved
 --   it to the schema archive, which nothing reads. The purge has emptied the partitions of the first five by then. A settings
 --   resolution stays for 12 months as before, because the list of decisions shows it.
+-- * log_settings_resolution leaves out the recipient of a message reply and the content of a task, such as the contact of a sign-up.
+--   The row still says which setting was chosen and why.
 -- * tenant_erase_logs_v1 deletes the settings resolutions, provider health records and archived log rows of an organization.
 --   tenant_lifecycle_change_v1 calls it after the other steps of an erasure.
 --
@@ -90,6 +92,69 @@ $$;
 UPDATE public.partitioning_config SET retention_months = 3, config = COALESCE(config, '{}') || '{"retention_policy": "delete"}'
 WHERE table_name IN ('api_call_log', 'webhook_log', 'ops_alerts', 'provider_health_logs', 'audit_table_changes');
 UPDATE public.partitioning_config SET config = COALESCE(config, '{}') || '{"retention_policy": "delete"}' WHERE table_name = 'settings_resolution_log';
+
+CREATE OR REPLACE FUNCTION public.log_settings_resolution(p_organization_id uuid, p_category text, p_winning_scope_type text, p_winning_scope_id uuid, p_winning_settings_id uuid, p_winning_settings_version_id uuid, p_winning_version integer, p_scope_path jsonb DEFAULT '[]'::jsonb, p_inputs jsonb DEFAULT '{}'::jsonb, p_merge_notes jsonb DEFAULT NULL::jsonb)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_id UUID := gen_random_uuid();
+  v_hash_parent RECORD;
+  v_remainder INT;
+  v_partition_base TEXT;
+  v_expected_partition TEXT;
+  v_missing BOOLEAN := FALSE;
+BEGIN
+  -- Ensure the current-month partition exists for every HASH parent (future-proof for modulus expansion).
+  v_partition_base := public.generate_partition_name_range_monthly('settings_resolution_log', now());
+
+  FOR v_hash_parent IN
+    SELECT c.relname
+    FROM pg_class c
+    JOIN pg_inherits i ON i.inhrelid = c.oid
+    JOIN pg_class p ON p.oid = i.inhparent
+    WHERE p.relname = 'settings_resolution_log'
+      AND c.relkind = 'r'
+    ORDER BY c.relname
+  LOOP
+    SELECT COALESCE(NULLIF(regexp_replace(v_hash_parent.relname, '.*_p([0-9]+)$', '\1'),''), '0')::int
+      INTO v_remainder;
+
+    v_expected_partition := v_partition_base;
+    IF v_remainder > 0 THEN
+      v_expected_partition := format('%s_p%s', v_expected_partition, v_remainder);
+    END IF;
+
+    IF to_regclass('public.' || v_expected_partition) IS NULL THEN
+      v_missing := TRUE;
+      EXIT;
+    END IF;
+  END LOOP;
+
+  IF v_missing THEN
+    PERFORM public.create_next_partitions();
+  END IF;
+
+  INSERT INTO public.settings_resolution_log(
+    id, organization_id, category, scope_path,
+    winning_scope_type, winning_scope_id,
+    winning_settings_id, winning_settings_version_id, winning_version,
+    merge_notes, inputs, resolved_at, created_at
+  ) VALUES (
+    v_id, p_organization_id, p_category, COALESCE(p_scope_path, '[]'::jsonb),
+    p_winning_scope_type, p_winning_scope_id,
+    p_winning_settings_id, p_winning_settings_version_id, p_winning_version,
+    p_merge_notes,
+    -- The recipient of a reply and the content for a task play no part in the choice of a setting, so this log does not keep them.
+    CASE WHEN jsonb_typeof(p_inputs) = 'object' THEN (p_inputs - 'recipient') #- '{context,binding_payload}' ELSE p_inputs END,
+    now(), now()
+  );
+
+  RETURN v_id;
+END;
+$function$;
 
 CREATE FUNCTION public.tenant_erase_logs_v1(p_organization_id uuid, p_batch integer DEFAULT 5000)
  RETURNS boolean
