@@ -108,3 +108,18 @@ export function clearExternalIntakeSourceToken(target: ExternalIntakeTokenTarget
   if (!storage) return;
   storage.removeItem(storageKey(target));
 }
+
+export function clearAllExternalIntakeSourceTokens(): void {
+  const storage = browserSessionStorage();
+  if (!storage) return;
+  try {
+    for (let index = storage.length - 1; index >= 0; index -= 1) {
+      const key = storage.key(index);
+      if (key?.startsWith(`${STORAGE_PREFIX}.`)) {
+        storage.removeItem(key);
+      }
+    }
+  } catch {
+    // Sign-out and tenant switching must still complete if storage access throws.
+  }
+}

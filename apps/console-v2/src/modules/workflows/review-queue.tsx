@@ -1982,7 +1982,7 @@ export function ReviewQueueModule() {
     }
     acts.push({
       label: t('workflowReviewQueue.reviewQueueModule.openInNewTab'),
-            onPick: () => window.open(`/workflows/review-queue?focus=${encodeURIComponent(taskRow.id)}`, '_blank'),
+            onPick: () => window.open(`/workflows/review-queue?focus=${encodeURIComponent(taskRow.id)}`, '_blank', 'noopener,noreferrer'),
     });
     modal.open({
       title: taskDisplayRef(taskRow),
