@@ -64,6 +64,10 @@ function injectPublicConfig(root, surface) {
     const origin = process.env.CONSOLE_V2_TARGET_ORIGIN?.trim();
     if (!/^https:\/\/[^\s/]+$/.test(origin ?? '')) fail('is missing the target Console V2 origin');
     replacements.push(['https://console-v2-runtime.invalid', origin.replace(/\/$/, '')]);
+    const mapTileOrigins = process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS?.trim() ?? '';
+    const trustedExternalDataOrigins = process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS?.trim() ?? '';
+    replacements.push(['https://map-tile-runtime.invalid', mapTileOrigins]);
+    replacements.push(['https://trusted-data-runtime.invalid', trustedExternalDataOrigins]);
   }
   if (surface === 'landing') {
     const site = process.env.LANDING_SITE_URL?.trim();
@@ -167,6 +171,20 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     config.assets = { ...config.assets, directory: output };
     config.vars = { ...config.vars, DEV_ORIGIN: origin };
     if (process.env.NEXT_PUBLIC_SUPABASE_URL) config.vars.SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
+    if (process.env.DEPLOY_ENV === 'stg') {
+      // The immutable build contains the DEV FieldOps export so it can be promoted once.
+      // Staging materialization must remove that DEV-only surface and its routing rules.
+      rmSync(join(output, 'fieldops'), { recursive: true, force: true });
+      delete config.vars.FIELDOPS_BASE_PATH;
+      if (Array.isArray(config.assets.run_worker_first)) {
+        config.assets.run_worker_first = config.assets.run_worker_first.filter(rule => !String(rule).startsWith('!/fieldops/'));
+      }
+      const headersFile = join(output, '_headers');
+      if (existsSync(headersFile)) {
+        const headers = readFileSync(headersFile, 'utf8');
+        writeFileSync(headersFile, headers.replace(/\n\n\/fieldops\/\*\n[\s\S]*$/, '\n'));
+      }
+    }
     injectPublicConfig(output, surface);
     writeFileSync(join(process.env.RUNNER_TEMP || '/tmp', 'console-v2-wrangler.json'), JSON.stringify(config));
   }

@@ -65,6 +65,7 @@ test('uploads only the encrypted archive after a successful rehearsal called by 
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
+  expect(job.env).toEqual({ DEPLOY_ENV: 'stg' });
   expect(job.if).toBe("github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')");
   expect(workflow.on.workflow_call.inputs).toEqual({
     expected_sha: { type: 'string', required: true },
@@ -76,6 +77,7 @@ test('uploads only the encrypted archive after a successful rehearsal called by 
   });
   expect(job.steps.at(-5)).toMatchObject({
     if: "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+    env: { DEPLOY_ENV: 'stg' },
     run: 'node scripts/deploy/apply-guard.cjs',
   });
   expect(job.steps.at(-4)).toMatchObject({

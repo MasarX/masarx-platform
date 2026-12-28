@@ -47,6 +47,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
+          DEPLOY_ENV: stg
         run: node scripts/deploy/apply-guard.cjs
       - name: Verify the staging database admitted to this run
         env:

@@ -93,6 +93,8 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   expect(buildRun).toContain('images_manifest_sha256');
   expect(buildRun).toContain("archive: 'builds/fieldops.aab'");
   expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json release-manifest.json build-manifest.json builds/*');
+  expect(buildRun).toContain('(cd \"$RUNNER_TEMP/release-inputs/mobile\" && sha256sum --check --strict --status SHA256SUMS)');
+  expect(buildRun).not.toContain('sha256sum --check --strict --status \"$RUNNER_TEMP/release-inputs/mobile/SHA256SUMS\"');
   expect(buildRun).toContain('tar --sort=name --mtime=');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
 

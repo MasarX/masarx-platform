@@ -1360,6 +1360,8 @@ jobs:
           CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
+          NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - name: Clean up stale DEV dispatcher fixtures
         env:
@@ -1454,6 +1456,8 @@ jobs:
           CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
+          NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - *console-v2-chromium
       - *console-v2-deploy

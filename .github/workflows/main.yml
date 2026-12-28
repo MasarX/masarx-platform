@@ -158,7 +158,7 @@ jobs:
           cp "$RUNNER_TEMP/release-inputs/images/images-manifest.json" "$RUNNER_TEMP/release/images-manifest.json"
           test -s "$RUNNER_TEMP/release-inputs/mobile/receipt.json"
           test -s "$RUNNER_TEMP/release-inputs/mobile/SHA256SUMS"
-          sha256sum --check --strict --status "$RUNNER_TEMP/release-inputs/mobile/SHA256SUMS"
+          (cd "$RUNNER_TEMP/release-inputs/mobile" && sha256sum --check --strict --status SHA256SUMS)
           mobile_aab=$(find "$RUNNER_TEMP/release-inputs/mobile" -type f -name fieldops.aab -print -quit)
           test -n "$mobile_aab" && test -s "$mobile_aab"
           mobile_aab_sha256=$(sha256sum "$mobile_aab" | cut -d' ' -f1)
@@ -194,6 +194,8 @@ jobs:
             GITHUB_REF=refs/heads/main \
             VITE_USE_SEED=false VITE_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
             VITE_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            NEXT_PUBLIC_UI_MAP_TILE_ORIGINS="https://map-tile-runtime.invalid" \
+            NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS="https://trusted-data-runtime.invalid" \
             SUPABASE_PROJECT_REF="$(printf '%s' "$NEXT_PUBLIC_SUPABASE_URL" | sed -nE 's#https://([a-z]{20})\.supabase\.co/?#\1#p')" \
             node scripts/deploy/console-v2-dev.mjs build
           mkdir -p "$RUNNER_TEMP/release/console-v2-build/dist"

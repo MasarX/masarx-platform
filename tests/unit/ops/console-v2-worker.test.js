@@ -1076,6 +1076,9 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
   expect(stage.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
+  const materialize = stage.steps.find(step => step.name === 'Materialize the verified immutable Console V2 staging build');
+  expect(materialize.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}');
+  expect(materialize.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
   expect(stage.steps.some(step => step.name === 'Download the immutable Console V2 staging build outputs')).toBe(true);
@@ -1094,6 +1097,12 @@ test('the staging job runs the verified DEV publishing and readout steps with st
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
   });
   expect(jobs.summary.needs).toContain('console-v2-stg');
+  const releaseBuild = readFileSync(resolve(__dirname, '../../../scripts/deploy/release-build.cjs'), 'utf8');
+  expect(releaseBuild).toContain("if (process.env.DEPLOY_ENV === 'stg')");
+  expect(releaseBuild).toContain("rmSync(join(output, 'fieldops')");
+  expect(releaseBuild).toContain("delete config.vars.FIELDOPS_BASE_PATH");
+  expect(releaseBuild).toContain("map-tile-runtime.invalid");
+  expect(releaseBuild).toContain("trusted-data-runtime.invalid");
 });
 
 test('loads the dispatcher fixture graph with native Node ESM', () => {

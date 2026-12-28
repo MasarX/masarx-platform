@@ -710,6 +710,12 @@ unzip() { printf 'unpacked\n'; }
       .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   });
 
+  test('binds database evidence to the actual pull request rerun attempt', () => {
+    const evidence = workflow.jobs['ci-gate'].steps.find(step => step.id === 'evidence');
+    expect(evidence.run).toContain("process.env.DATABASE_REQUESTED !== 'true' ? '1' : attempt");
+    expect(evidence.run).toContain('Database evidence is produced on every affected PR rerun');
+  });
+
   test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
     expect(workflow.on.workflow_dispatch.inputs.suites).toMatchObject({
       type: 'choice', options: ['all', 'pgtap'], default: 'all',
