@@ -787,6 +787,8 @@ jobs:
         env: &dev-database-env
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
+          DEV_MIGRATION_REARMED: ${{ steps.apply_guard.outputs.rearmed == 'true' && 'true' || 'false' }}
+          DEV_MIGRATION_REPAIR: ${{ steps.apply_guard.outputs.rearmed == 'true' && '1' || '0' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
@@ -903,6 +905,11 @@ jobs:
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
+          # A re-armed DEV apply may have rolled back the landed list-read migration. Re-run
+          # its non-policy statements and record the old version before db push can replay it.
+          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true ]]; then
+            node scripts/deploy/repair-dev-failed-migration.cjs
+          fi
           apply_status=1
           if [[ "$DEPLOY_ENV" == dev ]]; then
             bash scripts/deploy/drain-pg-net.sh drain "$cli" "$deploy_temp/db-push.log"
