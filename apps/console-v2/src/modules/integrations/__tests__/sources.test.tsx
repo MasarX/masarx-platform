@@ -1028,9 +1028,16 @@ describe('SourcesModule', () => {
     await user.click(screen.getByRole('button', { name: /Use in API request intake/i }));
     await waitFor(() => expect(window.location.pathname).toBe('/insights/api-gateway'));
     expect(window.location.href).not.toContain(rotatedToken);
-    expect(consumeExternalIntakeSourceToken('api-gateway')).toMatchObject({
+    expect(
+      consumeExternalIntakeSourceToken('api-gateway', {
+        user_id: 'usr_admin_rashed',
+        organization_id: 'org_rashed',
+      }),
+    ).toMatchObject({
       token: rotatedToken,
       source_id: args?.source_id,
+      user_id: 'usr_admin_rashed',
+      organization_id: 'org_rashed',
     });
   });
 
@@ -1530,10 +1537,17 @@ describe('SourcesModule', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/integrations/webhook-tester'));
     expect(window.location.href).not.toContain(createdToken);
-    expect(consumeExternalIntakeSourceToken('webhook-tester')).toMatchObject({
+    expect(
+      consumeExternalIntakeSourceToken('webhook-tester', {
+        user_id: 'usr_admin_rashed',
+        organization_id: 'org_rashed',
+      }),
+    ).toMatchObject({
       token: createdToken,
       source_id: 'whs_created_handoff',
       source_name: 'Created handoff source',
+      user_id: 'usr_admin_rashed',
+      organization_id: 'org_rashed',
     });
   });
 

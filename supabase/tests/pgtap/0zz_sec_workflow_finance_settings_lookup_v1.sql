@@ -176,7 +176,15 @@ BEGIN
     UPDATE public.manual_review_tasks SET status = 'resolved', resolution_outcome = 'approved', resolved_by = pg_temp.i(p_who), resolved_at = now() WHERE id = v_review.id;
     SET LOCAL session_replication_role = origin;
   ELSIF p_who IS NULL THEN
-    PERFORM public.transition_task_system_v1((SELECT id FROM public.tasks WHERE metadata->>'manual_review_task_id' = v_review.id::text), 'completed', 'system', '{}', 'system', gen_random_uuid()::text);
+    BEGIN
+      PERFORM public.transition_task_system_v1((SELECT id FROM public.tasks WHERE metadata->>'manual_review_task_id' = v_review.id::text), 'completed', 'system', '{}', 'system', gen_random_uuid()::text);
+      RETURN 'approved by the end of the task';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    -- An approval without a person from before the task refused it.
+    SET LOCAL session_replication_role = replica;
+    UPDATE public.manual_review_tasks SET status = 'resolved', resolution_outcome = 'approved', resolved_by = NULL, resolved_at = now() WHERE id = v_review.id;
+    SET LOCAL session_replication_role = origin;
   ELSE
     SET LOCAL ROLE authenticated;
     PERFORM api.resolve_manual_review_task_v1(v_review.id, 'approved', 'ok');

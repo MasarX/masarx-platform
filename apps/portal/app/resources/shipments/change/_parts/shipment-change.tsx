@@ -26,6 +26,7 @@ const TONES: Record<Request["state"], Tone> = {
 
 const EMPTY = { address: "", short: "", pin: "", notes: "", why: "" };
 const KINDS = ["reschedule_date", "location_change", "cancel", "return"] as const;
+const ROUTE_FROZEN = "shipment_route_frozen";
 const isStop = (kind: Kind | null): kind is "cancel" | "return" => kind === "cancel" || kind === "return";
 
 export function ShipmentChange({ shipmentId, canAsk }: { shipmentId: string | null; canAsk: boolean }) {
@@ -119,6 +120,7 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
     if (entry?.pending_support_case_id) return t("blocked.pending");
     if (entry?.reason === "shipment_status_not_allowed") return shipmentStatus ? t("blocked.status", { status: shipmentStatus }) : t("blocked.statusUnknown");
     if (entry?.reason === "shipment_delete_window_expired") return t("blocked.window");
+    if (entry?.reason === ROUTE_FROZEN) return t("blocked.routeFrozen");
     if (entry?.reason === "request_type_disabled") return t("blocked.disabled");
     return t("blocked.other");
   };
@@ -188,7 +190,8 @@ function RequestForm({ shipmentId, status, shipmentStatus, currentDay }: { shipm
         setPicked(null);
       } else {
         const code = answer.error?.code ?? "";
-        setResult({ tone: "danger", text: t.has(`codes.${code}`) ? t(`codes.${code}`) : t("codes.other") });
+        const text = answer.error?.reason === ROUTE_FROZEN ? t("blocked.routeFrozen") : t.has(`codes.${code}`) ? t(`codes.${code}`) : t("codes.other");
+        setResult({ tone: "danger", text });
       }
       await queryClient.invalidateQueries({ queryKey: ["shipment-change-requests", shipmentId] });
     } catch (error) {
