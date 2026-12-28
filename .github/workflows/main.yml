@@ -3264,12 +3264,18 @@ jobs:
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$RUNNER_TEMP/container-image.tar.gz" -C "$RUNNER_TEMP/container-image-release" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload_container_image
+        continue-on-error: true
         with:
           name: container-image-${{ github.sha }}
           path: ${{ runner.temp }}/container-image.tar.gz
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
+          include-hidden-files: false
           compression-level: 0
+      - name: Require successful upload
+        if: always() && steps.upload_container_image.outcome == 'failure'
+        run: exit 1
 
   build-bundle:
     name: Build and attest immutable release bundle
@@ -3503,6 +3509,8 @@ jobs:
           subject-path: ${{ runner.temp }}/release/release-manifest.json
       - name: Upload immutable release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload_release_bundle
+        continue-on-error: true
         with:
           name: release-bundle-${{ github.sha }}
           path: |
@@ -3513,8 +3521,12 @@ jobs:
             ${{ runner.temp }}/release/builds/*.tar.gz
             ${{ runner.temp }}/release/builds/fieldops.aab
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
+          include-hidden-files: false
           compression-level: 0
+      - name: Require successful upload
+        if: always() && steps.upload_release_bundle.outcome == 'failure'
+        run: exit 1
 
   verify-dev-bundle:
     name: Verify release digest for DEV
