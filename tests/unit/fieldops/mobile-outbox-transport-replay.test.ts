@@ -1,9 +1,12 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isRetriableNetworkError, isRetriableSupabaseError } from "@masarx/api";
 import { createSupabaseExecutor, type createMobileClient } from "@masarx/auth/mobile";
 import { createOutbox, type OutboxEntry } from "@masarx/mobile-core";
 
+import { getFieldOpsStrings } from "../../../apps/fieldops/src/i18n";
+import { describeMobileOutboxEntry } from "../../../apps/fieldops/src/mobile-action-feedback";
 import { syncCompletionOutbox } from "../../../apps/fieldops/src/mobile-completion-readback-storage";
+import { formatMobileV2UserError } from "../../../apps/fieldops/src/mobile-display-error";
 import { createFieldOpsLocationExecutor } from "../../../apps/fieldops/src/mobile-location-context";
 import { createMemoryKeyValueStore, createMemoryOutboxStore } from "../../../apps/fieldops/src/mobile-memory-store";
 import { createRouteDepartureExecutor } from "../../../apps/fieldops/src/mobile-route-departure";
@@ -517,4 +520,38 @@ describe("FieldOps outbox transport replay (#994)", () => {
     expect(isRetryableRpcError(new Error("Unsupported outbox transport or Edge function name."))).toBe(false);
     expect(isRetryableRpcError(new Error("Unsupported outbox transport."))).toBe(false);
   });
+});
+
+test("a completion the server refuses is kept as not sent and the work behind it still goes out", async () => {
+  const message = "task dispatch_swap_completion requires shipments.write capability";
+  // The answer PostgREST gives, read by the real client, so the error has the shape the app gets.
+  const client = createClient("https://refusal.test", "anon-key", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    db: { schema: "api" },
+    global: {
+      fetch: async (_url, init) => String(init?.body).includes("decision")
+        ? new Response(JSON.stringify({ code: "42501", details: null, hint: null, message }), { status: 403 })
+        : new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    },
+  });
+  const execute = createSupabaseExecutor(client);
+  const store = createMemoryOutboxStore();
+  const outbox = createOutbox(store);
+  await outbox.enqueue({ id: "refused", rpc: "ui_execute_command_v1", args: { p_action_key: "tasks.complete", p_selection_id: "decision" } });
+  await outbox.enqueue({ id: "stop", rpc: "ui_execute_command_v1", args: { p_action_key: "tasks.complete", p_selection_id: "stop" } });
+
+  let refusal: unknown;
+  const result = await outbox.sync((name, args) => execute(name, args).catch((error: unknown) => { refusal = error; throw error; }),
+    { shouldRetry: (error) => isRetriableNetworkError(error) || isRetriableSupabaseError(error) });
+
+  expect(result).toMatchObject({ attempted: 2, succeededIds: ["stop"], failed: 0, dead: 1 });
+  const refused = (await store.get("refused"))!;
+  expect(refused).toMatchObject({ status: "dead", attempt_count: 1 });
+  expect(await store.get("stop")).toBeNull();
+  // Both the list of unsent actions and the notice of the screens say that the permission is missing.
+  for (const [locale, status, notice] of [["en", "Permission denied", "Access denied"], ["ar", "الصلاحية مرفوضة", "الوصول مرفوض"]] as const) {
+    const strings = getFieldOpsStrings(locale);
+    expect(describeMobileOutboxEntry(refused, strings).status).toBe(status);
+    expect(formatMobileV2UserError(refusal, strings.actionFeedback.failedReceipt, strings.routeReadAccess.title)).toBe(notice);
+  }
 });
