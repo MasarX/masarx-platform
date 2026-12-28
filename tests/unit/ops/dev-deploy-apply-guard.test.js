@@ -590,7 +590,7 @@ test('holds every database push behind the guard and skips app deploys when supe
   expect(pushes[0].run).toMatch(/trap 'rm -f "\$deploy_temp\/edge\.env"\n[\s\S]+?apply-guard\.cjs summarize[^\n]+\|\|/);
   expect(outputs.superseded).toContain('steps.apply_guard.outputs.superseded');
   // DEV diagnostics in the scheduled workflow take the same lock.
-  expect(concurrency).toEqual({ group: 'dev-release', 'cancel-in-progress': false, queue: 'max' });
+  expect(concurrency).toEqual({ group: 'dev-release', 'cancel-in-progress': false });
   expect(jobs['stg-database'].concurrency).toEqual({ group: 'deploy-stg-database', 'cancel-in-progress': false });
   expect(jobs['stg-database'].steps).toEqual(steps);
   for (const app of ['console', 'portal', 'landing', 'ingress']) {
