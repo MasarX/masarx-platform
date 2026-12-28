@@ -1,11 +1,11 @@
 import * as Sentry from "@sentry/react-native";
 
 import type { MobileRequestFailureContext } from "@masarx/auth/mobile";
-import { redactOutboxErrorText } from "@masarx/mobile-core";
 
 import { normalizeDebugMessage } from "./mobile-debug";
 import {
   isSensitiveMobileLogKey,
+  redactMobileLogText,
   sanitizeMobileLogRecord,
   sanitizeMobileLogUrl,
 } from "./mobile-log-redaction";
@@ -39,7 +39,7 @@ function redactBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb {
   if (!breadcrumb) return breadcrumb;
   const next: Sentry.Breadcrumb = { ...breadcrumb };
   if (typeof next.message === "string") {
-    next.message = redactOutboxErrorText(next.message);
+    next.message = redactMobileLogText(next.message);
   }
   if (typeof next.category === "string" && /auth/i.test(next.category)) {
     next.data = {};
@@ -59,7 +59,7 @@ function redactTags(tags: Record<string, unknown>): Record<string, string | numb
   const out: Record<string, string | number | boolean> = {};
   for (const [key, value] of Object.entries(tags)) {
     if (isSensitiveMobileLogKey(key)) continue;
-    if (typeof value === "string") out[key] = redactOutboxErrorText(value);
+    if (typeof value === "string") out[key] = redactMobileLogText(value);
     else if (typeof value === "number" || typeof value === "boolean") out[key] = value;
   }
   return out;
@@ -86,12 +86,12 @@ function redactErrorEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
     const { url, method } = next.request;
     next.request = {
       ...(url ? { url: sanitizeMobileLogUrl(url) } : {}),
-      ...(method ? { method: redactOutboxErrorText(method) } : {}),
+      ...(method ? { method: redactMobileLogText(method) } : {}),
     };
   }
 
   if (typeof next.message === "string") {
-    next.message = redactOutboxErrorText(next.message);
+    next.message = redactMobileLogText(next.message);
   }
 
   if (next.breadcrumbs) next.breadcrumbs = next.breadcrumbs.map(redactBreadcrumb);
@@ -108,8 +108,8 @@ function redactErrorEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
       ...next.exception,
       values: next.exception.values.map((value) => {
         const updated = { ...value };
-        if (typeof updated.value === "string") updated.value = redactOutboxErrorText(updated.value);
-        if (typeof updated.type === "string") updated.type = redactOutboxErrorText(updated.type);
+        if (typeof updated.value === "string") updated.value = redactMobileLogText(updated.value);
+        if (typeof updated.type === "string") updated.type = redactMobileLogText(updated.type);
         return updated;
       }),
     };
@@ -173,7 +173,7 @@ export function addMobileNetworkFailureBreadcrumb(context: MobileRequestFailureC
       statusText: context.statusText ?? null,
       correlationId: context.correlationId,
       traceparent: context.traceparent,
-      ...(context.error ? { error: redactOutboxErrorText(context.error) } : {}),
+      ...(context.error ? { error: redactMobileLogText(context.error) } : {}),
     },
   });
 }

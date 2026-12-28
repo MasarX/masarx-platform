@@ -1,4 +1,5 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
+import { redactMobileLogText, sanitizeMobileLogRecord } from "./mobile-log-redaction";
 import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
 
 const MOBILE_DEBUG_FAILURE_EVENT = "mobile.debug_failure";
@@ -43,18 +44,48 @@ export type MobileCrashContext = {
   details?: unknown;
 };
 
+const DEBUG_CREDENTIAL_KEY_RE =
+  /token|secret|password|passwd|pwd|authorization|cookie|apikey|api_key|jwt|credential/i;
+
+function hasCredentialKey(value: unknown, depth = 3): boolean {
+  if (!value || typeof value !== "object" || depth < 0) return false;
+  if (Array.isArray(value)) return value.some((item) => hasCredentialKey(item, depth - 1));
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (DEBUG_CREDENTIAL_KEY_RE.test(key)) return true;
+    if (hasCredentialKey(entry, depth - 1)) return true;
+  }
+  return false;
+}
+
 export function normalizeDebugMessage(error: unknown): string {
   if (error instanceof Error) {
-    return redactOutboxErrorText(`${error.message}${error.stack ? `\n${error.stack}` : ""}`);
+    return redactMobileLogText(`${error.message}${error.stack ? `\n${error.stack}` : ""}`);
   }
   if (error && typeof error === "object") {
     try {
-      return redactOutboxErrorText(JSON.stringify(error));
+      if (hasCredentialKey(error)) {
+        const rawRedacted = redactOutboxErrorText(JSON.stringify(error));
+        if (rawRedacted.startsWith("[REDACTED:")) return rawRedacted;
+      }
+      const sanitized = Array.isArray(error)
+        ? error.map((item) =>
+            item && typeof item === "object" && !Array.isArray(item)
+              ? sanitizeMobileLogRecord(item as Record<string, unknown>, {
+                  depth: 3,
+                  dropKeys: ["details"],
+                })
+              : item,
+          )
+        : sanitizeMobileLogRecord(error as Record<string, unknown>, {
+            depth: 3,
+            dropKeys: ["details"],
+          });
+      return redactMobileLogText(JSON.stringify(sanitized));
     } catch {
-      return redactOutboxErrorText(String(error));
+      return redactMobileLogText(String(error));
     }
   }
-  return redactOutboxErrorText(String(error));
+  return redactMobileLogText(String(error));
 }
 
 export function buildDebugFailurePayload(
@@ -77,15 +108,18 @@ export function logDebugFailure(context: string, error: unknown, namespace = "fi
     console.warn(`[${namespace}]`, payload);
   }
 
-  void bufferMobileTelemetryEvent({
-    event_type: payload.event,
-    captured_at: payload.timestamp,
-    metadata: {
-      namespace: payload.namespace,
-      context: payload.context,
-      message: payload.message,
+  void bufferMobileTelemetryEvent(
+    {
+      event_type: payload.event,
+      captured_at: payload.timestamp,
+      metadata: {
+        namespace: payload.namespace,
+        context: payload.context,
+        message: payload.message,
+      },
     },
-  });
+    { preSanitizedKeys: ["message"] },
+  );
 }
 
 const reportedUncataloguedKeys = new Set<string>();
