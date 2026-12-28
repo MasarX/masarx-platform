@@ -243,7 +243,8 @@ describe("composer pending evidence lifecycle", () => {
     expect(await evidence.list(scope)).toHaveLength(2);
     await evidence.settle(scope, "old", transport);
     expect((await evidence.list(scope)).map(row => row.id)).toEqual(["old", "new"]);
-    await expect(evidence.stage(scope, record("third", "signature"), 1)).rejects.toThrow("evidence_signature_pending");
+    await evidence.stage(scope, record("third", "signature"), 1);
+    await expect(evidence.stage(scope, record("fourth", "signature"), 1)).rejects.toThrow("evidence_limit");
     await evidence.settle(scope, "new", transport);
     expect((await evidence.list(scope)).map(row => row.id)).toEqual(["new"]);
   });
