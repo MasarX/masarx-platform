@@ -309,5 +309,83 @@ SELECT is((SELECT array_agg(DISTINCT t.name ORDER BY t.name) FROM workflow_templ
   ARRAY['bank_deposit_reconciliation_v1', 'bank_deposit_reconciliation_v2', 'cod_driver_shift_settlement_v2'], 'these shipped workflows decide settlements');
 SELECT is(has_function_privilege(r.name, 'public.guard_settlement_subject_v1()', 'EXECUTE'), FALSE, r.name || ' cannot call the check') FROM (VALUES ('anon'), ('authenticated'), ('service_role')) AS r(name);
 
+-- Regression coverage for identity, duplicate-ledger membership, lifecycle reopening, and amount freshness.
+SET LOCAL ROLE service_role;
+SELECT throws_ok(
+  format('UPDATE public.driver_profiles SET user_id = %L::uuid WHERE id = %L::uuid', (SELECT second_ops FROM f), (SELECT ops_profile FROM f)),
+  '23514', NULL, 'a referenced driver profile cannot change its user identity'
+);
+SELECT throws_ok(
+  format('DELETE FROM public.driver_profiles WHERE id = %L::uuid', (SELECT ops_profile FROM f)),
+  '23514', NULL, 'a referenced driver profile cannot be deleted'
+);
+SELECT throws_ok(
+  format($sql$SELECT public.create_settlement_batch_v1(%L::jsonb)$sql$,
+    jsonb_build_object('organization_id', (SELECT org FROM f), 'branch_id', (SELECT branch FROM f),
+      'kind', 'cod', 'scope_type', 'driver_shift', 'subject_type', 'branch', 'subject_id', (SELECT branch FROM f),
+      'idempotency_key', 'p0-driver-shape')),
+  '23514', NULL, 'driver-shift batches require a person subject'
+);
+
+CREATE FUNCTION pg_temp.p0_finance_membership_regressions() RETURNS SETOF text LANGUAGE plpgsql AS $$
+DECLARE
+  v_at timestamptz := now();
+  v_event uuid;
+  v_b1 uuid;
+  v_b2 uuid;
+  v_result text;
+BEGIN
+  SELECT finance_event_id INTO v_event
+    FROM public.record_finance_event_v1(jsonb_build_object(
+      'organization_id', (SELECT org FROM f), 'event_type', 'cod_collected', 'direction', 'in',
+      'amount', 5, 'currency', 'SAR', 'account_type', 'user', 'account_id', (SELECT ops FROM f),
+      'occurred_at', v_at, 'idempotency_key', 'p0-own-settlement-event'))
+   LIMIT 1;
+  SELECT settlement_batch_id INTO v_b1
+    FROM public.create_settlement_batch_v1(jsonb_build_object(
+      'organization_id', (SELECT org FROM f), 'branch_id', (SELECT branch FROM f),
+      'kind', 'cod', 'scope_type', 'branch_day', 'subject_type', 'branch', 'subject_id', (SELECT branch FROM f),
+      'idempotency_key', 'p0-membership-batch-1'))
+   LIMIT 1;
+  SELECT settlement_batch_id INTO v_b2
+    FROM public.create_settlement_batch_v1(jsonb_build_object(
+      'organization_id', (SELECT org FROM f), 'branch_id', (SELECT branch FROM f),
+      'kind', 'cod', 'scope_type', 'branch_day', 'subject_type', 'branch', 'subject_id', (SELECT branch FROM f),
+      'idempotency_key', 'p0-membership-batch-2'))
+   LIMIT 1;
+  PERFORM public.attach_finance_event_to_settlement_v1(jsonb_build_object(
+    'settlement_batch_id', v_b1, 'finance_event_id', v_event, 'finance_occurred_at', v_at,
+    'idempotency_key', 'p0-membership-attach-1'));
+  RETURN NEXT throws_ok(
+    format($sql$SELECT public.attach_finance_event_to_settlement_v1(%L::jsonb)$sql$,
+      jsonb_build_object('settlement_batch_id', v_b2, 'finance_event_id', v_event,
+        'finance_occurred_at', v_at, 'idempotency_key', 'p0-membership-attach-2')),
+    '23505', NULL, 'a finance event cannot be attached to two active settlements'
+  );
+  PERFORM public.transition_settlement_batch_v1(jsonb_build_object(
+    'settlement_batch_id', v_b1, 'to_status', 'locked', 'idempotency_key', 'p0-membership-lock'));
+  v_result := pg_temp.as_person((SELECT ops FROM f), format('SELECT api.apply_settlement_v1(jsonb_build_object(''settlement_batch_id'', %L))->>''status''', v_b1));
+  RETURN NEXT is(v_result,
+    '42501 settlement_own_decision: a settlement is decided by somebody else than the person it is about',
+    'a branch batch linked to a person finance event cannot be decided by that person');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.settlement_batches SET metadata = jsonb_build_object(''expected_amount'', 99) WHERE id = %L::uuid', v_b1),
+    '23514', NULL, 'a locked settlement amount cannot be rewritten'
+  );
+END;
+$$;
+SELECT * FROM pg_temp.p0_finance_membership_regressions();
+
+CREATE TEMP TABLE reopen_target AS SELECT task FROM evidence WHERE type = 'cod_cashier_count' AND allowed LIMIT 1;
+GRANT SELECT ON reopen_target TO authenticated;
+SELECT pg_temp.act((SELECT ops FROM f));
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(
+  format($sql$SELECT api.transition_task_v1(%L::uuid, 'open', 'reopen', '{}'::jsonb, 'p0-reopen')$sql$,
+    (SELECT task FROM reopen_target)),
+  '42501', NULL, 'completed settlement evidence cannot be reopened'
+);
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;
