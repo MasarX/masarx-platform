@@ -72,7 +72,7 @@ describe("FieldOps boot state", () => {
     [{ authReady: true, hasSession: true, offlineScopeBound: false }, false],
     [{ authReady: true, hasSession: true, offlineScopeBound: true }, true],
   ];
-  test.each(readinessCases)("requires auth and offline scope readiness before shell actions", (input, expected) => {
+  test.each(readinessCases)("requires auth and offline scope readiness before shell actions (%#)", (input, expected) => {
     expect(isFieldOpsAuthOfflineReady(input)).toBe(expected);
   });
 
