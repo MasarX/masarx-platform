@@ -9,6 +9,11 @@ import {
   selectFieldOpsPluralForm,
   type createFieldOpsTimeFormatter,
 } from "./i18n";
+import {
+  findMobileV2IncidentType,
+  resolveMobileV2IncidentTypeLabel,
+  type MobileV2IncidentType,
+} from "./mobile-v2-incident-types";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2LookupValue } from "./mobile-v2-rpc-hooks";
 import type { MobileV2StopTimelineEntry } from "./mobile-v2-stop-screen";
@@ -52,6 +57,7 @@ export function localizeMobileV2ServerText(text: string, locale: string): string
 export function localizeMobileV2SupervisorDetail(
   item: { readonly id: string; readonly detail: string },
   locale: string,
+  incidentTypes?: ReadonlyArray<MobileV2IncidentType>,
 ): string {
   const strings = getStrings(resolveLocaleCode(locale));
   const parts = item.detail.split(PART_SEPARATOR);
@@ -66,8 +72,15 @@ export function localizeMobileV2SupervisorDetail(
   if (severityAt < 0 || severityAt > 1) return item.detail;
   const severity = parts[severityAt]!.slice("severity ".length).toLowerCase();
   const severityText = catalogText(strings.incident.severities, severity);
+  const rawTypeId = severityAt === 1 ? parts[0]!.trim() : "";
+  const policyType = rawTypeId !== "" ? findMobileV2IncidentType(incidentTypes, rawTypeId) : undefined;
+  const typeLabel = policyType !== undefined
+    ? resolveMobileV2IncidentTypeLabel(policyType, locale, strings)
+    : rawTypeId !== ""
+      ? catalogText(strings.incident.types, rawTypeId) ?? catalogText(strings.incident.types, rawTypeId.toLowerCase())
+      : null;
   return [
-    severityAt === 1 ? catalogText(strings.incident.types, parts[0]!) : null,
+    typeLabel,
     severityText === null ? null : formatFieldOpsTemplate(strings.supervisorQueue.severity, { severity: severityText }, locale),
     parts.slice(severityAt + 1).join(PART_SEPARATOR),
   ].filter((part) => part !== null && part !== "").join(PART_SEPARATOR);

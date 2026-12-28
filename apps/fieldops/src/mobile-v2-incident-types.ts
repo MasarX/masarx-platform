@@ -12,6 +12,7 @@
 //
 // React-free so the jest unit runner covers the parser directly.
 
+import { EN_STRINGS, getStrings, resolveLocaleCode, type FieldOpsStrings, type LocaleCode } from "./i18n";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import { MOBILE_V2_ICON_NAMES } from "./mobile-v2-icon-specs";
 
@@ -30,13 +31,33 @@ export type MobileV2IncidentNeed =
   | "call_112"
   | "call_999";
 
+export interface MobileV2IncidentTypeLabels {
+  readonly en?: string;
+  readonly ar?: string;
+}
+
 export interface MobileV2IncidentType {
   readonly id: string;
   readonly label: string;
+  readonly labels?: MobileV2IncidentTypeLabels;
   readonly icon: MobileV2IconName;
   readonly severity: MobileV2IncidentSeverity;
   readonly needs: ReadonlyArray<MobileV2IncidentNeed>;
 }
+
+/**
+ * Labels shipped by the global default `mobile_incident_policy` seed.
+ * A built-in type still carrying its shipped label uses the app catalog;
+ * a tenant-configured label or bilingual override is shown as configured.
+ */
+export const DEFAULT_MOBILE_V2_INCIDENT_POLICY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  collision: "Vehicle collision",
+  medical: "Medical emergency",
+  theft: "Theft / robbery",
+  damage: "Vehicle damage (no incident)",
+  complaint: "Customer complaint",
+  breakdown: "Vehicle breakdown",
+});
 
 const ICON_NAME_SET = new Set<string>(MOBILE_V2_ICON_NAMES as ReadonlyArray<string>);
 const SEVERITY_SET = new Set<string>(["high", "med", "low"]);
@@ -54,18 +75,50 @@ function parseString(value: unknown): string | null {
   return trimmed.length === 0 ? null : trimmed;
 }
 
+function asPlainObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractLocaleMapLabel(
+  map: Record<string, unknown> | null,
+  locale: LocaleCode,
+): string | null {
+  if (map === null) return null;
+  const direct = parseString(map[locale]);
+  if (direct !== null) return direct;
+  for (const [key, raw] of Object.entries(map)) {
+    if (key.trim().toLowerCase().split(/[-_]/, 1)[0] === locale) {
+      const parsed = parseString(raw);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
 /**
  * Parse a single incident-type row. Returns null when required fields
  * are missing / wrong-typed so a malformed policy row is dropped rather
- * than crashing the sheet. `icon` falls back to `alert` (always present
- * in the catalog) when the policy supplies an unknown glyph; severity
- * falls back to `med`.
+ * than crashing the sheet. Supports legacy single-string `label` rows as
+ * well as bilingual `labels: { en, ar }` and `label_en` / `label_ar` rows.
+ * `icon` falls back to `alert` (always present in the catalog) when the
+ * policy supplies an unknown glyph; severity falls back to `med`.
  */
 export function parseMobileV2IncidentType(value: unknown): MobileV2IncidentType | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as Record<string, unknown>;
+  const row = asPlainObject(value);
+  if (row === null) return null;
   const id = parseString(row.id);
-  const label = parseString(row.label);
+  const labelsMap = asPlainObject(row.labels) ?? asPlainObject(row.label);
+  const labelEn =
+    extractLocaleMapLabel(labelsMap, "en") ??
+    parseString(row.label_en) ??
+    parseString(row.labelEn);
+  const labelAr =
+    extractLocaleMapLabel(labelsMap, "ar") ??
+    parseString(row.label_ar) ??
+    parseString(row.labelAr);
+  const label = parseString(row.label) ?? labelEn ?? labelAr;
   if (id === null || label === null) return null;
   const iconRaw = parseString(row.icon);
   const icon: MobileV2IconName =
@@ -85,13 +138,65 @@ export function parseMobileV2IncidentType(value: unknown): MobileV2IncidentType 
       }
     }
   }
+  const labels: MobileV2IncidentTypeLabels | undefined =
+    labelEn !== null || labelAr !== null
+      ? Object.freeze({
+          ...(labelEn !== null ? { en: labelEn } : {}),
+          ...(labelAr !== null ? { ar: labelAr } : {}),
+        })
+      : undefined;
   return Object.freeze({
     id,
     label,
+    ...(labels !== undefined ? { labels } : {}),
     icon,
     severity,
     needs: Object.freeze(needs),
   });
+}
+
+/** Find a configured incident type by ID (exact match first, then case-insensitive). */
+export function findMobileV2IncidentType(
+  types: ReadonlyArray<MobileV2IncidentType> | undefined,
+  typeId: string,
+): MobileV2IncidentType | undefined {
+  if (types === undefined || types.length === 0) return undefined;
+  const trimmed = typeId.trim();
+  if (trimmed.length === 0) return undefined;
+  const exact = types.find((entry) => entry.id === trimmed);
+  if (exact !== undefined) return exact;
+  const lower = trimmed.toLowerCase();
+  return types.find((entry) => entry.id.trim().toLowerCase() === lower);
+}
+
+/**
+ * Select the display label for an incident type in the active session locale:
+ * 1) Explicit locale label from `mobile_incident_policy` (`labels[locale]`),
+ * 2) Built-in app catalog translation when a built-in type still carries its shipped label,
+ * 3) Safe fallback to the policy's single/default `label` (or other available locale label).
+ */
+export function resolveMobileV2IncidentTypeLabel(
+  type: MobileV2IncidentType,
+  locale: string,
+  strings?: FieldOpsStrings,
+): string {
+  const localeCode = resolveLocaleCode(locale);
+  const explicit = parseString(type.labels?.[localeCode]);
+  if (explicit !== null) return explicit;
+  const resolvedStrings = strings ?? getStrings(localeCode);
+  const key = type.id.trim().toLowerCase();
+  const localizedGeneral: Readonly<Record<string, string>> = resolvedStrings.incident.types;
+  const enGeneral: Readonly<Record<string, string>> = EN_STRINGS.incident.types;
+  const rawLabel = parseString(type.label);
+  if (
+    rawLabel !== null &&
+    Object.hasOwn(localizedGeneral, key) &&
+    (DEFAULT_MOBILE_V2_INCIDENT_POLICY_LABELS[key] === rawLabel ||
+      enGeneral[key] === rawLabel)
+  ) {
+    return localizedGeneral[key]!;
+  }
+  return rawLabel ?? parseString(type.labels?.en) ?? parseString(type.labels?.ar) ?? type.id;
 }
 
 /**
