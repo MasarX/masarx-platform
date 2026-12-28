@@ -203,6 +203,7 @@
     "related_identity_match_ambiguous": "يوجد أكثر من سجل مطابق",
     "related_reference_conflict": "لا يتوافق مع السجل المرتبط",
     "existing_identity_conflict": "هذا السجل موجود مسبقًا",
+    "record_outside_organization": "لا يمكن استخدام هذه القيمة في هذا الرفع",
     "related_target_unknown": "هذا الحقل غير معروف",
     "rows_limit_exceeded": "عدد صفوف الملف أكبر من المسموح",
     "rows_missing": "الملف بلا صفوف",
@@ -223,7 +224,8 @@
       "target_unresolved": "{field}: بلا عمود",
       "duplicate_identity_in_file": "{field}: مكرر في الملف",
       "shipment_create_input_too_long": "{field}: القيمة أطول من المسموح",
-      "related_match_missing": "{field}: لم يُعثر على سجل مطابق"
+      "related_match_missing": "{field}: لم يُعثر على سجل مطابق",
+      "record_outside_organization": "{field}: لا يمكن استخدام القيمة في هذا الرفع"
     }
   },
   "errors": {
@@ -239,6 +241,8 @@
     "gone": "لم نعثر على عملية الرفع هذه، وربما تتبع حسابًا آخر. ابدأ عملية جديدة.",
     "ended": "انتهت عملية الرفع هذه. ابدأ عملية جديدة.",
     "blocked": "ما زالت هناك مشكلات في بعض الصفوف، ولم يُنشأ شيء. صحّحها ثم أعد الفحص.",
+    "platformOnly": "هذا النوع من السجلات يرفعه فريق مسار إكس فقط. اختر نوعًا آخر.",
+    "organizationOnly": "هذا النوع من السجلات يخص المؤسسة كلها. اختر المؤسسة بدلًا من عميل أو مرسل واحد.",
     "unavailable": "الرفع غير متاح الآن. ملفك ما زال هنا، حاول لاحقًا.",
     "signIn": "انتهت جلستك. سجّل الدخول من جديد ثم اختر الملف.",
     "denied": "حسابك لا يسمح بذلك. اطلب الصلاحية من مدير حسابك.",
