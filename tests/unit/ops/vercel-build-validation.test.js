@@ -106,21 +106,54 @@ test('Console V2 refuses builds that would ship demo data or no backend', () => 
     [{ ...live, VITE_SUPABASE_ANON_KEY: '' }, 'VITE_SUPABASE_ANON_KEY is required'],
     [{ ...live, VITE_SUPABASE_URL: 'http://127.0.0.1:54321', VITE_SUPABASE_ANON_KEY: 'c1'.repeat(32) }, 'ok'],
     [{ VITE_USE_SEED: 'true' }, 'ok'],
+    [{ VITE_USE_SEED: 'true', VITE_SUPABASE_ANON_KEY: 'sb_secret_synthetic' }, 'must not hold a secret'],
+    [{ VITE_SUPABASE_ANON_KEY: jwt('service_role') }, 'must not hold a secret'],
   ];
-  const app = path.resolve(__dirname, '../../../apps/console-v2');
+  expectConsoleV2Builds(cases);
+}, 60_000);
+
+test('Console V2 staging and production builds ignore local env files', () => {
+  const file = [
+    'VITE_USE_SEED=false', `VITE_SUPABASE_URL=${managedUrl(projectRef)}`, 'VITE_SUPABASE_ANON_KEY=sb_publishable_local',
+  ].join('\n');
+  const exported = {
+    VITE_USE_SEED: 'false', VITE_SUPABASE_URL: managedUrl(projectRef), VITE_SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
+  };
+  expectConsoleV2Builds([
+    [{}, 'ok'],
+    [{ DEPLOY_ENV: 'stg', VITE_USE_SEED: 'false' }, 'VITE_SUPABASE_ANON_KEY is required'],
+    [{ DEPLOY_ENV: 'prod', VITE_USE_SEED: 'false' }, 'VITE_SUPABASE_URL is required'],
+    // Vite loads the files again for import.meta.env unless envDir is false.
+    [{ DEPLOY_ENV: 'prod', ...exported }, 'ok envDir=false'],
+  ], { '.env': file, '.env.local': file, '.env.production.local': file });
+}, 60_000);
+
+// Loads a copy of the real config, so that env files can sit next to it without touching the checkout.
+function expectConsoleV2Builds(cases, envFiles = {}) {
+  const repo = path.resolve(__dirname, '../../..');
+  const source = path.join(repo, 'apps/console-v2');
+  const app = path.join(root, 'apps/console-v2');
+  for (const name of ['node_modules', 'packages', 'scripts']) fs.symlinkSync(path.join(repo, name), path.join(root, name), 'junction');
+  fs.mkdirSync(path.join(app, 'node_modules'), { recursive: true });
+  for (const name of fs.readdirSync(source).filter(name => name === 'package.json' || name.endsWith('.ts'))) {
+    fs.copyFileSync(path.join(source, name), path.join(app, name));
+  }
+  for (const [name, content] of Object.entries(envFiles)) fs.writeFileSync(path.join(app, name), content);
   const env = { ...process.env };
-  for (const name of ['DEPLOY_ENV', 'VERCEL_ENV', ...Object.keys(live), 'VITE_AUTH_REDIRECT_URL']) delete env[name];
+  for (const name of Object.keys(env)) {
+    if (name.startsWith('VITE_') || ['DEPLOY_ENV', 'VERCEL_ENV', 'FIELDOPS_BUILD_PROFILE'].includes(name)) delete env[name];
+  }
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { createRequire } from 'node:module';
     import { pathToFileURL } from 'node:url';
-    const vite = await import(pathToFileURL(createRequire(${JSON.stringify(path.join(app, 'package.json'))}).resolve('vite')));
+    const vite = await import(pathToFileURL(createRequire(${JSON.stringify(path.join(source, 'package.json'))}).resolve('vite')));
     const base = { ...process.env };
     const results = [];
     for (const change of ${JSON.stringify(cases.map(([change]) => change))}) {
       process.env = { ...base, ...change };
       try {
-        await vite.loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(path.join(app, 'vite.config.ts'))}, undefined, 'silent');
-        results.push('ok');
+        const { config } = await vite.loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(path.join(app, 'vite.config.ts'))}, undefined, 'silent');
+        results.push('ok envDir=' + config.envDir);
       } catch (error) { results.push(error.message); }
     }
     console.log('RESULT' + JSON.stringify(results));
@@ -128,7 +161,7 @@ test('Console V2 refuses builds that would ship demo data or no backend', () => 
   const results = JSON.parse(result.stdout.match(/RESULT(.*)/)?.[1] ?? JSON.stringify([result.stderr]));
   expect(results).toHaveLength(cases.length);
   cases.forEach(([, expected], index) => expect(results[index]).toContain(expected));
-}, 60_000);
+}
 
 let root;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'prebuilt-validation-')); });

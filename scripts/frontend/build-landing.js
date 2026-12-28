@@ -104,7 +104,11 @@ function isLocalSiteUrl(value) {
 
 // Staging and production must not publish a site with local addresses or without working form protection.
 function validateHostedLandingConfig(env) {
-  validatePublicBuildConfig(env, { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] });
+  // Check the key that the build publishes, including its fallback name.
+  validatePublicBuildConfig(
+    { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY },
+    { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
+  );
   if (!isHostedRelease(env)) return;
   const siteUrlProblem = hostedUrlProblem(env.LANDING_SITE_URL);
   if (siteUrlProblem) throw new Error(`LANDING_SITE_URL ${siteUrlProblem}.`);
@@ -656,7 +660,8 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
 }
 
 function main() {
-  loadEnv();
+  // A developer's env files must not fill gaps in a staging or production build. Only a named file may.
+  loadEnv({ localFiles: !isHostedRelease(process.env) });
 
   const args = parseFlagArgs(process.argv.slice(2));
   const repoRoot = process.cwd();

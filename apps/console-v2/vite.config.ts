@@ -58,7 +58,9 @@ export default defineConfig(({ command, mode }) => {
       ? path.dirname(npmPackageJson)
       : undefined;
   const cacheRoot = logicalPackageRoot ?? __dirname;
-  const env = loadEnv(mode, __dirname, '');
+  // A developer's env files must not fill gaps in a staging or production build. It reads exported variables only.
+  const envDir = command === 'build' && isHostedRelease(process.env) ? false : __dirname;
+  const env = loadEnv(mode, envDir, '');
   const analyze = env.ANALYZE === '1' || process.env.ANALYZE === '1';
   const seedMode = process.env.VITE_USE_SEED ?? env.VITE_USE_SEED;
   const seedEnabled = seedMode !== 'false';
@@ -68,14 +70,13 @@ export default defineConfig(({ command, mode }) => {
       throw new Error('Console V2 must build with VITE_USE_SEED=false for staging and production.');
     }
     // A live build without these settings would run on in-memory data instead of the backend.
-    if (!seedEnabled) {
-      validatePublicBuildConfig(buildEnv, {
-        urlName: 'VITE_SUPABASE_URL',
-        keyName: 'VITE_SUPABASE_ANON_KEY',
-        required: true,
-        optionalUrls: ['VITE_AUTH_REDIRECT_URL', 'VITE_CONSOLE_AUTH_REDIRECT_URL'],
-      });
-    }
+    // Seed builds also copy the key into the bundle, so a privileged key is refused there too.
+    validatePublicBuildConfig(buildEnv, {
+      urlName: 'VITE_SUPABASE_URL',
+      keyName: 'VITE_SUPABASE_ANON_KEY',
+      required: !seedEnabled,
+      optionalUrls: ['VITE_AUTH_REDIRECT_URL', 'VITE_CONSOLE_AUTH_REDIRECT_URL'],
+    });
   }
   const cspNonce = process.env.CONSOLE_V2_CSP_NONCE_PLACEHOLDER;
   // Console V2 uses the shared UI for label design, for the signed-in role's name (#2261: the user_type lookup value
@@ -116,6 +117,7 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     root: __dirname,
+    envDir,
     cacheDir: path.join(cacheRoot, 'node_modules/.vite'),
     html: { cspNonce },
     plugins: [

@@ -28,11 +28,11 @@ const intake = {
 // Expected count per landing route of forms that send data; track/ also has the delivery-options, delivery-feedback and contact forms.
 const formCounts = { "": 4, "track/": 7, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
 
-function withBuild(env, check) {
+function withBuild(env, check, cwd = repo) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "landing-dev-test-"));
   try {
-    const result = spawnSync(process.execPath, ["scripts/frontend/build-landing.js", "--out", out], {
-      cwd: repo,
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/frontend/build-landing.js"), "--out", out], {
+      cwd,
       env: {
         ...process.env,
         ENV_FILE: "",
@@ -42,6 +42,8 @@ function withBuild(env, check) {
         LANDING_DOCS_URL: "",
         LANDING_DRIVER_STATUS_ENDPOINT: "",
         NEXT_PUBLIC_SUPABASE_URL: devUrl,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+        SUPABASE_ANON_KEY: "",
         ...intake,
         ...env,
       },
@@ -121,6 +123,8 @@ for (const [label, change, reason] of [
   ["no Turnstile site key", { LANDING_TURNSTILE_SITE_KEY: "" }, "LANDING_TURNSTILE_SITE_KEY must be"],
   ["a Turnstile test key", { LANDING_TURNSTILE_SITE_KEY: `1x${"0".repeat(20)}AA` }, "LANDING_TURNSTILE_SITE_KEY must be"],
   ["a secret public key", { NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret"],
+  ["a secret fallback key", { SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret"],
+  ["a placeholder fallback key", { SUPABASE_ANON_KEY: "dummy-anon-key" }, "must be an anon JWT"],
   ["a local app link", { LANDING_APP_URL: "http://localhost:3000" }, "LANDING_APP_URL must be"],
 ]) {
   test(`production refuses ${label}`, () => {
@@ -133,6 +137,47 @@ for (const [label, change, reason] of [
     });
   });
 }
+
+test("dev refuses a service-role fallback key", () => {
+  const key = [{ alg: "HS256" }, { role: "service_role" }]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).concat("synthetic-signature").join(".");
+  withBuild({ DEPLOY_ENV: "dev", SUPABASE_ANON_KEY: key }, (result) => {
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("must not hold a secret"), result.stderr);
+    assert.ok(!result.stderr.includes(key));
+  });
+});
+
+test("staging and production builds read only the env file that ENV_FILE names", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "landing-env-test-"));
+  try {
+    for (const name of ["docs", "packages"]) fs.symlinkSync(path.join(repo, name), path.join(root, name), "junction");
+    fs.mkdirSync(path.join(root, "config/env"), { recursive: true });
+    for (const file of ["config/env/.env.cloud", "config/env/.env.local", "config/env/.env", ".env"]) {
+      fs.writeFileSync(path.join(root, file), "SUPABASE_ANON_KEY=sb_publishable_local\n");
+    }
+    fs.writeFileSync(path.join(root, "release.env"), "SUPABASE_ANON_KEY=sb_publishable_named\n");
+    const release = {
+      ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, hostedUrl)])),
+      ...hosted,
+    };
+    for (const [env, expected] of [
+      [{ DEPLOY_ENV: "dev" }, "sb_publishable_local"],
+      [{ ...release, DEPLOY_ENV: "stg" }, null],
+      [{ ...release, DEPLOY_ENV: "prod" }, null],
+      [{ ...release, DEPLOY_ENV: "prod", ENV_FILE: "missing.env" }, null],
+      [{ ...release, DEPLOY_ENV: "prod", ENV_FILE: "release.env", ENV_FILE_APPEND: "1" }, "sb_publishable_named"],
+    ]) {
+      withBuild({ SUPABASE_ANON_KEY: undefined, ...env }, (result, read) => {
+        assert.equal(result.status, 0, result.stderr);
+        const runtime = read(read("index.html").match(/runtime\.[a-f0-9]{8}\.js/)[0]);
+        assert.equal(runtime.match(/sb_publishable_\w+/)?.[0] ?? null, expected);
+      }, root);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("dev builds with all endpoints empty and disables every form", () => {
   const emptyEndpoints = Object.fromEntries(Object.keys(intake).map((name) => [name, ""]));
