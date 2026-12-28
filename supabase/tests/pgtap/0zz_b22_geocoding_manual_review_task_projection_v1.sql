@@ -7,6 +7,22 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 SELECT plan(37);
 
+-- An address review is decided by a person with manual_review.resolve.
+CREATE FUNCTION pg_temp.decide_task(p_task UUID, p_status TEXT, p_reason TEXT DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  v_person UUID := gen_random_uuid();
+  v_org UUID := (SELECT organization_id FROM public.tasks WHERE id = p_task);
+  v_claims TEXT := current_setting('request.jwt.claims', TRUE);
+  v_sub TEXT := current_setting('request.jwt.claim.sub', TRUE);
+BEGIN
+  INSERT INTO public.users (id, organization_id, email, full_name, user_type, status, access_scope_type)
+  VALUES (v_person, v_org, v_person || '@example.invalid', 'Operator', 'ops_admin', 'active', 'tenant');
+  PERFORM set_config('request.jwt.claim.sub', v_person::text, TRUE), set_config('request.jwt.claims', jsonb_build_object('sub', v_person)::text, TRUE);
+  UPDATE public.tasks SET status = p_status, status_reason = COALESCE(p_reason, status_reason) WHERE id = p_task;
+  PERFORM set_config('request.jwt.claim.sub', COALESCE(v_sub, ''), TRUE), set_config('request.jwt.claims', COALESCE(v_claims, ''), TRUE);
+END;
+$$;
+
 SELECT throws_ok(
   'SELECT public.geocoding_manual_review_queue_task_sync_v1(NULL::uuid)',
   '23514',
@@ -205,10 +221,7 @@ BEGIN
     'repeated sync does not duplicate canonical tasks'
   );
 
-  UPDATE public.tasks
-     SET status = 'completed',
-         status_reason = 'address_match_confirmed'
-   WHERE id = v_task_resolved;
+  PERFORM pg_temp.decide_task(v_task_resolved, 'completed', 'address_match_confirmed');
 
   RETURN NEXT is(
     (SELECT status FROM public.manual_review_tasks WHERE id = v_review_resolved),
@@ -256,10 +269,7 @@ BEGIN
     FROM public.manual_review_tasks
    WHERE id = v_review_rejected;
 
-  UPDATE public.tasks
-     SET status = 'exception',
-         status_reason = 'candidate_rejected'
-   WHERE id = v_task_rejected;
+  PERFORM pg_temp.decide_task(v_task_rejected, 'exception', 'candidate_rejected');
 
   RETURN NEXT is(
     (SELECT resolution_outcome FROM public.manual_review_tasks WHERE id = v_review_rejected),
@@ -385,7 +395,7 @@ BEGIN
     '1',
     'active duplicate source identities create one canonical task'
   );
-  UPDATE public.tasks SET status = 'completed' WHERE id = v_duplicate_task;
+  PERFORM pg_temp.decide_task(v_duplicate_task, 'completed');
   RETURN NEXT is(
     (SELECT count(*)::text FROM public.manual_review_tasks
       WHERE id IN (v_duplicate_one, v_duplicate_two) AND status = 'resolved'),
@@ -427,7 +437,7 @@ BEGIN
       'metadata', jsonb_build_object('manual_review_task_id', v_forged_review),
       'actor_system', 'pgtap'
     )) created;
-  UPDATE public.tasks SET status = 'completed' WHERE id = v_forged_task;
+  PERFORM pg_temp.decide_task(v_forged_task, 'completed');
 
   RETURN NEXT is(
     (SELECT status FROM public.manual_review_tasks WHERE id = v_forged_review),
@@ -452,7 +462,7 @@ BEGIN
       'metadata', jsonb_build_object('manual_review_task_id', v_other_review),
       'actor_system', 'pgtap'
     )) created;
-  UPDATE public.tasks SET status = 'completed' WHERE id = v_cross_tenant_task;
+  PERFORM pg_temp.decide_task(v_cross_tenant_task, 'completed');
 
   RETURN NEXT is(
     (SELECT status FROM public.manual_review_tasks WHERE id = v_other_review),

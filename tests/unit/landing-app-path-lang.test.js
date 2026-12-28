@@ -1549,4 +1549,260 @@ describe('landing app language routing', () => {
       else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/BLOCKED-TOK-EN', '/drivers/status/BLOCKED-TOK-EN', 'saved', 'Browser storage is unavailable'],
+    ['ar', 'http://localhost/ar/drivers/status/BLOCKED-TOK-AR', '/ar/drivers/status/BLOCKED-TOK-AR', 'تم حفظ', 'تعذر الحفظ'],
+  ])('keeps URL token and avoids claiming saved when localStorage is blocked (%s)', async (lang, url, expectedPath, forbiddenWord, expectedNotice) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    const setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'QuotaExceededError');
+    });
+    try {
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        extraHtml: [
+          '<section id="drivers">',
+          '<form data-driver-status-form>',
+          '<input name="status_token">',
+          '<button type="submit">Check</button>',
+          '<button type="button" data-driver-status-clear hidden>Not you? Clear this</button>',
+          '<p data-driver-status-lookup></p>',
+          '<p data-driver-status-token-note data-i18n="driver_status_help"></p>',
+          '</form>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(window.location.pathname).toBe(expectedPath);
+      const noteText = document.querySelector('[data-driver-status-token-note]').textContent;
+      expect(noteText).toContain(expectedNotice);
+      expect(noteText.toLowerCase()).not.toContain(forbiddenWord.toLowerCase());
+    } finally {
+      setItemSpy.mockRestore();
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/', 'Not you? Clear this', 'cleared'],
+    ['ar', 'http://localhost/ar/drivers/status/', 'ليس طلبك؟ امسح الرمز', 'تم مسح رمز الحالة'],
+  ])('clears saved token and status state when clicking Not you? Clear this (%s)', async (lang, url, expectedLabel, expectedCleared) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review', review_reason: 'Check ID' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    try {
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', 'SHARED-PC-TOKEN');
+        },
+        extraHtml: [
+          '<section id="drivers">',
+          '<form data-driver-status-form>',
+          '<input name="status_token">',
+          '<button type="submit">Check</button>',
+          '<button type="button" data-driver-status-clear data-i18n="driver_status_clear" hidden>Not you? Clear this</button>',
+          '<p data-driver-status-lookup></p>',
+          '<p data-driver-review-note hidden></p>',
+          '<p data-driver-status-token-note data-i18n="driver_status_help"></p>',
+          '</form>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      const clearBtn = document.querySelector('[data-driver-status-clear]');
+      expect(clearBtn.hidden).toBe(false);
+      expect(clearBtn.textContent).toBe(expectedLabel);
+      clearBtn.click();
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBeNull();
+      expect(document.querySelector('input[name="status_token"]').value).toBe('');
+      expect(clearBtn.hidden).toBe(true);
+      expect(document.querySelector('[data-driver-review-note]').hidden).toBe(true);
+      expect(document.querySelector('[data-driver-status-lookup]').textContent).toContain(expectedCleared);
+    } finally {
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/SWITCH-TOK-EN', '/ar/drivers/status/'],
+    ['ar', 'http://localhost/ar/drivers/status/SWITCH-TOK-AR', '/drivers/status/'],
+    ['en', 'http://localhost/drivers/status/?token=SWITCH-Q-EN&keep=1', '/ar/drivers/status/?keep=1'],
+    ['ar', 'http://localhost/ar/drivers/status/?token=SWITCH-Q-AR&keep=1', '/drivers/status/?keep=1'],
+  ])('scrubs token from current path when clicking Clear after switching language with blocked storage (%s, %s)', async (lang, url, expectedCleanUrl) => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    const setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'QuotaExceededError');
+    });
+    try {
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        extraHtml: [
+          '<button type="button" data-lang-toggle>AR</button>',
+          '<section id="drivers">',
+          '<form data-driver-status-form>',
+          '<input name="status_token">',
+          '<button type="submit">Check</button>',
+          '<button type="button" data-driver-status-clear data-i18n="driver_status_clear" hidden>Not you? Clear this</button>',
+          '<p data-driver-status-lookup></p>',
+          '<p data-driver-status-token-note data-i18n="driver_status_help"></p>',
+          '</form>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      document.querySelector('[data-lang-toggle]').click();
+      expect(window.location.href).toContain('SWITCH-');
+      document.querySelector('[data-driver-status-clear]').click();
+      expect(`${window.location.pathname}${window.location.search}`).toBe(expectedCleanUrl);
+      expect(window.location.href).not.toContain('SWITCH-');
+    } finally {
+      setItemSpy.mockRestore();
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  test.each([
+    ['en', 'http://localhost/drivers/status/LEAK-PATH-EN', 'http://localhost/drivers/status/'],
+    ['ar', 'http://localhost/ar/drivers/status/LEAK-PATH-AR', 'http://localhost/ar/drivers/status/'],
+    ['en', 'http://localhost/drivers/status/?token=LEAK-QUERY-EN&keep=1', 'http://localhost/drivers/status/?keep=1'],
+    ['ar', 'http://localhost/ar/drivers/status/?token=LEAK-QUERY-AR&keep=1', 'http://localhost/ar/drivers/status/?keep=1'],
+  ])('strips status token from page_url on both driver signup and contact forms when storage is blocked (%s, %s)', async (lang, url, expectedPageUrl) => {
+    const sentPayloads = [];
+    const fetchMock = jest.fn().mockImplementation(async (endpoint, init) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentPayloads.push({ endpoint: String(endpoint), body });
+      if (String(endpoint).includes('/driver-status')) {
+        return { ok: true, text: async () => JSON.stringify({ ok: true, status: 'pending_review' }) };
+      }
+      return { ok: true, text: async () => JSON.stringify({ ok: true, id: '11111111-1111-4111-8111-111111111111' }) };
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    const setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'QuotaExceededError');
+    });
+    try {
+      loadLandingApp({
+        url,
+        htmlLang: lang,
+        runtime: {
+          driverApplicationStatusEndpoint: '/driver-status',
+          driverSignupEndpoint: '/driver-signup',
+          driverSignupEntryKey: 'entry-key',
+          contactEndpoint: '/contact-intake',
+        },
+        fetchImpl: fetchMock,
+        extraHtml: [
+          '<section id="contact">',
+          '<form data-contact-form>',
+          '<input name="full_name" value="Contact Person">',
+          '<input name="email" value="contact@example.com">',
+          '<input name="organization_name" value="Example Co">',
+          '<button type="submit">Send</button>',
+          '</form>',
+          '<p data-contact-status></p>',
+          '</section>',
+          '<section id="drivers">',
+          '<form data-driver-form>',
+          '<input name="full_name" value="Driver Person">',
+          '<input name="email" value="driver@example.com">',
+          '<input name="phone" value="+12025550123">',
+          '<input name="organization_name" value="Fleet Co">',
+          '<button type="submit">Apply</button>',
+          '</form>',
+          '<p data-driver-status></p>',
+          '<form data-driver-status-form>',
+          '<input name="status_token">',
+          '<button type="submit">Check</button>',
+          '<button type="button" data-driver-status-clear hidden>Clear</button>',
+          '<p data-driver-status-lookup></p>',
+          '<p data-driver-status-token-note></p>',
+          '</form>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+      document.querySelector('[data-driver-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await waitFor(() => expect(sentPayloads.some((p) => p.endpoint.includes('/driver-signup'))).toBe(true));
+
+      document.querySelector('[data-contact-form]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await waitFor(() => expect(sentPayloads.some((p) => p.endpoint.includes('/contact-intake'))).toBe(true));
+
+      const driverPayload = sentPayloads.find((p) => p.endpoint.includes('/driver-signup')).body;
+      const contactPayload = sentPayloads.find((p) => p.endpoint.includes('/contact-intake')).body;
+      expect(driverPayload.page_url).toBe(expectedPageUrl);
+      expect(contactPayload.page_url).toBe(expectedPageUrl);
+      expect(driverPayload.page_url).not.toContain('LEAK-');
+      expect(contactPayload.page_url).not.toContain('LEAK-');
+    } finally {
+      setItemSpy.mockRestore();
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  test('removes previous applicant token when storage is full and cannot store the new link token', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ ok: true, status: 'pending_review' }),
+    });
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+    let setItemSpy;
+    try {
+      loadLandingApp({
+        url: 'http://localhost/drivers/status/APPLICANT-B-TOKEN',
+        htmlLang: 'en',
+        runtime: { driverApplicationStatusEndpoint: '/driver-status' },
+        fetchImpl: fetchMock,
+        beforeLoad: () => {
+          window.localStorage.setItem('masarx_driver_status_token_v1', 'APPLICANT-A-TOKEN');
+          setItemSpy = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+            throw new DOMException('Quota exceeded', 'QuotaExceededError');
+          });
+        },
+        extraHtml: [
+          '<section id="drivers">',
+          '<form data-driver-status-form><input name="status_token"><button type="submit">Check</button></form>',
+          '<p data-driver-status-lookup></p>',
+          '<p data-driver-status-token-note></p>',
+          '</section>',
+        ].join(''),
+      });
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(window.localStorage.getItem('masarx_driver_status_token_v1')).toBeNull();
+    } finally {
+      setItemSpy?.mockRestore();
+      if (originalScrollIntoView === undefined) delete HTMLElement.prototype.scrollIntoView;
+      else HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });

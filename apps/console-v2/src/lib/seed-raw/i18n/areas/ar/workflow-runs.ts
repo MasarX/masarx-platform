@@ -135,6 +135,7 @@ const messages: CatalogShape<typeof English> = {
       runNowSetupCheck: 'فحص إعداد التشغيل الفوري محظور.',
       queuedScheduleRun: 'في قائمة الانتظار - تشغيل الجدول',
       runNowCouldNot: 'تعذّر بدء التشغيل الفوري. راجع الجدول وحاول مرة أخرى.',
+      permissionMissing: 'ليس لديك إذن يحتاجه سير العمل هذا. اطلب الوصول من مسؤول مؤسستك.',
       taskDetailsRepaired: 'أُصلحت تفاصيل المهمة.',
       scheduleRepairCouldNot: 'تعذّر إكمال إصلاح الجدول. راجع الجدول وحاول مرة أخرى.',
       workflowTrigger: 'مشغّل سير العمل {action} - {value}',

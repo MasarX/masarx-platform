@@ -50,7 +50,7 @@ BEGIN
   RETURN NEXT lives_ok($$SELECT public.assert_capability_v1('workflow_runs.write')$$,
     'client_admin has the workflow capability that previously exposed the financial writer');
   RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L::uuid,%L::jsonb,TRUE)',template,input),
-    '42501','COD settlement browser starts require tenant scope and finance.write',
+    '42501','ui_start_workflow_run_v1 workflow_step_not_allowed: a client or sender cannot use the step finance_transfer',
     'client_admin cannot pre-start a driver window through the real browser RPC');
   EXECUTE 'SET LOCAL ROLE postgres';
   RETURN NEXT is((SELECT count(*)::integer FROM public.workflow_runs WHERE workflow_template_id=template
@@ -161,7 +161,7 @@ BEGIN
   RETURN NEXT ok(public.user_has_permission_v1('finance.write',org) AND public.current_user_scope_type()='client',
     'finance.write by itself does not widen a client actor to tenant scope');
   RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L::uuid,%L::jsonb,TRUE)',template,input),
-    '42501','COD settlement browser starts require tenant scope and finance.write',
+    '42501','ui_start_workflow_run_v1 workflow_step_not_allowed: a client or sender cannot use the step finance_transfer',
     'client scope stays denied before duplicate discovery even with finance.write');
   EXECUTE 'SET LOCAL ROLE postgres';
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
