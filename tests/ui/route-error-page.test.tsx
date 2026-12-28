@@ -44,11 +44,13 @@ test("Try Again button calls reset and router.refresh", () => {
   expect(mockRefresh).toHaveBeenCalledTimes(1);
 });
 
-test("renders with page variant", () => {
+test("renders with page variant and alert semantics", () => {
   const error = new Error("oops");
   render(<RouteErrorPage error={error} reset={jest.fn()} />);
-  // ErrorState with page variant renders an EmptyState with role=status
-  expect(screen.getByRole("status")).toBeInTheDocument();
+  // ErrorState with page variant renders an alert with data-state="error"
+  const alert = screen.getByRole("alert");
+  expect(alert).toBeInTheDocument();
+  expect(alert).toHaveAttribute("data-state", "error");
 });
 
 test("reports each route error instance once and still retries", () => {

@@ -11,6 +11,8 @@ type EmptyStateProps = {
   className?: string;
   variant?: EmptyStateVariant;
   testId?: string;
+  role?: "status" | "alert";
+  state?: "empty" | "error";
 };
 
 const variantClasses: Record<EmptyStateVariant, string> = {
@@ -42,13 +44,15 @@ export function EmptyState({
   className,
   variant = "page",
   testId,
+  role = "status",
+  state = "empty",
 }: EmptyStateProps) {
   return (
     <div
-      role="status"
-      aria-live="polite"
-      // Stable hook in every language; Console V2's equivalent is `.state--empty`.
-      data-state="empty"
+      role={role}
+      aria-live={role === "status" ? "polite" : undefined}
+      // Stable hook in every language; Console V2's equivalent is `.state--empty` / `.state--error`.
+      data-state={state}
       data-testid={testId}
       className={cn(
         "flex flex-col items-center gap-3 text-center",

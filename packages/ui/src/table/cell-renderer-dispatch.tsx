@@ -63,7 +63,7 @@ function CellNumberDisplay({ value }: { value: unknown }) {
     maximumFractionDigits: 4,
   });
   return (
-    <span className="tabular-nums text-right">{formatted}</span>
+    <span className="tabular-nums text-end">{formatted}</span>
   );
 }
 

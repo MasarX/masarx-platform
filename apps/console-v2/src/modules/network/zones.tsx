@@ -1035,7 +1035,7 @@ export function ZonesModule() {
             margin: '4px 0 8px',
             padding: '6px 10px',
             background: 'oklch(from var(--warn) l c h / 0.12)',
-            borderLeft: '3px solid var(--warn)',
+            borderInlineStart: '3px solid var(--warn)',
             fontSize: '12px',
           }}
         >

@@ -2842,7 +2842,7 @@ describe('ShipmentsModule · drawer tabs · canonical registry reads', () => {
     });
     await clickRailTab(user, 'Recipient');
     expect(await screen.findByText('Recipient unavailable')).toBeInTheDocument();
-    expect(screen.getByText('42501 recipient permission denied')).toBeInTheDocument();
+    expect(screen.getByText('This section could not load. Try again or reload the page.')).toBeInTheDocument();
 
     GET_SPY.mockImplementation(async (resource, id) => {
       if (resource === 'addresses') throw new Error('42501 address permission denied');

@@ -85,7 +85,7 @@ export default withConsoleConfig<PageProps>(async ({ appKey, appBasePath }, { pa
               {t("openValidationRuns")}
             </a>
             <a
-              className="ml-3 text-sm text-ui-ink underline underline-offset-4"
+              className="ms-3 text-sm text-ui-ink underline underline-offset-4"
               href={`${appBasePath}/resources/integration_plugin_approval_events?plugin_version_id=${encodeURIComponent(detailId)}`}
               data-testid="console-integration-plugin-version-open-approvals"
             >

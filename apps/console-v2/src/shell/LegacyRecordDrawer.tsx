@@ -48,7 +48,7 @@ export function LegacyRecordDrawer({
 
   let body = <StateView kind="empty" title={t('routes.legacyRecordUnavailable')} />;
   if (query.isPending) body = <StateView kind="loading" />;
-  else if (query.isError) body = <StateView kind="error" />;
+  else if (query.isError) body = <StateView kind="error" onRetry={() => void query.refetch()} />;
   else if (query.data) body = <KvGrid rows={rows} />;
 
   return (

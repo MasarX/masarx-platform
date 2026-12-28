@@ -2121,7 +2121,7 @@
       const status = document.createElement('strong');
       status.textContent = resolveTrackingValueLabel('status', item?.summary || item?.status || item?.action_type || '');
       const meta = document.createElement('span');
-      meta.textContent = formatDate(item?.timestamp);
+      setBdiText(meta, formatDate(item?.timestamp));
       row.appendChild(status);
       row.appendChild(meta);
       trackTimeline.appendChild(row);
@@ -2138,10 +2138,16 @@
     const actions = tracking?.actions || {};
     const reference = shipment.client_reference_number || shipment.carrier_reference_number || shipment.tracking_number || '';
 
-    if (trackShipmentReference) trackShipmentReference.textContent = reference || '';
-    if (trackShipmentTracking) trackShipmentTracking.textContent = shipment.tracking_number || '';
-    if (trackShipmentClientRef) trackShipmentClientRef.textContent = shipment.client_reference_number || (getText('track_not_available', root.lang || 'en') || '');
-    if (trackShipmentCarrierRef) trackShipmentCarrierRef.textContent = shipment.carrier_reference_number || (getText('track_not_available', root.lang || 'en') || '');
+    if (trackShipmentReference) {
+      if (reference) setBdiText(trackShipmentReference, reference);
+      else trackShipmentReference.textContent = '';
+    }
+    if (trackShipmentTracking) {
+      if (shipment.tracking_number) setBdiText(trackShipmentTracking, shipment.tracking_number);
+      else trackShipmentTracking.textContent = '';
+    }
+    setBdiText(trackShipmentClientRef, shipment.client_reference_number);
+    setBdiText(trackShipmentCarrierRef, shipment.carrier_reference_number);
     if (trackShipmentStatus) trackShipmentStatus.textContent = resolveTrackingValueLabel('status', shipment.status);
     renderTrackingProgress(shipment.status);
     if (trackShipmentService) trackShipmentService.textContent = shipment.service_type ? resolveTrackingValueLabel('service', shipment.service_type) : (getText('track_not_available', root.lang || 'en') || '');
@@ -2150,7 +2156,7 @@
       shipment.promised_window_end_at,
       shipment.promised_delivery_date
     ));
-    if (trackShipmentCreated) trackShipmentCreated.textContent = formatDate(shipment.created_at);
+    setBdiText(trackShipmentCreated, formatDate(shipment.created_at));
     setBdiText(trackRecipientName, recipient.name);
     setBdiText(trackRecipientPhone, recipient.phone);
     setBdiText(trackRecipientEmail, recipient.email);

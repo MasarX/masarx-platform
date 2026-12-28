@@ -12,10 +12,12 @@ jest.mock("@masarx/ui", () => ({
   Section: Passthrough,
 }));
 
+const ErrorStateMock = jest.fn(() => null);
+
 jest.mock("@masarx/ui/client", () => ({
   AppShell: Passthrough,
   PageContainer: Passthrough,
-  ErrorState: () => null,
+  ErrorState: (props: unknown) => ErrorStateMock(props),
   reportClientError: jest.fn(),
 }));
 
@@ -34,8 +36,10 @@ function rootWithLang(lang: string): Element | null {
 }
 
 beforeEach(() => {
+  ErrorStateMock.mockClear();
   document.cookie = "masarx-portal-locale=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   document.documentElement.removeAttribute("lang");
+  document.documentElement.removeAttribute("data-ui-locale");
   getUiDefaults.mockReturnValue({
     layout: { mode: "full", maxWidth: "1200px" },
     rtlLocales: ["ar"],
@@ -50,6 +54,15 @@ describe("error and missing-configuration documents set dir from the locale", ()
     getPublicConfig.mockReturnValue({ appName: "TestApp", locale });
     render(<AppGlobalErrorPage error={new Error("boom")} reset={jest.fn()} />);
     expect(rootWithLang(locale)).toHaveAttribute("dir", dir);
+    expect(ErrorStateMock).toHaveBeenCalledWith(expect.objectContaining({ locale }));
+  });
+
+  test("global error document honors active Arabic document lang even when default config is en", () => {
+    getPublicConfig.mockReturnValue({ appName: "TestApp", locale: "en" });
+    document.documentElement.lang = "ar";
+    render(<AppGlobalErrorPage error={new Error("boom")} reset={jest.fn()} />);
+    expect(rootWithLang("ar")).toHaveAttribute("dir", "rtl");
+    expect(ErrorStateMock).toHaveBeenCalledWith(expect.objectContaining({ locale: "ar" }));
   });
 
   test("portal global error honors Arabic user cookie with rtl direction even when default config is en", () => {

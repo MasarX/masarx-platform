@@ -170,7 +170,7 @@ export function TableGroupRow({
                 cellPadding,
                 "border-s border-ui-border/40",
                 isPinned && pinnedGroupClass,
-                isNumeric && "text-right tabular-nums"
+                isNumeric && "text-end tabular-nums"
               )}
               style={cellStyle}
             >
@@ -186,7 +186,7 @@ export function TableGroupRow({
               cellPadding,
               "border-s border-ui-border/40",
               isPinned && pinnedGroupClass,
-              isNumeric && "text-right tabular-nums"
+              isNumeric && "text-end tabular-nums"
             )}
             style={cellStyle}
           >

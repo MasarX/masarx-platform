@@ -671,17 +671,22 @@ export function Designer({
                 </Blank>
               ) : (
                 <ErrorBoundary
-                  fallback={
+                  fallback={({ reset }) => (
                     <Blank
                       action={
-                        <ActionButton onClick={() => setCode(true)}>
-                          {t("code")}
-                        </ActionButton>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <ActionButton icon="refresh" onClick={reset}>
+                            {t("retry")}
+                          </ActionButton>
+                          <ActionButton onClick={() => setCode(true)}>
+                            {t("code")}
+                          </ActionButton>
+                        </div>
                       }
                     >
-                      {t("failed.editor")}
+                      <p role="alert">{t("failed.editor")}</p>
                     </Blank>
-                  }
+                  )}
                 >
                   <LabelView
                     items={blocks}
