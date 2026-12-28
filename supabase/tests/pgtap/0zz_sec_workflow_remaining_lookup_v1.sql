@@ -98,11 +98,14 @@ INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) 
 INSERT INTO workflow_template_steps(id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled, metadata) VALUES
   (pg_temp.i('tstep'), pg_temp.i('tpl_a'), 1, 'move', 'success', 'warehouse_transfer', 'v1', true, '{"action": "transition", "to_status": "received", "set_received_at": true, "capture_phase": "receive", "task_context_key": "receive_task"}');
 CREATE FUNCTION pg_temp.run(p_context jsonb) RETURNS uuid LANGUAGE plpgsql AS $$
-DECLARE v_run uuid := gen_random_uuid();
+DECLARE
+  v_run uuid := gen_random_uuid();
+  v_template_version integer;
 BEGIN
   PERFORM set_config('app.workflow_run_id', v_run::text, true);
+  SELECT version INTO v_template_version FROM workflow_templates WHERE id = pg_temp.i('tpl_a');
   INSERT INTO workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
-  VALUES (v_run, pg_temp.i('tpl_a'), 1, 'manual', 'in_progress', jsonb_build_object('organization_id', pg_temp.i('org_a')) || p_context);
+  VALUES (v_run, pg_temp.i('tpl_a'), v_template_version, 'manual', 'in_progress', jsonb_build_object('organization_id', pg_temp.i('org_a')) || p_context);
   RETURN v_run;
 END;
 $$;

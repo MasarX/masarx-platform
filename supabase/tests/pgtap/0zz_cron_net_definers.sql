@@ -171,7 +171,7 @@ BEGIN
   VALUES (v_template, 'workflow_polling_' || v_template, 'Workflow polling fixture', 1, 'active', 'tenant', v_org);
   PERFORM set_config('app.workflow_run_id', v_run.id::text, true);
   INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata)
-  VALUES (v_run.id, v_template, 1, 'test', 'in_progress', jsonb_build_object('organization_id', v_org,
+  VALUES (v_run.id, v_template, (SELECT version FROM public.workflow_templates WHERE id = v_template), 'test', 'in_progress', jsonb_build_object('organization_id', v_org,
     'label_print', jsonb_build_object(
       'execute_async', jsonb_build_object('request_id', v_receipt_id),
       'bundle_async', jsonb_build_object('request_id', v_receipt_id))), '{}'::jsonb);

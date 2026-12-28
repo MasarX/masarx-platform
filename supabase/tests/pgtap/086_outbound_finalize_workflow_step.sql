@@ -68,7 +68,7 @@ INSERT INTO workflow_runs (
 SELECT
   'd8600000-0000-0000-0000-000000000003',
   'd8600000-0000-0000-0000-000000000001',
-  1,
+  (SELECT version FROM workflow_templates WHERE id = 'd8600000-0000-0000-0000-000000000001'),
   'test',
   'in_progress',
   jsonb_build_object('client_id', target.id)
@@ -187,7 +187,7 @@ INSERT INTO workflow_runs (
 SELECT
   'd8600000-0000-0000-0000-000000000006',
   'd8600000-0000-0000-0000-000000000001',
-  1,
+  (SELECT version FROM workflow_templates WHERE id = 'd8600000-0000-0000-0000-000000000001'),
   'test',
   'in_progress',
   jsonb_build_object('client_id', target.id)

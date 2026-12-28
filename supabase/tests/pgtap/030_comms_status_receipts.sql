@@ -171,7 +171,7 @@ INSERT INTO workflow_runs (
 VALUES (
   'dddd0300-0000-0000-0000-000000000030',
   'bbbb0300-0000-0000-0000-000000000030',
-  1,
+  (SELECT version FROM public.workflow_templates WHERE id = 'bbbb0300-0000-0000-0000-000000000030'),
   'test',
   'pending',
   '{}'::jsonb

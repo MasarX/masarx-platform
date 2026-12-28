@@ -246,7 +246,7 @@ SELECT is(pg_temp.names_of('b'), '', 'but not those of another organization');
 -- 8. A direct call from before 20261226160000: its run names the organization only inside the call.
 SELECT set_config('app.workflow_run_id', pg_temp.i('old_run')::text, true), set_config('app.workflow_run_step_id', pg_temp.i('old_step')::text, true);
 INSERT INTO workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata)
-VALUES (pg_temp.i('old_run'), '99990000-0000-0000-0000-000000350000', 1, 'legacy_bridge', 'in_progress', jsonb_build_object('legacy_auto_attach', true, 'job_context', jsonb_build_object('organization_id', pg_temp.i('org_a'))), '{"legacy_auto_attach": true}');
+VALUES (pg_temp.i('old_run'), '99990000-0000-0000-0000-000000350000', (SELECT version FROM workflow_templates WHERE id = '99990000-0000-0000-0000-000000350000'), 'legacy_bridge', 'in_progress', jsonb_build_object('legacy_auto_attach', true, 'job_context', jsonb_build_object('organization_id', pg_temp.i('org_a'))), '{"legacy_auto_attach": true}');
 INSERT INTO workflow_run_steps(id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, handler_key, handler_version, max_retries)
 VALUES (pg_temp.i('old_step'), pg_temp.i('old_run'), '99990000-0000-0000-0000-000000350101', 1, 'in_progress', 'legacy_outbound_job', 'outbound_http', 'v1', 3);
 CREATE FUNCTION pg_temp.old_answer(p_request text) RETURNS text LANGUAGE plpgsql AS $$
@@ -272,10 +272,12 @@ CREATE FUNCTION pg_temp.replies() RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(w.key || ': ' || COALESCE(r.context #>> '{communication,last_reply,payload,communication,reply_text}', 'none'), ', ' ORDER BY w.key) FROM wrg w JOIN workflow_runs r ON r.id = w.id WHERE w.key LIKE 'wait\__';
 $$;
 CREATE FUNCTION pg_temp.wait_run(p_key text, p_org text, p_communication jsonb) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_template_version integer;
 BEGIN
   PERFORM set_config('app.workflow_run_id', pg_temp.i(p_key)::text, true);
+  SELECT version INTO v_template_version FROM workflow_templates WHERE id = '99990000-0000-0000-0000-000000350000';
   INSERT INTO workflow_runs(id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context, metadata, created_at)
-  VALUES (pg_temp.i(p_key), '99990000-0000-0000-0000-000000350000', 1, 'enqueue_outbound_call', 'in_progress', jsonb_build_object('organization_id', pg_temp.i('org_' || p_org), 'client_id', pg_temp.i('client_' || p_org), 'communication', p_communication), '{}', clock_timestamp());
+  VALUES (pg_temp.i(p_key), '99990000-0000-0000-0000-000000350000', v_template_version, 'enqueue_outbound_call', 'in_progress', jsonb_build_object('organization_id', pg_temp.i('org_' || p_org), 'client_id', pg_temp.i('client_' || p_org), 'communication', p_communication), '{}', clock_timestamp());
   RETURN pg_temp.replies();
 END;
 $$;
