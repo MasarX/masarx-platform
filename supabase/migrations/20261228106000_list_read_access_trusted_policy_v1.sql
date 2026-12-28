@@ -924,8 +924,8 @@ BEGIN
     ) WHERE key IN ('plan_before', 'plan_after');
     SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')),'hex')
       INTO digest FROM public.marketplace_review_readback_state_v1;
-    EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
-      'marketplace_review_readback_state_v1:sha256:' || digest);
+    EXECUTE 'COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS '
+      || quote_literal('marketplace_review_readback_state_v1:sha256:' || digest);
   END IF;
 END;
 $receipt$;

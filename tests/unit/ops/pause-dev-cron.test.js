@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { parse } = require('yaml');
 
 const root = resolve(__dirname, '../../..');
-const deploy = parse(readFileSync(join(root, '.github/workflows/deploy.yml'), 'utf8'))
+const deploy = parse(readFileSync(join(root, '.github/workflows/main.yml'), 'utf8'))
   .jobs.database.steps.find(step => step.id === 'deploy').run;
 
 function run(mode, { pause = 'echo 28', resume = 'echo 0', environment = 'dev' } = {}) {

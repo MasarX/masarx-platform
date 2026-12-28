@@ -57,7 +57,7 @@ test("DEV repair refuses a target with any later migration already recorded", ()
 
 test("hosted deploy runs the repair before the DEV migration push on re-arm only", () => {
   const workflow = readFileSync(
-    join(root, ".github", "workflows", "deploy.yml"),
+    join(root, ".github", "workflows", "main.yml"),
     "utf8",
   );
   const repair = workflow.indexOf("repair-dev-failed-migration.cjs");
