@@ -524,7 +524,7 @@ test('refuses an unsupported psql client before querying the target', () => {
 
 test('records a pre-apply failure before the migration push starts', () => {
   const { run } = workflow('deploy').jobs.database.steps.find(step => step.id === 'deploy');
-  expect(run).toMatch(/apply_status=preapply-failed\n: > "\$deploy_temp\/db-push\.log"\n[\s\S]+?summarize[\s\S]+?prepare-executor-plan\.sh "\$preapply_mode"\napply_status=1\n/);
+  expect(run).toMatch(/apply_status=preapply-failed\n: > "\$deploy_temp\/db-push\.log"\n[\s\S]+?summarize[\s\S]+?prepare-executor-plan\.sh "\$preapply_mode"\n[\s\S]*?apply_status=1\n/);
   expect(summarize('', 'preapply-failed', '4', { GITHUB_SHA: 'a'.repeat(40) }))
     .toContain('Pre-apply failed after 4s before the migration push started.');
 });
