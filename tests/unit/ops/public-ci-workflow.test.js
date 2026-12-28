@@ -413,7 +413,7 @@ describe('public CI workflow contract', () => {
     expect(canRun(visual, 'workflow_dispatch', false, 'refs/heads/main')).toBe(true);
   });
 
-  test('coalesces waiting main pushes, serializes candidates and isolates every other run', () => {
+  test('coalesces waiting main pushes and isolates every other run', () => {
     expect(mainWorkflow.concurrency['cancel-in-progress']).toBe(false);
     const group = (event_name, ref, run_id, operation) => runInNewContext(
       mainWorkflow.concurrency.group.replace(/^\$\{\{|\}\}$/g, ''), {
@@ -423,8 +423,6 @@ describe('public CI workflow contract', () => {
     const main = 'refs/heads/main';
     expect(group('push', main, 11)).toBe('main-train');
     expect(group('workflow_dispatch', main, 12, 'deploy')).toBe('main-train');
-    expect(group('push', 'refs/tags/v1.2.3-rc.1', 13)).toBe('deploy-stg');
-    expect(group('push', 'refs/tags/v1.2.3-rc.2', 14)).toBe('deploy-stg');
     for (const run of [['push', 'refs/tags/v1.2.3', 15], ['schedule', main, 15], ['workflow_dispatch', main, 15, 'hosted-ci'],
       ['workflow_dispatch', 'refs/heads/topic', 15, 'extended-tests']]) expect(group(...run)).toBe('main-15');
   });

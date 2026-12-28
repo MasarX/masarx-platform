@@ -64,7 +64,7 @@ test.each([
   expect(result.stdout).toContain(output);
 });
 
-test('routes the attested candidate archive separately from version publication', () => {
+test('routes the attested staging archive separately from version publication', () => {
   const landing = workflow.jobs['landing-stg'].steps;
   const readback = landing.findIndex(step => step.name === 'Verify that staging serves the archived Landing index');
   const retained = landing.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
@@ -73,20 +73,24 @@ test('routes the attested candidate archive separately from version publication'
   expect(readback).toBeGreaterThan(landing.findIndex(step => step.id === 'deploy'));
   expect(retained).toBeGreaterThan(readback);
   expect(attestation).toBeGreaterThan(qualification.steps.findIndex(step => step.name === 'Check the staged archive digest'));
-  expect(tagGate).toContain(`printf 'kind=%s\\n' "$kind" >> "$GITHUB_OUTPUT"`);
   expect(landing[retained]).toMatchObject({
     if: "steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'",
     with: {
-      name: 'landing-candidate-${{ github.run_attempt }}',
-      path: 'release/landing-candidate/landing.tar.gz\nrelease/landing-candidate/SHA256SUMS\n',
+      name: 'landing-staging-${{ github.run_attempt }}',
+      path: 'release/landing-staging/landing.tar.gz\nrelease/landing-staging/SHA256SUMS\n',
       'if-no-files-found': 'error', 'retention-days': 7,
     },
   });
   expect(qualification.steps[0].with.name).toBe(landing[retained].with.name);
-  // Staging and the version snapshot promote the same bundle, taken from the main run that DEV accepted.
-  for (const [id, lane] of [['verify-stg-bundle', 'staging'], ['snapshot', 'snapshot']]) {
+  // The main train promotes the bundle to staging and version tags publish post-live snapshots.
+  for (const [id, lane] of [['verify-stg-bundle', 'train'], ['snapshot', 'snapshot']]) {
     const job = workflow.jobs[id];
-    expect(job.if).toBe(`needs.admit.outputs.lane == '${lane}'`);
+    if (id === 'verify-stg-bundle') {
+      expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
+      expect(job.if).toContain('needs.build-bundle.result == \'success\'');
+    } else {
+      expect(job.if).toBe(`needs.admit.outputs.lane == '${lane}'`);
+    }
     expect(job.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with).toEqual({
       'github-token': '${{ github.token }}',
       'run-id': '${{ steps.run.outputs.id }}',
