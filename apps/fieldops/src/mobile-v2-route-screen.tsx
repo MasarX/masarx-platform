@@ -9,6 +9,7 @@
 
 import * as React from "react";
 import {
+  FlatList,
   Pressable,
   ScrollView,
   Text as NativeText,
@@ -19,12 +20,29 @@ import {
 import { createFieldOpsText } from "./mobile-v2-text";
 
 import { StatusText } from "./mobile-status-announcement";
-import { FxButton, FxChip, FxChipButton, FxGroupHead, FxListCard, FxRow, FxSearchBar } from "./mobile-v2-primitives";
+import {
+  FxButton,
+  FxChip,
+  FxChipButton,
+  FxGroupHead,
+  FxListCard,
+  FxRow,
+  FxSearchBar,
+} from "./mobile-v2-primitives";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
 import type { FxChipTone } from "./mobile-v2-primitives-styles";
-import { formatMobileV2CurrencyCompact, formatMobileV2Number, formatMobileV2UnrecordedCod } from "./mobile-v2-ops-helpers";
-import { formatFieldOpsTemplate, getStrings, resolveLocaleCode, type FieldOpsStrings } from "./i18n";
+import {
+  formatMobileV2CurrencyCompact,
+  formatMobileV2Number,
+  formatMobileV2UnrecordedCod,
+} from "./mobile-v2-ops-helpers";
+import {
+  formatFieldOpsTemplate,
+  getStrings,
+  resolveLocaleCode,
+  type FieldOpsStrings,
+} from "./i18n";
 import {
   MOBILE_V2_FONT_MONO,
   MOBILE_V2_FONT_SANS,
@@ -38,12 +56,7 @@ import {
 const Text = createFieldOpsText(NativeText);
 
 export type MobileV2RouteStopStatus =
-  | "pending"
-  | "current"
-  | "done"
-  | "failed"
-  | "partial"
-  | "sla";
+  "pending" | "current" | "done" | "failed" | "partial" | "sla";
 
 export type MobileV2RouteDensity = "compact" | "comfy";
 
@@ -150,18 +163,33 @@ type TaskViewStrings = FieldOpsStrings["taskViews"];
 
 // The status chip reuses the route status labels the group headers use.
 const STATUS_META: Readonly<
-  Record<MobileV2RouteStopStatus, { readonly labelKey: keyof TaskViewStrings; readonly tone: FxChipTone; readonly icon?: MobileV2IconName }>
+  Record<
+    MobileV2RouteStopStatus,
+    {
+      readonly labelKey: keyof TaskViewStrings;
+      readonly tone: FxChipTone;
+      readonly icon?: MobileV2IconName;
+    }
+  >
 > = Object.freeze({
   pending: Object.freeze({ labelKey: "statusPending", tone: "neutral" }),
   // Design canvas ScrRoute: the active stop chip reads "In progress", not "Current".
   current: Object.freeze({ labelKey: "statusCurrent", tone: "info" }),
-  done: Object.freeze({ labelKey: "statusDone", tone: "success", icon: "check" }),
-  failed: Object.freeze({ labelKey: "statusFailed", tone: "danger", icon: "x" }),
+  done: Object.freeze({
+    labelKey: "statusDone",
+    tone: "success",
+    icon: "check",
+  }),
+  failed: Object.freeze({
+    labelKey: "statusFailed",
+    tone: "danger",
+    icon: "x",
+  }),
   partial: Object.freeze({ labelKey: "statusPartial", tone: "warning" }),
   sla: Object.freeze({ labelKey: "statusSla", tone: "danger", icon: "alert" }),
 });
 
-function StopRow(props: {
+const StopRow = React.memo(function StopRow(props: {
   readonly theme: MobileV2Theme;
   readonly stop: MobileV2RouteStop;
   readonly compact: boolean;
@@ -181,7 +209,10 @@ function StopRow(props: {
       accessibilityRole="button"
       accessibilityLabel={formatFieldOpsTemplate(
         strings.route.stopA11y,
-        { seq: formatMobileV2Number(stop.seq, props.locale), customer: stop.customer },
+        {
+          seq: formatMobileV2Number(stop.seq, props.locale),
+          customer: stop.customer,
+        },
         props.locale,
       )}
       style={{
@@ -189,9 +220,15 @@ function StopRow(props: {
         backgroundColor: isCurrent ? t.accentSoft : undefined,
         paddingStart: 11,
         paddingEnd: MOBILE_V2_SPACING["3xl"],
-        paddingVertical: compact ? MOBILE_V2_SPACING.lg : MOBILE_V2_SPACING["2xl"],
+        paddingVertical: compact
+          ? MOBILE_V2_SPACING.lg
+          : MOBILE_V2_SPACING["2xl"],
         borderStartWidth: 3,
-        borderStartColor: isCurrent ? t.accent : isLate ? t.danger : "transparent",
+        borderStartColor: isCurrent
+          ? t.accent
+          : isLate
+            ? t.danger
+            : "transparent",
         justifyContent: "center",
       }}
     >
@@ -206,7 +243,9 @@ function StopRow(props: {
             color: isDone ? t.mutedSoft : t.ink,
           }}
         >
-          {formatMobileV2Number(stop.seq, props.locale, { minimumIntegerDigits: 2 })}
+          {formatMobileV2Number(stop.seq, props.locale, {
+            minimumIntegerDigits: 2,
+          })}
         </Text>
         <View style={{ flex: 1, minWidth: 0, rowGap: 3 }}>
           <FxRow gap={MOBILE_V2_SPACING.lg} align="center">
@@ -236,14 +275,22 @@ function StopRow(props: {
           </FxRow>
           {!compact ? (
             <Text
-              style={{ fontSize: MOBILE_V2_TYPE_SIZES.body, color: t.muted, fontFamily: MOBILE_V2_FONT_SANS }}
+              style={{
+                fontSize: MOBILE_V2_TYPE_SIZES.body,
+                color: t.muted,
+                fontFamily: MOBILE_V2_FONT_SANS,
+              }}
               numberOfLines={1}
             >
               {stop.address}
             </Text>
           ) : null}
           {!compact ? (
-            <FxRow gap={MOBILE_V2_SPACING.md} wrap style={{ marginTop: MOBILE_V2_SPACING.xs }}>
+            <FxRow
+              gap={MOBILE_V2_SPACING.md}
+              wrap
+              style={{ marginTop: MOBILE_V2_SPACING.xs }}
+            >
               {/* A stop still to do is the plain case, so it carries no status chip. */}
               {stop.status !== "pending" ? (
                 <FxChip theme={t} tone={statusMeta.tone} icon={statusMeta.icon}>
@@ -251,9 +298,25 @@ function StopRow(props: {
                 </FxChip>
               ) : null}
               {stop.cod > 0 ? (
-                <FxChip theme={t} tone={isDone ? "neutral" : codCurrency === null ? "warning" : "accent"} icon="cash" mono>
-                  {codCurrency === null ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
-                    : formatMobileV2CurrencyCompact(stop.cod, codCurrency, { grouped: false, locale: props.locale, exact: true })}
+                <FxChip
+                  theme={t}
+                  tone={
+                    isDone
+                      ? "neutral"
+                      : codCurrency === null
+                        ? "warning"
+                        : "accent"
+                  }
+                  icon="cash"
+                  mono
+                >
+                  {codCurrency === null
+                    ? formatMobileV2UnrecordedCod(stop.cod, props.locale)
+                    : formatMobileV2CurrencyCompact(stop.cod, codCurrency, {
+                        grouped: false,
+                        locale: props.locale,
+                        exact: true,
+                      })}
                 </FxChip>
               ) : null}
               {stop.fragile ? (
@@ -263,14 +326,25 @@ function StopRow(props: {
               ) : null}
               {stop.attempts > 1 ? (
                 <FxChip theme={t}>
-                  {strings.route.attempt.replace("{count}", formatMobileV2Number(stop.attempts, props.locale))}
+                  {strings.route.attempt.replace(
+                    "{count}",
+                    formatMobileV2Number(stop.attempts, props.locale),
+                  )}
                 </FxChip>
               ) : null}
             </FxRow>
           ) : null}
           {stop.cod > 0 && codCurrency === null ? (
-            <Text style={{ color: t.ink, fontSize: MOBILE_V2_TYPE_SIZES.body, marginTop: MOBILE_V2_SPACING.sm }}>
-              {compact ? formatMobileV2UnrecordedCod(stop.cod, props.locale) + " · " : null}
+            <Text
+              style={{
+                color: t.ink,
+                fontSize: MOBILE_V2_TYPE_SIZES.body,
+                marginTop: MOBILE_V2_SPACING.sm,
+              }}
+            >
+              {compact
+                ? formatMobileV2UnrecordedCod(stop.cod, props.locale) + " · "
+                : null}
               {strings.pod.currencyRecovery}
             </Text>
           ) : null}
@@ -279,7 +353,7 @@ function StopRow(props: {
       </FxRow>
     </Pressable>
   );
-}
+});
 
 /** One card of stop rows. */
 function StopRows(props: {
@@ -316,7 +390,9 @@ function RouteManifestStrip(props: {
 }): React.ReactElement {
   const { theme, summary } = props;
   const s = props.strings.route;
-  const scanTone: FxChipTone = summary.readyForDeparture ? "success" : "warning";
+  const scanTone: FxChipTone = summary.readyForDeparture
+    ? "success"
+    : "warning";
   const departureTone: FxChipTone = summary.departed
     ? "success"
     : summary.readyForDeparture
@@ -353,7 +429,13 @@ function RouteManifestStrip(props: {
           {summary.routeLabel}
         </Text>
       </FxRow>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: MOBILE_V2_SPACING.sm }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: MOBILE_V2_SPACING.sm,
+        }}
+      >
         <FxChip theme={theme} tone="neutral" icon="shield">
           {summary.assignmentLabel}
         </FxChip>
@@ -406,136 +488,171 @@ export function MobileV2RouteScreen(
   const strings = getStrings(locale);
   const s = strings.route;
 
-  return (
-    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
+  const listHeader = (
+    <View style={{ rowGap: MOBILE_V2_SPACING["2xl"] }}>
+      <FxSearchBar
+        theme={theme}
+        value={props.searchValue}
+        onChangeText={props.onSearchChange}
+        placeholder={s.searchPlaceholder}
+        accessibilityLabel={s.searchLabel}
+        scanLabel={strings.tasksScreen.scan}
+        scanAccessibilityLabel={strings.detail.scanParcel}
+        onScan={props.onOpenScan}
+      />
+      {props.manifestSummary ? (
+        <RouteManifestStrip
+          theme={theme}
+          summary={props.manifestSummary}
+          strings={strings}
+          onConfirmDeparture={props.onConfirmDeparture}
+          isConfirmingDeparture={props.isConfirmingDeparture}
+        />
+      ) : null}
       <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
         contentContainerStyle={{
-          padding: MOBILE_V2_SPACING["4xl"],
-          paddingTop: MOBILE_V2_SPACING["3xl"],
-          paddingBottom: MOBILE_V2_SPACING["6xl"],
-          rowGap: MOBILE_V2_SPACING["2xl"],
+          columnGap: MOBILE_V2_SPACING.lg,
+          paddingHorizontal: MOBILE_V2_SPACING["4xl"],
+        }}
+        style={{ marginHorizontal: -MOBILE_V2_SPACING["4xl"], flexGrow: 0 }}
+      >
+        <FxChipButton
+          theme={theme}
+          icon="sliders"
+          label={
+            filterCount > 0
+              ? s.filtersCount.replace(
+                  "{count}",
+                  formatMobileV2Number(filterCount, props.locale),
+                )
+              : strings.tasksScreen.filters
+          }
+          active={filterCount > 0}
+          onPress={props.onOpenFilters}
+          accessibilityLabel={s.openFilters}
+        />
+        <FxChipButton
+          theme={theme}
+          icon="layers"
+          label={props.groupLabel}
+          onPress={props.onOpenGroup}
+          accessibilityLabel={s.groupBy}
+        />
+        <FxChipButton
+          theme={theme}
+          icon="chevron-down"
+          label={props.sortLabel}
+          onPress={props.onOpenSort}
+          accessibilityLabel={s.sortBy}
+        />
+        <FxChipButton
+          theme={theme}
+          icon={compact ? "plus" : "minus"}
+          label={compact ? s.densityCompact : s.densityComfy}
+          onPress={props.onToggleDensity}
+          accessibilityLabel={
+            compact ? s.densityCurrentCompact : s.densityCurrentComfy
+          }
+        />
+        {dirty ? (
+          <FxChipButton
+            theme={theme}
+            icon="star"
+            label={s.saveView}
+            tone="accent"
+            onPress={props.onSaveView}
+            accessibilityLabel={s.saveViewA11y}
+          />
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+  const renderStop = React.useCallback(
+    ({ item }: { item: MobileV2RouteStop }) => (
+      <StopRow
+        theme={theme}
+        stop={item}
+        compact={compact}
+        locale={props.locale}
+        strings={strings}
+        onPress={
+          props.onSelectStop === undefined
+            ? undefined
+            : () => props.onSelectStop?.(item.id)
+        }
+      />
+    ),
+    [compact, props.locale, props.onSelectStop, strings, theme],
+  );
+  const emptyState = (
+    <View
+      style={{
+        paddingHorizontal: 24,
+        paddingVertical: 48,
+        alignItems: "center",
+      }}
+    >
+      <View
+        style={{
+          width: 56,
+          height: 56,
+          borderRadius: 14,
+          backgroundColor: theme.surfaceAlt,
+          alignItems: "center",
+          justifyContent: "center",
+          marginBottom: MOBILE_V2_SPACING.xl,
         }}
       >
-          <FxSearchBar
-            theme={theme}
-            value={props.searchValue}
-            onChangeText={props.onSearchChange}
-            placeholder={s.searchPlaceholder}
-            accessibilityLabel={s.searchLabel}
-            scanLabel={strings.tasksScreen.scan}
-            scanAccessibilityLabel={strings.detail.scanParcel}
-            onScan={props.onOpenScan}
-          />
+        <FxIcon name="search" size={26} color={theme.muted} />
+      </View>
+      <StatusText
+        politeness="polite"
+        style={{
+          fontSize: 15,
+          fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
+          color: theme.ink,
+          fontFamily: MOBILE_V2_FONT_SANS,
+        }}
+      >
+        {s.noMatchTitle}
+      </StatusText>
+      <Text
+        style={{
+          fontSize: MOBILE_V2_TYPE_SIZES.body,
+          color: theme.muted,
+          fontFamily: MOBILE_V2_FONT_SANS,
+          textAlign: "center",
+          marginTop: MOBILE_V2_SPACING.sm,
+        }}
+      >
+        {strings.tasksScreen.noMatchBody}
+      </Text>
+      <FxButton
+        theme={theme}
+        variant="soft"
+        size="sm"
+        icon="x"
+        onPress={props.onClearFilters}
+        accessibilityLabel={strings.tasksScreen.clearFilters}
+        style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}
+      >
+        {strings.tasksScreen.clearFilters}
+      </FxButton>
+    </View>
+  );
 
-          {props.manifestSummary ? (
-            <RouteManifestStrip
-              theme={theme}
-              summary={props.manifestSummary}
-              strings={strings}
-              onConfirmDeparture={props.onConfirmDeparture}
-              isConfirmingDeparture={props.isConfirmingDeparture}
-            />
-          ) : null}
-
-          {/* Filter / Group / Sort / Density chip strip */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ columnGap: MOBILE_V2_SPACING.lg, paddingHorizontal: MOBILE_V2_SPACING["4xl"] }}
-            style={{ marginHorizontal: -MOBILE_V2_SPACING["4xl"], flexGrow: 0 }}
-          >
-            <FxChipButton
-              theme={theme}
-              icon="sliders"
-              label={filterCount > 0 ? s.filtersCount.replace("{count}", formatMobileV2Number(filterCount, props.locale)) : strings.tasksScreen.filters}
-              active={filterCount > 0}
-              onPress={props.onOpenFilters}
-              accessibilityLabel={s.openFilters}
-            />
-            <FxChipButton
-              theme={theme}
-              icon="layers"
-              label={props.groupLabel}
-              onPress={props.onOpenGroup}
-              accessibilityLabel={s.groupBy}
-            />
-            <FxChipButton
-              theme={theme}
-              icon="chevron-down"
-              label={props.sortLabel}
-              onPress={props.onOpenSort}
-              accessibilityLabel={s.sortBy}
-            />
-            <FxChipButton
-              theme={theme}
-              icon={compact ? "plus" : "minus"}
-              label={compact ? s.densityCompact : s.densityComfy}
-              onPress={props.onToggleDensity}
-              accessibilityLabel={compact ? s.densityCurrentCompact : s.densityCurrentComfy}
-            />
-            {dirty ? (
-              <FxChipButton
-                theme={theme}
-                icon="star"
-                label={s.saveView}
-                tone="accent"
-                onPress={props.onSaveView}
-                accessibilityLabel={s.saveViewA11y}
-              />
-            ) : null}
-          </ScrollView>
-
-        {/* Empty state OR stacked stop rows */}
-        {rows.length === 0 ? (
-          <View style={{ paddingHorizontal: 24, paddingVertical: 48, alignItems: "center" }}>
-            <View
-              style={{
-                width: 56,
-                height: 56,
-                borderRadius: 14,
-                backgroundColor: theme.surfaceAlt,
-                alignItems: "center",
-                justifyContent: "center",
-                marginBottom: MOBILE_V2_SPACING.xl,
-              }}
-            >
-              <FxIcon name="search" size={26} color={theme.muted} />
-            </View>
-            <StatusText
-              politeness="polite"
-              style={{
-                fontSize: 15,
-                fontWeight: MOBILE_V2_TYPE_WEIGHTS.bold,
-                color: theme.ink,
-                fontFamily: MOBILE_V2_FONT_SANS,
-              }}
-            >
-              {s.noMatchTitle}
-            </StatusText>
-            <Text
-              style={{
-                fontSize: MOBILE_V2_TYPE_SIZES.body,
-                color: theme.muted,
-                fontFamily: MOBILE_V2_FONT_SANS,
-                textAlign: "center",
-                marginTop: MOBILE_V2_SPACING.sm,
-              }}
-            >
-              {strings.tasksScreen.noMatchBody}
-            </Text>
-            <FxButton
-              theme={theme}
-              variant="soft"
-              size="sm"
-              icon="x"
-              onPress={props.onClearFilters}
-              accessibilityLabel={strings.tasksScreen.clearFilters}
-              style={{ marginTop: MOBILE_V2_SPACING["3xl"] }}
-            >
-              {strings.tasksScreen.clearFilters}
-            </FxButton>
-          </View>
-        ) : groups !== undefined && groups.length > 0 ? (
+  if (groups !== undefined && groups.length > 0) {
+    return (
+      <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
+        <ScrollView
+          contentContainerStyle={{
+            padding: MOBILE_V2_SPACING["4xl"],
+            rowGap: MOBILE_V2_SPACING["2xl"],
+          }}
+        >
+          {listHeader}
           <View style={{ rowGap: MOBILE_V2_SPACING["4xl"] }}>
             {groups.map((group) => (
               <View key={group.key} style={{ rowGap: MOBILE_V2_SPACING.lg }}>
@@ -555,17 +672,29 @@ export function MobileV2RouteScreen(
               </View>
             ))}
           </View>
-        ) : (
-          <StopRows
-            theme={theme}
-            stops={rows}
-            compact={compact}
-            locale={props.locale}
-            strings={strings}
-            onSelectStop={props.onSelectStop}
-          />
-        )}
-      </ScrollView>
+        </ScrollView>
+      </View>
+    );
+  }
+  return (
+    <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
+      <FlatList
+        data={rows}
+        renderItem={renderStop}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={emptyState}
+        contentContainerStyle={{
+          padding: MOBILE_V2_SPACING["4xl"],
+          paddingTop: MOBILE_V2_SPACING["3xl"],
+          paddingBottom: MOBILE_V2_SPACING["6xl"],
+          rowGap: MOBILE_V2_SPACING["2xl"],
+        }}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={9}
+        removeClippedSubviews
+      />
     </View>
   );
 }

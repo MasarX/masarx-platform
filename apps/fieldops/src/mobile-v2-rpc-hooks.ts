@@ -31,6 +31,11 @@ import { createSupabaseExecutor } from "@masarx/auth/mobile";
 import type { OutboxStore, RpcExecutor } from "@masarx/mobile-core";
 import { clearDeadOutboxEntries, createFieldOpsOutboxEntryExecutor, FieldOpsOutboxRejection, isReportableOutboxEntry } from "./mobile-outbox-dead-clear";
 import { createFieldOpsSyncScheduler } from "./mobile-fieldops-sync";
+import {
+  mobileV2BatchScopeFromPolicyContext,
+  persistMobileV2BatchSnapshot,
+  type MobileV2BatchCache,
+} from "./mobile-fieldops-batch-storage";
 
 import { readRpcErrorFields } from "./mobile-display-error";
 import { createMobileV2RouteEta } from "./mobile-v2-tasks-views";
@@ -485,6 +490,8 @@ export interface MobileV2RpcContext {
    * wires the app's cache store; preview and gallery omit it.
    */
   readonly lookupCache?: MobileV2LookupCache;
+  /** One-write snapshots for route, hub pickup and manifest reads. */
+  readonly batchCache?: MobileV2BatchCache;
 }
 
 /** The two calls the lookup cache needs from the app's key-value store. */
@@ -2099,7 +2106,7 @@ export interface UseFieldopsRouteOptions {
  * query client.
  */
 export function fieldopsRouteQuery(
-  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext">,
+  ctx: Pick<MobileV2RpcContext, "supabase" | "activeRole" | "policyContext" | "batchCache">,
   options: Pick<UseFieldopsRouteOptions, "fallback" | "preferredTaskId" | "preferredRouteRunId" | "locale" | "timeZone">,
 ) {
   const { locale = "en", timeZone } = options;
@@ -2133,7 +2140,7 @@ export function fieldopsRouteQuery(
       );
       const { stopTasks, routeRunId, routeId } = routeSelection;
       if (stopTasks.length === 0) {
-        return Object.freeze({
+        const envelope = Object.freeze({
           rows: Object.freeze([]),
           totalStops: 0,
           routeId: null,
@@ -2141,6 +2148,16 @@ export function fieldopsRouteQuery(
           manifestSummary: null,
           today: projectMobileV2TodaySummary([]),
         });
+        const scope = mobileV2BatchScopeFromPolicyContext(ctx.policyContext);
+        if (ctx.batchCache !== undefined && scope !== null) {
+          await persistMobileV2BatchSnapshot({
+            cache: ctx.batchCache,
+            scope,
+            collection: "route-manifest",
+            records: [],
+          }).catch(() => undefined);
+        }
+        return envelope;
       }
       const projectEta = createMobileV2RouteEta(locale, timeZone);
       const rows = stopTasks
@@ -2150,7 +2167,7 @@ export function fieldopsRouteQuery(
       const manifestSummary = routeRunId
         ? await fetchMobileV2RouteManifestSummary(supabase, routeRunId, routeId, locale)
         : null;
-      return Object.freeze({
+      const envelope = Object.freeze({
         rows: Object.freeze(rows),
         totalStops: rows.length,
         routeId,
@@ -2158,6 +2175,23 @@ export function fieldopsRouteQuery(
         manifestSummary,
         today: projectMobileV2TodaySummary(rows),
       });
+      const scope = mobileV2BatchScopeFromPolicyContext(ctx.policyContext);
+      if (ctx.batchCache !== undefined && scope !== null) {
+        // A complete route and its canonical manifest summary are one cache
+        // snapshot. A reconnect never observes a half-written route.
+        await persistMobileV2BatchSnapshot({
+          cache: ctx.batchCache,
+          scope,
+          collection: "route-manifest",
+          records: envelope.rows.map((row) => ({
+            id: row.id,
+            idempotencyKey: `${routeRunId ?? "route"}:${row.id}`,
+            payload: row,
+          })),
+          metadata: envelope.manifestSummary,
+        }).catch(() => undefined);
+      }
+      return envelope;
     }),
   };
 }
@@ -2836,7 +2870,23 @@ export function useFieldopsHubPickupRpc(
           params: { p_active_role: ctx.activeRole, p_context: { offset, limit } },
         }));
         for (const item of page) items.set(item.id, item);
-        if (page.length < limit) return Object.freeze([...items.values()]);
+        if (page.length < limit) {
+          const result = Object.freeze([...items.values()]);
+          const scope = mobileV2BatchScopeFromPolicyContext(ctx.policyContext);
+          if (ctx.batchCache !== undefined && scope !== null) {
+            await persistMobileV2BatchSnapshot({
+              cache: ctx.batchCache,
+              scope,
+              collection: "hub-pickup",
+              records: result.map((item) => ({
+                id: item.id,
+                idempotencyKey: `hub-pickup:${item.id}`,
+                payload: item,
+              })),
+            }).catch(() => undefined);
+          }
+          return result;
+        }
       }
     }),
   });

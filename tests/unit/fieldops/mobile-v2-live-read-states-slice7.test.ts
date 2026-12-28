@@ -91,6 +91,21 @@ function isElement(node: unknown): node is ShallowElement {
 function collectText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(collectText).join("");
+  if (isElement(node)) {
+    const listProps = node.props as {
+      readonly data?: ReadonlyArray<unknown>;
+      readonly renderItem?: (input: { readonly item: unknown }) => React.ReactNode;
+      readonly ListHeaderComponent?: React.ReactNode;
+      readonly ListFooterComponent?: React.ReactNode;
+    };
+    if (Array.isArray(listProps.data) && typeof listProps.renderItem === "function") {
+      return [
+        listProps.ListHeaderComponent,
+        ...listProps.data.map((item) => listProps.renderItem?.({ item })),
+        listProps.ListFooterComponent,
+      ].map(collectText).join("");
+    }
+  }
   // The account kit's rows are read as drawn.
   if (isElement(node) && typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return collectText((node.type as (props: unknown) => React.ReactNode)(node.props));
   if (isElement(node)) return `${collectText(node.props.children)}|`;
@@ -106,6 +121,24 @@ function findByTestId(node: React.ReactNode, testID: string): ShallowElement | u
     return undefined;
   }
   if (!isElement(node)) return undefined;
+  const listProps = node.props as {
+    readonly data?: ReadonlyArray<unknown>;
+    readonly renderItem?: (input: { readonly item: unknown }) => React.ReactNode;
+    readonly ListHeaderComponent?: React.ReactNode;
+    readonly ListFooterComponent?: React.ReactNode;
+  };
+  if (Array.isArray(listProps.data) && typeof listProps.renderItem === "function") {
+    const listChildren = [
+      listProps.ListHeaderComponent,
+      ...listProps.data.map((item) => listProps.renderItem?.({ item })),
+      listProps.ListFooterComponent,
+    ];
+    for (const child of listChildren) {
+      const match = findByTestId(child, testID);
+      if (match) return match;
+    }
+    return undefined;
+  }
   // The account kit's rows are read as drawn.
   if (typeof node.type === "function" && /^Ak[A-Z]/.test(node.type.name)) return findByTestId((node.type as (props: unknown) => React.ReactNode)(node.props), testID);
   return node.props.testID === testID ? node : findByTestId(node.props.children, testID);

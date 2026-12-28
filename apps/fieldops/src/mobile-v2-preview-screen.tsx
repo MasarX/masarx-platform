@@ -9926,6 +9926,7 @@ export function MobileV2NativeShell(
       readSyncPolicy,
       onOutboxEntrySucceeded: incidentOutboxObserver,
       lookupCache: props.lookupCache,
+      batchCache: props.lookupCache,
     }),
     [
       props.supabase,
@@ -9935,6 +9936,7 @@ export function MobileV2NativeShell(
       attestRpc,
       readSyncPolicy,
       incidentOutboxObserver,
+      props.lookupCache,
       props.lookupCache,
     ],
   );

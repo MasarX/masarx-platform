@@ -81,6 +81,18 @@ function isElement(node: unknown): node is ShallowElement {
 function textElements(node: React.ReactNode, out: ShallowElement[] = []): ShallowElement[] {
   if (Array.isArray(node)) node.forEach((child) => textElements(child, out));
   else if (isElement(node)) {
+    const listProps = node.props as {
+      readonly data?: ReadonlyArray<unknown>;
+      readonly renderItem?: (input: { readonly item: unknown }) => React.ReactNode;
+      readonly ListHeaderComponent?: React.ReactNode;
+      readonly ListFooterComponent?: React.ReactNode;
+    };
+    if (Array.isArray(listProps.data) && typeof listProps.renderItem === "function") {
+      textElements(listProps.ListHeaderComponent, out);
+      listProps.data.forEach((item) => textElements(listProps.renderItem?.({ item }), out));
+      textElements(listProps.ListFooterComponent, out);
+      return out;
+    }
     // The account kit's parts are read as drawn.
     const { type } = node as unknown as { readonly type: unknown };
     if (typeof type === "function" && /^Ak[A-Z]/.test(type.name)) textElements(type(node.props), out);
