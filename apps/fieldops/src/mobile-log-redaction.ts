@@ -7,6 +7,8 @@ const BARE_SENSITIVE_KEY_RE = /^(?:name|location|geo)$/i;
 const SAFE_ERROR_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const NON_PHONE_ID_KEY_RE =
   /^(?:tracking|tracking_number|tracking_code|awb|waybill|reference|reference_number|external_reference|digest|version|app_version|os_version|build|build_number|runtime_version|sdk_version|status|status_code|code|duration_ms|captured_at|timestamp|created_at|updated_at|expires_at|traceparent)$|(?:^|_)id$/i;
+const EXPLICIT_PHONE_PREFIX_RE = /^(?:\+|%2[bB]|00966|\u0660\u0660\u0669\u0666\u0666|\u06F0\u06F0\u06F9\u06F6\u06F6)/;
+const WORD_CONTEXT_RE = /(?:[A-Za-z\u0600-\u06FF]\s|\s[A-Za-z\u0600-\u06FF])/;
 
 const CONTACT_OR_LOCATION_URL_RE = /^(?:tel|sms|mailto|geo):/i;
 const CONTACT_HOST_RE = /^(?:wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)$/i;
@@ -23,8 +25,10 @@ const MAX_LOG_REDACTION_INPUT_CHARS = 8192;
 const EMAIL_LOCAL_CHAR_RE = /[A-Za-z0-9._%+-]/;
 const EMAIL_DOMAIN_CHAR_RE = /[A-Za-z0-9.-]/;
 const EMAIL_DOMAIN_VALID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/;
-const PHONE_SPAN_RE =
-  /(?:(?:%2[bB]|\+)[ \t]*)?(?:\([0-9\u0660-\u0669\u06F0-\u06F9]{1,4}\)[ \t./-]*|[0-9\u0660-\u0669\u06F0-\u06F9])(?:[ \t()./-]*[0-9\u0660-\u0669\u06F0-\u06F9]){4,14}/g;
+const DIGIT_CLUSTER_RE =
+  /(?:(?:%2[bB]|\+)[ \t]*)?(?:\([0-9\u0660-\u0669\u06F0-\u06F9]{1,4}\)|[0-9\u0660-\u0669\u06F0-\u06F9])(?:[ \t()./-]*[0-9\u0660-\u0669\u06F0-\u06F9])+/g;
+const CLUSTER_SUBPART_RE = /([ \t/]+)/;
+const DASH_SUBPART_RE = /(-)/;
 const DIGIT_RE = /[0-9\u0660-\u0669\u06F0-\u06F9]/g;
 const PROTECTED_SPAN_RE =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}\b|\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/gi;
@@ -34,6 +38,8 @@ const DOTTED_DATE_RE = /^(?:19|20)\d{2}\.(?:0?[1-9]|1[0-2])\.(?:0?[1-9]|[12]\d|3
 const DECIMAL_FLOAT_RE = /^\d+\.\d+$/;
 const EPOCH_MS_RE = /^(?:1[5-9]\d{11}|2\d{12})$/;
 const HTTP_STATUS_RUN_RE = /^[1-5]\d{2}(?:[ \t]+[1-5]\d{2}){2,}$/;
+const ORDER_PREFIX_RE = /\b(?:order|ref|reference|tracking|shipment|invoice|awb|waybill)[ \t]+#?$/i;
+const LIKELY_PHONE_PREFIX_RE = /^(?:05|00|9665|\u0660\u0665|\u0660\u0660|\u06F0\u06F5|\u06F0\u06F0)/;
 
 function normalizeKeyForSensitivityCheck(key: string): string {
   return key
@@ -52,10 +58,15 @@ export function isSensitiveMobileLogKey(key: string): boolean {
   return SENSITIVE_MOBILE_LOG_KEY_RE.test(normalized);
 }
 
-function isNonPhoneIdKey(keyHint?: string): boolean {
+function shouldSkipPhoneRedactionForField(keyHint: string | undefined, value: string): boolean {
   if (!keyHint) return false;
   const normalized = normalizeKeyForSensitivityCheck(keyHint);
-  return NON_PHONE_ID_KEY_RE.test(normalized);
+  if (!NON_PHONE_ID_KEY_RE.test(normalized)) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (EXPLICIT_PHONE_PREFIX_RE.test(trimmed)) return false;
+  if (WORD_CONTEXT_RE.test(trimmed)) return false;
+  return true;
 }
 
 function scrubFreeTextEmails(text: string): string {
@@ -121,49 +132,194 @@ function findProtectedRanges(text: string): Array<[number, number]> {
   return ranges;
 }
 
-function overlapsProtectedRange(start: number, end: number, ranges: ReadonlyArray<[number, number]>): boolean {
-  for (const [rangeStart, rangeEnd] of ranges) {
-    if (start < rangeEnd && end > rangeStart) return true;
+function countDigits(value: string): number {
+  const digits = value.match(DIGIT_RE);
+  return digits ? digits.length : 0;
+}
+
+function isProtectedSinglePhoneCandidate(
+  candidate: string,
+  start: number,
+  end: number,
+  full: string,
+): boolean {
+  const prev = start > 0 ? full[start - 1] : "";
+  const next = end < full.length ? full[end] : "";
+  if (prev && /[A-Za-z0-9_]/.test(prev)) return true;
+  if (next && /[A-Za-z0-9_]/.test(next)) return true;
+
+  const trimmed = candidate.trim();
+  const hasPlusPrefix = trimmed.startsWith("+") || /^%2b/i.test(trimmed);
+  if (hasPlusPrefix) return false;
+
+  if (prev === "#") return true;
+  if (prev === "-" && start >= 2 && /[A-Za-z]/.test(full[start - 2])) return true;
+  if (prev === "." && trimmed.includes(".") && start >= 2 && /[A-Za-z0-9]/.test(full[start - 2])) {
+    return true;
+  }
+  if (
+    ISO_DATE_RE.test(trimmed) ||
+    COMPACT_DATE_RE.test(trimmed) ||
+    DOTTED_DATE_RE.test(trimmed) ||
+    DECIMAL_FLOAT_RE.test(trimmed) ||
+    EPOCH_MS_RE.test(trimmed) ||
+    HTTP_STATUS_RUN_RE.test(trimmed)
+  ) {
+    return true;
+  }
+  if (
+    !LIKELY_PHONE_PREFIX_RE.test(trimmed) &&
+    /^\d{8,12}$/.test(trimmed) &&
+    ORDER_PREFIX_RE.test(full.slice(Math.max(0, start - 24), start))
+  ) {
+    return true;
   }
   return false;
 }
 
+function isPhoneCandidate(
+  candidate: string,
+  start: number,
+  end: number,
+  full: string,
+): boolean {
+  const digitCount = countDigits(candidate);
+  if (digitCount < 8 || digitCount > 15) return false;
+  return !isProtectedSinglePhoneCandidate(candidate, start, end, full);
+}
+
+function scrubSplitParts(
+  parts: string[],
+  baseOffset: number,
+  full: string,
+): string {
+  // parts alternates: [atom0, sep0, atom1, sep1, atom2, ...]
+  const offsets: number[] = [];
+  let pos = baseOffset;
+  for (const part of parts) {
+    offsets.push(pos);
+    pos += part.length;
+  }
+
+  const out: string[] = [];
+  let i = 0;
+  while (i < parts.length) {
+    if (i % 2 === 1) {
+      out.push(parts[i]);
+      i += 1;
+      continue;
+    }
+    const atom = parts[i];
+    const atomStart = offsets[i];
+    const atomEnd = atomStart + atom.length;
+    const atomDigits = countDigits(atom);
+
+    if (atomDigits > 15 && atom.includes("-")) {
+      out.push(scrubSplitParts(atom.split(DASH_SUBPART_RE), atomStart, full));
+      i += 1;
+      continue;
+    }
+
+    if (atomDigits >= 8) {
+      if (isPhoneCandidate(atom, atomStart, atomEnd, full)) {
+        out.push("[REDACTED]");
+      } else {
+        out.push(atom);
+      }
+      i += 1;
+      continue;
+    }
+
+    // Shorter atom (< 8 digits): try combining consecutive atoms (up to 4 parts, <= 15 digits)
+    // to catch a spaced/formatted phone number immediately following an order number or date.
+    let matchedEndIdx = -1;
+    let combined = atom;
+    let combinedDigits = atomDigits;
+    for (let j = i + 2; j < parts.length && j <= i + 8; j += 2) {
+      const nextAtom = parts[j];
+      const nextDigits = countDigits(nextAtom);
+      if (nextDigits >= 8 && combinedDigits < 8 && j === i + 2) {
+        // Don't merge a tiny prefix into an already-complete standalone phone/ID unless prefix is country/area code.
+        if (!/^(?:\+|%2[bB]|\(|00|\d{1,4}$)/.test(atom)) break;
+      }
+      combined += parts[j - 1] + nextAtom;
+      combinedDigits += nextDigits;
+      if (combinedDigits > 15) break;
+      const spanEnd = offsets[j] + nextAtom.length;
+      if (isPhoneCandidate(combined, atomStart, spanEnd, full)) {
+        matchedEndIdx = j;
+      }
+    }
+
+    if (matchedEndIdx !== -1) {
+      out.push("[REDACTED]");
+      i = matchedEndIdx + 1;
+    } else {
+      out.push(atom);
+      i += 1;
+    }
+  }
+  return out.join("");
+}
+
+function scrubPhoneCluster(cluster: string, offset: number, full: string): string {
+  const end = offset + cluster.length;
+  const totalDigits = countDigits(cluster);
+  if (totalDigits < 8) return cluster;
+
+  if (totalDigits <= 15) {
+    if (isPhoneCandidate(cluster, offset, end, full)) {
+      return "[REDACTED]";
+    }
+    // Single protected value (e.g. HTTP status run, decimal float, YYYYMMDD, Android build, order #10048213)
+    // without an extra phone attached: leave intact.
+    const parts = cluster.split(CLUSTER_SUBPART_RE);
+    if (parts.length <= 1) return cluster;
+    if (HTTP_STATUS_RUN_RE.test(cluster.trim())) return cluster;
+    // Check if an order number / date prefix caused the whole cluster to be rejected while a phone follows.
+    const firstAtom = parts[0];
+    if (isProtectedSinglePhoneCandidate(firstAtom, offset, offset + firstAtom.length, full)) {
+      return scrubSplitParts(parts, offset, full);
+    }
+    return cluster;
+  }
+
+  // Cluster has > 15 digits (e.g. adjacent phones separated by space/slash/dash, or ID + phone):
+  // split into shorter digit groups and scrub each candidate independently.
+  const spaceSlashParts = cluster.split(CLUSTER_SUBPART_RE);
+  if (spaceSlashParts.length > 1) {
+    return scrubSplitParts(spaceSlashParts, offset, full);
+  }
+  if (cluster.includes("-")) {
+    return scrubSplitParts(cluster.split(DASH_SUBPART_RE), offset, full);
+  }
+  return cluster;
+}
+
+function scrubPhonesInSegment(segment: string): string {
+  return segment.replace(DIGIT_CLUSTER_RE, (cluster, offset: number, full: string) =>
+    scrubPhoneCluster(cluster, offset, full),
+  );
+}
+
 function scrubFreeTextPhones(text: string): string {
   const protectedRanges = findProtectedRanges(text);
-  return text.replace(PHONE_SPAN_RE, (match, offset: number, full: string) => {
-    const end = offset + match.length;
-    if (protectedRanges.length > 0 && overlapsProtectedRange(offset, end, protectedRanges)) {
-      return match;
+  if (protectedRanges.length === 0) {
+    return scrubPhonesInSegment(text);
+  }
+  const out: string[] = [];
+  let cursor = 0;
+  for (const [start, end] of protectedRanges) {
+    if (start > cursor) {
+      out.push(scrubPhonesInSegment(text.slice(cursor, start)));
     }
-    const prev = offset > 0 ? full[offset - 1] : "";
-    const next = end < full.length ? full[end] : "";
-    if (prev && /[A-Za-z0-9_]/.test(prev)) return match;
-    if (next && /[A-Za-z0-9_]/.test(next)) return match;
-
-    const trimmed = match.trim();
-    const hasPlusPrefix = trimmed.startsWith("+") || /^%2b/i.test(trimmed);
-    const digits = trimmed.match(DIGIT_RE);
-    if (!digits || digits.length < 8 || digits.length > 15) return match;
-
-    if (!hasPlusPrefix) {
-      if (prev === "#") return match;
-      if (prev === "-" && offset >= 2 && /[A-Za-z]/.test(full[offset - 2])) return match;
-      if (prev === "." && trimmed.includes(".") && offset >= 2 && /[A-Za-z0-9]/.test(full[offset - 2])) {
-        return match;
-      }
-      if (
-        ISO_DATE_RE.test(trimmed) ||
-        COMPACT_DATE_RE.test(trimmed) ||
-        DOTTED_DATE_RE.test(trimmed) ||
-        DECIMAL_FLOAT_RE.test(trimmed) ||
-        EPOCH_MS_RE.test(trimmed) ||
-        HTTP_STATUS_RUN_RE.test(trimmed)
-      ) {
-        return match;
-      }
-    }
-    return "[REDACTED]";
-  });
+    out.push(text.slice(start, end));
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    out.push(scrubPhonesInSegment(text.slice(cursor)));
+  }
+  return out.join("");
 }
 
 function scrubFreeTextPii(value: string, options?: { skipPhoneRedaction?: boolean }): string {
@@ -190,8 +346,9 @@ export type RedactMobileLogTextOptions = {
 
 /**
  * Redacts credentials and free-text PII (emails, phone numbers including Arabic digits)
- * while staying idempotent across repeated passes, capping input before pattern matching,
- * and keeping embedded/trailing truncation markers from triggering withhold.
+ * while staying idempotent across repeated passes, capping input at 8 KB, preserving the
+ * truncation signal for credential redaction at the 8 KB edge, and keeping embedded/trailing
+ * truncation markers from triggering withhold.
  */
 export function redactMobileLogText(
   value: string,
@@ -204,20 +361,29 @@ export function redactMobileLogText(
     : withoutSuffix;
 
   const overCap = asciiMarkers.length > MAX_LOG_REDACTION_INPUT_CHARS;
-  const bounded = overCap ? asciiMarkers.slice(0, MAX_LOG_REDACTION_INPUT_CHARS) : asciiMarkers;
-  const piiScrubbed = scrubFreeTextPii(bounded, options);
-  const outboxInput = overCap && piiScrubbed.length >= MAX_LOG_REDACTION_INPUT_CHARS
-    ? `${piiScrubbed} `
-    : piiScrubbed;
-  const redacted = redactOutboxErrorText(outboxInput);
-  if (
-    (hasTruncationSuffix || overCap) &&
-    !redacted.endsWith(TRUNCATION_SUFFIX) &&
-    !redacted.startsWith("[REDACTED:")
-  ) {
-    return `${redacted}${TRUNCATION_SUFFIX}`;
+  // Run credential redaction FIRST on the exact 8 KB prefix (with an explicit over-cap marker
+  // whenever truncated) so earlier phone/email shortening can never hide a half-token at the edge.
+  const outboxInput = overCap
+    ? `${asciiMarkers.slice(0, MAX_LOG_REDACTION_INPUT_CHARS)} `
+    : asciiMarkers;
+  const credentialRedacted = redactOutboxErrorText(outboxInput);
+  if (credentialRedacted.startsWith("[REDACTED:")) {
+    return credentialRedacted;
   }
-  return redacted;
+
+  const outboxTruncated = credentialRedacted.endsWith(TRUNCATION_SUFFIX);
+  const credentialBody = outboxTruncated
+    ? credentialRedacted.slice(0, -TRUNCATION_SUFFIX.length)
+    : credentialRedacted;
+  const piiScrubbed = scrubFreeTextPii(credentialBody, options);
+  if (
+    (hasTruncationSuffix || overCap || outboxTruncated) &&
+    !piiScrubbed.endsWith(TRUNCATION_SUFFIX) &&
+    !piiScrubbed.startsWith("[REDACTED:")
+  ) {
+    return `${piiScrubbed}${TRUNCATION_SUFFIX}`;
+  }
+  return piiScrubbed;
 }
 
 /** Strips query strings, fragments, userinfo, and contact/navigation targets from diagnostic URLs. */
@@ -264,9 +430,15 @@ function truncateText(value: string, maxStringChars?: number): string {
 
 function safeSerializeNestedError(error: Error, options: SanitizeMobileLogOptions): Record<string, unknown> {
   const rawName = typeof error.name === "string" ? error.name.trim() : "";
+  let rawMessage = "Error";
+  try {
+    rawMessage = typeof error.message === "string" && error.message ? error.message : "Error";
+  } catch {
+    rawMessage = "Error";
+  }
   const out: Record<string, unknown> = {
     name: SAFE_ERROR_NAME_RE.test(rawName) ? rawName : "Error",
-    message: truncateText(redactMobileLogText(error.message || "Error"), options.maxStringChars),
+    message: truncateText(redactMobileLogText(rawMessage), options.maxStringChars),
   };
 
   const record = error as unknown as Record<string, unknown>;
@@ -281,9 +453,24 @@ function safeSerializeNestedError(error: Error, options: SanitizeMobileLogOption
       out[field] = fieldValue;
     } else if (typeof fieldValue === "string" && fieldValue.trim()) {
       const cleaned = redactMobileLogText(fieldValue, {
-        skipPhoneRedaction: field !== "hint",
+        skipPhoneRedaction: field !== "hint" && shouldSkipPhoneRedactionForField(field, fieldValue),
       });
       out[field] = truncateText(cleaned, options.maxStringChars);
+    }
+  }
+
+  // Supabase FunctionsHttpError stores HTTP status on `error.context.status`.
+  if (out.status === undefined) {
+    try {
+      const ctx = record.context;
+      if (ctx && typeof ctx === "object" && !Array.isArray(ctx)) {
+        const ctxStatus = (ctx as Record<string, unknown>).status;
+        if (typeof ctxStatus === "number" && Number.isFinite(ctxStatus)) {
+          out.status = ctxStatus;
+        }
+      }
+    } catch {
+      // Ignore throwing context getters.
     }
   }
 
@@ -330,7 +517,7 @@ function sanitizeValueInternal(
       cleaned = value;
     } else {
       cleaned = redactMobileLogText(value, {
-        skipPhoneRedaction: isNonPhoneIdKey(keyHint),
+        skipPhoneRedaction: shouldSkipPhoneRedactionForField(keyHint, value),
       });
     }
     return truncateText(cleaned, options.maxStringChars);

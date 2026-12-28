@@ -1,5 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { FunctionsHttpError } from "@supabase/supabase-js";
+import { PostgrestError } from "@supabase/postgrest-js";
+import { StorageApiError } from "@supabase/storage-js";
 
 import { normalizeDebugMessage } from "../../../apps/fieldops/src/mobile-debug";
 import {
@@ -50,41 +53,6 @@ function loadCrashModuleWithSentry() {
   return { crash, sentry, beforeSend: initOptions.beforeSend, beforeBreadcrumb: initOptions.beforeBreadcrumb };
 }
 
-class SyntheticStorageApiError extends Error {
-  status: number;
-  statusCode: string;
-  constructor(message: string, status: number, statusCode: string) {
-    super(message);
-    this.name = "StorageApiError";
-    this.status = status;
-    this.statusCode = statusCode;
-  }
-}
-
-class SyntheticPostgrestError extends Error {
-  code: string;
-  details: string;
-  hint: string;
-  constructor(message: string, code: string, details: string, hint: string) {
-    super(message);
-    this.name = "PostgrestError";
-    this.code = code;
-    this.details = details;
-    this.hint = hint;
-  }
-}
-
-class SyntheticFunctionsHttpError extends Error {
-  status: number;
-  code: string;
-  constructor(message: string, status: number, code: string) {
-    super(message);
-    this.name = "FunctionsHttpError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
 describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remove)", () => {
   const originalWindow = (globalThis as { window?: unknown }).window;
 
@@ -95,7 +63,7 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
     else (globalThis as { window?: unknown }).window = originalWindow;
   });
 
-  describe("must survive (diagnostics, error metadata, Sentry OS/runtime contexts, structured IDs, safe free text)", () => {
+  describe("must survive (diagnostics, real error classes, Sentry OS/runtime contexts, structured IDs, safe free text)", () => {
     test.each([
       {
         label: "plain TypeError object keeps name, code, status, and message",
@@ -108,27 +76,27 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
         expectContain: ["AbortError", "The operation was aborted"],
       },
       {
-        label: "nested StorageApiError keeps name, status 413, statusCode, and message",
-        input: { reason: new SyntheticStorageApiError("Payload too large", 413, "413"), promise: {} },
+        label: "real nested StorageApiError keeps name, status 413, statusCode, and message",
+        input: { reason: new StorageApiError("Payload too large", 413, "413"), promise: {} },
         expectContain: ["StorageApiError", "Payload too large", "413"],
       },
       {
-        label: "nested PostgrestError keeps name, code 23514, and hint while dropping details",
+        label: "real nested PostgrestError keeps name, code 23514, and hint while dropping details",
         input: {
-          error: new SyntheticPostgrestError(
-            "check constraint violated",
-            "23514",
-            "Failing row contains (Synthetic Customer, +966509998888).",
-            "Retry request",
-          ),
+          error: new PostgrestError({
+            message: "check constraint violated",
+            code: "23514",
+            details: "Failing row contains (Synthetic Customer, +966509998888).",
+            hint: "Retry request",
+          }),
         },
         expectContain: ["PostgrestError", "23514", "Retry request"],
         expectAbsent: ["Failing row contains", "Synthetic Customer", "+966509998888"],
       },
       {
-        label: "nested FunctionsHttpError keeps name, status, and code",
-        input: { error: new SyntheticFunctionsHttpError("Edge function returned non-2xx", 502, "EDGE_502") },
-        expectContain: ["FunctionsHttpError", "502", "EDGE_502", "Edge function returned non-2xx"],
+        label: "real nested FunctionsHttpError keeps name, context.status 502, and message",
+        input: { error: new FunctionsHttpError({ status: 502, statusText: "Bad Gateway" }) },
+        expectContain: ["FunctionsHttpError", "502", "Edge Function returned a non-2xx status code"],
       },
     ])("$label", ({ input, expectContain, expectAbsent }) => {
       const normalized = normalizeDebugMessage(input);
@@ -143,6 +111,7 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
     test.each([
       { label: "alphanumeric tracking code", text: "tracking SYN-12345678 delivered" },
       { label: "order number with hash", text: "order #10048213 queued" },
+      { label: "order number without hash", text: "order 10048213 queued" },
       { label: "13-digit epoch ms", text: "epoch 1766880000000 recorded" },
       { label: "compact YYYYMMDD date", text: "release 20261228 ready" },
       { label: "ISO calendar date", text: "date 2026-12-28 ok" },
@@ -303,7 +272,7 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
     });
   });
 
-  describe("must be removed (PII keys, Postgres details, nested arrays, free-text phones & emails)", () => {
+  describe("must be removed (PII keys, Postgres details, nested arrays, free-text & adjacent phones, 8KB edge JWT, skipped-key phones)", () => {
     test.each([
       "customerPhone",
       "phoneNumber",
@@ -334,28 +303,76 @@ describe("FieldOps telemetry & redaction follow-up (table-driven survive vs remo
     });
 
     test.each([
-      { label: "Saudi spaced international", input: "Call +966 50 123 4567 soon", leak: "50 123 4567" },
-      { label: "Saudi 00966", input: "Contact 00966501234567", leak: "00966501234567" },
-      { label: "Saudi local", input: "Call 0501234567 now", leak: "0501234567" },
-      { label: "Bracketed local", input: "Call (050) 123-4567 now", leak: "123-4567" },
-      { label: "Arabic digits local", input: "اتصل ٠٥٠١٢٣٤٥٦٧", leak: "٠٥٠١٢٣٤٥٦٧" },
-      { label: "Arabic digits international", input: "Call +٩٦٦ ٥٠ ١٢٣ ٤٥٦٧", leak: "٥٠ ١٢٣ ٤٥٦٧" },
-      { label: "Persian digits", input: "Call ۰۵۰۱۲۳۴۵۶۷", leak: "۰۵۰۱۲۳۴۵۶۷" },
-      { label: "UK number", input: "Call +44 7700 900123", leak: "7700 900123" },
-      { label: "US number", input: "Call (415) 555-0199", leak: "555-0199" },
-      { label: "UAE number", input: "Call +971 50 123 4567", leak: "50 123 4567" },
-      { label: "Colon-prefixed phone", input: "phone:0500000123", leak: "0500000123" },
-      { label: "Colon-suffixed local phone", input: "0500000123: not found", leak: "0500000123" },
-      { label: "Colon-suffixed international phone", input: "+966500000123: not found", leak: "966500000123" },
-      { label: "Trailing hyphen phone", input: "for 0500000123-", leak: "0500000123" },
-      { label: "URL-encoded + phone", input: "eq.%2B966500000123", leak: "966500000123" },
-      { label: "Slash-separated phone", input: "050/000/0123", leak: "050/000/0123" },
-      { label: "Plain email", input: "mail driver.test@example.invalid", leak: "driver.test@example.invalid" },
-      { label: "URL-encoded email", input: "eq.a%40example.invalid", leak: "a%40example.invalid" },
-    ])("free-text PII is removed: $label", ({ input, leak }) => {
+      { label: "Saudi spaced international", input: "Call +966 50 123 4567 soon", leaks: ["50 123 4567"] },
+      { label: "Saudi 00966", input: "Contact 00966501234567", leaks: ["00966501234567"] },
+      { label: "Saudi local", input: "Call 0501234567 now", leaks: ["0501234567"] },
+      { label: "Bracketed local", input: "Call (050) 123-4567 now", leaks: ["123-4567"] },
+      { label: "Arabic digits local", input: "اتصل ٠٥٠١٢٣٤٥٦٧", leaks: ["٠٥٠١٢٣٤٥٦٧"] },
+      { label: "Arabic digits international", input: "Call +٩٦٦ ٥٠ ١٢٣ ٤٥٦٧", leaks: ["٥٠ ١٢٣ ٤٥٦٧"] },
+      { label: "Persian digits", input: "Call ۰۵۰۱۲۳۴۵۶۷", leaks: ["۰۵۰۱۲۳۴۵۶۷"] },
+      { label: "UK number", input: "Call +44 7700 900123", leaks: ["7700 900123"] },
+      { label: "US number", input: "Call (415) 555-0199", leaks: ["555-0199"] },
+      { label: "UAE number", input: "Call +971 50 123 4567", leaks: ["50 123 4567"] },
+      { label: "Colon-prefixed phone", input: "phone:0500000123", leaks: ["0500000123"] },
+      { label: "Colon-suffixed local phone", input: "0500000123: not found", leaks: ["0500000123"] },
+      { label: "Colon-suffixed international phone", input: "+966500000123: not found", leaks: ["966500000123"] },
+      { label: "Trailing hyphen phone", input: "for 0500000123-", leaks: ["0500000123"] },
+      { label: "URL-encoded + phone", input: "eq.%2B966500000123", leaks: ["966500000123"] },
+      { label: "Slash-separated phone", input: "050/000/0123", leaks: ["050/000/0123"] },
+      { label: "Plain email", input: "mail driver.test@example.invalid", leaks: ["driver.test@example.invalid"] },
+      { label: "URL-encoded email", input: "eq.a%40example.invalid", leaks: ["a%40example.invalid"] },
+      // Adjacent phones and phones next to dates / order numbers (P1-2).
+      { label: "Adjacent phones (space)", input: "0500000123 0500000456", leaks: ["0500000123", "0500000456"] },
+      { label: "Adjacent phones (slash)", input: "0500000123/0500000456", leaks: ["0500000123", "0500000456"] },
+      { label: "Adjacent phones (spaced slash)", input: "0500000123 / 0555000456", leaks: ["0500000123", "0555000456"] },
+      { label: "Adjacent phones (dash)", input: "0500000123-0500000456", leaks: ["0500000123", "0500000456"] },
+      { label: "Adjacent 00966 phones", input: "00966500000123 00966500000456", leaks: ["00966500000123", "00966500000456"] },
+      { label: "Phone after order number", input: "order 10048213 0500000123", leaks: ["0500000123"], keep: ["10048213"] },
+      { label: "Phone after #order number", input: "order #10048213 0500000123", leaks: ["0500000123"], keep: ["#10048213"] },
+      { label: "Phone after ISO date", input: "2026-12-28 0500000123", leaks: ["0500000123"], keep: ["2026-12-28"] },
+      { label: "Phone before ISO date", input: "0500000123 2026-12-28", leaks: ["0500000123"], keep: ["2026-12-28"] },
+      { label: "Phone after YYYYMMDD date", input: "20261228 0500000123", leaks: ["0500000123"], keep: ["20261228"] },
+    ])("free-text PII is removed: $label", ({ input, leaks, keep }) => {
       const redacted = redactMobileLogText(input);
-      expect(redacted).not.toContain(leak);
+      for (const leak of leaks) {
+        expect(redacted).not.toContain(leak);
+      }
+      for (const preserved of keep ?? []) {
+        expect(redacted).toContain(preserved);
+      }
       expect(redacted).toContain("[REDACTED");
+    });
+
+    test("phone shortened earlier in >8KB text never allows a half raw JWT to survive at the 8KB edge (P1-1)", () => {
+      const jwtHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+      const jwtPayload = Buffer.from(
+        JSON.stringify({ sub: "driver-synthetic", email: "edge.leak@example.invalid" }),
+      ).toString("base64url");
+      const rawJwt = `${jwtHeader}.${jwtPayload}.syntheticsignature1234567890`;
+      const phone = "+966 50 123 4567";
+      const prefix = `contact ${phone} `;
+      // Place the raw JWT so its header and part of its payload sit right at the 8192-char boundary.
+      const padLen = 8192 - prefix.length - (jwtHeader.length + 18);
+      const input = `${prefix}${"x".repeat(padLen)}${rawJwt}`;
+      expect(input.length).toBeGreaterThan(8192);
+
+      const redacted = redactMobileLogText(input);
+      expect(redacted).not.toContain("50 123 4567");
+      expect(redacted).not.toContain(jwtHeader);
+      expect(redacted).not.toContain(jwtPayload.slice(0, 12));
+    });
+
+    test.each([
+      { field: "reference", value: "+966500000123", leak: "966500000123" },
+      { field: "order_id", value: "00966500000123", leak: "00966500000123" },
+      { field: "tracking", value: "call 0500000123 x", leak: "0500000123" },
+      { field: "code", value: "+966500000123", leak: "966500000123" },
+      { field: "code", value: "00966500000123", leak: "00966500000123" },
+      { field: "code", value: "call 0500000123", leak: "0500000123" },
+    ])("skipped ID key $field still removes explicit phone prefix or word-wrapped phone ($value) (P2-1)", ({ field, value, leak }) => {
+      const sanitized = sanitizeMobileLogRecord({ [field]: value });
+      expect(String(sanitized[field] ?? "")).not.toContain(leak);
+      expect(String(sanitized[field] ?? "")).toContain("[REDACTED");
     });
 
     test("nested arrays, Postgres details, and captureMobileException drop PII safely without throwing on edge objects", () => {
