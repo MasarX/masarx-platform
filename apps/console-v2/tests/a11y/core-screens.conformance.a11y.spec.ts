@@ -249,8 +249,6 @@ test.describe.configure({ mode: 'parallel' });
 for (const [name, route] of CORE_SCREENS) {
   const screenId = `console-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   test(`conformance ${screenId}: keyboard-focus-order, focus-not-obscured, reflow-320, text-spacing`, async ({ page }) => {
-    test.setTimeout(240_000);
-
     const keyboardProblems: string[] = [];
     const keyboardEvidence: Record<string, unknown> = {};
     const obscuredFailures: string[] = [];

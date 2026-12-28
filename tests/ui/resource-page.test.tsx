@@ -403,19 +403,41 @@ describe("Providers inventory health composition", () => {
     return listResource;
   }
 
-  // Reject unrelated names before the role query checks visibility. Only
-  // partition its returned elements so hidden matches never enter the result.
+  function mayMatchAccessibleName(element: Element, pattern: RegExp) {
+    if (element.hasAttribute("aria-labelledby") || element.querySelector("[aria-labelledby]")) {
+      return true;
+    }
+    const ownLabel = element.getAttribute("aria-label");
+    if (ownLabel && pattern.test(ownLabel)) return true;
+    const ownTitle = element.getAttribute("title");
+    if (ownTitle && pattern.test(ownTitle)) return true;
+    if (element.textContent && pattern.test(element.textContent)) return true;
+    for (const node of element.querySelectorAll("[aria-label], [title], [alt]")) {
+      const candidate =
+        node.getAttribute("aria-label") ??
+        node.getAttribute("title") ??
+        node.getAttribute("alt");
+      if (candidate && pattern.test(candidate)) return true;
+    }
+    return false;
+  }
+
+  function hasMatchingAccessibleName(element: Element, pattern: RegExp) {
+    if (!mayMatchAccessibleName(element, pattern)) return false;
+    try {
+      expect(element).toHaveAccessibleName(pattern);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Query visible elements by role without computing accessible names for every
+  // non-matching row/button, then verify exact accessible names on candidates.
   function namedElements(role: "row" | "button", patterns: RegExp[]) {
-    const names = new Map<Element, string>();
-    const elements = screen.getAllByRole(role, {
-      name: (name, element) => {
-        if (!patterns.some((pattern) => pattern.test(name))) return false;
-        names.set(element, name);
-        return true;
-      },
-    });
+    const visibleElements = screen.getAllByRole(role);
     return patterns.map((pattern) =>
-      elements.filter((element) => pattern.test(names.get(element)!))
+      visibleElements.filter((element) => hasMatchingAccessibleName(element, pattern))
     );
   }
 

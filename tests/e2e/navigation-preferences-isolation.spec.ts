@@ -63,7 +63,6 @@ for (const config of appCases) {
     test.beforeAll(() => enforceDemoContext(config.label, scopedUsers));
 
     test(`${config.label} sidebar state does not bleed across users`, async ({ page }) => {
-      test.setTimeout(60000);
 
       const [userA, userB] = scopedUsers;
       if (!userA || !userB) {

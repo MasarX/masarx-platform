@@ -82,7 +82,6 @@ test.describe("console integrations flows", () => {
   });
 
   test("console integration plugin routes are reachable", async ({ page }) => {
-    test.slow();
     const user = consoleUsers[0];
     test.skip(!user, "No console demo user available.");
     const consoleBasePath = getConsoleBasePath();
