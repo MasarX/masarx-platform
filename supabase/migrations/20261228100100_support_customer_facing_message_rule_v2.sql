@@ -233,6 +233,8 @@ $$;
 REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT)
   TO authenticated, service_role, ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.invalidate_label_template_validation_v1()
+  TO ui_rpc_executor;
 
 ALTER POLICY support_messages_select ON public.support_messages
   USING (
