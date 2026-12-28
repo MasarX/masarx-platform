@@ -259,7 +259,7 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
 
   test("Play internal release workflow sets FIELDOPS_DISABLE_DEV_CLIENT_SCHEME=1", () => {
     const workflow = fs.readFileSync(
-      path.join(REPO_ROOT, ".github/workflows/fieldops-play-internal.yml"),
+      path.join(REPO_ROOT, ".github/workflows/main.yml"),
       "utf8",
     );
     expect(workflow).toContain("FIELDOPS_DISABLE_DEV_CLIENT_SCHEME: '1'");
