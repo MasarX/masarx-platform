@@ -56,7 +56,7 @@ test('DEV browser report fails closed and depends on both deploy jobs on main', 
   expect(job['continue-on-error']).toBeUndefined();
   expect(job.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.console.result == 'success' && needs.portal.result == 'success' }}");
   expect(job.steps[0].with).toMatchObject({
-    ref: '${{ inputs.expected_sha || github.sha }}',
+    ref: '${{ github.sha }}',
     'persist-credentials': false,
   });
   expect(workflow.jobs.summary.needs).not.toContain('e2e-report');
