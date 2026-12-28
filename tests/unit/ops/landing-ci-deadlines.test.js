@@ -69,6 +69,25 @@ test.each([
   }
 });
 
+test('keeps the interrupted step in the suite-timeout diagnostic', () => {
+  const reporterInstance = new (require(reporter))();
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  const result = { workerIndex: 0, parallelIndex: 0 };
+  const test = { location: { file: path.join(process.cwd(), 'stalled.spec.js'), line: 3, column: 7 }, titlePath: () => ['', '', '', 'stalls'] };
+  const step = { category: 'test.step', title: 'Wait for the fixture' };
+  try {
+    reporterInstance.onTestBegin(test, result);
+    reporterInstance.onStepBegin(test, result, step);
+    reporterInstance.onStepEnd(test, result, step);
+    reporterInstance.onError(new Error('Timed out waiting 1s for the fixture to run'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('stalls › Wait for the fixture'));
+  } finally {
+    error.mockRestore();
+    log.mockRestore();
+  }
+});
+
 const terminal = require.resolve('../../../scripts/ci-hosted/playwright-terminal.cjs');
 const runLandingE2e = () => browserTest('landing-e2e')();
 const makeChild = pid => Object.assign(new EventEmitter(), {

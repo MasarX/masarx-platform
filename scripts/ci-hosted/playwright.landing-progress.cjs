@@ -23,7 +23,10 @@ module.exports = class LandingProgressReporter {
   onStepBegin(_test, result, step) {
     if (step.category === 'test.step') {
       const worker = this.workers.get(result.workerIndex);
-      if (worker?.result === result) worker.step = step;
+      if (worker?.result === result) {
+        worker.step = step;
+        worker.lastStep = step;
+      }
       console.log(`[landing worker ${result.parallelIndex}] STEP ${step.title}`);
     }
   }
@@ -65,9 +68,11 @@ module.exports = class LandingProgressReporter {
     for (const worker of active.length ? active : lastBySlot.values()) this.logWorker('SUITE TIMEOUT', worker);
   }
 
-  logWorker(reason, { label, result, active, step }) {
+  logWorker(reason, { label, result, active, step, lastStep }) {
     const state = active ? 'active' : 'last completed';
-    const stepLabel = active && step ? ` › ${step.title}` : '';
+    // Playwright may close an interrupted step before reporting the global timeout.
+    // Keep the most recent step so the diagnostic still identifies where the test stalled.
+    const stepLabel = active && (step || lastStep) ? ` › ${(step || lastStep).title}` : '';
     console.error(`[landing worker ${result.parallelIndex}] ${reason} (${state}) ${label}${stepLabel}`);
   }
 };
