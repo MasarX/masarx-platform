@@ -2,6 +2,15 @@
 const assert = require('node:assert/strict');
 const { prLayout, verifyShardPartition, verifyPartitions, provenanceMatches } = require('./shard-completeness.cjs');
 
+function parseRequiredJson(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`Missing ${label}`);
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label}: ${error.message}`);
+  }
+}
+
 function checkCommand(command) {
   // Include npm-forwarded, shell-quoted, kebab-case and attached short options.
   const args = command.replace(/['"\\]/g, '').split(/[\s;|&]+/);
@@ -111,14 +120,20 @@ function checkAssignments(expected, shards) {
 
 function verifyPrPartitions(context, selector, unit, ui) {
   assert(['true', 'false'].includes(selector.unit) && ['true', 'false'].includes(selector.ui), 'Missing PR selection');
-  const selection = JSON.parse(selector.partition_selection);
+  const selection = parseRequiredJson(selector.partition_selection, 'partition selector');
   assert(provenanceMatches(selection.provenance, { ...context, producer_job: 'append-only', leg: '' }), 'Invalid partition selector');
   assert(provenanceMatches(context, context), 'Invalid gate provenance');
   assert.equal(typeof selection.vitest, 'boolean', 'Missing Vitest selection');
-  const inventory = JSON.parse(unit.partition_inventory);
-  assert(provenanceMatches(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }), 'Invalid partition inventory');
   const selected = { unit: selector.unit === 'true', ui: selector.ui === 'true',
     'ui:fieldops': selector.ui === 'true', vitest: selector.ui === 'true' && selection.vitest };
+  let inventory;
+  const requireInventory = () => {
+    if (!inventory) {
+      inventory = parseRequiredJson(unit.partition_inventory, 'Unit partition inventory');
+      assert(provenanceMatches(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }), 'Invalid partition inventory');
+    }
+    return inventory;
+  };
   for (const [suite, { job, output: key, legs }] of Object.entries(prLayout)) {
     const outputs = job === 'unit' ? unit : ui;
     const slots = Object.keys(outputs).filter(name => name.startsWith(key + '_') && name !== key + '_plan' && outputs[name]);
@@ -127,13 +142,19 @@ function verifyPrPartitions(context, selector, unit, ui) {
       continue;
     }
     const reports = {};
-    for (const slot of slots) reports[job + '/' + slot.slice(key.length + 1)] = JSON.parse(outputs[slot]);
+    for (const slot of slots) {
+      reports[job + '/' + slot.slice(key.length + 1)] = parseRequiredJson(
+        outputs[slot], `${job} ${slot} partition report`,
+      );
+    }
     // Jest's protected native discovery supplies IDs. The separate suite
     // inventory supplies files, except for a nonempty base-selected TIA list.
-    const plan = key === 'jest' ? JSON.parse(outputs.jest_plan) : inventory[suite];
+    const plan = key === 'jest'
+      ? parseRequiredJson(outputs.jest_plan, `${job} ${key} partition plan`)
+      : requireInventory()[suite];
     verifyPartitions(context, suite, legs, plan, reports);
     if (key !== 'jest') continue;
-    let files = inventory[suite];
+    let files = requireInventory()[suite];
     if (suite === 'unit' && selection.unitFiles !== null) {
       files = selection.unitFiles;
       assert(Array.isArray(files) && files.some(row => row.count > 0), 'Missing Unit TIA selection');
@@ -144,10 +165,11 @@ function verifyPrPartitions(context, selector, unit, ui) {
   }
 }
 
-module.exports = { guardJestRetries, retriedJestCases, checkCommand, checkSource, checkResults, checkCollection, checkAssignments, caseKey, verifyPrPartitions };
+module.exports = { guardJestRetries, retriedJestCases, checkCommand, checkSource, checkResults, checkCollection, checkAssignments, caseKey, parseRequiredJson, verifyPrPartitions };
 
 if (require.main === module) {
   assert.deepEqual(process.argv.slice(2), ['--verify-pr']);
-  verifyPrPartitions(...['GATE_PROVENANCE', 'SELECTOR', 'UNIT_SHARDS', 'UI_SHARDS'].map(key => JSON.parse(process.env[key])));
+  verifyPrPartitions(...['GATE_PROVENANCE', 'SELECTOR', 'UNIT_SHARDS', 'UI_SHARDS']
+    .map(key => parseRequiredJson(process.env[key], key + ' input')));
   console.log('Verified all selected PR partitions and terminal test IDs');
 }

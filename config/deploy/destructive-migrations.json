@@ -62,5 +62,13 @@
     "actor": "mohammedaltoyan",
     "approvedAt": "2026-12-25T08:52:36Z",
     "reason": "Removes the three storage policies that let any signed-in user write, replace or delete shared label images past the label-designer-assets checks. No files or rows are deleted, and that function keeps writing with the service key."
+  },
+  {
+    "file": "20261228060300_sec_workflow_run_key_organization_v1.sql",
+    "sha256": "5c1f0b2352d209d81114a33bc9465868eb6e4a73118a9e5c5931338a04341850",
+    "issue": 2868,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-28T05:22:00Z",
+    "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
   }
 ]
