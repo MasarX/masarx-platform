@@ -9293,7 +9293,6 @@ function RouteSurfaceDetailExtensions({
               app: "fieldops",
               platform,
               opened,
-              url: input.url,
               ...input.metadata,
             },
           },
@@ -9343,8 +9342,6 @@ function RouteSurfaceDetailExtensions({
             eventType: "mobile_route_navigate",
             metadata: {
               provider: navigationProvider,
-              latitude: coordinates?.latitude ?? null,
-              longitude: coordinates?.longitude ?? null,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
@@ -9356,8 +9353,6 @@ function RouteSurfaceDetailExtensions({
         }
       })();
   }, [
-    coordinates?.latitude,
-    coordinates?.longitude,
     navigationProvider,
     navigationUrl,
     openExternalAndLog,
@@ -9395,11 +9390,8 @@ function RouteSurfaceDetailExtensions({
             metadata: {
               channel,
               template_id: templateId ?? null,
-              contact_target: contact.label,
               contact_role: contact.role,
               contact_source: contact.source,
-              customer_name: customerName,
-              phone: contact.phone,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
@@ -9411,7 +9403,7 @@ function RouteSurfaceDetailExtensions({
         }
       })();
     },
-    [customerName, openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
+    [openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
   );
   const contactChannels = ["call", "sms", "whatsapp"] as const;
 
