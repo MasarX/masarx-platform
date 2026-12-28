@@ -5,7 +5,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(11);
+SELECT plan(18);
 
 SET search_path TO public, pgtap, extensions, pg_temp;
 
@@ -212,6 +212,56 @@ SELECT is(
   ),
   '1',
   'api list drafts readback preserves visual asset reference count'
+);
+
+RESET ROLE;
+
+-- A draft started before the design now in use would replace all of it, so publishing it is refused.
+INSERT INTO public.label_design_drafts (id, organization_id, scope_type, scope_id, label_type, draft_name, draft_value, created_at)
+SELECT '00000000-0000-0000-0000-00000000e773', organization_id, scope_type, scope_id, label_type, 'Older draft', draft_value, now() - interval '1 hour'
+  FROM public.label_design_drafts
+ WHERE id = current_setting('test.label_design_publish_draft')::UUID;
+SET LOCAL ROLE authenticated;
+
+SELECT is(
+  (SELECT jsonb_object_agg(draft.value->>'draft_name', draft.value->>'superseded_at' IS NOT NULL)
+     FROM jsonb_array_elements(api.label_designer_list_drafts('tenant', current_setting('test.label_design_publish_org')::UUID)->'drafts') AS draft(value)),
+  '{"Older draft": true, "pgTAP publish readback label design": false}'::jsonb,
+  'the list marks only the open draft that is older than the design in use'
+);
+SELECT is(
+  api.label_designer_publish_label_design_draft('00000000-0000-0000-0000-00000000e773', 'old')#>>'{error,code}',
+  'draft_out_of_date',
+  'publishing the older draft is refused'
+);
+SELECT is(
+  api.label_designer_update_draft('00000000-0000-0000-0000-00000000e773', NULL, 'Older draft, saved', NULL)->>'ok',
+  'true',
+  'it can still be edited'
+);
+SELECT is(
+  api.label_designer_publish_label_design_draft('00000000-0000-0000-0000-00000000e773', 'old')#>>'{error,code}',
+  'draft_out_of_date',
+  'and saving it does not make it current'
+);
+RESET ROLE;
+SELECT is(
+  (SELECT settings_version_id::text FROM public.settings
+    WHERE category = 'label_design' AND scope_type = 'tenant' AND scope_id = current_setting('test.label_design_publish_org')::UUID),
+  current_setting('test.label_design_publish_result')::jsonb->>'settings_version_id',
+  'the design in use stays'
+);
+SET LOCAL ROLE authenticated;
+SELECT is(
+  api.label_designer_publish_label_design_draft((api.label_designer_create_draft('tenant', current_setting('test.label_design_publish_org')::UUID,
+    'shipping', 'Continued', current_setting('test.label_design_publish_create')::jsonb #> '{draft,draft_value}') #>> '{draft,id}')::UUID, 'continued')->>'ok',
+  'true',
+  'the same design in a new draft can be published'
+);
+SELECT is(
+  has_function_privilege('authenticated', 'public.label_design_live_since_v1(text,uuid)', 'EXECUTE'),
+  FALSE,
+  'people cannot call the comparison directly'
 );
 
 RESET ROLE;

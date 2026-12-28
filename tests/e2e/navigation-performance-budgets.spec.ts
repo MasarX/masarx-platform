@@ -83,7 +83,6 @@ for (const config of appConfigs) {
     if (!user) return;
 
     test(`${config.label} key pages meet perf budgets`, async ({ page }) => {
-      test.setTimeout(600_000);
       const baseUrl = config.baseUrl();
       await page.goto(baseUrl);
       const authGate = page.locator(`[data-testid="${config.authTestId}"]`);
@@ -263,7 +262,6 @@ for (const config of appConfigs) {
     });
 
     test(`${config.label} resource navigation meets perf budgets`, async ({ page }) => {
-      test.setTimeout(600_000);
       const context = await fetchUserContext({
         app: config.app,
         email: user.email,

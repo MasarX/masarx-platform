@@ -1,6 +1,7 @@
 import { createTranslator, type AbstractIntlMessages } from "next-intl";
 import { formatList, formatRelativeTime, getPublicConfig, joinFields, resolveUiMessages } from "@masarx/config";
 import type { UiNavigation, UiNavigationItem } from "@masarx/api";
+import { getCachedDateTimeFormatter, getCachedNumberFormatter } from "./intl-cache";
 
 type UiTranslatorOptions = {
   locale?: string;
@@ -148,7 +149,7 @@ export function resolveUiTimeZone(me: { timezone?: string | null } | null | unde
   const zone = typeof me?.timezone === "string" ? me.timezone.trim() : "";
   if (!zone) return "UTC";
   try {
-    new Intl.DateTimeFormat("en", { timeZone: zone });
+    getCachedDateTimeFormatter("en", { timeZone: zone });
     return zone;
   } catch {
     return "UTC";
@@ -162,7 +163,7 @@ export function resolveUiDisplayTimeZone(
   const own = me?.personal_timezone?.trim();
   if (own) {
     try {
-      new Intl.DateTimeFormat("en", { timeZone: own });
+      getCachedDateTimeFormatter("en", { timeZone: own });
       return own;
     } catch {
       // A zone this runtime does not know follows the organization.
@@ -191,7 +192,7 @@ export function joinUiFields(fields: readonly string[], separator: string): stri
 
 /** A number in the UI locale's digits, for numbers placed in text such as list items. */
 export function formatUiNumber(value: number): string {
-  return new Intl.NumberFormat(resolveUiLocale()).format(value);
+  return getCachedNumberFormatter(resolveUiLocale()).format(value);
 }
 
 /** The messages createUiTranslator reads: the given ones, else the shared catalog for the locale's language. */

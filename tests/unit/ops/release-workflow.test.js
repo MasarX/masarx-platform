@@ -374,6 +374,44 @@ describe('Landing archive promotion and rollback', () => {
     },
   );
 
+  test.each([
+    'valid', 'changed archive', 'changed checksum', 'extra checksum entry', 'missing checksum', 'empty archive', 'missing archive',
+  ])('staging attests only an archive that matches its recorded digest: %s', state => {
+    const { steps } = staging.jobs['qualify-landing'];
+    const check = steps.findIndex(step => step.name === 'Check the staged archive digest');
+    const attest = steps.findIndex(step => step.uses?.startsWith('actions/attest-build-provenance@'));
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(attest);
+    expect(steps[check]['continue-on-error']).toBeUndefined();
+    expect(steps[attest].if).toBeUndefined();
+
+    const archive = state === 'empty archive' ? '' : 'fixture Landing archive bytes';
+    const digest = state === 'changed checksum' ? 'c'.repeat(64) : createHash('sha256').update(archive).digest('hex');
+    if (state !== 'missing archive') {
+      fs.writeFileSync(path.join(directory, 'landing.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
+    }
+    if (state !== 'missing checksum') {
+      const extra = state === 'extra checksum entry' ? `${'d'.repeat(64)}  other.tar.gz\n` : '';
+      fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `${digest}  landing.tar.gz\n${extra}`);
+    }
+    expect(shell(steps[check].run).status === 0).toBe(state === 'valid');
+  });
+
+  test('rollback refuses an archive and checksum that agree with each other but not with the release record', () => {
+    const swapped = 'swapped Landing archive bytes';
+    const digest = createHash('sha256').update(swapped).digest('hex');
+    fs.writeFileSync(path.join(directory, 'landing.tar.gz'), swapped);
+    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `${digest}  landing.tar.gz\n`);
+    const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
+    const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
+    const env = {
+      ATTESTED: 'true', ATTESTED_RUNNER_ENVIRONMENT: 'fixture-hosted',
+      ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate: { runnerEnvironment: 'fixture-hosted' } } } }]),
+    };
+    expect(shell(attestation + rollback, { ...env, LANDING_DIGEST: digest }).status).toBe(0);
+    expect(shell(attestation + rollback, { ...env, LANDING_DIGEST: 'e'.repeat(64) }).status).not.toBe(0);
+  });
+
   test('publishes the verified archive and checksum without changing either asset', () => {
     const archive = Buffer.from('fixture staging archive');
     const digest = createHash('sha256').update(archive).digest('hex');

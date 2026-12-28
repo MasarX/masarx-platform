@@ -1,3 +1,5 @@
+import { isPublicIpAddress } from "./egress.mjs";
+
 export class GuardedProxyConfigurationError extends Error {
   constructor(message) {
     super(message);
@@ -6,6 +8,13 @@ export class GuardedProxyConfigurationError extends Error {
 }
 
 const hasControlCharacters = (value) => /[\u0000-\u001f\u007f]/.test(value);
+
+// The URL parser has already turned every IPv4 spelling (decimal, hex, short) into dotted form.
+const isLocalOrPrivateHost = (hostname) => {
+  const host = hostname.replace(/\.+$/, "");
+  const isIpLiteral = host.startsWith("[") || /^[\d.]+$/.test(host);
+  return isIpLiteral ? !isPublicIpAddress(host) : /(?:^|\.)(?:localhost|internal)$/.test(host);
+};
 
 export const resolveGuardedProxyConfiguration = ({
   url,
@@ -34,6 +43,10 @@ export const resolveGuardedProxyConfiguration = ({
     !parsed.hostname
   ) {
     throw new GuardedProxyConfigurationError("Guarded egress proxy URL must be an exact HTTPS origin");
+  }
+
+  if (isLocalOrPrivateHost(parsed.hostname)) {
+    throw new GuardedProxyConfigurationError("Guarded egress proxy URL must not use a local or private address");
   }
 
   const proxyUsername = String(username || "");

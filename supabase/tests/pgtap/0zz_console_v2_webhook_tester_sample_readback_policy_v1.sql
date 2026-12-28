@@ -422,7 +422,7 @@ VALUES (
   1,
   'webhook',
   'completed',
-  '{"workflow_run_id":"f0a5d3bb-1d92-4c6d-965b-725fb3281607"}'::jsonb
+  '{"workflow_run_id":"f0a5d3bb-1d92-4c6d-965b-725fb3281607","organization_id":"f0a5d3bb-1d92-4c6d-965b-725fb3281601"}'::jsonb
 )
 ON CONFLICT (id) DO UPDATE
 SET workflow_status = EXCLUDED.workflow_status,

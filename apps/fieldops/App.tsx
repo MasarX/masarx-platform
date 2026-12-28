@@ -291,6 +291,7 @@ import {
 } from "./src/mobile-shell-header";
 import { isJwtPrivilegedRole, resolveJwtRole } from "./src/mobile-jwt";
 import { createWebKeyValueStore, createWebOutboxStore } from "./src/mobile-web-store";
+import { createFieldOpsSyncScheduler, withFieldOpsOutboxDedupeId } from "./src/mobile-fieldops-sync";
 import {
   assertSessionUser,
   createNativeKeyValueStore,
@@ -1619,7 +1620,14 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         : createNativeOutboxStore(offlineStoreScope, prepareStores),
     [offlineStoreScope, prepareStores]
   );
-  const outbox = React.useMemo(() => createOutbox(outboxStore), [outboxStore]);
+  const outbox = React.useMemo(() => {
+    const durable = createOutbox(outboxStore);
+    return {
+      ...durable,
+      enqueue: (input: Parameters<typeof durable.enqueue>[0]) =>
+        durable.enqueue(withFieldOpsOutboxDedupeId(input)),
+    };
+  }, [outboxStore]);
   const cacheStore = React.useMemo<KeyValueStore>(
     () =>
       Platform.OS === "web"
@@ -1707,6 +1715,16 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
       setSyncErrorCount((prev) => Math.min(prev + 1, 20));
     },
   });
+  // Reconnect, telemetry, command and manual actions can all request a drain
+  // in the same render turn. Coalesce those requests and start the durable
+  // replay on a timer so no synchronous work runs on the UI turn.
+  const syncScheduler = React.useMemo(
+    () => createFieldOpsSyncScheduler(() => syncMutation.mutateAsync()),
+    [syncMutation.mutateAsync],
+  );
+  const requestSync = React.useCallback(() => {
+    void syncScheduler.schedule();
+  }, [syncScheduler]);
   React.useEffect(() => {
     const subscription = AppState.addEventListener("change", state => {
       if (state === "active") queryClient.invalidateQueries({ queryKey: ["incident-readback"] });
@@ -2048,6 +2066,17 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     syncErrorCount,
     syncMutation,
   } = props;
+
+  // Keep this legacy shell path on the same deferred drain semantics as the
+  // configured bootstrap path. It remains mounted only by older callers, but
+  // must retain the same auth and UI-thread guarantees when used.
+  const syncScheduler = React.useMemo(
+    () => createFieldOpsSyncScheduler(() => syncMutation.mutateAsync()),
+    [syncMutation.mutateAsync],
+  );
+  const requestSync = React.useCallback(() => {
+    void syncScheduler.schedule();
+  }, [syncScheduler]);
 
   const { me } = ctx;
   React.useEffect(() => {
@@ -2899,7 +2928,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         }
 
         if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) {
-          syncMutation.mutate();
+          requestSync();
         }
       }
       return deviceId;
@@ -3015,13 +3044,14 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     if (syncMutation.isPending) return;
     if (outboxCount <= 0) return;
 
-    syncMutation.mutate();
+    requestSync();
   }, [
     effectiveOnline,
     mobileSyncPolicy,
     outboxCount,
     outboxInitSuccess,
     syncMutation,
+    requestSync,
   ]);
 
   const commandRegistryQuery = useQuery({
@@ -3178,7 +3208,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
         queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] }),
         queryClient.invalidateQueries({ queryKey: ["route", "departure-request"] }),
       ]);
-      if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) syncMutation.mutate();
+      if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) requestSync();
     },
   });
   const selectedTaskDetail = React.useMemo(
@@ -4148,7 +4178,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
           status = "queued_pending_sync";
         } else {
           try {
-            const result = await syncMutation.mutateAsync();
+            const result = await syncScheduler.schedule();
             // Only this invocation's positive completion receipt proves this item.
             // Absence also occurs when another action clears a dead queue entry.
             status = result.succeededIds.includes(queueId) ? "synced" : "queued_pending_sync";
@@ -4183,6 +4213,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       resource,
       selectedResourceId,
       syncMutation,
+      syncScheduler,
       sessionUserId,
       setLastActionReceipt,
       selectedStopSnapshot,
@@ -4739,10 +4770,10 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
       queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
       if (mobileSyncPolicy.enabled && effectiveOnline && !syncMutation.isPending) {
-        syncMutation.mutate();
+        requestSync();
       }
     },
-    [effectiveOnline, mobileSyncPolicy.enabled, outbox, outboxInitSuccess, queryClient, syncMutation]
+    [effectiveOnline, mobileSyncPolicy.enabled, outbox, outboxInitSuccess, queryClient, syncMutation, requestSync]
   );
 
   const telemetryFlushActiveRef = React.useRef(false);
@@ -4861,11 +4892,11 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
     queryClient.invalidateQueries({ queryKey: ["outbox", "count"] });
     queryClient.invalidateQueries({ queryKey: ["outbox", "entries"] });
     if (effectiveOnline && mobileSyncPolicy.enabled && !syncMutation.isPending) {
-      await syncMutation.mutateAsync();
+      await syncScheduler.schedule();
     }
     queryClient.invalidateQueries({ queryKey: ["route", "execution-manifest", selectedRouteRunId] });
   }, [selectedRouteRunId, outboxInitSuccess, sessionUserId, policyContext, outbox,
-    queryClient, effectiveOnline, mobileSyncPolicy.enabled, syncMutation]);
+    queryClient, effectiveOnline, mobileSyncPolicy.enabled, syncMutation, syncScheduler]);
 
   const driverBranchId = React.useMemo(() => resolveBranchIdFromMe(me), [me]);
   const [isMutatingDriverShift, setIsMutatingDriverShift] = React.useState(false);
@@ -5946,7 +5977,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 </View>
               ) : null}
               <Pressable
-                onPress={() => syncMutation.mutate()}
+                onPress={() => requestSync()}
                 accessibilityRole="button"
                 accessibilityLabel={syncMutation.isPending ? strings.shell.syncing : strings.shell.syncNow}
                 accessibilityState={{ disabled: syncMutation.isPending, busy: syncMutation.isPending }}
@@ -6448,7 +6479,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               outboxCount={outboxCount}
               syncing={syncMutation.isPending}
               diagnosticsEnabled={diagnosticsEnabled}
-              onSync={() => syncMutation.mutate()}
+              onSync={() => requestSync()}
               onClearDead={() => clearDeadOutboxEntries(outboxStore, effectiveOnline ? deviceId : null, executor)}
             />
           ) : activeScreen === "scan" ? (
@@ -6475,7 +6506,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               scanContext={scanContext}
               activeOpsSessionId={activeDriverShift?.opsSessionId ?? null}
               onScanSaved={() => emitDriverFeedback("scan.success")}
-              onSync={() => syncMutation.mutate()}
+              onSync={() => requestSync()}
               onClearContext={() => setScanContext(null)}
               onSetScanInputMode={async (next) => {
                 await cacheStore.set(KV_KEYS.scanInputMode, next);
@@ -6497,7 +6528,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
               buildAttestationEnvelope={buildAttestationEnvelope}
               online={effectiveOnline}
               syncing={syncMutation.isPending}
-              onSync={() => syncMutation.mutate()}
+              onSync={() => requestSync()}
               onSpeedObserved={(nextSpeedKph) => {
                 setObservedSpeedKph(nextSpeedKph);
               }}
@@ -6552,7 +6583,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 await cacheStore.set(KV_KEYS.diagnosticsEnabled, next);
                 queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.diagnosticsEnabled] });
               }}
-              onSync={() => syncMutation.mutate()}
+              onSync={() => requestSync()}
               onSetVisibilityMode={async (next) => {
                 await cacheStore.set(KV_KEYS.visibilityMode, next);
                 queryClient.invalidateQueries({ queryKey: ["kv", "get", KV_KEYS.visibilityMode] });
@@ -9293,7 +9324,6 @@ function RouteSurfaceDetailExtensions({
               app: "fieldops",
               platform,
               opened,
-              url: input.url,
               ...input.metadata,
             },
           },
@@ -9343,8 +9373,6 @@ function RouteSurfaceDetailExtensions({
             eventType: "mobile_route_navigate",
             metadata: {
               provider: navigationProvider,
-              latitude: coordinates?.latitude ?? null,
-              longitude: coordinates?.longitude ?? null,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
@@ -9356,8 +9384,6 @@ function RouteSurfaceDetailExtensions({
         }
       })();
   }, [
-    coordinates?.latitude,
-    coordinates?.longitude,
     navigationProvider,
     navigationUrl,
     openExternalAndLog,
@@ -9395,11 +9421,8 @@ function RouteSurfaceDetailExtensions({
             metadata: {
               channel,
               template_id: templateId ?? null,
-              contact_target: contact.label,
               contact_role: contact.role,
               contact_source: contact.source,
-              customer_name: customerName,
-              phone: contact.phone,
               route_run_id: routeContext.routeRunId,
               route_stop_id: routeContext.routeStopId,
               task_id: routeContext.taskId,
@@ -9411,7 +9434,7 @@ function RouteSurfaceDetailExtensions({
         }
       })();
     },
-    [customerName, openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
+    [openExternalAndLog, routeContext.routeRunId, routeContext.routeStopId, routeContext.taskId, strings]
   );
   const contactChannels = ["call", "sms", "whatsapp"] as const;
 

@@ -21,7 +21,7 @@
 // All helpers are pure; safe to import from any RN target (Web / iOS /
 // Android via Hermes).
 
-import { redactOutboxErrorText } from "@masarx/mobile-core";
+import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
 
 /** RFC 4122 UUID v4 string. */
 export type MobileV2Uuid = string;
@@ -121,10 +121,7 @@ export function emitMobileV2TraceEvent(
   // without losing them in development. Single-line JSON keeps the stream
   // grep-friendly.
   try {
-    const message = fields.message;
-    const safeFields = typeof message === "string"
-      ? { ...fields, message: redactOutboxErrorText(message) }
-      : fields;
+    const safeFields = sanitizeMobileLogRecord(fields as Record<string, unknown>, { depth: 2 });
     // eslint-disable-next-line no-console
     console.debug(
       "MV2-RPC",

@@ -1,10 +1,12 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
+const { existsSync } = require('node:fs');
 const { mkdir, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { appOrigins, coreScreens, loopback, origin, ports, startFixture } = require('../../scripts/ci-hosted/preview-sweep-fixture.cjs');
 const { assertMasksUncovered } = require('../e2e/utils/mask-coverage.cjs');
+const { COMMIT_SHA_RE, writeJourneyRouteManifests } = require('./journey-capture-manifest.cjs');
 
 const locale = process.env.SWEEP_LOCALE;
 // The page must show this locale's catalog text, so an untranslated value fails once the catalog is translated.
@@ -31,7 +33,15 @@ test.beforeAll(async () => {
   await mkdir(output, { recursive: true });
   fixture = await startFixture();
 });
-test.afterAll(async () => fixture?.close());
+test.afterAll(async () => {
+  try {
+    await fixture?.close();
+  } finally {
+    if (COMMIT_SHA_RE.test(commit ?? '') && existsSync(output)) {
+      writeJourneyRouteManifests(output, commit);
+    }
+  }
+});
 
 for (const app of ['console', 'console-v2', 'portal']) {
   for (const theme of ['light', 'dark']) {

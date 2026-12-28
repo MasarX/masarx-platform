@@ -109,7 +109,6 @@ for (const config of appConfigs) {
 
     for (const user of scopedUsers) {
       test(`${config.label} labels list/detail/actions for ${user.email}`, async ({ page }) => {
-        test.setTimeout(600_000);
         const baseUrl = config.baseUrl();
         const downloadBasePath = `${baseUrl}/api/resource-download`;
         const bulkActionsTestIdPrefix = resolveBulkActionsTestIdPrefix(

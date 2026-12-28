@@ -105,11 +105,23 @@ const jsonError = ({ status, error, correlationId, traceparent, tracestate }) =>
   return new Response(JSON.stringify(body), { status, headers });
 };
 
-const buildHealthResponse = (request) => {
+const upstreamOriginFor = (env) => String(env.UPSTREAM_ORIGIN || env.SUPABASE_URL || '').trim();
+
+// Every request fails without an upstream and rewrite rules, so a Worker missing either is not ready.
+const isIngressConfigured = (env) => {
+  try {
+    return Boolean(new URL(upstreamOriginFor(env))) && loadRewriteRules(env).length > 0;
+  } catch {
+    return false;
+  }
+};
+
+const buildHealthResponse = (request, env) => {
+  const ok = isIngressConfigured(env);
   const correlationId = resolveCorrelationId(request);
   const trace = resolveTraceContext(request, correlationId);
   const payload = JSON.stringify({
-    ok: true,
+    ok,
     service: 'masarx-api-ingress-worker',
   });
   const headers = {
@@ -121,7 +133,7 @@ const buildHealthResponse = (request) => {
   if (trace.tracestate) headers.tracestate = trace.tracestate;
   const isHead = String(request.method || '').toUpperCase() === 'HEAD';
   return new Response(isHead ? null : payload, {
-    status: 200,
+    status: ok ? 200 : 503,
     headers,
   });
 };
@@ -454,7 +466,7 @@ const applyRule = (pathname, rule) => {
 export const resolveIngress = (request, env) => {
   const correlationId = resolveCorrelationId(request);
   const trace = resolveTraceContext(request, correlationId);
-  const upstreamOrigin = String(env.UPSTREAM_ORIGIN || env.SUPABASE_URL || '').trim();
+  const upstreamOrigin = upstreamOriginFor(env);
   if (!upstreamOrigin) {
     return {
       response: jsonError({
@@ -657,7 +669,7 @@ export default {
 
     const method = String(request.method || '').toUpperCase();
     if (requestUrl && requestUrl.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) {
-      return withCors(request, env, buildHealthResponse(request));
+      return withCors(request, env, buildHealthResponse(request, env));
     }
 
     if (request.method === 'OPTIONS') {

@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { isLoopbackHostname } from "./cors.mjs";
-import { normalizeUuid, recordFailureDiagnostic, resolveCorrelationId } from "./mod.mjs";
+import { normalizeUuid, readClientIp, recordFailureDiagnostic, resolveCorrelationId } from "./mod.mjs";
+
+export { readClientIp };
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -27,23 +29,6 @@ export const sha256Hex = async (value: string): Promise<string> => {
   const input = new TextEncoder().encode(value);
   const hash = await crypto.subtle.digest("SHA-256", input);
   return decodeHex(hash);
-};
-
-export const readClientIp = (req: Request): string => {
-  const candidates = [
-    req.headers.get("cf-connecting-ip"),
-    req.headers.get("x-real-ip"),
-    req.headers.get("x-forwarded-for"),
-  ]
-    .filter(Boolean)
-    .map((v) => String(v));
-
-  for (const headerValue of candidates) {
-    const first = headerValue.split(",")[0]?.trim() ?? "";
-    if (first) return first;
-  }
-
-  return "";
 };
 
 export const normalizeOrigin = (value: string): string => {
