@@ -67,10 +67,13 @@ describe('release workflow contract', () => {
     expect(pack.run).toContain('build_vercel portal');
     expect(pack.run).toContain('tar --sort=name --mtime=\'@0\' --owner=0 --group=0 --numeric-owner');
     expect(pack.run).toContain('npm run build:landing');
-    expect(pack.run).toContain('fieldops-android-ci.sh prebuild');
-    expect(pack.run).toContain(':app:assembleRelease');
-    expect(pack.run).toContain('fieldops.apk');
     expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz > SHA256SUMS');
+    const mobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Attach the signed FieldOps mobile artifact for this commit');
+    expect(mobile.run).toContain('fieldops-android-ci-');
+    expect(mobile.run).toContain('No signed FieldOps mobile artifact exists');
+    expect(mobile.run).toContain('apksigner');
+    expect(mobile.run).toContain('receipt.json');
+    expect(mobile.run).not.toContain(':app:assembleRelease');
   });
 });
 

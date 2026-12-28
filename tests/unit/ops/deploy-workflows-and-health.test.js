@@ -107,6 +107,11 @@ describe('Deploy and nightly workflow security and structure', () => {
     expect(jobs['verify-dev-bundle'].needs).toContain('build-bundle');
     expect(jobs.database.needs).toContain('verify-dev-bundle');
     expect(jobs.database.if).toContain("needs.verify-dev-bundle.result == 'success'");
+    const bundleVerify = jobs.database.steps.find(step => step.name === 'Verify release digest and immutable surface manifest');
+    expect(bundleVerify.run).toContain('test "$digest" = "${RELEASE_DIGEST:?Missing admitted release digest}"');
+    for (const job of ['console', 'portal', 'landing']) {
+      expect(jobs[job].env.RELEASE_DIGEST).toBe('${{ needs.verify-dev-bundle.outputs.digest }}');
+    }
 
     // Staging and the snapshot rebuild nothing. They verify the bundle that the main run attested.
     const [verifyStg, snapshot] = ['verify-stg-bundle', 'snapshot'].map(id =>

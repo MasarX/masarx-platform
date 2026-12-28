@@ -3204,6 +3204,7 @@ jobs:
     timeout-minutes: 45
     environment: dev
     permissions:
+      actions: read
       contents: read
       id-token: write
       attestations: write
@@ -3226,12 +3227,6 @@ jobs:
           deploy-tools: include
       - name: Install pinned Deno
         uses: &install-deno ./.github/actions/pinned-deno
-      - name: Use the runner's preinstalled JDK 17 for the mobile build
-        run: |
-          java_home="${JAVA_HOME_17_X64:?The runner image has no JDK 17}"
-          "$java_home/bin/java" -version
-          printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
-          printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
       - name: Create immutable source bundle
         id: bundle
         env:
@@ -3256,7 +3251,6 @@ jobs:
           NEXT_PUBLIC_AUTH_METHODS: ${{ vars.NEXT_PUBLIC_AUTH_METHODS }}
           NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}
           MASARX_ENABLE_GHCR_BUILDCACHE: ${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}
-          ANDROID_BUILD_TOOLS: '36.0.0'
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
@@ -3330,29 +3324,51 @@ jobs:
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             -czf "$release/builds/container-image.tar.gz" -C "$image_release" .
 
-          # Build the unsigned deployable FieldOps APK once. Android signing remains isolated in its signing lane.
-          bash scripts/ops/mobile/fieldops-android-ci.sh install
-          (
-            cd apps/fieldops
-            export EXPO_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL"
-            export EXPO_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
-            export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS
-            NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS="$(jq -er .package_name ../../config/ci/fieldops-android.json)"
-            export FIELDOPS_ANDROID_NATIVE_BUILD_ROOT="$RUNNER_TEMP/fieldops-native"
-            bash ../../scripts/ops/mobile/fieldops-android-ci.sh prebuild
-            android/gradlew -p android --no-daemon \
-              -Pandroid.builder.sdkDownload=false -PreactNativeArchitectures=arm64-v8a,x86_64 \
-              :app:assembleRelease
-          )
+          test -s "$release/masarx-release.tar.gz"
+      - name: Attach the signed FieldOps mobile artifact for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_BUILD_TOOLS: '36.0.0'
+        run: |
+          set -euo pipefail
+          candidates=
+          for attempt in 1 2 3; do
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=fieldops-android-ci-$attempt&per_page=100" | jq -r --arg sha "$GITHUB_SHA" '
+              .artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and
+                .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == $sha) |
+              [.created_at, .id, .name] | @tsv')
+            candidates+="$found"$'\n'
+          done
+          selected=$(sed '/^$/d' <<< "$candidates" | sort -r | head -n1)
+          if [[ -z "$selected" ]]; then
+            echo "::error::No signed FieldOps mobile artifact exists for $GITHUB_SHA. This release is non-promotable; run fieldops-android on main first."
+            exit 1
+          fi
+          IFS=$'\t' read -r _ artifact_id artifact_name <<< "$selected"
+          [[ "$artifact_id" =~ ^[1-9][0-9]*$ && "$artifact_name" =~ ^fieldops-android-ci-[1-9][0-9]*$ ]]
           mobile_release="$RUNNER_TEMP/mobile-release"
           mkdir -p "$mobile_release"
-          cp "$RUNNER_TEMP/fieldops-native/gradle-app/outputs/apk/release/app-release.apk" \
-            "$mobile_release/fieldops.apk"
-          sha256sum "$mobile_release/fieldops.apk" > "$mobile_release/SHA256SUMS"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/fieldops-mobile.zip"
+          unzip -q "$RUNNER_TEMP/fieldops-mobile.zip" -d "$mobile_release"
+          apk="$mobile_release/fieldops.apk"
+          test_apk="$mobile_release/fieldops-androidTest.apk"
+          receipt="$mobile_release/receipt.json"
+          test -s "$apk" -a -s "$test_apk" -a -s "$receipt"
+          jq -e --arg sha "$GITHUB_SHA" '.commit == $sha and ([.apk_sha256, .test_apk_sha256] | all(test("^[0-9a-f]{64}$")))' "$receipt" > /dev/null
+          jq -r '"\(.apk_sha256)  fieldops.apk", "\(.test_apk_sha256)  fieldops-androidTest.apk"' "$receipt" |
+            (cd "$mobile_release" && sha256sum --check --strict -)
+          apksigner="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner"
+          "$apksigner" verify "$apk"
+          "$apksigner" verify "$test_apk"
+          signer() {
+            "$apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest: / {print $NF}'
+          }
+          certificate="$(signer "$apk")"
+          [[ "$certificate" =~ ^[0-9a-f]{64}$ ]]
+          test "$certificate" = "$(signer "$test_apk")"
+          jq -e --arg signer "$certificate" '.signer_cert_sha256 == $signer' "$receipt" > /dev/null
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-            -czf "$release/builds/mobile.tar.gz" -C "$mobile_release" .
-
-          test -s "$release/masarx-release.tar.gz"
+            -czf "$RUNNER_TEMP/release/builds/mobile.tar.gz" -C "$mobile_release" .
       - name: Verify the checked-in Edge frozen lock contract
         run: &verify-edge-lock node scripts/edge/verify-frozen-lock.cjs
       - name: Create release manifest
@@ -3456,9 +3472,9 @@ jobs:
       STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
-      RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id || github.run_id }}
-      RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name || format('release-bundle-{0}', github.sha) }}
-      RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest || needs.verify-dev-bundle.outputs.digest }}
+      RELEASE_ARTIFACT_RUN_ID: ${{ github.run_id }}
+      RELEASE_ARTIFACT_NAME: ${{ format('release-bundle-{0}', github.sha) }}
+      RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     permissions: &deploy-database-permissions
       actions: read
       checks: read
@@ -3554,7 +3570,7 @@ jobs:
           set -euo pipefail
           sha256sum --check --strict release/SHA256SUMS
           digest="$(sha256sum release/masarx-release.tar.gz | cut -d' ' -f1)"
-          test "$digest" = "${EXPECTED_RELEASE_DIGEST:?Missing admitted release digest}"
+          test "$digest" = "${RELEASE_DIGEST:?Missing admitted release digest}"
           jq -e --arg sha "$EXPECTED_SHA" --arg digest "$digest" \
             '.commit == $sha and .bundle.sha256 == $digest and (.builds | length == 7)' \
             release/release-manifest.json > /dev/null
@@ -3949,7 +3965,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: dev
-    env: *dev-deploy-env
+    env:
+      DEPLOY_ENV: dev
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-console
       cancel-in-progress: false
@@ -4054,9 +4076,9 @@ jobs:
       NEXT_PUBLIC_LOCALE: ${{ vars.NEXT_PUBLIC_LOCALE }}
       NEXT_PUBLIC_DRIVER_SIGNUP_URL: ${{ vars.NEXT_PUBLIC_DRIVER_SIGNUP_URL }}
       CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
-      RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id || github.run_id }}
-      RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name || format('release-bundle-{0}', github.sha) }}
-      RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest || needs.verify-dev-bundle.outputs.digest }}
+      RELEASE_ARTIFACT_RUN_ID: ${{ github.run_id }}
+      RELEASE_ARTIFACT_NAME: ${{ format('release-bundle-{0}', github.sha) }}
+      RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     steps:
       - name: Guard Console V2 DEV configuration
         env:
@@ -4133,7 +4155,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: dev
-    env: *dev-deploy-env
+    env:
+      DEPLOY_ENV: dev
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-portal
       cancel-in-progress: false
@@ -4306,7 +4334,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: dev
-    env: *dev-deploy-env
+    env:
+      DEPLOY_ENV: dev
+      DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
       group: deploy-dev-landing
       cancel-in-progress: false
@@ -5734,6 +5768,9 @@ jobs:
       CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       STG_DATABASE_BINDING: ${{ needs.stg-admit.outputs.target }}
+      RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id }}
+      RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
+      RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}

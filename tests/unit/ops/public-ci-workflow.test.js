@@ -712,8 +712,8 @@ unzip() { printf 'unpacked\n'; }
   test('checks migrations on every pull request and full-suite run', () => {
     const { jobs } = workflow;
     const prGuard = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps.find(step => step.name === 'Require append-only migrations');
-    expect(prGuard).toEqual({ name: prGuard.name,
-      run: 'node scripts/ci-hosted/base-guard.cjs migrations.cjs "${{ steps.plan.outputs.base }}"' });
+    expect(prGuard.run).toContain('node "${{ steps.migration-guard.outputs.dir }}/base-guard.cjs" migrations.cjs "${{ steps.plan.outputs.base }}"');
+    expect(prGuard.run).toContain('node scripts/ci-hosted/migrations.cjs "${{ steps.plan.outputs.base }}"');
     const appendOnly = jobs['append-only'];
     const guard = appendOnly.steps.find(step => step.name === 'Migrations are append-only');
     expect(appendOnly.needs).toEqual(['admit', 'policy-base']);
@@ -946,7 +946,10 @@ unzip() { printf 'unpacked\n'; }
     const checkoutExceptions = {};
     const baseReads = {
       'ci-gate.yml/ci-gate/plan': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
-      'ci-gate.yml/ci-gate/Require append-only migrations': ['node scripts/ci-hosted/base-guard.cjs migrations.cjs "${{ steps.plan.outputs.base }}"'],
+      'ci-gate.yml/ci-gate/migration-guard': ['git show "$base:$path" > "$guard_dir/$file"'],
+      'ci-gate.yml/ci-gate/Require append-only migrations': [
+        'node "${{ steps.migration-guard.outputs.dir }}/base-guard.cjs" migrations.cjs "${{ steps.plan.outputs.base }}" || result=$?',
+      ],
     };
     const checkouts = {};
     const reads = {};
