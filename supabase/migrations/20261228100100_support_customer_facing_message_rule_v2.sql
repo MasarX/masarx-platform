@@ -9,6 +9,24 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout = '30s';
 
+-- Tenant definitions share category identifiers with the global catalog. Replace
+-- the historical single-scope uniqueness constraint with scope-aware uniqueness
+-- so a tenant override can coexist with its global definition.
+ALTER TABLE public.lookup_definitions
+  DROP CONSTRAINT IF EXISTS lookup_definitions_category_key;
+CREATE UNIQUE INDEX IF NOT EXISTS lookup_definitions_global_category_key
+  ON public.lookup_definitions (category)
+  WHERE scope_type = 'global' AND organization_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS lookup_definitions_tenant_category_key
+  ON public.lookup_definitions (organization_id, category)
+  WHERE scope_type = 'tenant' AND organization_id IS NOT NULL;
+ALTER TABLE public.lookup_definitions
+  DROP CONSTRAINT IF EXISTS lookup_definitions_scope_org_ck;
+ALTER TABLE public.lookup_definitions
+  ADD CONSTRAINT lookup_definitions_scope_org_ck
+  CHECK ((scope_type = 'global' AND organization_id IS NULL)
+      OR (scope_type = 'tenant' AND organization_id IS NOT NULL));
+
 -- Preserve the existing customer-facing contract on the global seed rows. Do
 -- not rewrite tenant-owned lookup rows when this migration is replayed.
 UPDATE public.lookup_values lv

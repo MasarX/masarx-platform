@@ -60,13 +60,8 @@ DECLARE
   v_direction_id uuid;
   v_tenant_definition_id uuid := '00000000-0000-0000-0000-00000000f284';
 BEGIN
-  -- The catalog supports a global row and a tenant override for one lookup
-  -- identifier. Drop the historical single-scope uniqueness constraints only
-  -- inside this transaction so the precedence fixture can exercise both rows.
-  ALTER TABLE public.lookup_definitions
-    DROP CONSTRAINT IF EXISTS lookup_definitions_category_key;
-  ALTER TABLE public.lookup_values
-    DROP CONSTRAINT IF EXISTS lookup_values_lookup_definition_id_value_key;
+  -- The migration provides scope-aware uniqueness, so the fixture exercises
+  -- the supported global plus tenant definition shape directly.
 
   INSERT INTO public.organizations (id, name, slug) VALUES
     (v_org, 'Support helper tenant', 'support-helper-' || v_org),
