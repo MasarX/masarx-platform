@@ -4,10 +4,10 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(58);
+SELECT plan(77);
 
 CREATE TEMP TABLE wrg(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
-INSERT INTO wrg(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'staff', 'provider_a', 'provider_b', 'source_a', 'source_b', 'reply_a', 'reply_b', 'policy_a', 'policy_b', 'event_a', 'event_b', 'hook_a', 'hook_b', 'message_a', 'message_b', 'cancel_a', 'cancel_b', 'update_a', 'update_b', 'create_a', 'create_b', 'log_b', 'tpl_next', 'tpl_create', 'mapping', 'provider_shared', 'wait_a', 'wait_b', 'wait_c', 'wait_d', 'wait_e', 'old_run', 'old_step', 'missing']);
+INSERT INTO wrg(key) SELECT unnest(ARRAY['free', 'plain', 'org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'staff', 'provider_a', 'provider_b', 'source_a', 'source_b', 'reply_a', 'reply_b', 'policy_a', 'policy_b', 'event_a', 'event_b', 'hook_a', 'hook_b', 'message_a', 'message_b', 'cancel_a', 'cancel_b', 'update_a', 'update_b', 'create_a', 'create_b', 'log_b', 'tpl_next', 'tpl_create', 'mapping', 'provider_shared', 'wait_a', 'wait_b', 'wait_c', 'wait_d', 'wait_e', 'old_run', 'old_step', 'missing']);
 GRANT SELECT ON wrg TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM wrg WHERE key = $1 $$;
 CREATE FUNCTION pg_temp.act(p_key text) RETURNS void LANGUAGE sql AS $$
@@ -211,7 +211,7 @@ CREATE FUNCTION pg_temp.create_next(p_client text, p_more jsonb DEFAULT '{}') RE
 DECLARE v_run uuid; v_step jsonb;
 BEGIN
   v_step := pg_temp.use('dispatch_followup_workflow', '{}', jsonb_build_object('followup_template_id', pg_temp.i('tpl_create'), 'workflow', jsonb_build_object('context_patch', jsonb_build_object('client_id', pg_temp.i(p_client),
-    'planned_tracking_number', (SELECT s.tracking_number FROM shipments s WHERE s.id = pg_temp.i('shipment_b')), 'metadata', '{"note": "of a"}'::jsonb, 'shipment', '{"cod_amount": "9999"}'::jsonb,
+    'planned_tracking_number', (SELECT s.tracking_number FROM shipments s WHERE s.id = pg_temp.i('shipment_b') LIMIT 1), 'metadata', '{"note": "of a"}'::jsonb, 'shipment', '{"cod_amount": "9999"}'::jsonb,
     'recipient', '{"name": "Next person", "phone": "+966500000061"}'::jsonb, 'address', '{"line1": "Next street", "city": "Jeddah"}'::jsonb) || p_more)));
   SELECT r.id INTO v_run FROM workflow_runs r WHERE r.workflow_template_id = pg_temp.i('tpl_create') AND r.workflow_status = 'pending';
   PERFORM progress_workflow_run(v_run);
@@ -288,6 +288,53 @@ SELECT is(pg_temp.replies(), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d
 -- The run of the other organization is the newest one with this number.
 UPDATE workflow_runs SET created_at = now() + interval '1 day' WHERE id = pg_temp.i('wait_b');
 SELECT is(pg_temp.wait_run('wait_e', 'a', '{"recipient": "966500000000"}'), 'wait_a: for a, wait_b: for b, wait_c: none, wait_d: none, wait_e: for a', 'a later run gets the last reply to its own organization');
+
+-- 10. The id of a shipment and of an address stays unique across clients.
+CREATE FUNCTION pg_temp.try(p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.act('ops_a');
+  SET LOCAL ROLE authenticated;
+  EXECUTE p_sql;
+  RESET ROLE;
+  PERFORM pg_temp.act(NULL);
+  RETURN 'done';
+EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE || ' ' || SQLERRM;
+END;
+$$;
+CREATE FUNCTION pg_temp.owners(p_key text) RETURNS text LANGUAGE sql AS $$ SELECT string_agg(o.name, ', ' ORDER BY o.name) FROM shipments s JOIN organizations o ON o.id = s.organization_id WHERE s.id = pg_temp.i(p_key); $$;
+UPDATE wrg_state SET state = pg_temp.state_of(pg_temp.i('org_b'));
+SELECT is(pg_temp.use('shipment_create', '{}', v.c)->>'step', 'completed', 'shipment_create with a planned id that is in use still creates a shipment: ' || v.n)
+  FROM (VALUES ('planned_shipment_id', jsonb_build_object('planned_shipment_id', pg_temp.i('shipment_b'))), ('planned_resource_id', jsonb_build_object('planned_resource_id', pg_temp.i('shipment_b'))),
+    ('shipment.id', jsonb_build_object('shipment', jsonb_build_object('id', pg_temp.i('shipment_b'))))) k(n, c),
+  LATERAL (SELECT k.n, k.c || jsonb_build_object('client_id', pg_temp.i('client_a'), 'planned_tracking_number', 'WRGP' || k.n)) v(n, c);
+SELECT is(pg_temp.create_next('client_a', jsonb_build_object('planned_shipment_id', pg_temp.i('shipment_b'), 'planned_tracking_number', 'WRGPnext'))->>'step', 'completed', 'also when a follow-up run gets that id');
+SELECT is((SELECT count(DISTINCT s.id)::int FROM shipments s WHERE s.tracking_number LIKE 'WRGP%' AND s.organization_id = pg_temp.i('org_a') AND s.id <> pg_temp.i('shipment_b')), 4, 'and each of these shipments has an id of its own');
+SELECT is(pg_temp.use('shipment_create', '{}', jsonb_build_object('client_id', pg_temp.i('client_a'), 'planned_tracking_number', 'WRGPfree', 'planned_shipment_id', pg_temp.i('free')))->>'step', 'completed', 'a free planned id');
+SELECT is(pg_temp.owners('free'), 'Step org_a', 'is kept');
+SELECT is(pg_temp.use('shipment_delete', '{}', jsonb_build_object('shipment_id', pg_temp.i('shipment_b')))->>'step', pg_temp.use('shipment_delete', '{}', jsonb_build_object('shipment_id', pg_temp.i('missing')))->>'step', 'after that shipment_delete still does not find the shipment of the other organization');
+SELECT is(pg_temp.try(format('UPDATE api.shipments SET id = %L WHERE id = %L', pg_temp.i('shipment_b'), pg_temp.i('shipment_a'))), '23514 record_id_cannot_change', 'the id of an own shipment cannot change');
+SELECT is(pg_temp.try(format('UPDATE api.shipments SET id = id, priority_score = 3 WHERE id = %L', pg_temp.i('shipment_a'))), 'done', 'its other values can');
+INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status) VALUES (pg_temp.i('plain'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'Another street', 'Riyadh', 'Riyadh', 'pending');
+SELECT is(pg_temp.try(format('UPDATE api.addresses SET id = %L WHERE id = %L', pg_temp.i('address_b'), pg_temp.i('plain'))), '23514 record_id_cannot_change', 'nor can the id of an own address');
+SELECT throws_ok(format('INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status) VALUES (%L, %L, %L, ''delivery'', ''WRGDOUBLE'', ''pending'')', pg_temp.i('shipment_b'), pg_temp.i('org_a'), pg_temp.i('client_a')),
+  '23505', 'record_id_in_use', 'a new shipment cannot take the id of another one');
+SELECT throws_ok(format('INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status) VALUES (%L, %L, %L, ''x'', ''x'', ''x'', ''pending'')', pg_temp.i('address_b'), pg_temp.i('org_a'), pg_temp.i('client_a')), '23505', 'record_id_in_use', 'nor can a new address');
+SELECT pg_temp.b_unchanged('and the other organization stays as it was');
+-- An insert that repeats an own row reaches its conflict rule.
+INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status, priority_score) SELECT s.id, s.organization_id, s.client_id, s.service_type, s.tracking_number, s.status, 7 FROM shipments s WHERE s.id = pg_temp.i('shipment_a')
+ON CONFLICT (id, client_id) DO UPDATE SET priority_score = EXCLUDED.priority_score;
+SELECT is((SELECT priority_score::int FROM shipments WHERE id = pg_temp.i('shipment_a')), 7, 'an insert that repeats an own shipment still updates it');
+INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status) VALUES (pg_temp.i('address_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'again', 'Riyadh', 'Riyadh', 'pending') ON CONFLICT DO NOTHING;
+SELECT is((SELECT raw_input FROM addresses WHERE id = pg_temp.i('address_a')), 'Street of a', 'and one that repeats an own address changes nothing');
+-- A pair that is older than this rule: a run works on the shipment of its own organization only.
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE shipments DISABLE TRIGGER trg_shipments_keep_id_unique;
+INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status) VALUES (pg_temp.i('shipment_b'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'delivery', 'WRGOLDPAIR', 'pending');
+ALTER TABLE shipments ENABLE TRIGGER trg_shipments_keep_id_unique;
+SELECT is((SELECT array_agg(public.workflow_run_record_id_v1(r, 'public.shipments', pg_temp.i('shipment_b')::text) = pg_temp.i('shipment_b')) FROM (VALUES ('org_a'), ('org_b')) o(k),
+  LATERAL jsonb_populate_record(NULL::workflow_runs, jsonb_build_object('context', jsonb_build_object('organization_id', pg_temp.i(o.k)))) r), ARRAY[true, true], 'each organization still finds its own shipment of an old pair');
+SELECT is(pg_temp.use('shipment_delete', '{}', jsonb_build_object('shipment_id', pg_temp.i('shipment_b')))->>'step', 'completed', 'shipment_delete cancels');
+SELECT is((SELECT string_agg(s.tracking_number || ' ' || s.status, ', ') FROM shipments s WHERE s.id = pg_temp.i('shipment_b') AND s.status = 'cancelled'), 'WRGOLDPAIR cancelled', 'only the own shipment of that pair');
 
 SELECT * FROM finish();
 ROLLBACK;

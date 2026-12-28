@@ -8,10 +8,14 @@
 --     the call was created, and only addresses of that organization are used. Runs from before 20261226160000 that the platform made for
 --     a direct call name their organization only in the call, and keep working;
 --   * shipment_status_update, comms_reply and shipment_create check the received webhook; shipment_create also checks the client and the
---     sender, wherever the context names them, and fills in only shipments of its organization;
+--     sender, wherever the context names them, and fills in only shipments of its organization. A planned id that is in use gives way to
+--     a new one;
+--   * shipment_delete changes only the shipment that it checked;
 --   * wait_for_shipment takes only a shipment of its own organization, whatever the shipment says about its request;
 --   * dispatch_followup_workflow checks the received webhook and completes only the response record of its own organization;
 --   * a run that waits for the reply of a recipient gets only replies to its own organization, and only such a run is told about them.
+--
+-- The id of a shipment or an address stays unique across clients, and never changes. Two triggers see to it.
 --
 -- Bodies start from the live definitions. No signature, data or grant changes, so the prior release keeps working.
 BEGIN;
@@ -42,7 +46,8 @@ BEGIN
     -- A received webhook belongs to the organization of its source.
     SELECT ws.organization_id INTO v_record_org FROM public.webhook_inbox wi JOIN public.webhook_sources ws ON ws.id = wi.webhook_source_id WHERE wi.id = p_id::uuid;
   ELSE
-    EXECUTE format('SELECT t.organization_id FROM %s t WHERE t.id = $1', p_table) INTO v_record_org USING p_id::uuid;
+    -- The key of some tables has a second column, so an id alone may not name one record: look inside the organization of the run.
+    EXECUTE format('SELECT t.organization_id FROM %s t WHERE t.id = $1 ORDER BY t.organization_id = $2 DESC NULLS LAST LIMIT 1', p_table) INTO v_record_org USING p_id::uuid, v_run_org;
   END IF;
   -- Only the platform starts a run of the platform organization, and such a run may serve any organization.
   IF v_record_org = v_run_org OR v_record_org IS NOT NULL AND v_run_org = '00000000-0000-0000-0000-000000000000' THEN
@@ -1569,7 +1574,8 @@ BEGIN
         RETURN v_result;
     END IF;
 
-    IF v_planned_id IS NULL THEN
+    -- A planned id is only a wish. One that is in use names another shipment.
+    IF v_planned_id IS NULL OR EXISTS (SELECT 1 FROM public.shipments s WHERE s.id = v_planned_id) THEN
         v_planned_id := gen_random_uuid();
     END IF;
 
@@ -2413,5 +2419,163 @@ BEGIN
     RETURN NEW;
 END;
 $function$;
+
+CREATE OR REPLACE FUNCTION workflow_handlers.execute_shipment_delete_v1(p_step workflow_run_steps, p_run workflow_runs, p_operation_result jsonb DEFAULT '{}'::jsonb)
+ RETURNS workflow_handler_response
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_ctx JSONB := COALESCE(p_run.context, '{}'::jsonb);
+  v_payload JSONB := workflow_handlers.resolve_input_payload_v1(v_ctx);
+  v_policy JSONB := public.resolve_shipment_operation_policy_v1(v_ctx);
+  v_target RECORD;
+  v_result public.workflow_handler_response;
+  v_allowed_statuses JSONB := COALESCE(v_policy#>'{delete,allowed_statuses}', '[]'::jsonb);
+  v_target_status TEXT := COALESCE(NULLIF(v_policy#>>'{delete,target_status}', ''), 'cancelled');
+  v_window_hours INT := COALESCE(NULLIF(v_policy#>>'{delete,window_hours}', '')::INT, 24);
+  v_delete_mode TEXT := lower(COALESCE(NULLIF(v_policy#>>'{delete,mode}', ''), 'soft_cancel'));
+  v_action_id UUID;
+  v_event_id TEXT := workflow_handlers.resolve_event_id_v1(v_ctx);
+  v_cancel_reason TEXT := NULLIF(btrim(COALESCE(
+    NULLIF(v_ctx->>'cancel_reason', ''),
+    NULLIF(v_ctx->>'reason', ''),
+    NULLIF(v_ctx#>>'{shipment,cancel_reason}', ''),
+    NULLIF(v_ctx#>>'{shipment,reason}', ''),
+    NULLIF(v_ctx#>>'{cancellation,reason}', ''),
+    NULLIF(v_ctx#>>'{transformed_payload,cancel_reason}', ''),
+    NULLIF(v_ctx#>>'{transformed_payload,reason}', ''),
+    NULLIF(v_ctx#>>'{transformed_payload,shipment,cancel_reason}', ''),
+    NULLIF(v_ctx#>>'{transformed_payload,shipment,reason}', ''),
+    NULLIF(v_ctx#>>'{payload,cancel_reason}', ''),
+    NULLIF(v_ctx#>>'{payload,reason}', ''),
+    NULLIF(v_ctx#>>'{payload,shipment,cancel_reason}', ''),
+    NULLIF(v_ctx#>>'{payload,shipment,reason}', ''),
+    NULLIF(v_payload->>'cancel_reason', ''),
+    NULLIF(v_payload->>'reason', ''),
+    NULLIF(v_payload#>>'{shipment,cancel_reason}', ''),
+    NULLIF(v_payload#>>'{shipment,reason}', '')
+  )), '');
+BEGIN
+  IF v_delete_mode <> 'soft_cancel' THEN
+    v_result.status := 'failed';
+    v_result.last_error := 'shipment_delete_mode_not_supported';
+    v_result.operation_result := jsonb_build_object('error', 'shipment_delete_mode_not_supported', 'mode', v_delete_mode);
+    RETURN v_result;
+  END IF;
+
+  SELECT * INTO v_target FROM workflow_handlers.resolve_shipment_target_v1(v_ctx) LIMIT 1;
+  IF v_target.shipment_id IS NULL THEN
+    v_result.status := 'failed';
+    v_result.last_error := 'shipment_not_found';
+    v_result.operation_result := jsonb_build_object('error', 'shipment_not_found');
+    RETURN v_result;
+  END IF;
+
+  IF NOT workflow_handlers.shipment_status_allowed_v1(v_target.status, v_allowed_statuses) THEN
+    v_result.status := 'failed';
+    v_result.last_error := 'shipment_status_not_allowed';
+    v_result.operation_result := jsonb_build_object('error', 'shipment_status_not_allowed', 'status', v_target.status);
+    RETURN v_result;
+  END IF;
+
+  IF v_window_hours > 0 AND v_target.created_at < now() - make_interval(hours => v_window_hours) THEN
+    v_result.status := 'failed';
+    v_result.last_error := 'shipment_delete_window_expired';
+    v_result.operation_result := jsonb_build_object('error', 'shipment_delete_window_expired', 'window_hours', v_window_hours);
+    RETURN v_result;
+  END IF;
+
+  UPDATE public.shipments
+     SET status = v_target_status,
+         status_updated_at = now(),
+         updated_at = now(),
+         metadata = public.deep_merge_jsonb(
+           COALESCE(metadata, '{}'::jsonb),
+           jsonb_strip_nulls(jsonb_build_object(
+             'deleted_by_workflow', TRUE,
+             'delete_operation', 'soft_cancel',
+             'cancel_reason', v_cancel_reason
+           ))
+         )
+   WHERE id = v_target.shipment_id
+     AND organization_id = v_target.organization_id
+     AND client_id = v_target.client_id;
+
+  v_action_id := workflow_handlers.record_shipment_action_v1(
+    v_target.shipment_id,
+    'delete',
+    'administrative',
+    jsonb_strip_nulls(jsonb_build_object(
+      'idempotency_key', v_event_id,
+      'target_status', v_target_status,
+      'cancel_reason', v_cancel_reason
+    )),
+    v_cancel_reason,
+    v_target_status,
+    'workflow_handlers.execute_shipment_delete_v1',
+    NULL,
+    NULL
+  );
+
+  v_result.status := 'completed';
+  v_result.retry_attempt := 1;
+  v_result.max_retries := 1;
+  v_result.context_patch := jsonb_build_object(
+    'shipment',
+    jsonb_strip_nulls(jsonb_build_object(
+      'id', v_target.shipment_id,
+      'tracking_number', v_target.tracking_number,
+      'cancel_reason', v_cancel_reason
+    ))
+  );
+  v_result.operation_result := jsonb_strip_nulls(jsonb_build_object(
+    'shipment_id', v_target.shipment_id,
+    'shipment_action_id', v_action_id,
+    'status', v_target_status,
+    'operation', 'soft_cancel',
+    'cancel_reason', v_cancel_reason
+  ));
+  RETURN v_result;
+END;
+$function$;
+
+-- The key of shipments and addresses is the id together with the client, so the table itself accepts one id for two clients. Every
+-- lookup reads the id as unique. This keeps it unique, also for a direct write through the api views, and an id never changes.
+CREATE FUNCTION public.keep_record_id_unique_v1()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ -- A plan made while the table is small must not read the whole table for each row of a large import.
+ SET enable_seqscan TO off
+AS $function$
+DECLARE
+  v_in_use boolean;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.id IS DISTINCT FROM OLD.id THEN
+      RAISE EXCEPTION 'record_id_cannot_change' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_ARGV[0] = 'shipments' THEN
+    v_in_use := EXISTS (SELECT 1 FROM public.shipments s WHERE s.id = NEW.id AND s.client_id <> NEW.client_id);
+  ELSE
+    v_in_use := EXISTS (SELECT 1 FROM public.addresses a WHERE a.id = NEW.id AND a.client_id <> NEW.client_id);
+  END IF;
+  IF v_in_use THEN
+    RAISE EXCEPTION 'record_id_in_use' USING ERRCODE = '23505';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.keep_record_id_unique_v1() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER trg_shipments_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.shipments
+  FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('shipments');
+CREATE TRIGGER trg_addresses_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.addresses
+  FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('addresses');
 
 COMMIT;
