@@ -38,6 +38,22 @@ function fail(reason: NonNullable<MobileV2IntentResult["reason"]>): MobileV2Inte
   return Object.freeze({ ok: false, reason });
 }
 
+const SAFE_TEL_URL_RE = /^tel:\+?[0-9]+$/i;
+const SAFE_SMS_URL_RE = /^sms:\+?[0-9]+(?:\?body=[^#\r\n]*)?$/i;
+
+/** Only HTTPS (without embedded credentials), tel:, and sms: links are allowed. */
+export function isAllowedMobileV2ExternalUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return false;
+  if (SAFE_TEL_URL_RE.test(trimmed) || SAFE_SMS_URL_RE.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Open a URL via `Linking`. Probes `canOpenURL` first so an unsupported
  * scheme surfaces as a clean `unsupported` result instead of an
@@ -45,6 +61,7 @@ function fail(reason: NonNullable<MobileV2IntentResult["reason"]>): MobileV2Inte
  * `Linking.openURL` delegates to `window.open`.
  */
 async function openUrl(url: string): Promise<MobileV2IntentResult> {
+  if (!isAllowedMobileV2ExternalUrl(url)) return fail("unsupported");
   try {
     // `canOpenURL` can throw on some platforms for exotic schemes; the
     // try/catch keeps a probe failure from masking an otherwise-openable

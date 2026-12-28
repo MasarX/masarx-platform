@@ -70,6 +70,10 @@ export type OutboxStore = {
   update: (id: string, patch: Partial<OutboxEntry>) => Promise<void>;
   remove: (id: string, expected?: OutboxEntryVersion) => Promise<void>;
   clear: (params?: { status?: OutboxEntryStatus[] }) => Promise<number>;
+  clearIfSynced?: (params?: {
+    keyValueTableName?: string;
+    hasUnsyncedKeyValue?: (key: string, value: unknown) => boolean;
+  }) => Promise<{ preservedUnsyncedWork: boolean }>;
   recoverStaleInFlight?: (params: { olderThanMs: number }) => Promise<number>;
   /** Rejects once the signed-in user is no longer the owner of this store. Checked before each send. */
   assertCurrent?: () => Promise<void>;
@@ -836,6 +840,22 @@ export function createOutbox(store: OutboxStore) {
           // Missing observation remains unverified; the accepted mutation stays succeeded.
         }
       } catch (error) {
+        if (error && typeof error === "object" && (error as { code?: unknown }).code === "PT401") {
+          // Session ended elsewhere (PT401): return this row and any remaining claimed rows to
+          // queued without burning attempts so the same driver can resend after signing in again.
+          await store.update(entry.id, {
+            status: "queued",
+            last_error: serializeError(error),
+            next_attempt_at: null,
+            updated_at: createOutboxNow(),
+          });
+          if (store.claimPending) {
+            for (const unsent of entries.slice(index + 1)) {
+              await store.update(unsent.id, { status: "queued", updated_at: createOutboxNow() }).catch(() => undefined);
+            }
+          }
+          break;
+        }
         const attemptCount = (Number.isSafeInteger(entry.attempt_count) && entry.attempt_count >= 0
           ? Math.min(entry.attempt_count, Number.MAX_SAFE_INTEGER - 1) : 0) + 1;
         const retriable = shouldRetry(error);

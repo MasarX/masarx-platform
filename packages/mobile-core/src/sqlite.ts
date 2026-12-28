@@ -67,16 +67,35 @@ function isBlockedDefaultDirectoryError(error: unknown) {
   );
 }
 
-async function openDatabaseWithFallback(databaseName: string) {
+async function enableSecureDelete(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
   try {
-    return await openDatabaseAsync(databaseName);
+    await db.execAsync("PRAGMA secure_delete = ON");
+  } catch {
+    // Minimal test adapters may not implement PRAGMA statements.
+  }
+}
+
+async function truncateWalIfActive(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
+  try {
+    await db.execAsync("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch {
+    // Ignore when WAL mode is inactive or unsupported by the runtime.
+  }
+}
+
+async function openDatabaseWithFallback(databaseName: string) {
+  let db: Awaited<ReturnType<typeof openDatabaseAsync>>;
+  try {
+    db = await openDatabaseAsync(databaseName);
   } catch (error) {
     const fallbackDirectory = normalizeFallbackDirectory(defaultDatabaseDirectory);
     if (!fallbackDirectory || !isBlockedDefaultDirectoryError(error)) {
       throw error;
     }
-    return openDatabaseAsync(databaseName, undefined, fallbackDirectory);
+    db = await openDatabaseAsync(databaseName, undefined, fallbackDirectory);
   }
+  await enableSecureDelete(db);
+  return db;
 }
 
 function normalizeTableName(name?: string) {
@@ -86,6 +105,15 @@ function normalizeTableName(name?: string) {
     throw new Error(`Invalid outbox table name: ${trimmed}`);
   }
   return trimmed;
+}
+
+const sqliteTxQueues = new Map<string, Promise<unknown>>();
+
+function withSqliteDatabaseLock<T>(databaseName: string, operation: () => Promise<T>): Promise<T> {
+  const prev = sqliteTxQueues.get(databaseName) ?? Promise.resolve();
+  const next = prev.then(operation, operation);
+  sqliteTxQueues.set(databaseName, next.catch(() => undefined));
+  return next;
 }
 
 function toSqliteBindValue(value: unknown): SQLiteBindValue {
@@ -149,9 +177,11 @@ export async function claimUnownedSqliteRows(params: {
   await createSqliteOutboxStore({ databaseName: params.databaseName, tableName: outboxTable }).init();
   await createSqliteKeyValueStore({ databaseName: params.databaseName, tableName: keyValueTable }).init();
   const db = await openDatabaseWithFallback(normalizeDatabaseName(params.databaseName));
-  for (const table of [outboxTable, keyValueTable]) {
-    await db.runAsync(`UPDATE ${table} SET owner_user_id = ? WHERE owner_user_id IS NULL`, params.userId ?? "");
-  }
+  await withSqliteDatabaseLock(normalizeDatabaseName(params.databaseName), async () => {
+    for (const table of [outboxTable, keyValueTable]) {
+      await db.runAsync(`UPDATE ${table} SET owner_user_id = ? WHERE owner_user_id IS NULL`, params.userId ?? "");
+    }
+  });
 }
 
 export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxStore {
@@ -175,6 +205,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
 
   async function init() {
     ownerValues(owner);
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     await db.execAsync(
       [
@@ -216,9 +247,11 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
         organizationId, userId
       );
     }
+    });
   }
 
   async function enqueue(input: OutboxEnqueueInput) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const now = createOutboxNow();
     const id = input.id ?? createOutboxId();
@@ -246,6 +279,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
       throw new Error(`Outbox insert did not persist entry id=${id}`);
     }
     return existing;
+    });
   }
 
   async function get(id: string) {
@@ -310,6 +344,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
   async function claimPending(params: { limit?: number; force?: boolean } = {}) {
     // Claimed rows are about to be sent with the current session, so it must still be the owner's.
     await owner?.assertCurrent?.();
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const limit = normalizeOutboxLimit(params.limit, 50);
     const now = createOutboxNow();
@@ -359,6 +394,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
       }
       throw error;
     }
+    });
   }
 
   async function countPending() {
@@ -374,6 +410,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
   }
 
   async function update(id: string, patch: Partial<OutboxEntry>) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const fields: string[] = [];
     const values: SQLiteBindValue[] = [];
@@ -419,9 +456,11 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
       `UPDATE ${tableName} SET ${fields.join(", ")} WHERE id = ?${own.sql}`,
       ...values
     );
+    });
   }
 
   async function remove(id: string, expected?: OutboxEntryVersion) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const own = owned();
     if (expected) {
@@ -432,9 +471,11 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
       return;
     }
     await db.runAsync(`DELETE FROM ${tableName} WHERE id = ?${own.sql}`, id, ...own.values);
+    });
   }
 
   async function clear(params: { status?: OutboxEntryStatus[] } = {}) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const statuses = Array.isArray(params.status) ? params.status.filter(Boolean) : [];
     const values: SQLiteBindValue[] = [];
@@ -448,7 +489,92 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
     values.push(...own.values);
 
     const res = await db.runAsync(`DELETE FROM ${tableName} WHERE ${where}${own.sql}`, ...values);
+    if (res.changes > 0) await truncateWalIfActive(db);
     return res.changes;
+    });
+  }
+
+  async function clearIfSynced(
+    clearParams: {
+      keyValueTableName?: string;
+      hasUnsyncedKeyValue?: (key: string, value: unknown) => boolean;
+    } = {},
+  ): Promise<{ preservedUnsyncedWork: boolean }> {
+    return withSqliteDatabaseLock(databaseName, async () => {
+      const db = await getDb();
+      const own = owned();
+      const kvTable = normalizeTableName(clearParams.keyValueTableName || "kv_store");
+      const ownerVals = ownerValues(owner);
+      const prefix = ownerVals ? ownerKeyPrefix(...ownerVals) : "";
+
+      await db.execAsync("BEGIN IMMEDIATE");
+      try {
+        const unsyncedOutbox = await db.getAllAsync<{ found: number }>(
+          `SELECT 1 AS found FROM ${tableName} WHERE status <> 'succeeded'${own.sql} LIMIT 1`,
+          ...own.values,
+        );
+        if (unsyncedOutbox.length > 0) {
+          await db.execAsync("ROLLBACK");
+          return { preservedUnsyncedWork: true };
+        }
+
+        const kvTableRows = await db.getAllAsync<{ name: string }>(
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`,
+          kvTable,
+        );
+        const hasKvTable = kvTableRows.length > 0;
+        if (hasKvTable && clearParams.hasUnsyncedKeyValue) {
+          const kvRows = ownerVals
+            ? await db.getAllAsync<{ key: string; value_json: string }>(
+                `SELECT key, value_json FROM ${kvTable} WHERE owner_user_id = ? AND owner_organization_id = ?`,
+                ...ownerVals,
+              )
+            : await db.getAllAsync<{ key: string; value_json: string }>(
+                `SELECT key, value_json FROM ${kvTable}`,
+              );
+          for (const row of kvRows) {
+            const logicalKey = prefix && row.key.startsWith(prefix) ? row.key.slice(prefix.length) : row.key;
+            let parsed: unknown = null;
+            try {
+              parsed = JSON.parse(row.value_json);
+            } catch {
+              await db.execAsync("ROLLBACK");
+              return { preservedUnsyncedWork: true };
+            }
+            if (clearParams.hasUnsyncedKeyValue(logicalKey, parsed)) {
+              await db.execAsync("ROLLBACK");
+              return { preservedUnsyncedWork: true };
+            }
+          }
+        }
+
+        const outboxRes = await db.runAsync(
+          `DELETE FROM ${tableName} WHERE 1 = 1${own.sql}`,
+          ...own.values,
+        );
+        let kvChanges = 0;
+        if (hasKvTable) {
+          const kvRes = ownerVals
+            ? await db.runAsync(
+                `DELETE FROM ${kvTable} WHERE owner_user_id = ? AND owner_organization_id = ?`,
+                ...ownerVals,
+              )
+            : await db.runAsync(`DELETE FROM ${kvTable}`);
+          kvChanges = kvRes.changes;
+        }
+
+        await db.execAsync("COMMIT");
+        if (outboxRes.changes + kvChanges > 0) await truncateWalIfActive(db);
+        return { preservedUnsyncedWork: false };
+      } catch (error) {
+        try {
+          await db.execAsync("ROLLBACK");
+        } catch {
+          // Ignore rollback errors.
+        }
+        throw error;
+      }
+    });
   }
 
   return {
@@ -462,8 +588,10 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
     update,
     remove,
     clear,
+    clearIfSynced,
     assertCurrent: owner?.assertCurrent,
     recoverStaleInFlight: async ({ olderThanMs }) => {
+      return withSqliteDatabaseLock(databaseName, async () => {
       const db = await getDb();
       const now = createOutboxNow();
       const own = owned();
@@ -483,6 +611,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
         ...own.values
       );
       return res.changes;
+      });
     },
   };
 }
@@ -502,6 +631,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
 
   async function init() {
     ownerValues(owner);
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     await db.execAsync(
       [
@@ -522,6 +652,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
         organizationId, ownerKeyPrefix(userId, organizationId), userId
       );
     }
+    });
   }
 
   /** Two owners can cache the same key, so the stored key carries the owner. */
@@ -546,6 +677,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
   }
 
   async function set(key: string, value: unknown) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const now = createOutboxNow();
     const ownerColumns = ownerValues(owner) ?? [];
@@ -558,20 +690,26 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
       now,
       ...ownerColumns
     );
+    });
   }
 
   async function remove(key: string) {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     await db.runAsync(`DELETE FROM ${tableName} WHERE key = ?`, storedKey(key));
+    });
   }
 
   async function clear() {
+    return withSqliteDatabaseLock(databaseName, async () => {
     const db = await getDb();
     const values = ownerValues(owner);
     const res = values
       ? await db.runAsync(`DELETE FROM ${tableName} WHERE owner_user_id = ? AND owner_organization_id = ?`, ...values)
       : await db.runAsync(`DELETE FROM ${tableName}`);
+    if (res.changes > 0) await truncateWalIfActive(db);
     return res.changes;
+    });
   }
 
   return { init, get, set, remove, clear };
