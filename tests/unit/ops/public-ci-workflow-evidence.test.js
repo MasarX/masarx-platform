@@ -175,6 +175,10 @@ describe('public CI workflow contract', () => {
     expect(selector.steps.find(step => step.id === 'partition_selector').run)
       .toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia --partition-plan');
     expect(selector.outputs.partition_selection).toBe('${{ steps.partition_selector.outputs.partition_selection }}');
+    const shardCheckout = gate.steps.find(step => step.id === 'shard-provenance-checkout');
+    const gateShardCheck = gate.steps.find(step => step.name === 'Require complete Ui Jest shard results');
+    expect(shardCheckout.with.ref).toBe('${{ github.sha }}');
+    expect(gate.steps.indexOf(shardCheckout)).toBeLessThan(gate.steps.indexOf(gateShardCheck));
     expect(unit.outputs.partition_inventory).toBe("${{ matrix.shard == 1 && steps.suite_coverage.outputs.partition_inventory || '' }}");
     for (const key of ['jest_1', 'jest_plan']) expect(unit.outputs[key]).toBe(ui.outputs[key]);
     expect(unit.outputs.jest_2).toBeUndefined();
@@ -364,6 +368,9 @@ describe('public CI workflow contract', () => {
     const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
     try {
       fs.mkdirSync(cwd, { recursive: true });
+      fs.mkdirSync(path.join(cwd, 'scripts/ci-hosted'), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, '../../..', 'scripts/ci-hosted/shard-completeness.cjs'),
+        path.join(cwd, 'scripts/ci-hosted/shard-completeness.cjs'));
       git('init', '-q', '-b', 'main');
       git('config', 'uploadpack.allowFilter', 'true');
       git('commit', '-q', '--allow-empty', '-m', 'policy before the run');
