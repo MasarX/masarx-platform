@@ -31,8 +31,17 @@ function coerceString(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function redactDiagnosticData(data: Record<string, unknown>, depth = 2): Record<string, unknown> {
-  return sanitizeMobileLogRecord(data, { depth, formatError: normalizeDebugMessage });
+const SAFE_SENTRY_NAMED_CONTEXTS = new Set(["os", "runtime", "browser", "app", "device"]);
+
+function redactDiagnosticData(
+  data: Record<string, unknown>,
+  depth = 2,
+  preserveKeys?: ReadonlyArray<string>,
+): Record<string, unknown> {
+  return sanitizeMobileLogRecord(data, {
+    depth,
+    ...(preserveKeys ? { preserveKeys } : {}),
+  });
 }
 
 function redactBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb {
@@ -69,7 +78,11 @@ function redactContexts(contexts: Record<string, Record<string, unknown> | undef
   const out: Record<string, Record<string, unknown> | undefined> = {};
   for (const [key, value] of Object.entries(contexts)) {
     if (isSensitiveMobileLogKey(key)) continue;
-    out[key] = value && typeof value === "object" ? redactDiagnosticData(value) : value;
+    const preserveKeys = SAFE_SENTRY_NAMED_CONTEXTS.has(key.toLowerCase()) ? ["name"] : undefined;
+    out[key] =
+      value && typeof value === "object"
+        ? redactDiagnosticData(value, 2, preserveKeys)
+        : value;
   }
   return out;
 }

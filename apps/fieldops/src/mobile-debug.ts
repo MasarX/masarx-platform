@@ -1,5 +1,5 @@
 import { redactOutboxErrorText } from "@masarx/mobile-core";
-import { redactMobileLogText, sanitizeMobileLogRecord } from "./mobile-log-redaction";
+import { redactMobileLogText, sanitizeMobileLogValue } from "./mobile-log-redaction";
 import { bufferMobileTelemetryEvent } from "./mobile-telemetry";
 
 const MOBILE_DEBUG_FAILURE_EVENT = "mobile.debug_failure";
@@ -47,14 +47,32 @@ export type MobileCrashContext = {
 const DEBUG_CREDENTIAL_KEY_RE =
   /token|secret|password|passwd|pwd|authorization|cookie|apikey|api_key|jwt|credential/i;
 
-function hasCredentialKey(value: unknown, depth = 3): boolean {
+function hasCredentialKey(value: unknown, depth = 3, seen = new WeakSet<object>()): boolean {
   if (!value || typeof value !== "object" || depth < 0) return false;
-  if (Array.isArray(value)) return value.some((item) => hasCredentialKey(item, depth - 1));
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-    if (DEBUG_CREDENTIAL_KEY_RE.test(key)) return true;
-    if (hasCredentialKey(entry, depth - 1)) return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.some((item) => hasCredentialKey(item, depth - 1, seen));
+    let keys: string[];
+    try {
+      keys = Object.keys(value as Record<string, unknown>);
+    } catch {
+      return false;
+    }
+    for (const key of keys) {
+      if (DEBUG_CREDENTIAL_KEY_RE.test(key)) return true;
+      let entry: unknown;
+      try {
+        entry = (value as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
+      if (hasCredentialKey(entry, depth - 1, seen)) return true;
+    }
+    return false;
+  } finally {
+    seen.delete(value);
   }
-  return false;
 }
 
 export function normalizeDebugMessage(error: unknown): string {
@@ -67,19 +85,10 @@ export function normalizeDebugMessage(error: unknown): string {
         const rawRedacted = redactOutboxErrorText(JSON.stringify(error));
         if (rawRedacted.startsWith("[REDACTED:")) return rawRedacted;
       }
-      const sanitized = Array.isArray(error)
-        ? error.map((item) =>
-            item && typeof item === "object" && !Array.isArray(item)
-              ? sanitizeMobileLogRecord(item as Record<string, unknown>, {
-                  depth: 3,
-                  dropKeys: ["details"],
-                })
-              : item,
-          )
-        : sanitizeMobileLogRecord(error as Record<string, unknown>, {
-            depth: 3,
-            dropKeys: ["details"],
-          });
+      const sanitized = sanitizeMobileLogValue(error, {
+        depth: 3,
+        dropKeys: ["details"],
+      });
       return redactMobileLogText(JSON.stringify(sanitized));
     } catch {
       return redactMobileLogText(String(error));
