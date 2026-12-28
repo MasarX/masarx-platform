@@ -100,7 +100,7 @@ BEGIN
     IF v_rule.relation IS NULL THEN
       SELECT NULL::text AS relation, CASE WHEN p_record ? 'organization_id' THEN 'organization_id' END AS owner_field, NULL::text AS owner_relation,
              CASE WHEN p_record ? 'client_id' THEN 'client_id' END AS client_field,
-             CASE WHEN p_record ? 'sender_id' THEN 'sender_id' END AS sender_field, FALSE AS sender_shared
+             CASE WHEN p_record ? 'sender_id' THEN 'sender_id' END AS sender_field, FALSE AS sender_shared, 0 AS writes, 0 AS links
         INTO v_rule;
     END IF;
   ELSIF v_rule.relation IS NULL
