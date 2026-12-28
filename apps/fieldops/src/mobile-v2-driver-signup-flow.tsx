@@ -173,8 +173,12 @@ export function MobileV2DriverSignupFlow(
     setErrorMessage(null);
     try {
       setApplicationStatus(await readStatus(token));
-    } catch {
-      setErrorMessage(copy.statusFailed);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error && error.message === "rate_limited"
+          ? copy.statusRateLimited
+          : copy.statusFailed,
+      );
     } finally {
       setCheckingStatus(false);
     }

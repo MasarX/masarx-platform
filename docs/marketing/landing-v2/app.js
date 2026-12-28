@@ -1041,9 +1041,11 @@
         driverDocumentsPayload = { documents, note };
       }
       if (!stillCurrent()) return;
+      const wasPending = driverDocumentsPending;
+      const requestMode = mode === 'abandon' ? 'abandon' : wasPending ? 'readback' : 'submit';
       const body = JSON.stringify({ token: submittedToken, retry_key: driverDocumentsRetry,
-        mode: mode === 'abandon' ? 'abandon' : driverDocumentsPending ? 'readback' : 'submit',
-        ...(driverDocumentsPending ? {} : driverDocumentsPayload) });
+        mode: requestMode,
+        ...(wasPending ? {} : driverDocumentsPayload) });
       if (new TextEncoder().encode(body).byteLength > 16 * 1024 * 1024) {
         driverDocumentsRetry = ''; driverDocumentsPayload = null;
         setDriverDocumentsStatus('driver_documents_limits'); return;
@@ -1060,6 +1062,14 @@
         driverDocumentsPending = false;
         if (!driverDocumentsPayload) driverDocumentsRetry = '';
         setDriverDocumentsStatus('driver_documents_retry');
+      } else if (response.status === 429 || data?.error?.code === 'rate_limited') {
+        // A 429 during a receipt check or abandon must preserve the retry key so the applicant can keep checking.
+        if (wasPending || requestMode !== 'submit') {
+          setDriverDocumentsStatus('driver_documents_rate_limited_pending');
+        } else {
+          driverDocumentsPending = false; driverDocumentsRetry = ''; driverDocumentsPayload = null;
+          setDriverDocumentsStatus('driver_documents_rate_limited');
+        }
       } else if (response.status === 202 || response.status >= 500 || response.ok) {
         // A malformed HTTP 200 is not success or proof that application did not commit.
         setDriverDocumentsStatus('driver_documents_pending');
@@ -1624,6 +1634,10 @@
 
       if (!res.ok) {
         const code = data && typeof data === 'object' ? data?.error?.code : '';
+        if (res.status === 429 || code === 'rate_limited') {
+          setDriverStatusLookup('driver_status_rate_limited', 'error');
+          return;
+        }
         clearDriverDocuments();
         setDriverStatusLookup(code === 'not_found' || code === 'request_not_found' ? 'driver_status_not_found' : 'driver_status_error', 'error');
         return;

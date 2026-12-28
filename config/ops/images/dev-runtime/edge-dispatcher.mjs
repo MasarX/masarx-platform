@@ -12,6 +12,7 @@ const common = [
 const serviceRole = 'SUPABASE_SERVICE_ROLE_KEY';
 const settingFallbacks = {
   CONSOLE_V2_ORIGIN: 'CONSOLE_WEBHOOK_TESTER_ORIGIN',
+  UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: 'UI_TRUSTED_EXTERNAL_DATA_ORIGINS',
   DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: 'MARKETING_CORS_ALLOW_ORIGINS',
   DRIVER_SIGNUP_IP_HASH_SALT: 'MARKETING_IP_HASH_SALT',
   DRIVER_SIGNUP_TURNSTILE_SECRET_KEY: 'MARKETING_TURNSTILE_SECRET_KEY',
@@ -55,7 +56,7 @@ const workerKeys = {
     'TENANT_SIGNUP_TURNSTILE_SECRET_KEY'],
   'tenant-signup-review': [serviceRole],
   'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
-  'ui-resource-download': [serviceRole],
+  'ui-resource-download': [serviceRole, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
   'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN'],
   'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
 };

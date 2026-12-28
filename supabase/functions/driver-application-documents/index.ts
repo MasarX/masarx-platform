@@ -213,6 +213,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!String(req.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
     return json(415, failure("unsupported_content_type"), cors.headers);
   }
+  // Check the per-address rate limit before buffering up to 16 MiB of request body.
+  // objectives:allow LOCALHOST Justification: local-only fallback client IP is required when loopback QA requests omit forwarded IP headers.
+  const clientIp = readClientIp(req) || (cors.localContext ? "127.0.0.1" : "");
+  const effectiveIpHashSalt =
+    DRIVER_SIGNUP_IP_HASH_SALT || (cors.localContext ? LOCAL_DRIVER_SIGNUP_IP_HASH_SALT : "");
+  if (!clientIp || !effectiveIpHashSalt) {
+    return json(500, failure("server_misconfigured"), cors.headers);
+  }
+  let client: ReturnType<typeof createServiceClient>;
+  try { client = createServiceClient(); } catch { return json(500, failure("server_misconfigured"), cors.headers); }
+  const ipHash = await sha256Hex(`${effectiveIpHashSalt}:${clientIp}`);
+  const { data: rateData, error: rateError } = await client.rpc("driver_application_rate_limit_v1", {
+    p_action: "driver_application_documents",
+    p_ip_hash: ipHash,
+  });
+  const rateResult = rateData && typeof rateData === "object" && !Array.isArray(rateData) ? (rateData as JsonRecord) : null;
+  if (rateError || !rateResult || rateResult.ok !== true) {
+    const rateCode = asString((rateResult?.error as JsonRecord | undefined)?.code);
+    if (rateCode === "rate_limited") return json(429, failure("rate_limited"), cors.headers);
+    return json(503, failure("rate_limit_unavailable"), cors.headers);
+  }
   let payload: JsonRecord;
   try {
     // Bound the stream before parsing, including requests without Content-Length.
@@ -240,26 +261,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const retryKey = asString(payload.retry_key);
   if (!uuidRegex.test(token) || !uuidRegex.test(retryKey)) {
     return json(400, failure("invalid_status_token_or_retry_key"), cors.headers);
-  }
-  // objectives:allow LOCALHOST Justification: local-only fallback client IP is required when loopback QA requests omit forwarded IP headers.
-  const clientIp = readClientIp(req) || (cors.localContext ? "127.0.0.1" : "");
-  const effectiveIpHashSalt =
-    DRIVER_SIGNUP_IP_HASH_SALT || (cors.localContext ? LOCAL_DRIVER_SIGNUP_IP_HASH_SALT : "");
-  if (!clientIp || !effectiveIpHashSalt) {
-    return json(500, failure("server_misconfigured"), cors.headers);
-  }
-  let client: ReturnType<typeof createServiceClient>;
-  try { client = createServiceClient(); } catch { return json(500, failure("server_misconfigured"), cors.headers); }
-  const ipHash = await sha256Hex(`${effectiveIpHashSalt}:${clientIp}`);
-  const { data: rateData, error: rateError } = await client.rpc("driver_application_rate_limit_v1", {
-    p_action: "driver_application_documents",
-    p_ip_hash: ipHash,
-  });
-  const rateResult = rateData && typeof rateData === "object" && !Array.isArray(rateData) ? (rateData as JsonRecord) : null;
-  if (rateError || !rateResult || rateResult.ok !== true) {
-    const rateCode = asString((rateResult?.error as JsonRecord | undefined)?.code);
-    if (rateCode === "rate_limited") return json(429, failure("rate_limited"), cors.headers);
-    return json(503, failure("rate_limit_unavailable"), cors.headers);
   }
   const rpc = async (name: string, args: JsonRecord): Promise<JsonRecord | null> => {
     try {

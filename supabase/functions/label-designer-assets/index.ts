@@ -45,7 +45,7 @@ const decodeBase64 = (raw: string): Uint8Array => {
 };
 
 
-const BLOCKED_SVG_ELEMENTS = new Set([
+const BLOCKED_SVG_ACTIVE_ELEMENTS = new Set([
   "script",
   "foreignobject",
   "iframe",
@@ -65,30 +65,95 @@ const BLOCKED_SVG_ELEMENTS = new Set([
   "link",
 ]);
 
+const BLOCKED_SVG_FONT_ELEMENTS = new Set([
+  "font",
+  "font-face",
+  "font-face-src",
+  "font-face-uri",
+]);
+
 const SVG_URL_ATTRIBUTES = new Set([
   "href",
   "xlink:href",
   "src",
+  "srcset",
+  "xml:base",
+  "base",
   "action",
   "formaction",
   "poster",
   "data",
   "ping",
+  "background",
+  "dynsrc",
+  "lowsrc",
+  "codebase",
+  "cite",
+  "longdesc",
+  "profile",
+  "usemap",
+  "archive",
+  "classid",
 ]);
 
-const hasOnlyLocalFragmentUrls = (raw: string): boolean => {
+const SAFE_INLINE_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+type SvgRejection = { reason: string; message: string };
+
+const SVG_REJECTIONS = {
+  active: {
+    reason: "svg_active_content",
+    message: "SVG contains active content that is not allowed.",
+  },
+  embeddedImage: {
+    reason: "svg_embedded_image",
+    message: "SVG contains an embedded image. Upload the PNG, JPEG, or WebP directly or use a vector-only SVG.",
+  },
+  embeddedFont: {
+    reason: "svg_embedded_font",
+    message: "SVG contains an embedded font. Convert text to vector paths or remove the embedded font.",
+  },
+  externalRef: {
+    reason: "svg_external_reference",
+    message: "SVG contains an external reference that is not allowed.",
+  },
+} as const;
+
+const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgRejection | null => {
   const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\x00-\x1f\x7f]/g, "");
-  if (/(?:@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:|data\s*:)/i.test(cleaned)) {
-    return false;
+  if (isCssContext && cleaned.includes("\\")) return SVG_REJECTIONS.externalRef;
+  if (/(?:expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:)/i.test(cleaned)) {
+    return SVG_REJECTIONS.active;
   }
+  if (/@font-face\b/i.test(cleaned)) return SVG_REJECTIONS.embeddedFont;
+  if (/@import\b/i.test(cleaned)) return SVG_REJECTIONS.externalRef;
+  if (/(?:-webkit-)?image-set\s*\(/i.test(cleaned)) return SVG_REJECTIONS.externalRef;
+  if (/data\s*:\s*image\//i.test(cleaned)) {
+    if (/data\s*:\s*image\/svg\+xml/i.test(cleaned)) return SVG_REJECTIONS.active;
+    return SVG_REJECTIONS.embeddedImage;
+  }
+  if (/data\s*:/i.test(cleaned)) return SVG_REJECTIONS.active;
   for (const match of cleaned.matchAll(/url\s*\(([^)]*)\)/gi)) {
     const target = match[1].trim().replace(/^["']|["']$/g, "").trim();
-    if (!target.startsWith("#")) return false;
+    if (!target.startsWith("#")) return SVG_REJECTIONS.externalRef;
   }
-  return true;
+  return null;
 };
 
-const isSafeSvgDocument = (doc: { childNodes?: { length: number; [index: number]: any } }): boolean => {
+const inspectSvgDocument = (
+  doc: { doctype?: { internalSubset?: string | null } | null; childNodes?: { length: number; [index: number]: any } },
+  rawSource: string,
+): SvgRejection | null => {
+  // Refuse DOCTYPE internal subsets (e.g., <!ATTLIST ...> defaults); plain external DOCTYPE declarations remain allowed.
+  if (doc.doctype?.internalSubset && String(doc.doctype.internalSubset).trim().length > 0) {
+    return SVG_REJECTIONS.active;
+  }
+  const rootStart = rawSource.search(/<svg\b/i);
+  const prolog = rootStart > 0 ? rawSource.slice(0, rootStart) : rawSource;
+  if (/<!DOCTYPE\b[^>]*\[/i.test(prolog)) {
+    return SVG_REJECTIONS.active;
+  }
+
   const stack: any[] = [];
   const rootChildren = doc.childNodes;
   if (rootChildren) {
@@ -98,12 +163,16 @@ const isSafeSvgDocument = (doc: { childNodes?: { length: number; [index: number]
     const node = stack.pop();
     if (!node) continue;
     // Refuse processing instructions such as <?xml-stylesheet ...?>.
-    if (node.nodeType === 7 && String(node.target || "").toLowerCase() !== "xml") return false;
+    if (node.nodeType === 7 && String(node.target || "").toLowerCase() !== "xml") {
+      return SVG_REJECTIONS.active;
+    }
     if (node.nodeType === 1) {
       const localName = String(node.localName || node.nodeName || "").toLowerCase();
-      if (BLOCKED_SVG_ELEMENTS.has(localName)) return false;
-      if (localName === "style" && !hasOnlyLocalFragmentUrls(String(node.textContent || ""))) {
-        return false;
+      if (BLOCKED_SVG_ACTIVE_ELEMENTS.has(localName)) return SVG_REJECTIONS.active;
+      if (BLOCKED_SVG_FONT_ELEMENTS.has(localName)) return SVG_REJECTIONS.embeddedFont;
+      if (localName === "style") {
+        const cssErr = inspectSvgCssOrAttrValue(String(node.textContent || ""), true);
+        if (cssErr) return cssErr;
       }
       const attrs = node.attributes;
       if (attrs) {
@@ -112,12 +181,24 @@ const isSafeSvgDocument = (doc: { childNodes?: { length: number; [index: number]
           const attrLocal = String(attr.localName || attr.name || "").toLowerCase();
           const attrName = String(attr.name || "").toLowerCase();
           const attrVal = String(attr.value || "");
-          if (attrLocal.startsWith("on") || attrName.startsWith("on")) return false;
+          if (attrLocal.startsWith("on") || attrName.startsWith("on")) {
+            return SVG_REJECTIONS.active;
+          }
+          if (attrName === "xml:base" || attrLocal === "srcset" || attrName === "srcset") {
+            return SVG_REJECTIONS.externalRef;
+          }
           if (SVG_URL_ATTRIBUTES.has(attrLocal) || SVG_URL_ATTRIBUTES.has(attrName)) {
             const normalizedRef = attrVal.replace(/[\x00-\x1f\x7f]/g, "").trim();
-            if (!normalizedRef.startsWith("#")) return false;
+            if (!normalizedRef.startsWith("#")) {
+              if (/^(?:javascript|vbscript)\s*:/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              if (/^data\s*:\s*image\/svg\+xml/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              if (/^data\s*:\s*image\//i.test(normalizedRef)) return SVG_REJECTIONS.embeddedImage;
+              if (/^data\s*:/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              return SVG_REJECTIONS.externalRef;
+            }
           }
-          if (!hasOnlyLocalFragmentUrls(attrVal)) return false;
+          const valErr = inspectSvgCssOrAttrValue(attrVal, attrLocal === "style");
+          if (valErr) return valErr;
         }
       }
     }
@@ -126,10 +207,13 @@ const isSafeSvgDocument = (doc: { childNodes?: { length: number; [index: number]
       for (let i = 0; i < children.length; i += 1) stack.push(children[i]);
     }
   }
-  return true;
+  return null;
 };
 
+let lastSvgRejection: SvgRejection | null = null;
+
 const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): string | null => {
+  lastSvgRejection = null;
   if (isPngContainer(bytes)) return "image/png";
   if (isJpegContainer(bytes)) return "image/jpeg";
   if (
@@ -171,11 +255,45 @@ const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): stri
     if (doc.documentElement?.localName !== "svg" || doc.documentElement.namespaceURI !== "http://www.w3.org/2000/svg") {
       return null;
     }
-    if (!isSafeSvgDocument(doc)) return null;
+    const rejection = inspectSvgDocument(doc, source);
+    if (rejection) {
+      lastSvgRejection = rejection;
+      return null;
+    }
     return `image/svg+xml${!bom && charset !== undefined ? `; charset=${decoder.encoding}` : ""}`;
   } catch {
     return null;
   }
+};
+
+const readStoredContentType = async (bucketApi: any, path: string): Promise<string> => {
+  try {
+    if (typeof bucketApi.info === "function") {
+      const { data, error } = await bucketApi.info(path);
+      if (!error && data) {
+        const raw = asString(data.contentType ?? data.content_type ?? data.metadata?.mimetype);
+        if (raw) return raw.split(";", 1)[0].trim().toLowerCase();
+      }
+    }
+  } catch {
+    // Fall back to list or fail closed below.
+  }
+  try {
+    if (typeof bucketApi.list === "function") {
+      const slash = path.lastIndexOf("/");
+      const folder = slash >= 0 ? path.slice(0, slash) : "";
+      const fileName = slash >= 0 ? path.slice(slash + 1) : path;
+      const { data, error } = await bucketApi.list(folder, { limit: 100, search: fileName });
+      if (!error && Array.isArray(data)) {
+        const match = data.find((entry: any) => entry?.name === fileName);
+        const raw = asString(match?.metadata?.mimetype ?? match?.content_type ?? match?.contentType);
+        if (raw) return raw.split(";", 1)[0].trim().toLowerCase();
+      }
+    }
+  } catch {
+    // Fail closed to forced attachment download.
+  }
+  return "";
 };
 
 const sanitizeFileName = (raw: string) => {
@@ -326,11 +444,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return json(403, { ok: false, error: { code: "forbidden_path" } }, corsHeaders);
       }
       const ttl = Number.isFinite(expires) && expires > 0 ? Math.min(600, Math.floor(expires)) : 60;
-      // Serve SVG and non-raster assets as attachment downloads so existing SVG files never open inline as active documents.
-      const forceDownload = !/\.(png|jpe?g|webp)$/i.test(path);
+      const bucketApi = storageClient.storage.from(ASSET_BUCKET);
+      // Decide forced download from stored content type (fail closed), never from the file extension alone.
+      const storedMime = await readStoredContentType(bucketApi, path);
+      const forceDownload = !storedMime || !SAFE_INLINE_RASTER_MIMES.has(storedMime);
       const { data, error } = forceDownload
-        ? await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl, { download: true })
-        : await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl);
+        ? await bucketApi.createSignedUrls([path], ttl, { download: true })
+        : await bucketApi.createSignedUrls([path], ttl);
       const signed = data?.[0];
       if (error || !signed?.signedUrl) {
         return rejectWithLog(400, "signed_url_failed", "Could not create a signed URL", error ?? signed?.error ?? "Missing signed URL");
@@ -363,9 +483,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const mime = contentType.split(";", 1)[0].trim().toLowerCase();
       const declaredMime = mime === "image/jpg" ? "image/jpeg" : mime;
       const detectedType = imageContentTypeFromBytes(bytes, contentType);
-      if (!detectedType) return json(400, { ok: false, error: { code: "invalid_image" } }, corsHeaders);
-      if (declaredMime !== "application/octet-stream" && detectedType.split(";", 1)[0] !== declaredMime) {
+      const svgRejection = lastSvgRejection;
+      if (!detectedType) {
+        return json(
+          400,
+          {
+            ok: false,
+            error: svgRejection
+              ? { code: "invalid_image", reason: svgRejection.reason, message: svgRejection.message }
+              : { code: "invalid_image" },
+          },
+          corsHeaders,
+        );
+      }
+      const detectedMime = detectedType.split(";", 1)[0];
+      if (declaredMime !== "application/octet-stream" && detectedMime !== declaredMime) {
         return json(400, { ok: false, error: { code: "image_mime_mismatch" } }, corsHeaders);
+      }
+      if (detectedMime === "image/svg+xml" && /\.(png|jpe?g|webp)$/i.test(safeName)) {
+        return json(
+          400,
+          { ok: false, error: { code: "image_mime_mismatch", message: "SVG file name cannot use a raster image extension." } },
+          corsHeaders,
+        );
       }
       contentType = detectedType;
 

@@ -525,6 +525,12 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
       if (assertNoLatin) {
         expect(untranslatedLatin(["REQ-9910"])).toEqual([]);
       }
+
+      mockReadStatus.mockRejectedValueOnce(new Error("rate_limited"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: copy.checkStatusA11y }));
+      });
+      expect(collectVisibleAndAccessibleText().join(" ")).toContain(copy.statusRateLimited);
     },
   );
 });

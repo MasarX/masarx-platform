@@ -219,6 +219,47 @@ describe('driver-application-status and driver-application-documents per-address
     expect(await res.json()).toEqual({ ok: false, error: { code: 'server_misconfigured' } });
     expect(rpcCalls).toEqual([]);
   });
+
+  test('driver-application-documents enforces per-address rate limit before reading up to 16 MiB body', async () => {
+    const rpcCalls = [];
+    const createClient = () => ({
+      rpc: async (name, args) => {
+        rpcCalls.push([name, args]);
+        return { data: { ok: false, error: { code: 'rate_limited' } }, error: null };
+      },
+    });
+    const handler = loadEdgeHandler('driver-application-documents', { createClient });
+    let bodyRead = false;
+    const req = {
+      method: 'POST',
+      url: 'https://edge.example.test/functions/v1/driver-application-documents',
+      headers: new Headers({ origin: ORIGIN, 'content-type': 'application/json', 'x-real-ip': '203.0.113.10' }),
+      get body() {
+        bodyRead = true;
+        throw new Error('Request body must not be read before rate limit');
+      },
+    };
+    const res = await handler(req);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ ok: false, error: { code: 'rate_limited' } });
+    expect(bodyRead).toBe(false);
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0][0]).toBe('driver_application_rate_limit_v1');
+  });
+
+  test('landing page keeps retry key on 429 during receipt check and shows AR/EN wait guidance', () => {
+    const landingRoot = path.resolve(__dirname, '../../../docs/marketing/landing-v2');
+    const appSource = fs.readFileSync(path.join(landingRoot, 'app.js'), 'utf8');
+    const contentSource = fs.readFileSync(path.join(landingRoot, 'content.js'), 'utf8');
+    expect(appSource).toContain("response.status === 429 || data?.error?.code === 'rate_limited'");
+    expect(appSource).toContain("setDriverDocumentsStatus('driver_documents_rate_limited_pending')");
+    expect(appSource).toContain("setDriverStatusLookup('driver_status_rate_limited', 'error')");
+    expect(contentSource).toContain('driver_documents_rate_limited_pending:');
+    expect(contentSource).toContain('still being checked');
+    expect(contentSource).toContain('لا يزال التحقق من الإيصال جاريًا');
+    expect(contentSource).toContain('driver_status_rate_limited:');
+    expect(contentSource).toContain('يرجى الانتظار قليلًا');
+  });
 });
 
 describe('ui-resource-download workflow_runs.output_url origin and HTTPS enforcement', () => {
@@ -278,8 +319,14 @@ describe('ui-resource-download workflow_runs.output_url origin and HTTPS enforce
 });
 
 describe('label-designer-assets active SVG refusal and attachment signed URLs', () => {
-  function buildAssetHandler() {
+  function buildAssetHandler({ storedContentTypes = {} } = {}) {
     const upload = jest.fn(async () => ({ error: null }));
+    const info = jest.fn(async (filePath) => {
+      if (Object.hasOwn(storedContentTypes, filePath)) {
+        return { data: { contentType: storedContentTypes[filePath] }, error: null };
+      }
+      return { data: null, error: { message: 'not found' } };
+    });
     const createSignedUrls = jest.fn(async (paths) => ({
       data: [{ signedUrl: `https://db.example.test/storage/v1/object/sign/label-render-assets/${paths[0]}?token=ok` }],
       error: null,
@@ -291,86 +338,154 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
           error: null,
         }),
       }),
-      storage: { from: () => ({ upload, createSignedUrls }) },
+      storage: { from: () => ({ upload, info, createSignedUrls }) },
     });
     const handler = loadEdgeHandler('label-designer-assets', { createClient });
-    return { handler, upload, createSignedUrls };
+    return { handler, upload, info, createSignedUrls };
   }
 
-  const uploadSvg = (handler, svgText) => handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
-    method: 'POST',
-    headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      mode: 'upload',
-      file_name: 'logo.svg',
-      content_type: 'image/svg+xml',
-      file_base64: Buffer.from(svgText, 'utf8').toString('base64'),
+  const uploadSvg = (handler, svgText, fileName = 'logo.svg', contentType = 'image/svg+xml') => handler(
+    new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'upload',
+        file_name: fileName,
+        content_type: contentType,
+        file_base64: Buffer.from(svgText, 'utf8').toString('base64'),
+      }),
     }),
-  }));
+  );
 
+  // All 25 active/external SVG samples must be refused before storage.
   test.each([
-    ['script element', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
-    ['root onload handler', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>'],
-    ['child onclick handler', '<svg xmlns="http://www.w3.org/2000/svg"><g onclick="alert(1)"><rect width="10" height="10"/></g></svg>'],
-    ['foreignObject element', '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject></svg>'],
-    ['external image href', '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example.test/leak.png"/></svg>'],
-    ['external xlink:href on use', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://evil.example.test/sprite.svg#x"/></svg>'],
-    ['javascript href on anchor', '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><text>x</text></a></svg>'],
-    ['external @import in style', '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example.test/x.css");</style><rect width="10" height="10"/></svg>'],
-    ['external url() in fill', '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.example.test/p.svg#g)"/></svg>'],
-    ['SMIL animate element', '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" to="javascript:alert(1)"/></svg>'],
-    ['xml-stylesheet processing instruction', '<?xml-stylesheet type="text/xsl" href="https://evil.example.test/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>'],
-  ])('refuses active SVG upload (%s) before storage', async (_label, svgText) => {
+    ['1. script element', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'svg_active_content'],
+    ['2. mixed-case Script element', '<svg xmlns="http://www.w3.org/2000/svg"><ScRiPt>alert(1)</ScRiPt></svg>', 'svg_active_content'],
+    ['3. namespaced svg:script element', '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg:svg>', 'svg_active_content'],
+    ['4. root onload handler', '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>', 'svg_active_content'],
+    ['5. child onclick handler', '<svg xmlns="http://www.w3.org/2000/svg"><g onclick="alert(1)"><rect width="10" height="10"/></g></svg>', 'svg_active_content'],
+    ['6. onerror handler', '<svg xmlns="http://www.w3.org/2000/svg"><image href="#x" onerror="alert(1)"/></svg>', 'svg_active_content'],
+    ['7. SMIL onbegin handler', '<svg xmlns="http://www.w3.org/2000/svg"><g onbegin="alert(1)"/></svg>', 'svg_active_content'],
+    ['8. foreignObject element', '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject></svg>', 'svg_active_content'],
+    ['9. external image href', '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example.test/leak.png"/></svg>', 'svg_external_reference'],
+    ['10. external xlink:href on use', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://evil.example.test/sprite.svg#x"/></svg>', 'svg_external_reference'],
+    ['11. javascript href on anchor', '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><text>x</text></a></svg>', 'svg_active_content'],
+    ['12. entity-encoded javascript href', '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript:alert(1)"><text>x</text></a></svg>', 'svg_active_content'],
+    ['13. data:text/html href', '<svg xmlns="http://www.w3.org/2000/svg"><a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"><text>x</text></a></svg>', 'svg_active_content'],
+    ['14. data:image/svg+xml href', '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml,&lt;svg/&gt;"/></svg>', 'svg_active_content'],
+    ['15. plain CSS @import', '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example.test/x.css");</style><rect width="10" height="10"/></svg>', 'svg_external_reference'],
+    ['16. CDATA CSS @import', '<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[@import url("https://evil.example.test/x.css");]]></style></svg>', 'svg_external_reference'],
+    ['17. external url() in fill', '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.example.test/p.svg#g)"/></svg>', 'svg_external_reference'],
+    ['18. CSS backslash-escaped import', '<svg xmlns="http://www.w3.org/2000/svg"><style>@\\69mport "https://evil.example.test/x.css";</style></svg>', 'svg_external_reference'],
+    ['19. CSS backslash-escaped url', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:\\75rl("https://evil.example.test/x.svg#a")}</style></svg>', 'svg_external_reference'],
+    ['20. CSS image-set external load', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{background-image:image-set("https://evil.example.test/a.png" 1x)}</style></svg>', 'svg_external_reference'],
+    ['21. srcset external load', '<svg xmlns="http://www.w3.org/2000/svg"><image href="#ok" srcset="https://evil.example.test/a.png 1x"/></svg>', 'svg_external_reference'],
+    ['22. xml:base external base URI', '<svg xmlns="http://www.w3.org/2000/svg" xml:base="https://evil.example.test/"><rect width="10" height="10"/></svg>', 'svg_external_reference'],
+    ['23. SMIL animate element', '<svg xmlns="http://www.w3.org/2000/svg"><animate attributeName="href" to="javascript:alert(1)"/></svg>', 'svg_active_content'],
+    ['24. xml-stylesheet processing instruction', '<?xml-stylesheet type="text/xsl" href="https://evil.example.test/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>', 'svg_active_content'],
+    ['25. DOCTYPE internal subset ATTLIST default onload', '<!DOCTYPE svg [<!ATTLIST svg onload CDATA "alert(1)">]><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>', 'svg_active_content'],
+  ])('refuses active/external SVG upload (%s) before storage', async (_label, svgText, expectedReason) => {
     const { handler, upload } = buildAssetHandler();
     const res = await uploadSvg(handler, svgText);
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ ok: false, error: { code: 'invalid_image' } });
+    const body = await res.json();
+    expect(body).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_image', reason: expectedReason, message: expect.any(String) },
+    });
     expect(upload).not.toHaveBeenCalled();
   });
 
-  test('accepts normal vector SVG logo with defs, local style url(#id), and local use #ref', async () => {
+  test.each([
+    ['embedded raster image', '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,iVBORw0KGgo="/></svg>', 'svg_embedded_image'],
+    ['embedded CSS @font-face', '<svg xmlns="http://www.w3.org/2000/svg"><style>@font-face{font-family:x;src:local("Arial")}</style><text>Hi</text></svg>', 'svg_embedded_font'],
+    ['embedded SVG <font> element', '<svg xmlns="http://www.w3.org/2000/svg"><defs><font id="f1"><font-face font-family="f1"/></font></defs></svg>', 'svg_embedded_font'],
+  ])('returns a clear reason when refusing %s in SVG', async (_label, svgText, expectedReason) => {
     const { handler, upload } = buildAssetHandler();
-    const normalLogo = [
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">',
-      '<defs><linearGradient id="g1"><stop offset="0%" stop-color="#0ea5e9"/></linearGradient><g id="mark"><circle cx="10" cy="10" r="8"/></g></defs>',
-      '<style>.brand{fill:url(#g1);stroke:#111;}</style>',
-      '<rect class="brand" width="120" height="40" rx="4"/>',
-      '<use href="#mark"/><text x="24" y="25">MasarX</text>',
+    const res = await uploadSvg(handler, svgText);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_image', reason: expectedReason, message: expect.any(String) },
+    });
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['Illustrator vector logo', [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">',
+      '<svg version="1.1" id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">',
+      '<style type="text/css">.st0{fill:#0EA5E9;}</style>',
+      '<path class="st0" d="M10,10 H110 V30 H10 Z"/>',
       '</svg>',
-    ].join('');
-    const res = await uploadSvg(handler, normalLogo);
+    ].join('')],
+    ['Figma vector logo', [
+      '<svg width="120" height="40" viewBox="0 0 120 40" fill="none" xmlns="http://www.w3.org/2000/svg">',
+      '<defs><linearGradient id="paint0_linear"><stop stop-color="#0EA5E9"/><stop offset="1" stop-color="#0369A1"/></linearGradient>',
+      '<clipPath id="clip0"><rect width="120" height="40" rx="4"/></clipPath></defs>',
+      '<g clip-path="url(#clip0)"><rect width="120" height="40" fill="url(#paint0_linear)"/><use href="#mark"/></g>',
+      '</svg>',
+    ].join('')],
+    ['Inkscape vector logo', [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="120" height="40" viewBox="0 0 120 40">',
+      '<g inkscape:label="Layer 1" inkscape:groupmode="layer"><path d="M4 20 L116 20" stroke="#111827" stroke-width="4"/></g>',
+      '</svg>',
+    ].join('')],
+  ])('accepts plain %s export', async (_label, svgLogo) => {
+    const { handler, upload } = buildAssetHandler();
+    const res = await uploadSvg(handler, svgLogo);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, path: `${TOKEN}/designer/logo.svg` });
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
-  test('signs existing SVG and non-raster assets with download:true (attachment) while keeping raster inline', async () => {
-    const { handler, createSignedUrls } = buildAssetHandler();
-    const svgPath = `${TOKEN}/designer/legacy-logo.svg`;
-    const svgRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
-      method: 'POST',
-      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'signed_url', path: svgPath, expires_seconds: 120 }),
-    }));
-    expect(svgRes.status).toBe(200);
-    expect(createSignedUrls).toHaveBeenLastCalledWith([svgPath], 120, { download: true });
+  test('refuses SVG bytes uploaded under a raster extension like logo.png', async () => {
+    const { handler, upload } = buildAssetHandler();
+    const plainSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
+    const res = await uploadSvg(handler, plainSvg, 'logo.png', 'application/octet-stream');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, error: { code: 'image_mime_mismatch' } });
+    expect(upload).not.toHaveBeenCalled();
+  });
 
-    const legacyPath = `${TOKEN}/designer/logo.asset`;
-    const legacyRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
-      method: 'POST',
-      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'signed_url', path: legacyPath, expires_seconds: 120 }),
-    }));
-    expect(legacyRes.status).toBe(200);
-    expect(createSignedUrls).toHaveBeenLastCalledWith([legacyPath], 120, { download: true });
+  test('decides forced download from stored content type rather than filename extension', async () => {
+    const spoofedPngPath = `${TOKEN}/designer/logo.png`;
+    const realPngPath = `${TOKEN}/designer/real.png`;
+    const unknownMimePath = `${TOKEN}/designer/legacy.jpg`;
+    const { handler, createSignedUrls } = buildAssetHandler({
+      storedContentTypes: {
+        [spoofedPngPath]: 'image/svg+xml',
+        [realPngPath]: 'image/png',
+      },
+    });
 
-    const pngPath = `${TOKEN}/designer/logo.png`;
-    const pngRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+    // Legacy logo.png that actually stores image/svg+xml MUST be signed with download: true.
+    const spoofedRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
       method: 'POST',
       headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'signed_url', path: pngPath, expires_seconds: 120 }),
+      body: JSON.stringify({ mode: 'signed_url', path: spoofedPngPath, expires_seconds: 120 }),
     }));
-    expect(pngRes.status).toBe(200);
-    expect(createSignedUrls).toHaveBeenLastCalledWith([pngPath], 120);
+    expect(spoofedRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([spoofedPngPath], 120, { download: true });
+
+    // Unknown/missing stored content type fails closed to download: true.
+    const unknownRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: unknownMimePath, expires_seconds: 120 }),
+    }));
+    expect(unknownRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([unknownMimePath], 120, { download: true });
+
+    // Verified stored raster image/png stays inline.
+    const realRes = await handler(new Request('https://edge.example.test/functions/v1/label-designer-assets', {
+      method: 'POST',
+      headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'signed_url', path: realPngPath, expires_seconds: 120 }),
+    }));
+    expect(realRes.status).toBe(200);
+    expect(createSignedUrls).toHaveBeenLastCalledWith([realPngPath], 120);
   });
 });

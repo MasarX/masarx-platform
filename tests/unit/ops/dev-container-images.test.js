@@ -692,7 +692,7 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'tenant-signup-intake': [serviceRole, ...ingressSettings('TENANT_SIGNUP')],
     'tenant-signup-review': [serviceRole],
     'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
-    'ui-resource-download': [serviceRole],
+    'ui-resource-download': [serviceRole, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
     'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN'],
     'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
   };
