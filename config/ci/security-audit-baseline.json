@@ -1,0 +1,9 @@
+{
+  "expires_at": "2027-03-31",
+  "allowed_signatures": [
+    "@types/jsdom|high|sha256:bf0557c739fd74fd40fc2a97cfef3f1d5379f72692142d4a5c73182648ea2d3b",
+    "jest-environment-jsdom|high|sha256:b5b1dcaf1eb33554c59d8508ffa0b4ae808e07d063da0b448954b9766f672072",
+    "jsdom|high|sha256:90640065fac91b892fad5e11cbbe240cbfb41dd2e524a8a5ac28fec1353c8924",
+    "parse5|high|sha256:1695a2c7e07914fb7534153d66e17a411cd5a7254b45fc9dbd479dc2f4ac0472"
+  ]
+}

@@ -4,6 +4,11 @@ import type { MobileRequestFailureContext } from "@masarx/auth/mobile";
 import { redactOutboxErrorText } from "@masarx/mobile-core";
 
 import { normalizeDebugMessage } from "./mobile-debug";
+import {
+  isSensitiveMobileLogKey,
+  sanitizeMobileLogRecord,
+  sanitizeMobileLogUrl,
+} from "./mobile-log-redaction";
 
 type MobileCrashReportingInitParams = {
   dsn: string | null | undefined;
@@ -26,22 +31,8 @@ function coerceString(value: unknown): string | null {
   return trimmed ? trimmed : null;
 }
 
-function redactDiagnosticValue(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return redactOutboxErrorText(value);
-  if (value instanceof Error) return normalizeDebugMessage(value);
-  if (!value || typeof value !== "object") return value;
-  // Match Sentry's normalization depth so raw nested console arguments cannot bypass the hook.
-  if (depth === 0) return Array.isArray(value) ? "[Array]" : "[Object]";
-  if (Array.isArray(value)) return value.map((item) => redactDiagnosticValue(item, depth - 1));
-  return redactDiagnosticData(value as Record<string, unknown>, depth - 1);
-}
-
 function redactDiagnosticData(data: Record<string, unknown>, depth = 2): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(data)
-      .filter(([key]) => !/token|secret|password|authorization/i.test(key))
-      .map(([key, value]) => [key, redactDiagnosticValue(value, depth)])
-  );
+  return sanitizeMobileLogRecord(data, { depth, formatError: normalizeDebugMessage });
 }
 
 function redactBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb {
@@ -59,14 +50,42 @@ function redactBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrumb {
   return next;
 }
 
+function redactUser(user: Sentry.User): Sentry.User {
+  const id = coerceString(user.id);
+  return id ? { id } : {};
+}
+
+function redactTags(tags: Record<string, unknown>): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(tags)) {
+    if (isSensitiveMobileLogKey(key)) continue;
+    if (typeof value === "string") out[key] = redactOutboxErrorText(value);
+    else if (typeof value === "number" || typeof value === "boolean") out[key] = value;
+  }
+  return out;
+}
+
+function redactContexts(contexts: Record<string, Record<string, unknown> | undefined>): Record<string, Record<string, unknown> | undefined> {
+  const out: Record<string, Record<string, unknown> | undefined> = {};
+  for (const [key, value] of Object.entries(contexts)) {
+    if (isSensitiveMobileLogKey(key)) continue;
+    out[key] = value && typeof value === "object" ? redactDiagnosticData(value) : value;
+  }
+  return out;
+}
+
 function redactErrorEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
   const next: Sentry.ErrorEvent = { ...event };
 
+  if (next.user && typeof next.user === "object") {
+    next.user = redactUser(next.user);
+  }
+
   if (next.request) {
-    // Never send request headers/cookies/body.
+    // Never send request headers/cookies/body or URL query parameters.
     const { url, method } = next.request;
     next.request = {
-      ...(url ? { url: redactOutboxErrorText(url) } : {}),
+      ...(url ? { url: sanitizeMobileLogUrl(url) } : {}),
       ...(method ? { method: redactOutboxErrorText(method) } : {}),
     };
   }
@@ -77,6 +96,12 @@ function redactErrorEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
 
   if (next.breadcrumbs) next.breadcrumbs = next.breadcrumbs.map(redactBreadcrumb);
   if (next.extra) next.extra = redactDiagnosticData(next.extra);
+  if (next.contexts && typeof next.contexts === "object") {
+    next.contexts = redactContexts(next.contexts as Record<string, Record<string, unknown> | undefined>);
+  }
+  if (next.tags && typeof next.tags === "object") {
+    next.tags = redactTags(next.tags as Record<string, unknown>);
+  }
 
   if (next.exception?.values) {
     next.exception = {
@@ -110,6 +135,7 @@ export function initMobileCrashReporting(params: MobileCrashReportingInitParams)
     dsn,
     environment: coerceString(params.environment) ?? undefined,
     release: coerceString(params.release) ?? undefined,
+    sendDefaultPii: false,
     enableNative: true,
     enableAutoSessionTracking: true,
     beforeBreadcrumb: redactBreadcrumb,
@@ -133,7 +159,6 @@ export function setMobileCrashReportingUser(user: MobileCrashReportingUser | nul
   }
   Sentry.setUser({
     id: user.id,
-    ...(user.email ? { email: user.email } : {}),
   });
 }
 
@@ -142,7 +167,7 @@ export function addMobileNetworkFailureBreadcrumb(context: MobileRequestFailureC
   Sentry.addBreadcrumb({
     category: "http",
     level: "error",
-    message: `${context.method} ${context.url}`,
+    message: `${context.method} ${sanitizeMobileLogUrl(context.url)}`,
     data: {
       status: context.status ?? null,
       statusText: context.statusText ?? null,
