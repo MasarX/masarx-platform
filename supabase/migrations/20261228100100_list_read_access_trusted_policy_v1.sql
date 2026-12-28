@@ -849,6 +849,7 @@ $trusted_executor_policies$;
 -- dependencies. The sealed receipt below rejects any additional plan drift.
 GRANT EXECUTE ON FUNCTION public.ui_rpc_request_is_service_v1() TO ui_rpc_executor;
 GRANT EXECUTE ON FUNCTION public.audit_capture_row_change() TO ui_rpc_executor;
+GRANT EXECUTE ON FUNCTION public.guard_workflow_run_step_freshness_v1() TO ui_rpc_executor;
 
 -- The policy rewrite adds exactly the service-claim helper dependency to the
 -- sealed marketplace privilege receipt. Validate the predecessor seal and reject
@@ -896,13 +897,11 @@ BEGIN
           OR entry->>'column_name' IS NOT NULL
           OR ((entry->>'object_id')::oid)::regprocedure NOT IN (
             'public.ui_rpc_request_is_service_v1()'::regprocedure,
-            'public.audit_capture_row_change()'::regprocedure
+            'public.audit_capture_row_change()'::regprocedure,
+            'public.guard_workflow_run_step_freshness_v1()'::regprocedure
           )
      ) THEN
-    RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %, identities %',
-      added, removed,
-      (SELECT string_agg((entry->>'object_id')::oid::regprocedure::text, ',')
-       FROM jsonb_array_elements(added) AS entries(entry));
+    RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
   END IF;
   IF jsonb_array_length(added) > 0 THEN
     SELECT jsonb_agg(entry) INTO expected_after
