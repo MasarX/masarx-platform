@@ -4,11 +4,11 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 DO $grant$ BEGIN EXECUTE format('GRANT ui_rpc_executor TO %I', current_user); END; $grant$;
-SELECT plan(53);
+SELECT plan(63);
 
 CREATE TEMP TABLE omc(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO omc(key) SELECT unnest(ARRAY['org_a', 'org_b', 'client_a', 'sender_a', 'ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b',
-  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown']);
+  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown', 'run']);
 GRANT SELECT ON omc TO authenticated, ui_rpc_executor;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM omc WHERE key = $1 $$;
 -- Runs one statement as a signed-in user, in the given role, and answers with the number of rows or the error code.
@@ -87,6 +87,30 @@ SELECT is(pg_temp.run('ops_b', pg_temp.profile('org_a', '{"name":"Taken"}')), '4
 SELECT is(pg_temp.run('driver_a', pg_temp.profile('org_a', '{"name":"Taken"}')), '42501', 'a driver cannot edit the organization');
 SELECT is(pg_temp.run('platform', pg_temp.profile('org_a', '{"name":"By platform"}')), '1', 'platform staff edit a profile');
 SELECT is(pg_temp.run('platform', format('UPDATE api.organizations SET billing_status = ''active'' WHERE id = %L', pg_temp.i('org_a'))), '1', 'platform staff set the billing status');
+
+-- File imports of organizations follow the same rule, when a file is prepared and when a prepared import starts.
+CREATE FUNCTION pg_temp.prepare(p_resource text, p_row jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT format('SELECT api.tabular_import_prepare_v1(%L::jsonb)', jsonb_build_object(
+    'resource_key', p_resource, 'write_mode', 'create', 'rule_source', 'manual', 'source_format', 'csv',
+    'scope_context', jsonb_build_object('organization_id', pg_temp.i('org_a')),
+    'headers', (SELECT jsonb_agg(k) FROM jsonb_object_keys(p_row) k),
+    'rules', (SELECT jsonb_agg(jsonb_build_object('source_column', k, 'target_field', k)) FROM jsonb_object_keys(p_row) k),
+    'rows', jsonb_build_array(p_row)));
+$$;
+CREATE FUNCTION pg_temp.organization_row() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('name', 'Imported', 'slug', 'omc-new-' || pg_temp.i('unknown'), 'billing_status', 'active') $$;
+INSERT INTO tabular_import_runs(id, organization_id, resource_key, relation_name, total_rows, will_create, created_by)
+VALUES (pg_temp.i('run'), pg_temp.i('org_a'), 'organizations', 'public.organizations', 1, 1, pg_temp.i('ops_a'));
+INSERT INTO tabular_import_run_rows(run_id, organization_id, row_number, action, execution_status, mapped_row)
+VALUES (pg_temp.i('run'), pg_temp.i('org_a'), 1, 'create', 'queued', pg_temp.organization_row());
+SELECT is(pg_temp.run(u, pg_temp.prepare('organizations', pg_temp.organization_row())), '42501', u || ' cannot prepare an import of organizations')
+  FROM unnest(ARRAY['ops_a', 'driver_a', 'admin_a', 'user_a']) u;
+SELECT is(pg_temp.run('ops_a', format('SELECT api.ui_start_tabular_import_run_v1(%L, NULL)', pg_temp.i('run'))), '42501', 'an operator cannot start an import of organizations');
+SELECT is((SELECT status FROM tabular_import_runs WHERE id = pg_temp.i('run')), 'prepared', 'and that import is not started');
+SELECT is(pg_temp.run('ops_a', pg_temp.prepare('clients', jsonb_build_object('name', 'Imported client', 'slug', 'omc-client'))), '1', 'an operator still prepares other imports');
+SELECT is(pg_temp.run('platform', pg_temp.prepare('organizations', pg_temp.organization_row())), '1', 'platform staff prepare an import of organizations');
+SELECT is((SELECT count(*) FROM organizations WHERE slug = 'omc-new-' || pg_temp.i('unknown')), 0::bigint, 'preparing an import creates no organization');
+SELECT is(pg_temp.run('platform', format('SELECT api.ui_start_tabular_import_run_v1(%L, NULL)', pg_temp.i('run'))), '1', 'platform staff start an import of organizations');
 
 -- 2. The file of a driver document.
 CREATE FUNCTION pg_temp.document(p_file uuid) RETURNS text LANGUAGE sql AS $$
