@@ -88,12 +88,11 @@ SELECT is(pg_temp.status(batch), CASE WHEN allowed THEN 'approved' ELSE 'locked'
 SELECT matches((SELECT concat(w.failure_reason, w.last_error, (SELECT string_agg(s.last_error, ' ') FROM workflow_run_steps s WHERE s.workflow_run_id = w.id)) FROM workflow_runs w WHERE w.id = started.run), 'settlement_own_decision', 'and the reason stands on the run') FROM started WHERE NOT allowed;
 
 -- A workflow from before the new columns: its last recorded activation counts, or else its creator.
-CREATE TEMP TABLE older AS SELECT k.who, gen_random_uuid() AS workflow, gen_random_uuid() AS run FROM (VALUES ('activated'), ('created')) AS k(who);
+CREATE TEMP TABLE older AS SELECT k.who, gen_random_uuid() AS workflow FROM (VALUES ('activated'), ('created')) AS k(who);
 SELECT pg_temp.act(NULL);
 INSERT INTO workflow_templates (id, name, version, status, scope_type, scope_id, created_by) SELECT workflow, 'decision people ' || workflow, 1, 'active', 'tenant', org, CASE who WHEN 'created' THEN ops ELSE second_ops END FROM older, f;
 INSERT INTO workflow_template_status_changes (organization_id, workflow_template_id, prior_status, next_status, changed_by, correlation_id, decision_log_id) SELECT org, workflow, 'draft', 'active', ops, gen_random_uuid(), gen_random_uuid() FROM older, f WHERE who = 'activated';
-INSERT INTO workflow_runs (id, workflow_template_id, entry_point, workflow_status, context) SELECT run, workflow, 'manual', 'pending', jsonb_build_object('organization_id', org) FROM older, f;
-SELECT is(workflow_run_people_v1(run), ARRAY[ops], format('an older workflow belongs to who %s it', who)) FROM older, f;
+SELECT is(workflow_run_people_v1(start_workflow_run(workflow, jsonb_build_object('organization_id', org))), ARRAY[ops], format('an older workflow belongs to who %s it', who)) FROM older, f;
 
 -- Nor through a schedule, or by changing what the run says about its start.
 CREATE TEMP TABLE scheduled AS SELECT pg_temp.batch(ops, 'locked') AS batch FROM f;
