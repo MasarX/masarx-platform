@@ -3,18 +3,24 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(24);
+SELECT plan(26);
 
 INSERT INTO public.organizations (id, name, slug) VALUES
   ('00000083-0340-4000-8000-000000000001', 'W8-3 Reset Org', 'w83-pwr-a'),
   ('00000083-0340-4000-8000-000000000002', 'W8-3 Other Org', 'w83-pwr-b');
-INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, status) VALUES
-  ('00000083-0340-4000-8000-000000000a01', '00000083-0340-4000-8000-000000000001', 'w83-pwr-ops@example.test', 'Ops', 'ops_admin', 'tenant', 'active'),
-  ('00000083-0340-4000-8000-000000000a02', '00000083-0340-4000-8000-000000000001', 'w83-pwr-target@example.test', 'Target', 'account_manager', 'tenant', 'active'),
-  ('00000083-0340-4000-8000-000000000a03', '00000083-0340-4000-8000-000000000001', 'w83-pwr-driver@example.test', 'Driver', 'driver', 'tenant', 'active'),
-  ('00000083-0340-4000-8000-000000000a04', '00000083-0340-4000-8000-000000000001', 'w83-pwr-platform@example.test', 'Platform', 'super_admin', 'platform', 'active'),
-  ('00000083-0340-4000-8000-000000000a05', '00000083-0340-4000-8000-000000000002', 'w83-pwr-other@example.test', 'Other', 'ops_admin', 'tenant', 'active'),
-  ('00000083-0340-4000-8000-000000000a06', '00000083-0340-4000-8000-000000000001', 'w83-pwr-invited@example.test', 'Invited', 'driver', 'tenant', 'invited');
+INSERT INTO public.clients (id, organization_id, name, slug, status) VALUES
+  ('00000083-0340-4000-8000-000000000c01', '00000083-0340-4000-8000-000000000001', 'W8-3 Client', 'w83-pwr-client', 'active');
+INSERT INTO public.senders (id, client_id, name, status) VALUES
+  ('00000083-0340-4000-8000-000000000d01', '00000083-0340-4000-8000-000000000c01', 'W8-3 Sender', 'active');
+INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id, status) VALUES
+  ('00000083-0340-4000-8000-000000000a01', '00000083-0340-4000-8000-000000000001', 'w83-pwr-ops@example.test', 'Ops', 'ops_admin', 'tenant', NULL, 'active'),
+  ('00000083-0340-4000-8000-000000000a02', '00000083-0340-4000-8000-000000000001', 'w83-pwr-target@example.test', 'Target', 'account_manager', 'tenant', NULL, 'active'),
+  ('00000083-0340-4000-8000-000000000a03', '00000083-0340-4000-8000-000000000001', 'w83-pwr-driver@example.test', 'Driver', 'driver', 'tenant', NULL, 'active'),
+  ('00000083-0340-4000-8000-000000000a04', '00000083-0340-4000-8000-000000000001', 'w83-pwr-platform@example.test', 'Platform', 'super_admin', 'platform', NULL, 'active'),
+  ('00000083-0340-4000-8000-000000000a05', '00000083-0340-4000-8000-000000000002', 'w83-pwr-other@example.test', 'Other', 'ops_admin', 'tenant', NULL, 'active'),
+  ('00000083-0340-4000-8000-000000000a06', '00000083-0340-4000-8000-000000000001', 'w83-pwr-invited@example.test', 'Invited', 'driver', 'tenant', NULL, 'invited'),
+  ('00000083-0340-4000-8000-000000000a07', '00000083-0340-4000-8000-000000000001', 'w83-pwr-client@example.test', 'Client User', 'client_admin', 'client', '00000083-0340-4000-8000-000000000c01', 'active'),
+  ('00000083-0340-4000-8000-000000000a08', '00000083-0340-4000-8000-000000000001', 'w83-pwr-sender@example.test', 'Sender User', 'sender_user', 'sender', '00000083-0340-4000-8000-000000000d01', 'active');
 INSERT INTO auth.users (id, email, encrypted_password, recovery_token)
 SELECT id, 'login-' || email, 'old-hash', 'old-token-' || id FROM public.users WHERE id::text LIKE '00000083-0340-4000-8000-%';
 INSERT INTO auth.sessions (id, user_id, created_at) VALUES
@@ -46,8 +52,10 @@ SELECT throws_ok($$ SELECT pg_temp.reset('a05') $$, '42501', NULL, 'another tena
 SELECT throws_ok($$ SELECT pg_temp.reset('a04') $$, '42501', NULL, 'a tenant admin cannot reset a platform user');
 SELECT throws_ok($$ SELECT pg_temp.reset('a06') $$, '22023', NULL, 'an invited user needs the invitation, not a reset');
 SELECT is(pg_temp.reset('a02') - 'correlation_id' - 'password_reset_intent_id' - 'settings_resolution_id',
-  '{"ok":true,"status":"pending","sessions_ended":2,"email":"login-w83-pwr-target@example.test","target_user_id":"00000083-0340-4000-8000-000000000a02"}'::jsonb,
+  '{"ok":true,"status":"pending","sessions_ended":2,"email":"login-w83-pwr-target@example.test","target_user_id":"00000083-0340-4000-8000-000000000a02","access_scope_type":"tenant"}'::jsonb,
   'the request ends every session and uses the sign-in address, not the one the caller sent');
+SELECT is(pg_temp.reset('a07')->>'access_scope_type', 'client', 'client target returns client access_scope_type');
+SELECT is(pg_temp.reset('a08')->>'access_scope_type', 'sender', 'sender target returns sender access_scope_type');
 SELECT throws_ok($$ SELECT pg_temp.reset('a02') $$, 'PT429', 'password_reset_rate_limited', 'a second request within a minute is refused');
 SELECT throws_ok($$ SELECT api.complete_password_reset_v1(gen_random_uuid(), true) $$, '42501', NULL, 'an operator cannot report a result');
 RESET ROLE;
@@ -101,7 +109,7 @@ DELETE FROM public.password_reset_intents WHERE target_user_id = '00000083-0340-
 SELECT pg_temp.act_as('a04');
 SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.reset('a05')->>'ok', 'true', 'a platform admin can reset in any organization');
-SELECT is(pg_temp.reset('a04')->>'ok', 'true', 'an administrator can reset the own account');
+SELECT is(pg_temp.reset('a04')->>'access_scope_type', 'platform', 'an administrator can reset the own platform account and receives platform scope');
 RESET ROLE;
 SELECT ok(
   has_function_privilege('service_role', 'api.complete_password_reset_v1(uuid,boolean,text)', 'EXECUTE')

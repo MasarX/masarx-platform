@@ -744,9 +744,9 @@ test('every enabled DEV Edge worker receives only its scoped runtime settings', 
     'tenant-signup-console-request': [],
     'tenant-signup-intake': [serviceRole, ...ingressSettings('TENANT_SIGNUP')],
     'tenant-signup-review': [serviceRole],
-    'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN'],
+    'tenant-user-invite': [serviceRole, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
     'ui-resource-download': [serviceRole, 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
-    'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN'],
+    'user-password-reset': [serviceRole, 'CONSOLE_V2_ORIGIN', 'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ORIGIN', 'PORTAL_ALLOWED_ORIGINS'],
     'webhook-receiver': ['WEBHOOK_DB_JWT', 'CONSOLE_WEBHOOK_TESTER_ORIGIN'],
   };
   const common = {

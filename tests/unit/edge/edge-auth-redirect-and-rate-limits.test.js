@@ -7,6 +7,7 @@ const ts = require('typescript');
 const functionsRoot = path.resolve(__dirname, '../../../supabase/functions');
 const ORIGIN = 'https://landing.example.test';
 const CONSOLE_ORIGIN = 'https://console.example.test';
+const PORTAL_ORIGIN = 'https://portal.example.test';
 const TOKEN = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const RETRY = '22222222-2222-4222-8222-222222222222';
 const ATTEMPT = '33333333-3333-4333-8333-333333333333';
@@ -21,6 +22,7 @@ function loadEdgeHandler(name, { env = {}, createClient, fetchImpl } = {}) {
     DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: ORIGIN,
     DRIVER_SIGNUP_IP_HASH_SALT: 'fixture-driver-salt',
     CONSOLE_V2_ORIGIN: CONSOLE_ORIGIN,
+    PORTAL_ORIGIN: PORTAL_ORIGIN,
     ...env,
   };
   let handler;
@@ -112,7 +114,16 @@ describe('user-password-reset server-pinned CONSOLE_V2_ORIGIN redirect', () => {
       rpc: async (name, args) => {
         calls.push([name, args]);
         if (name === 'force_password_reset_v1') {
-          return { data: { ok: true, password_reset_intent_id: 'intent-1', email: 'person@example.test', sessions_ended: 1 }, error: null };
+          return {
+            data: {
+              ok: true,
+              password_reset_intent_id: 'intent-1',
+              email: 'person@example.test',
+              access_scope_type: 'tenant',
+              sessions_ended: 1,
+            },
+            error: null,
+          };
         }
         return { error: null };
       },
@@ -147,7 +158,7 @@ describe('user-password-reset server-pinned CONSOLE_V2_ORIGIN redirect', () => {
     async (originValue) => {
       const createClient = jest.fn();
       const handler = loadEdgeHandler('user-password-reset', {
-        env: { CONSOLE_V2_ORIGIN: originValue },
+        env: { CONSOLE_V2_ORIGIN: originValue, PORTAL_ORIGIN: '' },
         createClient,
       });
       const res = await handler(new Request('https://edge.example.test/functions/v1/user-password-reset', {

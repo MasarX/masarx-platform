@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, parseRequestBody, readEnv } from "./_shared/mod.mjs";
-import { normalizeHostedRedirectUrl } from "./_shared/tenant_signup.ts";
+import { AUTH_CALLBACK_PATH, resolveAuthCallbackUrl, resolveCallbackSurface } from "./_shared/auth-callback-origin.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -13,9 +13,15 @@ const SUPABASE_SERVICE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
 const EDGE_SUPABASE_SECRET_KEY = readEnv("EDGE_SUPABASE_SECRET_KEY", [
   "SUPABASE_SECRET_KEY",
 ]);
-// Where an invitation link lands. Set when the functions are deployed, never taken from the caller.
-const CONSOLE_V2_ORIGIN = readEnv("CONSOLE_V2_ORIGIN");
-const INVITE_CALLBACK_PATH = "/auth/callback";
+// Where an invitation link lands, chosen by target access_scope_type from server allowlists.
+// Caller overrides are ignored unless they match the target surface's allowlist.
+const CALLBACK_ORIGIN_CONFIG = {
+  consoleV2Origin: readEnv("CONSOLE_V2_ORIGIN"),
+  consoleV2AllowedOrigins: readEnv("CONSOLE_V2_ALLOWED_ORIGINS"),
+  portalOrigin: readEnv("PORTAL_ORIGIN"),
+  portalAllowedOrigins: readEnv("PORTAL_ALLOWED_ORIGINS"),
+};
+const INVITE_CALLBACK_PATH = AUTH_CALLBACK_PATH;
 
 const corsHeaders = (req: Request): Record<string, string> => {
   const origin = req.headers.get("origin")?.trim() || "*";
@@ -48,10 +54,13 @@ const unavailable = (headers: Record<string, string>) =>
     },
   }, headers);
 
-const inviteRedirectUrl = (): string => {
-  const origin = normalizeHostedRedirectUrl(CONSOLE_V2_ORIGIN);
-  return origin ? new URL(INVITE_CALLBACK_PATH, origin).toString() : "";
-};
+const inviteRedirectUrl = (accessScopeType: string, callerRedirectTo?: unknown): string =>
+  resolveAuthCallbackUrl({
+    accessScopeType,
+    callerRedirectTo,
+    config: CALLBACK_ORIGIN_CONFIG,
+    callbackPath: INVITE_CALLBACK_PATH,
+  });
 
 const randomPassword = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -260,7 +269,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const organizationId = asString(payload.organization_id) || null;
   const sendInviteEmail = payload.send_invite_email !== false;
   const resendExistingInvite = payload.resend_existing_invite === true;
-  const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl() : "";
+  const callerRedirectTo = asString(payload.invite_redirect_to);
+  const targetSurface = resolveCallbackSurface(accessScopeType);
+  const inviteRedirectTo = sendInviteEmail ? inviteRedirectUrl(accessScopeType, callerRedirectTo) : "";
 
   if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return json(400, { ok: false, error: { code: "invalid_email" } }, cors);
@@ -270,6 +281,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   if (!roleKey) {
     return json(400, { ok: false, error: { code: "role_key_required" } }, cors);
+  }
+  if (!targetSurface) {
+    return unavailable(cors);
   }
   if (sendInviteEmail && !inviteRedirectTo) {
     return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
@@ -362,6 +376,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
   const preflight = preflightData && typeof preflightData === "object" ? preflightData as JsonRecord : {};
   const existingUserId = asString(preflight.existing_user_id);
+  const existingAccessScopeType = asString(preflight.existing_access_scope_type).toLowerCase();
+  const effectiveAccessScopeType = existingUserId && existingAccessScopeType
+    ? existingAccessScopeType
+    : accessScopeType;
+  const effectiveInviteRedirectTo = sendInviteEmail
+    ? inviteRedirectUrl(effectiveAccessScopeType, callerRedirectTo)
+    : "";
+  if (sendInviteEmail && !effectiveInviteRedirectTo) {
+    return json(503, { ok: false, error: { code: "invite_configuration_unavailable" } }, cors);
+  }
 
   let authUser;
   if (existingUserId) {
@@ -387,7 +411,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           fullName,
           organizationName,
           roleKey,
-          inviteRedirectTo: inviteRedirectTo || null,
+          inviteRedirectTo: effectiveInviteRedirectTo || null,
           existingUserId,
         });
       } catch {
@@ -403,7 +427,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         fullName,
         organizationName,
         roleKey,
-        inviteRedirectTo: inviteRedirectTo || null,
+        inviteRedirectTo: effectiveInviteRedirectTo || null,
         sendInviteEmail,
       });
     } catch {
@@ -416,6 +440,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     {
       p_args: {
         ...inviteArgsBase,
+        invite_redirect_to: effectiveInviteRedirectTo || null,
         auth_user_id: authUser.authUserId,
         invite_email_sent: authUser.inviteEmailSent,
       },

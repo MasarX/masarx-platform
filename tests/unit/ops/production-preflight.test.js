@@ -144,7 +144,7 @@ const releaseEdge = {
   API_CALLER_GUARDED_EGRESS_PROXY_USERNAME: 'fixture', API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD: 'fixture',
   ...Object.fromEntries(['API_GATEWAY', 'DRIVER_SIGNUP', 'LABEL_RENDERER', 'MARKETING', 'PUBLIC_TRACKING', 'TENANT_SIGNUP']
     .map(name => [`${name}_CORS_ALLOW_ORIGINS`, site('www')])),
-  CONSOLE_V2_ORIGIN: site('console-v2'), CONSOLE_WEBHOOK_TESTER_ORIGIN: site('console-v2'),
+  CONSOLE_V2_ORIGIN: site('console-v2'), CONSOLE_WEBHOOK_TESTER_ORIGIN: site('console-v2'), PORTAL_ORIGIN: site('portal'),
   MARKETING_IP_HASH_SALT: 'fixture-salt', MARKETING_TURNSTILE_SECRET_KEY: '0x4AAAAAAASyntheticSecret',
   LABEL_RENDERER_SIGNING_KEY: 'a1'.repeat(32),
   LABEL_RENDERER_GATEWAY_JWT: createEdgeDbJwt({ secret, role: 'edge_renderer_gateway_role', nowSec: now / 1000 }),

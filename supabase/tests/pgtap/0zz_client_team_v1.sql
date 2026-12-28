@@ -198,6 +198,9 @@ BEGIN
   RETURN NEXT is(public.tenant_user_invite_apply_v1((v_args - 'auth_user_id') || jsonb_build_object('actor_user_id', v_staff, 'preflight_only', TRUE,
       'email', 'first@example.test', 'user_type', 'sender_user'))->>'ok', 'true',
     'an operator may invite a sender user');
+  RETURN NEXT is(public.tenant_user_invite_apply_v1((v_args - 'auth_user_id') || jsonb_build_object(
+      'actor_user_id', v_staff, 'preflight_only', TRUE))->>'existing_access_scope_type', 'sender',
+    'preflight returns the existing user access_scope_type for resend callback routing');
 
   INSERT INTO public.decision_log (organization_id, decision_category, resource_type, resource_id, decision_point,
     decision_outcome, decision_inputs, performed_by_system)

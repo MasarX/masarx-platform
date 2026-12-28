@@ -3,8 +3,10 @@ import { parseCorsOriginAllowlist } from '../../supabase/functions/_shared/cors.
 
 const allowedOriginKeys = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
-  // Console V2: webhook tester preflights, and where tenant invitation links land.
+  // Console V2: webhook tester preflights, and where tenant/platform auth callbacks land.
   CONSOLE_WEBHOOK_TESTER_ORIGIN: ['CONSOLE_WEBHOOK_TESTER_ORIGIN', 'CONSOLE_V2_ORIGIN'],
+  // Optional extra HTTPS origins for Console V2 auth callbacks.
+  CONSOLE_V2_ALLOWED_ORIGINS: ['CONSOLE_V2_ALLOWED_ORIGINS'],
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: ['LABEL_RENDERER_CORS_ALLOW_ORIGINS'],
   // Set each landing facade's primary key so legacy fallbacks cannot override this value.
   LANDING_CORS_ALLOW_ORIGINS: [
@@ -12,23 +14,37 @@ const allowedOriginKeys = {
     'TENANT_SIGNUP_CORS_ALLOW_ORIGINS',
     'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS',
   ],
+  // Portal: where client/sender invitation and password reset links land.
+  PORTAL_ORIGIN: ['PORTAL_ORIGIN'],
+  // Optional extra HTTPS origins for Portal auth callbacks.
+  PORTAL_ALLOWED_ORIGINS: ['PORTAL_ALLOWED_ORIGINS'],
   PUBLIC_TRACKING_CORS_ALLOW_ORIGINS: ['PUBLIC_TRACKING_CORS_ALLOW_ORIGINS'],
   // Optional extra HTTPS origins for workflow_runs.output_url in ui-resource-download.
   UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS: ['UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS'],
 };
 
+const optionalOriginVars = new Set([
+  'CONSOLE_V2_ALLOWED_ORIGINS',
+  'PORTAL_ALLOWED_ORIGINS',
+  'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS',
+]);
+const singleOriginVars = new Set(['CONSOLE_WEBHOOK_TESTER_ORIGIN', 'PORTAL_ORIGIN']);
+
 const lines = [];
 const counts = [];
 for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
   const value = process.env[variable];
-  // Production must have it: without it, email invitations fail.
+  // Production must have Console V2 and Portal origins: without them, auth invitations and resets fail.
   if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
     // Leave the secret unset: the receiver then denies cross-origin preflights, and no empty value reaches `secrets set`.
     // shortcut: an origin set by an earlier deploy stays until removed with `secrets unset`; add that step if an environment drops its Console V2 origin.
     counts.push(`${variable}: 0 origin(s)`);
     continue;
   }
-  if (!value && variable === 'UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS') {
+  if (!value && variable === 'PORTAL_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
+    continue;
+  }
+  if (!value && optionalOriginVars.has(variable)) {
     continue;
   }
   if (!value) {
@@ -40,8 +56,8 @@ for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
     console.error(`::error::${variable} must be a comma-separated list of exact non-loopback HTTPS origins without whitespace or wildcards.`);
     process.exit(1);
   }
-  if (variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && value.includes(',')) {
-    console.error('::error::CONSOLE_WEBHOOK_TESTER_ORIGIN must be a single HTTPS origin.');
+  if (singleOriginVars.has(variable) && value.includes(',')) {
+    console.error(`::error::${variable} must be a single HTTPS origin.`);
     process.exit(1);
   }
   for (const key of keys) lines.push(`${key}=${[...origins].join(',')}\n`);

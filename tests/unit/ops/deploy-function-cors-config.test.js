@@ -134,3 +134,23 @@ test('appends optional UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS when set and rejects
   expect(invalid.status).toBe(1);
   expect(invalid.stderr).toContain('UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS must be a comma-separated list');
 });
+
+test('appends PORTAL_ORIGIN and optional callback allowlists when set and requires PORTAL_ORIGIN in production', () => {
+  const valid = runWriter({
+    PORTAL_ORIGIN: 'https://portal.example.test',
+    PORTAL_ALLOWED_ORIGINS: 'https://portal-alt.example.test,https://portal-eu.example.test',
+    CONSOLE_V2_ALLOWED_ORIGINS: 'https://console-alt.example.test',
+  });
+  expect(valid.status).toBe(0);
+  expect(valid.contents).toContain('PORTAL_ORIGIN=https://portal.example.test\n');
+  expect(valid.contents).toContain('PORTAL_ALLOWED_ORIGINS=https://portal-alt.example.test,https://portal-eu.example.test\n');
+  expect(valid.contents).toContain('CONSOLE_V2_ALLOWED_ORIGINS=https://console-alt.example.test\n');
+
+  const multiPrimary = runWriter({ PORTAL_ORIGIN: 'https://one.example.test,https://two.example.test' });
+  expect(multiPrimary.status).toBe(1);
+  expect(multiPrimary.stderr).toContain('PORTAL_ORIGIN must be a single HTTPS origin');
+
+  const missingProd = runWriter({ DEPLOY_ENV: 'prod', PORTAL_ORIGIN: '' });
+  expect(missingProd.status).toBe(1);
+  expect(missingProd.stderr).toContain('Set the PORTAL_ORIGIN environment variable');
+});
