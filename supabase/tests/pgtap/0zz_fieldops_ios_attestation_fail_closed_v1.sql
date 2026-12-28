@@ -2,7 +2,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(6);
+SELECT plan(7);
 
 CREATE FUNCTION pg_temp.test_fieldops_ios_attestation_fail_closed()
 RETURNS SETOF text
@@ -32,6 +32,12 @@ BEGIN
   VALUES (v_driver, v_org, v_driver || '@example.com', 'Test iOS Driver', 'driver', 'tenant', 'active');
   INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256)
   VALUES (v_device_id, v_org, v_driver, 'ios', v_hash);
+
+  -- The scan function asks for tasks.complete before it writes.
+  PERFORM public.provision_rbac_roles_from_templates_v1(v_org, ARRAY['driver'], v_driver);
+  INSERT INTO public.rbac_user_role_assignments (organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT v_org, v_driver, r.id, v_driver FROM public.rbac_roles r WHERE r.organization_id = v_org AND r.key = 'driver'
+  ON CONFLICT DO NOTHING;
 
   PERFORM public.upsert_settings_value_v1(
     'mobile_attestation_policy', 'tenant', v_org, v_policy, 1, 'iOS attestation fail-closed test'
@@ -90,6 +96,18 @@ BEGIN
     '42501',
     'mobile attestation blocked by policy (rpc record_scan_event_v1, reason ios_verification_unavailable)',
     'existing iOS device attestation object is also refused in enforce mode'
+  );
+  RETURN NEXT throws_ok(
+    format('SELECT * FROM api.record_scan_event_v1(%L::jsonb)', jsonb_build_object(
+      'idempotency_key', 'ios-attest-' || v_device_id,
+      'scan_type', 'pickup',
+      'barcode', 'IOS-ATTEST',
+      'device_id', v_device_id,
+      'metadata', v_envelope
+    )),
+    '42501',
+    'mobile attestation blocked by policy (rpc record_scan_event_v1, reason ios_verification_unavailable)',
+    'a scan from a registered iOS device is refused in enforce mode'
   );
 
   SET LOCAL ROLE postgres;
