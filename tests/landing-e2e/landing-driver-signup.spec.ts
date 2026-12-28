@@ -502,3 +502,76 @@ for (const locale of ["en", "ar"]) {
   await expect(page.locator("[data-driver-status]")).toHaveClass(/is-error/);
   expect(calls).toBe(0);
 });
+
+for (const locale of ["en", "ar"] as const) {
+  test.describe(`driver status storage fallback and shared-computer clear (${locale})`, () => {
+    const statusBase = locale === "ar" ? "/ar/drivers/status/" : "/drivers/status/";
+    const clearLabel = locale === "ar" ? "ليس طلبك؟ امسح الرمز" : "Not you? Clear this";
+    const clearedText = locale === "ar" ? "تم مسح رمز الحالة المحفوظ من هذا المتصفح." : "Saved status token cleared from this browser.";
+    const notSavedText = locale === "ar" ? "تعذر الحفظ في هذا المتصفح." : "Browser storage is unavailable.";
+    const forbiddenSavedText = locale === "ar" ? "تم حفظ" : "saved";
+
+    test("keeps status link in address bar and avoids saying saved when storage is blocked", async ({ page }) => {
+      await patchRuntimeConfig(page, {
+        driverApplicationStatusEndpoint: LANDING_DRIVER_STATUS_ENDPOINT_MOCK,
+        turnstileSiteKey: "",
+      });
+      await page.addInitScript(() => {
+        const blocked = () => { throw new DOMException("Storage blocked", "QuotaExceededError"); };
+        Object.defineProperty(Storage.prototype, "setItem", { configurable: true, value: blocked });
+      });
+      let lookups = 0;
+      await mockDriverStatusEndpoint(page, async (route) => {
+        lookups += 1;
+        await routePayload({ ok: true, status: "pending_review" }, 200)(route);
+      });
+
+      await page.goto(`${statusBase}TOK-BLOCKED-${locale}?motion=off`);
+      await expect.poll(() => lookups).toBe(1);
+      await expect(page).toHaveURL(new RegExp(`${statusBase}TOK-BLOCKED-${locale}`));
+      const note = page.locator("[data-driver-status-token-note]");
+      await expect(note).toContainText(notSavedText);
+      expect((await note.textContent())?.toLowerCase()).not.toContain(forbiddenSavedText.toLowerCase());
+
+      // Reload still reads the token from the preserved URL and loads status again.
+      await page.reload();
+      await expect.poll(() => lookups).toBe(2);
+      await expect(page.locator('[data-driver-status-form] input[name="status_token"]')).toHaveValue(`TOK-BLOCKED-${locale}`);
+    });
+
+    test("scrubs address bar after readback and clears saved token on shared computer", async ({ page }) => {
+      await patchRuntimeConfig(page, {
+        driverApplicationStatusEndpoint: LANDING_DRIVER_STATUS_ENDPOINT_MOCK,
+        turnstileSiteKey: "",
+      });
+      let lookups = 0;
+      await mockDriverStatusEndpoint(page, async (route) => {
+        lookups += 1;
+        await routePayload({ ok: true, status: "pending_review", review_reason: "Check ID photo" }, 200)(route);
+      });
+
+      await page.goto(`${statusBase}TOK-SHARED-${locale}?motion=off`);
+      await expect.poll(() => lookups).toBe(1);
+      await expect(page).toHaveURL(new RegExp(`${statusBase}(?:\\?.*)?$`));
+      expect(page.url()).not.toContain(`TOK-SHARED-${locale}`);
+      await expect(page.locator("[data-driver-review-note]")).toBeVisible();
+
+      const clearBtn = page.locator("[data-driver-status-clear]");
+      await expect(clearBtn).toBeVisible();
+      await expect(clearBtn).toHaveText(clearLabel);
+      await clearBtn.click();
+
+      await expect(clearBtn).toBeHidden();
+      await expect(page.locator('[data-driver-status-form] input[name="status_token"]')).toHaveValue("");
+      await expect(page.locator("[data-driver-review-note]")).toBeHidden();
+      await expect(page.locator("[data-driver-status-lookup]")).toContainText(clearedText);
+      expect(await page.evaluate(() => window.localStorage.getItem("masarx_driver_status_token_v1"))).toBeNull();
+
+      // Reloading after clear does not restore or query the previous applicant's token.
+      await page.goto(`${statusBase}?motion=off`);
+      await expect(page.locator('[data-driver-status-form] input[name="status_token"]')).toHaveValue("");
+      await expect(clearBtn).toBeHidden();
+      expect(lookups).toBe(1);
+    });
+  });
+}
