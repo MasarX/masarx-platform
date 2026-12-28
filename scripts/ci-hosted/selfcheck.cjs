@@ -653,10 +653,10 @@ const fullUnit = ciGateSteps.find(step => step.name === 'Run full pure in-memory
 assert.ok(changeSelection?.run.includes('gate=$(node scripts/ci-hosted/gate-unit-tests.cjs "$base" <<< "$selected")'));
 assert.equal(selectedUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''");
 assert.ok(selectedUnit?.run.includes('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath'));
-assert.equal(fullUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full == 'true'");
+assert.equal(fullUnit?.if, "steps.changes.outputs.unit_full == 'true'");
 assert.equal(fullUnit?.run, 'npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
 const skippedUnit = ciGateSteps.find(step => step.name === 'Summarize skipped unit tests');
-assert.equal(skippedUnit?.if, "steps.changes.outputs.unit != 'true' || (steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests == '')");
+assert.equal(skippedUnit?.if, "steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')");
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);

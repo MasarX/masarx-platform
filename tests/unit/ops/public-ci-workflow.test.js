@@ -1097,7 +1097,7 @@ unzip() { printf 'unpacked\n'; }
       for (const unit_full of ['true', 'false']) {
         for (const unit_tests of ['', 'tests/unit/a.test.js']) {
           const outputs = { unit, unit_full, unit_tests };
-          const expected = unit === 'false' ? skipped : unit_full === 'true' ? full : unit_tests ? selected : skipped;
+          const expected = unit_full === 'true' ? full : unit === 'false' ? skipped : unit_tests ? selected : skipped;
           expect([selected, full, skipped].filter(step => runs(step, outputs))).toEqual([expected]);
         }
       }
@@ -1130,6 +1130,9 @@ unzip() { printf 'unpacked\n'; }
     for (const affected of ['', 'tests/unit/e2e/navigation.test.ts']) {
       expect(pick(['apps/console-v2/src/a.tsx'], 'tia', affected)).toEqual({ full: true, tests: [], unmatched: [] });
     }
+    expect(pick(['apps/console-v2/src/a.tsx'], 'full', '')).toEqual({ full: true, tests: [], unmatched: [] });
+    expect(selectGateUnitTests(['apps/console-v2/src/a.tsx'], { unit: 'false', tia_mode: 'full', affected_unit_tests: '' }))
+      .toEqual({ full: true, tests: [], unmatched: [] });
     expect(pick(['apps/console-v2/src/a.tsx'], 'tia', 'tests/unit/e2e-env.test.ts').full).toBe(false);
     expect(pick(['tests/ui/a.test.tsx'], 'tia').full).toBe(false);
     expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))

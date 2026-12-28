@@ -100,13 +100,13 @@ jobs:
           npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath "${selected[@]}"
 
       - name: Run full pure in-memory unit suite
-        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full == 'true'
+        if: steps.changes.outputs.unit_full == 'true'
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
         run: npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/
 
       - name: Summarize skipped unit tests
-        if: steps.changes.outputs.unit != 'true' || (steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests == '')
+        if: steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')
         run: |
           {
             echo '## Unit tests'

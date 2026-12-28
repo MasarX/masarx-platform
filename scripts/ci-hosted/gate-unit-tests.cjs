@@ -45,8 +45,10 @@ function relatedTests(file, root, graph, listers) {
 }
 
 function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests: affected = '' }, { root = process.cwd() } = {}) {
+  // A full-mode source change with no affected-test list is an unsafe selector result. Force the
+  // full pure suite before honoring the lane bit, so a malformed or stale selector cannot skip it.
+  if (mode !== 'tia' && (files.length === 0 || files.some(isSource))) return { full: true, tests: [], unmatched: [] };
   if (unit !== 'true') return { full: false, tests: [], unmatched: [] };
-  if (mode !== 'tia' && (files.length === 0 || !files.every(isConfigOnly))) return { full: true, tests: [], unmatched: [] };
   const tests = new Set(affected.split(',').filter(isPureUnitTest));
   const unmatched = [];
   const inputs = mode === 'tia' ? files.filter(file => DOCUMENT_RE.test(file)) : files;
