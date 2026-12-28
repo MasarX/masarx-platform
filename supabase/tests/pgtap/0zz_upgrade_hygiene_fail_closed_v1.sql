@@ -76,6 +76,9 @@ DECLARE
   v_lbl_non_numeric uuid := gen_random_uuid();
   v_lbl_unsectioned_bad_dims uuid := gen_random_uuid();
   v_lbl_max_dims uuid := gen_random_uuid();
+  v_lbl_nonfinite_page uuid := gen_random_uuid();
+  v_lbl_nonfinite_block uuid := gen_random_uuid();
+  v_lbl_malformed_max_with_width uuid := gen_random_uuid();
   v_lbl_client1 uuid := gen_random_uuid();
   v_lbl_client2 uuid := gen_random_uuid();
   v_lbl_sender1 uuid := gen_random_uuid();
@@ -442,6 +445,87 @@ BEGIN
     RETURN NEXT ok(FALSE, 'assert_label_template_published must reject malformed text max_width/max_height values');
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on malformed text max_width/max_height values');
+  END;
+
+  -- Non-finite page and block values must fail through both validator and publish gate,
+  -- without numeric overflow or JSONB materialization errors.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_nonfinite_page, v_org, 'uh_nonfinite_page', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 'NaN', 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+  PERFORM public.validate_label_template(v_lbl_nonfinite_page, v_org, NULL);
+  SELECT validation_status INTO v_status
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_nonfinite_page AND organization_id = v_org;
+  RETURN NEXT is(v_status, 'failed', 'validate_label_template rejects NaN page dimensions');
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_nonfinite_page, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject NaN page dimensions');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on NaN page dimensions');
+  END;
+
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_nonfinite_block, v_org, 'uh_nonfinite_block', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 288, 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 'Infinity', 'y', 20, 'width', 80, 'font_size', 'NaN', 'max_height', 'Infinity')
+      )
+    ),
+    '[]'::jsonb
+  );
+  PERFORM public.validate_label_template(v_lbl_nonfinite_block, v_org, NULL);
+  SELECT validation_status INTO v_status
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_nonfinite_block AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'failed'
+    AND (SELECT count(*) FROM jsonb_array_elements((SELECT validation_errors FROM public.label_template_validation WHERE template_id = v_lbl_nonfinite_block AND organization_id = v_org)) e WHERE e->>'code' IN ('block_coordinate_invalid', 'font_size_invalid', 'block_dim_invalid')) >= 3,
+    'validate_label_template rejects Infinity coordinates, NaN font_size, and Infinity max_height'
+  );
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_nonfinite_block, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject non-finite block fields');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on non-finite block fields');
+  END;
+
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_malformed_max_with_width, v_org, 'uh_malformed_max_with_width', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 288, 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'max_width', 'auto', 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+  PERFORM public.validate_label_template(v_lbl_malformed_max_with_width, v_org, NULL);
+  SELECT validation_status INTO v_status
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_malformed_max_with_width AND organization_id = v_org;
+  RETURN NEXT is(v_status, 'failed', 'validate_label_template rejects malformed max_width when width is present');
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_malformed_max_with_width, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject malformed max_width when width is present');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on malformed max_width when width is present');
   END;
 
   -- Malformed design-token floor values (e.g., min_font_size:'invalid', barcode_min_module_width:'bad',

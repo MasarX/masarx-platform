@@ -1,9 +1,36 @@
 -- Upgrade hygiene follow-up: reject malformed explicit text dimensions.
--- Omitted legacy text dimensions remain valid, while values such as `auto` fail closed.
+-- Omitted legacy text dimensions remain valid, while non-finite values fail closed.
 
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET search_path TO public, extensions, pg_temp;
+
+-- Keep every numeric consumer finite. PostgreSQL numeric accepts NaN and Infinity,
+-- but JSONB cannot represent those values when they are later materialized as box data.
+CREATE OR REPLACE FUNCTION public.__label_try_numeric(p_text TEXT)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  v_value NUMERIC;
+BEGIN
+  IF p_text IS NULL OR btrim(p_text) = '' THEN
+    RETURN NULL;
+  END IF;
+
+  BEGIN
+    v_value := p_text::numeric;
+  EXCEPTION WHEN OTHERS THEN
+    RETURN NULL;
+  END;
+
+  IF v_value > '-Infinity'::numeric AND v_value < 'Infinity'::numeric THEN
+    RETURN v_value;
+  END IF;
+  RETURN NULL;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.validate_label_renderer_config(p_renderer_config JSONB)
 RETURNS JSONB
@@ -33,6 +60,9 @@ DECLARE
   ew NUMERIC;
   eh NUMERIC;
   v_reserve_bottom NUMERIC := 0;
+  v_field TEXT;
+  v_invalid_box BOOLEAN;
+  v_field_value NUMERIC;
 BEGIN
   IF p_renderer_config IS NULL OR jsonb_typeof(p_renderer_config) <> 'object' THEN
     RETURN jsonb_build_array(jsonb_build_object('code','renderer_config_invalid','message','renderer_config must be an object'));
@@ -43,15 +73,40 @@ BEGIN
     v_errors := v_errors || jsonb_build_object('code','page_missing','message','renderer_config.page missing');
   ELSE
     v_has_page := TRUE;
-    -- Prefer explicit point dims; fallback to inches/mm.
+
+    -- Reject malformed page dimensions before attempting unit conversion. Null is
+    -- treated as omitted so the existing inch/mm fallback remains compatible.
+    FOR v_field IN SELECT unnest(ARRAY[
+      'width_pt', 'height_pt', 'width_inch', 'height_inch',
+      'width_mm', 'height_mm', 'margin_inch', 'margin_mm'
+    ]::text[])
+    LOOP
+      IF v_page ? v_field AND jsonb_typeof(v_page->v_field) <> 'null' THEN
+        v_field_value := CASE
+          WHEN jsonb_typeof(v_page->v_field) IN ('number', 'string')
+            THEN public.__label_try_numeric(v_page->>v_field)
+          ELSE NULL
+        END;
+        IF v_field_value IS NULL THEN
+          v_errors := v_errors || jsonb_build_object(
+            'code', 'page_dimension_invalid',
+            'message', format('page %s must be a finite numeric value', v_field),
+            'field', v_field
+          );
+        END IF;
+      END IF;
+    END LOOP;
+
+    -- Prefer explicit point dims, then fall back to inches/mm.
     v_page_w_pts := public.__label_try_numeric(v_page->>'width_pt');
     v_page_h_pts := public.__label_try_numeric(v_page->>'height_pt');
-
     IF v_page_w_pts IS NULL OR v_page_h_pts IS NULL THEN
-      IF public.__label_try_numeric(v_page->>'width_inch') IS NOT NULL AND public.__label_try_numeric(v_page->>'height_inch') IS NOT NULL THEN
+      IF public.__label_try_numeric(v_page->>'width_inch') IS NOT NULL
+         AND public.__label_try_numeric(v_page->>'height_inch') IS NOT NULL THEN
         v_page_w_pts := public.__label_try_numeric(v_page->>'width_inch') * 72;
         v_page_h_pts := public.__label_try_numeric(v_page->>'height_inch') * 72;
-      ELSIF public.__label_try_numeric(v_page->>'width_mm') IS NOT NULL AND public.__label_try_numeric(v_page->>'height_mm') IS NOT NULL THEN
+      ELSIF public.__label_try_numeric(v_page->>'width_mm') IS NOT NULL
+            AND public.__label_try_numeric(v_page->>'height_mm') IS NOT NULL THEN
         v_page_w_pts := (public.__label_try_numeric(v_page->>'width_mm') / 25.4) * 72;
         v_page_h_pts := (public.__label_try_numeric(v_page->>'height_mm') / 25.4) * 72;
       END IF;
@@ -75,6 +130,57 @@ BEGIN
   LOOP
     v_idx := v_idx + 1;
     v_type := lower(COALESCE(NULLIF(btrim(blk->>'type'), ''), ''));
+    v_invalid_box := FALSE;
+
+    -- Validate every numeric box field independently. In particular, max_width
+    -- and max_height remain invalid even when width or height is also present.
+    FOR v_field IN SELECT unnest(ARRAY[
+      'x', 'y', 'width', 'height', 'max_width', 'max_height',
+      'font_size', 'reserve_bottom', 'module_width'
+    ]::text[])
+    LOOP
+      IF blk ? v_field AND jsonb_typeof(blk->v_field) <> 'null' THEN
+        v_field_value := CASE
+          WHEN jsonb_typeof(blk->v_field) IN ('number', 'string')
+            THEN public.__label_try_numeric(blk->>v_field)
+          ELSE NULL
+        END;
+        IF v_field_value IS NULL THEN
+          v_invalid_box := TRUE;
+          v_errors := v_errors || jsonb_build_object(
+            'code', CASE
+              WHEN v_field IN ('x', 'y') THEN 'block_coordinate_invalid'
+              WHEN v_field = 'font_size' THEN 'font_size_invalid'
+              WHEN v_field = 'reserve_bottom' THEN 'block_reserve_bottom_invalid'
+              WHEN v_field = 'module_width' THEN 'block_module_width_invalid'
+              ELSE 'block_dim_invalid'
+            END,
+            'message', format('block %s must be a finite numeric value', v_field),
+            'block_index', v_idx,
+            'block', blk
+          );
+        ELSIF v_field IN ('width', 'height', 'max_width', 'max_height')
+              AND v_field_value <= 0 THEN
+          v_invalid_box := TRUE;
+          v_errors := v_errors || jsonb_build_object(
+            'code', CASE
+              WHEN v_field = 'font_size' THEN 'font_size_invalid'
+              WHEN v_field = 'module_width' THEN 'block_module_width_invalid'
+              ELSE 'block_dim_invalid'
+            END,
+            'message', format('block %s must be positive when provided', v_field),
+            'block_index', v_idx,
+            'block', blk
+          );
+        END IF;
+      END IF;
+    END LOOP;
+
+    -- Invalid numeric boxes are recorded above and never reach arithmetic or
+    -- jsonb_build_object with a non-finite numeric value.
+    IF v_invalid_box THEN
+      CONTINUE;
+    END IF;
 
     -- Only validate overlap for collidable blocks (lines/rects are borders).
     IF v_type NOT IN ('text','barcode','image') THEN
@@ -86,63 +192,8 @@ BEGIN
     bw := COALESCE(public.__label_try_numeric(blk->>'width'), public.__label_try_numeric(blk->>'max_width'), 0);
     bh := COALESCE(public.__label_try_numeric(blk->>'height'), public.__label_try_numeric(blk->>'max_height'), 0);
 
-    -- Omitted text dimensions remain valid for the legacy inline schema, but an
-    -- explicitly supplied malformed dimension must fail closed.
-    IF v_type = 'text' THEN
-      IF (
-        (blk ? 'width' AND jsonb_typeof(blk->'width') <> 'null' AND (
-          jsonb_typeof(blk->'width') NOT IN ('number', 'string')
-          OR public.__label_try_numeric(blk->>'width') IS NULL
-          OR public.__label_try_numeric(blk->>'width') <= 0
-          OR NOT (public.__label_try_numeric(blk->>'width') < 'Infinity'::numeric)
-        ))
-        OR (
-          (NOT (blk ? 'width') OR jsonb_typeof(blk->'width') = 'null')
-          AND blk ? 'max_width'
-          AND jsonb_typeof(blk->'max_width') <> 'null'
-          AND (
-            jsonb_typeof(blk->'max_width') NOT IN ('number', 'string')
-            OR public.__label_try_numeric(blk->>'max_width') IS NULL
-            OR public.__label_try_numeric(blk->>'max_width') <= 0
-            OR NOT (public.__label_try_numeric(blk->>'max_width') < 'Infinity'::numeric)
-          )
-        )
-      ) THEN
-        v_errors := v_errors || jsonb_build_object(
-          'code', 'block_dim_invalid',
-          'message', 'text block width/max_width must be a positive finite number when provided',
-          'block', blk
-        );
-      END IF;
-
-      IF (
-        (blk ? 'height' AND jsonb_typeof(blk->'height') <> 'null' AND (
-          jsonb_typeof(blk->'height') NOT IN ('number', 'string')
-          OR public.__label_try_numeric(blk->>'height') IS NULL
-          OR public.__label_try_numeric(blk->>'height') <= 0
-          OR NOT (public.__label_try_numeric(blk->>'height') < 'Infinity'::numeric)
-        ))
-        OR (
-          (NOT (blk ? 'height') OR jsonb_typeof(blk->'height') = 'null')
-          AND blk ? 'max_height'
-          AND jsonb_typeof(blk->'max_height') <> 'null'
-          AND (
-            jsonb_typeof(blk->'max_height') NOT IN ('number', 'string')
-            OR public.__label_try_numeric(blk->>'max_height') IS NULL
-            OR public.__label_try_numeric(blk->>'max_height') <= 0
-            OR NOT (public.__label_try_numeric(blk->>'max_height') < 'Infinity'::numeric)
-          )
-        )
-      ) THEN
-        v_errors := v_errors || jsonb_build_object(
-          'code', 'block_dim_invalid',
-          'message', 'text block height/max_height must be a positive finite number when provided',
-          'block', blk
-        );
-      END IF;
-    END IF;
-
-    -- Width is optional for text in the legacy inline schema (still renderable); skip overlap validation when unknown.
+    -- Width is optional for text in the legacy inline schema. Skip overlap
+    -- validation when it is omitted, while barcode/image dimensions remain required.
     IF bw IS NULL OR bw <= 0 THEN
       IF v_type IN ('barcode','image') THEN
         v_errors := v_errors || jsonb_build_object('code','block_width_missing','message','block width/max_width must be > 0','block_index',v_idx,'block',blk);
@@ -224,6 +275,108 @@ BEGIN
 END;
 $$;
 
+-- Keep the text-only legacy omission exception fail closed for max dimensions too.
+CREATE OR REPLACE FUNCTION public.assert_label_template_published(
+  p_template_id UUID,
+  p_organization_id UUID
+) RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, pg_temp
+AS $$
+DECLARE
+  v_status TEXT;
+  v_errors JSONB;
+  v_rule_version TEXT;
+  v_all_errors_allowed BOOLEAN := FALSE;
+BEGIN
+  SELECT validation_status, validation_errors, validation_rule_version
+    INTO v_status, v_errors, v_rule_version
+    FROM public.label_template_validation
+   WHERE template_id = p_template_id
+     AND organization_id = p_organization_id;
+
+  IF NOT FOUND
+     OR v_status = 'pending'
+     OR v_rule_version IS DISTINCT FROM '20261228101000-v1' THEN
+    -- Re-evaluate a missing, pending, or stale cache on first use. A validator failure still fails closed below.
+    PERFORM public.validate_label_template(p_template_id, p_organization_id, NULL);
+    SELECT validation_status, validation_errors, validation_rule_version
+      INTO v_status, v_errors, v_rule_version
+      FROM public.label_template_validation
+     WHERE template_id = p_template_id
+       AND organization_id = p_organization_id;
+  END IF;
+
+  IF v_rule_version IS DISTINCT FROM '20261228101000-v1' OR v_status IS DISTINCT FROM 'passed' THEN
+    IF v_rule_version = '20261228101000-v1'
+       AND v_status = 'failed'
+       AND v_errors IS NOT NULL
+       AND jsonb_typeof(v_errors) = 'array'
+       AND jsonb_array_length(v_errors) > 0 THEN
+      SELECT NOT EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(v_errors) AS e
+         WHERE (
+           COALESCE(jsonb_typeof(e), '') = 'object'
+           AND COALESCE(e->>'code', '') = 'block_dim_invalid'
+           AND COALESCE(jsonb_typeof(e->'block'), '') = 'object'
+           AND lower(COALESCE(e->'block'->>'type', '')) = 'text'
+           AND (
+             NOT (e->'block' ? 'width')
+             OR jsonb_typeof(e->'block'->'width') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'width') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'width') > 0
+               AND public.__label_try_numeric(e->'block'->>'width') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'height')
+             OR jsonb_typeof(e->'block'->'height') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'height') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'height') > 0
+               AND public.__label_try_numeric(e->'block'->>'height') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'max_width')
+             OR jsonb_typeof(e->'block'->'max_width') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'max_width') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'max_width') > 0
+               AND public.__label_try_numeric(e->'block'->>'max_width') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'max_height')
+             OR jsonb_typeof(e->'block'->'max_height') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'max_height') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'max_height') > 0
+               AND public.__label_try_numeric(e->'block'->>'max_height') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'width')
+             OR jsonb_typeof(e->'block'->'width') = 'null'
+             OR NOT (e->'block' ? 'height')
+             OR jsonb_typeof(e->'block'->'height') = 'null'
+           )
+         ) IS NOT TRUE
+      ) INTO v_all_errors_allowed;
+    END IF;
+    IF NOT v_all_errors_allowed THEN
+      RAISE EXCEPTION 'Template % (org %) is not publishable: status=% errors=%',
+        p_template_id, p_organization_id, COALESCE(v_status, '(missing)'), COALESCE(v_errors, '[]'::jsonb)
+        USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+END;
+$$;
+
+
 -- Revalidate existing templates after bounds logic change.
 DO $$
 DECLARE
@@ -237,6 +390,5 @@ BEGIN
   END LOOP;
 END;
 $$;
-
 
 COMMIT;
