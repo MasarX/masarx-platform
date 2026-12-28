@@ -4,15 +4,19 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(39);
+SELECT plan(46);
 
 CREATE TEMP TABLE wrl(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
+INSERT INTO wrl(key, id) VALUES
+  ('client_b', '00000000-0000-4000-8000-000000000001'),
+  ('client_a', 'ffffffff-ffff-4fff-8fff-ffffffffffff');
 CREATE FUNCTION pg_temp.i(p_key text) RETURNS uuid LANGUAGE plpgsql STRICT AS $$
 BEGIN
   INSERT INTO wrl(key) VALUES (p_key) ON CONFLICT DO NOTHING;
   RETURN (SELECT id FROM wrl WHERE key = p_key);
 END;
 $$;
+SELECT ok(pg_temp.i('client_b') < pg_temp.i('client_a'), 'the duplicate shipment regression uses client_b before client_a');
 SELECT set_config('request.jwt.claims', '{"role": "service_role"}', true), set_config('request.jwt.claim.role', 'service_role', true);
 
 SELECT set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
@@ -40,16 +44,18 @@ INSERT INTO mapping_configs(id, mapping_type, mapping_key, mapping_config, mappi
 INSERT INTO webhook_sources(id, organization_id, source_identifier, name, provider_type, mapping_config_id, auth_token, rate_limit_per_hour, enabled, sender_id)
 SELECT pg_temp.i(k || '_' || o), pg_temp.i('org_' || o), 'wrl-' || pg_temp.i(k || '_' || o), k, 'communications', pg_temp.i('mapping'), gen_random_uuid()::text, 100, true, CASE k WHEN 'sender_source' THEN pg_temp.i('sender_' || o) END
   FROM unnest(ARRAY['a', 'b']) o, unnest(ARRAY['org_source', 'sender_source']) k;
+INSERT INTO webhook_sources(id, organization_id, source_identifier, name, provider_type, mapping_config_id, auth_token, rate_limit_per_hour, enabled)
+VALUES (pg_temp.i('shared_source'), '00000000-0000-0000-0000-000000000000', 'wrl-' || pg_temp.i('shared_source'), 'shared', 'communications', pg_temp.i('mapping'), gen_random_uuid()::text, 100, true);
 INSERT INTO settings_versions(id, category, scope_type, scope_id, version, value, approved_at)
 SELECT pg_temp.i('policy_' || s), 'comms_reply_policy', 'source', pg_temp.i(s), 1, '{"enabled": true, "dry_run": true, "intents": {
   "stop": {"keywords": ["stop", "إيقاف"], "template": "Bye.", "opt_out": true}, "quiet": {"keywords": ["unsubscribe"], "opt_out": true},
   "status": {"keywords": ["status"], "template": "{status}", "not_found_template": "None.", "multiple_shipments": {"template": "Which?", "ttl_seconds": 600, "max_options": 5}},
-  "fallback": {"template": "Thanks."}}}', now() FROM unnest(ARRAY['org_source_a', 'org_source_b', 'sender_source_a']) s;
+  "fallback": {"template": "Thanks."}}}', now() FROM unnest(ARRAY['org_source_a', 'org_source_b', 'sender_source_a', 'shared_source']) s;
 INSERT INTO settings(category, scope_type, scope_id, settings_version_id, cached_value)
 SELECT v.category, v.scope_type, v.scope_id, v.id, v.value FROM settings_versions v JOIN wrl w ON w.id = v.id
 ON CONFLICT (category, scope_type, scope_id) DO UPDATE SET settings_version_id = EXCLUDED.settings_version_id, cached_value = EXCLUDED.cached_value;
-CREATE FUNCTION pg_temp.reply(p_source text, p_text text) RETURNS jsonb LANGUAGE plpgsql AS $$
-DECLARE v_hook uuid; v_org uuid := (SELECT organization_id FROM webhook_sources WHERE id = pg_temp.i(p_source));
+CREATE FUNCTION pg_temp.reply(p_source text, p_text text, p_org text DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_hook uuid; v_org uuid := COALESCE(pg_temp.i(p_org), (SELECT organization_id FROM webhook_sources WHERE id = pg_temp.i(p_source)));
 BEGIN
   INSERT INTO webhook_inbox(webhook_source_id, organization_id, provider_type, correlation_id, raw_payload)
   VALUES (pg_temp.i(p_source), v_org, 'communications', gen_random_uuid(), '{}') RETURNING id INTO v_hook;
@@ -80,6 +86,9 @@ SELECT ok(pg_temp.reply('sender_source_a', '1')->>'shipment_id' IS NOT NULL, 'th
 DELETE FROM recipient_preferences WHERE recipient_id IN (SELECT id FROM wrl);
 SELECT is(pg_temp.reply('org_source_a', 'unsubscribe')->>'reason', 'template_missing', 'a wish to stop without an answer text gets no answer');
 SELECT is(pg_temp.stopped(), 'recipient_a, recipient_a2', 'but it is stored');
+DELETE FROM recipient_preferences WHERE recipient_id IN (SELECT id FROM wrl);
+SELECT is(pg_temp.reply('shared_source', 'stop', 'org_a')->>'message', 'Bye.', 'a platform-owned source without a sender confirms the wish to stop');
+SELECT is(pg_temp.stopped(), 'recipient_a, recipient_a2', 'and stores it for the organization of the call');
 
 -- 2. Whether a failed webhook can be tried again depends only on records of its own organization.
 INSERT INTO webhook_inbox(id, webhook_source_id, organization_id, provider_type, correlation_id, raw_payload, event_type, processing_status, error_message)
@@ -222,6 +231,39 @@ SELECT is(pg_temp.change(h, c), 'own', h || ' changes only the own shipment') FR
   ('shipment_update_driver', jsonb_build_object('driver_user_id', pg_temp.i('driver_a'))),
   ('shipment_created_notification', jsonb_build_object('recipient_id', pg_temp.i('recipient_other'))),
   ('import', jsonb_build_object('tracking_number', 'WRLPAIRa' || left(pg_temp.i('pair')::text, 6), 'special_instructions', 'Ring twice'))) t(h, c);
+
+SELECT is((SELECT concat_ws('/', wo.key, wc.key)
+             FROM shipment_actions a
+             JOIN wrl wo ON wo.id = a.organization_id
+             JOIN wrl wc ON wc.id = a.client_id
+            WHERE a.shipment_id = pg_temp.i('pair') AND a.action_type = 'modify'
+            ORDER BY a.created_at DESC LIMIT 1), 'org_a/client_a',
+          'modify history stays with the checked organization and client when client_b sorts first');
+SELECT is((SELECT concat_ws('/', wo.key, wc.key)
+             FROM shipment_actions a
+             JOIN wrl wo ON wo.id = a.organization_id
+             JOIN wrl wc ON wc.id = a.client_id
+            WHERE a.shipment_id = pg_temp.i('pair') AND a.action_type = 'address_update'
+            ORDER BY a.created_at DESC LIMIT 1), 'org_a/client_a',
+          'address history stays with the checked organization and client when client_b sorts first');
+SELECT is((SELECT concat_ws('/', wo.key, wc.key)
+             FROM shipment_actions a
+             JOIN wrl wo ON wo.id = a.organization_id
+             JOIN wrl wc ON wc.id = a.client_id
+            WHERE a.shipment_id = pg_temp.i('pair') AND a.action_type = 'driver_update'
+            ORDER BY a.created_at DESC LIMIT 1), 'org_a/client_a',
+          'driver history stays with the checked organization and client when client_b sorts first');
+CREATE FUNCTION pg_temp.import_result() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_result jsonb;
+BEGIN
+  v_result := public.tabular_import_write_shipment_v1(jsonb_build_object(
+    'organization_id', pg_temp.i('org_a'), 'client_id', pg_temp.i('client_a'),
+    'tracking_number', 'WRLPAIRa' || left(pg_temp.i('pair')::text, 6), 'special_instructions', 'Ring twice'));
+  RETURN concat_ws(' ', v_result->>'organization_id', v_result->>'tracking_number');
+END;
+$$;
+SELECT is(pg_temp.import_result(), concat_ws(' ', pg_temp.i('org_a'), 'WRLPAIRa' || left(pg_temp.i('pair')::text, 6)),
+          'tabular import returns the checked organization and tracking number when client_b sorts first');
 
 SELECT * FROM finish();
 ROLLBACK;

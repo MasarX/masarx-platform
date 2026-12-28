@@ -2,13 +2,104 @@
 -- owns the run or the call. A record of another organization gets the answer of a record that does not exist.
 -- A reply that stops messages also counts when the message source belongs to no sender: it is stored for the recipients with that
 -- number in the organization of the source.
--- Five steps change only the shipment that they checked. An id that two shipments share from before 20261228060200 leads to no other one.
+-- Five steps change only the shipment that they checked, and shipment history uses that same organization and client scope. An id that two shipments share from before 20261228060200 leads to no other one.
 -- A new address version names a client of its own organization, one that the caller can read. Shipments, addresses and recipients
 -- already have a key that binds the client to the organization.
 --
--- Bodies start from the live definitions. No signature, data or grant changes, so the prior release keeps working.
+-- Bodies start from the live definitions. One internal helper is added; no existing signature, data or grant changes are made, so the prior release keeps working.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
+
+-- Records a shipment action only after the caller has named the checked scope.
+CREATE OR REPLACE FUNCTION workflow_handlers.record_shipment_action_v2(
+  p_organization_id UUID,
+  p_client_id UUID,
+  p_shipment_id UUID,
+  p_action_type TEXT,
+  p_action_category TEXT,
+  p_action_data JSONB DEFAULT '{}'::jsonb,
+  p_notes TEXT DEFAULT NULL,
+  p_canonical_status TEXT DEFAULT NULL,
+  p_performed_by_system TEXT DEFAULT 'workflow_handlers',
+  p_assigned_to UUID DEFAULT NULL,
+  p_action_timestamp TIMESTAMPTZ DEFAULT NULL
+) RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO public, workflow_handlers, extensions, pg_temp
+AS $function$
+DECLARE
+  v_action_id UUID;
+  v_idempotency_key TEXT := NULLIF(btrim(COALESCE(p_action_data->>'idempotency_key', '')), '');
+  v_shipment public.shipments%ROWTYPE;
+BEGIN
+  IF p_shipment_id IS NULL OR NULLIF(btrim(COALESCE(p_action_type, '')), '') IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT *
+    INTO v_shipment
+    FROM public.shipments
+   WHERE id = p_shipment_id
+     AND organization_id = p_organization_id
+     AND client_id = p_client_id
+   LIMIT 1;
+
+  IF v_shipment.id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  IF v_idempotency_key IS NOT NULL THEN
+    SELECT sa.id
+      INTO v_action_id
+      FROM public.shipment_actions sa
+     WHERE sa.shipment_id = p_shipment_id
+       AND sa.organization_id = p_organization_id
+       AND sa.client_id = p_client_id
+       AND sa.action_type = p_action_type
+       AND sa.action_category = p_action_category
+       AND sa.action_data->>'idempotency_key' = v_idempotency_key
+     ORDER BY sa.created_at DESC
+     LIMIT 1;
+
+    IF v_action_id IS NOT NULL THEN
+      RETURN v_action_id;
+    END IF;
+  END IF;
+
+  INSERT INTO public.shipment_actions (
+    shipment_id,
+    organization_id,
+    client_id,
+    action_type,
+    action_category,
+    canonical_status,
+    assigned_to,
+    performed_by_system,
+    action_data,
+    notes,
+    timestamp
+  ) VALUES (
+    p_shipment_id,
+    v_shipment.organization_id,
+    v_shipment.client_id,
+    p_action_type,
+    p_action_category,
+    p_canonical_status,
+    p_assigned_to,
+    p_performed_by_system,
+    COALESCE(p_action_data, '{}'::jsonb),
+    p_notes,
+    COALESCE(p_action_timestamp, now())
+  )
+  RETURNING id INTO v_action_id;
+
+  RETURN v_action_id;
+END;
+$function$;
+REVOKE ALL ON FUNCTION workflow_handlers.record_shipment_action_v2(uuid, uuid, uuid, text, text, jsonb, text, text, text, uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION workflow_handlers.record_shipment_action_v2(uuid, uuid, uuid, text, text, jsonb, text, text, text, uuid, timestamptz) TO service_role;
+
 
 CREATE OR REPLACE FUNCTION public.send_comms_reply_core_impl(p_webhook_id uuid, p_webhook_source_id uuid, p_comm jsonb, p_organization_id uuid)
  RETURNS jsonb
@@ -168,7 +259,8 @@ BEGIN
         v_recipient_ids := ARRAY(
           SELECT r.id
             FROM public.webhook_sources ws
-            JOIN public.recipients r ON r.organization_id = ws.organization_id
+            JOIN public.recipients r
+              ON r.organization_id = COALESCE(NULLIF(ws.organization_id, '00000000-0000-0000-0000-000000000000'), p_organization_id)
            WHERE ws.id = p_webhook_source_id
              AND public.normalize_phone_number(r.phone_number) = v_recipient
            ORDER BY r.id);
@@ -1620,7 +1712,9 @@ BEGIN
     );
   END IF;
 
-  v_action_id := workflow_handlers.record_shipment_action_v1(
+  v_action_id := workflow_handlers.record_shipment_action_v2(
+    v_target.organization_id,
+    v_target.client_id,
     v_target.shipment_id,
     'modify',
     'administrative',
@@ -1823,7 +1917,9 @@ BEGIN
     END IF;
   END IF;
 
-  v_action_id := workflow_handlers.record_shipment_action_v1(
+  v_action_id := workflow_handlers.record_shipment_action_v2(
+    v_target.organization_id,
+    v_target.client_id,
     v_target.shipment_id,
     'address_update',
     'administrative',
@@ -1959,7 +2055,9 @@ BEGIN
      AND organization_id = v_target.organization_id
      AND client_id = v_target.client_id;
 
-  v_action_id := workflow_handlers.record_shipment_action_v1(
+  v_action_id := workflow_handlers.record_shipment_action_v2(
+    v_target.organization_id,
+    v_target.client_id,
     v_target.shipment_id,
     'driver_update',
     'operational',
@@ -2560,7 +2658,9 @@ BEGIN
   SELECT to_jsonb(s.*)
     INTO v_result
     FROM public.shipments s
-   WHERE s.id = v_shipment_id;
+   WHERE s.id = v_shipment_id
+     AND s.organization_id = v_org
+     AND s.client_id = v_client;
 
   IF v_result IS NULL THEN
     RAISE EXCEPTION 'tabular_import_write_shipment_v1 failed to load shipment %', v_shipment_id;
