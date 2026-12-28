@@ -15,7 +15,7 @@ INSERT INTO users (id, organization_id, email, full_name, user_type, status, acc
 SELECT u.id, org, u.id || '@example.invalid', u.type, u.type, 'active', u.level, u.level_id FROM f, LATERAL (VALUES
   (ops, 'ops_admin', 'tenant', NULL::uuid), (staff, 'super_admin', 'platform', NULL), (client_user, 'client_admin', 'client', client), (sender_user, 'sender_user', 'sender', sender)) AS u(id, type, level, level_id);
 INSERT INTO integration_plugins (id, organization_id, plugin_key, name) SELECT plugin, org, 'level-' || plugin, 'Plugin' FROM f;
-INSERT INTO integration_plugin_versions (id, organization_id, plugin_id, version) SELECT version, org, plugin, 1 FROM f;
+INSERT INTO integration_plugin_versions (id, organization_id, plugin_id, version_no) SELECT version, org, plugin, 1 FROM f;
 
 -- The organization gives both accounts the operator role.
 SELECT ok(settings_id IS NOT NULL, 'an access rule of the organization gives a client and a sender account the operator role')
@@ -114,8 +114,16 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', '', TRUE), set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', '', TRUE);
 SELECT ok(settings_id IS NOT NULL, 'and so can a job without a user') FROM f, policy, upsert_settings_value_v1('address_policy', 'tenant', org, address_policy, 1, 'Level test');
 
+-- An account without a level, here one that is no longer active, holds nothing anywhere.
+UPDATE users SET status = 'suspended' FROM f WHERE users.id = f.client_user;
+SELECT pg_temp.act(client_user) FROM f;
+SELECT is(user_has_capability_v1(k, l, CASE l WHEN 'tenant' THEN org ELSE client END), FALSE, 'an account without a level has no ' || k || ' at level ' || l) FROM f, unnest(ARRAY['settings.write', 'settings.read']) k, unnest(ARRAY['tenant', 'client']) l;
+
+-- Every permission name is either a read or counts as a change.
+SELECT is_empty($$SELECT DISTINCT c FROM settings s, jsonb_array_elements(s.cached_value->'roles') r, jsonb_array_elements_text(r->'capability_keys') c
+  WHERE s.category = 'access_control_policy' AND c ~ '\.(view|list|search|export|preview|print)$'$$, 'no shipped permission reads under another name than .read or .download');
 SELECT ok(NOT has_function_privilege(r, fn, 'EXECUTE'), format('%s cannot call %s', r, fn))
-  FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.capability_level_in_reach_v1(text, text)', 'public.settings_versions_level_guard_v1()']) fn;
+  FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.capability_level_in_reach_v1(text, text)', 'public.assert_settings_level_v1(text, text, uuid)']) fn;
 
 SELECT * FROM finish();
 ROLLBACK;
