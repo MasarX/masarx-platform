@@ -865,7 +865,7 @@ DECLARE
     'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
     'public.audit_capture_row_change()'::regprocedure::oid
   ];
-  SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+  SELECT jsonb_agg(to_jsonb(p) ORDER BY p.object_kind, p.object_id, p.privilege, p.column_name)
     INTO current_plan FROM public.ui_rpc_executor_privilege_plan_v1() AS p;
   SELECT COALESCE(jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
     entry->>'privilege', entry->>'column_name'), '[]'::jsonb)
