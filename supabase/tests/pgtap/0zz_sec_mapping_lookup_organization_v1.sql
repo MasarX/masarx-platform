@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(14);
+SELECT plan(32);
 
 CREATE TEMP TABLE mlo(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO mlo(key) SELECT unnest(ARRAY['org_own', 'org_other', 'client', 'sender', 'source', 'source_map', 'template', 'own', 'shared', 'other', 'inbox_own', 'inbox_other', 'source_other', 'source_other_map']);
@@ -30,11 +30,11 @@ VALUES (pg_temp.i('source_other'), pg_temp.i('org_other'), 'mlo-' || pg_temp.i('
 SELECT insert_webhook_inbox_record(pg_temp.i('inbox_' || k), pg_temp.i(src), 'generic', '{"note":"received"}', '{}', 'in_progress', gen_random_uuid(), 'mlo-' || k)
   FROM (VALUES ('own', 'source'), ('other', 'source_other')) v(k, src);
 
-CREATE FUNCTION pg_temp.answer(p_path text, p_mapping text, p_inbox text DEFAULT 'inbox_own') RETURNS text LANGUAGE plpgsql AS $$
+CREATE FUNCTION pg_temp.answer(p_path text, p_mapping text, p_inbox text DEFAULT 'inbox_own', p_org text DEFAULT 'org_own') RETURNS text LANGUAGE plpgsql AS $$
 DECLARE v_run public.workflow_runs; v_step public.workflow_run_steps; v_payload jsonb := jsonb_build_object('event', jsonb_build_object('id', gen_random_uuid(), 'type', 'custom.event'));
 BEGIN
   v_run.id := gen_random_uuid(); v_run.workflow_template_id := pg_temp.i('template');
-  v_run.context := jsonb_build_object('organization_id', pg_temp.i('org_own'), 'response_mapping_id', pg_temp.i(p_mapping), 'webhook_id', pg_temp.i(p_inbox));
+  v_run.context := jsonb_strip_nulls(jsonb_build_object('organization_id', pg_temp.i(p_org))) || jsonb_build_object('response_mapping_id', pg_temp.i(p_mapping), 'webhook_id', pg_temp.i(p_inbox));
   v_step.id := gen_random_uuid(); v_step.workflow_run_id := v_run.id;
   v_step.metadata := jsonb_build_object('mapping_config_id', pg_temp.i(p_mapping));
   CASE p_path
@@ -63,6 +63,18 @@ SELECT is(pg_temp.answer(path, mapping), CASE mapping WHEN 'other' THEN NULL ELS
 
 SELECT is(pg_temp.answer('address step', 'shared', inbox), expected, 'address step: ' || label)
   FROM (VALUES ('inbox_own', 'shared', 'webhook of its own organization'), ('inbox_other', NULL, 'webhook of another organization')) v(inbox, expected, label);
+
+-- A run can be without an organization when an earlier release stored it. Then the scope of its template decides: a client
+-- or a sender belongs to one organization, and its id is not the id of that organization.
+CREATE FUNCTION pg_temp.scoped_answer(p_scope text, p_path text, p_mapping text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.workflow_templates SET scope_type = p_scope, scope_id = pg_temp.i(p_scope) WHERE id = pg_temp.i('template');
+  RETURN pg_temp.answer(p_path, p_mapping, 'inbox_own', NULL);
+END;
+$$;
+SELECT is(pg_temp.scoped_answer(scope, path, mapping), CASE mapping WHEN 'other' THEN NULL ELSE mapping END, 'template of a ' || scope || ', ' || path || ': mapping of ' || mapping)
+  FROM unnest(ARRAY['client', 'sender']) scope, unnest(ARRAY['workflow response', 'context step', 'address step']) path, unnest(ARRAY['own', 'shared', 'other']) mapping
+ ORDER BY scope, path, mapping;
 
 SELECT * FROM finish();
 ROLLBACK;
