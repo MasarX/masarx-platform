@@ -43,7 +43,8 @@ BEGIN
   IF p_resource_key = 'organizations'
      AND NOT public.request_role_is_service_v1()
      AND public.is_platform_user() IS NOT TRUE THEN
-    RAISE EXCEPTION 'tabular import: organization imports are for platform staff' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'tabular_import_prepare_v1 organizations cannot be imported here: only platform staff can import it'
+      USING ERRCODE = '42501';
   END IF;
   RETURN QUERY SELECT
     CASE WHEN v_create_only AND p_capability = 'shipments.write' THEN 'shipments.create' ELSE p_capability END,

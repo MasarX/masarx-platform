@@ -4,11 +4,11 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 DO $grant$ BEGIN EXECUTE format('GRANT ui_rpc_executor TO %I', current_user); END; $grant$;
-SELECT plan(63);
+SELECT plan(69);
 
 CREATE TEMP TABLE omc(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO omc(key) SELECT unnest(ARRAY['org_a', 'org_b', 'client_a', 'sender_a', 'ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b',
-  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown', 'run']);
+  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown', 'run', 'queued']);
 GRANT SELECT ON omc TO authenticated, ui_rpc_executor;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM omc WHERE key = $1 $$;
 -- Runs one statement as a signed-in user, in the given role, and answers with the number of rows or the error code.
@@ -111,6 +111,33 @@ SELECT is(pg_temp.run('ops_a', pg_temp.prepare('clients', jsonb_build_object('na
 SELECT is(pg_temp.run('platform', pg_temp.prepare('organizations', pg_temp.organization_row())), '1', 'platform staff prepare an import of organizations');
 SELECT is((SELECT count(*) FROM organizations WHERE slug = 'omc-new-' || pg_temp.i('unknown')), 0::bigint, 'preparing an import creates no organization');
 SELECT is(pg_temp.run('platform', format('SELECT api.ui_start_tabular_import_run_v1(%L, NULL)', pg_temp.i('run'))), '1', 'platform staff start an import of organizations');
+
+-- An import that is already queued is checked again when it runs.
+CREATE FUNCTION pg_temp.process(p_run uuid) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE v_result jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role": "service_role"}', true), set_config('request.jwt.claim.sub', '', true),
+          set_config('request.jwt.claim.role', 'service_role', true);
+  SET LOCAL ROLE service_role;
+  v_result := api.process_tabular_import_run_v1(p_run, 50);
+  RESET ROLE;
+  RETURN v_result;
+END;
+$$;
+INSERT INTO tabular_import_runs(id, organization_id, resource_key, relation_name, status, total_rows, will_create, created_by)
+VALUES (pg_temp.i('queued'), pg_temp.i('org_a'), 'organizations', 'public.organizations', 'queued', 1, 1, pg_temp.i('ops_a'));
+INSERT INTO tabular_import_run_rows(run_id, organization_id, row_number, action, execution_status, mapped_row)
+VALUES (pg_temp.i('queued'), pg_temp.i('org_a'), 1, 'create', 'queued', pg_temp.organization_row());
+SELECT is(pg_temp.process(pg_temp.i('queued'))->>'status', 'completed_with_errors', 'an import of organizations that an operator had queued ends with errors');
+SELECT is((SELECT concat_ws(' ', r.execution_status, r.metadata->>'execution_error', (SELECT count(*) FROM organizations WHERE slug = r.mapped_row->>'slug'))
+  FROM tabular_import_run_rows r WHERE r.run_id = pg_temp.i('queued')), 'failed row 1 is outside the organization of this import 0',
+  'its row is refused and no organization is written');
+
+SELECT set_config('omc.row', (pg_temp.organization_row() || jsonb_build_object('slug', 'omc-platform-' || pg_temp.i('unknown')))::text, true) AS row \gset
+SELECT is(pg_temp.run('platform', format('SELECT set_config(''omc.run'', (%s)->>''run_id'', true)', replace(pg_temp.prepare('organizations', :'row'::jsonb), 'SELECT ', ''))), '1', 'platform staff prepare another one');
+SELECT is(pg_temp.run('platform', format('SELECT api.ui_start_tabular_import_run_v1(%L, NULL)', current_setting('omc.run'))), '1', 'and start it');
+SELECT is(pg_temp.process(current_setting('omc.run')::uuid)->>'status', 'completed', 'an import of organizations by platform staff completes');
+SELECT is((SELECT count(*) FROM organizations WHERE slug = 'omc-platform-' || pg_temp.i('unknown')), 1::bigint, 'and writes the organization');
 
 -- 2. The file of a driver document.
 CREATE FUNCTION pg_temp.document(p_file uuid) RETURNS text LANGUAGE sql AS $$
