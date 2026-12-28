@@ -47,7 +47,6 @@ test.describe("@gate console smoke", () => {
   test.beforeAll(enforceDemoContext);
 
   test("console loads a resource list with an authenticated session", async ({ page }) => {
-    test.setTimeout(180_000);
 
     const user = pickConsoleGateUser();
     if (!user?.email) throw new Error("No demo user available for console gate.");

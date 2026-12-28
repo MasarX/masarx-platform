@@ -46,7 +46,6 @@ test.describe("@gate portal smoke", () => {
   test.beforeAll(enforceDemoContext);
 
   test("portal loads a resource list with an authenticated session", async ({ page }) => {
-    test.setTimeout(180_000);
 
     const user = pickPortalGateUser();
     if (!user?.email) throw new Error("No demo user available for portal gate.");

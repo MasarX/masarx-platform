@@ -55,7 +55,6 @@ test.describe("resource selection bar screenshots", () => {
     test(`${config.label} captures selection bar hidden until selection`, async ({
       page,
     }) => {
-      test.setTimeout(300_000);
 
       const user = demoContext.users.find(
         (entry) => entry.scope_type === config.preferredScopeType

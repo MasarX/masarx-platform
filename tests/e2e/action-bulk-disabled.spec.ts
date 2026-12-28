@@ -102,7 +102,6 @@ for (const config of appConfigs) {
     test(`${config.label} bulk actions stay hidden until selection`, async ({
       page,
     }) => {
-      test.setTimeout(600_000);
       let candidate:
         | {
             user: DemoUser;

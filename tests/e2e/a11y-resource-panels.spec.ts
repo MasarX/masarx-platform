@@ -108,7 +108,6 @@ for (const config of appConfigs) {
     if (!user) return;
 
     test(`${config.label} views/export/confirm panels meet a11y baseline`, async ({ page }) => {
-      test.setTimeout(600_000);
       const baseUrl = config.baseUrl();
       const context = await fetchUserContext({
         app: config.app,

@@ -458,7 +458,7 @@ describe('LabelsModule', () => {
       height: 32,
       fallback: 'Edited recipient label',
     });
-  }, 20000);
+  });
 
   it('keeps shared canvas drag and resize wired to the backend-bound draft JSON', async () => {
     const user = userEvent.setup();
@@ -542,15 +542,16 @@ describe('LabelsModule', () => {
     renderWithProviders(<LabelsModule />, { identity: labelDesignIdentity });
 
     await openLabelDesignComposer(user);
-    const clickBlockButton = async (name: string) => {
-      const composer = within(await screen.findByTestId('label-design-composer'));
-      await user.click(await composer.findByRole('button', { name }, { timeout: 15000 }));
-    };
-    await clickBlockButton('Text');
-    await clickBlockButton('Barcode');
+    const composer = within(await screen.findByTestId('label-design-composer'));
+    const textButton = await composer.findByRole('button', { name: 'Text' });
+    const barcodeButton = composer.getByRole('button', { name: 'Barcode' });
+    const lineButton = composer.getByRole('button', { name: 'Line' });
+    const rectangleButton = composer.getByRole('button', { name: 'Rectangle' });
+    await user.click(textButton);
+    await user.click(barcodeButton);
     await user.selectOptions(screen.getByLabelText(/Barcode Type/i), 'qr');
-    await clickBlockButton('Line');
-    await clickBlockButton('Rectangle');
+    await user.click(lineButton);
+    await user.click(rectangleButton);
 
     const designJson = await readSharedDesignerJson(user);
     const blocks = designJson.templates.shipping.blocks;
@@ -572,7 +573,7 @@ describe('LabelsModule', () => {
     expect(blocks[3]).toMatchObject({ type: 'rect' });
     await returnToSharedDesignerVisualTab(user);
     expect(screen.getByTestId('layers-panel')).toHaveTextContent('rect #3');
-  }, 20000);
+  });
 
   it('edits the selected label-type template through the shared canvas instead of the first template', async () => {
     const user = userEvent.setup();
