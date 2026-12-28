@@ -38,7 +38,7 @@ export default withConsoleConfig<PageProps>(({ appKey, appBasePath }, { params, 
             </a>
             {activeVersionId ? (
               <a
-                className="ml-3 text-sm text-ui-ink underline underline-offset-4"
+                className="ms-3 text-sm text-ui-ink underline underline-offset-4"
                 href={`${appBasePath}/integrations/plugins/${encodeURIComponent(detailId)}/versions/${encodeURIComponent(activeVersionId)}`}
                 data-testid="console-integration-plugin-open-active-version"
               >

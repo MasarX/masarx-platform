@@ -179,7 +179,8 @@ export function TryIt({
       ) : null}
       {pdf ? (
         <ErrorBoundary
-          fallback={<Notice tone="danger">{t("cannotOpen")}</Notice>}
+          resetKey={pdf}
+          fallback={<Notice tone="danger" role="alert">{t("cannotOpen")}</Notice>}
         >
           <React.Suspense
             fallback={

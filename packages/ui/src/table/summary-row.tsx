@@ -107,7 +107,7 @@ export function TableSummaryRow({
                 "border-s border-ui-border/30 first:border-s-0",
                 isPinned && pinnedCellClass,
                 "bg-ui-paper/95",
-                isNumeric && "text-right tabular-nums"
+                isNumeric && "text-end tabular-nums"
               )}
               style={cellStyle}
             >

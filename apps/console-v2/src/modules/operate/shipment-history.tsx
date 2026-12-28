@@ -14,12 +14,12 @@ export function ScansTab({ shipment }: { shipment: Shipment }) {
   // canonical resource registry (`ui_list_resource_v1('scan_events')`).
   // Backed by public.scan_events (HASH partitioned;
   // supabase/migrations/202601251060_scan_events_v1.sql:49).
-  const { data, isLoading, error } = useResourceList<Record<string, unknown>>('scan_events', {
+  const { data, isLoading, error, refetch } = useResourceList<Record<string, unknown>>('scan_events', {
     filter: { shipment_id: shipment.id },
     sort: { key: 'occurred_at', dir: 'desc' },
   });
   if (isLoading) return <StateView kind="loading" />;
-  if (error) return <StateView kind="error" hint={(error as Error).message} />;
+  if (error) return <StateView kind="error" onRetry={() => void refetch()} />;
   const scans = data?.rows ?? [];
   return (
     <DataTable
@@ -79,7 +79,17 @@ export function DecisionsTab({ shipment }: { shipment: Shipment }) {
     });
   }, [log.data?.rows, reviewDecisionLog.data?.rows]);
   if (log.isLoading || reviewTasks.isLoading || reviewDecisionLog.isLoading) return <StateView kind="loading" />;
-  if (log.error && reviewDecisionLog.error) return <StateView kind="error" hint={(log.error as Error).message} />;
+  if (log.error && reviewDecisionLog.error) {
+    return (
+      <StateView
+        kind="error"
+        onRetry={() => {
+          void log.refetch();
+          if (latestReviewTaskId) void reviewDecisionLog.refetch();
+        }}
+      />
+    );
+  }
   return (
     <div className="stack">
       {log.error || reviewDecisionLog.error ? (

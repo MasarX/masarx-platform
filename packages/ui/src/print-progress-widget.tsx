@@ -424,7 +424,7 @@ export function PrintProgressWidget({
     return (
       <button
         type="button"
-        className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full border border-ui-border bg-ui-paper/95 px-4 py-3 text-left shadow-xl backdrop-blur md:inset-x-auto md:right-4 md:bottom-4 md:min-w-[220px] md:max-w-[320px]"
+        className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-between rounded-full border border-ui-border bg-ui-paper/95 px-4 py-3 text-start shadow-xl backdrop-blur md:inset-x-auto md:end-4 md:bottom-4 md:min-w-[220px] md:max-w-[320px]"
         data-testid={testId ? `${testId}-minimized` : undefined}
         onClick={onExpand}
       >

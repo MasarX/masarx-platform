@@ -91,7 +91,16 @@ function EvidenceRecord({ shipment }: { shipment: Shipment }) {
         />
       );
     }
-    return <StateView kind="error" title={t('shipments.evidence.proofOfDeliveryUnavailable')} hint={(error as Error | null)?.message} />;
+    return (
+      <StateView
+        kind="error"
+        title={t('shipments.evidence.proofOfDeliveryUnavailable')}
+        onRetry={() => {
+          void actionsQuery.refetch();
+          void tasksQuery.refetch();
+        }}
+      />
+    );
   }
   const partialError = actionsError ?? tasksError;
 
@@ -225,11 +234,11 @@ export function BoxesTab({ shipmentId }: { shipmentId: string }) {
   // (`shipment_modify_v1` workflow template, migration 202603191030 line 30)
   // box-level metadata propagates through the same modify seam used for
   // recipient/COD edits — no per-field op alias required.
-  const { data, isLoading, error } = useResourceList<Record<string, unknown>>('shipment_boxes', {
+  const { data, isLoading, error, refetch } = useResourceList<Record<string, unknown>>('shipment_boxes', {
     filter: { shipment_id: shipmentId },
   });
   if (isLoading) return <StateView kind="loading" />;
-  if (error) return <StateView kind="error" hint={(error as Error).message} />;
+  if (error) return <StateView kind="error" onRetry={() => void refetch()} />;
   const boxes = data?.rows ?? [];
   return (
     <DataTable
@@ -312,7 +321,22 @@ export function BasketsTab({ shipmentId }: { shipmentId: string }) {
         />
       );
     }
-    return <StateView kind="error" title={t('shipments.baskets.basketAssignmentsUnavailable')} hint={(error as Error).message} />;
+    return (
+      <StateView
+        kind="error"
+        title={t('shipments.baskets.basketAssignmentsUnavailable')}
+        onRetry={() => {
+          void itemsQuery.refetch();
+          if (basketIds.length > 0) {
+            void basketsQuery.refetch();
+            void transitionsQuery.refetch();
+          }
+          if (basketZoneIds.length > 0) {
+            void zonesQuery.refetch();
+          }
+        }}
+      />
+    );
   }
 
   if (!items.length) {
@@ -509,6 +533,7 @@ export function RecipientTab({ shipment }: { shipment: Shipment }) {
           recipientId={recipientId}
           recipient={recipient}
           error={recipientsQuery.error}
+          onRetry={() => void recipientsQuery.refetch()}
         />
       ) : null}
       {formOpen ? (
@@ -531,12 +556,14 @@ function RecipientDetails({
   recipientId,
   recipient,
   error,
+  onRetry,
 }: {
   shipmentId: string;
   recipientId: string;
   /** Undefined while loading, null when it cannot be read. */
   recipient: Record<string, unknown> | null | undefined;
   error: Error | null;
+  onRetry: () => void;
 }) {
   const t = useT();
   // Keep recipient edits inside the shipment drawer for operator flow, but write
@@ -546,7 +573,7 @@ function RecipientDetails({
   const canWrite = useCapability(CAP.RECIPIENTS_WRITE);
   if (error) {
     return (
-      <StateView kind="error" title={t('shipments.recipient.recipientUnavailable')} hint={error.message} />
+      <StateView kind="error" title={t('shipments.recipient.recipientUnavailable')} onRetry={onRetry} />
     );
   }
   if (recipient === undefined) return <StateView kind="loading" />;

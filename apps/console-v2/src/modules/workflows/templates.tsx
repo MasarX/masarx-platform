@@ -2776,7 +2776,7 @@ export function TemplatesModule() {
             title={t('topbar.versionTitle')}
           >
             <span>{activeVersion}</span>
-            <span style={{ fontSize: '8px', opacity: 0.6, marginLeft: '4px' }}>
+            <span style={{ fontSize: '8px', opacity: 0.6, marginInlineStart: '4px' }}>
               ▾
             </span>
           </button>

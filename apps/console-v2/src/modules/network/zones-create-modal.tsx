@@ -242,7 +242,7 @@ export function ZonesCreateModal({
                         width: 10,
                         height: 10,
                         borderRadius: 2,
-                        marginRight: 4,
+                        marginInlineEnd: 4,
                         background: `oklch(from var(--${swatchVar}) l c h / 0.6)`,
                       }}
                     />
@@ -323,7 +323,7 @@ export function ZonesCreateModal({
                 >
                   {displayName}
                   {cityLabel ? (
-                    <span className="state__hint mono" style={{ fontSize: '10px', marginLeft: 4 }}>
+                    <span className="state__hint mono" style={{ fontSize: '10px', marginInlineStart: 4 }}>
                       {cityLabel}
                     </span>
                   ) : null}
@@ -341,7 +341,7 @@ export function ZonesCreateModal({
               fontSize: '12px',
               padding: '6px 10px',
               background: 'oklch(from var(--info) l c h / 0.12)',
-              borderLeft: '3px solid var(--info)',
+              borderInlineStart: '3px solid var(--info)',
             }}
           >
             {notice}

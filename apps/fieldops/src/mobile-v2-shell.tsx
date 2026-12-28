@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusAnnouncer, statusAnnouncementProps } from "./mobile-status-announcement";
 import { MIN_TOUCH_TARGET_PX } from "./mobile-a11y-audit";
 import { formatFieldOpsTemplate, getStrings, resolveFieldOpsWorkRoleLabel, resolveLocaleCode, selectFieldOpsPluralForm } from "./i18n";
+import { MobileErrorBoundary, resolveErrorBoundaryCopy } from "./mobile-error-boundary";
 import { FxIcon } from "./mobile-v2-icon";
 import { formatMobileV2Number } from "./mobile-v2-ops-helpers";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
@@ -922,7 +923,62 @@ export function ScreenShell(props: ScreenShellProps): React.ReactElement {
         onPress={props.onSyncPress}
       />
       <View style={{ flex: 1, backgroundColor: ctx.theme.bg }}>
-        {props.children}
+        <MobileErrorBoundary
+          locale={ctx.locale}
+          resetKey={`${props.tabs?.activeItemId ?? ""}:${props.title}`}
+          fallback={({ retry, category }) => {
+            const copy = resolveErrorBoundaryCopy(category, ctx.locale);
+            return (
+              <View
+                testID="mobile-v2-screen-error-boundary"
+                {...statusAnnouncementProps("assertive")}
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  padding: MOBILE_V2_SPACING["6xl"],
+                  rowGap: MOBILE_V2_SPACING.lg,
+                  backgroundColor: ctx.theme.bg,
+                }}
+              >
+                <FxIcon name="alert" size={28} color={ctx.theme.danger} />
+                <Text
+                  style={{
+                    color: ctx.theme.ink,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    fontSize: MOBILE_V2_TYPE_SIZES.appBarTitle,
+                    fontWeight: MOBILE_V2_TYPE_WEIGHTS.semibold,
+                    textAlign: "center",
+                  }}
+                >
+                  {copy.title}
+                </Text>
+                <Text
+                  style={{
+                    color: ctx.theme.muted,
+                    fontFamily: MOBILE_V2_FONT_SANS,
+                    fontSize: MOBILE_V2_TYPE_SIZES.body,
+                    textAlign: "center",
+                  }}
+                >
+                  {copy.body}
+                </Text>
+                <StatusAnnouncer message={`${copy.title} ${copy.body}`} />
+                <FxButton
+                  theme={ctx.theme}
+                  variant="primary"
+                  onPress={retry}
+                  accessibilityLabel={copy.tryAgain}
+                  testID="mobile-v2-screen-error-retry"
+                >
+                  {copy.tryAgain}
+                </FxButton>
+              </View>
+            );
+          }}
+        >
+          {props.children}
+        </MobileErrorBoundary>
         {props.toast !== undefined && props.onDismissToast !== undefined ? (
           <ToastHost theme={ctx.theme} toast={props.toast} onDismiss={props.onDismissToast} />
         ) : null}

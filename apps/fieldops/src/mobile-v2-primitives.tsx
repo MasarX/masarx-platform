@@ -619,7 +619,7 @@ export function FxNumberPad(props: FxNumberPadProps): React.ReactElement {
         >
           {formatMobileV2Amount(Number.isFinite(numeric) ? numeric : 0, locale)}
         </Text>
-        <Text style={{ fontSize: 14, color: t.muted, marginLeft: 8, fontFamily: MOBILE_V2_FONT_SANS }}>
+        <Text style={{ fontSize: 14, color: t.muted, marginStart: 8, fontFamily: MOBILE_V2_FONT_SANS }}>
           {suffix}
         </Text>
       </View>

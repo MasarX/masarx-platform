@@ -1911,7 +1911,7 @@ export function ShipmentsModule() {
             ) : slotsQuery.isLoading ? (
               <StateView kind="loading" hint={t('shipments.reschedule.loadingWindows')} />
             ) : slotsQuery.error ? (
-              <StateView kind="error" hint={String(slotsQuery.error)} />
+              <StateView kind="error" onRetry={() => void slotsQuery.refetch()} />
             ) : list.length === 0 ? (
               <StateView kind="empty" hint={t('shipments.reschedule.noWindowsAvailableForThat')} />
             ) : (
@@ -2659,7 +2659,13 @@ export function ShipmentContextPanel({
         />
       );
     }
-    return <StateView kind="error" title={t('shipments.drawer.shipmentContextUnavailable')} hint={(shipmentQuery.error as Error).message} />;
+    return (
+      <StateView
+        kind="error"
+        title={t('shipments.drawer.shipmentContextUnavailable')}
+        onRetry={() => void shipmentQuery.refetch()}
+      />
+    );
   }
   const shipment =
     shipmentQuery.data ??
@@ -2901,9 +2907,9 @@ export function ShipmentContextPanel({
 
 function TimelineTab({ shipmentId }: { shipmentId: string }) {
   const { t, fmtDateTime } = useI18n();
-  const { data, isLoading, error } = useShipmentTimeline(shipmentId);
+  const { data, isLoading, error, refetch } = useShipmentTimeline(shipmentId);
   if (isLoading) return <StateView kind="loading" />;
-  if (error) return <StateView kind="error" hint={(error as Error).message} />;
+  if (error) return <StateView kind="error" onRetry={() => void refetch()} />;
   const rows = normalizeShipmentTimelineRows(data);
   return (
     <div className="timeline" style={{ padding: '0 0 8px' }}>

@@ -55,4 +55,18 @@ describe('StateView', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('uses localized Arabic fallback copy for error states even without onRetry', () => {
+    renderWithProviders(
+      <StateView
+        kind="error"
+        hint="VITE_SUPABASE_URL is missing for canonical projection"
+      />,
+      { locale: 'ar' },
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('حدث خطأ');
+    expect(alert).toHaveTextContent('تعذّر تحميل هذا القسم');
+    expect(alert.textContent).not.toContain('This section could not load');
+  });
 });
