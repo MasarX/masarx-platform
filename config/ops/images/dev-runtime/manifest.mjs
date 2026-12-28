@@ -14,7 +14,8 @@ export function makeManifest({ env, digests, profile, edgeInventory }) {
     && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME);
   if (env.GITHUB_REPOSITORY !== REPOSITORY || env.GITHUB_REF !== 'refs/heads/main'
     || env.GITHUB_REF_PROTECTED !== 'true'
-    || (!isNightly && !isMainTrain) || !COMMIT.test(commit ?? '')
+    || env.GITHUB_WORKFLOW_REF !== `${REPOSITORY}/.github/workflows/main.yml@${env.GITHUB_REF}`
+    || !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) || !COMMIT.test(commit ?? '')
     || run.some(value => !/^[1-9][0-9]*$/.test(value ?? '') || !Number.isSafeInteger(Number(value)))) {
     throw new Error('Invalid protected main publication identity');
   }

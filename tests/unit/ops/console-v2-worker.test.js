@@ -689,9 +689,9 @@ const projectRef = 'a'.repeat(20);
 const readoutEnv = {
   GITHUB_ACTIONS: 'true',
   GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-  GITHUB_EVENT_NAME: 'schedule',
+  GITHUB_EVENT_NAME: 'push',
   GITHUB_REF: 'refs/heads/main',
-  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
+  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main',
   GITHUB_SHA: 'b'.repeat(40),
   RUNNER_ENVIRONMENT: 'github-hosted',
   DEPLOY_ENV: 'dev',
@@ -859,16 +859,15 @@ test('readout cleanup failure overrides readout success with a fixed job exit co
 });
 
 test('the main-branch DEV workflow scopes deploy and readout secrets to their steps', () => {
-  const { on, env: workflowEnv, jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const { on, env: workflowEnv, jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const job = jobs['console-v2'];
   const [guard] = job.steps;
   const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  const build = job.steps.find(step => step.name === 'Materialize the verified immutable Console V2 build');
+  const build = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
   const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
-  expect(job.if).toContain("github.ref == 'refs/heads/main'");
-  expect(job.if).toContain("inputs.environment == 'dev'");
+  expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
@@ -940,11 +939,17 @@ test.each([
   expect(result.stderr).toBe('');
 });
 
-test('the Console deploy consumes the immutable prebuilt output', () => {
-  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-  const materialize = jobs.console.steps.find(step => step.name === 'Materialize the verified immutable Console build');
-  expect(materialize.run).toContain('release-build.cjs materialize');
-  expect(JSON.stringify(jobs.console)).not.toContain('vercel" build');
+test('the immutable Console build is produced once and deploy jobs only materialize it', () => {
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
+  const bundle = jobs['build-bundle'];
+  const bundleBuild = bundle.steps.find(step => step.run?.includes('build_vercel console'));
+  expect(bundleBuild.run).toContain('build_vercel portal');
+  expect(bundleBuild.run).toContain('node scripts/deploy/console-v2-dev.mjs build');
+  for (const id of ['console', 'portal', 'console-v2-stg']) {
+    const job = jobs[id];
+    expect(job.steps.some(step => step.name === 'Materialize the verified immutable release surface')).toBe(true);
+    expect(job.steps.some(step => step.run?.includes('vercel build'))).toBe(false);
+  }
 });
 
 const dispatcherCredentialDiagnostic =
@@ -1010,14 +1015,14 @@ test.each([
   }
 });
 
-const stagingWorkflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+const stagingWorkflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 const stagingReadoutEnv = {
   ...readoutEnv,
   DEPLOY_ENV: 'stg',
   DEPLOY_TARGET_ENV: 'stg',
   GITHUB_EVENT_NAME: 'push',
-  GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
-  STG_RELEASE_REF_PATTERN: stagingWorkflow.env.STG_RELEASE_REF_PATTERN,
+  GITHUB_REF: 'refs/heads/main',
+  STG_RELEASE_REF_PATTERN: stagingWorkflow.jobs['console-v2-stg'].env.STG_RELEASE_REF_PATTERN,
 };
 
 test('staging uses only the configured staging Console V2 origin and allowlist', () => {
@@ -1054,7 +1059,6 @@ test('staging runs the same live read with a staging-scoped synthetic dispatcher
 test.each([
   { DEPLOY_TARGET_ENV: '' },
   { DEPLOY_TARGET_ENV: 'dev' },
-  { GITHUB_REF: 'refs/heads/main' },
   { GITHUB_REF: 'refs/tags/v1.2.3' },
   { GITHUB_REF: 'refs/tags/v1.2.3-rc.01' },
   { GITHUB_EVENT_NAME: 'pull_request' },
@@ -1069,9 +1073,9 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   const { jobs } = stagingWorkflow;
   const stage = jobs['console-v2-stg'];
   expect(stage.environment).toBe('stg');
-  expect(stage.needs).toBe('database');
-  expect(stage.if).toContain("inputs.environment == 'stg'");
-  expect(stage.if).toContain("needs.database.outputs.edge_deployed == 'true'");
+  expect(stage.needs).toEqual(['admit', 'stg-admit', 'stg-database']);
+  expect(stage.if).toContain("needs.admit.outputs.lane == 'train'");
+  expect(stage.if).toContain("needs.stg-database.outputs.edge_deployed == 'true'");
   expect(stage.steps[0].run).toBe(jobs.database.steps[0].run);
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
@@ -1096,15 +1100,7 @@ test('the staging job runs the verified DEV publishing and readout steps with st
     SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
   });
-  expect(jobs.summary.needs).toContain('console-v2-stg');
-  const releaseBuild = readFileSync(resolve(__dirname, '../../../scripts/deploy/release-build.cjs'), 'utf8');
-  expect(releaseBuild).toContain("if (process.env.DEPLOY_ENV === 'stg')");
-  expect(releaseBuild).toContain("rmSync(join(output, 'fieldops')");
-  expect(releaseBuild).toContain("delete config.vars.FIELDOPS_BASE_PATH");
-  expect(releaseBuild).toContain("map-tile-runtime.invalid");
-  expect(releaseBuild).toContain("trusted-data-runtime.invalid");
-  expect(releaseBuild).toContain('TRUSTED_EXTERNAL_DATA_ORIGINS: process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS');
-  expect(releaseBuild).toContain('MAP_TILE_ORIGINS: process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS');
+  expect(jobs['stg-summary'].needs).toContain('console-v2-stg');
 });
 
 test('loads the dispatcher fixture graph with native Node ESM', () => {

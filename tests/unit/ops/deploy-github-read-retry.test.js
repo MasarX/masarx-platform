@@ -34,13 +34,13 @@ function githubRead() {
     : Response.json({ workflow_runs: [] }));
 }
 
-test('reads the tip and each branch history exactly once on success', async () => {
+test('reads the tip and each current and retired deploy history once on success', async () => {
   const fetchRequest = githubRead();
   await expect(guard(env, fetchRequest)).resolves.toBe(0);
   expect(fetchRequest.mock.calls.map(([url]) => {
     const { pathname, searchParams } = new URL(url);
     return searchParams.get('branch') || pathname;
-  })).toEqual(['/repos/example/repo/git/ref/heads/main', 'main', 'dev']);
+  })).toEqual(['/repos/example/repo/git/ref/heads/main', 'main', 'main', 'main', 'dev']);
   expect(readFileSync(env.GITHUB_OUTPUT, 'utf8')).toBe('superseded=false\n');
 });
 

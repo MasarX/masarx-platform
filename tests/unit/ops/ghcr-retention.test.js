@@ -39,25 +39,16 @@ describe('GHCR package retention workflow', () => {
       readFileSync(join(repo, '.github/workflows/scheduled-security-health.yml'), 'utf8'),
     );
 
-    expect(workflow.permissions).toEqual({});
-    expect(workflow.concurrency).toEqual({
-      group: 'scheduled-security-health-${{ github.ref }}',
-      'cancel-in-progress': false,
-    });
-    expect(workflow.on.schedule).toHaveLength(1);
-    expect(workflow.on.workflow_dispatch.inputs.deep_checks).toMatchObject({
-      type: 'boolean',
-      default: true,
-    });
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(workflow.concurrency['cancel-in-progress']).toBe(false);
     expect(workflow.on.workflow_dispatch.inputs.dry_run).toMatchObject({
       type: 'boolean',
       default: true,
     });
 
-    expect(Object.keys(workflow.jobs)).toEqual(['codeql', 'ghcr-retention', 'deep-health-security']);
     const { 'ghcr-retention': prune } = workflow.jobs;
     expect(prune.if).toContain("github.repository == 'MasarX/masarx-platform'");
-    expect(prune.if).toContain("github.ref == 'refs/heads/main'");
+    expect(prune.if).toContain("needs.admit.outputs.lane == 'security-health'");
     expect(prune.if).toContain('github.ref_protected');
     expect(prune['runs-on']).toBe('ubuntu-24.04');
     expect(prune['timeout-minutes']).toBe(5);

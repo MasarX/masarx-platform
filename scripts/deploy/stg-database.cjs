@@ -7,11 +7,6 @@ const { decodeJwtPayload } = require('../utils/jwt');
 
 const candidate = /^refs\/tags\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.[1-9]\d*$/;
 const shaPattern = /^[a-f0-9]{40}$/;
-const continuousMain = env => env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
-const manualMainDispatch = env => env.GITHUB_EVENT_NAME === 'workflow_dispatch'
-  && env.GITHUB_REF === 'refs/heads/main'
-  && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/deploy-stg.yml@refs/heads/main`
-  && shaPattern.test(env.EXPECTED_SHA ?? '');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const task = 'staging-database-cleanup';
 const cleaned = 'Staging database cleanup verified';
@@ -31,15 +26,10 @@ async function jsonRequest(request, url, token, options, provider) {
 
 async function stagingTarget(env, { bind = false, request = fetch } = {}) {
   const ref = env.SUPABASE_PROJECT_REF;
-  const candidateContext = candidate.test(env.GITHUB_REF ?? '');
-  const continuousContext = continuousMain(env)
-    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@refs/heads/main`;
-  const manualContext = manualMainDispatch(env);
-  const supportedEvent = env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch';
-  if (env.GITHUB_ACTIONS !== 'true' || !supportedEvent || env.GITHUB_RUN_ATTEMPT !== '1' ||
-      env.DEPLOY_TARGET_ENV !== 'stg' ||
-      (!candidateContext && !continuousContext && !manualContext) ||
-      (candidateContext && env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/deploy-stg.yml@' + env.GITHUB_REF) ||
+  const mainTrain = ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) && env.GITHUB_REF === 'refs/heads/main';
+  if (env.GITHUB_ACTIONS !== 'true' || !['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) || env.GITHUB_RUN_ATTEMPT !== '1' ||
+      env.DEPLOY_TARGET_ENV !== 'stg' || (!candidate.test(env.GITHUB_REF ?? '') && !mainTrain) ||
+      env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/main.yml@' + env.GITHUB_REF ||
       !/^[a-z]{20}$/.test(ref ?? '') || !env.SUPABASE_ACCESS_TOKEN ||
       env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, '') !== 'https://' + ref + '.supabase.co') {
     throw new Error('Staging database configuration or candidate context could not be verified.');

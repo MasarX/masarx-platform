@@ -7,7 +7,7 @@ const { workflowEvents } = require('../../../scripts/ci-hosted/hosted-workflow-b
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-const workflowPath = '.github/workflows/fieldops-ios-a11y.yml';
+const workflowPath = '.github/workflows/scheduled-security-health.yml';
 const workflowSource = read(workflowPath);
 const workflow = yaml.parse(workflowSource);
 const config = JSON.parse(read('config/ci/fieldops-ios.json'));
@@ -21,16 +21,14 @@ const appConfigSource = read('apps/fieldops/app.config.ts');
 
 describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
   test('enforces least-privilege permissions, SHA-pinned actions, script-disabled installs and zero expression injection', () => {
-    expect(workflow.permissions).toEqual({});
+    expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-    expect(workflow.env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
+    expect(workflow.jobs['ios-a11y-audit'].env.SEGMENT_DOWNLOAD_TIMEOUT_MINS).toBe('1');
     expect(workflow.concurrency).toEqual({
-      group: 'fieldops-ios-a11y-${{ github.ref }}',
+      group: 'scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}',
       'cancel-in-progress': false,
     });
 
-    const jobNames = Object.keys(workflow.jobs);
-    expect(jobNames).toEqual(['ios-a11y-audit']);
     const job = workflow.jobs['ios-a11y-audit'];
     expect(job['runs-on']).toBe('macos-26');
     expect(job.permissions).toEqual({ contents: 'read' });
@@ -59,15 +57,14 @@ describe('FieldOps iOS Simulator accessibility audit workflow (#1277)', () => {
     });
   });
 
-  test('runs only on schedule and workflow_dispatch so PR concurrency and main push reserve stay untouched', () => {
+  test('runs only in its manual lane so PR concurrency and main push reserve stay untouched', () => {
     const events = workflowEvents(workflow.on).sort();
     expect(events).toEqual(['schedule', 'workflow_dispatch']);
     expect(workflow.on.pull_request).toBeUndefined();
     expect(workflow.on.merge_group).toBeUndefined();
     expect(workflow.on.push).toBeUndefined();
-    expect(workflow.on.schedule).toEqual([
-      { cron: expect.stringMatching(/^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* \*$/) },
-    ]);
+    expect(workflow.jobs['ios-a11y-audit'].if).toBe("needs.admit.outputs.lane == 'fieldops-ios-a11y'");
+    expect(workflow.on.workflow_dispatch.inputs.operation.options).toContain('fieldops-ios-a11y');
   });
 
   test('uploads bounded diagnostics on always() with artifact governance flags', () => {

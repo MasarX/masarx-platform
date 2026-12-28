@@ -63,7 +63,10 @@ function injectPublicConfig(root, surface) {
   const hosted = isHostedRelease(process.env);
   if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
     if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(supabaseUrl ?? '')) fail('is missing the target Supabase URL');
-    replacements.push(['https://abcdefghijklmnopqrst.supabase.co', supabaseUrl.replace(/\/$/, '')]);
+    const target = supabaseUrl.replace(/\/$/, '');
+    replacements.push(['https://abcdefghijklmnopqrst.supabase.co', target]);
+    replacements.push(['https://aaaaaaaaaaaaaaaaaaaa.supabase.co', target]);
+    replacements.push(['wss://aaaaaaaaaaaaaaaaaaaa.supabase.co', target.replace(/^https:/, 'wss:')]);
   }
   if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();

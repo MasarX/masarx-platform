@@ -10,30 +10,27 @@ const database = require('../../../config/ci/hosted-supabase-images.json').find(
 const edge = require('../../../config/ci/hosted-integration-images.json').find(pin => pin.role === 'edge-runtime');
 
 test('CodeQL analysis uses the measured limit for its slowest language', () => {
-  const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
+  const workflow = resolve(__dirname, '../../../.github/workflows/scheduled-security-health.yml');
   const { jobs } = parse(readFileSync(workflow, 'utf8'));
   const { codeql } = require('../../../.github/ci-timings.json');
   expect(codeql.run_ids).toHaveLength(codeql.runs);
   expect(codeql.run_ids[0]).toBe(codeql.first_run);
   expect(codeql.run_ids.at(-1)).toBe(codeql.last_run);
   expect(codeql.run_ids).toEqual([...new Set(codeql.run_ids)].sort((a, b) => a - b));
-  expect(jobs.analyze['timeout-minutes']).toBe(Math.ceil(codeql.jobs.analyze.p95_minutes * 1.25));
+  expect(jobs.codeql['timeout-minutes']).toBe(Math.ceil(codeql.jobs.codeql.p95_minutes * 1.25));
 });
 
-test('cache prune runs after analysis on every main push and on the schedule', () => {
-  const workflow = resolve(__dirname, '../../../.github/workflows/codeql.yml');
-  const { on, jobs } = parse(readFileSync(workflow, 'utf8'));
-  expect(on.push.branches).toEqual(['main']);
-  expect(jobs['cache-maintenance'].needs).toBe('analyze');
-  expect(jobs['cache-maintenance'].if).toBe(
-    "always() && github.workflow == 'CodeQL' && (github.event_name == 'schedule' || github.event_name == 'push')",
-  );
+test('cache prune runs after analysis in the security lane, even when analysis fails', () => {
+  const workflow = resolve(__dirname, '../../../.github/workflows/scheduled-security-health.yml');
+  const { jobs } = parse(readFileSync(workflow, 'utf8'));
+  expect(jobs['cache-maintenance'].needs).toEqual(['admit', 'codeql']);
+  expect(jobs['cache-maintenance'].if).toBe("${{ always() && needs.admit.outputs.lane == 'security-health' }}");
   expect(jobs['cache-maintenance'].steps.find(step => step.uses?.startsWith('actions/checkout@')).with)
     .toEqual({ ref: 'refs/heads/main', 'persist-credentials': false });
 });
 
 const repoRoot = resolve(__dirname, '../../..');
-const maintenance = () => parse(readFileSync(resolve(repoRoot, '.github/workflows/codeql.yml'), 'utf8'))
+const maintenance = () => parse(readFileSync(resolve(repoRoot, '.github/workflows/scheduled-security-health.yml'), 'utf8'))
   .jobs['cache-maintenance'];
 const pruneScript = () => {
   const { run } = maintenance().steps.find(step => step.name === 'Prune oldest caches');
@@ -56,7 +53,7 @@ const checkoutCacheKeys = {
 test('maintenance gets the exact keys from the same actions that restore them', () => {
   const steps = maintenance().steps;
   const prune = steps.find(step => step.id === 'prune');
-  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
+  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/main.yml'), 'utf8'));
   const fixtureApksRestore = detox.jobs['fixture-detox'].steps.find(step => step.id === 'fixture_apks_cache');
   expect(prune.env).toMatchObject({
     CHROMIUM_CACHE_KEY: '${{ steps.chromium.outputs.cache-key }}',
@@ -154,11 +151,11 @@ print(json.dumps({'status': status, 'paths': [call.args[0][-1] for call in delet
 
 // Every Android SDK archive key that the Detox workflow on main restores, resolved from its pinned env.
 function pinnedSdkKeys() {
-  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/fieldops-android-detox.yml'), 'utf8'));
+  const detox = parse(readFileSync(resolve(repoRoot, '.github/workflows/main.yml'), 'utf8'));
   return [...new Set(Object.values(detox.jobs).flatMap(job => job.steps)
     .map(step => step.with?.key).filter(key => key?.startsWith('fieldops-sdk-v1-'))
     .map(key => key.replace('${{ runner.os }}-${{ runner.arch }}-', 'Linux-X64-')
-      .replace(/\$\{\{ env\.([A-Z0-9_]+) \}\}/, (_, name) => detox.env[name])))];
+      .replace(/\$\{\{ env\.([A-Z0-9_]+) \}\}/, (_, name) => detox.jobs['fixture-detox'].env[name])))];
 }
 
 const trap = (version, language, shaChar) => `codeql-trap-1-${version}-${language}-${shaChar.repeat(40)}`;

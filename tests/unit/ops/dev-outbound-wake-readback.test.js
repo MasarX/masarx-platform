@@ -9,15 +9,15 @@ const sqlPath = 'scripts/deploy/dev-outbound-wake-readback.sql';
 const read = file => readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 
 test('runs the DEV-only diagnostic in a bounded read-only transaction and validates before publishing', () => {
-  const workflow = yaml.parse(read('.github/workflows/dev-executor-plan-diagnostic.yml'));
-  const job = workflow.jobs['executor-plan'];
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+  const job = workflow.jobs['dev-diagnostic'];
   const step = job.steps.find(({ run }) => run?.includes(filter));
-  const mode = workflow.on.workflow_dispatch.inputs.mode;
+  const mode = workflow.on.workflow_dispatch.inputs.diagnostic_mode;
   expect(mode.options).toContain('outbound-wake-readback');
   expect(mode.default).toBe('executor-plan');
-  expect(job.if).toBe("github.ref == 'refs/heads/main'");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-diagnostic'");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
-  expect(workflow.concurrency.group).toBe('dev-release');
+  expect(job.concurrency.group).toBe('dev-release');
   expect(step.run).toContain([
     '    -c "BEGIN READ ONLY; SET LOCAL statement_timeout = \'8s\'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE \'UTC\';" \\',
     '    -f ' + sqlPath + ' \\',

@@ -268,7 +268,7 @@ test('fails closed to full mode on global triggers, unreadable diffs, and unmapp
     // Global triggers (lockfile, workflow, tsconfig, shared config) -> fail closed.
     for (const file of [
       'package-lock.json',
-      '.github/workflows/public-ci.yml',
+      '.github/workflows/main.yml',
       'tsconfig.base.json',
       'config/tooling/jest.config.unit.js',
       'scripts/ci-hosted/changes.cjs',

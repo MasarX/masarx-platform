@@ -46,8 +46,7 @@ runs:
           'scripts/ops/mobile/fieldops-android-ci.sh',
           'scripts/ops/mobile/fieldops-detox-archive.cjs',
           'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
-          '.github/workflows/fieldops-android-ci.yml', '.github/workflows/fieldops-android-detox.yml',
-          '.github/workflows/warm-ci-npm-cache.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
+          '.github/workflows/main.yml', '.github/workflows/scheduled-security-health.yml', '.github/actions/fieldops-gradle-cache/action.yml') }}
       run: printf 'value=%s\n' "$GRADLE_CACHE_KEY" >> "$GITHUB_OUTPUT"
     - name: Restore exact Gradle dependencies and wrapper distributions
       id: archive
@@ -90,7 +89,7 @@ runs:
         printf 'cache-hit=%s\n' "$cache_hit" >> "$GITHUB_OUTPUT"
     - name: Record checksums of the successful build's cached files
       id: checksum
-      if: inputs.keys-only != 'true' && inputs.save-key != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      if: inputs.keys-only != 'true' && inputs.save-key != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
       shell: bash
       run: |
         cd "$GRADLE_USER_HOME"

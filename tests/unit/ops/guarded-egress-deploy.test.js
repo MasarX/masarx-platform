@@ -7,8 +7,7 @@ const yaml = require('yaml');
 const root = resolve(__dirname, '../../..');
 const workflows = join(root, '.github/workflows');
 const readWorkflow = name => readFileSync(join(workflows, name), 'utf8');
-const deploy = yaml.parse(readWorkflow('deploy.yml'));
-const probe = yaml.parse(readWorkflow('guarded-egress-probe.yml'));
+const deploy = yaml.parse(readWorkflow('main.yml'));
 
 const names = ['URL', 'USERNAME', 'PASSWORD'].map(suffix => `API_CALLER_GUARDED_EGRESS_PROXY_${suffix}`);
 const proxy = names.map(name => ({ name, value: randomBytes(32).toString('hex') }));
@@ -77,15 +76,4 @@ test.each([
 
 test('malformed project metadata fails without echoing the input', () => {
   expect(readMode('dev', `${JSON.stringify(proxy)}${runnerValues[names[0]]}`)).toEqual(failure);
-});
-
-test('manual guarded egress workflow reports that runtime proof is pending', () => {
-  expect(Object.keys(probe.on)).toEqual(['workflow_dispatch']);
-  expect(probe.on.workflow_dispatch.inputs.environment.options).toEqual(['dev', 'stg']);
-  expect(probe.jobs.probe.if).toContain("github.ref == 'refs/heads/main'");
-  expect(probe.jobs.probe.environment).toBe('${{ inputs.environment }}');
-  expect(probe.jobs.probe.steps).toEqual([{
-    name: 'Report probe status',
-    run: 'echo \'egress_probe=not_configured\' | tee -a "$GITHUB_STEP_SUMMARY"',
-  }]);
 });

@@ -12,7 +12,7 @@ test('cloud qualification entry points are retired and the hosted pgTAP runner i
   expect(scripts['test:pgtap']).toBe('node scripts/tests/run-pgtap-cloud.js');
   expect(scripts['test:pgtap:local']).toBe(scripts['test:pgtap']);
 
-  const { jobs } = parse(read('.github/workflows/public-ci.yml'));
+  const { jobs } = parse(read('.github/workflows/main.yml'));
   expect(jobs['database-pgtap'].steps).toContainEqual(expect.objectContaining({
     run: 'node scripts/ci-hosted/backend.cjs',
   }));

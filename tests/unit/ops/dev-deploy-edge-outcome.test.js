@@ -12,8 +12,7 @@ jest.mock('../../../scripts/ops/backfill-ingress-persisted-redaction', () => ({
 const { runIngressRedactionGate } = require('../../../scripts/deploy/prove-ingress-redaction.cjs');
 const { drainIngressRedaction } = require('../../../scripts/ops/backfill-ingress-persisted-redaction');
 
-const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-const staging = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy-stg.yml'), 'utf8'));
+const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 const deploy = jobs.database.steps.find(step => step.id === 'deploy');
 const completion = jobs.database.steps.find(step => step.id === 'record_apply_completion');
 
@@ -24,7 +23,7 @@ test.each([
   const sha = 'a'.repeat(40);
   const replies = {
     '/git/ref/heads/main': { object: { sha } },
-    '/actions/workflows/deploy.yml/runs': {
+    '/actions/workflows/main.yml/runs': {
       workflow_runs: [{ id: 42, run_attempt: 1, head_sha: sha, check_suite_id: 123 }],
     },
     '/check-suites/123/check-runs': { total_count: 1, check_runs: [{
@@ -42,7 +41,8 @@ test.each([
     },
   };
   const record = jest.fn();
-  const get = path => replies[path.split('?')[0]];
+  // Retired workflows have no applies in this window.
+  const get = path => replies[path.split('?')[0]] ?? { workflow_runs: [] };
   const env = { GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'push', GITHUB_RUN_ID: '43', GITHUB_RUN_ATTEMPT: '1' };
 
   await expect(evaluate(get, env, record)).resolves.toBe(expected);
@@ -66,18 +66,19 @@ test('holds publication when deploy database configuration is absent', () => {
   expect(gate.if).toBe("steps.guard.outputs.configured != 'true'");
   expect(gate.run).toContain('exit 1');
   expect(jobs.database.outputs).not.toHaveProperty('not_configured');
-  for (const name of ['console', 'console-v2', 'console-v2-stg', 'portal', 'landing', 'landing-stg', 'ingress']) {
-    expect(jobs[name].needs).toContain('database');
-    expect(jobs[name].if).toContain("needs.database.result == 'success'");
+  for (const [database, surfaces] of [
+    ['database', ['console', 'console-v2', 'portal', 'landing', 'ingress']],
+    ['stg-database', ['stg-console', 'console-v2-stg', 'stg-portal', 'landing-stg', 'stg-ingress']],
+  ]) for (const name of surfaces) {
+    expect(jobs[name].needs).toContain(database);
+    expect(jobs[name].if).toContain(`needs.${database}.result == 'success'`);
     expect(jobs[name].if).not.toContain('not_configured');
   }
 });
 
-test('staging uses the same gated database publication workflow as DEV', () => {
-  expect(staging.jobs.deploy).toMatchObject({
-    uses: './.github/workflows/deploy.yml',
-    with: { environment: 'stg' },
-  });
+test('staging uses the same gated database publication steps as DEV', () => {
+  expect(jobs['stg-database'].steps).toEqual(jobs.database.steps);
+  expect(jobs['stg-database']).toMatchObject({ environment: 'stg', env: { DEPLOY_ENV: 'stg' } });
 });
 
 const projectRef = 'a'.repeat(20);

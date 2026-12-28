@@ -17,7 +17,7 @@ beforeEach(() => {
     GITHUB_API_URL: 'https://example.test',
     GITHUB_REPOSITORY: 'example/repo',
     GITHUB_REF: 'refs/tags/' + tag,
-    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/deploy-stg.yml@refs/tags/' + tag,
+    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/main.yml@refs/tags/' + tag,
     GITHUB_EVENT_NAME: 'push',
     GITHUB_SHA: sha,
     DEPLOY_ENV: 'stg',
@@ -46,7 +46,7 @@ function githubFetch({
       case '/git/ref/tags/' + tag: return Response.json({ object: ref });
       case '/git/tags/' + tagSha: return Response.json({ object: target });
       case '/compare/' + sha + '...' + tip: return Response.json({ status: comparison });
-      case '/actions/workflows/deploy-stg.yml/runs':
+      case '/actions/workflows/main.yml/runs':
         expect(searchParams.has('created')).toBe(true);
         expect(searchParams.has('branch')).toBe(false);
         return Response.json({ workflow_runs: [] });
@@ -69,7 +69,7 @@ test.each([
   await expect(guard({ ...env, ...inputs }, fetchRequest)).resolves.toBe(1);
   expect(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain('- G3: ' + reason);
   expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
-  expect(fetchRequest.mock.calls.some(([url]) => url.includes('/workflows/deploy-stg.yml/'))).toBe(false);
+  expect(fetchRequest.mock.calls.some(([url]) => url.includes('/workflows/main.yml/'))).toBe(false);
 });
 
 test.each([

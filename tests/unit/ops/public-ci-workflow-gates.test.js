@@ -79,7 +79,7 @@ describe('public CI workflow contract', () => {
     for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual', 'database']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
-    expect(jobs.ui.needs).toEqual(['policy-base']);
+    expect(jobs.ui.needs).toEqual(['admit', 'policy-base']);
     expect(jobs.ui.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
   });
@@ -216,30 +216,13 @@ describe('public CI workflow contract', () => {
     expect(step.run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/vitest.cjs" ${{ matrix.shard }}/${{ strategy.job-total }}');
   });
 
-  test('calls both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
-    const call = workflow.jobs['fieldops-android-detox'];
-    expect(call.if).toBe(fullRunning);
-    expect(call.with).toEqual({ run_smoke: true, run_writes: true });
-    expect(call.uses).toBe('./.github/workflows/fieldops-android-detox.yml');
-    expect(call.permissions).toEqual({ actions: 'read', contents: 'read' });
-    const detox = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../..', call.uses), 'utf8'));
-    expect(detox.on).toEqual({
-      workflow_call: { inputs: {
-        run_smoke: { type: 'boolean', default: true },
-        run_writes: { type: 'boolean', default: true },
-      } },
-      workflow_run: { workflows: ['FieldOps Android CI'], branches: ['main'], types: ['completed'] },
-    });
-    expect(Object.keys(detox.jobs)).toEqual(['detox', 'fixture-detox']);
-    expect(detox.jobs.detox.permissions).toEqual(call.permissions);
-    expect(detox.jobs.detox.if).toBe(
-      "github.event_name != 'pull_request' && ((github.event_name != 'workflow_run' && inputs.run_smoke) || "
-      + "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && "
-      + "(github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule') && "
-      + "github.event.workflow_run.head_branch == 'main' && "
-      + "github.event.workflow_run.head_repository.full_name == github.repository))"
-    );
-    const smoke = detox.jobs.detox.steps;
+  test('requires both Android Detox jobs with read-only access and retains the signed-build smoke', () => {
+    const { detox, 'fixture-detox': writes } = workflow.jobs;
+    expect(detox.permissions).toEqual({ actions: 'read', contents: 'read' });
+    expect(detox.if).toContain(fullRunning.slice(4, fullRunning.indexOf(' && !cancelled()')));
+    expect(writes.if).toBe(fullRunning);
+    expect(workflow.jobs['ci-gate'].needs).toEqual(expect.arrayContaining(['detox', 'fixture-detox']));
+    const smoke = detox.steps;
     const build = smoke.find(step => step.id === 'build');
     const downloads = smoke.filter(step => downloadArtifact.test(step.uses ?? ''));
     expect(downloads.map(step => ({ name: step.name, with: step.with }))).toEqual([{
@@ -252,15 +235,11 @@ describe('public CI workflow contract', () => {
       },
     }]);
     expect(build.env.GH_TOKEN).toBe('${{ github.token }}');
-    expect(build.run).toContain(
-      'repos/$GITHUB_REPOSITORY/actions/workflows/fieldops-android-ci.yml/runs?branch=main&status=success&per_page=20',
-    );
-    expect(build.run).toContain('name="fieldops-android-ci-$attempt"');
+    expect(build.run).toContain('repos/$GITHUB_REPOSITORY/actions/artifacts?name=fieldops-android-ci-$attempt&per_page=100');
     const recovery = smoke[smoke.indexOf(downloads[0]) + 1];
     expect(recovery.if).toBe("failure() && steps." + downloads[0].id + ".outcome == 'failure'");
-    expect(recovery.run).toContain('dispatch fieldops-android-ci.yml on main');
-    expect(detox.jobs['fixture-detox'].if).toBe("github.event_name != 'workflow_run' && inputs.run_writes");
-    for (const job of Object.values(detox.jobs)) expect(job['continue-on-error']).not.toBe(true);
+    expect(recovery.run).toContain('dispatch main.yml with operation=fieldops-android on main');
+    for (const job of [detox, writes]) expect(job['continue-on-error']).not.toBe(true);
   });
 
   test('shares the locked workspace setup and keeps visual prerequisites first', () => {
@@ -277,7 +256,7 @@ describe('public CI workflow contract', () => {
       expect(install.with?.save).toBeUndefined();
     }
     const visual = jobs['visual-baselines'];
-    expect(visual.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(visual.if).toBe("${{ needs.admit.outputs.lane == 'hosted-ci' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}");
     expect(visual.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-preflight'))
       .toBeLessThan(visual.steps.findIndex(step => step.id === 'install'));
   });
@@ -288,7 +267,7 @@ describe('public CI workflow contract', () => {
     const setup = './.github/actions/ci-chromium';
     const { jobs } = workflow;
     const portal = jobs['build-portal-landing'];
-    const signedIn = readYaml(jobs['signed-in-browser'].uses).jobs.fieldops;
+    const signedIn = jobs['signed-in-browser'];
     for (const job of [jobs.ui, jobs['build-console'], portal, jobs.e2e, signedIn]) {
       const browser = job.steps.find(step => step.uses === setup);
       expect(browser?.name).toMatch(/^Install (lockfile-selected Chromium|Chromium for signed-in checks)$/);
@@ -323,8 +302,8 @@ describe('public CI workflow contract', () => {
       key: '${{ steps.chromium.outputs.cache-primary-key }}',
     });
 
-    const warmer = readYaml('.github/workflows/warm-ci-npm-cache.yml').jobs.warm;
-    expect(warmer.if).toBe("github.ref == 'refs/heads/main'");
+    const warmer = readYaml('.github/workflows/scheduled-security-health.yml').jobs.warm;
+    expect(warmer.if).toBe("needs.admit.outputs.lane == 'warm-caches'");
     const browserWarm = warmer.steps.find(step => step.uses === setup);
     expect(browserWarm).toMatchObject({ uses: setup, with: { warm: 'true' } });
     expect(warmer.steps.indexOf(browserWarm)).toBeLessThan(warmer.steps.findIndex(step =>
@@ -332,8 +311,7 @@ describe('public CI workflow contract', () => {
   });
 
   test('starts the label renderer on the shared backend before Console browser cases', () => {
-    const signedIn = readWorkflow(path.basename(workflow.jobs['signed-in-browser'].uses));
-    const { steps } = signedIn.jobs.fieldops;
+    const { steps } = workflow.jobs['signed-in-browser'];
     const backendIndex = steps.findIndex(step => step.id === 'backend');
     const consoleIndex = steps.findIndex(step => step.id === 'console_readiness');
     const labelIndex = steps.findIndex(step => step.id === 'console-label-print');
@@ -361,10 +339,7 @@ describe('public CI workflow contract', () => {
   });
 
   test('requires Chromium before running browser steps and reports installation failures', () => {
-    const signedIn = yaml.parse(fs.readFileSync(
-      path.resolve(__dirname, '../../..', workflow.jobs['signed-in-browser'].uses), 'utf8',
-    ));
-    const jobs = { ...workflow.jobs, ...signedIn.jobs };
+    const { jobs } = workflow;
     const setup = './.github/actions/ci-chromium';
     const gate = "steps.chromium.outcome == 'success'";
     const gatedSteps = {
@@ -379,7 +354,7 @@ describe('public CI workflow contract', () => {
         'Run browser tests: Console V2 seed-mode axe suite': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
         'Run browser tests: Console V2 seed-mode E2E': `\${{ !cancelled() && steps.console.outputs.present == 'true' && ${gate} }}`,
       },
-      fieldops: {
+      'signed-in-browser': {
         'Run the FieldOps driver journey': `matrix.shard.name == 'fieldops' && ${gate}`,
         'Run the Portal sender journeys': `\${{ matrix.shard.name == 'portal' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
         'Run Console V2 live-readiness and Label Designer': `\${{ matrix.shard.name == 'console' && !cancelled() && steps.backend.outcome == 'success' && ${gate} }}`,
@@ -408,11 +383,8 @@ describe('public CI workflow contract', () => {
   test('keeps Lint required and reports its outcome separately from Unit Jest', () => {
     const { jobs } = workflow;
     expect(jobs.lint).toBeUndefined();
-    expect(jobs.unit.needs).toEqual(['policy-base']);
-    expect(jobs.unit.if).toBe(
-      "${{ inputs.suites != 'pgtap' && !cancelled() && "
-      + "(github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
-    );
+    expect(jobs.unit.needs).toEqual(['admit', 'policy-base']);
+    expect(jobs.unit.if).toBe(fullRunning);
     expect(jobs.unit.steps.find(step => step.id === 'self_gate').run).toBe('node "$RUNNER_TEMP/guards/scripts/ci-hosted/self-gate.cjs" --with-tia');
     expect(jobs.unit.steps.find(step => step.id === 'unit_subject').if).toBe("steps.self_gate.outputs.unit != 'false'");
     const unitJest = jobs.unit.steps.find(step => step.id === 'jest_gate');
@@ -436,7 +408,7 @@ describe('public CI workflow contract', () => {
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
     expect(inventory.if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name != 'workflow_dispatch' || steps.lint_base.outcome == 'success') }}");
     const guard = fs.readFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted/suite-coverage.cjs'), 'utf8');
     expect(guard).toContain('partitions[kind] = jestInventory(kind, coveredFiles, logicalShards(kind), listJest)');
     expect(guard).toContain("weightedJestShard(files, shard, lane, base) ?? listJest('--shard=' + shard)");
@@ -450,7 +422,7 @@ describe('public CI workflow contract', () => {
     });
     expect(jobs.unit.steps.indexOf(upload)).toBeGreaterThan(jobs.unit.steps.indexOf(inventory));
     expect(jobs.unit.steps.find(step => step.id === 'lint_run').if)
-      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+      .toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name != 'workflow_dispatch' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
     const summary = jobs.unit.steps.find(step => step.name === 'Report Unit Jest and Lint outcomes');
     expect(summary.env).toMatchObject({
       UNIT: '${{ steps.jest_gate.outcome }}',
@@ -523,9 +495,9 @@ describe('public CI workflow contract', () => {
 
   test('requires every producer and rejects unexpected skips', () => {
     const result = workflow.jobs['ci-gate'];
-    expect(successfulJobGraph('pull_request').gateName).toBe('ci-gate');
-    expect(result.if).toBe('always()');
-    expect([...result.needs].sort()).toEqual(Object.keys(workflow.jobs).filter(name => name !== 'ci-gate').sort());
+    expect(successfulJobGraph('push').gateName).toBe('hosted-ci-gate');
+    expect(result.if).toMatch(/ && always\(\) \}\}$/);
+    expect([...result.needs].sort()).toEqual(['admit', ...Object.keys(workflow.jobs).filter(name => name !== 'ci-gate')].sort());
     const command = result.steps[0].run;
     expect(command).toContain('good = set(needs) == expected');
     expect(command).toContain("allowed = {'success'}");
@@ -770,7 +742,7 @@ describe('public CI workflow contract', () => {
         ...process.env, ...runnerLegReset, RUNNER_TEMP: root, GITHUB_EVENT_NAME: 'pull_request', GITHUB_OUTPUT: output,
         GITHUB_ENV: environment, GITHUB_REPOSITORY: 'example/project', GITHUB_SERVER_URL: pathToFileURL(root).href,
         GITHUB_RUN_ID: '123', GITHUB_REF: 'refs/pull/1/merge', GITHUB_JOB: 'ci-gate', GITHUB_RUN_ATTEMPT: '2',
-        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
+        GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/main.yml@refs/pull/1/merge',
         GITHUB_WORKSPACE: trusted, ...extra,
       },
     });

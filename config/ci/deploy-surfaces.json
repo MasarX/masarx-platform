@@ -24,7 +24,7 @@
       "env_name": "dev-container-images",
       "display_name": "DEV Container Images Publisher",
       "workflow_consumers": [
-        ".github/workflows/dev-container-images.yml"
+        ".github/workflows/main.yml"
       ],
       "require_reviewers": false,
       "allowed_secret_keys": [
@@ -37,7 +37,7 @@
       "env_name": "fieldops-android-ci-signing",
       "display_name": "FieldOps Android CI APK Signing",
       "workflow_consumers": [
-        ".github/workflows/fieldops-android-ci.yml"
+        ".github/workflows/main.yml"
       ],
       "require_reviewers": false,
       "allowed_secret_keys": [
@@ -50,7 +50,7 @@
       "env_name": "provider-certification",
       "display_name": "Provider Sandbox Certification",
       "workflow_consumers": [
-        ".github/workflows/provider-certification.yml"
+        ".github/workflows/scheduled-security-health.yml"
       ],
       "require_reviewers": false,
       "allowed_secret_keys": [],
@@ -1349,7 +1349,7 @@
           "ui-jest"
         ],
         "include_re": [
-          "^\\.github/workflows/public-ci\\.yml$",
+          "^\\.github/workflows/main\\.yml$",
           "^config/tooling/jest\\.(?:config\\.ui\\.js|ui-progress-runner\\.cjs)$",
           "^scripts/ci-hosted/(?:jest|suite-coverage)\\.cjs$"
         ],
@@ -1449,7 +1449,7 @@
           "^scripts/qa/run-load-test\\.js$",
           "^scripts/ci-hosted/load-performance\\.cjs$",
           "^config/ci/load-performance\\.json$",
-          "^\\.github/workflows/load-performance\\.yml$",
+          "^\\.github/workflows/scheduled-security-health\\.yml$",
           "^\\.github/actions/k6-go-modules/"
         ],
         "exclude_re": [],
@@ -1579,9 +1579,9 @@
         "entrypoint": {
           "type": "workflow",
           "workflow_file_by_stage": {
-            "dev": "deploy-dev.yml",
-            "stg": "deploy-stg-promote.yml",
-            "prod": "deploy-prod.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {},
@@ -1591,7 +1591,7 @@
               "skip_approval": "true"
             }
           },
-          "workflow_file": "cloud-task.yml",
+          "workflow_file": "main.yml",
           "notes": "Uses scripts/ops/workspace/deploy.js via existing deploy workflows."
         }
       },
@@ -1723,11 +1723,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-landing-cloudflare-task.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-landing-dev.yml",
-            "stg": "deploy-landing-stg.yml",
-            "prod": "deploy-landing-prod.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {},
@@ -1845,11 +1845,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-console.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-console.yml",
-            "stg": "deploy-console.yml",
-            "prod": "deploy-console.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2026,11 +2026,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-portal.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-portal.yml",
-            "stg": "deploy-portal.yml",
-            "prod": "deploy-portal.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2165,11 +2165,11 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-api-ingress-worker.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-api-ingress-worker.yml",
-            "stg": "deploy-api-ingress-worker.yml",
-            "prod": "deploy-api-ingress-worker.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2276,11 +2276,11 @@
         },
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "deploy-mobile-fieldops.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "dev": "deploy-mobile-fieldops.yml",
-            "stg": "deploy-mobile-fieldops.yml",
-            "prod": "deploy-mobile-fieldops.yml"
+            "dev": "main.yml",
+            "stg": "main.yml",
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "dev": {
@@ -2376,9 +2376,9 @@
         ],
         "entrypoint": {
           "type": "workflow",
-          "workflow_file": "publish-public-docs.yml",
+          "workflow_file": "main.yml",
           "workflow_file_by_stage": {
-            "prod": "publish-public-docs.yml"
+            "prod": "main.yml"
           },
           "workflow_dispatch_inputs_by_stage": {
             "prod": {

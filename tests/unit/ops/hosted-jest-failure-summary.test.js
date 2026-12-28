@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '../../..');
 const scripts = path.join(root, 'scripts/ci-hosted');
 const { evaluate, identity, resultDetails, selectTiaFiles } = require(path.join(scripts, 'jest.cjs'));
 const { perFileResults } = require(path.join(scripts, 'jest-failure-summary.cjs'));
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
 
 describe('hosted Jest execution proof', () => {
   const files = ['tests/unit/a.test.js', 'tests/unit/b.test.js'];

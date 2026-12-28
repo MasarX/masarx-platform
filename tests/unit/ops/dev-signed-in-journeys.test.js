@@ -12,12 +12,12 @@ const { readServedSha, run, main, runPublishedJourneys } = require('../../../scr
 
 test('DEV journeys require both verified publications and use only the protected sweep secret', () => {
   const readWorkflow = name => parse(readFileSync(resolve(__dirname, '../../../.github/workflows', name), 'utf8'));
-  const job = readWorkflow('deploy.yml').jobs['signed-in-journeys'];
-  const provision = readWorkflow('dev-sweep-users.yml').jobs.provision;
+  const job = readWorkflow('main.yml').jobs['signed-in-journeys'];
+  const provision = readWorkflow('scheduled-security-health.yml').jobs['dev-sweep-users'];
   expect(provision.steps.find(step => step.run).env.DEV_SWEEP_JOURNEY_PASSWORDS)
     .toBe('${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}');
-  expect(job.needs).toEqual(['console', 'portal', 'dev-health', 'api-caller-proof']);
-  expect(job.if).toContain("github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main'");
+  expect(job.needs).toEqual(['admit', 'console', 'portal', 'dev-health', 'api-caller-proof']);
+  expect(job.if).toContain("needs.admit.outputs.lane == 'train' && !cancelled() && github.repository == 'MasarX/masarx-platform'");
   expect(job.if).toContain("needs.console.outputs.served_build_marker != '' && needs.portal.outputs.served_build_marker != ''");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(job['runs-on']).toBe('ubuntu-24.04');
@@ -63,8 +63,8 @@ function journeyEnv(passwords) {
     RUNNER_ENVIRONMENT: 'github-hosted',
     GITHUB_REPOSITORY: 'MasarX/masarx-platform',
     GITHUB_REF: 'refs/heads/main',
-    GITHUB_EVENT_NAME: 'schedule',
-    GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main',
     GITHUB_SHA: 'a'.repeat(40),
     DEPLOY_ENV: 'dev',
     RUNNER_TEMP: 'unused',

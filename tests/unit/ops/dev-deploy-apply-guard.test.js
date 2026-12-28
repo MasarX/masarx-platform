@@ -57,6 +57,7 @@ test.each([
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
     if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
+    if (url.pathname === '/actions/workflows/main.yml/runs') return { workflow_runs: [] };
     if (url.pathname === '/actions/workflows/nightly.yml/runs') return { workflow_runs: [tier3] };
     if (url.pathname === '/actions/workflows/deploy.yml/runs') {
       return { workflow_runs: url.searchParams.get('branch') === 'main' ? [previous] : [] };
@@ -73,12 +74,12 @@ test.each([
     throw new Error('Unexpected endpoint');
   });
   const env = {
-    GITHUB_SHA: tip, EXPECTED_SHA: tip, GITHUB_EVENT_NAME: 'schedule',
+    GITHUB_SHA: tip, EXPECTED_SHA: tip, GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_RUN_ID: '44', GITHUB_RUN_ATTEMPT: '1',
-    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/nightly.yml@refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/main.yml@refs/heads/main',
   };
   await expect(evaluate(get, env, decision => decisions.push(decision))).resolves.toBe(result);
-  expect(decisions).toEqual(expect.arrayContaining(['G3: Tier 3 SHA matched', 'G2: ' + detail
+  expect(decisions).toEqual(expect.arrayContaining(['G3: dispatch SHA matched', 'G2: ' + detail
     + (result === 'refused' ? '; re-arm required' : '')]));
   await expect(evaluate(get, { ...env, GITHUB_SHA: stale, EXPECTED_SHA: stale }, () => {})).resolves.toBe('refused');
 });
@@ -99,17 +100,20 @@ async function fixture({
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
     if (url.pathname === '/git/ref/heads/main') return { object: { sha: tip } };
-    if (url.pathname === '/actions/workflows/deploy.yml/runs') {
+    const workflow = /^\/actions\/workflows\/([^/]+)\/runs$/.exec(url.pathname)?.[1];
+    if (workflow) {
       const branch = url.searchParams.get('branch');
-      expect(['main', 'dev']).toContain(branch);
+      // main.yml deploys from main. Only the retired deploy.yml also applied from dev.
+      expect(['main.yml main', 'nightly.yml main', 'deploy.yml main', 'deploy.yml dev']).toContain(`${workflow} ${branch}`);
       if (url.searchParams.has('event')) {
-        expect(branch).toBe('main');
+        expect(workflow).toBe('main.yml');
         expect(url.searchParams.get('event')).toBe('push');
         expect(url.searchParams.get('head_sha')).toBe(tip);
         return { workflow_runs: newer ? [newer] : [] };
       }
       const [start, end] = url.searchParams.get('created').split('..');
       expect(Date.parse(end) - Date.parse(start)).toBe(30 * 24 * 60 * 60 * 1000);
+      if (workflow === 'nightly.yml' || (workflow === 'deploy.yml' && branch === 'main')) return { workflow_runs: [] };
       if (history) return { workflow_runs: history.runs[branch].map(withCheckSuite) };
       if (branch === 'dev') return { workflow_runs: [] };
       return { workflow_runs: previous ? [withCheckSuite({
@@ -435,7 +439,7 @@ test.each([
     const { pathname, searchParams } = new URL(input);
     if (pathname.endsWith('/git/ref/heads/main')) return Response.json({ object: { sha: tip } });
     if (pathname.endsWith('/git/ref/heads/dev')) return Response.json({ object: { sha: devTip } });
-    if (pathname.endsWith('/actions/workflows/deploy.yml/runs')) {
+    if (pathname.includes('/actions/workflows/')) {
       if (searchParams.get('branch') === 'dev') {
         const runs = [withCheckSuite(newerDev)];
         if (searchParams.has('created')) runs.push(withCheckSuite({ id: 42, run_attempt: 1 }));
@@ -475,7 +479,8 @@ test.each([
     } else {
       expect(summary).toContain('G1: no superseding push');
       expect(summary).toContain('G2: previous apply at run 42 concluded success');
-      expect(branchQueries.map(params => params.get('branch'))).toEqual(['main', 'dev']);
+      // main.yml, then the retired nightly.yml and deploy.yml histories.
+      expect(branchQueries.map(params => params.get('branch'))).toEqual(['main', 'main', 'main', 'dev']);
       expect(branchQueries.every(params => params.has('created'))).toBe(true);
     }
   } finally {
@@ -501,7 +506,7 @@ test('fails closed on invalid JSON without publishing the response body or query
     await expect(guard(env, fetchRequest)).resolves.toBe(1);
     expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(false);
     expect(fetchRequest.mock.calls[1][0]).toContain('?branch=main&created=');
-    const message = 'Guard could not verify GitHub deployment state: invalid JSON from /actions/workflows/deploy.yml/runs';
+    const message = 'Guard could not verify GitHub deployment state: invalid JSON from /actions/workflows/main.yml/runs';
     const summary = fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
     expect(summary).toContain(`- ${message}\n`);
     expect(summary).not.toContain(body);
@@ -563,7 +568,7 @@ test('counts completed migrations across a retry and redacts the project ref', (
 });
 
 test('holds every database push behind the guard and skips app deploys when superseded', () => {
-  const { jobs } = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const { jobs } = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const { steps, outputs, concurrency } = jobs.database;
   const guard = steps.findIndex(step => step.id === 'apply_guard');
   expect(guard).toBeGreaterThanOrEqual(0);
@@ -584,10 +589,10 @@ test('holds every database push behind the guard and skips app deploys when supe
   }
   expect(pushes[0].run).toMatch(/trap 'rm -f "\$deploy_temp\/edge\.env"\n[\s\S]+?apply-guard\.cjs summarize[^\n]+\|\|/);
   expect(outputs.superseded).toContain('steps.apply_guard.outputs.superseded');
-  const environmentInput = "${{ inputs.environment || 'dev' }}";
-  expect(concurrency).toEqual({ group: `deploy-${environmentInput}-database`, 'cancel-in-progress': false });
-  expect(['', 'dev', 'stg', 'prod'].map(environment => concurrency.group.replace(environmentInput, environment || 'dev')))
-    .toEqual(['deploy-dev-database', 'deploy-dev-database', 'deploy-stg-database', 'deploy-prod-database']);
+  // DEV diagnostics in the scheduled workflow take the same lock.
+  expect(concurrency).toEqual({ group: 'dev-release', 'cancel-in-progress': false });
+  expect(jobs['stg-database'].concurrency).toEqual({ group: 'deploy-stg-database', 'cancel-in-progress': false });
+  expect(jobs['stg-database'].steps).toEqual(steps);
   for (const app of ['console', 'portal', 'landing', 'ingress']) {
     expect(jobs[app].if).toContain("needs.database.outputs.superseded != 'true'");
   }

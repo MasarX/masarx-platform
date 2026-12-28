@@ -446,11 +446,10 @@ for (const [expected, files] of [
     'apps/fieldops/src/synthetic.ts', 'apps/shared/synthetic.ts', 'apps/console-v2/package.json',
     'supabase/functions/resource-import-studio/upload-limits.ts',
     'supabase/functions/_shared/label-barcodes.ts',
-    '.github/workflows/public-ci.yml', '.github/workflows/fieldops-android-ci.yml',
-    '.github/workflows/fieldops-android-detox.yml', '.github/workflows/deploy.yml',
-    '.github/workflows/release-on-tag.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
+    '.github/workflows/ci-gate.yml', '.github/workflows/main.yml',
+    '.github/workflows/scheduled-security-health.yml', '.github/actions/ci-workspace-dependencies/synthetic.js',
     'playwright.tenant-invite.config.ts', 'tests/e2e/security/tenant-user-invite-takeover.spec.ts',
-    'tests/e2e/utils/tenant-user-invite-mail.ts', '.github/workflows/signed-in-browser.yml',
+    'tests/e2e/utils/tenant-user-invite-mail.ts',
     'tests/e2e/console-shipment-amend-cancel.spec.ts', 'tests/e2e/portal-shipment-amend-cancel.spec.ts',
     'scripts/ci-hosted/deny-egress.cjs', 'scripts/ci-hosted/shipment-browser-evidence.py',
     'packages/ui/src/synthetic.ts', 'packages/ui/bun.lockb', 'scripts/ci-hosted/changes.cjs',
@@ -497,7 +496,7 @@ assert.deepEqual(affected(), allLightChecks);
 assert.deepEqual(affected([]), []);
 assert.deepEqual(affected(['tests/unit/synthetic.test.js', 'tests/ui/synthetic.test.tsx']), ['unit', 'ui']);
 assert.deepEqual(affected(['README.md', 'unknown/path.ts']), allLightChecks);
-assert.deepEqual(affected(['.github/workflows/deploy.yml', 'supabase/migrations/synthetic.sql']), allLightChecks);
+assert.deepEqual(affected(['.github/workflows/main.yml', 'supabase/migrations/synthetic.sql']), allLightChecks);
 assert.deepEqual(select([], 'merge_group'), select());
 
 const edgeVerifierPaths = [
@@ -509,7 +508,7 @@ const edgeVerifierPaths = [
 ];
 const { registry } = loadDeploySurfaceRegistry({});
 const impactRegistry = compileRegistry(registry);
-for (const file of ['.github/workflows/load-performance.yml', 'config/ci/load-performance.json',
+for (const file of ['.github/workflows/scheduled-security-health.yml', 'config/ci/load-performance.json',
   'scripts/ci-hosted/load-performance.cjs', 'scripts/qa/run-load-test.js', 'tests/load/synthetic.k6.js']) {
   assert.ok(resolveImpactSelectionForPaths(impactRegistry, [file]).requiredSuites.includes('load_performance'), file);
 }
@@ -550,19 +549,19 @@ const {
 } = require('./hosted-workflow-budget.cjs');
 
 // Full CI resolves the default-branch policy once, before the producers that record it (#2659).
-// Master ruling (#2659, conditional): only this exact job in public CI sits outside the limit. It must match the reviewed
-// pin field for field: no pull_request run, one Ubuntu 24.04 job with a three-minute timeout, no job-level permissions,
-// one step with only these fields, the default-branch variable as its only step environment, the commit as its only
-// output and the reviewed script by SHA-256. It also inherits the workflow's read-only token, plain bash and no variable
-// that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
+// The pin counts against the job limit like every other job. It must still match the reviewed definition field for field:
+// one Ubuntu 24.04 job with a three-minute timeout, no job-level permissions or environment, one step with only these
+// fields, the default-branch variable as its only step environment, the commit as its only output and the reviewed script
+// by SHA-256. It also inherits the workflow's read-only token, plain bash and no variable that changes how bash or Git start.
 const policyPin = {
-  file: './.github/workflows/public-ci.yml', id: 'policy-base',
-  job: { name: 'Pin the default-branch policy', if: "${{ github.event_name != 'pull_request' && !cancelled() }}",
+  file: './.github/workflows/main.yml', id: 'policy-base',
+  job: { name: 'Pin the default-branch policy', needs: ['admit'],
+    if: "${{ (needs.admit.outputs.lane == 'train' || needs.admit.outputs.lane == 'nightly' || needs.admit.outputs.lane == 'hosted-ci') && !cancelled() }}",
     'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
   // Changing the pin script means reviewing it again and updating this digest in the same critical change.
-  runSha256: '47484f8cc5113e84880de8a8a74c9d643aa846062a6cc899a1a58654466b67c8',
+  runSha256: 'bda2f720eb5b4fb5e99603f70e6762a1d842dd89a4e670600193fb56bc872d52',
   workflow: { permissions: { contents: 'read' }, defaults: { run: { shell: 'bash' } } },
   inheritedEnv: /^(?:BASH_ENV|ENV|BASHOPTS|SHELLOPTS|BASH_FUNC_.*|GIT_.*|LD_.*|PATH|HOME|XDG_CONFIG_HOME|DEFAULT_BRANCH)$/,
 };
@@ -578,29 +577,11 @@ function isPolicyPin(pin, workflow) {
     !Object.keys(workflow?.env ?? {}).some(name => policyPin.inheritedEnv.test(name));
 }
 
-function withoutJob(jobs, removed) {
-  return Object.fromEntries(Object.entries(jobs).filter(([id]) => id !== removed).map(([id, job]) => [id,
-    job.needs === undefined ? job : { ...job, needs: [].concat(job.needs).filter(need => need !== removed) }]));
-}
-
-function policyPinAllowance(jobs, event, readWorkflow, file) {
-  if (file !== policyPin.file || !isPolicyPin(jobs[policyPin.id], readWorkflow(file))) return 0;
-  const unpinned = withoutJob(jobs, policyPin.id);
-  if (countHostedJobs(jobs, event, readWorkflow) !== countHostedJobs(unpinned, event, readWorkflow) + 1) return 0;
-  // The pin must not raise the graph's peak concurrent jobs. Equal peak still means one more runner per run and one
-  // short serial step before the jobs that need the pin, and the pin can share a runner wave with independent jobs.
-  return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
-}
-
-// The full suite and the promotions and image publication that follow it occupy separate runner waves.
-const peakLimitedWorkflows = ['./.github/workflows/main.yml', './.github/workflows/nightly.yml'];
-
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  const total = (peakLimitedWorkflows.includes(file) ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
-  const pinned = policyPinAllowance(jobs, event, readWorkflow, file);
-  const count = total - pinned;
-  assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})` +
-    `${pinned ? ' besides the policy pin' : ''}${file ? ` in ${file}` : ''}`);
+  // The suites, the DEV promotion and the staging promotion occupy separate runner waves.
+  const count = peakHostedJobs(jobs, event, readWorkflow);
+  assert.ok(count <= hostedJobLimit,
+    `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})${file ? ` in ${file}` : ''}`);
 }
 
 const hostedWorkflows = loadHostedWorkflows(root);
@@ -616,7 +597,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
   const { measuredDefault, shardSkew, evidence } = require('./shard-completeness.cjs');
   const { testMatch } = require('../../config/tooling/jest.config.unit.js');
   const files = fs.globSync(testMatch, { cwd: root }).map(file => file.split(path.sep).join('/'));
-  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/public-ci.yml').jobs.unit.strategy.matrix.shard, 'schedule');
+  const shards = matrixAxisValues(readHostedWorkflow('./.github/workflows/main.yml').jobs.unit.strategy.matrix.shard, 'schedule');
   const head = targetBase({});
   const { seconds } = require('../../config/ci/jest-unit-timings.json');
   assert.ok(Object.values(seconds).every(value => Number.isFinite(value) && value > 0));
@@ -630,7 +611,7 @@ for (const [file, { on, jobs }] of Object.entries(hostedWorkflows)) {
 }
 
 const { prLayout } = require('./shard-completeness.cjs');
-const publicJobs = readHostedWorkflow('./.github/workflows/public-ci.yml').jobs;
+const publicJobs = readHostedWorkflow('./.github/workflows/main.yml').jobs;
 for (const { job, output, legs } of Object.values(prLayout)) {
   const prShards = matrixAxisValues(publicJobs[job].strategy.matrix.shard, 'pull_request').map(String);
   for (const leg of new Set(legs)) {
@@ -639,25 +620,123 @@ for (const { job, output, legs } of Object.values(prLayout)) {
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit (1 consolidated PR leg), ui (2 shards), append-only (1), plus conditional database-build (1)
-// and database-pgtap (6 shards) on supabase/{migrations,functions} PRs.
-assert.equal(prAdmission.planned, 14);
-for (const event of ['workflow_dispatch', 'schedule']) {
-  const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
-  assert.equal(signing.planned, 2, event);
-  assert.deepEqual(signing.downstream, ['./.github/workflows/fieldops-android-detox.yml'], event);
+// Three workflows, one role each. A fourth file is a new role and needs a reviewed change here.
+assert.deepEqual(Object.keys(hostedWorkflows).sort(), [
+  './.github/workflows/ci-gate.yml', './.github/workflows/main.yml', './.github/workflows/scheduled-security-health.yml',
+]);
+// Main-only steps never run on a pull request, so a reference to a removed workflow would first fail after merge.
+{
+  const sources = fs.globSync(['.github/**/*.{yml,yaml}', 'scripts/{ci,ci-hosted,deploy}/**/*.{cjs,js,mjs,sh,py}'], { cwd: root })
+    .filter(file => !/(?:\.test\.|selfcheck\.cjs$)/.test(file));
+  assert.ok(sources.length > 100);
+  for (const file of sources) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    const names = [
+      ...[...text.matchAll(/\.github\/workflows\/([\w-]+)\.ya?ml(?!@['`]\))/g)].map(([, name]) => name),
+      ...[...text.matchAll(/\bworkflow\('([\w-]+)'\)/g)].map(([, name]) => name),
+    ];
+    for (const name of names) {
+      assert.ok(Object.hasOwn(hostedWorkflows, `./.github/workflows/${name}.yml`), `${file} reads a missing workflow: ${name}`);
+    }
+  }
 }
-const nightlyDispatch = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'workflow_dispatch', 'nightly.yml');
-assert.equal(nightlyDispatch.planned, 22);
-assert.deepEqual(nightlyDispatch.downstream, []);
-const nightlySchedule = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'schedule', 'nightly.yml');
-assert.equal(nightlySchedule.planned, 22);
-assert.deepEqual(nightlySchedule.downstream, []);
-assert.deepEqual(prAdmission.reserve, {
-  './.github/workflows/codeql.yml': 2,
-  './.github/workflows/main.yml': 22,
-  './.github/workflows/warm-ci-npm-cache.yml': 2,
-});
+const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
+const mainWorkflow = readHostedWorkflow('./.github/workflows/main.yml');
+const scheduledWorkflow = readHostedWorkflow('./.github/workflows/scheduled-security-health.yml');
+assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
+assert.deepEqual(workflowEvents(mainWorkflow.on).sort(), ['push', 'schedule', 'workflow_dispatch']);
+assert.deepEqual(workflowEvents(scheduledWorkflow.on).sort(), ['schedule', 'workflow_dispatch']);
+for (const [file, { permissions, jobs }] of Object.entries(hostedWorkflows)) {
+  assert.deepEqual(permissions, { contents: 'read' }, file);
+  for (const [id, job] of Object.entries(jobs)) assert.equal(job.uses, undefined, file + ' calls a reusable workflow in ' + id);
+}
+// Every job after admission names its lanes. Without one a job would run for every event and operation.
+for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
+  const { admit, ...others } = jobs;
+  assert.equal(admit.if, undefined);
+  assert.deepEqual(admit.permissions, {});
+  for (const [id, job] of Object.entries(others)) {
+    assert.ok([].concat(job.needs).includes('admit') && /needs\.admit\.outputs\.lane == '/.test(job.if), 'Job without a lane: ' + id);
+  }
+}
+// GitHub skips a job when any ancestor was skipped, unless its condition calls a status function. Suites always skip some
+// legs, so every later job in the train must check its own results.
+{
+  const { jobs } = mainWorkflow;
+  const afterSuites = id => id === 'main-gate' || [].concat(jobs[id].needs ?? []).some(afterSuites);
+  for (const id of Object.keys(jobs).filter(afterSuites)) {
+    assert.match(jobs[id].if, /!cancelled\(\)|always\(\)/, 'Skipped suite legs would skip ' + id);
+  }
+}
+assert.equal(prAdmission.planned, 1);
+assert.equal(Object.keys(ciGateWorkflow.jobs).length, 1);
+assert.equal(ciGateWorkflow.jobs['ci-gate'].name, 'ci-gate');
+const requiredCheck = ciGateWorkflow.jobs['ci-gate'].name;
+for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
+  for (const [id, { name = id }] of Object.entries(jobs)) {
+    assert.ok(!name.includes("'" + requiredCheck + "'") && name !== requiredCheck, id + ' reuses the required pull request check name');
+  }
+}
+{
+  const steps = ciGateWorkflow.jobs['ci-gate'].steps;
+  const find = name => {
+    const index = steps.findIndex(step => step.name === name);
+    assert.ok(index >= 0, 'Missing pull request gate step: ' + name);
+    return { ...steps[index], index };
+  };
+  const plan = steps.find(step => step.id === 'plan');
+  assert.match(plan.run, /^for file in changes\.cjs workspace-tia\.cjs gate-units\.cjs; do$/m);
+  assert.match(plan.run, /git show "\$base:scripts\/ci-hosted\/\$file"/, 'The plan must use the base selector');
+  const units = find('Run pure in-memory unit tests');
+  assert.equal(units.if, "steps.plan.outputs.mode != 'skip'");
+  assert.match(units.run, /^jest_args=\(--maxWorkers=2\)$/m);
+  assert.match(units.run, /^ {2}full\) jest_args\+=\("--testPathIgnorePatterns=tests\/unit\/e2e\|tests\/unit\/ops\/\.\*\\\\\.postgres\\\\\.test\\\\\.js"\) ;;$/m);
+  assert.match(units.run, /jest_args\+=\(--runTestsByPath "\$\{selected\[@\]\}"\) ;;$/m);
+  // The suites fail without these fixtures, and the Edge mirrors must exist before Jest starts.
+  assert.match(find('Prepare the Edge unit fixtures').run, /^npm run edge:sync-shared$/m);
+  assert.ok(find('Prepare the Edge unit fixtures').index < units.index);
+  for (const name of ['Require append-only migrations', 'Review dependency changes', 'Check test budgets', 'Check formatting',
+    'Run source and frontend lint', 'Typecheck frontend applications']) {
+    assert.equal(find(name).if, undefined, name + ' must run on every pull request');
+  }
+  assert.equal(find('Check workflow and CI contracts').if, "steps.plan.outputs.contracts == 'true'");
+}
+{
+  const { planUnits } = require('./gate-units.cjs');
+  const tia = (tests, extra = {}) => () => ({ unit: true, tia_mode: 'tia', affected_unit_tests: tests, ...extra });
+  const refuse = () => assert.fail('CI-only changes must not reach the import graph');
+  const outcome = (files, select) => { const { mode, tests, contracts } = planUnits(files, { select }); return { mode, tests, contracts }; };
+  for (const files of [['.github/workflows/main.yml'], ['config/ci/deploy-surfaces.json', 'DELIVERY.md'], []]) {
+    const plan = planUnits(files, { select: refuse });
+    assert.equal(plan.mode, 'skip', files.join());
+    assert.match(plan.reason, /^Only workflow, CI configuration or documentation files changed\.$/);
+  }
+  // CI files never hide a source change that ships with them.
+  let seen;
+  const mixed = planUnits(['.github/workflows/main.yml', 'scripts/deploy/apply-guard.cjs'], {
+    select: files => { seen = files; return tia('tests/unit/ops/a.test.js')(); },
+  });
+  assert.deepEqual([seen, mixed.mode, mixed.tests, mixed.contracts],
+    [['scripts/deploy/apply-guard.cjs'], 'selected', ['tests/unit/ops/a.test.js'], true]);
+  assert.deepEqual(outcome(['tests/unit/ops/release-workflow.test.js'], refuse), {
+    mode: 'selected', tests: ['tests/unit/ops/release-workflow.test.js'], contracts: false,
+  });
+  assert.equal(planUnits(['tests/unit/ops/missing.test.js', 'scripts/deploy/apply-guard.cjs'], {
+    select: () => tia('tests/unit/ops/a.test.js')(), root: '/tmp/does-not-exist',
+  }).mode, 'full');
+  for (const file of ['package-lock.json', 'tsconfig.json', '.nvmrc', 'config/edge/functions.json', 'config/tooling/jest.shared.js',
+    'packages/ui/src/synthetic.ts', 'scripts/deploy/require-ci-gate.sh', 'unknown/path.ts']) {
+    assert.equal(planUnits([file]).mode, 'full', file);
+  }
+  assert.equal(planUnits(['scripts/ci-hosted/changes.cjs']).mode, 'skip');
+  const source = ['apps/portal/app/page.tsx'];
+  assert.deepEqual(outcome(undefined, refuse), { mode: 'full', tests: [], contracts: true });
+  assert.equal(outcome(source, tia('', { tia_mode: 'full' })).mode, 'full');
+  assert.equal(outcome(source, tia('', { unit: undefined })).mode, 'full');
+  assert.match(planUnits(source, { select: tia('') }).reason, /No unit test imports: apps\/portal\/app\/page\.tsx/);
+  assert.deepEqual(outcome(source, tia('tests/unit/e2e/x.test.ts,tests/unit/a.test.ts')).tests, ['tests/unit/a.test.ts']);
+}
+assert.deepEqual(prAdmission.reserve, { './.github/workflows/main.yml': 21 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
   /No workflow matches the requested event/);
 
@@ -679,25 +758,14 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
   if (mainPush) assert.ok(Object.hasOwn(prAdmission.reserve, file), 'Main push workflow missing from the runner reserve: ' + file);
 }
 
-const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-// Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin (6 light + 7 conditional DB jobs).
-for (const [event, expected, pin] of [
-  ['pull_request', 13, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
-]) {
-  assert.equal(policyPinAllowance(ciJobs, event, readHostedWorkflow, policyPin.file), pin, event);
-  assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow) - pin, expected, event);
-}
-for (const file of ['supabase/migrations/20260101000000_test.sql', 'supabase/functions/api-caller/index.ts']) {
-  assert.equal(selectDatabase([file], 'pull_request'), true, file);
-}
-for (const file of ['apps/console/app/page.tsx', 'DELIVERY.md', 'tests/unit/synthetic.test.js', 'supabase/config.toml']) {
-  assert.equal(selectDatabase([file], 'pull_request'), false, file);
-}
-assert.equal(selectDatabase([], 'pull_request'), false);
-assert.equal(selectDatabase(undefined, 'pull_request'), true);
-for (const event of ['push', 'schedule', 'workflow_dispatch', 'workflow_call']) {
-  assert.equal(selectDatabase(['DELIVERY.md'], event), true, event);
-}
+assert.ok(isPolicyPin(mainWorkflow.jobs[policyPin.id], mainWorkflow), 'The policy pin differs from its reviewed definition');
+// Lanes are exclusive, so only the jobs of one lane share a runner wave.
+const laneJobs = {
+  train: { if: "${{ (needs.admit.outputs.lane == 'train' || needs.admit.outputs.lane == 'nightly') && !cancelled() }}" },
+  staging: { if: "needs.admit.outputs.lane == 'staging'" },
+  either: { if: "${{ needs.admit.outputs.lane == 'staging' || needs.admit.outputs.lane == 'nightly' }}" },
+};
+for (const event of ['push', 'workflow_dispatch']) assert.equal(countHostedJobs(laneJobs, event), 2, event);
 // A leading negated input guard skips its job only in the dispatch case that sets the input.
 const inputToggle = {
   regenerate: { if: "github.event_name == 'workflow_dispatch' && inputs.flag" },
@@ -736,21 +804,10 @@ assert.doesNotThrow(() => checkHostedJobLimit(syntheticNightlyJobs, 'workflow_di
 assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {} }, 'schedule', readSyntheticNightlyCall),
   /schedule can select 23 hosted CI jobs \(limit 22\)/);
 
-// The policy pin allowance covers one exact job in public CI only. Any other extra job, workflow or changed pin is refused.
+// Any change to the reviewed pin is refused.
 {
-  const pin = ciJobs[policyPin.id];
+  const pin = mainWorkflow.jobs[policyPin.id];
   const [step] = pin.steps;
-  const counted = Object.fromEntries(Array.from({ length: hostedJobLimit }, (_, index) => ['job' + index, { needs: [policyPin.id] }]));
-  const pinned = { [policyPin.id]: pin, ...counted };
-  const publicCi = readHostedWorkflow(policyPin.file);
-  const check = (jobs, file = policyPin.file, event = 'workflow_dispatch', workflow = publicCi) => () =>
-    checkHostedJobLimit(jobs, event, name => (name === policyPin.file ? workflow : readHostedWorkflow(name)), file);
-  // No allowance applies when the file follows the limit directly.
-  const refused = count => new RegExp(`workflow_dispatch can select ${count} hosted CI jobs \\(limit 22\\) in `);
-  assert.doesNotThrow(check(pinned));
-  assert.doesNotThrow(check(pinned, policyPin.file, 'schedule'));
-  assert.throws(check({ ...pinned, extra: { needs: [policyPin.id] } }), /can select 23 hosted CI jobs \(limit 22\) besides the policy pin/);
-  assert.throws(check(pinned, './.github/workflows/other.yml'), refused(23));
   // Each script change must alter the text it names, so a stale substring cannot pass vacuously.
   const script = (from, to) => {
     assert.ok(step.run.includes(from), from);
@@ -759,8 +816,8 @@ assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {}
   const withStep = changes => ({ ...pin, steps: [{ ...step, ...changes }] });
   const variants = {
     renamed: { ...pin, name: 'Another pin' },
-    pull_request: { ...pin, if: '${{ !cancelled() }}' },
-    always: { ...pin, if: "${{ github.event_name != 'pull_request' && always() }}" },
+    every_lane: { ...pin, if: '${{ !cancelled() }}' },
+    always: { ...pin, if: pin.if.replace('!cancelled()', 'always()') },
     matrix: { ...pin, strategy: { matrix: { shard: [1, 2] } } },
     dependent: { ...pin, needs: ['job0'] },
     permissions: { ...pin, permissions: { contents: 'write' } },
@@ -793,28 +850,19 @@ assert.throws(() => checkHostedJobLimit({ ...syntheticNightlyJobs, rehearsal: {}
     ignored_failure: script('printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT"', 'printf \'base=%s\\n\' "$base" >> "$GITHUB_OUTPUT" || true'),
     extra_shell_work: script('fail() {', 'npm ci\nfail() {'),
   };
-  for (const [variant, job] of Object.entries(variants)) {
-    const jobs = { ...pinned, [policyPin.id]: job };
-    if (variant === 'dependent') jobs.job0 = {};
-    assert.equal(policyPinAllowance(jobs, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 0, variant);
-    assert.throws(check(jobs), refused(variant === 'matrix' ? 24 : 23), variant);
-  }
+  for (const [variant, job] of Object.entries(variants)) assert.equal(isPolicyPin(job, mainWorkflow), false, variant);
   // The pin also inherits the workflow's token permissions, default shell and environment.
   for (const [variant, workflow] of Object.entries({
-    workflow_shell: { ...publicCi, defaults: { run: { shell: 'bash -c "npm ci; bash {0}"' } } },
-    workflow_startup: { ...publicCi, env: { ...publicCi.env, BASH_ENV: '/tmp/startup' } },
-    workflow_options: { ...publicCi, env: { ...publicCi.env, SHELLOPTS: 'xtrace' } },
-    workflow_git_config: { ...publicCi, env: { ...publicCi.env, GIT_CONFIG_GLOBAL: '/tmp/gitconfig' } },
-    workflow_path: { ...publicCi, env: { ...publicCi.env, PATH: '/tmp/bin' } },
-    workflow_write_access: { ...publicCi, permissions: { contents: 'write' } },
-    workflow_default_access: Object.fromEntries(Object.entries(publicCi).filter(([key]) => key !== 'permissions')),
+    workflow_shell: { ...mainWorkflow, defaults: { run: { shell: 'bash -c "npm ci; bash {0}"' } } },
+    workflow_startup: { ...mainWorkflow, env: { ...mainWorkflow.env, BASH_ENV: '/tmp/startup' } },
+    workflow_options: { ...mainWorkflow, env: { ...mainWorkflow.env, SHELLOPTS: 'xtrace' } },
+    workflow_git_config: { ...mainWorkflow, env: { ...mainWorkflow.env, GIT_CONFIG_GLOBAL: '/tmp/gitconfig' } },
+    workflow_path: { ...mainWorkflow, env: { ...mainWorkflow.env, PATH: '/tmp/bin' } },
+    workflow_write_access: { ...mainWorkflow, permissions: { contents: 'write' } },
+    workflow_default_access: Object.fromEntries(Object.entries(mainWorkflow).filter(([key]) => key !== 'permissions')),
   })) {
-    assert.throws(check(pinned, policyPin.file, 'workflow_dispatch', workflow), refused(23), variant);
+    assert.equal(isPolicyPin(pin, workflow), false, variant);
   }
-  // A pin that shares the peak runner wave with the counted jobs would raise peak concurrency.
-  const parallel = { [policyPin.id]: pin, ...Object.fromEntries(Object.keys(counted).map(id => [id, {}])) };
-  assert.throws(check(parallel), refused(23));
-  assert.equal(policyPinAllowance(pinned, 'workflow_dispatch', readHostedWorkflow, policyPin.file), 1);
 }
 
 // A choice input in a disjunction keeps mutually exclusive database builds from both counting.
@@ -893,11 +941,13 @@ for (const file of [
 
 const workflow = "name: synthetic\nenv:\n  NPM_CONFIG_IGNORE_SCRIPTS: 'true'\njobs: {}\n";
 const workflowPath = '.github/workflows/synthetic.yml';
-const publicWorkflow = ['.github/workflows/public-ci.yml', workflow];
-assert.doesNotThrow(() => enforceWorkflowInventory(new Map([publicWorkflow])));
-assert.doesNotThrow(() => enforceWorkflowInventory(new Map([publicWorkflow, [workflowPath, workflow]])));
+const requiredWorkflows = ['ci-gate', 'main', 'scheduled-security-health'].map(name => [`.github/workflows/${name}.yml`, workflow]);
+assert.doesNotThrow(() => enforceWorkflowInventory(new Map(requiredWorkflows)));
+for (const [name] of requiredWorkflows) {
+  assert.throws(() => enforceWorkflowInventory(new Map(requiredWorkflows.filter(([file]) => file !== name))), /missing/);
+}
 assert.throws(() => enforceWorkflowInventory(new Map([[workflowPath, workflow]])), /missing/);
-assert.throws(() => enforceWorkflowInventory(new Map([publicWorkflow, ['.github/workflows/nested/extra.yml', workflow]])), /directly/);
+assert.throws(() => enforceWorkflowInventory(new Map([...requiredWorkflows, ['.github/workflows/nested/extra.yml', workflow]])), /directly/);
 assert.equal(workflowIgnore(workflow), true);
 assert.equal(workflowIgnore("jobs:\n  x:\n    env:\n      NPM_CONFIG_IGNORE_SCRIPTS: 'true'"), false);
 for (const command of ['npm ci', 'npm install x', 'pnpm add x', 'yarn install', 'npm rebuild', 'pip install x']) assert.notEqual(installCommand(command), null);

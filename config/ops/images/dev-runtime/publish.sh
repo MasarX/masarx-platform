@@ -64,13 +64,11 @@ verify_edge_images() {
   done <<<"$entries"
 }
 
-protected_nightly() {
+protected_main_train() {
   [[ ${GITHUB_REPOSITORY:-} == MasarX/masarx-platform &&
      ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
-     ( ( ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/nightly.yml@$GITHUB_REF" &&
-         ( ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ) ||
-       ( ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/main.yml@$GITHUB_REF" &&
-         ( ${GITHUB_EVENT_NAME:-} == push || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ) ) ]]
+     ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/main.yml@$GITHUB_REF" &&
+     ( ${GITHUB_EVENT_NAME:-} == push || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ]]
 }
 
 buildkit_cache_args() {
@@ -79,7 +77,7 @@ buildkit_cache_args() {
     return 0
   fi
   printf '%s\n' --cache-from "type=registry,ref=${image}:buildcache"
-  if protected_nightly; then
+  if protected_main_train; then
     printf '%s\n' --cache-to "type=registry,ref=${image}:buildcache,mode=max"
   fi
 }
@@ -91,7 +89,7 @@ registry=ghcr.io/masarx
 builder=masarx-dev-runtime-builder
 products=(console console-v2 portal landing migrate)
 
-protected_nightly
+protected_main_train
 [[ "$sha" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$sha" &&
    ${GATE_ATTEMPT:-} == "${GITHUB_RUN_ATTEMPT:?}" && "$(uname -m)" == x86_64 ]]
 verify_edge_images "$here/edge-images.json"

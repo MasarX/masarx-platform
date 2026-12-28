@@ -8,8 +8,8 @@ const { loadRegistry, planDeploy } = require('../../../scripts/edge/functions-re
 
 const root = path.resolve(__dirname, '../../..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-const workflow = yaml.parse(read('.github/workflows/dev-outbound-probe.yml'));
-const deploy = yaml.parse(read('.github/workflows/deploy.yml'));
+const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+const deploy = yaml.parse(read('.github/workflows/main.yml'));
 const targetName = 'outbound-probe-ack';
 const scriptName = 'scripts/deploy/dev-outbound-probe.sh';
 const fixtureRef = 'abcdefghijklmnopqrst';
@@ -25,16 +25,12 @@ const output = (metrics, stage = 'complete') => 'probe_setup_stage=' + stage + '
   metrics.split('|').map((value, i) => metricNames[i] + '=' + (value || 'null') + '\n').join('');
 
 test('dispatch requires dev and main and shares the database apply concurrency group', () => {
-  expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-  expect(workflow.on.workflow_dispatch.inputs).toMatchObject({
-    environment: { type: 'choice', required: true, options: ['dev'] },
-    probe_count: { type: 'number', default: 20 },
-  });
-  expect(workflow.permissions).toEqual({ contents: 'read' });
-  const job = workflow.jobs.probe;
-  expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
+  expect(workflow.on.workflow_dispatch.inputs.probe_count).toMatchObject({ type: 'number', default: 20 });
+  const job = workflow.jobs['dev-outbound-probe'];
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-outbound-probe'");
+  expect(job.steps[1].env.DEPLOY_ENV).toBe('dev');
   expect(job.environment).toBe('dev');
-  expect(job.concurrency).toEqual(deploy.jobs.database.concurrency);
+  expect(job.concurrency).toEqual({ group: deploy.jobs.database.concurrency.group, 'cancel-in-progress': false });
   expect(job.steps[0]).toEqual({
     uses: expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     with: { ref: '${{ github.sha }}', 'persist-credentials': false },
@@ -52,8 +48,8 @@ test('only the DEV deployment plan contains the credential-free acknowledgement'
   for (const environment of ['stg', 'prod', undefined]) {
     expect(Object.values(planDeploy(registry, environment)).flat().map(({ name }) => name)).not.toContain(targetName);
   }
-  const materialize = deploy.jobs.database.steps.find(step => step.name === 'Materialize the verified immutable Edge build');
-  expect(materialize.run).toContain('release-build.cjs materialize');
+  const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare Edge deployment inventory from the verified bundle');
+  expect(prepare.run).toContain('functionsForDeploy(functions, process.env.DEPLOY_ENV)');
 });
 
 function runProbe(env = {}) {

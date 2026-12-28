@@ -1,0 +1,165 @@
+name: ci-gate
+
+'on':
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gate-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+  NX_DAEMON: 'false'
+  NX_SKIP_NX_CACHE: 'true'
+  NX_NO_CLOUD: 'true'
+
+jobs:
+  ci-gate:
+    name: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the pull request merge revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin the merge base and plan the unit tests with its selector
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          selector_dir="$RUNNER_TEMP/ci-gate-selector"
+          mkdir -p "$selector_dir"
+          for file in changes.cjs workspace-tia.cjs gate-units.cjs; do
+            entry=$(git ls-tree "$base" -- "scripts/ci-hosted/$file")
+            if [[ "$entry" == '100644 blob '* ]]; then
+              git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"
+            elif [[ -z "$entry" && "$file" == gate-units.cjs ]]; then
+              # Only a base older than this plan lacks it.
+              cp "scripts/ci-hosted/$file" "$selector_dir/$file"
+            else
+              echo "::error::Missing plain base selector scripts/ci-hosted/$file"
+              exit 1
+            fi
+            [[ -s "$selector_dir/$file" ]]
+          done
+          # The merge checkout's first parent is the trusted target-policy base.
+          # Diffing it against the merge revision yields only the PR change set.
+          node "$selector_dir/gate-units.cjs" "$base" "$RUNNER_TEMP/unit-tests.txt"
+
+      - name: Load the trusted append-only migration guard
+        id: migration-guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ steps.plan.outputs.base }}"
+          guard_dir="$RUNNER_TEMP/guards/scripts/ci-hosted"
+          mkdir -p "$guard_dir"
+          for file in base-guard.cjs target-policy.cjs migrations.cjs migration-functions.cjs sql-lexer.cjs; do
+            path="scripts/ci-hosted/$file"
+            [[ "$(git ls-tree "$base" -- "$path")" == '100644 blob '* ]] || {
+              echo "::error::Missing plain trusted migration guard $path"
+              exit 1
+            }
+            git show "$base:$path" > "$guard_dir/$file"
+            [[ -s "$guard_dir/$file" ]]
+          done
+          printf 'dir=%s\n' "$guard_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Require append-only migrations
+        run: |
+          set -euo pipefail
+          result=0
+          node "${{ steps.migration-guard.outputs.dir }}/base-guard.cjs" migrations.cjs "${{ steps.plan.outputs.base }}" || result=$?
+          if ! git diff --quiet "${{ steps.plan.outputs.base }}" HEAD -- scripts/ci-hosted/migrations.cjs; then
+            node scripts/ci-hosted/migrations.cjs "${{ steps.plan.outputs.base }}"
+          fi
+          exit "$result"
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+        with:
+          fail-on-severity: high
+
+      - name: Set up the locked Node.js toolchain
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install locked workspace dependencies once
+        # Restores the main cache and never saves one from a pull request.
+        uses: ./.github/actions/ci-workspace-dependencies
+
+      - name: Check workflow and CI contracts
+        if: steps.plan.outputs.contracts == 'true'
+        run: |
+          npm run lint:ci:action-pins
+          npm run lint:workflow-bindings
+          node scripts/ci-hosted/install-policy.cjs
+          node scripts/ci-hosted/selfcheck.cjs
+          node scripts/ci-hosted/deploy-branch-refs.cjs
+
+      # Budgets pin exact lines in test files, so any test edit can move them.
+      - name: Check test budgets
+        run: node scripts/ci-hosted/test-budgets.cjs
+
+      - name: Check formatting
+        run: node scripts/ci-hosted/tasks.cjs source --base "${{ steps.plan.outputs.base }}" --head HEAD
+
+      - name: Run source and frontend lint
+        run: |
+          npm run lint:source
+          npm run lint:frontend
+
+      - name: Typecheck frontend applications
+        run: npm run typecheck:frontend
+
+      # The unit suites need the same fixtures and isolated environment as the full suite in main.yml.
+      - name: Install pinned Deno for the Edge unit suites
+        if: steps.plan.outputs.mode != 'skip'
+        uses: ./.github/actions/pinned-deno
+
+      - name: Prepare the Edge unit fixtures
+        if: steps.plan.outputs.mode != 'skip'
+        run: |
+          bash scripts/edge/prepare-frozen-lock-fixture.sh
+          # NPM_CONFIG_IGNORE_SCRIPTS also disables pretest:unit, which creates these mirrors.
+          npm run edge:sync-shared
+
+      - name: Run pure in-memory unit tests
+        if: steps.plan.outputs.mode != 'skip'
+        shell: bash
+        env:
+          UNIT_MODE: ${{ steps.plan.outputs.mode }}
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
+          JEST_RETRY_TIMES: '0'
+          ENV_FILE: /dev/null
+          ENV_FILE_APPEND: '0'
+          ENV_FILE_OVERRIDE: '0'
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+        run: |
+          set -euo pipefail
+          jest_args=(--maxWorkers=2)
+          case "$UNIT_MODE" in
+            full) jest_args+=("--testPathIgnorePatterns=tests/unit/e2e|tests/unit/ops/.*\\.postgres\\.test\\.js") ;;
+            selected)
+              mapfile -t selected < "$RUNNER_TEMP/unit-tests.txt"
+              ((${#selected[@]} > 0)) || { echo '::error::The plan selected no unit tests.'; exit 1; }
+              for file in "${selected[@]}"; do
+                [[ -f "$file" ]] || { echo "::error::Selected unit test is missing: $file"; exit 1; }
+              done
+              jest_args+=(--runTestsByPath "${selected[@]}") ;;
+            *) echo "::error::Unknown unit test plan: $UNIT_MODE"; exit 1 ;;
+          esac
+          npm run test:unit -- "${jest_args[@]}"

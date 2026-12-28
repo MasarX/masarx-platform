@@ -10,7 +10,7 @@ const env = {
   GITHUB_RUN_ATTEMPT: '1',
   GITHUB_REF: tag,
   GITHUB_REPOSITORY: 'fixture/repo',
-  GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/deploy-stg.yml@' + tag,
+  GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/main.yml@' + tag,
   DEPLOY_TARGET_ENV: 'stg',
   SUPABASE_PROJECT_REF: ref,
   SUPABASE_ACCESS_TOKEN: 'token-fixture',
@@ -28,6 +28,15 @@ test('binds a staging candidate to the independently marked Supabase project', a
     'https://api.supabase.com/v1/projects/' + ref + '/secrets',
     expect.objectContaining({ redirect: 'error' }),
   );
+});
+
+test('accepts a main-train push from the consolidated workflow', async () => {
+  const request = jest.fn(async () => Response.json([marker('stg')]));
+  await expect(stagingTarget({
+    ...env,
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/main.yml@refs/heads/main',
+  }, { request })).resolves.toMatchObject({ binding: digest(ref) });
 });
 
 test.each([

@@ -6,7 +6,7 @@ const yaml = require('yaml');
 
 const dir = path.resolve(__dirname, '../../../.github/actions/ci-timing');
 const action = yaml.parse(fs.readFileSync(path.join(dir, 'action.yml'), 'utf8'));
-const workflow = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
+const workflow = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 
 test('the timing action registers an always-running post and the Jest workflow marks each phase', () => {
   expect(action.runs).toEqual(expect.objectContaining({

@@ -78,7 +78,7 @@ const { provenanceMatches, verifyPartitions } = require('./shard-completeness.cj
 const { isReusedDatabaseArtifact } = require('./database-result.cjs');
 const context = {
   schema: 1, repo: 'example/project', base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),
-  tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
+  tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/main.yml@refs/pull/1/merge',
   workflow_sha: 'c'.repeat(40), run_id: '123', run_attempt: '1', producer_job: 'ci-gate', leg: '',
 };
 // GitHub always provides this in CI. Keep local contract fixtures explicit so

@@ -4,7 +4,7 @@ const path = require('node:path');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
 const tasks = fs.readFileSync(path.join(root, 'scripts/ci-hosted/tasks.cjs'), 'utf8');
 
 describe('Console V2 typecheck in CI', () => {

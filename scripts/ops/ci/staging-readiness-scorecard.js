@@ -10,13 +10,18 @@ const CANDIDATE_REF =
   /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-rc\.[1-9]\d*$/;
 const REQUIRED_FILES = [
   "DELIVERY.md",
-  ".github/workflows/deploy-stg.yml",
-  ".github/workflows/production-preflight.yml",
-  ".github/workflows/stg-backup.yml",
+  ".github/workflows/main.yml",
   "scripts/deploy/check-stg-env.cjs",
   "scripts/deploy/require-production-preflight.cjs",
   "scripts/deploy/stg-health.cjs",
   "scripts/deploy/stg-backup-restore.sh",
+];
+const REQUIRED_MAIN_WORKFLOW_JOBS = [
+  "stg-admit",
+  "stg-database",
+  "stg-rollback",
+  "stg-backup-restore",
+  "production-preflight",
 ];
 
 function requiredFileCheck(root) {
@@ -39,6 +44,19 @@ function requiredFileCheck(root) {
   }
   if (missing.length)
     return { status: "FAIL", detail: `missing=${missing.join(",")}` };
+  const mainWorkflow = fs.readFileSync(
+    path.join(root, ".github/workflows/main.yml"),
+    "utf8",
+  );
+  const missingJobs = REQUIRED_MAIN_WORKFLOW_JOBS.filter(
+    (job) => !new RegExp(`^  ${job}:`, "m").test(mainWorkflow),
+  );
+  if (missingJobs.length) {
+    return {
+      status: "FAIL",
+      detail: `missing_main_workflow_jobs=${missingJobs.join(",")}`,
+    };
+  }
   return { status: "PASS", detail: `files=${REQUIRED_FILES.length}` };
 }
 

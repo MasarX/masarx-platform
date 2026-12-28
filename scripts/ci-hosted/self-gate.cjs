@@ -16,6 +16,23 @@ const FAIL_CLOSED_OUTPUTS = Object.freeze({
   affected_console_v2_tests: '',
 });
 
+// Main pushes use the current trusted selector with the immediately preceding commit as their base.
+// Keep CI-only changes out of the pure unit lane. Their workflow and selector contracts still run in
+// the append-only checks, while a selector failure or any source change remains fail-closed.
+const CI_ONLY_PATHS = Object.freeze([
+  /^\.github\//,
+  /^config\/(?:ci|docs|qa)\//,
+  /^docs\/.+\.md$/,
+  /^[^/]+\.md$/,
+  /^(?:CODEOWNERS|LICENSE)$/,
+  /^scripts\/(?:ci-hosted|ops\/ci)\//,
+]);
+
+function isCiOnlyChange(files) {
+  return Array.isArray(files) && files.length > 0 && files.every(file =>
+    CI_ONLY_PATHS.some(pattern => pattern.test(file)));
+}
+
 function gitOutput(args, cwd) {
   return execFileSync('git', args, {
     cwd,
@@ -58,7 +75,8 @@ function evaluateSelfGate({
   alwaysOnTypecheck = true,
   withTia = false,
 } = {}) {
-  if (event !== 'pull_request') {
+  const selectivePush = event === 'push';
+  if (event !== 'pull_request' && !selectivePush) {
     return {
       base: '',
       ...FAIL_CLOSED_OUTPUTS,
@@ -75,10 +93,18 @@ function evaluateSelfGate({
     tempDir = fs.mkdtempSync(path.join(runnerTemp, 'self-gate-'));
     const changesPath = path.join(tempDir, 'changes.cjs');
     const tiaPath = path.join(tempDir, 'workspace-tia.cjs');
-    if (!extractBaseFile(base, 'scripts/ci-hosted/changes.cjs', changesPath, cwd)) {
-      return { base, ...FAIL_CLOSED_OUTPUTS, source: 'missing_base_changes' };
+    if (selectivePush) {
+      for (const file of ['changes.cjs', 'workspace-tia.cjs']) {
+        const sourcePath = path.join(cwd, 'scripts/ci-hosted', file);
+        if (!fs.existsSync(sourcePath)) return { base, ...FAIL_CLOSED_OUTPUTS, source: `missing_current_${file}` };
+        fs.copyFileSync(sourcePath, path.join(tempDir, file));
+      }
+    } else {
+      if (!extractBaseFile(base, 'scripts/ci-hosted/changes.cjs', changesPath, cwd)) {
+        return { base, ...FAIL_CLOSED_OUTPUTS, source: 'missing_base_changes' };
+      }
+      extractBaseFile(base, 'scripts/ci-hosted/workspace-tia.cjs', tiaPath, cwd);
     }
-    extractBaseFile(base, 'scripts/ci-hosted/workspace-tia.cjs', tiaPath, cwd);
 
     const selectorArgs = [changesPath, base, ...(withTia ? ['--with-tia'] : [])];
     const run = spawnSync(process.execPath, selectorArgs, {
@@ -100,7 +126,7 @@ function evaluateSelfGate({
       return { base, ...FAIL_CLOSED_OUTPUTS, source: 'invalid_selector_output' };
     }
 
-    return {
+    const selected = {
       base,
       unit: parsed.unit,
       ui: parsed.ui,
@@ -113,6 +139,22 @@ function evaluateSelfGate({
       affected_console_v2_tests: parsed.affected_console_v2_tests || '',
       source: 'trusted_base_selector',
     };
+    if (selectivePush) {
+      // Main pushes execute the full contract lanes. Workflow/config-only changes still
+      // exercise CI helpers, and production changes are never narrowed to a TIA subset.
+      return {
+        ...selected,
+        unit: 'true',
+        ui: 'true',
+        console_v2_vitest: 'true',
+        tia_mode: 'full',
+        affected_unit_tests: '',
+        affected_ui_tests: '',
+        affected_console_v2_tests: '',
+        source: 'trusted_current_selector_full_push',
+      };
+    }
+    return selected;
   } catch (err) {
     return {
       base,

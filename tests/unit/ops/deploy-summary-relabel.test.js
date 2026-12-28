@@ -4,20 +4,21 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const yaml = require('yaml');
 
-const workflow = yaml.parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-const { summary } = workflow.jobs;
-const guard = summary.steps.find(step => step.name === 'Guard deployment ref');
-const report = summary.steps.find(step => step.name === 'Report deployment URLs and outcomes');
+const workflow = yaml.parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
+const stepsOf = job => ['Guard deployment ref', 'Report deployment URLs and outcomes']
+  .map(name => job.steps.find(step => step.name === name));
 
-// DEV is a reusable call from Nightly full suite on main. Staging is called by the RC tag push.
-const dev = { environment: 'dev', event: 'workflow_dispatch', ref: 'refs/heads/main' };
-const staging = { environment: 'stg', event: 'push', ref: 'refs/tags/v1.2.3-rc.1' };
+// A main push deploys DEV and staging.
+const dev = { job: workflow.jobs.summary, environment: 'dev', event: 'push', ref: 'refs/heads/main' };
+const staging = { job: workflow.jobs['stg-summary'], environment: 'stg', event: 'push', ref: 'refs/heads/main' };
 
-function renderSummary({ environment, event, ref }, needs) {
-  // Supply the values GitHub resolves from inputs.environment and toJSON(needs).
-  expect(workflow.env.DEPLOY_ENV).toBe("${{ inputs.environment || 'dev' }}");
+function renderSummary({ job, environment, event, ref }, results) {
+  const [guard, report] = stepsOf(job);
+  const needs = { admit: { result: 'success', outputs: { lane: 'example' } }, ...results };
+  // Supply the values GitHub resolves from the job environment and toJSON(needs).
+  expect(job.env.DEPLOY_ENV).toBe(environment);
   expect(report.env.RESULTS).toBe('${{ toJSON(needs) }}');
-  expect(Object.keys(needs).sort()).toEqual([...summary.needs].sort());
+  expect(Object.keys(needs).sort()).toEqual([...job.needs].sort());
 
   const directory = mkdtempSync(join(tmpdir(), 'deploy-summary-'));
   const summaryFile = join(directory, 'summary.md');
@@ -27,7 +28,7 @@ function renderSummary({ environment, event, ref }, needs) {
       DEPLOY_ENV: environment,
       GITHUB_EVENT_NAME: event,
       GITHUB_REF: ref,
-      STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN,
+      STG_RELEASE_REF_PATTERN: job.env.STG_RELEASE_REF_PATTERN,
       GITHUB_STEP_SUMMARY: summaryFile,
       RESULTS: JSON.stringify(needs),
     };
@@ -55,20 +56,16 @@ const database = {
 };
 const columns = ['| Surface | Result | URL |', '| --- | --- | --- |'];
 
-test('renders the DEV heading and exact surface outcomes for a Nightly deploy on main', () => {
+test('renders the DEV heading and exact surface outcomes for a deploy on main', () => {
   const lines = renderSummary(dev, {
     database,
     'label-render-probe': success,
     console: { result: 'success', outputs: { preview_origin: 'https://console-preview.example.com' } },
     'console-v2': success,
-    'console-v2-stg': skipped,
     portal: { result: 'success', outputs: { preview_origin: 'https://portal-preview.example.com' } },
     landing: { result: 'success', outputs: { configured: 'false' } },
-    'landing-stg': skipped,
     ingress: { result: 'success', outputs: { url: 'https://ingress-dev.example.com' } },
     'api-caller-proof': success,
-    'signed-in-journeys': success,
-    'stg-release-journeys': skipped,
   });
 
   expect(lines).not.toContain('## Deploy stg');
@@ -80,50 +77,36 @@ test('renders the DEV heading and exact surface outcomes for a Nightly deploy on
     '| label-render-probe | success | ? |',
     '| console | success | See deploy log |',
     '| console-v2 | success | ? |',
-    '| console-v2-stg | skipped | ? |',
     '| portal | success | See deploy log |',
     '| landing | skipped: not configured | ? |',
-    '| landing-stg | skipped | ? |',
     '| ingress | success | https://ingress-dev.example.com |',
     '| api-caller-proof | success | ? |',
-    '| signed-in-journeys | success | ? |',
-    '| stg-release-journeys | skipped | ? |',
     '',
   ]);
 });
 
-test('renders the staging heading and exact surface outcomes for a candidate tag deploy', () => {
+test('renders the staging heading and exact surface outcomes for a main train', () => {
   const lines = renderSummary(staging, {
-    database,
-    'label-render-probe': skipped,
-    console: { result: 'success', outputs: { preview_origin: 'https://console-preview.example.com' } },
-    'console-v2': skipped,
+    'stg-database': database,
+    'stg-console': { result: 'success', outputs: { preview_origin: 'https://console-preview.example.com' } },
     'console-v2-stg': success,
-    portal: { result: 'success', outputs: { preview_origin: 'https://portal-preview.example.com' } },
-    landing: skipped,
+    'stg-portal': { result: 'success', outputs: { preview_origin: 'https://portal-preview.example.com' } },
     'landing-stg': { result: 'success', outputs: { url: 'https://landing-stg.example.com' } },
-    ingress: { result: 'success', outputs: { url: 'https://ingress-stg.example.com' } },
-    'api-caller-proof': skipped,
-    'signed-in-journeys': skipped,
+    'stg-ingress': { result: 'success', outputs: { url: 'https://ingress-stg.example.com' } },
     'stg-release-journeys': success,
   });
 
   expect(lines).not.toContain('## Deploy dev');
   expect(lines).toEqual([
     '## Deploy stg', '', ...columns,
-    '| database | success | ? |',
+    '| stg-database | success | ? |',
     '| Database apply | success | |',
     '| Edge publication | success | |',
-    '| label-render-probe | skipped | ? |',
-    '| console | success | See deploy log |',
-    '| console-v2 | skipped | ? |',
+    '| stg-console | success | See deploy log |',
     '| console-v2-stg | success | ? |',
-    '| portal | success | See deploy log |',
-    '| landing | skipped | ? |',
+    '| stg-portal | success | See deploy log |',
     '| landing-stg | success | https://landing-stg.example.com |',
-    '| ingress | success | https://ingress-stg.example.com |',
-    '| api-caller-proof | skipped | ? |',
-    '| signed-in-journeys | skipped | ? |',
+    '| stg-ingress | success | https://ingress-stg.example.com |',
     '| stg-release-journeys | success | ? |',
     '',
   ]);
@@ -133,14 +116,15 @@ test.each([
   ['superseded DEV', dev, { result: 'success', outputs: { configured: 'true', superseded: 'true' } }, 'skipped: superseded'],
   ['unconfigured staging', staging, { result: 'failure', outputs: { configured: 'false' } }, 'failure'],
 ])('reports the database outcome for %s', (_name, run, databaseResult, outcome) => {
-  const needs = Object.fromEntries(summary.needs.map(name => [name, skipped]));
-  needs.database = {
+  const needs = Object.fromEntries(run.job.needs.filter(name => name !== 'admit').map(name => [name, skipped]));
+  const databaseJob = run === dev ? 'database' : 'stg-database';
+  needs[databaseJob] = {
     result: databaseResult.result,
     outputs: { database_apply: 'unrecorded', edge_publication: 'skipped', ...databaseResult.outputs },
   };
   const lines = renderSummary(run, needs);
 
-  expect(lines.filter(line => line.startsWith('| database |'))).toEqual(['| database | ' + outcome + ' | ? |']);
+  expect(lines.filter(line => line.startsWith(`| ${databaseJob} |`))).toEqual([`| ${databaseJob} | ` + outcome + ' | ? |']);
   expect(lines).toContain('| Database apply | unrecorded | |');
   expect(lines).toContain('| Edge publication | skipped | |');
 });

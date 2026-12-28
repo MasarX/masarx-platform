@@ -9,12 +9,14 @@ const { parse } = require('yaml');
 const { evaluate } = require('../../../scripts/deploy/apply-guard.cjs');
 
 const root = resolve(__dirname, '../../..');
-const workflow = parse(readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8'));
-const staging = parse(readFileSync(resolve(root, '.github/workflows/deploy-stg.yml'), 'utf8'));
-const { database, summary } = workflow.jobs;
+const workflow = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
+const { database, summary, 'stg-summary': stgSummary } = workflow.jobs;
 const deploy = database.steps.find(step => step.id === 'deploy');
 const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
+const stagingJobs = { database: 'stg-database', console: 'stg-console', portal: 'stg-portal', landing: 'landing-stg', ingress: 'stg-ingress' };
+const surfaces = ['stg-database', 'stg-console', 'console-v2-stg', 'stg-portal', 'landing-stg', 'stg-ingress', 'stg-release-journeys', 'stg-summary'];
+const releasePattern = workflow.jobs['stg-database'].env.STG_RELEASE_REF_PATTERN;
 
 function runPython(step, env, directory) {
   const [, script] = step.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
@@ -25,48 +27,28 @@ function runPython(step, env, directory) {
   });
 }
 
-test('only an admitted numbered release candidate can enter the serialized staging lifecycle', () => {
-  expect(staging.on).toEqual({
-    workflow_dispatch: { inputs: { expected_sha: {
-      description: 'Full SHA for the selected main commit', type: 'string', required: true,
-    }, artifact_sha256: {
-      description: 'SHA-256 digest of the immutable main-train source artifact', type: 'string', required: true,
-    } } },
+test('staging lanes can enter the serialized lifecycle only after the bundle is verified', () => {
+  const { jobs } = workflow;
+  const staged = Object.entries(jobs).filter(([, job]) => (job.environment?.name ?? job.environment) === 'stg').map(([id]) => id);
+  expect(staged.sort()).toEqual(['stg-admit', 'stg-reset', 'stg-rollback', 'stg-backup-restore', 'stg-wipe', ...surfaces.filter(id => id !== 'stg-summary')].sort());
+  const ancestors = id => [].concat(jobs[id].needs ?? []).flatMap(need => [need, ...ancestors(need)]);
+  for (const id of [...staged, 'stg-summary', 'qualify-landing']) {
+    expect([...jobs[id].if.matchAll(/lane == '([\w-]+)'/g)].map(([, lane]) => lane)).toEqual(['train']);
+    expect(ancestors(id)).toContain('verify-stg-bundle');
+    expect(jobs[id].env?.DEPLOY_ENV ?? 'stg').toBe('stg');
+  }
+  expect(jobs['stg-admit'].steps.find(step => step.id === 'verify')).toMatchObject({
+    env: { GH_TOKEN: '${{ github.token }}' },
+    run: expect.stringContaining('bash scripts/deploy/require-ci-gate.sh'),
   });
-  expect(staging.permissions).toEqual({ contents: 'read' });
-  expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false });
-  const verifier = parse(readFileSync(resolve(root, '.github/workflows/verify-release-tag.yml'), 'utf8'));
-  const verify = staging.jobs.admit.steps.find(step => step.id === 'verify');
-  expect(verify).toMatchObject({
-    env: { GH_TOKEN: '${{ github.token }}', CANDIDATE_ONLY: 'true', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
-    run: 'bash scripts/deploy/verify-release-tag.sh',
+  expect(jobs['stg-admit'].permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
+  expect(jobs['stg-database']).toMatchObject({
+    needs: ['admit', 'stg-admit', 'stg-reset'],
+    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+    env: { STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}' },
   });
-  expect(verify.run).toBe(verifier.jobs.verify.steps.find(step => step.id === 'verify').run);
-  expect(staging.jobs.admit.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref)
-    .toBe('${{ inputs.expected_sha || github.sha }}');
-  expect(staging.jobs.admit.steps.find(step => step.id === 'artifact_verify')).toMatchObject({
-    env: { EXPECTED_ARTIFACT_SHA256: '${{ inputs.artifact_sha256 }}' },
-    run: expect.stringContaining('EXPECTED_ARTIFACT_SHA256'),
-  });
-  expect(staging.jobs.admit.steps.find(step => step.id === 'artifact_verify').run)
-    .toContain('((.build_run_id | type) == "number") and (.build_run_id > 0)');
-  expect(staging.jobs.admit.permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
-  expect(staging.jobs.deploy).toEqual({
-    needs: ['admit', 'reset'],
-    permissions: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
-    uses: './.github/workflows/deploy.yml',
-    with: {
-      environment: 'stg',
-      mode: 'deploy',
-      expected_sha: '${{ needs.admit.outputs.sha }}',
-      stg_database_binding: '${{ needs.admit.outputs.target }}',
-      artifact_run_id: '${{ needs.admit.outputs.artifact_run_id }}',
-      artifact_name: '${{ needs.admit.outputs.artifact_name }}',
-      artifact_sha256: '${{ needs.admit.outputs.artifact_sha256 }}',
-    },
-  });
-  expect(staging.jobs['qualify-landing']).toMatchObject({
-    needs: ['admit', 'deploy'],
+  expect(jobs['qualify-landing']).toMatchObject({
+    needs: ['admit', ...surfaces],
     permissions: { contents: 'read', attestations: 'write', 'id-token': 'write' },
   });
 });
@@ -80,40 +62,22 @@ test('manual staging dispatch validates the selected main commit instead of disp
 
 test('main produces one attested build bundle (apps, edge, images, mobile) and deploy jobs consume each immutable surface', () => {
   const main = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
-  const verifyRef = main.jobs['verify-ref'].steps.find(step => step.id === 'ref');
-  expect(verifyRef.run).toContain('git rev-list --first-parent HEAD | grep -Fx "$selected_sha"');
-  expect(verifyRef.run).toContain('"$selected_sha" != "$GITHUB_SHA"');
-
-  const build = main.jobs['build-artifact'];
-  expect(build.needs).toEqual(['verify-ref', 'verification', 'publish-dev-images', 'build-mobile']);
-  const buildRun = build.steps.find(step => step.id === 'metadata').run;
-  expect(buildRun).toContain('build-manifest.json');
-  expect(buildRun).toContain("const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge']");
-  expect(buildRun).toContain('const archive = `builds/${surface}.tar.gz`');
-  expect(buildRun).toContain('images_manifest_sha256');
-  expect(buildRun).toContain("archive: 'builds/fieldops.aab'");
-  expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json release-manifest.json build-manifest.json builds/*');
-  expect(buildRun).toContain('(cd \"$RUNNER_TEMP/release-inputs/mobile\" && sha256sum --check --strict --status SHA256SUMS)');
-  expect(buildRun).not.toContain('sha256sum --check --strict --status \"$RUNNER_TEMP/release-inputs/mobile/SHA256SUMS\"');
-  expect(buildRun).toContain('tar --sort=name --mtime=');
+  const build = main.jobs['build-bundle'];
+  expect(build.needs).toEqual(['admit', 'main-gate', 'build-container-image', 'android-sign']);
+  expect(build.if).toContain("needs.main-gate.result == 'success'");
+  const buildRun = build.steps.find(step => step.name === 'Create immutable source bundle').run;
+  expect(buildRun).toContain('$release/builds/$surface.tar.gz');
+  for (const surface of ['console-v2', 'landing', 'edge']) {
+    expect(buildRun).toContain(`builds/${surface}.tar.gz`);
+  }
+  expect(buildRun).toContain('masarx-release.tar.gz');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
+  expect(main.jobs['verify-dev-bundle'].needs).toEqual(['admit', 'build-bundle']);
+  expect(main.jobs['verify-stg-bundle'].needs).toEqual(['admit', 'build-bundle', 'verify-dev-bundle', 'dev-health']);
+  expect(main.jobs.database.needs).toEqual(['admit', 'verify-dev-bundle']);
+  expect(main.jobs['stg-admit'].needs).toEqual(['admit', 'verify-stg-bundle']);
 
-  expect(main.jobs['publish-dev-images']).toMatchObject({
-    uses: './.github/workflows/dev-container-images.yml',
-    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
-  });
-  expect(main.jobs['build-mobile']).toMatchObject({
-    uses: './.github/workflows/fieldops-android-ci.yml',
-    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
-  });
-  expect(main.jobs['promote-dev'].needs).toEqual([
-    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile',
-  ]);
-  expect(main.jobs['promote-stg'].needs).toEqual([
-    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile', 'promote-dev', 'stg_binding',
-  ]);
-
-  const dbMaterialize = database.steps.find(step => step.run?.includes('release-build.cjs materialize'));
+  const dbMaterialize = database.steps.find(step => step.name === 'Materialize the verified immutable release surface');
   expect(dbMaterialize.run).toContain(' edge');
   expect(JSON.stringify(database)).not.toMatch(/npm run edge:sync-shared|npm run edge:prepare-resource-import-exceljs|verify-frozen-lock\.cjs/);
   expect(database.steps.some(step => step.name === 'Check deployed Edge inventory')).toBe(true);
@@ -122,20 +86,19 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   for (const [jobName, surface] of [['console', 'console'], ['portal', 'portal'], ['console-v2', 'console-v2'], ['console-v2-stg', 'console-v2'], ['landing', 'landing']]) {
     const job = workflow.jobs[jobName];
     expect(job.steps.some(step => step.uses?.startsWith('actions/download-artifact@'))).toBe(true);
-    const materialize = job.steps.find(step => step.run?.includes('release-build.cjs materialize'));
+    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
     expect(materialize.run).toContain(surface);
-    expect(JSON.stringify(job)).not.toMatch(/vercel(?:\\.exe)?" build|npm run build:landing|console-v2-dev\.mjs build/);
+    expect(JSON.stringify(job)).not.toMatch(/vercel(?:\.exe)?" build|npm run build:landing|console-v2-dev\.mjs build/);
   }
 });
 
 test('validates replay inputs before recording the wipe obligation and before mutation', () => {
-  const { admit, reset } = staging.jobs;
-  expect(admit.needs).toBeUndefined();
+  const { 'stg-admit': admit, 'stg-reset': reset } = workflow.jobs;
+  expect(admit.needs).toEqual(['admit', 'verify-stg-bundle']);
   expect(admit.environment).toEqual({ name: 'stg', deployment: false });
-  expect(admit.steps.map(step => step.run).filter(Boolean)).toEqual([
-    'bash scripts/deploy/verify-release-tag.sh',
-    expect.stringContaining('actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA'),
-    expect.stringContaining('release-manifest.json'),
+  const runs = admit.steps.map(step => step.run).filter(Boolean);
+  expect(runs[0]).toContain('bash scripts/deploy/require-ci-gate.sh');
+  expect(runs.slice(1)).toEqual([
     'node scripts/deploy/apply-guard.cjs',
     'node scripts/deploy/stg-database.cjs bind',
     'bash scripts/deploy/stg-database.sh install',
@@ -148,15 +111,15 @@ test('validates replay inputs before recording the wipe obligation and before mu
     target: '${{ steps.target.outputs.binding }}',
     receipt: '${{ steps.receipt.outputs.id }}',
     baseline: '${{ steps.baseline.outputs.sha }}',
-    artifact_run_id: '${{ steps.artifact_run.outputs.run }}',
-    artifact_name: '${{ steps.artifact_verify.outputs.name }}',
-    artifact_sha256: '${{ steps.artifact_verify.outputs.sha256 }}',
+    digest: '${{ needs.verify-stg-bundle.outputs.digest }}',
+    bundle_run_id: '${{ needs.verify-stg-bundle.outputs.run_id }}',
+    bundle_name: '${{ needs.verify-stg-bundle.outputs.artifact_name }}',
   });
   expect(admit.permissions.deployments).toBe('write');
-  expect(reset.needs).toBe('admit');
+  expect(reset.needs).toEqual(['admit', 'stg-admit']);
   expect(reset.environment).toEqual(admit.environment);
   expect(reset.steps.find(step => step.env?.STG_BASELINE_SHA)).toMatchObject({
-    env: { STG_BASELINE_SHA: '${{ needs.admit.outputs.baseline }}' },
+    env: { STG_BASELINE_SHA: '${{ needs.stg-admit.outputs.baseline }}' },
     run: expect.stringContaining('bash scripts/deploy/stg-database.sh previous'),
   });
   expect(reset.steps.map(step => step.run).slice(-3)).toEqual([
@@ -164,27 +127,25 @@ test('validates replay inputs before recording the wipe obligation and before mu
     'bash scripts/deploy/stg-database.sh reset',
     'bash scripts/deploy/stg-database.sh replay',
   ]);
-  expect(deploy.env.STG_DATABASE_BINDING).toBe('${{ inputs.stg_database_binding }}');
+  expect(deploy.env.STG_DATABASE_BINDING).toBe('${{ env.STG_DATABASE_BINDING }}');
+  expect(database.env).not.toHaveProperty('STG_DATABASE_BINDING');
   expect(deploy.run).toContain('node scripts/deploy/stg-database.cjs verify');
   expect(deploy.run.indexOf('node scripts/deploy/stg-database.cjs verify')).toBeLessThan(deploy.run.indexOf('link --project-ref'));
   expect(deploy.run.indexOf('db push --linked --yes')).toBeLessThan(deploy.run.indexOf('functions deploy'));
 });
 
 test('runs backup after qualification and attempts wipe even when the reset runner publishes no outputs', () => {
-  const { admit, reset, wipe, 'backup-restore': backup } = staging.jobs;
-  expect(backup).toEqual({
-    needs: ['admit', 'qualify-landing'],
-    permissions: { actions: 'read', checks: 'read', contents: 'read' },
-    uses: './.github/workflows/stg-backup.yml',
-    with: { expected_sha: '${{ needs.admit.outputs.sha }}', stg_database_binding: '${{ needs.admit.outputs.target }}' },
-  });
+  const { 'stg-admit': admit, 'stg-reset': reset, 'stg-wipe': wipe, 'stg-backup-restore': backup } = workflow.jobs;
+  expect(backup.needs).toEqual(['admit', 'stg-admit', 'qualify-landing']);
+  expect(backup.steps.map(step => step.env?.EXPECTED_SHA).filter(Boolean)).toEqual(['${{ needs.stg-admit.outputs.sha }}']);
+  expect(backup.steps.map(step => step.env?.STG_DATABASE_BINDING).filter(Boolean)).toEqual(['${{ needs.stg-admit.outputs.target }}']);
   expect(reset.outputs).toBeUndefined();
-  expect(wipe.needs).toEqual(['admit', 'reset', 'deploy', 'qualify-landing', 'backup-restore']);
-  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.receipt != '' }}");
+  expect(wipe.needs).toEqual(['admit', 'stg-admit', 'stg-reset', ...surfaces, 'stg-rollback', 'qualify-landing', 'stg-backup-restore']);
+  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.lane == 'train' && needs.stg-admit.outputs.receipt != '' }}");
   expect(wipe.environment).toEqual(admit.environment);
   expect(wipe.steps.at(-2)).toMatchObject({
     if: "${{ always() && steps.link.outcome == 'success' }}",
-    env: { STG_DATABASE_BINDING: '${{ needs.admit.outputs.target }}', STG_CLEANUP_ID: '${{ needs.admit.outputs.receipt }}' },
+    env: { STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}', STG_CLEANUP_ID: '${{ needs.stg-admit.outputs.receipt }}' },
     run: 'bash scripts/deploy/stg-database.sh wipe',
   });
   expect(wipe.steps.at(-1)).toMatchObject({
@@ -197,59 +158,51 @@ test('runs backup after qualification and attempts wipe even when the reset runn
 test('requires signed-in and tracking journeys for staging and binds the Console V2 fixture', () => {
   const job = workflow.jobs['stg-release-journeys'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
-  expect(job.needs).toEqual(['console', 'console-v2-stg', 'portal', 'landing-stg', 'ingress']);
+  expect(job.needs).toEqual(['admit', 'stg-admit', 'stg-console', 'console-v2-stg', 'stg-portal', 'landing-stg', 'stg-ingress']);
   expect(job['continue-on-error']).toBeUndefined();
   expect(job.steps.at(-1)).toMatchObject({
     id: 'verify-journeys',
     env: {
-      EXPECTED_SHA: '${{ inputs.expected_sha }}',
-      STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
-      CONSOLE_PREVIEW_ORIGIN: '${{ needs.console.outputs.preview_origin }}',
-      PORTAL_PREVIEW_ORIGIN: '${{ needs.portal.outputs.preview_origin }}',
+      STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}',
+      CONSOLE_PREVIEW_ORIGIN: '${{ needs.stg-console.outputs.preview_origin }}',
+      PORTAL_PREVIEW_ORIGIN: '${{ needs.stg-portal.outputs.preview_origin }}',
       LANDING_URL: "${{ needs['landing-stg'].outputs.url }}",
     },
     run: 'node scripts/ci-hosted/stg-journeys.mjs',
   });
-  expect(summary.needs).toContain('stg-release-journeys');
+  expect(stgSummary.needs).toContain('stg-release-journeys');
   expect(job.outputs.staging_healthy).toBe("${{ steps.verify-journeys.outcome == 'success' }}");
   expect(workflow.jobs['console-v2-stg'].env).toMatchObject({
     NEXT_PUBLIC_SUPABASE_URL: '${{ vars.NEXT_PUBLIC_SUPABASE_URL }}',
-    STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
+    STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}',
   });
   expect(workflow.jobs['console-v2'].env).not.toHaveProperty('STG_DATABASE_BINDING');
 });
 
-test('reuses deploy jobs with a target environment and the release evidence permission', () => {
-  expect(workflow.on.workflow_call.inputs).toEqual({
-    environment: { type: 'string', required: true },
-    mode: { type: 'string', default: 'deploy' },
-    expected_sha: { type: 'string' },
-    stg_database_binding: { type: 'string' },
-    artifact_name: { type: 'string' },
-    artifact_sha256: { type: 'string' },
-    artifact_run_id: { type: 'string' },
-    continuous_stg: { type: 'boolean', default: false },
-  });
+test('staging repeats the exact DEV deploy steps in its own environment and lock', () => {
   expect(database.permissions.checks).toBe('read');
-  for (const name of deployJobs) {
-    const job = workflow.jobs[name];
-    expect(job.environment).toBe(name === 'landing' ? 'dev' : workflow.env.DEPLOY_ENV);
-    expect(job.concurrency).toEqual({
-      group: `deploy-${workflow.env.DEPLOY_ENV}-${name}`,
-      'cancel-in-progress': false,
-    });
-    expect(job.steps[0].run.startsWith(refGuard)).toBe(true);
-    expect(job.env.DEPLOY_TARGET_ENV).toBe('${{ vars.DEPLOY_TARGET_ENV }}');
-    expect(Object.keys(job.steps[0].env)).toEqual(['CONFIGURED']);
+  for (const [name, stagingName] of Object.entries(stagingJobs)) {
+    for (const [environment, id] of [['dev', name], ['stg', stagingName]]) {
+      const job = workflow.jobs[id];
+      expect(job.environment).toBe(environment);
+      expect(job.env.DEPLOY_ENV).toBe(environment);
+      expect(job.concurrency.group).toBe(id === 'database' ? 'dev-release' : `deploy-${environment}-${name}`);
+      expect(job.concurrency['cancel-in-progress']).toBe(false);
+      expect(job.steps[0].run.startsWith(refGuard)).toBe(true);
+      expect(job.env.DEPLOY_TARGET_ENV).toBe('${{ vars.DEPLOY_TARGET_ENV }}');
+      expect(Object.keys(job.steps[0].env)).toEqual(['CONFIGURED']);
+    }
+    expect(workflow.jobs[stagingName].steps).toEqual(workflow.jobs[name].steps);
   }
+  expect(stgSummary.steps.slice(0, 2)).toEqual(summary.steps);
 });
 
 test.each([
   ['dev', 'refs/heads/main', 0],
   ['dev', 'refs/tags/v0.2.0-rc.1', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 0],
-  ['stg', 'refs/tags/v10.21.32-rc.40', 0],
-  ['stg', 'refs/heads/main', 1],
+  ['stg', 'refs/heads/main', 0],
+  ['stg', 'refs/tags/v0.2.0-rc.1', 1],
+  ['stg', 'refs/tags/v10.21.32-rc.40', 1],
   ['stg', 'refs/heads/v0.2.0-rc.1', 1],
   ['stg', 'refs/tags/v00.2.0-rc.1', 1],
   ['stg', 'refs/tags/v0.2.0-rc.01', 1],
@@ -258,7 +211,7 @@ test.each([
   ['prod', 'refs/tags/v0.2.0-rc.1', 1],
 ])('deploy ref admission for %s and %s exits %i', (environment, ref, status) => {
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', refGuard], {
-    env: { ...process.env, DEPLOY_ENV: environment, GITHUB_REF: ref, STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN },
+    env: { ...process.env, DEPLOY_ENV: environment, GITHUB_REF: ref, STG_RELEASE_REF_PATTERN: releasePattern },
     encoding: 'utf8',
   });
   expect(result.error).toBeUndefined();
@@ -268,10 +221,10 @@ test.each([
 test.each([
   ['dev', 'refs/heads/main', '', 'true', 'true', 0],
   ['dev', 'refs/heads/main', '', 'false', 'false', 0],
-  ['stg', 'refs/tags/v0.2.0-rc.1', '', 'true', 'false', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'dev', 'true', 'false', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'true', 'true', 0],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'false', 'false', 1],
+  ['stg', 'refs/heads/main', '', 'true', 'false', 1],
+  ['stg', 'refs/heads/main', 'dev', 'true', 'false', 1],
+  ['stg', 'refs/heads/main', 'stg', 'true', 'true', 0],
+  ['stg', 'refs/heads/main', 'stg', 'false', 'false', 1],
 ])('deploy guard for %s on %s with target %j and credentials %s reports configured=%s and exits %i',
   (environment, ref, target, credentials, configured, status) => {
     const directory = mkdtempSync(join(tmpdir(), 'stg-deploy-guard-'));
@@ -288,7 +241,7 @@ test.each([
             GITHUB_JOB: name,
             GITHUB_OUTPUT: output,
             GITHUB_REF: ref,
-            STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN,
+            STG_RELEASE_REF_PATTERN: releasePattern,
           },
           encoding: 'utf8',
         });
@@ -306,7 +259,7 @@ test.each([
     }
   });
 
-test('DEV and staging consume the attested Landing build output', () => {
+test('DEV and staging consume the attested Landing build and publish the matching Edge secret', () => {
   const guard = database.steps.find(step => step.id === 'turnstile-config');
   expect(guard.env).toEqual({
     LANDING_TURNSTILE_SITE_KEY: '${{ vars.LANDING_TURNSTILE_SITE_KEY }}',
@@ -315,30 +268,18 @@ test('DEV and staging consume the attested Landing build output', () => {
   });
   expect(guard.if).toBeUndefined();
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
-
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
-    const download = job.steps.find(step => step.name === 'Download the immutable Landing build outputs');
-    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable Landing build');
-    expect(job.environment).toBe(name === 'landing' ? 'dev' : database.environment);
-    expect(job.needs).toContain('database');
-    expect(job.if).toContain("needs.database.result == 'success'");
-    expect(download).toMatchObject({
-      uses: expect.stringMatching(/^actions\/download-artifact@/),
-      with: { name: '${{ inputs.artifact_name }}', 'run-id': '${{ inputs.artifact_run_id || github.run_id }}' },
-    });
-    expect(materialize.run).toContain('release-build.cjs materialize');
-    expect(materialize.run).toContain('landing');
-    expect(job.steps.some(step => JSON.stringify(step).includes('npm run build:landing'))).toBe(false);
+    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(materialize.run).toContain('surface=landing');
+    expect(JSON.stringify(job)).not.toContain('npm run build:landing');
   }
-
   expect(deploy.env.MARKETING_TURNSTILE_SECRET_KEY).toBe('${{ secrets.MARKETING_TURNSTILE_SECRET_KEY }}');
   const writeSecret = `printf 'MARKETING_TURNSTILE_SECRET_KEY=%s\\n' "$MARKETING_TURNSTILE_SECRET_KEY" >> "$secret_file"`;
   const publish = deploy.run.match(/^"\$cli" secrets set .* --env-file "\$secret_file"$/gm);
   expect(publish).toHaveLength(1);
   expect(deploy.run.indexOf(writeSecret)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
   expect(deploy.run.indexOf(writeSecret)).toBeLessThan(deploy.run.indexOf(publish[0]));
-
   expect(deploy.env.MARKETING_IP_HASH_SALT).toBe('${{ secrets.MARKETING_IP_HASH_SALT }}');
   const writeSalt = `printf 'MARKETING_IP_HASH_SALT=%s\\n' "$MARKETING_IP_HASH_SALT" >> "$secret_file"`;
   expect(deploy.run.indexOf(writeSalt)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
@@ -390,8 +331,8 @@ test.each([
           DEPLOY_TARGET_ENV: target,
           GITHUB_JOB: 'console-v2-stg',
           GITHUB_OUTPUT: output,
-          GITHUB_REF: 'refs/tags/v0.2.0-rc.1',
-          STG_RELEASE_REF_PATTERN: workflow.env.STG_RELEASE_REF_PATTERN,
+          GITHUB_REF: 'refs/heads/main',
+          STG_RELEASE_REF_PATTERN: releasePattern,
         },
         encoding: 'utf8',
       });
@@ -576,18 +517,18 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(published.stderr).toBe('');
     expect(published.status).toBe(0);
     expect(readFileSync(output, 'utf8').trim()).toBe(`url=${origin}`);
-    expect(landing.needs).toBe('database');
-    expect(landing.if).toContain("inputs.environment != 'stg'");
-    expect(stagingLanding.needs).toEqual(['database', 'ingress']);
-    expect(stagingLanding.if).toContain("inputs.environment == 'stg'");
-    expect(stagingLanding.if).toContain("needs.ingress.result == 'success' && needs.ingress.outputs.configured == 'true'");
+    expect(landing.needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
+    expect(landing.if).toContain("needs.admit.outputs.lane == 'train'");
+    expect(stagingLanding.needs).toEqual(['admit', 'stg-admit', 'stg-database', 'stg-ingress']);
+    expect(stagingLanding.if).toContain("needs.admit.outputs.lane == 'train'");
+    expect(stagingLanding.if).toContain("needs.stg-ingress.result == 'success' && needs.stg-ingress.outputs.configured == 'true'");
     expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
     expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);
     expect(landing.environment).toBe('dev');
-    expect(stagingLanding.environment).toBe(workflow.env.DEPLOY_ENV);
-    expect(stagingLanding.concurrency).toEqual(landing.concurrency);
+    expect(stagingLanding.environment).toBe('stg');
+    expect(stagingLanding.concurrency).toEqual({ ...landing.concurrency, group: 'deploy-stg-landing' });
     expect(stagingLanding.steps).toEqual(landing.steps);
-    expect(summary.needs).toContain('landing-stg');
+    expect(stgSummary.needs).toContain('landing-stg');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -630,20 +571,19 @@ test('DEV and staging download and verify only the locked Landing build output',
     'npm ci --workspace @masarx/landing-build --include-workspace-root=false --ignore-scripts --no-audit --no-fund',
   );
   for (const job of ['landing', 'landing-stg']) {
-    const download = workflow.jobs[job].steps.find(step => step.name === 'Download the immutable Landing build outputs');
-    expect(download.with.name).toBe('${{ inputs.artifact_name }}');
+    const download = workflow.jobs[job].steps.find(step => step.name === 'Download the attested immutable release bundle');
+    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(download.uses).toMatch(/^actions\/download-artifact@/);
+    expect(materialize.run).toContain('surface=landing');
     expect(JSON.stringify(workflow.jobs[job])).not.toContain('npm run build:landing');
   }
 });
 
 test.each([['dev', 'landing'], ['stg', 'landing-stg']])(
   '%s Landing materializes the signed build without rebuilding',
-  (environment, job) => {
-    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable Landing build');
-    expect(materialize.env.EXPECTED_COMMIT).toBe('${{ inputs.expected_sha }}');
-    expect(materialize.env.EXPECTED_SOURCE_DIGEST).toBe('${{ inputs.artifact_sha256 }}');
-    expect(materialize.run).toBe('node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" landing');
+  (_environment, job) => {
+    const materialize = workflow.jobs[job].steps.find(step => step.name === 'Materialize the verified immutable release surface');
+    expect(materialize.run).toContain('surface=landing');
     expect(JSON.stringify(workflow.jobs[job])).not.toMatch(/npm run build:landing|Build landing/);
-    expect(environment).toMatch(/^(dev|stg)$/);
   },
 );

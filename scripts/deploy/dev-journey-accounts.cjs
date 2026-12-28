@@ -29,15 +29,11 @@ function isSweepPassword(value) {
 }
 
 function isDevDispatcherWorkflow(env) {
-  // Reusable workflows receive the caller's workflow ref and event.
-  const isNightly = env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/nightly.yml@${env.GITHUB_REF}`
-    && ['schedule', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME);
-  const isMainTrain = env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@${env.GITHUB_REF}`
-    && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME);
   return env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === 'MasarX/masarx-platform' && env.GITHUB_REF === 'refs/heads/main'
-    && (isNightly || isMainTrain)
-    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && env.DEPLOY_ENV === 'dev';
+    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@${env.GITHUB_REF}`
+    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && env.DEPLOY_ENV === 'dev'
+    && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME);
 }
 
 function journeyAccounts(projectRef, secret) {

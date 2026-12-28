@@ -144,7 +144,7 @@ test('selects only the UI job for changes under tests/preview-sweep/', () => {
 });
 
 test('requires full CI and an installed workspace for preview capture', () => {
-  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const { env, steps } = jobs.ui;
   expect(env.FULL_CI).toBe(jobs['ci-gate'].env.FULL_CI_REQUESTED);
   expect(steps.find(step => step.id === 'chromium').if)
@@ -180,7 +180,7 @@ function parseSedArgs(run) {
 }
 
 function previewSweepSedArgs() {
-  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const { run } = jobs.ui.steps.find(step => step.id === 'preview-sweep');
   return parseSedArgs(run);
 }

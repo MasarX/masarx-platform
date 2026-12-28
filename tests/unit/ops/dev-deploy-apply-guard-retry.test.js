@@ -70,7 +70,7 @@ test('stops on a dropped response body without repeating earlier decisions', asy
     ['G3: not applicable to push'],
   ]);
   expect(fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')).toContain(
-    'GitHub API read failed for /actions/workflows/deploy.yml/runs: terminated',
+    'GitHub API read failed for /actions/workflows/main.yml/runs: terminated',
   );
 });
 

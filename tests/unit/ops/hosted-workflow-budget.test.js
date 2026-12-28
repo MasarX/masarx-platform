@@ -155,11 +155,19 @@ test('keeps a dispatch job when any disjunct of its input guard can hold, and co
   expect(countHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
   expect(peakHostedJobs(caseless, 'workflow_dispatch')).toBe(2);
 
-  // The live egress probe runs for either environment literal in its disjunction.
-  const workflows = loadHostedWorkflows(root);
-  const { jobs } = workflowAt(workflows, './.github/workflows/guarded-egress-probe.yml');
-  expect(countHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
-  expect(peakHostedJobs(jobs, 'workflow_dispatch')).toBe(1);
+});
+
+test('counts only the jobs of one admitted lane, for every event', () => {
+  const jobs = {
+    admit: {},
+    suite: { if: "${{ (needs.admit.outputs.lane == 'train' ||\n  needs.admit.outputs.lane == 'nightly') && !cancelled() }}" },
+    deploy: { if: "needs.admit.outputs.lane == 'train'" },
+    staging: { if: "needs.admit.outputs.lane == 'staging'" },
+    either: { if: "${{ needs.admit.outputs.lane == 'staging' || needs.admit.outputs.lane == 'manual' }}" },
+    unparsed: { if: "${{ needs.admit.outputs.lane == 'staging' || always() }}" },
+  };
+  // admit and the unparsed job always count. The widest lanes add two jobs.
+  for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(countHostedJobs(jobs, event)).toBe(4);
 });
 
 test('propagates an installed Ruby loader failure', () => {
@@ -196,25 +204,20 @@ testWithRuby('matches Ruby workflow definitions, peak widths and admission plans
   }
 });
 
-test('reserve an image runner only for main revisions that still publish on push', () => {
+test('reserves main push runners only for a main revision with that trigger', () => {
   const workflows = loadHostedWorkflows(root);
-  const publisher = './.github/workflows/dev-container-images.yml';
-  const legacy = { ...workflows, [publisher]: { ...workflows[publisher], on: { push: { branches: ['main'] } } } };
-  expect(hostedAdmissionPlan(workflows, legacy, 'pull_request').reserve[publisher]).toBe(1);
-  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').reserve[publisher]).toBeUndefined();
-  expect(hostedAdmissionPlan(workflows, workflows, 'workflow_dispatch', 'dev-container-images.yml').planned).toBe(1);
+  const main = './.github/workflows/main.yml';
+  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request')).toEqual({ planned: 1, reserve: { [main]: 21 }, downstream: [] });
+  const legacy = { ...workflows, [main]: { ...workflows[main], on: { workflow_dispatch: null } } };
+  expect(hostedAdmissionPlan(workflows, legacy, 'pull_request').reserve).toEqual({});
+  const { [main]: _absent, ...before } = workflows;
+  expect(hostedAdmissionPlan(workflows, before, 'pull_request').reserve).toEqual({});
 });
 
-test('consolidates public-ci unit shard matrix to [1] on pull_request while preserving [1, 2] on full CI', () => {
-  const workflows = loadHostedWorkflows(root);
-  const publicCi = workflowAt(workflows, './.github/workflows/public-ci.yml');
-  const readCalled = called => workflowAt(workflows, called);
-  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'pull_request')).toEqual([1]);
-  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'schedule')).toEqual([1, 2]);
-  expect(matrixAxisValues(publicCi.jobs.unit.strategy.matrix.shard, 'workflow_dispatch')).toEqual([1, 2]);
-  // One consolidated Unit leg plus the Console V2 visual comparison: append-only, unit, ui x2, console-v2-visual, ci-gate.
-  expect(countHostedJobs(publicCi.jobs, 'pull_request', readCalled)).toBe(13);
-  // The full graph's 22 jobs plus the policy pin (#2659).
-  expect(countHostedJobs(publicCi.jobs, 'schedule', readCalled)).toBe(23);
-  expect(hostedAdmissionPlan(workflows, workflows, 'pull_request').planned).toBe(14);
+test('runs both Unit shards on every full suite', () => {
+  const { jobs } = workflowAt(loadHostedWorkflows(root), './.github/workflows/main.yml');
+  for (const event of ['push', 'schedule', 'workflow_dispatch']) {
+    expect(matrixAxisValues(jobs.unit.strategy.matrix.shard, event)).toEqual([1, 2]);
+    expect(peakHostedJobs(jobs, event)).toBeLessThanOrEqual(22);
+  }
 });

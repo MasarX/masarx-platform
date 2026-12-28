@@ -9,12 +9,12 @@ const now = Date.parse('2026-02-01T00:00:00Z');
 const daysAgo = days => new Date(now - days * day).toISOString();
 const devEnv = {
   GITHUB_REF: 'refs/heads/main',
-  GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/deploy.yml@refs/heads/main',
+  GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/main.yml@refs/heads/main',
   DEPLOY_ENV: 'dev',
 };
 const stgEnv = {
   GITHUB_REF: 'refs/tags/v1.0.0-rc.2',
-  GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/deploy-stg.yml@refs/tags/v1.0.0-rc.2',
+  GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/main.yml@refs/tags/v1.0.0-rc.2',
   DEPLOY_ENV: 'stg',
 };
 
@@ -47,7 +47,7 @@ function githubFetch(devConclusion, stgConclusion, jobOverride = {}, stgRunOverr
   const tagSha = 'b'.repeat(40);
   const history = [
     { id: 1, workflow: 'deploy.yml', branch: 'main', age: 3, name: 'database', conclusion: devConclusion },
-    { id: 2, workflow: 'deploy-stg.yml', branch: 'v1.0.0-rc.1', age: 2, name: 'deploy / database', conclusion: stgConclusion },
+    { id: 2, workflow: 'main.yml', branch: 'v1.0.0-rc.1', age: 2, name: 'stg-database', conclusion: stgConclusion },
   ];
   const jobFor = run => ({
     id: run.id + 20, run_id: run.id, run_attempt: 1, head_sha: sha,
@@ -71,7 +71,7 @@ function githubFetch(devConclusion, stgConclusion, jobOverride = {}, stgRunOverr
       return Response.json({ workflow_runs: runs.map(run => ({
         id: run.id, run_attempt: 1, check_suite_id: run.id + 10, head_sha: sha,
         status: 'completed', conclusion: run.conclusion, updated_at: daysAgo(run.age),
-        ...(workflow === 'deploy-stg.yml' && stgRunOverride),
+        ...(workflow === 'main.yml' && stgRunOverride),
       })) });
     }
     const suite = /\/check-suites\/(\d+)\/check-runs$/.exec(pathname)?.[1];
@@ -93,24 +93,26 @@ function githubFetch(devConclusion, stgConclusion, jobOverride = {}, stgRunOverr
   });
 }
 
-function expectHistory(fetchRequest, workflow, branches, days) {
+const devHistories = [['main.yml', 'main'], ['nightly.yml', 'main'], ['deploy.yml', 'main'], ['deploy.yml', 'dev']];
+const stgHistory = [['main.yml', null]];
+
+function expectHistory(fetchRequest, histories, days) {
   const urls = fetchRequest.mock.calls.map(([url]) => new URL(url));
   const history = urls.filter(url => url.searchParams.has('created'));
   const range = [daysAgo(days), daysAgo(0)].map(value => value.replace('.000Z', 'Z')).join('..');
-  const endpoint = '/repos/example/repo/actions/workflows/' + workflow + '/runs';
   expect(history.map(({ pathname, searchParams }) => [
     pathname, searchParams.get('branch'), searchParams.get('created'),
-  ])).toEqual(branches.map(branch => [endpoint, branch, range]));
+  ])).toEqual(histories.map(([workflow, branch]) => [`/repos/example/repo/actions/workflows/${workflow}/runs`, branch, range]));
 }
 
 function summary() {
   return fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
 }
 
-test('staging history reads the caller workflow and counts the called database job', async () => {
+test('staging history reads the caller workflow and counts its staging database job', async () => {
   const fetchRequest = githubFetch('failure', 'success');
   await expect(guard({ ...env, ...stgEnv }, fetchRequest)).resolves.toBe(0);
-  expectHistory(fetchRequest, 'deploy-stg.yml', [null], 30);
+  expectHistory(fetchRequest, stgHistory, 30);
   expect(summary()).toContain('## STG database guard\n\n');
   expect(summary()).toContain('G2: previous apply at run 2 concluded success');
   const requested = fetchRequest.mock.calls.map(([url]) => new URL(url).pathname);
@@ -123,7 +125,7 @@ test.each([undefined, ''])('DEV defaults to 30 days for %p and ignores staging r
   await expect(guard({
     ...env, ...devEnv, DEV_DB_REARMED_AT: daysAgo(2), DB_REARMED_AT: daysAgo(4), DB_APPLY_HISTORY_DAYS: days,
   }, fetchRequest)).resolves.toBe(0);
-  expectHistory(fetchRequest, 'deploy.yml', ['main', 'dev'], 30);
+  expectHistory(fetchRequest, devHistories, 30);
   expect(summary()).toBe([
     '## DEV database guard', '', '- G1: no superseding push',
     '- G3: not applicable to push', '- G2: re-armed after run 1', '',
@@ -134,12 +136,12 @@ test.each([undefined, ''])('DEV defaults to 30 days for %p and ignores staging r
 test.each([
   ['push', '1', 'G2: no previous apply found'],
   ['workflow_dispatch', '400', 'G2: previous apply at run 1 concluded success'],
-])('DEV %s queries both branches for the configured %s days', async (event, days, decision) => {
+])('DEV %s queries current and retired deploy histories for the configured %s days', async (event, days, decision) => {
   const fetchRequest = githubFetch('success', 'failure');
   await expect(guard({
     ...env, ...devEnv, GITHUB_EVENT_NAME: event, EXPECTED_SHA: sha, DB_APPLY_HISTORY_DAYS: days,
   }, fetchRequest)).resolves.toBe(0);
-  expectHistory(fetchRequest, 'deploy.yml', ['main', 'dev'], Number(days));
+  expectHistory(fetchRequest, devHistories, Number(days));
   expect(summary()).toContain(decision);
 });
 
@@ -164,25 +166,23 @@ test.each([
 
 test.each([
   ['skipped', undefined, 0, 'G2: no previous apply found'],
-  ['failure', undefined, 1, 'G2: previous apply failed at run 2; re-arm required'],
-  ['failure', daysAgo(1), 0, 'G2: re-armed after run 2'],
-])('handles a failed tag verification with a %s caller and re-arm %s', async (conclusion, rearmedAt, status, decision) => {
+  ['missing', undefined, 1, 'G2: previous apply failed at run 2; re-arm required'],
+  ['missing', daysAgo(1), 0, 'G2: re-armed after run 2'],
+])('treats a staging run with %s database checks and re-arm %s as its evidence allows', async (checks, rearmedAt, status, decision) => {
   const baseFetch = githubFetch('success', 'failure');
   const fetchRequest = jest.fn(async url => {
     const { pathname, searchParams } = new URL(url);
     if (!pathname.endsWith('/check-suites/12/check-runs')) return baseFetch(url);
-    if (searchParams.get('check_name') === 'deploy / database') {
-      return Response.json({ total_count: 0, check_runs: [] });
-    }
-    expect(searchParams.get('check_name')).toBe('deploy');
+    expect(searchParams.get('check_name')).toBe('stg-database');
+    if (checks === 'missing') return Response.json({ total_count: 0, check_runs: [] });
     return Response.json({ total_count: 1, check_runs: [{
-      id: 22, head_sha: sha, name: 'deploy', status: 'completed', conclusion,
+      id: 22, head_sha: sha, name: 'stg-database', status: 'completed', conclusion: checks,
       app: { slug: 'github-actions' }, check_suite: { id: 12 },
     }] });
   });
   await expect(guard({ ...env, ...stgEnv, DB_REARMED_AT: rearmedAt }, fetchRequest)).resolves.toBe(status);
   expect(summary()).toContain(decision);
-  expect(summary().includes('Incomplete staging database check history')).toBe(conclusion === 'failure');
+  expect(summary().includes('Incomplete staging database check history')).toBe(checks === 'missing');
   expect(fs.existsSync(env.GITHUB_OUTPUT)).toBe(status === 0);
 });
 
@@ -201,7 +201,7 @@ test('a custom staging history window excludes runs older than the window', asyn
   await expect(guard({
     ...env, ...stgEnv, DB_APPLY_HISTORY_DAYS: '1',
   }, fetchRequest)).resolves.toBe(0);
-  expectHistory(fetchRequest, 'deploy-stg.yml', [null], 1);
+  expectHistory(fetchRequest, stgHistory, 1);
   expect(summary()).toContain('G2: no previous apply found');
 });
 
@@ -225,7 +225,7 @@ describe.each([
 
 test('refuses a malformed workflow ref before querying history', async () => {
   const fetchRequest = githubFetch('success', 'success');
-  await expect(guard({ ...env, ...stgEnv, GITHUB_WORKFLOW_REF: 'deploy-stg.yml' }, fetchRequest)).resolves.toBe(1);
+  await expect(guard({ ...env, ...stgEnv, GITHUB_WORKFLOW_REF: 'main.yml' }, fetchRequest)).resolves.toBe(1);
   expect(fetchRequest).not.toHaveBeenCalled();
   expect(summary()).toContain('Invalid GITHUB_WORKFLOW_REF');
 });

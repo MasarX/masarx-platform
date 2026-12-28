@@ -5,22 +5,15 @@ const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const yaml = require('yaml');
 
-const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8');
+const body = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8');
 const workflow = yaml.parse(body);
-const { verify: admission, publish } = workflow.jobs;
-const candidate = publish.steps.find(step => step.id === 'candidate');
-const archiveVerification = publish.steps.find(step => step.id === 'archive');
-const verifierPath = '.github/workflows/verify-release-tag.yml';
-const verifierBody = fs.readFileSync(path.resolve(__dirname, '../../..', verifierPath), 'utf8');
-const verifier = yaml.parse(verifierBody);
-const { verify } = verifier.jobs;
-const stagingPath = '.github/workflows/deploy-stg.yml';
-const staging = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../', stagingPath), 'utf8'));
-const deploy = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-const tagGatePath = 'scripts/deploy/verify-release-tag.sh';
-const gate = fs.readFileSync(path.resolve(__dirname, '../../../', tagGatePath), 'utf8');
+const { snapshot, 'verify-stg-bundle': stagingBundle } = workflow.jobs;
+const verification = snapshot.steps.find(step => step.id === 'verify');
+const gate = fs.readFileSync(path.resolve(__dirname, '../../../scripts/deploy/verify-release-tag.sh'), 'utf8');
 const sharedPath = 'scripts/deploy/require-ci-gate.sh';
-const sharedGate = fs.readFileSync(path.resolve(__dirname, '../../../', sharedPath), 'utf8');
+const selectorPath = path.resolve(__dirname, '../../../scripts/deploy/select-main-release.sh');
+const rollback = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8')
+  .split('### Release bundle retention and rollback')[1].split('```bash\n')[1].split('```')[0];
 
 function git(repo, ...args) {
   const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', timeout: 10000, windowsHide: true });
@@ -33,92 +26,64 @@ function jq(args, input) {
 }
 
 describe('release workflow contract', () => {
-  test('runs only on version tag pushes', () => {
-    expect(workflow.on).toEqual({ push: { tags: ['v*', '!v*-rc.*'] } });
-    expect(workflow.on.workflow_dispatch).toBeUndefined();
-    expect(workflow.concurrency).toEqual({
-      group: 'release-${{ github.ref }}',
-      'cancel-in-progress': false,
-    });
-    expect(gate).toContain('"$GITHUB_REF" != refs/tags/v*');
-  });
-
-  test('gives the two bounded jobs only the permissions they use', () => {
-    expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(Object.keys(workflow.jobs)).toEqual(['verify', 'publish']);
-    expect(admission).toEqual({ uses: './' + verifierPath, permissions: { contents: 'read', checks: 'read', actions: 'read' } });
-    expect(verifier.permissions).toEqual({ contents: 'read' });
-    expect(Object.keys(verifier.jobs)).toEqual(['verify']);
-    expect(verify.permissions).toEqual({ contents: 'read', checks: 'read', actions: 'read' });
-    expect(publish.permissions).toEqual({
+  test('publishes a snapshot only for a version tag and gives it only the permissions it uses', () => {
+    expect(snapshot.needs).toEqual(['admit']);
+    expect(snapshot.if).toBe("needs.admit.outputs.lane == 'snapshot'");
+    expect(snapshot.environment).toBeUndefined();
+    expect(snapshot.permissions).toEqual({
       contents: 'write', attestations: 'read', actions: 'read', issues: 'read', 'pull-requests': 'read',
     });
-    for (const job of [verify, publish]) {
-      expect(job.strategy).toBeUndefined();
-      expect(job['timeout-minutes']).toBeGreaterThan(0);
-    }
+    expect(JSON.stringify(snapshot)).not.toMatch(/\bsecrets\./);
+    expect(snapshot.env).toEqual({ RELEASE_TAG: '${{ github.ref_name }}', RELEASE_SHA: '${{ github.sha }}' });
   });
 
-  test('binds candidate selection and public CI queries to the verified tag commit', () => {
-    expect(verifier.on.workflow_call.outputs).toEqual({
-      sha: { value: '${{ jobs.verify.outputs.sha }}' },
-      kind: { value: '${{ jobs.verify.outputs.kind }}' },
-    });
+  test('binds candidates to an annotated tag on main with CI evidence for the same commit', () => {
+    expect(gate).toContain('"$GITHUB_REF" != refs/tags/v*');
     expect(gate).toContain('git rev-parse --verify "$GITHUB_REF^{commit}"');
     expect(gate).toContain('"$sha" != "$(git rev-parse HEAD)"');
     expect(gate).toContain(`bash ${sharedPath} "$GITHUB_REPOSITORY" "$sha"`);
-    expect(verify.steps.find(step => step.id === 'verify').run).toBe('bash ' + tagGatePath);
-    expect(verify.steps[0].with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([sharedPath, tagGatePath]));
-    expect(sharedGate).toContain('actions/workflows/public-ci.yml/runs?head_sha=$sha');
-    expect(sharedGate).toContain('commits/$sha/check-runs?check_name=ci-gate&filter=all');
-    expect(publish.needs).toBe('verify');
-    expect(publish.env.RELEASE_SHA).toBe('${{ needs.verify.outputs.sha }}');
-    expect(candidate.run).toContain('actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA');
   });
 
-  test('pins GitHub-owned actions and verifies the main-train attestation before publishing', () => {
-    const pinnedJobs = [
-      ['.github/workflows/release-on-tag.yml', [publish]],
-      [verifierPath, [verify]],
-      [stagingPath, [staging.jobs['qualify-landing']]],
-    ];
-    for (const [workflowPath, jobs] of pinnedJobs) {
-      const source = fs.readFileSync(path.resolve(__dirname, '../../..', workflowPath), 'utf8');
-      for (const { uses } of jobs.flatMap(job => job.steps.filter(step => step.uses))) {
-        expect(uses).toMatch(/^(actions|github)\/[\w/-]+@[a-f0-9]{40}$/);
-        expect(source.split('\n').find(line => line.includes(uses))).toMatch(/ # v\d/);
-      }
+  test('pins GitHub-owned actions and verifies the bundle before publishing the same files', () => {
+    for (const { uses } of [snapshot, stagingBundle, workflow.jobs['build-bundle'], workflow.jobs['qualify-landing']]
+      .flatMap(job => job.steps.filter(step => step.uses && !step.uses.startsWith('./')))) {
+      expect(uses).toMatch(/^(actions|github)\/[\w/-]+@[a-f0-9]{40}$/);
+      expect(body.split('\n').find(line => line.includes(uses))).toMatch(/ # v\d/);
     }
-    const attest = staging.jobs['qualify-landing'].steps.find(step => step.uses?.startsWith('actions/attest-build-provenance@'));
-    expect(attest?.with['subject-checksums']).toBe('release/SHA256SUMS');
-    const publication = publish.steps.at(-1);
-    expect(archiveVerification.run).toContain('gh attestation verify "$subject"');
-    expect(archiveVerification.env.ATTESTED_RUNNER_ENVIRONMENT).toBe('github-hosted');
-    expect(publication.run).toContain('"$current_sha" != "$RELEASE_SHA"');
-    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/images-manifest.json release/SHA256SUMS release/builds/*.tar.gz release/builds/fieldops.aab');
-    expect(publication.run).toContain('--verify-tag');
-    expect(publish.steps.map(step => step.id || step.name)).toEqual([
-      'Check out release-note sources at the verified commit', 'candidate', 'Download the immutable artifact from that main train', 'archive', 'Publish GitHub release',
+    expect(snapshot.steps.map(step => step.id || step.name)).toEqual([
+      'Check out release-note sources at the live commit', 'Require an annotated post-live version tag', 'run',
+      'Download the bundle from that run', 'verify', 'Publish post-live GitHub release',
     ]);
+    const publication = snapshot.steps.at(-1);
+    expect(publication.run).toContain('"$current_sha" != "$RELEASE_SHA"');
+    expect(publication.run).toContain('release/masarx-release.tar.gz release/SHA256SUMS release/release-manifest.json');
+    expect(publication.run).toContain('--verify-tag');
   });
 
-  test('normalizes archive order, ownership and timestamps before checksumming', () => {
-    const pack = deploy.jobs.landing.steps.find(step => step.run?.includes('sha256sum landing.tar.gz'));
-    expect(pack.run).toContain('git show -s --format=%ct HEAD');
-    expect(pack.run).toContain('tar --sort=name --mtime="@$commit_time" --owner=0 --group=0 --numeric-owner');
-    expect(pack.run).toContain('gzip -n > release/landing.tar.gz');
-    expect(pack.run).toContain('sha256sum landing.tar.gz > SHA256SUMS');
-    expect(pack.run).toContain('tar -xzf release/landing.tar.gz -C "$RUNNER_TEMP/landing-pages"');
-  });
-
-  test('avoids deployment, environment bindings and repository secrets', () => {
-    const source = [body, verifierBody, gate].join('\n').replaceAll(sharedPath, 'require-ci-gate.sh')
-      .replaceAll(tagGatePath, 'verify-release-tag.sh')
-      .replaceAll(stagingPath, 'staging-workflow.yml').replaceAll('/deploy-stg.yml/runs', '/staging-workflow.yml/runs');
-    expect(source)
-      .not.toMatch(/\b(?:deploy(?:ment)?|npm\s+publish|gh-pages|pages\s+deploy|vercel|cloudflare|wrangler|secrets)\b|^\s*environment:/im);
-    const tokenBindings = [verify, publish].flatMap(job => job.steps.map(step => step.env?.GH_TOKEN).filter(Boolean));
-    expect(tokenBindings).toEqual(Array(4).fill('${{ github.token }}'));
+  test('normalizes deployable surface archives before recording immutable digests', () => {
+    const pack = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/landing.tar.gz'));
+    const manifest = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/*.tar.gz'));
+    expect(pack.run).toContain('build_vercel console');
+    expect(pack.run).toContain('build_vercel portal');
+    expect(pack.run).toContain('tar --sort=name --mtime=\'@0\' --owner=0 --group=0 --numeric-owner');
+    expect(pack.run).toContain('npm run build:landing');
+    expect(manifest.run).toContain('sha256sum masarx-release.tar.gz builds/*.tar.gz builds/fieldops.aab > SHA256SUMS');
+    expect(manifest.run).toContain("builds.mobile.aab = { file: 'builds/fieldops.aab', sha256: digestOf('builds/fieldops.aab') }");
+    expect(workflow.jobs['build-bundle'].needs).toContain('android-sign');
+    expect(workflow.jobs['build-bundle'].if).toContain("needs.android-sign.result == 'success'");
+    const mobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Attach the signed FieldOps mobile artifact for this commit');
+    expect(mobile.uses).toContain('actions/download-artifact@');
+    expect(mobile.with.name).toContain('fieldops-android-ci-');
+    const verifyMobile = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Verify the signed FieldOps mobile artifact for this commit');
+    expect(verifyMobile.env.SIGNED_MOBILE_ARTIFACT).toBe('${{ needs.android-sign.outputs.artifact }}');
+    expect(verifyMobile.run).toContain('apksigner');
+    expect(verifyMobile.run).toContain('jarsigner -verify -strict "$aab"');
+    expect(verifyMobile.run).toContain('fieldops.aab');
+    expect(verifyMobile.run).toContain('aab_sha256');
+    expect(verifyMobile.run).toContain('receipt.json');
+    expect(verifyMobile.run).not.toContain(':app:assembleRelease');
+    const uploadBundle = workflow.jobs['build-bundle'].steps.find(step => step.name === 'Upload immutable release bundle');
+    expect(uploadBundle.with.path).toContain('${{ runner.temp }}/release/builds/fieldops.aab');
   });
 });
 
@@ -164,92 +129,54 @@ describe('release admission behavior', () => {
   if (jqMissing) console.warn('Skipping release admission jq tests because jq is missing from PATH.');
   const testJq = jqMissing ? test.skip : test;
   const sha = 'a'.repeat(40);
-  const mergeGroup = { event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1-fixture', head_sha: sha, check_suite_id: 11 };
-  const newer = { ...mergeGroup, check_suite_id: 12 };
-  const pullRequest = { ...newer, event: 'pull_request', head_branch: 'pr-branch' };
-  const differentSha = { ...mergeGroup, head_sha: 'b'.repeat(40) };
+  const push = { event: 'push', head_branch: 'main', head_sha: sha, check_suite_id: 11 };
+  const newer = { ...push, check_suite_id: 12 };
+  const other = 'b'.repeat(40);
   const success = {
-    id: 1, name: 'ci-gate', head_sha: sha, app: { slug: 'github-actions' },
-    check_suite: { id: mergeGroup.check_suite_id }, status: 'completed', conclusion: 'success',
+    id: 1, name: 'main-gate', head_sha: sha, app: { slug: 'github-actions' },
+    check_suite: { id: push.check_suite_id }, status: 'completed', conclusion: 'success',
   };
   const newerFailure = { ...success, id: 2, check_suite: { id: newer.check_suite_id }, conclusion: 'failure' };
-
-  const scheduled = { ...mergeGroup, event: 'schedule', head_branch: 'main' };
-  const dispatched = { ...scheduled, event: 'workflow_dispatch' };
-  const nightlyGate = { ...success, name: 'nightly-gate' };
-  const nestedNightlyGate = { ...nightlyGate, name: 'tier3 / nightly-gate' };
-  const scanned = { ...success, name: 'code-scanning-gate' };
-  const nestedScan = { ...scanned, name: 'tier3 / code-scanning-gate' };
-  const newerPublicSuccess = { ...newerFailure, conclusion: 'success' };
-  const rerunNightlyGate = { ...nightlyGate, id: 3, check_suite: { id: 13 } };
+  // Lanes without a suite publish a skipped gate on the same commit.
+  const otherLane = { ...newerFailure, conclusion: 'skipped' };
+  const scan = { ...push, check_suite_id: 21, event: 'schedule' };
+  const scanned = { ...success, id: 5, name: 'code-scanning-gate', check_suite: { id: scan.check_suite_id } };
   testJq.each([
-    ['pull-request-only success', [pullRequest], [{ ...newerFailure, conclusion: 'success' }], false],
-    ['merge-group success for a different SHA', [differentSha], [{ ...success, head_sha: differentSha.head_sha }], false],
-    ['empty evidence', [], [], false],
-    ['pending gate', [mergeGroup], [{ ...success, status: 'in_progress', conclusion: null }], false],
-    ['failed gate', [mergeGroup], [{ ...success, conclusion: 'failure' }], false],
-    ['newer failure over older success', [mergeGroup, newer], [success, newerFailure], false],
-    ['merge-group success on the tagged SHA', [mergeGroup], [success], true],
-    ['push to main success', [{ ...mergeGroup, event: 'push', head_branch: 'main' }], [success], true],
-    ['scheduled public CI success on main', [scheduled], [success], true],
-    ['manually dispatched public CI success on main', [dispatched], [success], true],
-    ['scheduled public CI on another branch', [{ ...scheduled, head_branch: 'dev' }], [success], false],
-    ['manually dispatched public CI on another branch', [{ ...dispatched, head_branch: 'dev' }], [success], false],
-    ['pull request with a main head branch', [{ ...scheduled, event: 'pull_request' }], [success], false],
-    ['scheduled Tier 3 success', [], [], true, [scheduled], [nightlyGate]],
-    ['manually dispatched Tier 3 success', [], [], true, [dispatched], [nightlyGate]],
-    ['scheduled nested Tier 3 success', [], [], true, [scheduled], [nestedNightlyGate]],
-    ['nested success from case-variant main', [], [], false, [{ ...dispatched, head_branch: 'Main' }], [nestedNightlyGate]],
-    ['new nested Tier 3 failure after historical success', [], [], false, [scheduled], [
-      nightlyGate, { ...nestedNightlyGate, id: 2, conclusion: 'failure' },
-    ]],
-    ['Tier 3 success on another branch', [], [], false, [{ ...scheduled, head_branch: 'dev' }], [nightlyGate]],
-    ['Tier 3 success on a pull request', [], [], false, [{ ...scheduled, event: 'pull_request' }], [nightlyGate]],
-    ['Tier 3 suite with only the reusable hosted CI success', [], [], false, [scheduled], []],
-    ['successful nightly gate check from a different suite', [], [], false, [scheduled], [{ ...nightlyGate, check_suite: { id: 12 } }]],
-    ['newer Tier 3 failure over eligible public CI', [mergeGroup], [success], false,
-      [{ ...scheduled, check_suite_id: 12 }], [{ ...newerFailure, name: nightlyGate.name }]],
-    ['older Tier 3 failure alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, conclusion: 'failure' }]],
-    ['older skipped Tier 3 nightly gate alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, conclusion: 'skipped' }]],
-    ['older incomplete Tier 3 nightly gate alongside newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], false, [scheduled], [{ ...nightlyGate, status: 'in_progress', conclusion: null }]],
-    ['successful Tier 3 rerun after a failed nightly gate and newer public CI success', [{ ...dispatched, check_suite_id: 12 }],
-      [newerPublicSuccess], true, [scheduled, { ...dispatched, check_suite_id: 13 }],
-      [{ ...nightlyGate, conclusion: 'failure' }, rerunNightlyGate]],
-    ['newer public CI failure after a successful Tier 3 nightly gate', [{ ...dispatched, check_suite_id: 12 }],
-      [newerFailure], false, [scheduled], [nightlyGate]],
-    ['code-scanning-gate pass with nightly-gate absent after failed ci-gate', [mergeGroup],
-      [{ ...success, conclusion: 'failure' }], false, [{ ...scheduled, check_suite_id: 12 }],
-      [{ ...scanned, id: 2, check_suite: { id: 12 } }]],
-    ['code-scanning-gate pass with nightly-gate skipped after failed ci-gate', [mergeGroup],
-      [{ ...success, conclusion: 'failure' }], false, [{ ...scheduled, check_suite_id: 12 }],
-      [{ ...scanned, id: 2, check_suite: { id: 12 } }, { ...nightlyGate, id: 3, check_suite: { id: 12 }, conclusion: 'skipped' }]],
-    ['code-scanning-gate failure over older passing ci-gate', [mergeGroup],
-      [success], false, [{ ...scheduled, check_suite_id: 12 }],
-      [{ ...scanned, id: 2, check_suite: { id: 12 }, conclusion: 'failure' }]],
-    ['nested code-scanning-gate failure over older passing ci-gate', [mergeGroup],
-      [success], false, [{ ...scheduled, check_suite_id: 12 }],
-      [{ ...nestedScan, id: 2, check_suite: { id: 12 }, conclusion: 'failure' }]],
-    ['merge-group success on a different queue', [{ ...mergeGroup, head_branch: 'gh-readonly-queue/dev/pr-1-fixture' }], [success], false],
-    ['merge-group success with a missing queue', [{ ...mergeGroup, head_branch: null }], [success], false],
-    ['push to a different branch', [{ ...mergeGroup, event: 'push', head_branch: 'dev' }], [success], false],
-    ['wrong GitHub App', [mergeGroup], [{ ...success, app: { slug: 'fixture' } }], false],
-    ['newer PR failure alongside trusted success', [pullRequest, mergeGroup], [newerFailure, success], true],
-  ])('evaluates %s through the shared CI gate', (_label, runs, checks, accepted, tier3Runs = [], tier3Checks = []) => {
+    ['a main push success', [push], [success], true],
+    ['a scheduled success', [{ ...push, event: 'schedule' }], [success], true],
+    ['a manual main success', [{ ...push, event: 'workflow_dispatch' }], [success], true],
+    ['no evidence', [], [], false],
+    ['success for a different SHA', [{ ...push, head_sha: other }], [{ ...success, head_sha: other }], false],
+    ['a pending gate', [push], [{ ...success, status: 'in_progress', conclusion: null }], false],
+    ['a failed gate', [push], [{ ...success, conclusion: 'failure' }], false],
+    ['a skipped gate alone', [push], [{ ...success, conclusion: 'skipped' }], false],
+    ['newer failure over older success', [push, newer], [success, newerFailure], false],
+    ['newer success over older failure', [push, newer], [{ ...success, conclusion: 'failure' }, { ...newerFailure, conclusion: 'success' }], true],
+    ['a later lane without a suite', [push, newer], [success, otherLane], true],
+    ['another branch', [{ ...push, head_branch: 'dev' }], [success], false],
+    ['a case variant of main', [{ ...push, head_branch: 'Main' }], [success], false],
+    ['a pull request from a branch named main', [{ ...push, event: 'pull_request' }], [success], false],
+    ['a release tag run', [{ ...push, head_branch: 'v1.2.3' }], [success], false],
+    ['the pull request gate instead of the main gate', [push], [{ ...success, name: 'ci-gate' }], false],
+    ['hosted CI without the extended suite', [push], [{ ...success, name: 'hosted-ci-gate' }], false],
+    ['a gate from a different suite', [push], [{ ...success, check_suite: { id: 99 } }], false],
+    ['another GitHub App', [push], [{ ...success, app: { slug: 'fixture' } }], false],
+    ['a passing alert gate', [push], [success, scanned], true, [scan]],
+    ['a failing alert gate', [push], [success, { ...scanned, conclusion: 'failure' }], false, [scan]],
+    ['a pending alert gate', [push], [success, { ...scanned, status: 'in_progress', conclusion: null }], false, [scan]],
+    ['an alert gate skipped by another lane', [push], [success, { ...scanned, conclusion: 'skipped' }], true, [scan]],
+    ['a passing alert gate without the main gate', [push], [scanned], false, [scan]],
+  ])('evaluates %s through the shared CI gate', (_label, runs, checks, accepted, scanRuns = []) => {
     const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
     const fixture = `
       fake_gh() {
         case "\${*: -1}" in
-          "repos/example/platform/actions/workflows/public-ci.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
+          "repos/example/platform/actions/workflows/main.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
             printf '%s' "$FIXTURE_RUNS" ;;
-          "repos/example/platform/actions/workflows/nightly.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
-            printf '%s' "$FIXTURE_TIER3_RUNS" ;;
-          "repos/example/platform/commits/$FIXTURE_SHA/check-runs?check_name=ci-gate&filter=all&per_page=100")
-            printf '%s' "$FIXTURE_CHECKS" ;;
+          "repos/example/platform/actions/workflows/scheduled-security-health.yml/runs?head_sha=$FIXTURE_SHA&per_page=100")
+            printf '%s' "$FIXTURE_SCANS" ;;
           "repos/example/platform/commits/$FIXTURE_SHA/check-runs?filter=all&per_page=100")
-            printf '%s' "$FIXTURE_TIER3_CHECKS" ;;
+            printf '%s' "$FIXTURE_CHECKS" ;;
           *) return 2 ;;
         esac
       }
@@ -261,34 +188,27 @@ describe('release admission behavior', () => {
         ...process.env,
         FIXTURE_SHA: sha,
         FIXTURE_RUNS: JSON.stringify([{ workflow_runs: runs }]),
+        FIXTURE_SCANS: JSON.stringify([{ workflow_runs: scanRuns }]),
         FIXTURE_CHECKS: JSON.stringify([{ check_runs: checks }]),
-        FIXTURE_TIER3_RUNS: JSON.stringify([{ workflow_runs: tier3Runs }]),
-        FIXTURE_TIER3_CHECKS: JSON.stringify([{ check_runs: tier3Checks }]),
       },
       encoding: 'utf8', timeout: 10000, windowsHide: true,
     });
     expect(result.error).toBeUndefined();
-    expect(result.status).toBe(accepted ? 0 : 1);
     expect(result.stdout).toBe('');
-    if (accepted) expect(result.stderr).toBe('');
-    else expect(result.stderr).toContain('Release requires a successful ci-gate');
+    expect(result.stderr).toEqual(accepted ? '' : expect.stringContaining('Release requires a successful latest main-gate'));
+    expect(result.status).toBe(accepted ? 0 : 1);
   });
 });
 
-describe('Landing archive promotion and rollback', () => {
+describe('Release bundle promotion and rollback', () => {
   const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
   const repo = 'example/platform';
   const sha = 'a'.repeat(40);
   const tag = 'v1.2.3';
-  const candidateTag = `${tag}-rc.2`;
-  const run = {
-    id: 10, run_number: 10, run_attempt: 2, head_repository: { id: 1 }, head_sha: sha,
-    head_branch: candidateTag, event: 'push', status: 'completed', conclusion: 'success',
-  };
   let directory;
 
   beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-promotion-'));
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-promotion-'));
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -296,122 +216,113 @@ describe('Landing archive promotion and rollback', () => {
     const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script], {
       cwd, encoding: 'utf8', timeout: 10000, windowsHide: true,
       env: {
-        ...process.env, GITHUB_REPOSITORY: repo, REPO: repo, GITHUB_REPOSITORY_ID: '1',
-        RELEASE_TAG: tag, RELEASE_SHA: sha, CANDIDATE_TAG: candidateTag, GITHUB_OUTPUT: 'github-output', ...env,
+        ...process.env, GITHUB_REPOSITORY: repo, REPO: repo, GITHUB_SHA: sha,
+        RELEASE_TAG: tag, RELEASE_SHA: sha, GITHUB_OUTPUT: 'github-output', GITHUB_STEP_SUMMARY: 'summary', ...env,
       },
     });
     expect(result.error).toBeUndefined();
     return result;
   }
 
+  const run = { id: 10, head_sha: sha, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success' };
+  const passed = ['main-gate', 'Build and attest immutable release bundle', 'database', 'dev-health']
+    .map(name => ({ name, conclusion: 'success' }));
+  const withJob = (name, conclusion) => passed.map(job => (job.name === name ? { name, conclusion } : job));
+  const noDeploy = withJob('database', 'skipped');
   test.each([
-    ['exact successful attempt', [run], true],
-    ['exact successful dispatch', [{ ...run, event: 'workflow_dispatch' }], true],
-    ['older run after unrelated newer runs', [run, { ...run, run_number: 11, head_sha: 'b'.repeat(40) }], true],
-    ['newer failed run for the same commit SHA', [run, { ...run, run_number: 11, conclusion: 'failure' }], false],
-    ['newer pending run for the same commit SHA', [run, { ...run, run_number: 11, status: 'in_progress' }], false],
-    ['missing main train run', [], false],
-    ['wrong SHA', [{ ...run, head_sha: 'b'.repeat(40) }], false],
-    ['missing attempt number', [{ ...run, run_attempt: null }], false],
-  ])('selects a main train run only with eligible evidence: %s', (_label, runs, accepted) => {
+    ['the main run that deployed the commit', [run], { 10: passed }, true],
+    ['a manual main deploy', [{ ...run, event: 'workflow_dispatch' }], { 10: passed }, true],
+    ['the deploy behind a newer run of another lane', [run, { ...run, id: 11, event: 'workflow_dispatch' }], { 10: passed, 11: noDeploy }, true],
+    ['only a run of another lane', [run], { 10: noDeploy }, false],
+    ['a newer failed deploy of the same commit', [run, { ...run, id: 11, conclusion: 'failure' }], { 10: passed, 11: withJob('database', 'failure') }, false],
+    ['a newer unfinished deploy', [run, { ...run, id: 11, status: 'in_progress', conclusion: null }], { 10: passed, 11: passed }, false],
+    ['a deploy that DEV health never confirmed', [run], { 10: withJob('dev-health', 'skipped') }, false],
+    ['a run without the bundle', [run], { 10: withJob('Build and attest immutable release bundle', 'skipped') }, false],
+    ['a scheduled run', [{ ...run, event: 'schedule' }], { 10: passed }, false],
+    ['a run on another branch', [{ ...run, head_branch: 'v1.2.3' }], { 10: passed }, false],
+    ['a run for another commit', [{ ...run, head_sha: 'b'.repeat(40) }], { 10: passed }, false],
+    ['no run', [], {}, false],
+  ])('promotes only what DEV accepted: %s', (_label, runs, jobs, accepted) => {
     const result = shell(`
       gh() {
-        test "$*" = "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA&per_page=100"
-        printf '%s' "$RUNS"
+        case "$*" in
+          "api --paginate --slurp repos/$REPO/actions/workflows/main.yml/runs?branch=main&head_sha=$RELEASE_SHA&per_page=100") printf '%s' "$RUNS" ;;
+          "api --paginate --slurp repos/$REPO/actions/runs/"*"/jobs?per_page=100")
+            id=\${4#*/runs/}; jq -c --arg id "\${id%%/*}" '[{jobs: .[$id]}]' <<< "$JOBS" ;;
+          *) return 2 ;;
+        esac
       }
-      ${candidate.run}`,
-    { RUNS: JSON.stringify(runs.map(row => ({ workflow_runs: [row] }))) });
+      source "$SELECTOR" "$REPO" "$RELEASE_SHA"`,
+    { RUNS: JSON.stringify(runs.map(row => ({ workflow_runs: [row] }))), JOBS: JSON.stringify(jobs), SELECTOR: selectorPath });
+    expect(result.stdout).toBe(accepted ? 'id=10\n' : '');
     expect(result.status).toBe(accepted ? 0 : 1);
-    const output = path.join(directory, 'github-output');
-    if (accepted) expect(fs.readFileSync(output, 'utf8')).toBe('run=10\nattempt=2\n');
-    else expect(fs.existsSync(output)).toBe(false);
+    if (!accepted) expect(result.stderr).toContain('::error::');
   });
 
   const attestation = `
     gh() {
-      test "$1 $2" = "attestation verify" || return 2
-      case "$3" in
-        source.tar.gz|release-manifest.json|build-manifest.json|images-manifest.json|builds/*.tar.gz|builds/fieldops.aab) ;;
-        *) return 2 ;;
-      esac
-      test "$4 $5" = "--repo $REPO" || return 2
-      test "$6 $7" = "--signer-workflow $REPO/.github/workflows/main.yml" || return 2
-      test "$8 $9" = "--signer-digest $RELEASE_SHA" || return 2
-      test "$ATTESTED" = true || return 1
-      printf '%s' "$ATTESTATION_RESULTS"
+      test "$1 $2" = 'attestation verify' && test -s "$3" || return 2
+      case " $* " in *" --signer-workflow $REPO/.github/workflows/main.yml --source-digest $RELEASE_SHA "*) ;; *) return 2 ;; esac
+      test "$ATTESTED" = true
     }
   `;
-
   test.each([
-    'valid', 'changed archive', 'changed checksum', 'missing checksum', 'missing archive',
-    'invalid attestation', 'unexpected signing runner', 'missing signing runner',
-  ])(
-    'release and rollback verification with %s', state => {
-      const release = path.join(directory, 'release');
-      fs.mkdirSync(release);
-      const archive = Buffer.from('fixture source archive bytes');
-      const digest = createHash('sha256').update(archive).digest('hex');
-      const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
-      const imageManifestDigest = createHash('sha256').update(imageManifest).digest('hex');
-      const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
-      const mobileAabDigest = createHash('sha256').update(mobileAab).digest('hex');
-      if (state !== 'missing archive') {
-        fs.writeFileSync(path.join(release, 'source.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
-      }
-      fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
-        schema: 1, commit: sha, artifact: 'source.tar.gz', artifact_sha256: digest,
-        images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
-        build_run_id: 1, build_run_attempt: 2,
-        mobile_aab: { archive: 'builds/fieldops.aab', sha256: mobileAabDigest },
-      }));
-      fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({
-        schema: 1, commit: sha, builds: {},
-      }));
-      fs.mkdirSync(path.join(release, 'builds'));
-      fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
-      fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
-      for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
-        fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
-      }
-      const releaseManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'release-manifest.json'))).digest('hex');
-      const buildManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'build-manifest.json'))).digest('hex');
-      if (state !== 'missing checksum') {
-        fs.writeFileSync(path.join(release, 'SHA256SUMS'), [
-          `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  source.tar.gz`,
-          `${releaseManifestDigest}  release-manifest.json`,
-          `${buildManifestDigest}  build-manifest.json`,
-          `${imageManifestDigest}  images-manifest.json`,
-          ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
-            `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
-          `${mobileAabDigest}  builds/fieldops.aab`,
-        ].join('\n') + '\n');
-      }
-      const trustedRunner = 'fixture-hosted';
-      const runnerEnvironment = state === 'unexpected signing runner' ? 'fixture-other' : trustedRunner;
-      const certificate = state === 'missing signing runner' ? {} : { runnerEnvironment };
-      const env = {
-        ATTESTED: String(state !== 'invalid attestation'),
-        ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate } } }]),
-        ATTESTED_RUNNER_ENVIRONMENT: trustedRunner,
-        SOURCE_DIGEST: digest,
-      };
-      const verified = shell(attestation + archiveVerification.run, env);
-      expect(verified.status === 0).toBe(state === 'valid');
-      const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
-      const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
-      const restored = shell(attestation + rollback, env, release);
-      expect(restored.status === 0).toBe(state === 'valid');
-      if (state === 'valid') {
-        expect(fs.readFileSync(path.join(release, 'github-output'), 'utf8')).toBe(`digest=${digest}\n`);
-        expect(fs.readFileSync(path.join(release, 'source.tar.gz'))).toEqual(archive);
-      }
-    },
-  );
+    'valid', 'changed archive', 'changed checksum', 'missing checksum', 'missing archive', 'another commit in the manifest',
+    'another digest in the manifest', 'another commit in the archive', 'invalid attestation',
+    'missing mobile AAB', 'changed mobile AAB', 'missing mobile AAB in manifest',
+  ])('release, staging and rollback verification with %s', state => {
+    const release = path.join(directory, 'release');
+    const source = path.join(directory, 'source');
+    for (const folder of [release, source]) fs.mkdirSync(folder);
+    git(source, 'init', '--quiet');
+    fs.writeFileSync(path.join(source, 'file'), 'fixture source');
+    git(source, 'add', '--', 'file');
+    git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture');
+    const commit = git(source, 'rev-parse', 'HEAD');
+    const archive = path.join(release, 'masarx-release.tar.gz');
+    // A tree has no commit to record, like an archive built from anything but the release commit.
+    git(source, 'archive', '--format=tar.gz', '-o', archive, state === 'another commit in the archive' ? 'HEAD^{tree}' : 'HEAD');
+    const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge', 'container-image', 'mobile'];
+    fs.mkdirSync(path.join(release, 'builds'));
+    const builds = Object.fromEntries(surfaces.map(surface => {
+      const file = `builds/${surface}.tar.gz`;
+      fs.writeFileSync(path.join(release, file), `fixture ${surface} bytes`);
+      return [surface, { file, sha256: createHash('sha256').update(fs.readFileSync(path.join(release, file))).digest('hex') }];
+    }));
+    const aabFile = 'builds/fieldops.aab';
+    fs.writeFileSync(path.join(release, aabFile), 'fixture fieldops aab bytes');
+    const aabDigest = createHash('sha256').update(fs.readFileSync(path.join(release, aabFile))).digest('hex');
+    if (state !== 'missing mobile AAB in manifest') {
+      builds.mobile.aab = { file: aabFile, sha256: aabDigest };
+    }
+    fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
+      commit: state === 'another commit in the manifest' ? 'b'.repeat(40) : commit, ref: 'refs/heads/main',
+      bundle: { sha256: state === 'another digest in the manifest' ? 'c'.repeat(64) : digest }, builds,
+    }));
+    fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit, builds }));
+    if (state === 'changed archive') fs.appendFileSync(archive, 'changed');
+    if (state === 'missing archive') fs.rmSync(archive);
+    if (state === 'changed mobile AAB') fs.appendFileSync(path.join(release, aabFile), 'tampered');
+    if (state === 'missing mobile AAB') fs.rmSync(path.join(release, aabFile));
+    if (state !== 'missing checksum') {
+      const sourceDigest = state === 'changed checksum' ? 'c'.repeat(64) : digest;
+      fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${sourceDigest}  masarx-release.tar.gz\n` +
+        surfaces.map(surface => `${builds[surface].sha256}  ${builds[surface].file}`).join('\n') +
+        `\n${aabDigest}  ${aabFile}\n`);
+    }
+    const env = { ATTESTED: String(state !== 'invalid attestation'), GITHUB_SHA: commit, RELEASE_SHA: commit };
+    expect(verification['working-directory']).toBe('release');
+    expect(shell(attestation + verification.run, env, release).status === 0).toBe(state === 'valid');
+    const rollbackValid = state === 'valid' || state === 'missing mobile AAB in manifest';
+    expect(shell(attestation + rollback, env, release).status === 0).toBe(rollbackValid);
+    if (state === 'valid') expect(fs.readFileSync(path.join(release, 'github-output'), 'utf8')).toBe(`digest=${digest}\n`);
+  });
 
   test.each([
     'valid', 'changed archive', 'changed checksum', 'extra checksum entry', 'missing checksum', 'empty archive', 'missing archive',
   ])('staging attests only an archive that matches its recorded digest: %s', state => {
-    const { steps } = staging.jobs['qualify-landing'];
+    const { steps } = workflow.jobs['qualify-landing'];
     const check = steps.findIndex(step => step.name === 'Check the staged archive digest');
     const attest = steps.findIndex(step => step.uses?.startsWith('actions/attest-build-provenance@'));
     expect(check).toBeGreaterThan(-1);
@@ -431,70 +342,11 @@ describe('Landing archive promotion and rollback', () => {
     expect(shell(steps[check].run).status === 0).toBe(state === 'valid');
   });
 
-  test('rollback refuses an archive and checksum that agree with each other but not with the release record', () => {
-    const swapped = 'swapped source archive bytes';
-    const digest = createHash('sha256').update(swapped).digest('hex');
-    fs.writeFileSync(path.join(directory, 'source.tar.gz'), swapped);
-    fs.writeFileSync(path.join(directory, 'release-manifest.json'), '{}\n');
-    fs.writeFileSync(path.join(directory, 'build-manifest.json'), '{}\n');
-    fs.writeFileSync(path.join(directory, 'images-manifest.json'), '{}\n');
-    fs.mkdirSync(path.join(directory, 'builds'));
-    const subjects = ['console', 'portal', 'console-v2', 'landing', 'edge'];
-    for (const surface of subjects) fs.writeFileSync(path.join(directory, `builds/${surface}.tar.gz`), `${surface} build`);
-    fs.writeFileSync(path.join(directory, 'builds/fieldops.aab'), 'mobile build\n');
-    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), [
-      `${digest}  source.tar.gz`,
-      ...['release-manifest.json', 'build-manifest.json', 'images-manifest.json']
-        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
-      ...subjects.map(surface => `builds/${surface}.tar.gz`)
-        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
-      `${createHash('sha256').update(fs.readFileSync(path.join(directory, 'builds/fieldops.aab'))).digest('hex')}  builds/fieldops.aab`,
-    ].join('\n') + '\n');
-    const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
-    const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
-    const env = {
-      ATTESTED: 'true', ATTESTED_RUNNER_ENVIRONMENT: 'fixture-hosted',
-      ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate: { runnerEnvironment: 'fixture-hosted' } } } }]),
-    };
-    expect(shell(attestation + rollback, { ...env, SOURCE_DIGEST: digest }).status).toBe(0);
-    expect(shell(attestation + rollback, { ...env, SOURCE_DIGEST: 'e'.repeat(64) }).status).not.toBe(0);
-  });
-
-  test('publishes the verified archive, manifests, and checksum without changing any asset', () => {
-    const archive = Buffer.from('fixture main train archive');
-    const digest = createHash('sha256').update(archive).digest('hex');
-    const checksum = `${digest}  source.tar.gz\n`;
+  test.each([[sha, 0], ['b'.repeat(40), 1]])('publishes the verified files unchanged only while the tag resolves to the commit (%s)', (current, status) => {
     const release = path.join(directory, 'release');
     fs.mkdirSync(release);
-    fs.writeFileSync(path.join(release, 'source.tar.gz'), archive);
-    const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
-    const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
-    fs.mkdirSync(path.join(release, 'builds'));
-    fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
-    fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
-    for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
-      fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
-    }
-    const fullChecksum = [
-      checksum.trim(),
-      `${createHash('sha256').update(imageManifest).digest('hex')}  images-manifest.json`,
-      ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
-        `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
-      `${createHash('sha256').update(mobileAab).digest('hex')}  builds/fieldops.aab`,
-    ].join('\n') + '\n';
-    fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
-      schema: 1,
-      commit: sha,
-      images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
-      build_run_id: 1,
-      build_run_attempt: 2,
-      mobile_aab: {
-        archive: 'builds/fieldops.aab',
-        sha256: createHash('sha256').update(mobileAab).digest('hex'),
-      },
-    }));
-    fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit: sha, builds: {} }));
-    fs.writeFileSync(path.join(release, 'SHA256SUMS'), fullChecksum);
+    const files = { 'masarx-release.tar.gz': 'fixture bundle', SHA256SUMS: 'fixture checksum', 'release-manifest.json': '{}' };
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(release, name), content);
     const publication = shell(`
       node() {
         test "$*" = "scripts/ci-hosted/milestone-release-notes.cjs" || return 2
@@ -502,23 +354,21 @@ describe('Landing archive promotion and rollback', () => {
       }
       gh() {
         case "$1 $2" in
-          'api repos/example/platform/commits/refs%2Ftags%2Fv1.2.3') printf '%s' "$RELEASE_SHA" ;;
+          'api repos/example/platform/commits/refs%2Ftags%2Fv1.2.3') printf '%s' "$CURRENT_SHA" ;;
           'release create')
             test "$3" = "$RELEASE_TAG" || return 2
             test "\${*: -2}" = '--notes-file release/notes.md' || return 2
             grep -Fxq 'Synthetic milestone release notes' release/notes.md || return 2
             mkdir published
-            for asset in "\${@:4}"; do
-              [[ "$asset" == --repo ]] && break
-              cp -- "$asset" published/
-            done
+            cp -- "$4" "$5" "$6" published/
             ;;
           *) return 2 ;;
         esac
       }
-      ${publish.steps.at(-1).run}`, { SOURCE_DIGEST: digest, MAIN_TRAIN_RUN: '10', MAIN_TRAIN_ATTEMPT: '2' });
-    expect(publication.status).toBe(0);
-    expect(fs.readFileSync(path.join(directory, 'published/source.tar.gz'))).toEqual(archive);
-    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(fullChecksum);
+      ${snapshot.steps.at(-1).run}`, { CURRENT_SHA: current });
+    expect(publication.status).toBe(status);
+    expect(fs.existsSync(path.join(directory, 'published'))).toBe(status === 0);
+    if (status) return;
+    for (const [name, content] of Object.entries(files)) expect(fs.readFileSync(path.join(directory, 'published', name), 'utf8')).toBe(content);
   });
 });

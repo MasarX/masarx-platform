@@ -251,13 +251,13 @@ function writeHealthSummary(summaryPath, { deployFailed, healthResults, rollback
   appendFileSync(summaryPath, `${lines.join('\n')}\n`);
 }
 
-async function rollBack(publication, restore) {
+async function rollBack(publication, restore, request = fetch) {
   const outcome = restore ? await restore(publication) : 'unavailable';
   if (outcome !== 'restored') return outcome;
   // A partial publication has no recorded address to probe.
   if (!publication.origin) return 'restored-unverified';
   try {
-    await checkHealth(publication);
+    await checkHealth(publication, request);
     return 'restored';
   } catch {
     return 'restored-unhealthy';
@@ -372,6 +372,6 @@ if (require.main === module) main().catch(() => {
 });
 
 module.exports = {
-  HealthCheckFailure, activeWorkerVersion, checkHealth, checkIngressSchedules, isWorkerId, readPublication,
-  readWorkerDeploymentVersion, recordPublication, restoreWorker, rollBack, runHealth, workerApi, writeHealthSummary,
+  HealthCheckFailure, activeWorkerVersion, checkHealth, checkIngressSchedules, isWorkerId, readPublication, readWorkerDeploymentVersion,
+  recordPublication, restoreWorker, rollBack, runHealth, workerApi, workerCrons, writeHealthSummary,
 };

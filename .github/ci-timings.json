@@ -1,6 +1,6 @@
 {
   "measured_at": "2026-12-14",
-  "workflow": ".github/workflows/public-ci.yml",
+  "workflow": ".github/workflows/main.yml",
   "runs": 25,
   "first_run": 48485895794,
   "last_run": 48942944716,
@@ -523,24 +523,18 @@
       },
       "basis": "Slowest leg p95 across 13 first-attempt merge-group runs after splitting signed-in-browser into 3 parallel matrix legs."
     },
-    "fieldops-android-detox": {
+    "detox": {
+      "measured_at": "2026-12-14",
+      "runs": 25,
+      "p95_minutes": 3.15,
+      "max_minutes": 3.333333,
+      "cold_miss_safety_note": "Sampled on SDK-cache-hit runs only; cold Android SDK cache misses download two archives (--max-time 300 each) before saving, so timeout-minutes remains 20 to avoid cache-population deadlock."
+    },
+    "fixture-detox": {
       "measured_at": "2026-12-14",
       "runs": 25,
       "p95_minutes": 23.383333,
-      "max_minutes": 23.666667,
-      "called_jobs": {
-        "detox": {
-          "runs": 25,
-          "p95_minutes": 3.15,
-          "max_minutes": 3.333333,
-          "cold_miss_safety_note": "Sampled on SDK-cache-hit runs only; cold Android SDK cache misses download two archives (--max-time 300 each) before saving, so timeout-minutes remains 20 to avoid cache-population deadlock."
-        },
-        "fixture-detox": {
-          "runs": 25,
-          "p95_minutes": 23.383333,
-          "max_minutes": 23.666667
-        }
-      }
+      "max_minutes": 23.666667
     }
   },
   "completion_delay_allowance": {
@@ -697,7 +691,7 @@
   },
   "codeql": {
     "measured_at": "2026-12-05",
-    "workflow": ".github/workflows/codeql.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "runs": 25,
     "first_run": 47403040654,
     "last_run": 47476467382,
@@ -730,7 +724,7 @@
     ],
     "basis": "All first-attempt successful CodeQL push runs on main between first_run and last_run, inclusive, through the 2026-12-05 04:15 UTC review snapshot. Take the slowest successful language per run, using job completion minus start and nearest-rank p95. JavaScript/TypeScript was slowest in all 25 runs. Healthy init took 10\u201318 seconds in this cohort. The p95 was 9m44s (run 47469442276); the maximum was 9m52s (run 47427454190, job 145371610564). Scheduled scans use the same full analysis as main pushes. The earlier 15m58s PR run (47136119015, job 144358573640) spent 10m10s in init after a refused restore. It records the pre-fix incident in #1672. #1678 bounds refused-restore stalls to one minute; it does not shorten healthy analysis.",
     "jobs": {
-      "analyze": {
+      "codeql": {
         "p95_minutes": 9.733333,
         "max_minutes": 9.866667,
         "p95_job": 145516668348
@@ -743,6 +737,17 @@
         "p95_minutes": 0.233333,
         "max_minutes": 0.233333,
         "basis": "Latest 10 first-attempt successful CodeQL push runs on main (2026-12-10 through 2026-12-12, measured 2026-12-14)."
+      },
+      "code-scanning-gate": {
+        "p95_minutes": 0.2,
+        "elapsed_seconds": [
+          12
+        ],
+        "measured_at": "2026-12-15",
+        "runs": 1,
+        "run_ids": [
+          49557126318
+        ]
       }
     }
   },
@@ -777,13 +782,13 @@
   ],
   "console_v2_auth_stack": {
     "measured_at": "2026-12-03",
-    "workflow": ".github/workflows/console-v2-auth-stack.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "runs": 19,
     "first_run": 46537068407,
     "last_run": 47096104396,
     "basis": "Successful first-attempt pull request jobs after superseded-run cancellation was added. Use nearest-rank p95 of job completion minus start.",
     "jobs": {
-      "stack": {
+      "console-v2-auth-stack": {
         "p95_minutes": 5.55,
         "max_minutes": 5.55,
         "p95_job": 142593963001,
@@ -799,7 +804,7 @@
   },
   "verify_console_v2_worker": {
     "measured_at": "2026-12-14",
-    "workflow": ".github/workflows/verify-console-v2-worker.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "runs": 10,
     "first_run": 48893771516,
     "last_run": 49356176377,
@@ -841,14 +846,14 @@
   },
   "signed_in_browser": {
     "measured_at": "2026-12-10",
-    "workflow": ".github/workflows/signed-in-browser.yml",
+    "workflow": ".github/workflows/main.yml",
     "runs": 2,
     "first_run": 48496631432,
     "last_run": 48497479850,
     "source": "https://github.com/MasarX/masarx-platform/issues/2226#issuecomment-7579531909",
     "basis": "Initial limits projected from first-attempt serial merge-group jobs. For each leg, add the job start through Chromium install, the elapsed time of that leg's former steps, and the largest observed tail from the end of the last suite through job completion. Use the larger projection for each leg, add 25%, and round up to whole minutes. The timed-out Console workload is a lower bound. Resample the matrix legs after they run in hosted CI under #1044.",
     "jobs": {
-      "fieldops": {
+      "signed-in-browser": {
         "status": "projected",
         "samples": [
           {
@@ -883,7 +888,7 @@
   },
   "nightly": {
     "measured_at": "2026-12-14",
-    "workflow": ".github/workflows/nightly-suite.yml",
+    "workflow": ".github/workflows/main.yml",
     "runs": 10,
     "first_run": 47967828449,
     "last_run": 49306160437,
@@ -891,18 +896,7 @@
     "wall_p95_minutes": 30.47,
     "basis": "Latest 10 scheduled main runs of nightly.yml (2026-12-08 through 2026-12-14). All 10 sampled runs concluded failure in extended-tests; durations reflect red runs. Added read-only workspace and Chromium cache reuse while keeping 1 job to stay within the 22-job peak limit; resample after green runs.",
     "jobs": {
-      "code-scanning-gate": {
-        "p95_minutes": 0.2,
-        "elapsed_seconds": [
-          12
-        ],
-        "measured_at": "2026-12-15",
-        "runs": 1,
-        "run_ids": [
-          49557126318
-        ]
-      },
-      "nightly-gate": {
+      "main-gate": {
         "p95_minutes": 0.05,
         "elapsed_seconds": [
           3
@@ -924,14 +918,14 @@
   },
   "deploy": {
     "measured_at": "2026-11-27",
-    "workflow": ".github/workflows/deploy.yml",
+    "workflow": ".github/workflows/main.yml",
     "runs": 10,
     "first_run": 45390654040,
     "last_run": 45415424541,
     "source": "https://github.com/MasarX/masarx-platform/issues/297#issuecomment-7163326969",
     "basis": "First-attempt successful DEV main pushes that applied the database. No staging or first full database apply was represented.",
     "jobs": {
-      "api-schemas": {
+      "dev-api-schemas": {
         "runs": 0,
         "status": "unsampled",
         "reason": "This manual mode does not run on main pushes."
@@ -1072,7 +1066,7 @@
   "secondary_basis": "For the 2026-12-15 run_ids below, use up to five latest successful first attempts on main, with elapsed_seconds in run order (job completion minus start). Nearest-rank p95 equals the maximum for these small cohorts. Nightly rows use successful jobs from scheduled first attempts even if a downstream job failed.",
   "dev_container_images": {
     "basis": "Protected main push runs before the Tier 3 cutover. The reusable publisher retains both runner jobs and their measured limits.",
-    "workflow": ".github/workflows/dev-container-images.yml",
+    "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
     "run_ids": [
@@ -1083,7 +1077,7 @@
       49529947334
     ],
     "jobs": {
-      "ci-gate": {
+      "dev-image-gate": {
         "p95_minutes": 0.183333,
         "elapsed_seconds": [
           6,
@@ -1093,7 +1087,17 @@
           8
         ]
       },
-      "publish": {
+      "publish-dev-images": {
+        "p95_minutes": 14.15,
+        "elapsed_seconds": [
+          840,
+          671,
+          849,
+          823,
+          754
+        ]
+      },
+      "build-container-image": {
         "p95_minutes": 14.15,
         "elapsed_seconds": [
           840,
@@ -1106,7 +1110,7 @@
     }
   },
   "fieldops_android_ci": {
-    "workflow": ".github/workflows/fieldops-android-ci.yml",
+    "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-15",
     "runs": 3,
     "run_ids": [
@@ -1115,7 +1119,7 @@
       46288380486
     ],
     "jobs": {
-      "build": {
+      "android-build": {
         "p95_minutes": 13.383333,
         "elapsed_seconds": [
           803,
@@ -1123,7 +1127,7 @@
           733
         ]
       },
-      "sign": {
+      "android-sign": {
         "p95_minutes": 0.383333,
         "elapsed_seconds": [
           23,
@@ -1134,7 +1138,7 @@
     }
   },
   "renderer_upgrade_rehearsal": {
-    "workflow": ".github/workflows/renderer-upgrade-rehearsal.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
     "run_ids": [
@@ -1145,7 +1149,7 @@
       48572364453
     ],
     "jobs": {
-      "rehearsal": {
+      "renderer-rehearsal": {
         "p95_minutes": 5.9,
         "elapsed_seconds": [
           350,
@@ -1158,7 +1162,7 @@
     }
   },
   "load_performance": {
-    "workflow": ".github/workflows/load-performance.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
     "run_ids": [
@@ -1182,7 +1186,7 @@
     }
   },
   "warm_ci_npm_cache": {
-    "workflow": ".github/workflows/warm-ci-npm-cache.yml",
+    "workflow": ".github/workflows/scheduled-security-health.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
     "run_ids": [
@@ -1246,7 +1250,7 @@
     }
   },
   "nightly_dispatch": {
-    "workflow": ".github/workflows/nightly.yml",
+    "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-15",
     "runs": 5,
     "run_ids": [
@@ -1257,7 +1261,7 @@
       48958875771
     ],
     "jobs": {
-      "classify-ref": {
+      "admit": {
         "p95_minutes": 0.05,
         "elapsed_seconds": [
           2,
@@ -1277,23 +1281,12 @@
   "main_delivery_train": {
     "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-28",
-    "runs": 5,
-    "basis": "Projected from measured main workflow jobs (classify-ref, build-console, build-portal-landing, database edge prep, summary) before the first main delivery train push; resample after 25 green main pushes under #1044.",
+    "runs": 0,
     "jobs": {
-      "verify-ref": {
-        "p95_minutes": 0.25
-      },
-      "build-artifact": {
-        "p95_minutes": 14.0
-      },
-      "stg_binding": {
-        "p95_minutes": 0.1
-      },
-      "rollback-hook": {
-        "p95_minutes": 0.1
-      },
-      "train-summary": {
-        "p95_minutes": 0.1
+      "stg-rollback": {
+        "p95_minutes": null,
+        "reason": "No successful main delivery train rollback sample exists yet. Measure the first applicable run while retaining the five-minute timeout cap.",
+        "status": "unsampled"
       }
     }
   },
@@ -1306,129 +1299,161 @@
         "status": "unsampled",
         "reason": "Manual qualification, diagnostics and release operations lack a comparable successful sample. Measure each mode on its next full run.",
         "jobs": [
-          ".github/workflows/scheduled-security-health.yml/codeql",
           ".github/workflows/scheduled-security-health.yml/ghcr-retention",
           ".github/workflows/scheduled-security-health.yml/deep-health-security",
-          ".github/workflows/console-v2-auth-qualification.yml/qualify",
-          ".github/workflows/deploy.yml/api-schemas",
-          ".github/workflows/deploy.yml/database-dry-run",
-          ".github/workflows/dev-edge-startup.yml/startup",
-          ".github/workflows/dev-executor-plan-diagnostic.yml/executor-plan",
-          ".github/workflows/dev-outbound-probe.yml/probe",
-          ".github/workflows/dev-sweep-users.yml/provision",
-          ".github/workflows/dev-sweep-capture.yml/capture",
-          ".github/workflows/fieldops-play-internal.yml/reject-non-main",
-          ".github/workflows/fieldops-play-internal.yml/publish",
-          ".github/workflows/guarded-egress-probe.yml/probe",
-          ".github/workflows/production-preflight.yml/verify",
-          ".github/workflows/production-preflight.yml/preflight",
-          ".github/workflows/public-ci.yml/visual-baselines"
+          ".github/workflows/scheduled-security-health.yml/console-v2-auth-qualification",
+          ".github/workflows/main.yml/dev-api-schemas",
+          ".github/workflows/main.yml/database-dry-run",
+          ".github/workflows/scheduled-security-health.yml/dev-edge-startup",
+          ".github/workflows/scheduled-security-health.yml/dev-diagnostic",
+          ".github/workflows/scheduled-security-health.yml/dev-outbound-probe",
+          ".github/workflows/scheduled-security-health.yml/dev-sweep-users",
+          ".github/workflows/scheduled-security-health.yml/dev-sweep-capture",
+          ".github/workflows/main.yml/fieldops-play-internal",
+          ".github/workflows/main.yml/production-verify",
+          ".github/workflows/main.yml/production-preflight",
+          ".github/workflows/main.yml/visual-baselines",
+          ".github/workflows/scheduled-security-health.yml/admit"
         ]
       },
       {
         "status": "unsampled",
         "reason": "Staging is paused. Measure the staging path after it resumes.",
         "jobs": [
-          ".github/workflows/deploy-stg.yml/admit",
-          ".github/workflows/deploy-stg.yml/reset",
-          ".github/workflows/deploy-stg.yml/qualify-landing",
-          ".github/workflows/deploy-stg.yml/wipe",
-          ".github/workflows/deploy.yml/console-v2-stg",
-          ".github/workflows/deploy.yml/landing-stg",
-          ".github/workflows/deploy.yml/stg-release-journeys",
-          ".github/workflows/stg-backup.yml/backup-restore",
-          ".github/workflows/deploy.yml/console#inputs.environment == 'stg'",
-          ".github/workflows/deploy.yml/portal#inputs.environment == 'stg'",
-          ".github/workflows/deploy.yml/ingress#inputs.environment == 'stg'",
-          ".github/workflows/deploy.yml/summary#inputs.environment == 'stg'"
+          ".github/workflows/main.yml/verify-stg-bundle",
+          ".github/workflows/main.yml/stg-admit",
+          ".github/workflows/main.yml/stg-reset",
+          ".github/workflows/main.yml/stg-database",
+          ".github/workflows/main.yml/qualify-landing",
+          ".github/workflows/main.yml/stg-wipe",
+          ".github/workflows/main.yml/console-v2-stg",
+          ".github/workflows/main.yml/landing-stg",
+          ".github/workflows/main.yml/stg-release-journeys",
+          ".github/workflows/main.yml/stg-backup-restore",
+          ".github/workflows/main.yml/stg-console",
+          ".github/workflows/main.yml/stg-portal",
+          ".github/workflows/main.yml/stg-ingress",
+          ".github/workflows/main.yml/stg-summary"
         ]
       },
       {
         "status": "unsampled",
         "reason": "The recorded DEV cohorts predate these jobs. The latest scheduled promotion (49557126318) did not complete them successfully.",
         "jobs": [
-          ".github/workflows/deploy.yml/console-v2",
-          ".github/workflows/deploy.yml/dev-health",
-          ".github/workflows/deploy.yml/api-caller-proof",
-          ".github/workflows/deploy.yml/signed-in-journeys"
+          ".github/workflows/main.yml/console-v2",
+          ".github/workflows/main.yml/dev-health",
+          ".github/workflows/main.yml/api-caller-proof",
+          ".github/workflows/main.yml/signed-in-journeys"
         ]
       },
       {
         "status": "unsampled",
         "reason": "No successful main run in the last 35 days. Latest failures were 49417627459, 49393917710 and 48356497393 respectively.",
         "jobs": [
-          ".github/workflows/dev-database-size.yml/size",
-          ".github/workflows/fieldops-ios-a11y.yml/ios-a11y-audit",
-          ".github/workflows/provider-certification.yml/certify"
+          ".github/workflows/scheduled-security-health.yml/dev-database-size",
+          ".github/workflows/scheduled-security-health.yml/ios-a11y-audit",
+          ".github/workflows/scheduled-security-health.yml/provider-certification"
         ]
       },
       {
         "status": "unsampled",
-        "reason": "Only manual runs 49417023718 and 49416854090 are available. Measure scheduled pruning separately from dry runs.",
+        "reason": "No current version-tag release sample. Measure the next release.",
         "jobs": [
-          ".github/workflows/ghcr-package-retention.yml/prune"
-        ]
-      },
-      {
-        "status": "unsampled",
-        "reason": "No current version-tag release sample. Measure the next release and its reusable verification job.",
-        "jobs": [
-          ".github/workflows/release-on-tag.yml/publish",
-          ".github/workflows/verify-release-tag.yml/verify"
+          ".github/workflows/main.yml/snapshot"
         ]
       },
       {
         "status": "unsampled",
         "reason": "New job (#2266). Its only run, branch dispatch 49905928231 (job 153808834363), failed after 2.4 minutes before completing the captures. Measure the first successful main run.",
         "jobs": [
-          ".github/workflows/nightly.yml/console-route-screenshots"
+          ".github/workflows/main.yml/console-route-screenshots"
         ]
       },
       {
         "status": "shortcut",
         "reason": "The local sample omits hosted setup and the image pull. Measure 25 hosted runs and set the job limit from them.",
         "jobs": [
-          ".github/workflows/public-ci.yml/console-v2-visual"
+          ".github/workflows/main.yml/console-v2-visual"
         ]
       },
       {
         "status": "shortcut",
         "reason": "Routine DEV applies exclude a first full database apply.",
         "jobs": [
-          ".github/workflows/deploy.yml/database"
+          ".github/workflows/main.yml/database"
         ]
       },
       {
         "status": "shortcut",
         "reason": "Preview checks skipped all browser specs. Measure a full browser run.",
         "jobs": [
-          ".github/workflows/deploy.yml/e2e-report"
+          ".github/workflows/main.yml/e2e-report"
         ]
       },
       {
         "status": "shortcut",
         "reason": "The SDK cache-hit sample omits the cold archive downloads. Measure a cold miss.",
         "jobs": [
-          ".github/workflows/fieldops-android-detox.yml/detox"
-        ]
-      },
-      {
-        "status": "shortcut",
-        "reason": "The main delivery train build-artifact job packages Console, Portal, Console V2, Landing, and Edge once per commit and needs cold-build headroom until 25 main pushes are sampled.",
-        "jobs": [
-          ".github/workflows/main.yml/build-artifact"
+          ".github/workflows/main.yml/detox"
         ]
       },
       {
         "status": "shortcut",
         "reason": "The latest warmer runs do not establish cold population of each archive. Measure verified cache misses separately.",
         "jobs": [
-          ".github/workflows/warm-ci-npm-cache.yml/warm",
-          ".github/workflows/warm-ci-npm-cache.yml/warm-label-renderer",
-          ".github/workflows/warm-ci-npm-cache.yml/warm-pgtap-images",
-          ".github/workflows/warm-ci-npm-cache.yml/warm-k6-modules"
+          ".github/workflows/scheduled-security-health.yml/warm",
+          ".github/workflows/scheduled-security-health.yml/warm-label-renderer",
+          ".github/workflows/scheduled-security-health.yml/warm-pgtap-images",
+          ".github/workflows/scheduled-security-health.yml/warm-k6-modules"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "New release-train jobs (#2829). Measure them on the first main runs.",
+        "jobs": [
+          ".github/workflows/main.yml/build-bundle",
+          ".github/workflows/main.yml/verify-dev-bundle"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "p95_minutes": null,
+        "reason": "No successful main delivery train rollback sample exists yet. Measure the first applicable run while retaining the five-minute timeout cap.",
+        "jobs": [
+          ".github/workflows/main.yml/stg-rollback"
         ]
       }
     ]
+  },
+  "ci_gate": {
+    "workflow": ".github/workflows/ci-gate.yml",
+    "measured_at": "2026-12-28",
+    "runs": 8,
+    "run_ids": [
+      52108519344,
+      52160475456,
+      52118943794,
+      52196266068,
+      52193090523,
+      52112112802,
+      52139368588,
+      52141334782
+    ],
+    "basis": "All completed first-attempt runs through the measurement, excluding one cancelled run. Two succeeded. The slow runs reached the full unit suite and failed, so their durations are lower bounds. Resample after 25 successful runs.",
+    "jobs": {
+      "ci-gate": {
+        "p95_minutes": 14.55,
+        "elapsed_seconds": [
+          75,
+          130,
+          142,
+          201,
+          557,
+          610,
+          714,
+          873
+        ]
+      }
+    }
   }
 }

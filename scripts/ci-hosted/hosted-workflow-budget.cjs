@@ -47,12 +47,13 @@ function topLevelTerms(text, operator) {
   return [...terms, text.slice(start).trim()];
 }
 
-// One input term: `!?inputs.<name>` or `inputs.<name> ==|!= '<literal>'`.
-const INPUT_TERM = /^(!?)inputs\.([a-z_]+)(?: (==|!=) '([^']*)')?$/;
+// One term: `!?inputs.<name>`, `inputs.<name> ==|!= '<literal>'` or the lane the admit job selected.
+const INPUT_TERM = /^(!?)(?:inputs|needs\.admit\.outputs)\.([a-z_]+)(?: (==|!=) '([^']*)')?$/;
 
 // Each top-level conjunct that reads only inputs, alone or as a parenthesized disjunction.
 function inputGuards(condition) {
-  const conjuncts = topLevelTerms(conditionText(condition), '&&') ?? [];
+  const text = conditionText(condition).replace(/\s+/g, ' ');
+  const conjuncts = topLevelTerms(text, '&&') ?? [`(${text})`];
   return conjuncts.flatMap(conjunct => {
     const group = /^\((.*)\)$/.exec(conjunct);
     const terms = group ? topLevelTerms(group[1], '||') : [conjunct];
@@ -79,11 +80,12 @@ function inputGuardSkips(condition, valueOf) {
 }
 
 function maxDispatchCases(jobs, event, callInputs, measure) {
-  if (event !== 'workflow_dispatch' || callInputs) return measure({});
-  // Count every combination of the input values that job guards test, and keep the widest.
+  if (callInputs) return measure({});
+  // Count every combination of the lane and input values that job guards test, and keep the widest.
   const domains = new Map();
   for (const job of Object.values(jobs)) {
     for (const term of inputGuards(job.if).flat()) {
+      if (term.name !== 'lane' && event !== 'workflow_dispatch') continue;
       const domain = domains.get(term.name) ?? new Set();
       if (term.operator) domain.add(term.literal).add(null);
       else domain.add(false).add(true);
@@ -119,7 +121,7 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     // Count branch-dependent jobs conservatively. Only a top-level event guard can exclude a job.
     const eventGuard = leadingEvent.exec(condition);
     if (eventGuard && (eventGuard[1] === '==' ? eventGuard[2] !== event : eventGuard[2] === event)) continue;
-    const absent = name => (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
+    const absent = name => name !== 'lane' && (callInputs ? !Object.hasOwn(callInputs, name) : event !== 'workflow_dispatch');
     if (inputGuardSkips(condition, name => (absent(name) ? null : dispatchInputs[name]))) continue;
     // A reusable call inherits the event but can only read its declared inputs.
     const inputGuard = /^github\.event_name == '[a-z_]+' && inputs\.([a-z_]+)(?: == '[a-z_-]+')?$/.exec(condition);
@@ -163,7 +165,7 @@ function countHostedJobs(jobs, event, readWorkflow, callInputs = null) {
   ).reduce((total, weight) => total + weight, 0));
 }
 
-function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded = []) {
+function peakHostedJobs(jobs, event, readWorkflow, callInputs = null) {
   const ancestors = new Map();
   function dependsOn(id) {
     if (!ancestors.has(id)) {
@@ -183,7 +185,7 @@ function peakHostedJobs(jobs, event, readWorkflow, callInputs = null, excluded =
 
   return maxDispatchCases(jobs, event, callInputs, inputs => {
     const weights = jobWeights(jobs, event, readWorkflow, peakHostedJobs, callInputs, inputs);
-    return peak(Object.keys(weights).filter(id => !excluded.includes(id)), weights);
+    return peak(Object.keys(weights), weights);
   });
 }
 
@@ -310,40 +312,18 @@ function workflowRunFollows(workflow, sourceNames, event) {
 }
 
 const workflowPath = name => `./.github/workflows/${name}.yml`;
-const mainPushWorkflows = {
-  [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
-  [workflowPath('codeql')]: [],
-  [workflowPath('warm-ci-npm-cache')]: [],
-  [workflowPath('main')]: [],
-  [workflowPath('main-fast-guard')]: [],
-  [workflowPath('privacy-on-push')]: [],
-};
-const deployFailureWorkflow = workflowPath('dev-deploy-bug');
-const devImagePublisher = workflowPath('dev-container-images');
-const prHygieneWorkflow = workflowPath('pr-hygiene');
+// The only workflow that starts runners on a main push.
+const mainPushWorkflow = workflowPath('main');
 
 function hostedAdmissionPlan(workflows, reserveWorkflows, event, file) {
-  function width(source, path, sourceEvent, excluded) {
-    return peakHostedJobs(workflowAt(source, path).jobs, sourceEvent,
-      called => workflowAt(source, called), null, excluded);
+  function width(source, path, sourceEvent) {
+    return peakHostedJobs(workflowAt(source, path).jobs, sourceEvent, called => workflowAt(source, called));
   }
 
-  const reserve = Object.fromEntries(Object.entries(mainPushWorkflows)
-    .filter(([path]) => Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push'))
-    .map(([path, excluded]) => [path, width(reserveWorkflows, path, 'push', excluded)]));
-  // PR admission can read a main revision that predates the publisher or PR hygiene workflow.
-  for (const path of [devImagePublisher, prHygieneWorkflow]) {
-    if (Object.hasOwn(reserveWorkflows, path) && matchesAdmissionEvent(workflowAt(reserveWorkflows, path), 'push')) {
-      reserve[path] = width(reserveWorkflows, path, 'push');
-    }
-  }
-  const legacyDeploy = workflowPath('deploy');
-  if (Object.hasOwn(reserve, legacyDeploy)
-      && Object.hasOwn(reserveWorkflows, deployFailureWorkflow)
-      && workflowRunFollows(workflowAt(reserveWorkflows, deployFailureWorkflow),
-        new Set([workflowAt(reserveWorkflows, legacyDeploy).name]), 'push')) {
-    reserve[deployFailureWorkflow] = width(reserveWorkflows, deployFailureWorkflow, 'workflow_run');
-  }
+  // A base revision can predate the workflow or its push trigger.
+  const reserve = Object.hasOwn(reserveWorkflows, mainPushWorkflow)
+    && matchesAdmissionEvent(workflowAt(reserveWorkflows, mainPushWorkflow), 'push')
+    ? { [mainPushWorkflow]: width(reserveWorkflows, mainPushWorkflow, 'push') } : {};
   const paths = file ? [`./.github/workflows/${file}`] : Object.keys(workflows);
   const selected = paths.map(path => [path, workflowAt(workflows, path)])
     .filter(([, workflow]) => matchesAdmissionEvent(workflow, event));

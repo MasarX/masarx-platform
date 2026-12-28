@@ -132,7 +132,7 @@ test.each([
 });
 
 test('DEV checks the bundle manifest before upload and limits the upload to that workdir', () => {
-  const workflow = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const workflow = yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const { database } = workflow.jobs;
   const deploy = database.steps.find(step => step.id === 'deploy');
   expect(database.env.EDGE_FROZEN_WORKDIR).toBeTruthy();

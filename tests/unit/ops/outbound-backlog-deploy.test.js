@@ -5,8 +5,8 @@ const { randomUUID } = require('node:crypto');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
-const readout = workflow.jobs['api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run;
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
+const readout = workflow.jobs['dev-api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run;
 const [, sql] = readout.match(/if backlog_metrics="\$\(renderer_psql <<'SQL'\n([\s\S]+?)\nSQL\n/);
 const backlog = readout.slice(readout.indexOf('if backlog_metrics='), readout.indexOf('wake_metrics='));
 

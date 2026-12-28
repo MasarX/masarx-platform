@@ -5,8 +5,8 @@ const path = require('node:path');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
-const job = workflow.jobs['api-schemas'];
+const workflow = yaml.parse(readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
+const job = workflow.jobs['dev-api-schemas'];
 const step = job.steps.find(({ name }) => name === 'Read outbound wake HTTP diagnostics');
 const unavailable = 'outbound_wake_http=UNREADABLE reason=request-correlation-unavailable\n';
 const relayRow = { function_name: 'outbound-wake', status_code: 202, status_count: '60' };

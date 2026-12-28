@@ -31,9 +31,10 @@ test('every actions/cache/save across workflows and composite actions is gated t
   for (const name of fs.readdirSync(path.join(root, '.github/workflows')).filter(f => /\.ya?ml$/.test(f))) {
     const file = `.github/workflows/${name}`;
     const workflow = yaml.parse(read(file));
-    const keepSdkMain = String(workflow.env?.KEEP_SDK_ARCHIVES || '').includes("github.ref == 'refs/heads/main'");
     for (const [jobId, job] of Object.entries(workflow.jobs || {})) {
-      const jobMain = String(job.if || '').includes("github.ref == 'refs/heads/main'");
+      const keepSdkMain = String(job.env?.KEEP_SDK_ARCHIVES || '').includes("github.ref == 'refs/heads/main'");
+      // Admission accepts the warming lane only on main (nightly-workflow.test.js).
+      const jobMain = /github\.ref == 'refs\/heads\/main'|^needs\.admit\.outputs\.lane == 'warm-caches'$/.test(job.if || '');
       for (const step of job.steps || []) {
         if (/^actions\/setup-node@/.test(step.uses || '') && step.with?.cache) {
           if (!jobMain) unguarded.push(`${file} ${jobId}: setup-node cache without main guard`);
@@ -51,10 +52,10 @@ test('every actions/cache/save across workflows and composite actions is gated t
   expect(unguarded).toEqual([]);
 });
 
-test('warm-ci-npm-cache.yml serializes overlapping warmer runs without cancelling in-flight writes', () => {
-  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+test('the cache warming lane serializes overlapping warmer runs without cancelling in-flight writes', () => {
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
   expect(workflow.concurrency).toEqual({
-    group: 'warm-ci-caches-${{ github.ref }}',
+    group: 'scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}',
     'cancel-in-progress': false,
   });
   const gradleSteps = workflow.jobs['warm-fieldops-gradle'].steps;
@@ -69,19 +70,19 @@ test('warm-ci-npm-cache.yml serializes overlapping warmer runs without cancellin
   });
 });
 
-test('provider-certification.yml uses ci-workspace-dependencies without raw npm install --global', () => {
-  const text = read('.github/workflows/provider-certification.yml');
+test('provider certification uses ci-workspace-dependencies without raw npm install --global', () => {
+  const text = read('.github/workflows/scheduled-security-health.yml');
   const workflow = yaml.parse(text);
-  const steps = workflow.jobs.certify.steps;
+  const steps = workflow.jobs['provider-certification'].steps;
   const wsStep = steps.find(s => s.uses === './.github/actions/ci-workspace-dependencies');
   expect(wsStep).toBeDefined();
   expect(wsStep.with).toBeUndefined();
   expect(text).not.toContain('npm install --global');
 });
 
-test('fieldops-android-ci.yml restores workspace cache before install and skips sdkmanager on sign hit', () => {
-  const workflow = yaml.parse(read('.github/workflows/fieldops-android-ci.yml'));
-  const buildSteps = workflow.jobs.build.steps;
+test('the FieldOps Android lane restores workspace cache before install and skips sdkmanager on sign hit', () => {
+  const workflow = yaml.parse(read('.github/workflows/main.yml'));
+  const buildSteps = workflow.jobs['android-build'].steps;
   const wsIdx = buildSteps.findIndex(s => s.uses === './.github/actions/ci-workspace-dependencies');
   const installIdx = buildSteps.findIndex(s => s.name === 'Install locked dependencies and Android toolchain');
   expect(wsIdx).toBeGreaterThan(-1);
@@ -92,7 +93,7 @@ test('fieldops-android-ci.yml restores workspace cache before install and skips 
     WORKSPACE_DEPENDENCIES_CACHE_HIT: '${{ steps.workspace_deps.outputs.workspace-cache-hit }}',
   });
 
-  const signInstall = workflow.jobs.sign.steps.find(s => s.name === 'Install APK signing tools');
+  const signInstall = workflow.jobs['android-sign'].steps.find(s => s.name === 'Install APK signing tools');
   expect(signInstall.run).toContain('build-tools/$ANDROID_BUILD_TOOLS/apksigner');
 });
 
@@ -160,7 +161,7 @@ test.each([
 });
 
 test('ci-gate requires the cache proof fixtures and restored-hit verification', () => {
-  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
+  const { jobs } = yaml.parse(read('.github/workflows/main.yml'));
   expect(jobs['ci-gate'].needs).toEqual(expect.arrayContaining(['append-only', 'unit']));
   const checks = jobs['append-only'].steps.find(step => step.id === 'helper_checks');
   expect(checks.run).toMatch(/^\s*node --test .*scripts\/ci-hosted\/test-cache\.test\.cjs$/m);

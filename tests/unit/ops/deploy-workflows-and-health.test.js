@@ -11,13 +11,9 @@ const root = resolve(__dirname, '../../..');
 const workflowsDir = join(root, '.github/workflows');
 
 const deployWorkflowFiles = [
-  'deploy.yml',
-  'deploy-stg.yml',
-  'production-preflight.yml',
-  'release-on-tag.yml',
-  'nightly.yml',
-  'nightly-suite.yml',
-  'dev-container-images.yml',
+  'ci-gate.yml',
+  'main.yml',
+  'scheduled-security-health.yml',
 ];
 
 const SHA_PINNED_ACTION = /^[^@]+@[a-f0-9]{40}$/;
@@ -76,7 +72,8 @@ describe('Deploy and nightly workflow security and structure', () => {
 
       for (const [, job] of Object.entries(jobs)) {
         if (job['timeout-minutes'] !== undefined) {
-          const timeouts = extractNumericTimeouts(job['timeout-minutes']);
+          const timeouts = job['timeout-minutes'] === '${{ matrix.shard.timeout }}'
+            ? job.strategy.matrix.shard.map(({ timeout }) => timeout) : extractNumericTimeouts(job['timeout-minutes']);
           expect(timeouts.length).toBeGreaterThan(0);
           for (const minutes of timeouts) {
             expect(Number.isInteger(minutes)).toBe(true);
@@ -95,70 +92,45 @@ describe('Deploy and nightly workflow security and structure', () => {
     },
   );
 
-  test('the main train owns promotion while diagnostics and release workflows remain independently gated', () => {
-    const nightly = readWorkflow('nightly.yml').doc;
-    const deploy = readWorkflow('deploy.yml').doc;
-    const deployStg = readWorkflow('deploy-stg.yml').doc;
-    const releaseOnTag = readWorkflow('release-on-tag.yml').doc;
-    const main = readWorkflow('main.yml').doc;
+  test('the main train builds once and promotes the attested digest through native environments', () => {
+    const { on, jobs } = readWorkflow('main.yml').doc;
+    expect(on.push).toEqual({ branches: ['main'], tags: ['v*'] });
 
-    // Nightly runs diagnostics only. The main train owns DEV and staging promotion.
-    expect(nightly.on.schedule).toBeDefined();
-    expect(deploy.on.schedule).toBeUndefined();
-    expect(deploy.on.workflow_call).toBeDefined();
-    expect(nightly.jobs['promote-dev']).toBeUndefined();
-    expect(nightly.jobs['publish-dev-images']).toBeUndefined();
-    expect(main.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(main.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
-    expect(main.jobs['promote-stg'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(main.jobs.stg_binding).toMatchObject({
-      needs: 'promote-dev',
-      environment: { name: 'stg', deployment: false },
-      permissions: {},
-      outputs: { binding: '${{ steps.bind.outputs.binding }}' },
+    // Build once, after the gate. DEV deploys only what that job attested.
+    const attested = steps => steps.filter(step => step.uses?.startsWith('actions/attest-build-provenance@'))
+      .map(step => step.with['subject-path'] ?? step.with['subject-checksums']);
+    expect(attested(jobs['build-bundle'].steps)).toEqual([
+      '${{ runner.temp }}/release/masarx-release.tar.gz',
+      '${{ runner.temp }}/release/release-manifest.json',
+    ]);
+    expect(jobs['build-bundle'].if).toContain("needs.main-gate.result == 'success'");
+    expect(jobs['verify-dev-bundle'].needs).toContain('build-bundle');
+    expect(jobs.database.needs).toContain('verify-dev-bundle');
+    expect(jobs.database.if).toContain("needs.verify-dev-bundle.result == 'success'");
+    const bundleVerify = jobs.database.steps.find(step => step.name === 'Verify release digest and immutable surface manifest');
+    expect(bundleVerify.run).toContain('test "$digest" = "${RELEASE_DIGEST:?Missing admitted release digest}"');
+    for (const job of ['console', 'portal', 'landing']) {
+      expect(jobs[job].env.RELEASE_DIGEST).toBe('${{ needs.verify-dev-bundle.outputs.digest }}');
+    }
+
+    // Staging and the snapshot rebuild nothing. They verify the bundle that the main run attested.
+    const [verifyStg, snapshot] = ['verify-stg-bundle', 'snapshot'].map(id =>
+      jobs[id].steps.find(step => step.run?.includes('gh attestation verify')).run);
+    expect(verifyStg).toBe(snapshot);
+    for (const text of ['sha256sum --check --strict SHA256SUMS', '--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml"',
+      '--source-ref refs/heads/main', '--deny-self-hosted-runners', 'git get-tar-commit-id']) expect(verifyStg).toContain(text);
+    expect(jobs['stg-admit'].needs).toContain('verify-stg-bundle');
+    expect(attested(jobs['qualify-landing'].steps)).toEqual(['release/SHA256SUMS']);
+
+    // Native environments gate every deploy. Read-only probes set deployment: false.
+    expect(jobs.database.environment).toBe('dev');
+    expect(jobs['stg-database'].environment).toBe('stg');
+    expect(jobs['publish-dev-images'].environment).toBe('dev-container-images');
+    expect(jobs['dev-health'].environment).toEqual({ name: 'dev', deployment: false });
+    expect(jobs['production-preflight']).toMatchObject({
+      needs: ['admit', 'production-verify'], if: "needs.admit.outputs.lane == 'production-preflight'",
+      environment: { name: 'prod', deployment: false }, permissions: {},
     });
-    expect(main.jobs.stg_binding.steps.find(step => step.id === 'bind').run).toContain('sha256sum');
-    expect(main.jobs['promote-stg'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(main.jobs['promote-stg'].needs).toContain('stg_binding');
-    expect(main.jobs['promote-stg'].with).toMatchObject({
-      environment: 'stg', mode: 'deploy', stg_database_binding: '${{ needs.stg_binding.outputs.binding }}',
-    });
-    expect(deploy.on.workflow_call.inputs.artifact_run_id).toMatchObject({ type: 'string' });
-    expect(deploy.jobs.database.steps.find(step => step.name === 'Download the release artifact from this run').with)
-      .toMatchObject({ 'github-token': '${{ github.token }}', 'run-id': '${{ inputs.artifact_run_id || github.run_id }}' });
-    expect(deployStg.jobs.admit.outputs).toMatchObject({
-      artifact_run_id: '${{ steps.artifact_run.outputs.run }}',
-      artifact_name: '${{ steps.artifact_verify.outputs.name }}',
-      artifact_sha256: '${{ steps.artifact_verify.outputs.sha256 }}',
-    });
-    expect(deployStg.jobs.admit.steps.find(step => step.id === 'artifact_run').run).toContain('workflows/main.yml/runs?head_sha=$RELEASE_SHA');
-    expect(deployStg.jobs.admit.steps.find(step => step.id === 'artifact_verify').run).toContain('release-manifest.json');
-    expect(deployStg.jobs.deploy.with).toMatchObject({
-      artifact_run_id: '${{ needs.admit.outputs.artifact_run_id }}',
-      artifact_name: '${{ needs.admit.outputs.artifact_name }}',
-      artifact_sha256: '${{ needs.admit.outputs.artifact_sha256 }}',
-    });
-
-    const publisher = readWorkflow('dev-container-images.yml').doc;
-    expect(main.jobs['publish-dev-images'].uses).toBe('./.github/workflows/dev-container-images.yml');
-    expect(publisher.on.workflow_call).toBeDefined();
-    expect(publisher.jobs.publish.environment).toBe('dev-container-images');
-
-    // Staging is an explicit, admitted dispatch. Release snapshots remain tag-push triggered.
-    expect(deployStg.on.workflow_dispatch).toBeDefined();
-    expect(deployStg.on.push).toBeUndefined();
-    expect(deployStg.on.schedule).toBeUndefined();
-    expect(releaseOnTag.on.push.tags).toBeDefined();
-
-    // Native GitHub Actions environments on deploy jobs; read-only probes set deployment: false
-    expect(deploy.jobs.database.environment).toBe("${{ inputs.environment || 'dev' }}");
-    expect(deploy.jobs['dev-health'].environment).toEqual({ name: 'dev', deployment: false });
-
-    // Build provenance attestation & gh attestation verify on release promotion
-    const stgSteps = deployStg.jobs['qualify-landing'].steps || [];
-    expect(stgSteps.some((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/attest-build-provenance@'))).toBe(true);
-    const releaseSteps = releaseOnTag.jobs.publish.steps || [];
-    expect(releaseSteps.some((s) => typeof s.run === 'string' && s.run.includes('gh attestation verify'))).toBe(true);
   });
 });
 

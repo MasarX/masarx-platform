@@ -186,7 +186,7 @@ function prepare() {
     env: {
       ...env,
       CONSOLE_V2_CSP_NONCE_PLACEHOLDER: placeholder,
-      VITE_AUTH_REDIRECT_URL: `${origin}/auth/callback`,
+      VITE_AUTH_REDIRECT_URL: 'https://console-v2.runtime.invalid/auth/callback',
     },
     stdio: 'inherit',
   });
@@ -410,7 +410,7 @@ async function deploy() {
   await checkDomain(cf, hostname, name);
   const previous = await activeVersion();
   if (!await deploymentAllowed(previous)) return superseded();
-  if (dev) {
+  if (dev || staging) {
     devHealth.recordPublication('console-v2', { origin, name, previous: previous?.id ?? null, tag },
       env.CLOUDFLARE_API_TOKEN);
   }

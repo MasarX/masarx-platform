@@ -215,7 +215,7 @@ database_coverage() {
   local -x GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT=1 GITHUB_WORKFLOW_SHA="$sha"
   GITHUB_REPOSITORY=$(node -p "new URL(require('./config/ci/nightly-target.json').origin).pathname.slice(1).replace(/\.git$/, '')")
   GITHUB_RUN_ID=$(date +%s)$$
-  local -x GITHUB_WORKFLOW_REF="$GITHUB_REPOSITORY/.github/workflows/nightly.yml@refs/heads/main"
+  local -x GITHUB_WORKFLOW_REF="$GITHUB_REPOSITORY/.github/workflows/main.yml@refs/heads/main"
   shard_count=$(node -p "require('./scripts/ci-hosted/database-result.cjs').PGTAP_SHARD_COUNT")
   local reports=ci-reports/database-result suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
   local build_dir="$reports/build/backend-summary-$suffix"

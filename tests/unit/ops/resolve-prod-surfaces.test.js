@@ -6,6 +6,9 @@ const {
   resolveChangedProdOnlySurfaces,
   resolveProdSurfaces,
 } = require('../../../scripts/ops/ci/resolve-prod-surfaces');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { loadDeploySurfaceRegistry, compileRegistry } = require('../../../scripts/ops/ci/deploy-surface-registry');
 
 function mockFetchResponse(json, { ok = true, status = 200 } = {}) {
@@ -174,9 +177,30 @@ describe('resolve-prod-surfaces', () => {
   });
 
   test('resolveProdSurfaces unions stg-success and changed prod-only surfaces', async () => {
+    const { registry } = loadDeploySurfaceRegistry({});
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'masarx-resolve-prod-surfaces-'));
+    const configPath = path.join(tempDir, 'deploy-surfaces.json');
+    const surfaces = registry.surfaces.filter(({ surface_id: surfaceId }) => ['db', 'docs'].includes(surfaceId));
+    const surfaceIds = new Set(surfaces.map(({ surface_id: surfaceId }) => surfaceId));
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        ...registry,
+        ci: {
+          ...registry.ci,
+          non_surface_impacts: registry.ci.non_surface_impacts.map((impact) => ({
+            ...impact,
+            propagates_to_surface_ids: (impact.propagates_to_surface_ids || [])
+              .filter((surfaceId) => surfaceIds.has(surfaceId)),
+          })),
+        },
+        surfaces,
+      }),
+    );
+
     global.fetch = jest.fn().mockImplementation(async (url) => {
       const u = String(url);
-      if (u.includes('/actions/workflows/deploy-stg-promote.yml/runs')) {
+      if (u.includes('/actions/workflows/main.yml/runs')) {
         return mockFetchResponse({ workflow_runs: [{ status: 'completed', conclusion: 'success' }] });
       }
       if (u.includes('/actions/workflows/')) {
@@ -191,16 +215,21 @@ describe('resolve-prod-surfaces', () => {
       throw new Error(`Unexpected URL ${u}`);
     });
 
-    const out = await resolveProdSurfaces({
-      owner: 'MasarX',
-      repo: 'MasarX',
-      token: 't',
-      sha: 'f'.repeat(40),
-      surfacesInput: '',
-      logger: { warn: jest.fn() },
-    });
+    try {
+      const out = await resolveProdSurfaces({
+        owner: 'MasarX',
+        repo: 'MasarX',
+        token: 't',
+        sha: 'f'.repeat(40),
+        surfacesInput: '',
+        configPath,
+        logger: { warn: jest.fn() },
+      });
 
-    expect(out).toEqual(['db', 'docs']);
+      expect(out).toEqual(['db', 'docs']);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   test('resolveProdSurfaces respects explicit surfaces override', async () => {

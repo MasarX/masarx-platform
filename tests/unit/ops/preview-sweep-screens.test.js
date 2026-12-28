@@ -10,7 +10,7 @@ const root = resolve(__dirname, '../../..');
 const spec = readFileSync(resolve(root, 'tests/preview-sweep/signed-in.spec.cjs'), 'utf8');
 
 function previewSweepRun() {
-  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/public-ci.yml'), 'utf8'));
+  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
   return jobs.ui.steps.find(step => step.id === 'preview-sweep').run;
 }
 
@@ -104,8 +104,8 @@ test('writes a commit-bound record beside every capture and uploads both', () =>
   expect(spec.slice(record)).toMatch(
     /image: name \+ '\.png', app, route: new URL\(page\.url\(\)\)\.pathname, state, role: activeRole,\s+locale, theme, viewport, commit,/,
   );
-  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/public-ci.yml'), 'utf8'));
-  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"');
+  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
+  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
   const upload = jobs.ui.steps.find(step => step.name === 'Upload signed-in preview screenshots');
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/signed-in-previews/*.png',
