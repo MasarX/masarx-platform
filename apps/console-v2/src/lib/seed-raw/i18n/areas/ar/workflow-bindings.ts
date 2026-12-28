@@ -171,6 +171,7 @@ const messages: CatalogShape<typeof English> = {
       cancel: 'إلغاء',
       create: 'إنشاء',
       bindingCreated: 'أُنشئ الربط · {event} ({stage}) ← {value} @{finalPriority}',
+      permissionMissing: 'ليس لديك إذن يحتاجه سير العمل هذا. اطلب الوصول من مسؤول مؤسستك.',
       workflowBindingCouldNot: 'تعذّر حفظ ربط سير العمل. راجع الربط وحاول مرة أخرى.',
       eventTester: 'مختبِر الأحداث',
       close: 'إغلاق',
