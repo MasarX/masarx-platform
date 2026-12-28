@@ -3,7 +3,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(85);
+SELECT plan(87);
 
 CREATE TEMP TABLE wso(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wso(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'step_a', 'tpl_client', 'tpl_sender', 'tpl_open', 'mapping_a', 'mapping_b', 'client_a', 'client_b', 'sender_a', 'sender_b', 'shipment_a', 'shipment_b', 'task_a', 'task_b', 'recipient_a', 'recipient_b', 'staff', 'stranger']);
@@ -263,6 +263,18 @@ SELECT is(pg_temp.started_by(who, org), result, COALESCE(who, 'a worker') || ' s
   FROM (VALUES ('ops_a', NULL, 'org_a'), ('ops_a', 'org_a', 'org_a'), ('ops_a', 'org_b', 'workflow_run_organization_mismatch'),
     ('ops_a', '00000000-0000-0000-0000-000000000000', '00000000-0000-0000-0000-000000000000'), ('ops_a', 'no uuid', 'workflow_run_organization_mismatch'),
     ('stranger', NULL, 'workflow_run_organization_mismatch'), ('staff', 'org_b', 'org_b'), (NULL, 'org_b', 'org_b'), (NULL, NULL, 'none')) v(who, org, result);
+-- An Edge Function calls with its name as the subject, which is no user id.
+CREATE FUNCTION pg_temp.started_by_edge(p_org text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_run uuid;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role","sub":"edge-function"}', true), set_config('request.jwt.claim.sub', '', true);
+  v_run := public.start_workflow_run(pg_temp.i('tpl_open'), jsonb_strip_nulls(jsonb_build_object('organization_id', pg_temp.i(p_org), 'idempotency_key', gen_random_uuid())));
+  UPDATE public.workflow_runs SET context = context || jsonb_build_object('client_id', pg_temp.i('client_b')) WHERE id = v_run AND p_org = 'org_b';
+  PERFORM pg_temp.act(NULL);
+  RETURN (SELECT COALESCE((SELECT w.key FROM wso w WHERE w.id::text = context->>'organization_id'), 'none') FROM public.workflow_runs WHERE id = v_run);
+END;
+$$;
+SELECT is(pg_temp.started_by_edge(org), COALESCE(org, 'none'), 'an Edge Function starts a run for ' || COALESCE(org, 'nobody')) FROM unnest(ARRAY['org_b', NULL]) org;
 SELECT ok(NOT has_function_privilege(role, 'public.workflow_runs_keep_organization_v1()', 'EXECUTE'), role || ' cannot call the rule') FROM unnest(ARRAY['anon', 'authenticated']) role;
 
 SELECT * FROM finish();

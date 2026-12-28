@@ -34,22 +34,30 @@ DECLARE
   v_client text := NULLIF(btrim(NEW.context->>'client_id'), '');
   v_client_org uuid;
   v_org uuid;
+  -- Edge Functions and workers call without a user id: their subject is a name, or missing.
+  v_subject text := COALESCE(NULLIF(current_setting('request.jwt.claim.sub', true), ''),
+    NULLIF(current_setting('request.jwt.claims', true), '')::jsonb->>'sub');
+  v_is_user boolean := v_subject IS NOT NULL AND pg_input_is_valid(v_subject, 'uuid');
+  v_caller_org uuid;
 BEGIN
   IF v_client IS NOT NULL AND pg_input_is_valid(v_client, 'uuid') THEN
     SELECT c.organization_id INTO v_client_org FROM public.clients c WHERE c.id = v_client::uuid;
   END IF;
 
   IF TG_OP = 'INSERT' THEN
+    IF v_is_user THEN
+      v_caller_org := public.current_user_org_id();
+    END IF;
     IF v_named IS NULL THEN
-      v_org := COALESCE(public.resolve_workflow_context_org_id('{}', NEW.workflow_template_id), public.current_user_org_id(), v_client_org);
+      v_org := COALESCE(public.resolve_workflow_context_org_id('{}', NEW.workflow_template_id), v_caller_org, v_client_org);
       IF v_org IS NOT NULL THEN
         NEW.context := COALESCE(NEW.context, '{}'::jsonb) || jsonb_build_object('organization_id', v_org);
       END IF;
     ELSIF pg_input_is_valid(v_named, 'uuid') THEN
       v_org := v_named::uuid;
     END IF;
-    IF auth.uid() IS NOT NULL AND public.is_platform_user() IS NOT TRUE
-       AND (v_org IS NULL OR v_org NOT IN (c_platform, COALESCE(public.current_user_org_id(), c_platform))) THEN
+    IF v_is_user AND (v_org IS NULL OR v_org NOT IN (c_platform, COALESCE(v_caller_org, c_platform)))
+       AND public.is_platform_user() IS NOT TRUE THEN
       RAISE EXCEPTION 'workflow_run_organization_mismatch' USING ERRCODE = '42501';
     END IF;
   ELSE
