@@ -24,9 +24,9 @@ const EMERGENCY_COPY: Record<
   { title: string; fallbackMessage: string; referenceLabel: string; tryAgain: string }
 > = {
   en: {
-    title: 'Something went wrong',
-    fallbackMessage: 'An unexpected error occurred. The team has been notified.',
-    referenceLabel: 'Reference:',
+    title: 'Something went wrong', // i18n-literal-ok: emergency fallback before catalog loads
+    fallbackMessage: 'An unexpected error occurred. The team has been notified.', // i18n-literal-ok: emergency fallback before catalog loads
+    referenceLabel: 'Reference:', // i18n-literal-ok: emergency fallback before catalog loads
     tryAgain: 'Try again',
   },
   ar: {

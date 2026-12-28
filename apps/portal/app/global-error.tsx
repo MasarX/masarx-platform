@@ -16,7 +16,15 @@ function readClientLocale(): string | null {
     .split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${LOCALE_COOKIE}=`));
-  const fromCookie = asLocale(cookieEntry ? decodeURIComponent(cookieEntry.slice(LOCALE_COOKIE.length + 1)) : null);
+  let rawCookie: string | null = null;
+  if (cookieEntry) {
+    try {
+      rawCookie = decodeURIComponent(cookieEntry.slice(LOCALE_COOKIE.length + 1));
+    } catch {
+      rawCookie = null;
+    }
+  }
+  const fromCookie = asLocale(rawCookie);
   if (fromCookie) return fromCookie;
   const htmlLang = document.documentElement?.lang?.trim().toLowerCase().split("-")[0];
   return asLocale(htmlLang);

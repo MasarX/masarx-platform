@@ -89,4 +89,51 @@ describe('console-v2 telemetry redaction', () => {
       'console-v2',
     );
   });
+
+  it('preserves snake_case RPC identifiers, 32-hex trace_ids, and UUIDs while redacting opaque tokens and secrets', () => {
+    const logSpy = vi.spyOn(api, 'ui_log_event_v1').mockResolvedValue({
+      ok: true,
+      app: 'console-v2',
+      logged_at: '2026-01-01T00:00:00.000Z',
+    });
+    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+    const inlineUuid = '550e8400-e29b-41d4-a716-446655440627';
+    const syntheticJwt = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56'].join('.');
+    const syntheticPrefixedKey = ['sk', 'live', 'Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56'].join('_');
+    const syntheticOpaqueToken = ['Ab12Cd34', 'Ef56Gh78', 'Ij90Kl12', 'Mn34Op56', '=='].join('');
+    const syntheticSha256Hex = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+
+    reportError(
+      new Error('ui_create_manual_shipment_intake_v1 address amendment failed: geocode_failed'),
+      {
+        surface: 'operate.shipments.create',
+        operation: 'manual_shipment_final_create',
+        trace_id: traceId,
+        note: `trace ${traceId} uuid ${inlineUuid} rpc ui_create_manual_shipment_intake_v1`,
+        inline_auth_claim: `claim ${syntheticJwt}`,
+        inline_prefixed: `key ${syntheticPrefixedKey}`,
+        inline_opaque: `opaque ${syntheticOpaqueToken}`,
+        inline_hex: `digest ${syntheticSha256Hex}`,
+        inline_kv_hex: `secret=${traceId}`,
+        inline_bearer_hex: `Bearer ${traceId}`,
+      },
+    );
+
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    const [event] = logSpy.mock.calls[0];
+    expect(event.payload).toEqual({
+      error_name: 'Error',
+      message: 'ui_create_manual_shipment_intake_v1 address amendment failed: geocode_failed',
+      surface: 'operate.shipments.create',
+      operation: 'manual_shipment_final_create',
+      trace_id: traceId,
+      note: `trace ${traceId} uuid ${inlineUuid} rpc ui_create_manual_shipment_intake_v1`,
+      inline_auth_claim: 'claim [redacted]',
+      inline_prefixed: 'key [redacted]',
+      inline_opaque: 'opaque [redacted]',
+      inline_hex: 'digest [redacted]',
+      inline_kv_hex: 'secret=[redacted]',
+      inline_bearer_hex: 'Bearer [redacted]',
+    });
+  });
 });

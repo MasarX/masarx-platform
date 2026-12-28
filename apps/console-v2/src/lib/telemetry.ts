@@ -17,20 +17,47 @@ export interface TelemetryEvent {
 const TELEMETRY_SENSITIVE_KEY_RE =
   /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
 const TELEMETRY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TELEMETRY_TRACE_ID_RE = /^[0-9a-f]{32}$/i;
 const TELEMETRY_BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
 const TELEMETRY_JWT_RE = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
+const TELEMETRY_PREFIXED_SECRET_RE =
+  /\b(?:sk_(?:live|test)|rk_(?:live|test)|pk_(?:live|test)|whsec|sb_secret|sbp|gh[pousr]|github_pat|glpat|xox[baprs])[_-][A-Za-z0-9_-]{16,}\b/g;
+const TELEMETRY_SECRET_PREFIX_RE =
+  /^(?:sk|rk|pk|whsec|sb_secret|sb_publishable|sbp|gh[pousr]|github_pat|glpat|xox[baprs]|akia|aiza|sq0[a-z]{3})[_-]/i;
+const TELEMETRY_SNAKE_SEGMENT_RE = /^(?:[a-z]{1,20}|[a-z]{1,12}\d{1,4}|\d{1,4}[a-z]{1,12}|\d{1,6})$/i;
+const TELEMETRY_OPAQUE_TOKEN_RE = /[A-Za-z0-9+/=_-]{32,}/g;
 const TELEMETRY_EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const TELEMETRY_KV_SECRET_RE =
   /(^|[^a-z0-9_-])((?:["']?)(?:authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
 
+function isSnakeCaseIdentifier(token: string): boolean {
+  if (!token.includes('_')) return false;
+  if (TELEMETRY_SECRET_PREFIX_RE.test(token)) return false;
+  const isLower = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(token);
+  const isUpper = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(token);
+  if (!isLower && !isUpper) return false;
+  return token.split('_').every((segment) => TELEMETRY_SNAKE_SEGMENT_RE.test(segment));
+}
+
 function sanitizeTelemetryString(value: string): string {
-  if (TELEMETRY_UUID_RE.test(value.trim())) return value.trim();
+  const trimmed = value.trim();
+  if (TELEMETRY_UUID_RE.test(trimmed) || TELEMETRY_TRACE_ID_RE.test(trimmed)) return trimmed;
   return value
     .replace(TELEMETRY_BEARER_RE, '$1 [redacted]')
     .replace(TELEMETRY_KV_SECRET_RE, '$1$2[redacted]')
     .replace(TELEMETRY_JWT_RE, '[redacted]')
+    .replace(TELEMETRY_PREFIXED_SECRET_RE, '[redacted]')
     .replace(TELEMETRY_EMAIL_RE, '[redacted]')
-    .replace(/[A-Za-z0-9+/=_-]{32,}/g, '[redacted]');
+    .replace(TELEMETRY_OPAQUE_TOKEN_RE, (token) => {
+      if (
+        TELEMETRY_UUID_RE.test(token) ||
+        TELEMETRY_TRACE_ID_RE.test(token) ||
+        isSnakeCaseIdentifier(token)
+      ) {
+        return token;
+      }
+      return '[redacted]';
+    });
 }
 
 function isSensitiveTelemetryKey(key: string): boolean {
@@ -90,7 +117,7 @@ export function reportError(error: Error, context?: Record<string, unknown>) {
     ...(correlation_id ? { correlation_id } : {}),
     payload: {
       error_name: error.name || 'Error',
-      message: error.message || 'Unexpected error',
+      message: error.message || 'Unexpected error', // i18n-literal-ok: internal telemetry log fallback
       ...context,
     },
   });

@@ -14,9 +14,9 @@ const ROUTE_EMERGENCY_COPY: Record<
   { title: string; hint: string; referenceLabel: string; retry: string }
 > = {
   en: {
-    title: 'This page failed to load',
-    hint: 'An error occurred rendering this route.',
-    referenceLabel: 'Reference:',
+    title: 'This page failed to load', // i18n-literal-ok: emergency fallback before catalog loads
+    hint: 'An error occurred rendering this route.', // i18n-literal-ok: emergency fallback before catalog loads
+    referenceLabel: 'Reference:', // i18n-literal-ok: emergency fallback before catalog loads
     retry: 'Try again',
   },
   ar: {

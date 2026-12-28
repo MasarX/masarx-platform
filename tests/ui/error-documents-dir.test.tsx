@@ -61,6 +61,15 @@ describe("error and missing-configuration documents set dir from the locale", ()
     expect(document.body.textContent).not.toContain("root crash");
   });
 
+  test("portal global error ignores a malformed locale cookie instead of throwing URIError", () => {
+    getPublicConfig.mockReturnValue({ appName: "Portal", locale: "en" });
+    document.cookie = "masarx-portal-locale=%E0%A4%A; path=/";
+    document.documentElement.lang = "ar";
+    render(<PortalGlobalError error={new Error("root crash")} reset={jest.fn()} />);
+    expect(rootWithLang("ar")).toHaveAttribute("dir", "rtl");
+    expect(document.body.textContent).toContain("تعذّر تحميل هذه الصفحة");
+  });
+
   test.each([
     ["ar", "rtl"],
     ["en", "ltr"],
