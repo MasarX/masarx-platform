@@ -29,7 +29,19 @@ CREATE TABLE IF NOT EXISTS public.lookup_value_overrides (
 CREATE INDEX IF NOT EXISTS idx_lookup_value_overrides_lookup_org
   ON public.lookup_value_overrides (lookup_definition_id, organization_id, value)
   WHERE archived_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_lookup_value_overrides__organization_id__fk
+  ON public.lookup_value_overrides (organization_id);
+CREATE TRIGGER trg_lookup_value_overrides_set_updated_at
+  BEFORE UPDATE ON public.lookup_value_overrides
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+INSERT INTO public.table_contracts (table_schema, table_name, created_at_required, updated_at_required, audit_enabled, notes)
+VALUES ('public', 'lookup_value_overrides', TRUE, TRUE, FALSE,
+  'Tenant-scoped customer-facing support lookup metadata; changes are controlled by the owning configuration workflow.')
+ON CONFLICT (table_schema, table_name) DO NOTHING;
 ALTER TABLE public.lookup_value_overrides ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.lookup_value_overrides FROM PUBLIC, anon, authenticated;
+CREATE POLICY lookup_value_overrides_service_policy ON public.lookup_value_overrides
+  FOR ALL TO service_role USING (TRUE) WITH CHECK (TRUE);
 
 -- Preserve the existing customer-facing contract on the global seed rows. Do
 -- not rewrite tenant-owned lookup rows when this migration is replayed.

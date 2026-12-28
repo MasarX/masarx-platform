@@ -102,7 +102,6 @@ BEGIN
   INSERT INTO public.lookup_value_overrides (lookup_definition_id, organization_id, value, metadata) VALUES
     (v_direction_id, v_org, 'inbound', '{"customer_facing": false}'::jsonb),
     (v_channel_id, v_org, 'in_app', '{"customer_facing": false}'::jsonb),
-    (v_direction_id, v_other_org, 'inbound', '{"customer_facing": false}'::jsonb),
     (v_direction_id, v_other_org, 'pgtap_foreign_only_direction', '{"customer_facing": true}'::jsonb)
   ON CONFLICT (lookup_definition_id, organization_id, value) DO UPDATE
     SET metadata = EXCLUDED.metadata, status = 'active', archived_at = NULL, updated_at = now();
@@ -127,7 +126,7 @@ SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000f289
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000f289","role":"authenticated"}', true);
 SELECT is(
   public.support_message_is_customer_facing_v1('inbound', 'in_app'),
-  FALSE,
+  TRUE,
   'the tenant override is isolated to each organization'
 );
 RESET ROLE;
