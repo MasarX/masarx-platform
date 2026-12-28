@@ -10,14 +10,17 @@ const providerOrigins = {
   ingress: /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/,
 };
 
+const stagingLifecycle = new Set(['stg-admit', 'stg-reset', 'stg-database', 'stg-backup-restore', 'stg-wipe']);
+
 function requiredStagingPublishers({ jobs }) {
-  // The database exports this inventory and the summary consumes it.
+  // stg-database exports this inventory and stg-summary consumes it. Every staging job that is not part of the
+  // database lifecycle publishes a surface.
   const publishers = Object.keys(jobs).filter(name => {
     const environment = jobs[name].environment;
-    return name !== 'database' && name !== 'summary' && (environment?.name ?? environment) !== 'dev';
+    return (environment?.name ?? environment) === 'stg' && !stagingLifecycle.has(name);
   });
   for (const name of publishers) {
-    if (!Object.hasOwn(jobs[name].outputs ?? {}, 'staging_healthy') || !jobs.summary.needs.includes(name)) {
+    if (!Object.hasOwn(jobs[name].outputs ?? {}, 'staging_healthy') || !jobs['stg-summary'].needs.includes(name)) {
       throw new Error(`staging publisher missing health output or summary dependency: ${name}`);
     }
   }
@@ -50,7 +53,7 @@ if (require.main === module) {
   checkStagingHealth(surface, process.env).then(() => {
     if (surface === 'database') {
       const { parse } = require('yaml');
-      const workflow = parse(readFileSync('.github/workflows/deploy.yml', 'utf8'));
+      const workflow = parse(readFileSync('.github/workflows/main.yml', 'utf8'));
       const publishers = requiredStagingPublishers(workflow);
       appendFileSync(process.env.GITHUB_OUTPUT, `staging_publishers=${JSON.stringify(publishers)}\n`);
     }

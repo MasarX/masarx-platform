@@ -142,7 +142,7 @@ describe('env-isolation-lint', () => {
     const devImages = map.get('dev-container-images');
     expect(devImages.kind).toBe('utility');
     expect(devImages.requireReviewers).toBe(false);
-    expect(devImages.workflowConsumers).toEqual(['.github/workflows/dev-container-images.yml']);
+    expect(devImages.workflowConsumers).toEqual(['.github/workflows/main.yml']);
     expect(devImages.allowedSecretsRaw).toEqual([
       'DEV_RUNTIME_BROWSER_PROFILE',
       'DEV_RUNTIME_TURNSTILE_SITE_KEY',
@@ -152,7 +152,7 @@ describe('env-isolation-lint', () => {
     const androidSigning = map.get('fieldops-android-ci-signing');
     expect(androidSigning.kind).toBe('utility');
     expect(androidSigning.requireReviewers).toBe(false);
-    expect(androidSigning.workflowConsumers).toEqual(['.github/workflows/fieldops-android-ci.yml']);
+    expect(androidSigning.workflowConsumers).toEqual(['.github/workflows/main.yml']);
     expect(androidSigning.allowedSecretsRaw).toEqual([
       'FIELDOPS_CI_KEYSTORE_B64',
       'FIELDOPS_CI_KEYSTORE_PASSWORD',
@@ -162,7 +162,7 @@ describe('env-isolation-lint', () => {
     const providerCert = map.get('provider-certification');
     expect(providerCert.kind).toBe('utility');
     expect(providerCert.requireReviewers).toBe(false);
-    expect(providerCert.workflowConsumers).toEqual(['.github/workflows/provider-certification.yml']);
+    expect(providerCert.workflowConsumers).toEqual(['.github/workflows/scheduled-security-health.yml']);
     expect(providerCert.allowedSecretsRaw).toEqual([]);
     expect(providerCert.allowedVarsRaw).toEqual([]);
   });
@@ -356,40 +356,27 @@ describe('env-isolation-lint', () => {
     expect(map.get('stg').allowedVarsRaw).toContain('EXAMPLE_EXTRA_VARIABLE');
   });
 
-  test('stg allowlist satisfies the workflow contract across deploy.yml, deploy-stg.yml, and stg-backup.yml', () => {
+  test('stg allowlist satisfies the workflow contract for every staging job', () => {
     const repoRoot = path.resolve(__dirname, '..', '..', '..');
-    const deployYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'deploy.yml'), 'utf8');
-    const deployStgYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'deploy-stg.yml'), 'utf8');
-    const stgBackupYml = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'stg-backup.yml'), 'utf8');
-
-    const extractSection = (content, startMarker, endMarker) => {
-      const start = content.indexOf(startMarker);
-      expect(start).toBeGreaterThan(-1);
-      const end = endMarker ? content.indexOf(endMarker, start + startMarker.length) : content.length;
-      expect(end).toBeGreaterThan(start);
-      return content.slice(start, end);
-    };
+    const { jobs } = require('yaml').parse(fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'main.yml'), 'utf8'));
+    // Shared deploy steps also read optional DEV settings. Check what staging adds: job settings and its own steps.
+    const environmentOf = job => job.environment?.name ?? job.environment;
+    const devSteps = new Set(Object.values(jobs).filter(job => environmentOf(job) === 'dev')
+      .flatMap(job => job.steps.map(step => JSON.stringify(step))));
+    const stagingJobs = JSON.stringify(Object.values(jobs).filter(job => environmentOf(job) === 'stg')
+      .map(({ env, steps }) => ({ env, steps: steps.filter(step => !devSteps.has(JSON.stringify(step))) })));
     const extractKeys = (text, kind) => Array.from(
       new Set(Array.from(text.matchAll(new RegExp(`\\b${kind}\\.([A-Z0-9_]+)`, 'g')), (m) => m[1])),
     ).sort();
-
-    const consoleV2StgBlock = extractSection(deployYml, '\n  console-v2-stg:\n', '\n  portal:\n');
-    const stgJourneysBlock = extractSection(deployYml, '\n  stg-release-journeys:\n', '\n  summary:\n');
 
     const { registry } = loadDeploySurfaceRegistry({});
     const stgPolicy = buildEnvPolicyMap(compileRegistry(registry)).get('stg');
 
     const requiredStgSecrets = Array.from(new Set([
-      ...extractKeys(consoleV2StgBlock, 'secrets'),
-      ...extractKeys(stgJourneysBlock, 'secrets'),
-      ...extractKeys(deployStgYml, 'secrets'),
-      ...extractKeys(stgBackupYml, 'secrets'),
+      ...extractKeys(stagingJobs, 'secrets'),
     ])).sort();
     const requiredStgVars = Array.from(new Set([
-      ...extractKeys(consoleV2StgBlock, 'vars'),
-      ...extractKeys(stgJourneysBlock, 'vars'),
-      ...extractKeys(deployStgYml, 'vars'),
-      ...extractKeys(stgBackupYml, 'vars'),
+      ...extractKeys(stagingJobs, 'vars'),
     ])).sort();
 
     expect(requiredStgSecrets).toEqual(expect.arrayContaining([

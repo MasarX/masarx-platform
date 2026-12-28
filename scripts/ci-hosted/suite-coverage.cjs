@@ -95,11 +95,11 @@ function selfCheck() {
 
   const plan = nightlyPlan();
   verifyNightlyPlan(plan);
-  const extended = plan.suite.jobs['extended-tests'];
+  const extended = plan.main.jobs['extended-tests'];
   extended['continue-on-error'] = true;
   assert.throws(() => verifyNightlyPlan(plan), /continues on error/);
   delete extended['continue-on-error'];
-  const gate = plan.suite.jobs['nightly-gate'];
+  const gate = plan.main.jobs['main-gate'];
   gate.needs = gate.needs.filter(job => job !== 'extended-tests');
   assert.throws(() => verifyNightlyPlan(plan), /Missing CI producer/);
   gate.needs.push('extended-tests');
@@ -139,7 +139,7 @@ function listJson(command, args, options) {
   }));
 }
 
-// Every browser run in public-ci goes through the terminal-ID runner, directly
+// Every browser run in hosted CI goes through the terminal-ID runner, directly
 // or through a tasks.cjs or browser-servers.cjs command that calls runPlaywright.
 const rawPlaywright = /(?:@playwright\/test|\bplaywright)(?:@[^\s/]+)?(?:\/cli(?:\.js)?)?(?:\s+--)*\s+test\b|\btest:(?:e2e|a11y|visual)\b/;
 const allowedTaskBrowserInstall = /return run\(process\.execPath,\s*\[require\.resolve\(['"`]@playwright\/test\/cli['"`]\),\s*['"`]install['"`],\s*['"`]--with-deps['"`],\s*['"`]chromium['"`]\]\);/;
@@ -155,7 +155,10 @@ const allowedTaskVisual = [
 const rawTask = /@playwright\/test|\bplaywright\b(?!-terminal\.cjs\b|\.[\w-]+\.config\.(?:c?js|ts)\b)|\btest:(?:e2e|a11y|visual)\b/;
 function checkTerminalLegs(ci, tasksSource, browserServersSource = '') {
   const raw = [];
-  for (const [job, { steps = [] }] of Object.entries(ci.jobs)) {
+  // Hosted CI legs only. The signed-in journeys and the jobs outside ci-gate keep their own evidence steps.
+  const legs = ci.jobs['ci-gate'].needs.filter(job => job !== 'signed-in-browser' && ci.jobs[job]);
+  for (const job of legs) {
+    const { steps = [] } = ci.jobs[job];
     for (const { run } of steps) {
       for (const line of logicalLines(run || '').split('\n')) {
         const clean = line.replace(/['"`]/g, '');
@@ -211,7 +214,7 @@ const browserSpec = /^(?:tests\/e2e|tests\/fieldops-e2e)\/.*\.spec\.ts$/;
 
 function nightlyPlan() {
   return {
-    nightly: workflow('nightly'), suite: workflow('nightly-suite'),
+    main: workflow('main'),
     full: fs.readFileSync('scripts/ci/nightly-full.sh', 'utf8'),
     runner: fs.readFileSync('scripts/ci/nightly-suites.sh', 'utf8'),
     scripts: readJson('package.json').scripts,
@@ -223,33 +226,28 @@ function logicalLines(script) {
   return script.replace(/\\\r?\n[ \t]*/g, '').replace(/\r\n/g, '\n');
 }
 
-function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
+function verifyNightlyPlan({ main, full, runner, scripts, visual }) {
   for (const line of logicalLines(runner).split('\n')) {
     if (/\b(?:npm run test|run_browser|playwright test|vitest run|jest\b)/.test(line) && !line.trim().startsWith('#')) checkCommand(line);
   }
-  assert(nightly.on?.schedule?.some(row => row.cron?.trim()), 'Missing nightly schedule');
-  const call = nightly.jobs.tier3;
-  assert.equal(call.uses, './.github/workflows/nightly-suite.yml');
-  assert.equal(call.needs, 'classify-ref');
-  assert.equal(nightly.jobs['classify-ref'].if, undefined);
-  assert.equal(nightly.jobs['classify-ref'].outputs.mode, '${{ steps.classify.outputs.mode }}');
-  assert.equal(call.if, "needs.classify-ref.outputs.mode == 'main' || needs.classify-ref.outputs.mode == 'branch'");
-  assert.equal(call.with.mode, '${{ needs.classify-ref.outputs.mode }}');
-  assert(suite.on?.workflow_call, 'Missing nightly workflow_call');
-  const extended = suite.jobs['extended-tests'];
-  const gate = suite.jobs['nightly-gate'];
-  const main = "github.ref == 'refs/heads/main' && inputs.mode == 'main'";
-  assert.equal(extended.if, "inputs.mode == 'main' || inputs.mode == 'branch'");
+  assert(main.on?.schedule?.some(row => row.cron?.trim()), 'Missing nightly schedule');
+  const lanes = job => [...job.if.matchAll(/needs\.admit\.outputs\.lane == '([\w-]+)'/g)].map(([, lane]) => lane);
+  const { admit, 'ci-gate': hosted, 'extended-tests': extended, 'main-gate': gate } = main.jobs;
+  assert.equal(admit.if, undefined);
+  assert.equal(admit.outputs.lane, '${{ steps.classify.outputs.lane }}');
+  assert.deepEqual(lanes(extended), ['train', 'nightly', 'extended-tests']);
   assert.deepEqual(extended.strategy.matrix, { shard: Object.keys(nightlyProjects) });
-  assert.equal(gate.if, main, 'Nightly gate must require success on main');
-  assert.equal(suite.jobs['hosted-ci'].uses, './.github/workflows/public-ci.yml');
-  assert.equal(suite.jobs['hosted-ci'].if, main);
-  assert(gate.needs?.includes('hosted-ci'), 'Missing hosted-ci dependency');
+  assert.deepEqual(lanes(gate), ['train', 'nightly'], 'The main gate must run on every main suite');
+  assert.match(gate.if, /&& always\(\) \}\}$/, 'The main gate must fail, not skip, after a failed suite');
+  for (const lane of lanes(gate)) assert(lanes(hosted).includes(lane), 'Missing hosted CI lane ' + lane);
+  assert(gate.needs?.includes('ci-gate'), 'Missing hosted CI dependency');
+  assert.deepEqual(gate.steps[0].env, { HOSTED: '${{ needs.ci-gate.result }}', EXTENDED: '${{ needs.extended-tests.result }}' });
+  assert.match(gate.steps[0].run, /^\[\[ "\$HOSTED" == success && "\$EXTENDED" == success \]\]$/m);
   const command = 'bash scripts/ci/nightly-full.sh --hosted-extended=${{ matrix.shard }}';
-  const step = ciStep(suite, 'extended-tests', command, 'nightly-gate');
+  const step = ciStep(main, 'extended-tests', command, 'main-gate');
   assert.equal(step.run.trim(), command);
   assert.equal(step.if, undefined, 'Conditional extended test step');
-  for (const job of [call, extended, gate, suite.jobs['hosted-ci']]) {
+  for (const job of [admit, extended, gate, hosted]) {
     assert([undefined, false].includes(job['continue-on-error']), 'Nightly job continues on error');
   }
   assert.match(full, /^    extended_shard=\$\{1#--hosted-extended=\}$/m);
@@ -296,7 +294,7 @@ function verifyNightlyPlan({ nightly, suite, full, runner, scripts, visual }) {
   checkCommand(visual['test:a11y']);
   checkCommand(visual.test);
   assert.equal(visual['test:visual'], 'playwright test --config=' + path.basename(visualConfig));
-  // Snapshot maintenance uses the identical config: public-ci's visual-baselines job runs this update script.
+  // Snapshot maintenance uses the identical config: the visual-baselines job in main.yml runs this update script.
   assert.equal(visual['test:visual:update'], visual['test:visual'] + ' --update-snapshots');
   assert(require('../ci/nightly-result.cjs').configuredExclusions().some(row => row.suites?.includes('test:visual:update')));
 }
@@ -356,8 +354,9 @@ function jestInventory(lane, files, shards, listJest, base) {
 }
 
 function ciCoverage(files, quarantine) {
-  const ci = workflow('public-ci');
-  const deploy = workflow('deploy');
+  const main = workflow('main');
+  // Hosted CI is the producer set its gate requires. The other lanes run their own browser commands.
+  const ci = { jobs: Object.fromEntries(['ci-gate', ...main.jobs['ci-gate'].needs].map(id => [id, main.jobs[id]])) };
   const covered = new Set();
   let uiFiles;
   let uiShards;
@@ -402,7 +401,7 @@ function ciCoverage(files, quarantine) {
     addScripts('package.json', ['test:' + kind]);
   }
 
-  ciStep(workflow('load-performance'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
+  ciStep(workflow('scheduled-security-health'), 'load-performance', 'node scripts/ci-hosted/backend.cjs performance');
   step('database-build', 'node scripts/ci-hosted/backend.cjs');
   const { scenarios } = readJson('config/ci/load-performance.json');
   addFiles(covered, Object.values(scenarios).map(row => row.file));
@@ -455,19 +454,19 @@ function ciCoverage(files, quarantine) {
     addFiles(browserFiles, playwrightFiles(config, { ...process.env, ...browser.env }));
     covered.add(config);
   }
-  const signedInBrowser = workflow('signed-in-browser');
+  const signedIn = 'signed-in-browser';
   const inviteConfig = 'playwright.tenant-invite.config.ts';
   const inviteScript = 'test:e2e:tenant-invite';
-  const invite = ciStep(signedInBrowser, 'fieldops', `npm run ${inviteScript} 2>&1 |`);
+  const invite = ciStep(ci, signedIn, `npm run ${inviteScript} 2>&1 |`);
   assert.equal(readJson('package.json').scripts[inviteScript], `playwright test -c ${inviteConfig} --project console`);
   addFiles(browserFiles, playwrightFiles(inviteConfig, {
-    ...sweepEnv, ...signedInBrowser.env, ...signedInBrowser.jobs.fieldops.env, ...invite.env,
+    ...sweepEnv, ...ci.jobs[signedIn].env, ...invite.env,
   }));
   covered.add(inviteConfig);
   addScripts('package.json', [inviteScript]);
 
   const portalConfig = 'scripts/ci-hosted/preview-sweep.config.cjs';
-  const portalJourney = ciStep(signedInBrowser, 'fieldops',
+  const portalJourney = ciStep(ci, signedIn,
     'node node_modules/@playwright/test/cli.js test -c ' + portalConfig + ' 2>&1 |');
   addFiles(browserFiles, playwrightFiles(portalConfig, {
     ...sweepEnv, ...portalJourney.env,
@@ -481,7 +480,7 @@ function ciCoverage(files, quarantine) {
     [`${journeyCommand} 2>&1 |`, 'FIELDOPS_HOSTED_JOURNEY'],
     [journeyCommand, 'SHIPMENT_HOSTED_JOURNEY'],
   ]) {
-    const journey = ciStep(signedInBrowser, 'fieldops', command);
+    const journey = ciStep(ci, signedIn, command);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
     addFiles(browserFiles, playwrightFiles(journeyConfig, {
       ...process.env, ...journey.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
@@ -492,7 +491,7 @@ function ciCoverage(files, quarantine) {
     ['portal-shipment-detail-results', 'SWEEP_PORTAL_DETAIL'],
     ['console-label-print-results', 'SWEEP_CONSOLE_LABEL_PRINT'],
   ]) {
-    const journey = ciStep(signedInBrowser, 'fieldops',
+    const journey = ciStep(ci, signedIn,
       `node node_modules/@playwright/test/cli.js test -c ${portalConfig} --output="$RUNNER_TEMP/${output}" 2>&1 |`);
     if (journey.env?.[mode] !== '1') throw new Error('Signed-in browser step must select ' + mode);
     addFiles(browserFiles, playwrightFiles(portalConfig, {
@@ -500,14 +499,14 @@ function ciCoverage(files, quarantine) {
     }));
   }
   const consoleLive = 'scripts/ci-hosted/playwright.console-live.config.cjs';
-  const consoleReadiness = ciStep(signedInBrowser, 'fieldops',
+  const consoleReadiness = ciStep(ci, signedIn,
     'node node_modules/@playwright/test/cli.js test -c ' + consoleLive);
   addFiles(browserFiles, playwrightFiles(consoleLive, {
     ...process.env, ...consoleReadiness.env, RUNNER_TEMP: os.tmpdir(), ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
   }));
   covered.add(consoleLive);
   const deliveryJourney = 'playwright.journey.config.ts';
-  const deliverySteps = signedInBrowser.jobs.fieldops.steps.filter(row => row.run?.split('\n')
+  const deliverySteps = ci.jobs[signedIn].steps.filter(row => row.run?.split('\n')
     .some(line => line.trim() === 'node node_modules/@playwright/test/cli.js test -c ' + deliveryJourney));
   assert.deepEqual(deliverySteps.map(row => row.env?.JOURNEY_LOCALE).sort(), ['ar', 'en'],
     'The delivery journey must run once in each language');
@@ -540,13 +539,12 @@ function ciCoverage(files, quarantine) {
   // Ready PRs touching Console V2 inputs and every full run compare the committed baselines.
   step('console-v2-visual', 'node scripts/ci-hosted/tasks.cjs visual-compare');
   addFiles(browserFiles, playwrightFiles(visualConfig, process.env));
-  assert.equal(ci.jobs['signed-in-browser'].uses, './.github/workflows/signed-in-browser.yml');
   assert(ci.jobs['ci-gate'].needs.includes('signed-in-browser'));
   nightlyCoverage(files, browserFiles);
   for (const entry of browserFiles) covered.add(entry);
 
   const devConfig = 'playwright.dev-report.config.ts';
-  ciStep(deploy, 'e2e-report', 'node node_modules/@playwright/test/cli.js test --config ' + devConfig + ' > /dev/null 2>&1');
+  ciStep(main, 'e2e-report', 'node node_modules/@playwright/test/cli.js test --config ' + devConfig + ' > /dev/null 2>&1');
   addFiles(covered, playwrightFiles(devConfig, {
     ...process.env, CONSOLE_BASE_URL: 'https://console.example.invalid', PORTAL_BASE_URL: 'https://portal.example.invalid',
     E2E_REQUIRE_BASE_URLS: 'true', ENV_FILE: os.devNull, ENV_FILE_APPEND: '0',
@@ -593,11 +591,10 @@ function ciCoverage(files, quarantine) {
   const detoxConfig = listJson(process.execPath, ['-p', 'JSON.stringify(require(process.argv[1]))', path.resolve(detox, '.detoxrc.js')],
     { env: { ...process.env, FIELDOPS_DETOX_APK_DIR: path.resolve(detox) } });
   checkDetoxAttempts(detoxConfig, logicalLines(fs.readFileSync(detox + '/run-hosted-detox.sh', 'utf8')));
-  const detoxWorkflow = workflow('fieldops-android-detox');
   const detoxJest = `${detox}/jest.detox.config.js`;
   const { rootDir, testMatch } = require(path.resolve(detoxJest));
   for (const [job, mode] of [['detox', 'smoke'], ['fixture-detox', 'fixture']]) {
-    ciStep(detoxWorkflow, job, `bash ${detox}/run-hosted-detox.sh ${mode}`);
+    step(job, `bash ${detox}/run-hosted-detox.sh ${mode}`);
     addFiles(covered, listJson(process.execPath, [require.resolve('jest/bin/jest'),
       '--config', JSON.stringify({ rootDir, testMatch }), '--listTests', '--json', '--runInBand',
       '--runTestsByPath', `${detox}/${mode}.e2e.js`]));

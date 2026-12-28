@@ -11,9 +11,10 @@ const { SCREENS, screenPath } = require('../../../scripts/ci-hosted/dev-sweep-br
 
 const root = resolve(__dirname, '../../..');
 const read = path => readFileSync(join(root, path), 'utf8');
-const workflowText = read('.github/workflows/dev-sweep-capture.yml');
+const workflowText = read('.github/workflows/scheduled-security-health.yml');
 const workflow = parse(workflowText);
-const job = workflow.jobs.capture;
+const job = workflow.jobs['dev-sweep-capture'];
+const jobText = JSON.stringify(job);
 const sha = 'a'.repeat(40);
 const projectRef = 'abcdefghijklmnopqrst';
 const passingProof = () => ({
@@ -24,21 +25,21 @@ const synthetic = () => randomBytes(24).toString('hex');
 
 describe('DEV sweep capture workflow', () => {
   test('runs on manual dispatch from main in MasarX on free hosted runners only', () => {
-    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflowText).not.toMatch(/pull_request|workflow_run|push:/);
-    expect(job.if).toBe("github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main'");
-    expect(Object.keys(workflow.jobs)).toEqual(['capture']);
+    // No schedule maps to this lane.
+    expect(workflow.on.workflow_dispatch.inputs.operation.options).toContain('dev-sweep-capture');
+    expect(workflow.jobs.admit.steps[0].run).not.toMatch(/schedule:.*lane=dev-sweep-capture/);
+    expect(job.if).toBe("needs.admit.outputs.lane == 'dev-sweep-capture' && github.repository == 'MasarX/masarx-platform'");
     expect(job['runs-on']).toBe('ubuntu-24.04');
     expect(job.environment).toEqual({ name: 'dev', deployment: false });
     expect(job['continue-on-error']).toBeUndefined();
-    expect(workflow.concurrency).toEqual({ group: 'dev-release', queue: 'max', 'cancel-in-progress': false });
+    expect(job.concurrency).toEqual({ group: 'dev-release', queue: 'max', 'cancel-in-progress': false });
   });
 
   test('uses least privilege, pinned actions and no install scripts', () => {
-    expect(workflow.permissions).toEqual({});
+    expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(job.permissions).toEqual({ actions: 'read', contents: 'read' });
     expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-    const deployPins = new Set(read('.github/workflows/deploy.yml').match(/uses: \S+@[a-f0-9]{40}/g));
+    const deployPins = new Set(read('.github/workflows/main.yml').match(/uses: \S+@[a-f0-9]{40}/g));
     for (const { uses } of job.steps.filter(step => step.uses)) {
       if (uses.startsWith('./')) continue;
       expect(uses).toMatch(/^[\w-]+\/[\w-]+@[a-f0-9]{40}$/);
@@ -56,8 +57,8 @@ describe('DEV sweep capture workflow', () => {
       DEV_SWEEP_JOURNEY_PASSWORDS: '${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}',
       GH_TOKEN: '${{ github.token }}',
     });
-    expect(workflowText.match(/secrets\.\w+/g)).toEqual(['secrets.DEV_SWEEP_JOURNEY_PASSWORDS']);
-    expect(workflowText).not.toMatch(/dev-api-caller-egress-receipt|dev-sweep-credentials|dev-sweep-users|\.cms\b/);
+    expect(jobText.match(/secrets\.\w+/g)).toEqual(['secrets.DEV_SWEEP_JOURNEY_PASSWORDS']);
+    expect(jobText).not.toMatch(/dev-api-caller-egress-receipt|dev-sweep-credentials|dev-sweep-users|\.cms\b/);
   });
 
   test('uploads one bounded artifact per run and keeps it for 7 days', () => {
@@ -87,17 +88,17 @@ describe('DEV sweep capture workflow', () => {
 describe('DEV sweep job context', () => {
   const context = {
     GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-    GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'schedule', GITHUB_SHA: sha, GITHUB_RUN_ID: '9', GITHUB_RUN_ATTEMPT: '1',
-    GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/dev-sweep-capture.yml@refs/heads/main',
+    GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: sha, GITHUB_RUN_ID: '9', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/scheduled-security-health.yml@refs/heads/main',
   };
 
-  test('accepts only this workflow on main from schedule or dispatch', () => {
+  test('accepts only a manual run of this workflow on main', () => {
     expect(sweep.isSweepCaptureWorkflow(context)).toBe(true);
-    expect(sweep.isSweepCaptureWorkflow({ ...context, GITHUB_EVENT_NAME: 'workflow_dispatch' })).toBe(true);
+    expect(sweep.isSweepCaptureWorkflow({ ...context, GITHUB_EVENT_NAME: 'schedule' })).toBe(false);
     for (const change of [
       { GITHUB_EVENT_NAME: 'pull_request_target' }, { GITHUB_REF: 'refs/heads/feature' },
       { GITHUB_REPOSITORY: 'example/other-repo' }, { RUNNER_ENVIRONMENT: 'other' },
-      { GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main' },
+      { GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main' },
     ]) expect(sweep.isSweepCaptureWorkflow({ ...context, ...change })).toBe(false);
   });
 
@@ -136,18 +137,18 @@ describe('DEV sweep job context', () => {
 
 describe('DEV API caller proof binding', () => {
   const run = (id, extra = {}) => ({
-    id, head_branch: 'main', head_sha: sha, event: 'schedule', path: '.github/workflows/nightly.yml', ...extra,
+    id, head_branch: 'main', head_sha: sha, event: 'push', path: '.github/workflows/main.yml', ...extra,
   });
   const artifact = (runId, attempt, extra = {}) => ({
     name: `dev-api-caller-proof-results-${runId}-${attempt}`, expired: false, workflow_run: { id: runId, head_sha: sha }, ...extra,
   });
   const api = (runs, artifacts) => jest.fn(async path => {
-    if (path.startsWith('/actions/workflows/nightly.yml/runs?branch=main&status=completed')) return { workflow_runs: runs };
+    if (path.startsWith('/actions/workflows/main.yml/runs?branch=main&status=completed')) return { workflow_runs: runs };
     const id = Number(/^\/actions\/runs\/(\d+)\/artifacts/.exec(path)[1]);
     return { artifacts: artifacts[id] || [] };
   });
 
-  test('selects the newest nightly main run with its own proof artifact and newest attempt', async () => {
+  test('selects the newest main deploy run with its own proof artifact and newest attempt', async () => {
     const reader = api([run(30), run(20, { head_branch: 'feature' }), run(10)], {
       30: [artifact(30, 1, { expired: true }), artifact(29, 1), { name: 'dev-signed-in-journeys-30-1' }],
       20: [artifact(20, 1)],
@@ -168,7 +169,7 @@ describe('DEV API caller proof binding', () => {
   test('requires the proof job of the bound attempt to have passed', async () => {
     const proof = { runId: '10', attempt: 2 };
     const jobs = conclusion => jest.fn(async () => ({ jobs: [
-      { name: 'tier3 / unit', conclusion: 'success' }, { name: 'promote-dev / api-caller-proof', conclusion },
+      { name: 'unit', conclusion: 'success' }, { name: 'api-caller-proof', conclusion },
     ] }));
     const passing = jobs('success');
     await expect(sweep.requireProofJob(passing, proof)).resolves.toBeUndefined();

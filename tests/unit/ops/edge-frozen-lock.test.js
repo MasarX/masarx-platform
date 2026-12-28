@@ -12,8 +12,8 @@ const root = path.resolve(__dirname, '../../..');
 const script = 'scripts/edge/verify-frozen-lock.cjs';
 const installer = 'scripts/edge/install-pinned-deno.sh';
 
-test.each(['database', 'database-dry-run'])('%s checks the Edge build before using DEV credentials', jobName => {
-  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
+test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree before using DEV credentials', jobName => {
+  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
   const job = workflow.jobs[jobName];
   const stepName = jobName === 'database' ? 'Materialize the verified immutable Edge build' : 'Verify Edge frozen lock';
   const build = job.steps.find(step => step.name === stepName);

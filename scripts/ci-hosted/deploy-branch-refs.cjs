@@ -2,7 +2,7 @@
 const { execFileSync } = require('node:child_process');
 const { readFileSync, readdirSync } = require('node:fs');
 
-const workflowFile = '.github/workflows/deploy.yml';
+const workflowFile = '.github/workflows/main.yml';
 const deployDirectory = 'scripts/deploy';
 const allowedMissingDev = new Map([
   [`${deployDirectory}/apply-guard.cjs`, new Set([
@@ -26,7 +26,7 @@ function yamlChild(lines, parent, key) {
   return -1;
 }
 
-// shortcut: Recognize block workflow keys and literal lists, use a YAML parser if deploy.yml adopts YAML aliases or flow maps for its triggers.
+// shortcut: Recognize block workflow keys and literal lists, use a YAML parser if main.yml adopts YAML aliases or flow maps for its triggers.
 function pushBranches(lines, add) {
   const on = lines.findIndex(line => /^(['"]?)on\1:\s*$/.test(line));
   if (on === -1) return;

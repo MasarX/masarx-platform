@@ -130,7 +130,7 @@ function browserTest(suite) {
   const startedAt = performance.now();
   // Charge startup, discovery and execution to the same step, leaving time to stop both groups.
   const { parse } = require('yaml');
-  const workflow = parse(readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+  const workflow = parse(readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
   const steps = workflow.jobs.e2e.steps.filter(step => step.run === 'exec node scripts/ci-hosted/browser-servers.cjs ' + suite);
   const minutes = steps[0]?.['timeout-minutes'];
   if (steps.length !== 1 || !Number.isSafeInteger(minutes) || minutes <= 0) throw new Error('Invalid browser step deadline: ' + suite);

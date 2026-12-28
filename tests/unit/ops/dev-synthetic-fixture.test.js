@@ -20,8 +20,8 @@ const dispatcherEnv = {
   DEV_FIXTURE_TIMEOUT_MINUTES: '20',
   RUNNER_ENVIRONMENT: 'github-hosted',
   GITHUB_REPOSITORY: 'MasarX/masarx-platform',
-  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/nightly.yml@refs/heads/main',
-  GITHUB_EVENT_NAME: 'schedule',
+  GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main',
+  GITHUB_EVENT_NAME: 'push',
   VITE_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
 };
 const token = claims => ['synthetic', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'synthetic'].join('.');
@@ -218,7 +218,7 @@ test('only an opted-in caller can use the synthetic fixture on a bound staging r
     GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
     GITHUB_EVENT_NAME: 'push',
     GITHUB_REPOSITORY: 'fixture/repo',
-    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/deploy-stg.yml@refs/tags/v1.2.3-rc.1',
+    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/main.yml@refs/tags/v1.2.3-rc.1',
     GITHUB_RUN_ATTEMPT: '1',
     NEXT_PUBLIC_SUPABASE_URL: 'https://' + projectRef + '.supabase.co',
     STG_DATABASE_BINDING: createHash('sha256').update(projectRef).digest('hex'),
@@ -376,7 +376,7 @@ test('the label probe sweeps only expired marker-matched fixtures before creatin
   }
 });
 
-test('scheduled Console V2 promotions clean up expired temporary dispatchers using their own job timeout', async () => {
+test('Console V2 promotions clean up expired temporary dispatchers using their own job timeout', async () => {
   const { cleanupDevFixtures } = await import('../../../scripts/deploy/console-v2-dev.mjs');
   const stale = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 21);
   const inFlight = markedFixture('dev-console-v2-probe', 'dev_console_v2_probe', 19);
@@ -413,10 +413,10 @@ test.each([
   { GITHUB_EVENT_NAME: 'pull_request' },
   { GITHUB_EVENT_NAME: 'pull_request_target' },
   { GITHUB_EVENT_NAME: 'merge_group' },
-  { GITHUB_EVENT_NAME: 'push' },
+  { GITHUB_EVENT_NAME: 'schedule' },
   { GITHUB_REF: 'refs/heads/topic' },
   { GITHUB_REPOSITORY: 'fixture/repo' },
-  { GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/deploy.yml@refs/heads/main' },
+  { GITHUB_WORKFLOW_REF: 'MasarX/masarx-platform/.github/workflows/scheduled-security-health.yml@refs/heads/main' },
   { GITHUB_WORKFLOW_REF: undefined },
   { RUNNER_ENVIRONMENT: 'fixture-runner' },
 ])('Console V2 refuses untrusted cleanup context %j before provider access', async overrides => {

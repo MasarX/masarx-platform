@@ -113,10 +113,9 @@ test('the command exits by result and never prints a value', () => {
 });
 
 test('covers every setting that the staging workflow guards require', async () => {
-  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8'));
-  // These jobs run only for DEV. landing-stg shares the steps of landing.
-  const guards = Object.entries(jobs).filter(([name]) => !['console-v2', 'landing'].includes(name))
-    .flatMap(([, job]) => job.steps ?? []).filter(step => step.id === 'guard' || step.id === 'turnstile-config')
+  const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
+  const guards = Object.values(jobs).filter(job => (job.environment?.name ?? job.environment) === 'stg')
+    .flatMap(job => job.steps ?? []).filter(step => step.id === 'guard' || step.id === 'turnstile-config')
     .map(step => JSON.stringify(step.env));
   const names = new Set(guards.flatMap(env => [...env.matchAll(/(?:vars|secrets)\.([A-Z0-9_]+)/g)].map(match => match[1])));
   expect(names.size).toBeGreaterThan(10);

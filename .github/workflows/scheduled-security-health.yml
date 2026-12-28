@@ -1,34 +1,133 @@
 name: Scheduled security and health
 
+# Two schedules and every manual diagnostic. `admit` maps the schedule or operation to one lane:
+#   security-health    daily: CodeQL and its alert gate, GHCR retention, repository health, cache cap, Console V2 proofs
+#   dev-database-size  daily: read-only DEV database size report
+#   others             manual only. Scheduling one of them again is a reviewed change to `on.schedule` and `admit`.
+
 'on':
   schedule:
     - cron: '17 4 * * *'
+    - cron: '41 5 * * *'
   workflow_dispatch:
     inputs:
-      deep_checks:
-        description: Run the repository health and security checks
-        type: boolean
-        default: true
+      operation:
+        description: Operation to run
+        type: choice
+        required: true
+        default: security-health
+        options:
+          - security-health
+          - dev-database-size
+          - dev-edge-startup
+          - dev-diagnostic
+          - dev-outbound-probe
+          - dev-sweep-users
+          - dev-sweep-capture
+          - warm-caches
+          - load-performance
+          - provider-certification
+          - renderer-rehearsal
+          - fieldops-ios-a11y
+          - console-v2-auth-stack
+          - console-v2-auth-qualification
+          - console-v2-worker
       dry_run:
-        description: Preview GHCR package retention without deleting anything
+        description: 'security-health: preview GHCR package retention without deleting anything'
         type: boolean
         default: true
+      database_mode:
+        description: 'dev-database-size: size-report runs SELECTs only; purge previews, and with apply rewrites affected audit partitions'
+        type: choice
+        default: size-report
+        options: [size-report, purge]
+      apply:
+        description: 'dev-database-size: purge only. Leave false for a dry run that previews counts and rolls back.'
+        type: boolean
+        default: false
+      preview_token:
+        description: 'dev-database-size: plan token printed by the purge dry run. Required to apply.'
+        type: string
+      diagnostic_mode:
+        description: 'dev-diagnostic: DEV diagnostic to read'
+        type: choice
+        default: executor-plan
+        options: [executor-plan, find-extent-acl, extension-public-acl, outbound-wake-readback, pending-preconditions]
+      probe_run_id:
+        description: 'dev-diagnostic: DEV outbound probe run ID for outbound-wake-readback'
+        type: number
+      probe_run_attempt:
+        description: 'dev-diagnostic: DEV outbound probe run attempt for outbound-wake-readback'
+        type: number
+        default: 1
+      probe_count:
+        description: 'dev-outbound-probe: inline-dispatched samples (20-50), plus one relay control'
+        type: number
+        default: 20
+      owner_accounts:
+        description: 'dev-sweep-users: provision stable owner accounts'
+        type: boolean
+        default: false
+      workflow_commit:
+        description: 'console-v2-auth-qualification: reviewed workflow commit on main'
+        type: string
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
-  group: scheduled-security-health-${{ github.ref }}
+  group: scheduled-${{ inputs.operation || github.event.schedule }}-${{ github.ref }}
   cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
 
 jobs:
+  admit:
+    name: Admit the exact ref and lane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      lane: ${{ steps.classify.outputs.lane }}
+    steps:
+      - name: Classify the schedule or operation
+        id: classify
+        env:
+          OPERATION: ${{ inputs.operation }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          # Actions compares strings without regard to case. Refs and lanes must match exactly.
+          shopt -u nocasematch
+          refuse() { printf '::error::%s\n' "$1" >&2; exit 1; }
+          case "$GITHUB_EVENT_NAME:$SCHEDULE" in
+            'schedule:17 4 * * *') lane=security-health ;;
+            'schedule:41 5 * * *') lane=dev-database-size ;;
+            workflow_dispatch:) lane=$OPERATION ;;
+            *) refuse 'Unknown event or schedule.' ;;
+          esac
+          case "$lane" in
+            console-v2-auth-stack|console-v2-worker|renderer-rehearsal|load-performance|fieldops-ios-a11y)
+              [[ "$GITHUB_REF_TYPE" == branch && "$GITHUB_REF" == refs/heads/?* ]] || refuse 'This check runs only on a branch.' ;;
+            security-health|warm-caches|provider-certification|console-v2-auth-qualification|\
+            dev-database-size|dev-edge-startup|dev-diagnostic|dev-outbound-probe|dev-sweep-users|dev-sweep-capture)
+              [[ "$GITHUB_REF" == refs/heads/main ]] || refuse 'This operation runs only on main.' ;;
+            *) refuse 'Unknown operation.' ;;
+          esac
+          printf 'lane=%s\n' "$lane" >> "$GITHUB_OUTPUT"
+          printf 'Lane: %s\n' "$lane" >> "$GITHUB_STEP_SUMMARY"
+
   codeql:
     name: CodeQL (${{ matrix.language }})
-    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' }}
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'security-health' && github.repository == 'MasarX/masarx-platform'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 13
     permissions:
       contents: read
       security-events: write
@@ -51,9 +150,34 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
 
+  code-scanning-gate:
+    name: code-scanning-gate
+    needs: [admit, codeql]
+    if: needs.admit.outputs.lane == 'security-health'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Require no open high or critical alerts on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: node scripts/deploy/check-code-scanning-gate.cjs
+
   ghcr-retention:
     name: Retain GHCR packages
-    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' && github.ref_protected }}
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'security-health' && github.repository == 'MasarX/masarx-platform' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -81,7 +205,8 @@ jobs:
 
   deep-health-security:
     name: Deep repository health and security checks
-    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.deep_checks) }}
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'security-health'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -117,3 +242,1108 @@ jobs:
         run: node scripts/ci-hosted/selfcheck.cjs
       - name: Validate documentation sources of truth
         run: npm run lint:docs:ssot
+
+  cache-maintenance:
+    name: Cap Actions cache usage
+    # Each main push saves a TRAP cache of about 170 MB, so a weekly prune let usage pass the 10 GiB limit within a day.
+    needs: [admit, codeql]
+    if: ${{ always() && needs.admit.outputs.lane == 'security-health' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Resolve the locked npm and workspace keys
+        id: workspace
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Chromium key
+        id: chromium
+        uses: ./.github/actions/ci-chromium
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned Deno key
+        id: deno
+        uses: ./.github/actions/pinned-deno
+        with:
+          keys-only: 'true'
+      - name: Resolve the pinned label renderer key
+        id: label-renderer
+        uses: ./.github/actions/label-renderer-runtime
+        with:
+          keys-only: 'true'
+      - name: Resolve the locked Gradle key
+        id: gradle
+        uses: ./.github/actions/fieldops-gradle-cache
+        with:
+          keys-only: 'true'
+      - name: Prune oldest caches
+        id: prune
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHROMIUM_CACHE_KEY: ${{ steps.chromium.outputs.cache-key }}
+          DENO_CACHE_KEY: ${{ steps.deno.outputs.cache-key }}
+          LABEL_RENDERER_CACHE_KEY: ${{ steps.label-renderer.outputs.cache-key }}
+          NPM_CACHE_KEY: ${{ steps.workspace.outputs.npm-cache-key }}
+          WORKSPACE_CACHE_KEY: ${{ steps.workspace.outputs.workspace-cache-key }}
+          GRADLE_CACHE_KEY: ${{ steps.gradle.outputs.cache-key }}
+          FIXTURE_APKS_CACHE_KEY: >-
+            fieldops-fixture-apks-v1-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('package-lock.json', '.nvmrc', 'apps/fieldops/**', 'packages/**',
+            'tests/e2e/fieldops-e2e-detox/**', 'config/ci/fieldops-android.json',
+            'config/ci/mobile-fieldops-release-env-contract.json',
+            'scripts/utils/load-public-env.js', 'scripts/utils/env-file.js',
+            'scripts/ops/fieldops-release-contract.js',
+            'scripts/ops/mobile/fieldops-expo-peer-resolver.cjs',
+            'scripts/ci-hosted/disposable-backend.cjs',
+            '.github/workflows/main.yml') }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from datetime import datetime
+
+          repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
+          endpoint = f"{repo}/actions/caches"
+          main = "refs/heads/main"
+          main_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          # Exact keys that current main restores, resolved by the same code that builds them.
+          pins = json.loads(subprocess.check_output([
+              "node", "-p",
+              "JSON.stringify({ images: require('./scripts/ci-hosted/backend.cjs').hostedImageCacheInventory(),"
+              " k6: require('./scripts/ci-hosted/load-performance.cjs').moduleCacheKey() })",
+          ]))
+          # FieldOps Detox keys each Android SDK archive on the SHA-1 pinned in its workflow env.
+          sdk_prefix = "fieldops-sdk-v1-"
+          with open(".github/workflows/main.yml", encoding="utf-8") as main_workflow:
+              sdk_pins = set(re.findall(r"^      [A-Z_]+_SHA1: ([0-9a-f]{40})$", main_workflow.read(), re.M))
+          if not sdk_pins:
+              raise SystemExit("::error::No Android SDK cache pins found; skipping cleanup.")
+          checkout_keys = {
+              "playwright-": "CHROMIUM_CACHE_KEY",
+              "deno-": "DENO_CACHE_KEY",
+              "label-renderer-runtime-": "LABEL_RENDERER_CACHE_KEY",
+              "node-cache-Linux-x64-npm-": "NPM_CACHE_KEY",
+              "ci-workspace-dependencies-": "WORKSPACE_CACHE_KEY",
+              "fieldops-gradle-v1-": "GRADLE_CACHE_KEY",
+              "fieldops-fixture-apks-v1-": "FIXTURE_APKS_CACHE_KEY",
+          }
+          # A main cache under a pinned prefix is protected only while current main restores its exact key.
+          pinned_prefixes = (pins["images"]["prefix"], sdk_prefix, "k6-go-modules-", *checkout_keys)
+          active_pinned_keys = set(pins["images"]["keys"]) | {pins["k6"]} | {
+              f"{sdk_prefix}Linux-X64-{pin}" for pin in sdk_pins
+          }
+          for prefix, name in checkout_keys.items():
+              key = os.environ.get(name, "")
+              if not key.startswith(prefix) or key == prefix or key.endswith("-"):
+                  raise SystemExit(f"::error::Invalid {name}; skipping cleanup.")
+              active_pinned_keys.add(key)
+
+          def is_main_pinned_cache(cache):
+              return cache["ref"] == main and cache["key"].startswith(pinned_prefixes)
+
+          def family_of(cache):
+              ref, key = cache["ref"], cache["key"]
+              if key.startswith("codeql-overlay-base-database-"):
+                  return "codeql-overlay-base-database-"
+              if key.startswith("node-cache-") and "-npm-" in key:
+                  return key.partition("-npm-")[0] + "-npm-"
+              if ref != main or is_main_pinned_cache(cache):
+                  return None
+              # This key depends on the runner image and its APT resolution at install time.
+              if key.startswith("chromium-debs-v1-"):
+                  return "chromium-debs-v1-"
+              trap = re.fullmatch(r"(codeql-trap-[0-9]+-)[0-9]+\.[0-9]+\.[0-9]+-([a-z0-9-]+-)[0-9a-f]{40}", key)
+              return f"{trap.group(1)}{trap.group(2)}" if trap else None
+
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp",
+              f"{endpoint}?per_page=100&sort=last_accessed_at&direction=asc",
+          ]))
+          caches = {cache["id"]: cache for page in pages for cache in page["actions_caches"]}
+          if pages and any(page["total_count"] != len(caches) for page in pages):
+              print("::warning::Cache inventory changed while listing; skipping cleanup.", flush=True)
+              raise SystemExit(1)
+
+          created = lambda cache: (datetime.fromisoformat(cache["created_at"]), cache["id"])
+          accessed = lambda cache: (datetime.fromisoformat(cache["last_accessed_at"]), cache["id"])
+          # Protected cache ID -> family label, so a report can name what fills the cap.
+          protected = {}
+          families = {}
+          for cache in caches.values():
+              if is_main_pinned_cache(cache):
+                  if cache["key"] in active_pinned_keys:
+                      protected[cache["id"]] = next(pin for pin in pinned_prefixes if cache["key"].startswith(pin))
+              elif family := family_of(cache):
+                  families.setdefault((cache["ref"], family), []).append(cache)
+          trap_ids = set()
+          for (ref, family), members in families.items():
+              if family.startswith("codeql-trap-"):
+                  trap_ids.update(cache["id"] for cache in members)
+              # The newest entry is the latest save. The most recently restored one is the key in use, which
+              # is an older entry after a rollback.
+              for live in (max(members, key=created), max(members, key=accessed)):
+                  protected[live["id"]] = family if ref == main else f"{family} ({ref})"
+
+          # Delivery decision on #2156: GitHub evicts above the 10 GB repository default, and pinned Android SDK
+          # archives stay protected because they speed up Android builds.
+          cap = 8_000_000_000
+          total = sum(cache["size_in_bytes"] for cache in caches.values())
+          print(f"Actions cache snapshot: {total} bytes (target below {cap})", flush=True)
+          # Delete obsolete entries, least recently used first. Protected entries are never deleted.
+          for cache in sorted(caches.values(), key=accessed):
+              cache_id = cache["id"]
+              # Leave room for nightly saves even when this snapshot is already below the cap.
+              if cache_id in protected or (total < cap and cache_id not in trap_ids):
+                  continue
+              if is_main_pinned_cache(cache):
+                  live_sha = subprocess.check_output([
+                      "gh", "api", f"{repo}/git/ref/heads/main", "--jq", ".object.sha",
+                  ], text=True).strip()
+                  if live_sha != main_sha:
+                      print("::warning::Cache pins may have changed on main; skipping remaining cleanup.", flush=True)
+                      raise SystemExit(1)
+              size = cache["size_in_bytes"]
+              print(f"Deleting cache {cache_id} ({size} bytes)", flush=True)
+              subprocess.run(
+                  ["gh", "api", "--method", "DELETE", "--silent", f"{endpoint}/{cache_id}"],
+                  check=True,
+              )
+              total -= size
+          if total >= cap:
+              # Only live caches remain, so report them and fail the job in the next step.
+              protected_total = sum(caches[cache_id]["size_in_bytes"] for cache_id in protected)
+              sizes = {}
+              for cache_id, family in protected.items():
+                  sizes[family] = sizes.get(family, 0) + caches[cache_id]["size_in_bytes"]
+              largest = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:5]
+              print(
+                  f"::error::Live caches use {protected_total} bytes after every obsolete entry was deleted, "
+                  f"at or above the {cap}-byte cap. Largest live families: "
+                  + ", ".join(f"{family} {size} bytes" for family, size in largest),
+                  flush=True,
+              )
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("overflow=true\n")
+          PY
+      - name: Fail when live caches alone exceed the cap
+        if: steps.prune.outputs.overflow == 'true'
+        run: |
+          echo "::error::Live Actions caches exceed the prune cap; the prune step names the largest live families (#2156)."
+          exit 1
+
+  console-v2-auth-stack:
+    name: Isolated Auth Supabase stack
+    needs: [admit]
+    if: ${{ needs.admit.outputs.lane == 'security-health' || needs.admit.outputs.lane == 'console-v2-auth-stack' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      # See the stage maxima in ci-timings.json. The phase budgets include process
+      # termination and leave five seconds inside the proof step for reports.
+      AUTH_PROOF_DEPENDENCY_MS: '55000'
+      AUTH_PROOF_STACK_MS: '278000'
+      AUTH_PROOF_TEARDOWN_MS: '22000'
+      # The proof and the full qualification below must test the same reviewed source.
+      QUALIFIED_SHA: &auth-candidate-sha 60437e5836e11ed7aa039c7edf2817df18ca0fa2
+      QUALIFIED_TREE: &auth-candidate-tree a31ffa79cadcebc7e281da7d1df432eaeff27e17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+          persist-credentials: false
+      - name: Read the qualification's exact candidate pin
+        id: pin
+        shell: bash
+        run: |
+          [[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
+          [[ "$QUALIFIED_SHA" =~ ^[0-9a-f]{40}$ && "$QUALIFIED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          printf 'sha=%s\ntree=%s\n' "$QUALIFIED_SHA" "$QUALIFIED_TREE" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: candidate/.nvmrc
+          package-manager-cache: false
+      - name: Prove the qualification stack on the pinned source
+        id: proof
+        timeout-minutes: 6
+        shell: bash
+        working-directory: candidate
+        env:
+          CANDIDATE_SHA: ${{ steps.pin.outputs.sha }}
+          CANDIDATE_TREE: ${{ steps.pin.outputs.tree }}
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$CANDIDATE_TREE" ]]
+          GITHUB_SHA="$GITHUB_WORKFLOW_SHA" node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only
+      - name: Retain the stack proof
+        if: ${{ !cancelled() && steps.proof.outcome != 'skipped' }}
+        id: upload_console_v2_auth_stack
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-auth-stack-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_stack.outcome == 'failure'
+        run: exit 1
+      - name: Check evidence from a timed-out proof
+        id: timeout-proof
+        timeout-minutes: 1
+        working-directory: candidate
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ steps.pin.outputs.sha }}
+          CANDIDATE_TREE: ${{ steps.pin.outputs.tree }}
+          AUTH_PROOF_DEPENDENCY_MS: '6000'
+        run: |
+          export RUNNER_TEMP="$RUNNER_TEMP/console-auth-timeout"
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '%s\n' '#!/bin/sh' 'exec sleep 30' > "$RUNNER_TEMP/bin/npm"
+          chmod +x "$RUNNER_TEMP/bin/npm"
+          status=0
+          PATH="$RUNNER_TEMP/bin:$PATH" GITHUB_SHA="$GITHUB_WORKFLOW_SHA" \
+            node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs --stack-only || status=$?
+          [[ "$status" == 1 ]]
+          report="$RUNNER_TEMP/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json"
+          jq -e --arg workflowSha "$GITHUB_WORKFLOW_SHA" '.workflowCommit == $workflowSha
+            and .stages == {lockedDependencies:"FAIL",teardown:"PASS"}
+            and .failureReasons.lockedDependencies.step == "npmVersion"
+            and .failureReasons.lockedDependencies.code == "TIMEOUT_OR_LIMIT"' "$report"
+          grep -Fq '"code": "TIMEOUT_OR_LIMIT"' "$GITHUB_STEP_SUMMARY"
+      - name: Retain the timeout proof
+        if: ${{ !cancelled() && steps.timeout-proof.outcome != 'skipped' }}
+        id: upload_console_v2_auth_stack_timeout
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-auth-stack-timeout-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/console-auth-timeout/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_stack_timeout.outcome == 'failure'
+        run: exit 1
+
+  console-v2-worker:
+    name: Verify Console V2 Worker
+    needs: [admit]
+    if: ${{ needs.admit.outputs.lane == 'security-health' || needs.admit.outputs.lane == 'console-v2-worker' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CI: 'true'
+      DEPLOY_ENV: dev
+      CONSOLE_V2_DEV_ORIGIN: https://console.example.invalid
+      CORS_ALLOW_ORIGIN: https://console.example.invalid
+      CLOUDFLARE_WORKER_CONSOLE_V2: synthetic-console-v2
+      VITE_USE_SEED: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install lockfile dependencies
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
+          deploy-tools: include
+      - name: Build and bundle the Console V2 Worker without deploy credentials
+        run: |
+          export SUPABASE_PROJECT_REF="$(node -p "require('node:crypto').randomBytes(20).map(value => 97 + value % 26).toString()")"
+          export VITE_SUPABASE_URL="https://$SUPABASE_PROJECT_REF.supabase.co"
+          export VITE_SUPABASE_ANON_KEY="$(node -p "['sb', 'publishable', require('node:crypto').randomUUID()].join('_')")"
+          node scripts/deploy/console-v2-dev.mjs build
+          node scripts/deploy/console-v2-dev.mjs bundle
+
+  dev-database-size:
+    name: DEV database size
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-database-size'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment:
+      name: dev
+      deployment: false
+    # DEV diagnostics and deploys use the same database.
+    concurrency: &dev-database-lock
+      group: dev-release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Report DEV database size or run the DEV purge
+        shell: bash
+        env:
+          TARGET: dev
+          MODE: ${{ github.event_name == 'schedule' && 'size-report' || inputs.database_mode }}
+          # The daily check reads only sizes; a dispatched report adds the per-day growth and audit writer scans.
+          FULL_REPORT: ${{ github.event_name == 'workflow_dispatch' }}
+          APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply || false }}
+          PREVIEW_TOKEN: ${{ inputs.preview_token }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          stop() {
+            printf 'DEV_DATABASE_SIZE=UNREADABLE reason=%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          # Explicit DB-target selection: only DEV, only from main, only in the dev environment.
+          [[ "$TARGET" == dev && "$GITHUB_REF" == refs/heads/main ]] || stop target
+          [[ "$MODE" == size-report || "$MODE" == purge ]] || stop mode
+          [[ "$APPLY" == true || "$APPLY" == false ]] || stop apply
+          [[ "$FULL_REPORT" == true || "$FULL_REPORT" == false ]] || stop full-report
+          [[ "$MODE" == purge || "$APPLY" == false ]] || stop apply-needs-purge
+          [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || stop configuration
+          printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
+          node scripts/deploy/dev-database-size.cjs config growthSince > /dev/null || stop configuration
+          management() {
+            printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
+              curl --fail --silent --max-time 20 --header @- \
+                "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/$1"
+          }
+          # The resolved project must carry the DEV Edge environment marker, independently of the GitHub environment.
+          dev_marker="$(printf dev | sha256sum | cut -d' ' -f1)"
+          management secrets 2>/dev/null |
+            jq -e --arg marker "$dev_marker" \
+              '[.[] | select(.name == "EDGE_ENVIRONMENT")] | length == 1 and .[0].value == $marker' >/dev/null 2>&1 ||
+            stop not-dev
+          exec bash scripts/deploy/dev-database-size.sh
+
+  dev-edge-startup:
+    name: Verify DEV Edge startup
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-edge-startup' && github.repository == 'MasarX/masarx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    environment:
+      name: dev
+      deployment: false
+    concurrency: *dev-database-lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check every function after the matching frozen Edge upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          actions="repos/$GITHUB_REPOSITORY/actions"
+          current_deploy() {
+            # Other main.yml lanes skip the database job, so take the newest completed run that did not.
+            local run attempt sha conclusion
+            while IFS=$'\t' read -r run attempt sha conclusion; do
+              gh api "$actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
+                jq -e 'any(.jobs[]; .name == "database" and .conclusion != "skipped")' > /dev/null || continue
+              [[ "$sha" == "$GITHUB_SHA" && "$conclusion" == success ]] || return 1
+              printf '%s\t%s\n' "$run" "$attempt"
+              return
+            done < <(gh api "$actions/workflows/main.yml/runs?branch=main&status=completed&per_page=20" |
+              jq -r '.workflow_runs[] | select(.head_branch == "main" and (.event | IN("push", "workflow_dispatch")))
+                | [.id, .run_attempt, .head_sha, .conclusion] | @tsv')
+            return 1
+          }
+          deploy=$(current_deploy) || { echo 'The latest completed DEV deploy must have succeeded at this SHA.'; exit 1; }
+          read -r run attempt <<< "$deploy"
+          job=$(gh api "$actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
+            jq -er '.jobs[] | select(.name == "database" and .conclusion == "success")
+              | select(any(.steps[]; (.name == "Build Edge bundles for upload" or .name == "Verify Edge frozen lock") and .conclusion == "success"))
+              | select(any(.steps[]; .name == "Apply migrations and deploy registered edge functions" and .conclusion == "success"))
+              | .id') || { echo 'The deployment has no successful frozen build and upload.'; exit 1; }
+          printf 'DEV frozen Edge deploy run=%s attempt=%s job=%s sha=%s\n' "$run" "$attempt" "$job" "$GITHUB_SHA"
+          probe_status=0
+          node scripts/qa/verify-dev-edge-startup.cjs || probe_status=$?
+          [[ $(current_deploy) == "$deploy" ]] || { echo 'The matching deploy changed during the startup checks.'; exit 1; }
+          exit "$probe_status"
+
+  dev-diagnostic:
+    name: DEV diagnostic
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-diagnostic'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: dev
+      deployment: false
+    concurrency: *dev-database-lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read the selected DEV diagnostic
+        shell: bash
+        env:
+          DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
+          PROBE_RUN_ID: ${{ inputs.probe_run_id }}
+          PROBE_RUN_ATTEMPT: ${{ inputs.probe_run_attempt }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$DIAGNOSTIC_MODE" in
+            executor-plan|find-extent-acl|extension-public-acl|outbound-wake-readback|pending-preconditions) ;;
+            *) exit 1 ;;
+          esac
+          unreadable() {
+            printf '%s=UNREADABLE reason=%s\n' "${DIAGNOSTIC_MODE//-/_}" "$1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]] &&
+             [[ ! "$PROBE_RUN_ID" =~ ^[1-9][0-9]*$ || ! "$PROBE_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            unreadable probe-run
+          fi
+          [[ "$SUPABASE_PROJECT_REF" =~ ^[a-z]{20}$ && -n "$SUPABASE_ACCESS_TOKEN" && -n "$PGPASSWORD" ]] || unreadable configuration
+          printf '::add-mask::%s\n' "$SUPABASE_PROJECT_REF"
+          pooler="$(
+            printf 'Authorization: Bearer %s\n' "$SUPABASE_ACCESS_TOKEN" |
+              curl --fail --silent --max-time 20 --header @- \
+                "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/database/pooler" |
+              node scripts/utils/supabase-pooler.js primary
+          )" || unreadable pooler
+          ca_file=config/certs/supabase-prod-ca-2021.crt
+          printf '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  %s\n' "$ca_file" |
+            sha256sum --check --status 2>/dev/null || unreadable ca
+          read_catalog() {
+            PGHOST="$pooler" PGPORT=5432 PGDATABASE=postgres PGUSER="postgres.$SUPABASE_PROJECT_REF" \
+              PGSSLMODE=verify-full PGSSLROOTCERT="$ca_file" PGGSSENCMODE=disable PGCONNECT_TIMEOUT=8 \
+              timeout "${READ_TIMEOUT:-20s}" psql -X -w -A -q -t -v ON_ERROR_STOP=1 "$@" 2>/dev/null
+          }
+          if [[ "$DIAGNOSTIC_MODE" == outbound-wake-readback ]]; then
+            readout="$(read_catalog -v "probe_run=$PROBE_RUN_ID-$PROBE_RUN_ATTEMPT" \
+              -c "BEGIN READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog; SET LOCAL TIME ZONE 'UTC';" \
+              -f scripts/deploy/dev-outbound-wake-readback.sql \
+              -c 'ROLLBACK;' -c '\echo :outbound_wake_readback_report')" || unreadable catalog-query
+            readout="$(jq -sce -f scripts/deploy/dev-outbound-wake-readback.jq <<< "$readout" 2>/dev/null)" || unreadable evidence-format
+            printf '%s\n' "$readout" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$DIAGNOSTIC_MODE" == pending-preconditions ]]; then
+            # The report has catalog names, counts and hashes only. It is too long for the summary.
+            READ_TIMEOUT=90s read_catalog -c 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+              -f scripts/deploy/dev-pending-preconditions.sql -c 'ROLLBACK;' || unreadable catalog-query
+            exit 0
+          fi
+          if [[ "$DIAGNOSTIC_MODE" == find-extent-acl ]]; then
+            acl="$(read_catalog -f scripts/deploy/dev-find-extent-acl.sql)" || unreadable catalog-query
+            acl="$(jq -sce 'select(length == 1) | .[0] | select(
+              (.anon_execute | type == "boolean") and (.authenticated_execute | type == "boolean") and
+              (.execute_acl | type == "array") and
+              all(.execute_acl[]; all(.grantor, .grantee; test("\\A[A-Za-z_][A-Za-z_0-9]*\\z"))))' <<< "$acl" 2>/dev/null)" || unreadable evidence-format
+            printf '%s\n' "$acl" | tee -a "$GITHUB_STEP_SUMMARY"
+            if jq -e '.anon_execute == false and .authenticated_execute == false and
+              all(.execute_acl[]; .grantor == "postgres")' <<< "$acl" >/dev/null; then
+              echo 'find_extent_acl=PASS' | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo 'find_extent_acl=FAIL' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [[ "$DIAGNOSTIC_MODE" == extension-public-acl ]]; then
+            acl="$(read_catalog \
+              -c "BEGIN READ ONLY; SET LOCAL statement_timeout = '8s'; SET LOCAL search_path = pg_catalog;" \
+              -f scripts/deploy/dev-extension-public-acl.sql \
+              -c 'ROLLBACK;' -c '\echo :extension_public_acl_report')" || unreadable catalog-query
+            acl="$(jq -sce -f scripts/deploy/dev-extension-public-acl.jq <<< "$acl" 2>/dev/null)" || exit 1
+            printf '%s\n' "$acl" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          readout="$(read_catalog \
+            -c 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+            -f scripts/deploy/dev-executor-plan-diagnostic.sql \
+            -c 'ROLLBACK;' -c '\echo :executor_plan_report' -c '\echo :executor_plan_ok')" || unreadable catalog-query
+          status="${readout##*$'\n'}"
+          [[ "$status" == t || "$status" == f ]] || unreadable evidence-format
+          printf '%s\n' "${readout%$'\n'*}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$status" == t ]]
+
+  dev-outbound-probe:
+    name: DEV outbound probe
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-outbound-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: dev
+    concurrency: *dev-database-lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Measure the DEV outbound probe
+        shell: bash
+        env:
+          DEPLOY_ENV: dev
+          PROBE_COUNT: ${{ inputs.probe_count }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: bash scripts/deploy/dev-outbound-probe.sh
+
+  dev-sweep-users:
+    name: DEV design sweep users
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-sweep-users' && github.repository == 'MasarX/masarx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: dev
+    concurrency: *dev-database-lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Provision and encrypt sweep credentials
+        env:
+          DEPLOY_ENV: dev
+          SWEEP_OWNER_ACCOUNTS: ${{ inputs.owner_accounts }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+          SWEEP_RECIPIENT_SHA256: '4D:68:AE:46:F3:73:91:F6:97:84:A6:4B:5A:CE:05:45:FC:7E:F8:18:7C:C5:6A:62:2E:C5:DC:4D:C7:64:65:FE'
+          SWEEP_RECIPIENT_HOSTED_SHA256: '9A:2E:B0:84:DA:F7:70:2C:C6:3A:AC:21:55:A9:FE:42:78:71:DE:C6:E4:98:D7:E3:9D:86:48:36:26:69:96:8C'
+        run: node scripts/deploy/dev-sweep-users.mjs
+      - name: Upload encrypted credentials
+        id: upload_dev_sweep_credentials
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-sweep-credentials
+          path: ${{ runner.temp }}/dev-sweep-credentials.cms
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_dev_sweep_credentials.outcome == 'failure'
+        run: exit 1
+
+  dev-sweep-capture:
+    name: DEV sweep capture
+    # The sweep checks the served build markers again when it ends, so an app deploy mid-run fails it.
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'dev-sweep-capture' && github.repository == 'MasarX/masarx-platform'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    environment:
+      name: dev
+      deployment: false
+    env:
+      CI: 'true'
+    concurrency: *dev-database-lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install lockfile-selected Chromium
+        uses: ./.github/actions/ci-chromium-dependencies
+      - name: Bind to the proven DEV build and capture the sweep
+        id: sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+          DEV_WEB_ORIGINS: ${{ vars.CORS_ALLOW_ORIGIN }}
+          CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          DEV_SWEEP_JOURNEY_PASSWORDS: ${{ secrets.DEV_SWEEP_JOURNEY_PASSWORDS }}
+        run: node scripts/ci-hosted/dev-sweep-capture.cjs
+      - name: Upload screenshots and the findings report
+        if: ${{ !cancelled() && steps.sweep.outputs.evidence_ready == 'true' }}
+        id: upload_dev_sweep_capture
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
+        with:
+          name: dev-sweep-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/dev-sweep-capture/report.json
+            ${{ runner.temp }}/dev-sweep-capture/screens/*.png
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 7
+      - name: Require successful upload
+        if: always() && steps.upload_dev_sweep_capture.outcome == 'failure'
+        run: exit 1
+
+  load-performance:
+    name: k6 performance
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'load-performance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    env:
+      ENV_FILE: /dev/null
+      ENV_FILE_APPEND: '0'
+      ENV_FILE_OVERRIDE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-pgtap-images
+      - uses: ./.github/actions/k6-go-modules
+      - name: Run disposable k6 scenarios
+        run: node scripts/ci-hosted/backend.cjs performance
+      - name: Upload performance evidence
+        if: always()
+        id: upload_load_performance
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-reports/load-performance.json
+            ci-reports/backend.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_load_performance.outcome == 'failure'
+        run: exit 1
+
+  provider-certification:
+    name: Certify ${{ matrix.provider }}
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'provider-certification' && github.event.repository.fork == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: provider-certification
+      deployment: false
+    concurrency:
+      group: provider-certification-${{ matrix.provider }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [dialog360, logestechs]
+    steps:
+      - name: Initialize the provider result
+        env:
+          CERTIFICATION_PROVIDER: ${{ matrix.provider }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/provider-certification"
+          mkdir -m 700 "$dir"
+          printf '{"provider":"%s","commit":"%s","runId":"%s","runAttempt":"%s","result":"failed","passedAssertions":0,"reason":"Certification setup did not complete"}\n' \
+            "$CERTIFICATION_PROVIDER" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$dir/result.json"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/ci-workspace-dependencies
+        id: workspace
+      - name: Start the disposable adapter fixture database
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/provider-certification"
+          bin="$(pg_config --bindir)"
+          "$bin/initdb" -D "$dir/db" --username=postgres --auth-local=trust --auth-host=reject > "$dir/initdb.log" 2>&1
+          "$bin/pg_ctl" -D "$dir/db" -l "$dir/postgres.log" -w -t 15 \
+            -o "-c listen_addresses='' -c unix_socket_directories='$dir' -c log_min_messages=panic" start
+      - name: Certify the selected sandbox adapter
+        id: certification
+        env:
+          CERTIFICATION_PROVIDER: ${{ matrix.provider }}
+          CERT_360DIALOG_API_KEY: ${{ matrix.provider == 'dialog360' && secrets.CERT_360DIALOG_API_KEY || '' }}
+          CERT_360DIALOG_RECIPIENT: ${{ matrix.provider == 'dialog360' && secrets.CERT_360DIALOG_RECIPIENT || '' }}
+          CERT_360DIALOG_ORIGIN: ${{ matrix.provider == 'dialog360' && secrets.CERT_360DIALOG_ORIGIN || '' }}
+          CERT_360DIALOG_APPROVED_ORIGIN: ${{ matrix.provider == 'dialog360' && secrets.CERT_360DIALOG_APPROVED_ORIGIN || '' }}
+          CERT_LOGESTECHS_ORIGIN: ${{ matrix.provider == 'logestechs' && secrets.CERT_LOGESTECHS_ORIGIN || '' }}
+          CERT_LOGESTECHS_APPROVED_ORIGIN: ${{ matrix.provider == 'logestechs' && secrets.CERT_LOGESTECHS_APPROVED_ORIGIN || '' }}
+          CERT_LOGESTECHS_COMPANY_ID: ${{ matrix.provider == 'logestechs' && secrets.CERT_LOGESTECHS_COMPANY_ID || '' }}
+          CERT_LOGESTECHS_USERNAME: ${{ matrix.provider == 'logestechs' && secrets.CERT_LOGESTECHS_USERNAME || '' }}
+          CERT_LOGESTECHS_PASSWORD: ${{ matrix.provider == 'logestechs' && secrets.CERT_LOGESTECHS_PASSWORD || '' }}
+        run: node scripts/ci-hosted/provider-certification.cjs
+      - name: Stop the fixture database
+        if: ${{ !cancelled() && (steps.certification.outcome == 'success' || steps.certification.outcome == 'failure') }}
+        run: |
+          "$(pg_config --bindir)/pg_ctl" -D "$RUNNER_TEMP/provider-certification/db" -m immediate -w -t 15 stop
+      - name: Retain the provider result
+        if: ${{ !cancelled() }}
+        id: upload_provider_certification
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provider-certification-${{ matrix.provider }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/provider-certification/result.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_provider_certification.outcome == 'failure'
+        run: exit 1
+
+  renderer-rehearsal:
+    name: Renderer upgrade rehearsal
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'renderer-rehearsal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rehearse tagged renderer upgrade
+        id: rehearse
+        env:
+          REHEARSAL_MAIN_SHA: ''
+        run: node scripts/ci-hosted/renderer-upgrade-rehearsal.cjs
+      - name: Retain rehearsal evidence
+        if: ${{ !cancelled() && steps.rehearse.outcome != 'skipped' }}
+        id: upload_renderer_upgrade
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renderer-upgrade-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/renderer-upgrade.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_renderer_upgrade.outcome == 'failure'
+        run: exit 1
+
+  ios-a11y-audit:
+    name: FieldOps iOS Simulator Accessibility Audit
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'fieldops-ios-a11y'
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked workspace dependencies
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh install
+      - name: Prebuild FieldOps iOS Simulator app and XCUITest target
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh prebuild
+      - name: Run iOS Simulator XCUITest accessibility audit
+        run: bash scripts/ops/mobile/fieldops-ios-a11y-ci.sh test
+      - name: Upload iOS accessibility diagnostics
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fieldops-ios-a11y-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ci-reports/fieldops-ios-a11y/summary.txt
+            ci-reports/fieldops-ios-a11y/xcodebuild.log
+            ci-reports/fieldops-ios-a11y/native-announcements.log
+          if-no-files-found: warn
+          retention-days: 3
+          include-hidden-files: false
+
+  console-v2-auth-qualification:
+    name: Console V2 Auth qualification
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'console-v2-auth-qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CANDIDATE_SHA: *auth-candidate-sha
+      CANDIDATE_TREE: *auth-candidate-tree
+    steps:
+      - name: Bind the reviewed workflow
+        shell: bash
+        env:
+          REVIEWED_SHA: ${{ inputs.workflow_commit }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$REVIEWED_SHA" && "$GITHUB_SHA" == "$REVIEWED_SHA" ]]
+      - name: Check out workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: workflow
+          persist-credentials: false
+      - name: Check out candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Verify both checkouts and require the QA workload
+        shell: bash
+        run: |
+          [[ "$(git -C workflow rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C candidate rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
+          [[ "$(git -C candidate rev-parse 'HEAD^{tree}')" == "$CANDIDATE_TREE" ]]
+          for workload in fixture browser; do
+            if [[ ! -f "workflow/scripts/ci-hosted/console-v2-auth-qa-${workload}.cjs" ]]; then
+              echo "::error::Reviewed QA ${workload} entry point missing. Browser qualification NOT_RUN."
+              exit 1
+            fi
+          done
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: candidate/.nvmrc
+          package-manager-cache: false
+      - name: Qualify local production builds
+        id: qualification
+        working-directory: candidate
+        run: node ../workflow/scripts/ci-hosted/console-v2-auth-qualification.cjs
+      - name: Retain validated qualification evidence
+        if: ${{ !cancelled() && steps.qualification.outcome != 'skipped' }}
+        id: upload_console_v2_auth_qualification
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-v2-auth-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/auth-qualification.json
+            ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/speed-evidence/speed--dashboard-live.json
+            ${{ runner.temp }}/console-auth-evidence/test-results/console-v2-auth/speed-evidence/speed--dashboard-demo.json
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: false
+      - name: Require successful upload
+        if: always() && steps.upload_console_v2_auth_qualification.outcome == 'failure'
+        run: exit 1
+
+  warm:
+    name: Warm the npm, workspace and browser caches
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'warm-caches'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        id: node
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Populate the workspace and npm caches
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          save: 'true'
+          download-cache-restored: ${{ steps.node.outputs.cache-hit == 'true' }}
+      - name: Populate the deployment tools cache
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          deploy-tools: only
+          save: 'true'
+      - name: Populate the pinned Supabase CLI cache
+        uses: ./.github/actions/pinned-supabase
+        with:
+          save: 'true'
+      - name: Populate the pinned Deno cache
+        uses: ./.github/actions/pinned-deno
+        with:
+          save: 'true'
+      - name: Populate the Chromium cache
+        uses: ./.github/actions/ci-chromium
+        with:
+          warm: 'true'
+      - name: Populate the verified Chromium dependency cache
+        uses: ./.github/actions/ci-chromium-dependencies
+        with:
+          warm: 'true'
+
+  warm-label-renderer:
+    # Like every other warmer, save only into the main cache scope that pull requests and merge groups read.
+    needs: [admit]
+    if: needs.admit.outputs.lane == 'warm-caches'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/label-renderer-runtime
+        with:
+          warm: 'true'
+
+  warm-pgtap-images:
+    # Keep the cache warming wave within its two reserved runners.
+    needs: [admit, warm-label-renderer]
+    if: ${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-pgtap-images
+        with:
+          warm: 'true'
+
+  warm-fieldops-gradle:
+    # Run after the two existing warming lanes.
+    needs: [admit, warm, warm-pgtap-images]
+    if: ${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      ANDROID_BUILD_TOOLS: '36.0.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/fieldops-gradle-cache
+        id: gradle_cache
+        with:
+          lookup-only: 'true'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        if: &gradle_miss steps.gradle_cache.outputs.cache-hit != 'true'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Use the runner's preinstalled JDK 17
+        if: *gradle_miss
+        run: |
+          java_home="${JAVA_HOME_17_X64:?The runner image has no JDK 17}"
+          "$java_home/bin/java" -version
+          printf 'JAVA_HOME=%s\n' "$java_home" >> "$GITHUB_ENV"
+          printf '%s\n' "$java_home/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/ci-workspace-dependencies
+        id: workspace_deps
+        if: *gradle_miss
+        with:
+          restore-only: 'true'
+      - name: Install locked dependencies and Android toolchain
+        if: *gradle_miss
+        env:
+          WORKSPACE_DEPENDENCIES_CACHE_HIT: ${{ steps.workspace_deps.outputs.workspace-cache-hit }}
+        run: bash scripts/ops/mobile/fieldops-android-ci.sh install
+      - name: Populate Gradle dependencies with the Detox fixture build
+        if: *gradle_miss
+        env:
+          FIELDOPS_DETOX_APK_DIR: ${{ runner.temp }}/warm-fieldops-apks
+        run: |
+          export NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS
+          NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS=$(jq -er .package_name config/ci/fieldops-android.json)
+          bash tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh --warm-cache
+      - uses: ./.github/actions/fieldops-gradle-cache
+        if: *gradle_miss
+        with:
+          save-key: ${{ steps.gradle_cache.outputs.cache-key }}
+
+  warm-k6-modules:
+    # Run after the two existing warming lanes, beside the Gradle warmer.
+    needs: [admit, warm, warm-pgtap-images]
+    if: ${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}
+    runs-on: ubuntu-24.04
+    # The whole k6 stage, cold download and build included, took 104 s in run 47838784795.
+    timeout-minutes: 5
+    permissions:
+      # Reads back the stored entry size.
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Populate the k6 Go module cache with the pinned build
+        id: k6
+        uses: ./.github/actions/k6-go-modules
+        with:
+          warm: 'true'
+      - name: Confirm the k6 module cache restores after the warm
+        # A warm that leaves no restorable entry fails here, not silently on the next merge group (#2147).
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # Bounds the cache download timer, which outlives a refused restore for the 10-minute default (#1672).
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          path: ${{ steps.k6.outputs.path }}
+          key: ${{ steps.k6.outputs.key }}
+          lookup-only: 'true'
+          fail-on-cache-miss: 'true'
+      - name: Read back the stored k6 module cache size
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: ${{ steps.k6.outputs.key }}
+        run: |
+          size=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$CACHE_KEY&ref=refs/heads/main" \
+            --jq '[.actions_caches[] | select(.key == env.CACHE_KEY) | .size_in_bytes] | first // empty')
+          [[ "$size" =~ ^[0-9]+$ ]] || { echo "::error::No stored k6 module cache entry on main."; exit 1; }
+          echo "k6 Go module cache stored size: $size bytes"

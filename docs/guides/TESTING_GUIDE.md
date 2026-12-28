@@ -63,13 +63,13 @@ The [hosted selector](../../scripts/ci-hosted/changes.cjs) selects light checks,
 
 The [suite inventory](../../scripts/ci-hosted/suite-coverage.cjs) on Unit Jest shard 1 compares tracked
 test files, runner configurations and npm commands with native file listings. For Playwright it checks
-the [nightly schedule](../../.github/workflows/nightly.yml), the [required jobs](../../.github/workflows/nightly-suite.yml)
+the schedules and required jobs in [`main.yml`](../../.github/workflows/main.yml)
 and the [shard commands](../../scripts/ci/nightly-suites.sh). Browser specs must appear in a hosted or
 extended Playwright listing before the separate post-DEV report is counted. The Console and Portal
 listings use the same generated operator and sender roles that the nightly job provisions on its
 disposable backend. Listing requires no database.
 
-Every Playwright browser leg in the [hosted workflow](../../.github/workflows/public-ci.yml) runs through the
+Every Playwright browser leg in the [hosted workflow](../../.github/workflows/main.yml) runs through the
 [terminal runner](../../scripts/ci-hosted/playwright-terminal.cjs), either directly or through a
 [browser task](../../scripts/ci-hosted/tasks.cjs). It lists the selected case IDs, runs the suite with a JSON
 report and fails unless each selected ID has exactly one passed terminal result. Missing, unexpected,
@@ -112,8 +112,8 @@ the ordinary timeout, retry and finalization rules.
 
 ### Provider certification
 
-Use [Provider certification](../../.github/workflows/provider-certification.yml) on the default
-branch. The workflow also runs weekly. It executes the
+Dispatch `operation=provider-certification` in the [scheduled workflow](../../.github/workflows/scheduled-security-health.yml)
+on `main`. It has no schedule. It executes the
 [two registered suites](../../config/ci/provider-certification.json) against provider sandboxes
 using a disposable PostgreSQL fixture for adapter settings. PRs and merge groups exercise the
 secret-free runner contract in Unit Jest. The live workflow reports separately from `ci-gate`.
@@ -137,11 +137,10 @@ quarantine and before the first production release.
 
 ### FieldOps native Android
 
-The [CI workflow](../../.github/workflows/public-ci.yml) calls
-[Android Detox](../../.github/workflows/fieldops-android-detox.yml) for both jobs in the
+The [main workflow](../../.github/workflows/main.yml) runs both Android Detox jobs in the
 [full suite](../../DELIVERY.md#checks). Both jobs feed `ci-gate` and use KVM-backed emulators.
 A successful scheduled or manual signed build on `main` also runs the smoke against that build's artifact.
-Stored signed builds last seven days. When all of them have expired, run `fieldops-android-ci.yml` on `main` by hand:
+Stored signed builds last seven days. When all of them have expired, dispatch `main.yml` on `main` with `operation=fieldops-android`:
 it then accepts the merged pull request's `ci-gate`, because the full suite cannot pass without a stored build.
 Both jobs install the root workspace Detox and Jest dependencies through the
 [shared CI dependency action](../../.github/actions/ci-workspace-dependencies/action.yml).
@@ -231,7 +230,7 @@ shards upload their reports. `ci-gate` lists the results in its job summary and
 fails if the build or shard reports do not prove complete pgTAP and integration
 coverage.
 
-For an exact-commit database proof, manually dispatch [ci](../../.github/workflows/public-ci.yml) on the branch with `suites=pgtap` to run the from-zero replay and all six shards under the `pgTAP dispatch gate` check.
+For an exact-commit database proof, manually dispatch the [main workflow](../../.github/workflows/main.yml) on the branch with `operation=hosted-ci` and `suites=pgtap` to run the from-zero replay and all six shards under the `pgTAP dispatch gate` check.
 
 The from-zero build runs the [rollback SQL suite](../../supabase/rollback/tests)
 on disposable copies taken immediately after the corresponding forward
@@ -323,11 +322,11 @@ ID to find the structured log and its allowed upstream error code.
 
 Hosted pull request CI runs Lint and Unit Jest for changes confined to the startup and smoke verifiers and their unit tests. Unit Jest covers DEV preflight, DEV smoke responses and staging startup with simulated HTTP responses.
 
-Run [Verify DEV Edge startup](../../.github/workflows/dev-edge-startup.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
+Dispatch `operation=dev-edge-startup` in the [scheduled workflow](../../.github/workflows/scheduled-security-health.yml) on `main` after its push deployment succeeds. The job records the frozen upload run, attempt, job and commit, then checks the expected preflight status and a Supabase tracing header for every enabled DEV Edge function. It uses only `OPTIONS` with the DEV anon JWT where gateway verification requires it. Each request has a 5-second timeout. Network failures and HTTP 502, 503 or 504 without `sb-error-code` allow up to two retries, after 250 ms and 500 ms. The tracing header is for diagnostics. The handler response check below provides invocation evidence.
 
-After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/deploy.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
+After a successful DEV Edge upload, the [deploy workflow](../../.github/workflows/main.yml) sends each request declared in the [Edge registry](../../config/edge/functions.json) once. It checks the status and a handler-owned JSON field on each safe request. A mismatch fails the database job before dependent app deploys. The job summary records the function, HTTP status, duration and outcome, or the registry's reason for excluding the function. Request and response payloads stay out of the summary and logs.
 
-Separately, the full [hosted CI workflow](../../.github/workflows/public-ci.yml) runs `test:edge-smoke`,
+Separately, the full [hosted CI workflow](../../.github/workflows/main.yml) runs `test:edge-smoke`,
 `test:qa:cases`, and both `:cloud` aliases in the existing Database pgTAP job.
 The [smoke and QA runner](../../scripts/ci-hosted/integration.cjs) uses the disposable loopback Supabase stack, a generated webhook
 source and renderer credentials, and QA smoke cases replayed from migrations.
@@ -337,8 +336,8 @@ Hosted QA requires enabled cases and fails if any case is skipped or fails.
 
 ### 5) Load Tests (k6)
 
-[Load performance](../../.github/workflows/load-performance.yml) runs daily and
-on manual dispatch. The [full hosted CI suite](../../DELIVERY.md#checks) runs
+Load performance is the manual `load-performance` operation of the
+[scheduled workflow](../../.github/workflows/scheduled-security-health.yml). The [full hosted CI suite](../../DELIVERY.md#checks) runs
 the same scenarios in the database-build job. Each run uses a disposable
 loopback Supabase stack with generated data and uploads commit-bound metrics
 and threshold comparisons.
@@ -505,7 +504,7 @@ the recovery template scoped to that callback and starts pinned Mailpit on
 loopback. It verifies mailbox readiness before adding `CI_INVITE_MAILBOX_URL`
 to the disposable connection file.
 
-In full CI, the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+In full CI, the [signed-in browser workflow](../../.github/workflows/main.yml)
 uses the existing Console build and Chromium to run `npm run test:e2e:tenant-invite`.
 The invite step sets `E2E_ALLOW_MUTATIONS=1` and `E2E_MUTATION_ENV=dedicated`
 for the shared generated manager fixture. The dedicated Playwright
@@ -547,7 +546,7 @@ connection file, including the seeded accounts and records.
 [Supabase CLI](https://supabase.com/docs/reference/cli/supabase-start) ·
 [Auth Admin API](https://supabase.com/docs/reference/javascript/auth-admin-createuser)
 
-The [shipment-change journey](../../.github/workflows/signed-in-browser.yml)
+The [shipment-change journey](../../.github/workflows/main.yml)
 starts Console and Portal against the disposable backend. Each case generates a
 tenant operator and shipments. The tests check persisted amendments, soft
 cancellations, the expired cancellation guard and audit attribution. The
@@ -578,7 +577,7 @@ Two steps still use the fixture because the apps do not offer them: it grants
 the sender permission to create shipments, and the test attaches the recipient,
 whose phone number tracking asks for.
 
-The [FieldOps driver journey](../../.github/workflows/signed-in-browser.yml)
+The [FieldOps driver journey](../../.github/workflows/main.yml)
 tests password sign-in, same-tenant assignment isolation, stop read-back
 and parcel scans in the exported FieldOps web app. Its run artifact contains
 commit-bound case records and desktop and phone screenshots of the signed-in
@@ -639,7 +638,7 @@ review, reloads to verify both pending lists are empty, and matches both
 decision receipts to the stored reasons and supervisor actor in the disposable
 database.
 
-[Public CI](../../.github/workflows/public-ci.yml) calls the signed-in workflow
+The [main workflow](../../.github/workflows/main.yml) runs the signed-in job
 in the [full suite](../../DELIVERY.md#checks), where `ci-gate` requires the journey
 to pass. The strict mobile verifier and the default
 FieldOps Playwright project run their own coverage independently of this spec.
@@ -666,7 +665,7 @@ artifact keeps the RPC outcome and opaque IDs without the policy values.
 
 #### Console V2 readiness
 
-The [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml)
+The [signed-in browser workflow](../../.github/workflows/main.yml)
 runs the `@live-readiness` cases in the [full suite](../../DELIVERY.md#checks).
 Console V2 uses a live-mode production build with the shared disposable
 Supabase stack and a generated platform operator. The fixture adds a shipment
@@ -683,7 +682,7 @@ synthetic data.
 - For a local Console V2 server, use `npm run dev:console:v2 -- --port <leased-port>`. [Local setup](LOCAL_SETUP.md)
 - For Console V2 production-readiness checks, navigate to each target through visible app controls first: sidebar/shell navigation, command palette, breadcrumbs, row actions, drawer actions, or other in-app links. Direct URL entry is a separate deep-link/legacy-redirect assertion and cannot be the only proof that the route is navigable.
 - Treat pgTAP as necessary but not sufficient for Console V2 readiness. Each production-readiness slice also needs frontend route/action tests, Browser-click proof from the operator shell, at least one unbiased frontend lifecycle auditor, and an evidence table covering frontend surface, backend/API/RPC wiring, CRUD/action coverage, Browser status, automated tests, gaps, fixes, and final verdict.
-- Use the [signed-in browser workflow](../../.github/workflows/signed-in-browser.yml) for Console V2 `@live-readiness`. The Console job sets `E2E_CONSOLE_LIVE=1` and `VITE_USE_SEED=false` and provisions a disposable backend. Verify the observed RPC traffic and resulting state. The seed smoke command `npm --prefix apps/console-v2 run test:e2e:console` excludes these cases. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
+- Use the [signed-in browser workflow](../../.github/workflows/main.yml) for Console V2 `@live-readiness`. The Console job sets `E2E_CONSOLE_LIVE=1` and `VITE_USE_SEED=false` and provisions a disposable backend. Verify the observed RPC traffic and resulting state. The seed smoke command `npm --prefix apps/console-v2 run test:e2e:console` excludes these cases. [Console V2 Playwright config](../../apps/console-v2/playwright.e2e.config.ts)
 - For Console V2 and Landing, Playwright results only support the [deployed UI review](../../DESIGN.md#review-and-sweeps). Confirm browser clicks against a backend-backed runtime with API or RPC evidence and persisted results. Seed, demo, mock or synthetic rows, in-memory adapters and toast messages alone cannot establish production readiness.
 
 #### FieldOps manual checks

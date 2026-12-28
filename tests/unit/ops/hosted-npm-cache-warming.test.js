@@ -9,11 +9,11 @@ const { install } = require('../../../scripts/ci-hosted/tasks.cjs');
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('warms the shared workspace and npm caches from main on push and dispatch', () => {
-  const warmFile = '.github/workflows/warm-ci-npm-cache.yml';
+test('warms the shared workspace and npm caches from main on dispatch', () => {
+  const warmFile = '.github/workflows/scheduled-security-health.yml';
   expect(fs.existsSync(path.join(root, warmFile))).toBe(true);
   const workflow = yaml.parse(read(warmFile));
-  const ci = yaml.parse(read('.github/workflows/public-ci.yml'));
+  const ci = yaml.parse(read('.github/workflows/main.yml'));
   const writer = workflow.jobs.warm;
   const reader = ci.jobs.unit;
   const writerSetup = writer.steps.find(step => step.id === 'node');
@@ -26,60 +26,10 @@ test('warms the shared workspace and npm caches from main on push and dispatch',
   const restoreDownloads = cacheSetup.find(step => step.id === 'downloads');
   const saveWorkspace = cacheSetup.find(step => step.uses?.startsWith('actions/cache/save@'));
 
-  expect(workflow.on).toEqual({
-    push: {
-      branches: ['main'],
-      paths: [
-        'package-lock.json',
-        '**/package.json',
-        '**/.npmrc',
-        '.nvmrc',
-        'tooling/apps/deploy/package-lock.json',
-        'scripts/ops/ci/supabase-cli-asset.js',
-        '.github/actions/pinned-supabase/action.yml',
-        'scripts/ci-hosted/tasks.cjs',
-        '.github/actions/ci-workspace-dependencies/action.yml',
-        '.github/actions/ci-chromium/action.yml',
-        'scripts/ci-hosted/chromium-dependencies.cjs',
-        '.github/actions/ci-chromium-dependencies/action.yml',
-        '.github/actions/ci-verified-cache/action.yml',
-        'config/ci/deploy-cli-contract.json',
-        'scripts/edge/verify-label-renderer-preview.cjs',
-        'scripts/edge/runtime-image-contract.cjs',
-        '.github/actions/label-renderer-runtime/action.yml',
-        'scripts/edge/install-pinned-deno.sh',
-        '.github/actions/pinned-deno/action.yml',
-        'config/ci/hosted-supabase-images.json',
-        'config/ci/hosted-integration-images.json',
-        'scripts/ci-hosted/backend.cjs',
-        'scripts/ci-hosted/images.cjs',
-        '.github/actions/ci-pgtap-image/action.yml',
-        '.github/actions/ci-pgtap-images/action.yml',
-        'apps/fieldops/app.config.ts',
-        'apps/fieldops/plugins/**',
-        'config/ci/fieldops-android.json',
-        '**/*.gradle',
-        '**/*.gradle.kts',
-        '**/gradle.properties',
-        '**/gradle-wrapper.properties',
-        '**/gradle.lockfile',
-        '**/libs.versions.toml',
-        'scripts/ops/mobile/fieldops-android-ci.sh',
-        'scripts/ops/mobile/fieldops-detox-archive.cjs',
-        'tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh',
-        '.github/workflows/fieldops-android-ci.yml',
-        '.github/workflows/fieldops-android-detox.yml',
-        '.github/actions/fieldops-gradle-cache/action.yml',
-        'config/ci/load-performance.json',
-        'scripts/ci-hosted/load-performance.cjs',
-        '.github/actions/k6-go-modules/action.yml',
-        warmFile,
-      ],
-    },
-    workflow_dispatch: null,
-  });
+  // The push trigger was disabled on 2026-12-18. Warming is manual.
+  expect(workflow.on.workflow_dispatch.inputs.operation.options).toContain('warm-caches');
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.if).toBe("needs.admit.outputs.lane == 'warm-caches'");
   expect(writer['runs-on']).toBe(reader['runs-on']);
   expect(writerSetup.uses).toBe(readerSetup.uses);
   expect(writerSetup.with['node-version-file']).toBe(readerSetup.with['node-version-file']);
@@ -100,10 +50,10 @@ test('warms the shared workspace and npm caches from main on push and dispatch',
   expect(saveWorkspace.if).toContain("inputs.save == 'true'");
 });
 
-test('warms the verified Deno archive from main on push, schedule, and dispatch', () => {
-  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+test('warms the verified Deno archive from main', () => {
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
   const writer = workflow.jobs.warm;
-  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.if).toBe("needs.admit.outputs.lane == 'warm-caches'");
   expect(writer.steps.find(step => step.name === 'Populate the pinned Deno cache')).toEqual({
     name: 'Populate the pinned Deno cache',
     uses: './.github/actions/pinned-deno',
@@ -111,22 +61,21 @@ test('warms the verified Deno archive from main on push, schedule, and dispatch'
   });
 });
 
-test('warms Chromium system packages only on a main push or schedule', () => {
-  const workflow = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
-  const deploy = yaml.parse(read('.github/workflows/deploy.yml'));
+test('warms Chromium system packages with the other caches', () => {
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+  const deploy = yaml.parse(read('.github/workflows/main.yml'));
   const writer = workflow.jobs.warm;
   const setup = './.github/actions/ci-chromium-dependencies';
-  expect(writer.if).toBe("github.ref == 'refs/heads/main'");
+  expect(writer.if).toBe("needs.admit.outputs.lane == 'warm-caches'");
   expect(writer.steps.find(step => step.uses === setup)).toEqual({
     name: 'Populate the verified Chromium dependency cache',
-    if: "github.event_name == 'push' || github.event_name == 'schedule'",
     uses: setup,
     with: { warm: 'true' },
   });
   const readers = Object.values(deploy.jobs).flatMap(job => job.steps ?? [])
     .filter(step => step.name === 'Install lockfile-selected Chromium');
-  expect(readers).toHaveLength(5);
-  for (const reader of readers) {
+  expect(readers.length).toBeGreaterThanOrEqual(5);
+  for (const reader of readers.filter(step => step.uses !== './.github/actions/ci-chromium')) {
     expect(reader.uses).toBe(setup);
     expect(reader.with).toBeUndefined();
   }
@@ -195,10 +144,10 @@ test('keeps pinned npm on cache hits and uses the locked install on misses', asy
   }
 });
 
-test('database and browser jobs restore service archives before startup and only main pushes save verified misses', () => {
+test('database and browser jobs restore service archives before startup and only the main warmer saves verified misses', () => {
   const action = './.github/actions/ci-pgtap-images';
-  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
-  const warmer = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml')).jobs['warm-pgtap-images'];
+  const { jobs } = yaml.parse(read('.github/workflows/main.yml'));
+  const warmer = yaml.parse(read('.github/workflows/scheduled-security-health.yml')).jobs['warm-pgtap-images'];
   for (const id of ['database-build', 'database-replay-build', 'database-pgtap']) {
     const job = jobs[id];
     const restore = job.steps.findIndex(step => step.uses === action);
@@ -208,7 +157,7 @@ test('database and browser jobs restore service archives before startup and only
       ? undefined : { integration: '${{ env.LOAD_PERFORMANCE_REQUESTED }}' });
     expect(warmer['runs-on']).toBe(job['runs-on']);
   }
-  const { fieldops: browser } = yaml.parse(read('.github/workflows/signed-in-browser.yml')).jobs;
+  const browser = jobs['signed-in-browser'];
   const browserRestore = browser.steps.findIndex(step => step.uses === action);
   expect(browserRestore).toBeGreaterThan(-1);
   expect(browserRestore).toBeLessThan(browser.steps.findIndex(step => step.id === 'backend'));
@@ -216,14 +165,14 @@ test('database and browser jobs restore service archives before startup and only
   expect(browser.steps[browserRestore]).not.toHaveProperty('with');
   expect(browser['runs-on']).toBe(warmer['runs-on']);
   expect(jobs['database-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
-    "${{ github.event_name != 'pull_request' }}",
+    'true',
   );
   expect(jobs['database-replay-build'].env.LOAD_PERFORMANCE_REQUESTED).toBe(
-    "${{ github.event_name != 'pull_request' }}",
+    'true',
   );
   expect(warmer.steps.at(-1)).toEqual({ uses: action, with: { warm: 'true' } });
-  const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-  expect(warmer.if).toContain(trusted);
+  const trusted = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  expect(warmer.if).toContain("needs.admit.outputs.lane == 'warm-caches'");
   const roles = name => JSON.parse(read('config/ci/hosted-' + name + '-images.json')).map(pin => pin.role);
   const { steps } = yaml.parse(read(action + '/action.yml')).runs;
   expect(steps.filter(step => !step.if).map(step => step.with.role)).toEqual(roles('supabase'));
@@ -243,12 +192,12 @@ test('database and browser jobs restore service archives before startup and only
   expect(save.with).toEqual({ path: restore.with.path, key: restore.with.key });
 });
 
-test('warms one checksummed Gradle dependency cache on main pushes and restores it before both builds', () => {
+test('warms one checksummed Gradle dependency cache in the main warmer and restores it before both builds', () => {
   const action = './.github/actions/fieldops-gradle-cache';
   const parse = file => yaml.parse(read(file));
-  const warm = parse('.github/workflows/warm-ci-npm-cache.yml').jobs['warm-fieldops-gradle'];
-  const android = parse('.github/workflows/fieldops-android-ci.yml').jobs.build;
-  const detox = parse('.github/workflows/fieldops-android-detox.yml').jobs;
+  const warm = parse('.github/workflows/scheduled-security-health.yml').jobs['warm-fieldops-gradle'];
+  const android = parse('.github/workflows/main.yml').jobs['android-build'];
+  const detox = parse('.github/workflows/main.yml').jobs;
   const restoreAt = job => job.steps.findIndex(step => step.uses === action);
   const buildAt = job => job.steps.findIndex(step => step.name?.startsWith('Build'));
   for (const job of [android, detox['fixture-detox']]) {
@@ -271,8 +220,8 @@ test('warms one checksummed Gradle dependency cache on main pushes and restores 
   expect(build.env.FIELDOPS_GRADLE_CACHE_HIT).toBe('${{ steps.gradle_cache.outputs.cache-hit }}');
   const buildScript = read('tests/e2e/fieldops-e2e-detox/build-fixture-apks.sh');
   expect(buildScript).toContain('if [[ "${FIELDOPS_GRADLE_CACHE_HIT:-}" == true ]]; then\n  gradle_args+=(--offline)');
-  const trusted = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-  expect(warm.if).toContain(trusted);
+  const trusted = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'";
+  expect(warm.if).toContain("needs.admit.outputs.lane == 'warm-caches'");
   expect(warm.steps[restoreAt(warm)].with).toEqual({ 'lookup-only': 'true' });
   expect(warm.steps.at(-2).run).toContain('build-fixture-apks.sh --warm-cache');
   expect(warm.steps.at(-1)).toEqual({
@@ -362,17 +311,19 @@ test.each([
 
 test('every cache warmer job saves only from main', () => {
   // PRs and merge groups read the default branch's cache scope, so a branch save only adds storage.
-  const { jobs } = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
-  expect(Object.keys(jobs).length).toBeGreaterThanOrEqual(5);
-  for (const [id, job] of Object.entries(jobs)) {
-    expect([id, job.if]).toEqual([id, expect.stringContaining("github.ref == 'refs/heads/main'")]);
+  const { jobs } = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
+  const warmers = Object.entries(jobs).filter(([id]) => id === 'warm' || id.startsWith('warm-'));
+  expect(warmers.length).toBeGreaterThanOrEqual(5);
+  // Admission refuses this lane away from main (nightly-workflow.test.js).
+  for (const [id, job] of warmers) {
+    expect([id, job.if]).toEqual([id, expect.stringContaining("needs.admit.outputs.lane == 'warm-caches'")]);
     expect([id, job.if]).not.toEqual([id, expect.stringMatching(/\|\|/)]);
   }
 });
 
 test('restores the k6 Go modules before each k6 build and only the trusted warmer saves them', () => {
   const action = './.github/actions/k6-go-modules';
-  const { jobs } = yaml.parse(read('.github/workflows/public-ci.yml'));
+  const { jobs } = yaml.parse(read('.github/workflows/main.yml'));
   for (const id of ['database-build', 'database-replay-build']) {
     const { steps } = jobs[id];
     const restore = steps.findIndex(step => step.uses === action);
@@ -381,14 +332,14 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
     expect(steps[restore].if).toBe("steps.image_preflight.outputs.pinned == 'true' && env.LOAD_PERFORMANCE_REQUESTED == 'true'");
     expect(steps[restore].with).toBeUndefined();
   }
-  const nightly = yaml.parse(read('.github/workflows/load-performance.yml')).jobs['load-performance'].steps;
+  const nightly = yaml.parse(read('.github/workflows/scheduled-security-health.yml')).jobs['load-performance'].steps;
   expect(nightly.findIndex(step => step.uses === action))
     .toBe(nightly.findIndex(step => step.run === 'node scripts/ci-hosted/backend.cjs performance') - 1);
 
-  const warmFile = yaml.parse(read('.github/workflows/warm-ci-npm-cache.yml'));
+  const warmFile = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
   const warmer = warmFile.jobs['warm-k6-modules'];
-  expect(warmer.needs).toEqual(['warm', 'warm-pgtap-images']);
-  expect(warmer.if).toBe("${{ !cancelled() && github.ref == 'refs/heads/main' }}");
+  expect(warmer.needs).toEqual(['admit', 'warm', 'warm-pgtap-images']);
+  expect(warmer.if).toBe("${{ !cancelled() && needs.admit.outputs.lane == 'warm-caches' }}");
   expect(warmer.permissions).toEqual({ actions: 'read', contents: 'read' });
   const [populate, confirm, readback] = warmer.steps.slice(-3);
   expect(populate).toMatchObject({ id: 'k6', uses: action, with: { warm: 'true' } });
@@ -402,10 +353,6 @@ test('restores the k6 Go modules before each k6 build and only the trusted warme
   expect(readback.env).toEqual({ GH_TOKEN: '${{ github.token }}', CACHE_KEY: '${{ steps.k6.outputs.key }}' });
   expect(readback.run).toContain('select(.key == env.CACHE_KEY) | .size_in_bytes');
   expect(readback.run).toContain('ref=refs/heads/main');
-  expect(warmFile.on.push.paths).toEqual(expect.arrayContaining([
-    'config/ci/load-performance.json', 'scripts/ci-hosted/load-performance.cjs', '.github/actions/k6-go-modules/action.yml',
-  ]));
-
   const composite = yaml.parse(read(action + '/action.yml'));
   expect(composite.outputs).toEqual({
     key: { description: expect.any(String), value: '${{ steps.modules.outputs.key }}' },
@@ -586,14 +533,13 @@ test.each(['EIDLETIMEOUT', 'ECONNRESET', 'E503'])('npm ci logs and bounds a retr
 
 test('deploy and CI share verified cache readers and only the main warmer requests saves', () => {
   const jobs = name => yaml.parse(read(`.github/workflows/${name}.yml`)).jobs;
-  const warm = jobs('warm-ci-npm-cache').warm.steps;
-  const publicCi = jobs('public-ci');
-  const deploy = jobs('deploy');
+  const warm = jobs('scheduled-security-health').warm.steps;
+  const main = jobs('main');
   const cli = './.github/actions/pinned-supabase';
   const deps = './.github/actions/ci-workspace-dependencies';
   expect(warm).toContainEqual(expect.objectContaining({ uses: cli, with: { save: 'true' } }));
   expect(warm).toContainEqual(expect.objectContaining({ uses: deps, with: { 'deploy-tools': 'only', save: 'true' } }));
-  for (const job of [publicCi['database-build'], publicCi['database-pgtap'], deploy.database, deploy['database-dry-run']]) {
+  for (const job of [main['database-build'], main['database-pgtap'], main.database, main['stg-database'], main['database-dry-run']]) {
     expect(job.steps.find(step => step.uses === cli)).toBeDefined();
     expect(job.steps.find(step => step.uses === cli).with?.save).toBeUndefined();
   }
@@ -602,10 +548,13 @@ test('deploy and CI share verified cache readers and only the main warmer reques
   expect(action[1]).toMatchObject({ uses: './.github/actions/ci-verified-cache',
     with: { key: '${{ steps.pin.outputs.key }}', run: 'node scripts/ci-hosted/backend.cjs cli-archive' } });
   expect(action[2].run).toContain('tar -xzf "$SUPABASE_CLI_ARCHIVE"');
-  for (const workflow of ['deploy', 'verify-console-v2-worker']) {
-    const steps = Object.values(jobs(workflow)).flatMap(job => job.steps || []);
+  for (const deployJobs of [
+    ['console', 'console-v2', 'portal', 'landing', 'ingress', 'database', 'stg-database'].map(id => main[id]),
+    [jobs('scheduled-security-health')['console-v2-worker']],
+  ]) {
+    const steps = deployJobs.flatMap(job => job.steps);
     expect(steps.some(step => step.uses === deps && step.with?.['deploy-tools'] === 'include')).toBe(true);
-    expect(read(`.github/workflows/${workflow}.yml`)).not.toMatch(/for attempt in|npm ci\b|supabase\/cli\/releases/);
+    expect(JSON.stringify(steps)).not.toMatch(/for attempt in|npm ci\b|supabase\/cli\/releases/);
   }
 });
 

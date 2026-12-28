@@ -5,7 +5,12 @@ const completionMarker = 'Record database apply completion';
 const legacyDeploy = 'Apply migrations and deploy registered edge functions';
 const defaultHistoryDays = '30';
 const deploymentBranches = ['main', 'dev'];
-const devWorkflow = 'deploy.yml';
+const mainWorkflow = 'main.yml';
+// Workflows that applied to DEV before main.yml. Drop each row once its last run is older than the history window.
+const legacyDevHistories = [
+  { file: 'nightly.yml', branches: ['main'], checkName: 'promote-dev / database', caller: 'promote-dev' },
+  { file: 'deploy.yml', branches: deploymentBranches, checkName: 'database' },
+];
 const queuedStatuses = ['queued', 'waiting', 'pending', 'requested'];
 const activeStatuses = [...queuedStatuses, 'in_progress'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -201,7 +206,7 @@ async function evaluate(get, env, record) {
   const workflowRef = env.GITHUB_WORKFLOW_REF;
   const workflowFile = workflowRef
     ? /^[^/]+\/[^/]+\/\.github\/workflows\/([^/@]+\.ya?ml)@refs\/.+$/.exec(workflowRef)?.[1]
-    : devWorkflow;
+    : mainWorkflow;
   if (!workflowFile) throw new Error('Invalid GITHUB_WORKFLOW_REF');
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
   const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
@@ -239,16 +244,13 @@ async function evaluate(get, env, record) {
     }
     record('G1: no superseding push');
     record('G3: not applicable to push');
-  } else if (!stagingDeploy && workflowFile === 'main.yml') {
-    record('G1: promotion runs after main verification');
-    if (!(await mainCommitAllowed(get, env.EXPECTED_SHA, tip, record, 'main train'))) return 'refused';
-  } else if (!stagingDeploy) {
-    record(workflowFile === 'nightly.yml' ? 'G1: promotion runs after Tier 3 checks' : 'G1: not applicable to dispatch');
+  } else if (!isTag) {
+    record('G1: not applicable to dispatch');
     if (env.EXPECTED_SHA !== tip || env.GITHUB_SHA !== tip) {
       record('G3: expected_sha must equal both the main tip and github.sha');
       return 'refused';
     }
-    record(workflowFile === 'nightly.yml' ? 'G3: Tier 3 SHA matched' : 'G3: dispatch SHA matched');
+    record('G3: dispatch SHA matched');
   }
 
   const now = Date.now();
@@ -265,26 +267,10 @@ async function evaluate(get, env, record) {
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
-  const histories = [{ workflow, branches: stagingDeploy ? [''] : deploymentBranches,
-    checkName: (releaseCandidateTag || manualMainStaging) ? 'deploy / database' : continuousStaging ? 'promote-stg / database' : 'database',
-    caller: (releaseCandidateTag || manualMainStaging) ? 'deploy' : continuousStaging ? 'promote-stg' : undefined }];
-  if (!stagingDeploy && workflowFile === 'nightly.yml') {
-    histories[0].branches = ['main'];
-    histories[0].checkName = 'promote-dev / database';
-    histories[0].caller = 'promote-dev';
-    histories.push({ workflow: '/actions/workflows/deploy.yml/runs', branches: deploymentBranches, checkName: 'database' });
-  } else if (!stagingDeploy && workflowFile === 'main.yml') {
-    histories[0].branches = ['main'];
-    histories[0].checkName = 'promote-dev / database';
-    histories[0].caller = 'promote-dev';
-    histories.push({ workflow: '/actions/workflows/nightly.yml/runs', branches: ['main'], checkName: 'promote-dev / database', caller: 'promote-dev' });
-    histories.push({ workflow: '/actions/workflows/deploy.yml/runs', branches: deploymentBranches, checkName: 'database' });
-  } else if (continuousStaging) {
-    histories[0].branches = ['main'];
-    histories.push({ workflow: '/actions/workflows/deploy-stg.yml/runs', branches: [''], checkName: 'deploy / database', caller: 'deploy' });
-  } else if (manualMainStaging) {
-    histories.push({ workflow: '/actions/workflows/main.yml/runs', branches: ['main'], checkName: 'promote-stg / database', caller: 'promote-stg' });
-  }
+  const histories = isTag ? [{ workflow, branches: [''], checkName: 'stg-database' }] : [
+    { workflow, branches: ['main'], checkName: 'database' },
+    ...legacyDevHistories.map(({ file, ...history }) => ({ workflow: `/actions/workflows/${file}/runs`, ...history })),
+  ];
   for (const history of histories) {
     for (const branch of history.branches) {
       const branchFilter = branch ? 'branch=' + branch + '&' : '';

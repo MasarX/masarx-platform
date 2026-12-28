@@ -33,7 +33,7 @@ awk '
   capture && /^          apply_status=0$/ { complete = 1; exit }
   capture { count++; print }
   END { if (!complete || count != 3) exit 1 }
-' "$root/.github/workflows/deploy.yml" >> push.sh
+' "$root/.github/workflows/main.yml" >> push.sh
 
 cat > cli <<'MOCK'
 #!/usr/bin/env bash

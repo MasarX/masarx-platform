@@ -5,8 +5,8 @@ const path = require('node:path');
 const yaml = require('yaml');
 
 const workflow = name => yaml.parse(fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows', name), 'utf8'));
-const deploy = workflow('deploy.yml');
-const ci = workflow('public-ci.yml');
+const deploy = workflow('main.yml');
+const ci = workflow('main.yml');
 const edgeCommands = step => step.run.match(/^npm run edge:[^\n]+$/gm);
 
 test('installs locked dependencies before materializing the immutable Edge build', () => {
@@ -70,7 +70,7 @@ test('runs the deploy Edge lock checks after locked dependencies are ready in CI
   const deno = steps.find(step => step.name === 'Install pinned Deno');
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
-  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
+  expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name != 'workflow_dispatch' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
   expect(deno.if).toBe(
     "${{ !cancelled() && steps.install.outcome == 'success' && (steps.edge_prep_inputs.outputs.changed == 'true' "
@@ -109,7 +109,7 @@ test.each([
     fs.writeFileSync(output, '');
     const detect = ci.jobs.unit.steps.find(step => step.id === 'edge_prep_inputs');
     execFileSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', detect.run], {
-      cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', LOCAL_GATE_BASE_SHA: base, GITHUB_OUTPUT: output },
+      cwd, env: { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', LOCAL_GATE_BASE_SHA: base, GITHUB_OUTPUT: output },
     });
     expect(fs.readFileSync(output, 'utf8')).toBe(expected);
   } finally {

@@ -12,19 +12,18 @@ const head = 'b'.repeat(40);
 const pull = { merged_at: '2026-01-01T00:00:00Z', merge_commit_sha: commit, base: { ref: 'main' }, head: { sha: head } };
 const gate = { id: 2, name: 'ci-gate', head_sha: head, app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success' };
 
-function run({ expired = true, pulls = [pull], checks = [gate], event = 'workflow_dispatch', ref = 'refs/heads/main', fail = '' } = {}) {
+function run({ expired = true, pulls = [pull], checks = [gate], event = 'workflow_dispatch', ref = 'refs/heads/main', fail = '', build = {} } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fieldops-bootstrap-'));
   try {
     const write = (name, value) => fs.writeFileSync(path.join(directory, name), JSON.stringify(value));
     write('runs.json', { workflow_runs: [{ id: 7 }] });
-    write('artifacts.json', { artifacts: [{ name: 'fieldops-android-ci-1', expired }] });
+    write('artifacts.json', { artifacts: [{ name: 'fieldops-android-ci-1', expired, workflow_run: { head_branch: 'main', repository_id: 1, head_repository_id: 1, ...build } }] });
     write('pulls.json', pulls);
     write('checks.json', { check_runs: checks });
     fs.writeFileSync(path.join(directory, 'stub.sh'), `gh() {
   local file
   case "$2" in
-    */actions/workflows/fieldops-android-ci.yml/runs*) file=runs ;;
-    */actions/runs/7/artifacts*) file=artifacts ;;
+    */actions/artifacts\\?name=fieldops-android-ci-[1-3]\\&per_page=100) file=artifacts ;;
     */commits/${commit}/pulls) file=pulls ;;
     */commits/${head}/check-runs*) file=checks ;;
     *) return 2 ;;
@@ -51,6 +50,8 @@ test('accepts the merged pull request gate only when every stored build has expi
   const refused = run({ expired: false });
   expect(refused.status).toBe(1);
   expect(refused.stderr).toContain('still has a usable build');
+  // The smoke job never selects these, so they cannot block the bootstrap.
+  for (const build of [{ head_branch: 'topic' }, { head_repository_id: 2 }]) expect(run({ expired: false, build }).status).toBe(0);
 });
 
 test.each([
@@ -63,7 +64,6 @@ test.each([
   ['a missing gate', { checks: [] }],
   ['a failed newest gate', { checks: [gate, { ...gate, id: 3, conclusion: 'failure' }] }],
   ['a gate from another app', { checks: [{ ...gate, app: { slug: 'other' } }] }],
-  ['unreadable earlier builds', { fail: 'runs' }],
   ['unreadable stored builds', { fail: 'artifacts' }],
   ['an unreadable pull request', { fail: 'pulls' }],
   ['unreadable checks', { fail: 'checks' }],
@@ -74,7 +74,7 @@ test.each([
 });
 
 test('the signed build tries the full gate before the bootstrap', () => {
-  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/fieldops-android-ci.yml'), 'utf8'));
-  const source = workflow.jobs.build.steps.find(step => step.id === 'source').run;
+  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
+  const source = workflow.jobs['android-build'].steps.find(step => step.id === 'source').run;
   expect(source).toMatch(/require-ci-gate\.sh "\$GITHUB_REPOSITORY" "\$commit" gh \|\|\s+bash scripts\/ops\/mobile\/fieldops-apk-bootstrap-gate\.sh "\$GITHUB_REPOSITORY" "\$commit"/);
 });

@@ -10,7 +10,7 @@ const { visualDockerArgs, visualImage } = require('../../../scripts/ci-hosted/ta
 
 const root = path.resolve(__dirname, '../../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const workflow = yaml.parse(read('.github/workflows/public-ci.yml'));
+const workflow = yaml.parse(read('.github/workflows/main.yml'));
 const compare = workflow.jobs['console-v2-visual'];
 const regenerate = workflow.jobs['visual-baselines'];
 const workspace = 'apps/console-v2';
@@ -187,7 +187,7 @@ test('selects the comparison for Console V2, shared package and global CI inputs
   for (const file of [
     'apps/console-v2/src/modules/operate/dispatch.tsx', 'apps/console-v2/playwright.visual.config.ts',
     'packages/ui/src/styles.css', 'packages/config/public-assets.json', 'package-lock.json',
-    'scripts/ci-hosted/playwright.console-hosted.cjs', '.github/workflows/public-ci.yml',
+    'scripts/ci-hosted/playwright.console-hosted.cjs', '.github/workflows/main.yml',
   ]) expect([file, selectConsoleV2Visual([file])]).toEqual([file, true]);
   for (const file of ['apps/portal/app/page.tsx', 'supabase/migrations/1_x.sql', 'docs/guides/TESTING_GUIDE.md', 'DESIGN.md']) {
     expect([file, selectConsoleV2Visual([file])]).toEqual([file, false]);
@@ -198,9 +198,8 @@ test('selects the comparison for Console V2, shared package and global CI inputs
 });
 
 test('runs the selected comparison after e2e and blocks ci-gate on a mismatch', () => {
-  expect(compare.needs).toEqual(['append-only', 'e2e']);
-  expect(compare.if).toBe("${{ !inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && !cancelled() && needs.append-only.result == 'success' && "
-    + "(github.event_name != 'pull_request' || needs.append-only.outputs.console_v2_visual != 'false') }}");
+  expect(compare.needs).toEqual(['admit', 'append-only', 'e2e']);
+  expect(compare.if).toMatch(/lane == 'train' .*lane == 'nightly' .*lane == 'hosted-ci'\) && !inputs\.regenerate_visual_baselines && inputs\.suites != 'pgtap' && !cancelled\(\) && needs\.append-only\.result == 'success' \}\}$/);
   expect(compare['runs-on']).toBe('ubuntu-24.04');
   expect(compare['continue-on-error']).toBeUndefined();
   const run = compare.steps.find(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual-compare');
@@ -226,7 +225,7 @@ test('runs the selected comparison after e2e and blocks ci-gate on a mismatch', 
 });
 
 test('regenerates candidates for Design review only on manual main dispatches', () => {
-  expect(regenerate.if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+  expect(regenerate.if).toBe("${{ needs.admit.outputs.lane == 'hosted-ci' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}");
   const run = regenerate.steps.findIndex(step => step.run === 'node scripts/ci-hosted/tasks.cjs visual');
   const upload = regenerate.steps.findIndex(step => step.name === 'Upload visual-baselines');
   expect(run).toBeGreaterThan(-1);

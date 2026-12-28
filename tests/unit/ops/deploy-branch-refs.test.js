@@ -1,6 +1,6 @@
 const { extractBranchReferences, missingBranches } = require('../../../scripts/ci-hosted/deploy-branch-refs.cjs');
 
-const workflow = '.github/workflows/deploy.yml';
+const workflow = '.github/workflows/main.yml';
 const guard = 'scripts/deploy/apply-guard.cjs';
 const extract = (file, lines) => extractBranchReferences(file, lines.join('\r\n'));
 const branchLines = references => references.map(({ branch, line }) => [branch, line]);

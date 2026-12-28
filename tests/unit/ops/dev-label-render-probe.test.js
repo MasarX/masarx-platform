@@ -10,12 +10,12 @@ const unavailablePlatform = ' renderer_platform_code=unavailable renderer_platfo
 const unavailableMediaAndHandler = ' renderer_content_type=unavailable renderer_handler=unavailable';
 
 test('DEV label renderer verification runs after Edge deploy independently of the app deploys', () => {
-  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+  const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
   const probe = jobs['label-render-probe'];
   const command = 'node scripts/deploy/dev-label-render-probe.cjs';
-  expect(probe.needs).toBe('database');
+  expect(probe.needs).toEqual(['admit', 'database']);
   expect(probe.environment.name).toBe('dev');
-  expect(probe.if).toContain("github.ref == 'refs/heads/main'");
+  expect(probe.if).toContain("needs.admit.outputs.lane == 'train'");
   expect(probe.if).toContain("needs.database.result == 'success'");
   expect(probe.if).toContain("needs.database.outputs.edge_deployed == 'true'");
   expect(probe['continue-on-error']).toBeUndefined();
@@ -24,7 +24,7 @@ test('DEV label renderer verification runs after Edge deploy independently of th
   expect(step.env.DEV_FIXTURE_TIMEOUT_MINUTES).toBe(probe['timeout-minutes']);
   expect(jobs.database.outputs.edge_deployed).toBe("${{ steps.deploy.outcome == 'success' }}");
   expect(jobs.database.steps).not.toContainEqual(expect.objectContaining({ run: command }));
-  for (const name of ['console', 'portal', 'landing', 'ingress']) expect(jobs[name].needs).toBe('database');
+  for (const name of ['console', 'portal', 'landing', 'ingress']) expect(jobs[name].needs).toEqual(['admit', 'database']);
   expect(jobs.summary.needs).toContain('label-render-probe');
 });
 

@@ -33,7 +33,7 @@ function runWriter(overrides = {}) {
 }
 
 test('binds each hosted function CORS input from GitHub variables and validates before deploying', () => {
-  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
+  const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
   const deploy = workflow.jobs.database.steps.find(step => step.id === 'deploy');
   for (const key of Object.keys(variables).filter(key => key !== 'CONSOLE_WEBHOOK_TESTER_ORIGIN')) {
     expect(deploy.env[key]).toBe('${{ vars.' + key + ' }}');

@@ -4,7 +4,7 @@ const { resolve } = require('node:path');
 const yaml = require('yaml');
 const { buildEdgeDbJwtBundle } = require('../../../scripts/ops/workspace/edge-db-jwt');
 
-const workflow = yaml.parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
+const workflow = yaml.parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 const { run } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
 const name = 'EDGE_INTERNAL_CALLER_ROLES';
 const expectedRoles = ['edge_api_gateway_role', 'edge_webhook_role', 'edge_api_caller_role'];

@@ -6,13 +6,13 @@ Production remains paused under [#152](https://github.com/MasarX/masarx-platform
 
 1. After approving the cost, the owner opens the correct organization's Billing page. Review the Pro estimate, compute for each active project, and any add-ons before confirming. The owner enters payment details. Verify that the organization shows Pro. [Supabase pricing](https://supabase.com/pricing)
 2. In that same organization, create a separate, empty production project in the approved region and compute tier. Record its reference, URL, public API key and operator credentials in the private target configuration. Verify the production project reference differs from both DEV and staging. Keep production data out of both.
-3. The operator populates the approved settings packet from the private target configuration. Use the existing variable names in [Deploy DEV](../../.github/workflows/deploy.yml) for the project reference, CORS, web projects and public client configuration. The operator's copies of database, provider and signing credentials stay on the operator machine. Keep production CORS scoped to the approved HTTPS origins. Confirm the guarded egress and Edge dispatch settings before applying or serving traffic. See [#211](https://github.com/MasarX/masarx-platform/issues/211).
+3. The operator populates the approved settings packet from the private target configuration. Use the existing variable names in the [main workflow](../../.github/workflows/main.yml) for the project reference, CORS, web projects and public client configuration. The operator's copies of database, provider and signing credentials stay on the operator machine. Keep production CORS scoped to the approved HTTPS origins. Confirm the guarded egress and Edge dispatch settings before applying or serving traffic. See [#211](https://github.com/MasarX/masarx-platform/issues/211).
 4. Record automatic backup coverage in [DELIVERY.md](../../DELIVERY.md#deploys), and link the latest release candidate's successful [staging backup and restore rehearsal](../../DELIVERY.md#staging-backup-and-restore-rehearsal) run. A Supabase database backup covers database metadata for Storage. Back up the Storage objects separately and test their recovery. A new project may need to wait for its first completed daily backup. [Supabase backups](https://supabase.com/docs/guides/platform/backups)
 
 ## Urgent production-only fixes
 
 - **Feature-flag kill-switch first:** when a defect is isolated behind a runtime flag in `public.feature_flags`, toggle it off immediately through `feature_flags.kill_switch` (Console V2 Platform Feature Flags) to stop impact in seconds without a deploy. If production is down or losing data and no flag isolates the fault, roll back to the last good attested release first.
-- **Roll-forward from `main` is the default fast path:** whenever `main` is shippable (unfinished work stays off behind runtime feature flags), merge the smallest safe fix to `main` via the protected PR path, run [Nightly full suite](../../.github/workflows/nightly.yml) (Tier 3) immediately on that commit, and promote through the same staging qualification, [Production preflight](../../.github/workflows/production-preflight.yml), and owner approval.
+- **Roll-forward from `main` is the default fast path:** whenever `main` is shippable (unfinished work stays off behind runtime feature flags), merge the smallest safe fix to `main` via the protected PR path, run the [main workflow](../../.github/workflows/main.yml) full suite on that commit, and promote through the same staging qualification, [Production preflight](../../.github/workflows/main.yml), and owner approval.
 - **Release-branch backport fallback (not yet executable):** cut a short-lived release branch from the shipped tag only when `main` cannot safely ship. This fallback is not yet executable because [verify-release-tag.sh](../../scripts/deploy/verify-release-tag.sh) currently requires `main` ancestry (tracked in [#2383](https://github.com/MasarX/masarx-platform/issues/2383)). Once enabled, run Tier 3 on the merged release revision, apply the same staging and owner gates, and delete the release branch after shipping.
 
 ## Tag and admit v0.2.0
@@ -33,7 +33,7 @@ if ! TAG_POLICY_MERGE_SHA=$("${app_gh[@]}" api "repos/$repo/pulls/566" \
      --jq 'select(.merged == true) | .merge_commit_sha') ||
    [[ ! "$TAG_POLICY_MERGE_SHA" =~ ^[a-f0-9]{40}$ ]] ||
    ! git merge-base --is-ancestor "$TAG_POLICY_MERGE_SHA" "$RELEASE_SHA" ||
-   ! git cat-file -e "$RELEASE_SHA:.github/workflows/release-on-tag.yml"; then
+   ! git cat-file -e "$RELEASE_SHA:.github/workflows/main.yml"; then
   printf '%s\n' 'Release requires a target containing the merged tag policy and workflow.' >&2
   exit 1
 fi
@@ -46,16 +46,16 @@ tag_object=$("${app_gh[@]}" api "repos/$repo/git/ref/tags/$tag" |
   jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' > /dev/null
 ```
 
-Run [Production preflight](../../.github/workflows/production-preflight.yml) at the annotated tag with that SHA. Record the run after the configured `prod` reviewer admits the preflight. The preflight records approval and source identity without creating a GitHub deployment or connecting to the database. Confirm the owner's explicit apply authorization separately.
+Run [Production preflight](../../.github/workflows/main.yml) at the annotated tag with that SHA. Record the run after the configured `prod` reviewer admits the preflight. The preflight records approval and source identity without creating a GitHub deployment or connecting to the database. Confirm the owner's explicit apply authorization separately.
 
 ```bash
-"${app_gh[@]}" workflow run production-preflight.yml --repo "$repo" \
+"${app_gh[@]}" workflow run main.yml --repo "$repo" -f operation=production-preflight \
   --ref "$tag" -f "expected_sha=$RELEASE_SHA"
 ```
 
 ## Verify and promote the published artifacts
 
-[Release on tag](../../.github/workflows/release-on-tag.yml) currently builds and attests only a static Landing release archive. [#285](https://github.com/MasarX/masarx-platform/issues/285) owns the main-build artifacts and deploy consumer. [#236](https://github.com/MasarX/masarx-platform/issues/236) owns the frozen Edge bundle and upload. Stop if any deployable lacks its attested main-build digest and matching staging evidence, or if the production deploy and rollback commands are unavailable. The tag-built Landing archive is release evidence for that archive.
+A version tag publishes a snapshot of the attested source bundle from the [main workflow](../../.github/workflows/main.yml). It deploys nothing. [#285](https://github.com/MasarX/masarx-platform/issues/285) owns the main-build artifacts and deploy consumer. [#236](https://github.com/MasarX/masarx-platform/issues/236) owns the frozen Edge bundle and upload. Stop if any deployable lacks its attested main-build digest and matching staging evidence, or if the production deploy and rollback commands are unavailable. The tag-built Landing archive is release evidence for that archive.
 
 For each deployable, take `ARTIFACT`, `ARTIFACT_SHA256` and `MAIN_BUILD_WORKFLOW` from the approved release record. Choose the workflow that produced the attestation, identified in `OWNER/REPO/.github/workflows/FILE` form. Verify the staged artifact before using the release's operator deploy entry point.
 

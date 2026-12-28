@@ -10,7 +10,7 @@ const { restoreDevAlias } = require('../../../scripts/ops/vercel/validate-build'
 
 const root = resolve(__dirname, '../../..');
 const workflows = join(root, '.github/workflows');
-const deploy = parse(readFileSync(join(workflows, 'deploy.yml'), 'utf8'));
+const deploy = parse(readFileSync(join(workflows, 'main.yml'), 'utf8'));
 const origin = `https://${['console-dev', 'fixture', 'invalid'].join('.')}`;
 
 afterEach(() => {
@@ -21,18 +21,18 @@ afterEach(() => {
 test.each(['console', 'portal'])('sets the %s dev job limit from its timed deploy sample', (name) => {
   const { deploy: { web_deploy_sample: sample } } = require('../../../.github/ci-timings.json');
   const minutes = Math.ceil(sample.jobs[name].p95_minutes * 1.25);
-  expect(deploy.jobs[name]['timeout-minutes']).toContain(` || ${minutes} }}`);
+  expect(deploy.jobs[name]['timeout-minutes']).toBe(minutes);
 });
 
 test('checks only dev deployments from main, after every deploy job and the renderer check', () => {
   const job = deploy.jobs['dev-health'];
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
-  expect(job.needs).toEqual(['database', 'label-render-probe', 'console', 'console-v2', 'portal', 'landing', 'ingress']);
-  expect(job.if).toContain("inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
-  for (const name of job.needs.filter(name => name !== 'label-render-probe')) {
+  expect(job.needs).toEqual(['admit', 'database', 'label-render-probe', 'console', 'console-v2', 'portal', 'landing', 'ingress']);
+  expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
+  for (const name of job.needs.filter(name => !['admit', 'label-render-probe'].includes(name))) {
     expect(job.if).toContain(`needs.${name}.outputs.publication != ''`);
   }
-  expect(deploy.concurrency).toMatchObject({ 'cancel-in-progress': false });
+  expect(job.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
   expect(job.steps.at(-1).env).not.toHaveProperty('DEV_WEB_ORIGINS');
   expect(Object.values(job.steps.at(-1).env)).not.toContain('${{ toJSON(needs) }}');
 });
@@ -69,54 +69,33 @@ test('DEV database jobs run in sequence, including when the label probe fails or
 
 test('DEV apply, diagnostics and manual database jobs share the non-cancelling release queue', () => {
   const lock = { group: 'dev-release', 'cancel-in-progress': false, queue: 'max' };
-  const deployLock = {
-    group: `\${{ (inputs.environment || 'dev') == 'dev' && '${lock.group}' || format('deploy-run-{0}', github.run_id) }}`,
-    'cancel-in-progress': false,
-  };
   const backendBinding = /\b(?:vars|secrets)\s*(?:\.\s*|\[\s*['"])\w*(?:SUPABASE_\w+|DATABASE_URL\w*|DEV_SWEEP_JOURNEY_PASSWORDS)\b/i;
-  const candidates = readdirSync(workflows).filter(file => /\.ya?ml$/i.test(file))
-    .map(file => [file, parse(readFileSync(join(workflows, file), 'utf8'))]);
-  const databaseWorkflows = candidates.filter(([, workflow]) => {
-    const targets = workflow.on?.workflow_dispatch?.inputs?.environment?.options ?? [];
-    return Object.values(workflow.jobs).some(job => {
-      const environment = job.environment?.name ?? job.environment ?? '';
-      const targetsDev = environment === 'dev' || (environment.includes('inputs.environment') &&
-        (environment.includes("'dev'") || targets.includes('dev')));
-      if (!targetsDev) return false;
+  // App deploys only read public settings, so they keep their own locks and run in parallel.
+  const surfaces = ['console', 'portal', 'landing', 'ingress', 'console-v2'];
+  const databaseJobs = readdirSync(workflows).filter(file => /\.ya?ml$/i.test(file)).flatMap(file =>
+    Object.entries(parse(readFileSync(join(workflows, file), 'utf8')).jobs).filter(([id, job]) => {
+      if ((job.environment?.name ?? job.environment) !== 'dev' || surfaces.includes(id) || id === 'e2e-report') return false;
       const steps = job.steps ?? [];
-      const bindings = [workflow.env, job.env, ...steps.flatMap(step => [step.env, step.with])]
-        .flatMap(values => Object.values(values ?? {}));
+      const bindings = [job.env, ...steps.flatMap(step => [step.env, step.with])].flatMap(values => Object.values(values ?? {}));
       return [...bindings, ...steps.map(step => step.run)].some(value => backendBinding.test(value));
-    });
-  });
-  expect(Object.fromEntries(databaseWorkflows.map(([file, workflow]) => [file, workflow.concurrency])))
-    .toEqual({
-      ...Object.fromEntries(databaseWorkflows.map(([file]) => [file, lock])),
-      'deploy.yml': deployLock,
-    });
+    }).map(([id, job]) => [id, job.concurrency]));
+  expect(databaseJobs.length).toBeGreaterThan(10);
+  expect(Object.fromEntries(databaseJobs)).toEqual(Object.fromEntries(databaseJobs.map(([id]) => [id, lock])));
 });
 
-test('the DEV Edge startup probe binds to the completed Tier 3 deploy', () => {
-  const workflow = parse(readFileSync(join(workflows, 'dev-edge-startup.yml'), 'utf8'));
-  const probe = workflow.jobs.startup.steps.find(step => step.run?.includes('verify-dev-edge-startup.cjs'));
-  expect(probe.run).toContain('workflows/nightly.yml/runs?branch=main&status=completed&per_page=1');
+test('the DEV Edge startup probe binds to the newest completed DEV deploy', () => {
+  const workflow = parse(readFileSync(join(workflows, 'scheduled-security-health.yml'), 'utf8'));
+  const probe = workflow.jobs['dev-edge-startup'].steps.find(step => step.run?.includes('verify-dev-edge-startup.cjs'));
+  expect(probe.run).toContain('workflows/main.yml/runs?branch=main&status=completed&per_page=20');
   expect(probe.run).toContain('.head_branch == "main"');
-  expect(probe.run).toContain('IN("promote-dev / database", "tier3 / promote-dev / database")');
+  expect(probe.run).toContain('any(.jobs[]; .name == "database" and .conclusion != "skipped")');
 });
 
 test('keeps deploy workflow permissions read-only', () => {
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
-    .filter(([, job]) => job.permissions).map(([name, job]) => [name, job.permissions])))
-    .toEqual({
-      database: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
-      console: { actions: 'read', contents: 'read' },
-      'console-v2': { actions: 'read', contents: 'read' },
-      'console-v2-stg': { actions: 'read', contents: 'read' },
-      portal: { actions: 'read', contents: 'read' },
-      landing: { actions: 'read', contents: 'read' },
-      'landing-stg': { actions: 'read', contents: 'read' },
-    });
+    .filter(([, job]) => job.permissions && (job.environment?.name ?? job.environment) === 'dev').map(([name, job]) => [name, job.permissions])))
+    .toEqual({ database: { actions: 'read', checks: 'read', contents: 'read' } });
 });
 
 test('accepts a main page after a same-origin redirect and an API health response with status 200', async () => {

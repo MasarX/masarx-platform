@@ -5,7 +5,7 @@ const path = require('node:path');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const deploy = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
+const deploy = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
 const version = fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim();
 const install = deploy.jobs['database-dry-run'].steps.find(step =>
   step.name === 'Install pinned Node.js for Edge preparation',

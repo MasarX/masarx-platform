@@ -496,27 +496,26 @@ test('the driver samples WAL and disk before applying and passes those budgets i
 });
 
 test('the workflow only targets DEV from main and defaults to read-only', () => {
-  const workflow = yaml.parse(read('.github/workflows/dev-database-size.yml'));
+  const workflow = yaml.parse(read('.github/workflows/scheduled-security-health.yml'));
   const { inputs } = workflow.on.workflow_dispatch;
-  expect(workflow.on.schedule).toEqual([{ cron: '41 5 * * *' }]);
-  expect(inputs.target.options).toEqual(['dev']);
-  expect(inputs.mode.default).toBe('size-report');
+  expect(workflow.on.schedule).toContainEqual({ cron: '41 5 * * *' });
+  expect(inputs.database_mode.default).toBe('size-report');
   expect(inputs.apply.default).toBe(false);
   expect(inputs.preview_token.type).toBe('string');
   expect(inputs.vacuum_full).toBeUndefined();
-  expect(read('.github/workflows/dev-database-size.yml')).not.toMatch(/vacuum/i);
+  const job = workflow.jobs['dev-database-size'];
+  expect(JSON.stringify(job)).not.toMatch(/vacuum/i);
   const driver = read('scripts/deploy/dev-database-size.sh');
   expect(driver).toContain('if [[ "$APPLY" == true ]]; then');
   expect(driver).toMatch(/if \[\[ "\$APPLY" == true \]\]; then\s+\[\[ .*PREVIEW_TOKEN.*\|\|\s+stop purge-run-or-preview-token/);
   expect(driver.indexOf('stop purge-run-or-preview-token')).toBeGreaterThan(0);
   expect(driver.indexOf('stop purge-run-or-preview-token')).toBeLessThan(driver.indexOf('-v apply=true'));
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  const job = workflow.jobs.size;
-  expect(job.if).toBe("github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.target == 'dev')");
+  expect(job.if).toBe("needs.admit.outputs.lane == 'dev-database-size'");
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   const { run, env } = job.steps[1];
-  expect(env.TARGET).toBe("${{ github.event_name == 'schedule' && 'dev' || inputs.target }}");
-  expect(env.MODE).toBe("${{ github.event_name == 'schedule' && 'size-report' || inputs.mode }}");
+  expect(env.TARGET).toBe('dev');
+  expect(env.MODE).toBe("${{ github.event_name == 'schedule' && 'size-report' || inputs.database_mode }}");
   expect(env.FULL_REPORT).toBe("${{ github.event_name == 'workflow_dispatch' }}");
   expect(run).toContain('[[ "$TARGET" == dev && "$GITHUB_REF" == refs/heads/main ]] || stop target');
   expect(run).toContain('select(.name == "EDGE_ENVIRONMENT")');

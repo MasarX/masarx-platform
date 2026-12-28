@@ -4,14 +4,9 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { parse } = require('yaml');
 
-const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/release-on-tag.yml'), 'utf8'));
-const { publish } = workflow.jobs;
-const verifier = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/verify-release-tag.yml'), 'utf8'));
-const { verify } = verifier.jobs;
+const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
 const tagGate = readFileSync(resolve(__dirname, '../../../scripts/deploy/verify-release-tag.sh'), 'utf8');
 const tagChecks = tagGate.split('\nif ! sha=')[0];
-const stage = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy-stg.yml'), 'utf8'));
-const deploy = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
 const bash = process.platform === 'win32' ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe') : 'bash';
 let repo;
 
@@ -70,15 +65,14 @@ test.each([
 });
 
 test('routes the attested candidate archive separately from version publication', () => {
-  const landing = deploy.jobs.landing.steps;
+  const landing = workflow.jobs['landing-stg'].steps;
   const readback = landing.findIndex(step => step.name === 'Verify that staging serves the archived Landing index');
   const retained = landing.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
-  const qualification = stage.jobs['qualify-landing'];
+  const qualification = workflow.jobs['qualify-landing'];
   const attestation = qualification.steps.findIndex(step => step.uses?.startsWith('actions/attest-build-provenance@'));
   expect(readback).toBeGreaterThan(landing.findIndex(step => step.id === 'deploy'));
   expect(retained).toBeGreaterThan(readback);
   expect(attestation).toBeGreaterThan(qualification.steps.findIndex(step => step.name === 'Check the staged archive digest'));
-  expect(verify.outputs.kind).toBe('${{ steps.verify.outputs.kind }}');
   expect(tagGate).toContain(`printf 'kind=%s\\n' "$kind" >> "$GITHUB_OUTPUT"`);
   expect(landing[retained]).toMatchObject({
     if: "steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'",
@@ -89,11 +83,15 @@ test('routes the attested candidate archive separately from version publication'
     },
   });
   expect(qualification.steps[0].with.name).toBe(landing[retained].with.name);
-  expect(publish.if).toBe("needs.verify.outputs.kind == 'version'");
-  expect(publish.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with).toEqual({
-    'github-token': '${{ github.token }}',
-    'run-id': '${{ steps.candidate.outputs.run }}',
-    name: 'release-${{ needs.verify.outputs.sha }}',
-    path: 'release',
-  });
+  // Staging and the version snapshot promote the same bundle, taken from the main run that DEV accepted.
+  for (const [id, lane] of [['verify-stg-bundle', 'staging'], ['snapshot', 'snapshot']]) {
+    const job = workflow.jobs[id];
+    expect(job.if).toBe(`needs.admit.outputs.lane == '${lane}'`);
+    expect(job.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with).toEqual({
+      'github-token': '${{ github.token }}',
+      'run-id': '${{ steps.run.outputs.id }}',
+      name: 'release-bundle-${{ github.sha }}',
+      path: 'release',
+    });
+  }
 });

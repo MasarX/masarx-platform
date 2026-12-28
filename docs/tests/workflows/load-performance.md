@@ -2,9 +2,8 @@
 
 ## Hosted runs
 
-[Load performance](../../../.github/workflows/load-performance.yml) runs daily
-on the default branch and via **Run workflow**. For a release candidate, select
-its branch or tag in the manual dispatch. The [full hosted CI suite](../../../DELIVERY.md#checks)
+Dispatch `operation=load-performance` in the
+[scheduled workflow](../../../.github/workflows/scheduled-security-health.yml) on the branch to test. The [full hosted CI suite](../../../DELIVERY.md#checks)
 runs these scenarios in the existing database-build job, including on merge groups.
 
 The hosted job starts a disposable Supabase stack from the tested commit,
@@ -18,7 +17,7 @@ and HTTP rate budgets. The runner checks release module checksums before buildin
 and verifies the linked modules against those pins. Before the build, the
 [k6 Go modules action](../../../.github/actions/k6-go-modules/action.yml)
 restores the Go module cache for those pins. Only the `main`
-[cache warmer](../../../.github/workflows/warm-ci-npm-cache.yml) saves it, and
+[cache warmer](../../../.github/workflows/scheduled-security-health.yml) saves it, and
 it checks for the exact cache key and reads back its stored size. The load
 performance job checks a restore offline. Go recomputes each pinned archive
 checksum in a fresh module cache and checks the separately cached `go.mod`

@@ -128,9 +128,9 @@ async function checkIntegrationImageGuard() {
 }
 
 async function checkDatabaseLog(temp) {
-  const workflow = fs.readFileSync('.github/workflows/public-ci.yml', 'utf8').replace(/\r\n/g, '\n');
+  const workflow = fs.readFileSync('.github/workflows/main.yml', 'utf8').replace(/\r\n/g, '\n');
   assert.doesNotMatch(workflow, /^  merge_group:/m, 'database qualification runs outside PR admission');
-  assert.match(workflow, /^  workflow_call:$/m, 'nightly can call the full database suite');
+  assert.match(workflow, /^  schedule:$/m, 'the scheduled lane runs the full database suite');
   const jobStartedAt = 1800000000;
   const jobStartedAtMs = jobStartedAt * 1000;
   const shardStartedAt = jobStartedAtMs + 240000;

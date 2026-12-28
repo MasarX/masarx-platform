@@ -4,7 +4,7 @@ const path = require('node:path');
 const yaml = require('yaml');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/public-ci.yml'), 'utf8'));
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
 const steps = workflow.jobs.e2e.steps;
 const run = steps.find((step) => step.id === 'console_a11y');
 process.env.A11Y_EVIDENCE_DIR = run.env.A11Y_EVIDENCE_DIR;

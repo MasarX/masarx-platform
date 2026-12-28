@@ -5,7 +5,7 @@ const yaml = require('yaml');
 const jwt = require('../../../scripts/ops/workspace/edge-db-jwt');
 
 const root = path.resolve(__dirname, '../../..');
-const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
+const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/main.yml'), 'utf8'));
 const { run: command } = workflow.jobs.database.steps.find(step => step.id === 'deploy');
 const mintScript = command.match(/node <<'RENDERER_MINT' 2>\/dev\/null\n([\s\S]+?)\nRENDERER_MINT/)[1];
 const verifyScript = [...command.matchAll(/secrets list[^\n]+\|\n\s+node -e '([\s\S]+?)' 2>\/dev\/null/g)].at(-1)[1];

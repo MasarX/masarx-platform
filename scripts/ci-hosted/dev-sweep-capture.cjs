@@ -1,7 +1,7 @@
 'use strict';
 
 // Read-only design sweep of deployed DEV (#456). It binds to the latest redacted DEV API caller
-// proof from the nightly DEV promotion and to the build markers the deployed apps serve.
+// proof from the main DEV promotion and to the build markers the deployed apps serve.
 const { spawnSync } = require('node:child_process');
 const { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -11,9 +11,8 @@ const { getDevWebAlias } = require('../ops/vercel/validate-build.js');
 const { readServedSha, ServedBuildError } = require('./dev-journeys.cjs');
 
 const REPOSITORY = 'MasarX/masarx-platform';
-const WORKFLOW_REF = REPOSITORY + '/.github/workflows/dev-sweep-capture.yml@refs/heads/main';
-// deploy.yml publishes DEV as the nightly promote-dev reusable call.
-const PROOF_WORKFLOW = '.github/workflows/nightly.yml';
+const WORKFLOW_REF = REPOSITORY + '/.github/workflows/scheduled-security-health.yml@refs/heads/main';
+const PROOF_WORKFLOW = '.github/workflows/main.yml';
 const PROOF_FILE = 'api-caller-proof-results.json';
 const PROOF_ARTIFACT = /^dev-api-caller-proof-results-([1-9]\d*)-([1-9]\d*)$/;
 const PROOF_CHECKS = ['controlled_public_probe', 'exact_test_cleanup', 'private_target_denial'];
@@ -48,7 +47,7 @@ function isSweepCaptureWorkflow(env) {
   return env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
     && env.GITHUB_REPOSITORY === REPOSITORY && env.GITHUB_REF === 'refs/heads/main'
     && env.GITHUB_WORKFLOW_REF === WORKFLOW_REF
-    && ['schedule', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
+    && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '') && /^[1-9]\d*$/.test(env.GITHUB_RUN_ID || '')
     && /^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT || '');
 }
@@ -66,12 +65,12 @@ function sweepOrigins(env) {
   };
 }
 
-// Newest completed nightly run on main that published a proof artifact for its own run id.
+// Newest completed main run that published a proof artifact for its own run id.
 async function selectProof(api) {
-  const { workflow_runs: runs } = await api('/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=20');
+  const { workflow_runs: runs } = await api('/actions/workflows/main.yml/runs?branch=main&status=completed&per_page=50');
   for (const run of Array.isArray(runs) ? runs : []) {
     if (run?.head_branch !== 'main' || run.path !== PROOF_WORKFLOW || !/^[a-f0-9]{40}$/.test(run.head_sha || '')
-      || !['schedule', 'workflow_dispatch'].includes(run.event) || !Number.isSafeInteger(run.id)) continue;
+      || !['push', 'workflow_dispatch'].includes(run.event) || !Number.isSafeInteger(run.id)) continue;
     const { artifacts } = await api(`/actions/runs/${run.id}/artifacts?per_page=100`);
     const proofs = (Array.isArray(artifacts) ? artifacts : []).flatMap(artifact => {
       const match = PROOF_ARTIFACT.exec(artifact?.name || '');

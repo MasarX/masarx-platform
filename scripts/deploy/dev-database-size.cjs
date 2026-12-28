@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// DEV database size check and purge helper for .github/workflows/dev-database-size.yml (#1534).
+// DEV database size check and purge helper for .github/workflows/scheduled-security-health.yml (#1534).
 // Usage:
 //   config <path>              print one configured number or string, for example purge.rewriteBatchRows
 //   disk <metrics-file> [purge] print the disk JSON line from the provider's Prometheus metrics (or unreadable)

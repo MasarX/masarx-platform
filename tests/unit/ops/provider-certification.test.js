@@ -10,9 +10,11 @@ const { passedAssertions, sandboxInput } = require('../../../scripts/ci-hosted/p
 const { bindProviderFetch } = require('../../integration/helpers/provider-certification-fetch.cjs');
 
 test('certification uses exactly the selected live suites and excludes PR and queue secrets', () => {
-  const workflow = parse(fs.readFileSync('.github/workflows/provider-certification.yml', 'utf8'));
-  const job = workflow.jobs.certify;
-  expect(Object.keys(workflow.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
+  const workflow = parse(fs.readFileSync('.github/workflows/scheduled-security-health.yml', 'utf8'));
+  const job = workflow.jobs['provider-certification'];
+  // Only a manual run on main reaches the live providers.
+  expect(job.if).toBe("needs.admit.outputs.lane == 'provider-certification' && github.event.repository.fork == false");
+  expect(workflow.jobs.admit.steps[0].run).not.toMatch(/schedule:.*lane=provider-certification/);
   expect(job.environment.name).toBe('provider-certification');
   expect(job.strategy['fail-fast']).toBe(false);
   expect(job.strategy.matrix.provider.sort()).toEqual(Object.keys(policy).sort());
@@ -23,11 +25,11 @@ test('certification uses exactly the selected live suites and excludes PR and qu
 });
 
 test('the live suites are assigned to provider certification outside suite quarantine', () => {
-  const workflow = parse(fs.readFileSync('.github/workflows/provider-certification.yml', 'utf8'));
+  const workflow = parse(fs.readFileSync('.github/workflows/scheduled-security-health.yml', 'utf8'));
   const files = Object.values(policy).map(({ file }) => file).sort();
-  const exceptions = integrationExceptions.filter(({ runner }) => runner === workflow.name);
+  const exceptions = integrationExceptions.filter(({ runner }) => runner === 'Provider certification');
   expect(exceptions.map(({ file }) => file).sort()).toEqual(files);
-  expect(workflow.jobs.certify.steps).toContainEqual(expect.objectContaining({
+  expect(workflow.jobs['provider-certification'].steps).toContainEqual(expect.objectContaining({
     run: 'node scripts/ci-hosted/provider-certification.cjs',
     env: expect.objectContaining({ CERTIFICATION_PROVIDER: '${{ matrix.provider }}' }),
   }));

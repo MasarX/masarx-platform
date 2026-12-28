@@ -16,7 +16,7 @@ test('deploy workflows and scripts cannot mint or store the retired renderer inv
     .map(dir => path.join(root, dir))
     .filter(dir => fs.existsSync(dir))
     .flatMap(readSources);
-  const deploy = path.join(root, '.github/workflows/deploy.yml');
+  const deploy = path.join(root, '.github/workflows/main.yml');
   expect(files).toContain(deploy);
 
   const invocationMint = /renderer[-_]jwt[-_]mint|renderer_mint_failed|Rotate the DEV renderer invoke credential|RENDERER_(?:EXP|IAT|TOKEN_FILE)|renderer\.jwt\b/i;
@@ -28,6 +28,6 @@ test('deploy workflows and scripts cannot mint or store the retired renderer inv
   }
 
   const workflow = yaml.parse(fs.readFileSync(deploy, 'utf8'));
-  expect(workflow.jobs['api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run)
+  expect(workflow.jobs['dev-api-schemas'].steps.find(step => step.name === 'Read renderer JWT claims').run)
     .toMatch(/BEGIN TRANSACTION READ ONLY;[\s\S]+public\.resolve_label_renderer_invoke_config_v1/);
 });

@@ -523,14 +523,14 @@ test('refuses an unsupported psql client before querying the target', () => {
 });
 
 test('records a pre-apply failure before the migration push starts', () => {
-  const { run } = workflow('deploy').jobs.database.steps.find(step => step.id === 'deploy');
+  const { run } = workflow('main').jobs.database.steps.find(step => step.id === 'deploy');
   expect(run).toMatch(/apply_status=preapply-failed\n: > "\$deploy_temp\/db-push\.log"\n[\s\S]+?summarize[\s\S]+?prepare-executor-plan\.sh "\$preapply_mode"\napply_status=1\n/);
   expect(summarize('', 'preapply-failed', '4', { GITHUB_SHA: 'a'.repeat(40) }))
     .toContain('Pre-apply failed after 4s before the migration push started.');
 });
 
 test('wires the screen before any linked pre-apply writes', () => {
-  const { jobs } = workflow('deploy');
+  const { jobs } = workflow('main');
   const { steps } = jobs.database;
   const { run, if: condition } = steps.find(step => step.id === 'deploy');
   const preapply = source('scripts/deploy/prepare-executor-plan.sh');
@@ -558,11 +558,11 @@ test('wires the screen before any linked pre-apply writes', () => {
   expect(run).not.toContain('guarded-egress.cjs');
   expect(run.match(/verify-frozen-manifest\.sh/g)).toHaveLength(1);
   expect(run.indexOf('verify-frozen-manifest.sh')).toBeLessThan(run.indexOf('functions deploy'));
-  expect(workflow('deploy-stg').jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
+  expect(workflow('main').jobs['stg-database'].steps).toEqual(steps);
 });
 
 test('holds only the DEV apply before recording an attempt when its receipt preflight fails', () => {
-  const { run } = workflow('deploy').jobs.database.steps.find(step => step.id === 'deploy');
+  const { run } = workflow('main').jobs.database.steps.find(step => step.id === 'deploy');
   const preapply = source('scripts/deploy/prepare-executor-plan.sh');
   expect(run).toMatch(/if \[\[ "\$DEPLOY_ENV" == dev \]\]; then\n  preapply_mode=screen\nelif \[\[ "\$DEPLOY_ENV" == stg \]\]; then\n  preapply_mode=renderer/);
   const required = preapply.indexOf('AS receipt_preflight_required');
@@ -584,25 +584,24 @@ test('staging binds the tagged commit and reads its own apply safety history wit
     if (path === '/git/ref/tags/' + tag) return { object: { type: 'tag', sha: annotation } };
     if (path === '/git/tags/' + annotation) return { object: { type: 'commit', sha } };
     if (path === `/compare/${sha}...${sha}`) return { status: 'identical' };
-    if (path.startsWith('/actions/workflows/deploy-stg.yml/runs?created=')) return { workflow_runs: [] };
+    if (path.startsWith('/actions/workflows/main.yml/runs?created=')) return { workflow_runs: [] };
     throw new Error('Unexpected staging apply check');
   });
   await expect(evaluate(get, {
     GITHUB_REF: `refs/tags/${tag}`, GITHUB_EVENT_NAME: 'push', GITHUB_SHA: sha,
-    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/deploy-stg.yml@refs/tags/' + tag,
+    GITHUB_WORKFLOW_REF: 'example/repo/.github/workflows/main.yml@refs/tags/' + tag,
   }, jest.fn())).resolves.toBe('allow');
   expect(get).toHaveBeenCalledTimes(5);
 });
 
 test('production still has its dedicated tagged preflight and backup gate', () => {
-  const preflight = workflow('production-preflight');
-  expect(preflight.on.workflow_dispatch.inputs.expected_sha.required).toBe(true);
+  const preflight = workflow('main');
+  expect(preflight.jobs.admit.steps[0].run).toContain('Production preflight requires a version tag and its expected_sha.');
   expect(Object.values(preflight.jobs).some(job => job.environment === 'prod' || job.environment?.name === 'prod')).toBe(true);
   const runbook = source('docs/ops/production-release.md');
   expect(runbook).toContain('node scripts/deploy/require-production-preflight.cjs');
   expect(runbook).toContain('node scripts/deploy/check-supabase-backup.cjs');
-  expect(workflow('release-on-tag').jobs.verify.uses).toBe('./.github/workflows/verify-release-tag.yml');
-  const verifier = workflow('verify-release-tag').jobs.verify.steps.find(step => step.id === 'verify');
+  const verifier = workflow('main').jobs['stg-admit'].steps.find(step => step.id === 'verify');
   expect(verifier.run).toBe('bash scripts/deploy/verify-release-tag.sh');
   expect(source('scripts/deploy/verify-release-tag.sh')).toContain('bash scripts/deploy/require-ci-gate.sh');
 });
