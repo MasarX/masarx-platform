@@ -304,16 +304,25 @@ describe('lib/auth', () => {
   });
 
   it('signs out and clears the stored redirect and stashed intake tokens', async () => {
+    const owner = { user_id: 'usr_live_1', organization_id: 'org_live_1' };
     localStorage.setItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY, '/operate/shipments');
-    stashExternalIntakeSourceToken('api-gateway', { token: 'synthetic-token', source_id: 'whs_1' });
-    stashExternalIntakeSourceToken('webhook-tester', { token: 'synthetic-token-2', source_id: 'whs_2' });
+    stashExternalIntakeSourceToken('api-gateway', {
+      token: 'synthetic-token',
+      source_id: 'whs_1',
+      ...owner,
+    });
+    stashExternalIntakeSourceToken('webhook-tester', {
+      token: 'synthetic-token-2',
+      source_id: 'whs_2',
+      ...owner,
+    });
 
     await signOutConsole();
 
     expect(authMocks.client?.auth.signOut).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY)).toBeNull();
-    expect(peekExternalIntakeSourceToken('api-gateway')).toBeNull();
-    expect(peekExternalIntakeSourceToken('webhook-tester')).toBeNull();
+    expect(peekExternalIntakeSourceToken('api-gateway', owner)).toBeNull();
+    expect(peekExternalIntakeSourceToken('webhook-tester', owner)).toBeNull();
   });
 
   it('stores and consumes only same-origin Console redirects', () => {
