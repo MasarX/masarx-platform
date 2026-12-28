@@ -861,10 +861,13 @@ DECLARE
   current_plan jsonb;
   added jsonb;
   removed jsonb;
+  expected_after jsonb;
+  digest text;
   allowed_oids oid[] := ARRAY[
     'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
     'public.audit_capture_row_change()'::regprocedure::oid
   ];
+BEGIN
   SELECT jsonb_agg(entry) INTO current_plan
   FROM (SELECT to_jsonb(p) AS entry FROM public.ui_rpc_executor_privilege_plan_v1() AS p
         ORDER BY p.object_kind, p.object_id, p.privilege, p.column_name) ordered;
