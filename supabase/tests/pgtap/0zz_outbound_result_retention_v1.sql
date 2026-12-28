@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
-SELECT plan(7);
+SELECT plan(12);
 
 SELECT ok(
   pg_get_expr(proargdefaults, 0) LIKE '%public.outbound_calls%'
@@ -43,6 +43,46 @@ SELECT is((SELECT response_body FROM public.outbound_calls o JOIN retention_ids 
 SELECT is((SELECT body FROM public.outbound_calls o JOIN retention_ids i ON i.id = o.id
   WHERE i.kind = 'pending'), '{"fixture":"pending"}'::jsonb,
   'pending worker payload remains intact');
+
+-- The purge finds expired rows through an index that holds finished calls only.
+SELECT is(
+  (SELECT regexp_replace(pg_get_indexdef(i.indexrelid), '^.* USING ', '')
+     FROM pg_index i
+    WHERE i.indexrelid = to_regclass('public.outbound_calls_perf_idx_completed_at')
+      AND i.indrelid = 'public.outbound_calls'::regclass
+      AND i.indisvalid AND i.indisready AND NOT i.indisunique),
+  'btree (completed_at) WHERE (completed_at IS NOT NULL)',
+  'the retention index covers finished calls by completion time'
+);
+
+CREATE FUNCTION pg_temp.retention_scan_plan() RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_line text;
+  v_plan text := '';
+BEGIN
+  FOR v_line IN EXECUTE
+    'EXPLAIN (COSTS OFF) SELECT tableoid, ctid FROM public.outbound_calls WHERE completed_at < now() - $1::interval LIMIT $2'
+    USING '90 days', 50000
+  LOOP
+    v_plan := v_plan || v_line || E'\n';
+  END LOOP;
+  RETURN v_plan;
+END;
+$$;
+-- The test table is tiny, so rule out the full read that is cheaper only at this size.
+SET LOCAL enable_seqscan = off;
+SELECT matches(pg_temp.retention_scan_plan(),
+  'outbound_calls_perf_idx_completed_at[^\n]*\n(.*\n)*.*Index Cond: \(completed_at <',
+  'the retention job condition is answered by the index');
+RESET enable_seqscan;
+
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.outbound_calls'::regclass),
+  'row security stays on for outbound calls');
+SELECT ok(NOT has_table_privilege('anon', 'public.outbound_calls', 'SELECT,INSERT,UPDATE,DELETE'),
+  'anonymous callers still have no access to outbound calls');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.outbound_calls', 'SELECT,INSERT,UPDATE,DELETE'),
+  'signed-in callers still have no direct access to outbound calls');
 
 SELECT * FROM finish();
 ROLLBACK;
