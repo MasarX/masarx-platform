@@ -1626,10 +1626,7 @@
         "MARKETING_TURNSTILE_SECRET_KEY"
       ],
       "allowed_secret_keys_by_stage": {
-        "dev": [
-          "DEV_SELF_HOSTED_SSH_KNOWN_HOSTS",
-          "DEV_SELF_HOSTED_SSH_PRIVATE_KEY"
-        ],
+        "dev": [],
         "stg": [
           "SUPABASE_ACCESS_TOKEN",
           "SUPABASE_DB_PASSWORD",
@@ -1653,12 +1650,7 @@
       ],
       "allowed_var_keys_by_stage": {
         "dev": [
-          "DEV_DEPLOY_TARGET",
-          "DEV_SELF_HOSTED_DEPLOY_COMMAND",
-          "DEV_SELF_HOSTED_REMOTE_ROOT",
-          "DEV_SELF_HOSTED_SSH_HOST",
-          "DEV_SELF_HOSTED_SSH_PORT",
-          "DEV_SELF_HOSTED_SSH_USER"
+          "DEV_DEPLOY_TARGET"
         ],
         "stg": [
           "SUPABASE_PROJECT_REF",
