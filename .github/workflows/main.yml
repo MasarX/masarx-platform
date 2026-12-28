@@ -3261,7 +3261,7 @@ jobs:
 
   build-bundle:
     name: Build and attest immutable release bundle
-    needs: [admit, main-gate, build-container-image, android-sign]
+    needs: [admit, main-gate, build-container-image]
     # Skipped suite legs would skip every later job without these explicit result checks.
     if: >-
       ${{ needs.admit.outputs.lane == 'train' &&
@@ -6335,9 +6335,7 @@ jobs:
   android-build:
     name: FieldOps Android build
     needs: [admit]
-    if: >-
-      ${{ !cancelled() && (needs.admit.outputs.lane == 'fieldops-android' ||
-      needs.admit.outputs.lane == 'train') }}
+    if: needs.admit.outputs.lane == 'fieldops-android'
     runs-on: ubuntu-24.04
     env:
       ANDROID_BUILD_TOOLS: '36.0.0'
@@ -6505,9 +6503,7 @@ jobs:
   android-sign:
     name: FieldOps Android sign
     needs: [admit, android-build]
-    if: >-
-      ${{ !cancelled() && (needs.admit.outputs.lane == 'fieldops-android' ||
-      needs.admit.outputs.lane == 'train') && needs.android-build.result == 'success' }}
+    if: needs.admit.outputs.lane == 'fieldops-android'
     permissions: {}
     outputs:
       artifact: fieldops-android-ci-${{ github.run_attempt }}

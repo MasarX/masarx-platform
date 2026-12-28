@@ -1090,10 +1090,16 @@ unzip() { printf 'unpacked\n'; }
 
   test('a workflow or CI configuration change skips the unit suite and says why', () => {
     const plan = runPlan({ '.github/workflows/main.yml': 'on: push\n', 'config/ci/example.json': '{}',
-      'scripts/ci-hosted/selfcheck.cjs': 'module.exports = 1;\n', 'tests/unit/ops/workflow.test.js': 'test();\n',
+      'scripts/ci-hosted/selfcheck.cjs': 'module.exports = 1;\n',
       'DELIVERY.md': 'text\n' });
     expect(plan).toEqual({ mode: 'skip', contracts: 'true', tests: [],
       summary: '## Unit tests\n\nSkipped: Only workflow, CI configuration or documentation files changed.\n' });
+  });
+
+  test('a changed CI contract test is selected even when its sibling workflow files are CI-only', () => {
+    const plan = runPlan({ '.github/workflows/main.yml': 'on: push\n', 'tests/unit/ops/workflow.test.js': 'test();\n' });
+    expect(plan).toEqual({ mode: 'selected', contracts: 'true', tests: ['tests/unit/ops/workflow.test.js'],
+      summary: '## Unit tests\n\nSelected: 1 changed CI contract test file(s).\n' });
   });
 
   test('a source change runs its affected tests even beside workflow changes', () => {

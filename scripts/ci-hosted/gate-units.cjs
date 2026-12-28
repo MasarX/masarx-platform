@@ -12,7 +12,6 @@ const ciOnly = [
   /^\.github\//,
   /^config\/(?:ci|docs|qa)\//,
   /^scripts\/(?:ci-hosted|ops\/ci)\//,
-  /^tests\/unit\/ops\//,
   /^docs\/.+\.md$/,
   /^[^/]+\.md$/,
   /^(?:CODEOWNERS|LICENSE)$/,
@@ -30,6 +29,11 @@ function planUnits(files, { select = selectWithTia, root = process.cwd() } = {})
   const source = files.filter(file => !ciOnly.some(pattern => pattern.test(file)));
   const plan = (mode, reason, tests = []) => ({ mode, tests, contracts, reason });
   if (!source.length) return plan('skip', 'Only workflow, CI configuration or documentation files changed.');
+
+  const changedContractTests = source.filter(file => /^tests\/unit\/ops\/.+\.test\.[cm]?js$/.test(file));
+  if (changedContractTests.length) {
+    return plan('selected', `${changedContractTests.length} changed CI contract test file(s).`, changedContractTests);
+  }
 
   const selection = select(source, 'pull_request', { root });
   if (selection.unit === false) return plan('skip', `The protected selector maps no unit test to: ${list(source)}.`);

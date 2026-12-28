@@ -21,11 +21,11 @@ const FAIL_CLOSED_OUTPUTS = Object.freeze({
 // the append-only checks, while a selector failure or any source change remains fail-closed.
 const CI_ONLY_PATHS = Object.freeze([
   /^\.github\//,
-  /^config\/ci\//,
+  /^config\/(?:ci|docs|qa)\//,
   /^docs\/.+\.md$/,
   /^[^/]+\.md$/,
   /^(?:CODEOWNERS|LICENSE)$/,
-  /^scripts\/ci-hosted\//,
+  /^scripts\/(?:ci-hosted|ops\/ci)\//,
 ]);
 
 function isCiOnlyChange(files) {

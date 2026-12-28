@@ -718,6 +718,9 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   });
   assert.deepEqual([seen, mixed.mode, mixed.tests, mixed.contracts],
     [['scripts/deploy/apply-guard.cjs'], 'selected', ['tests/unit/ops/a.test.js'], true]);
+  assert.deepEqual(outcome(['tests/unit/ops/release-workflow.test.js'], refuse), {
+    mode: 'selected', tests: ['tests/unit/ops/release-workflow.test.js'], contracts: false,
+  });
   for (const file of ['package-lock.json', 'tsconfig.json', '.nvmrc', 'config/edge/functions.json', 'config/tooling/jest.shared.js',
     'packages/ui/src/synthetic.ts', 'scripts/deploy/require-ci-gate.sh', 'unknown/path.ts']) {
     assert.equal(planUnits([file]).mode, 'full', file);
