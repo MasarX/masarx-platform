@@ -102,6 +102,19 @@ SELECT is((SELECT count(*)::int FROM workflow_runs r, f WHERE r.context->>'organ
 SELECT lives_ok(format('UPDATE workflow_template_steps SET sequence_order = 5 WHERE workflow_template_id = %L', built), 'and changes a step') FROM flows;
 SELECT is((SELECT steps_changed_by = ops AND activated_by = second_ops FROM workflow_templates, flows, f WHERE workflow_templates.id = built), TRUE, 'the people behind the workflow stay the same');
 
+-- Nobody hides behind it: the person it acts for counts, and without one the people behind the workflow still do.
+CREATE TEMP TABLE hidden AS SELECT h.*, pg_temp.batch(ops, 'locked') AS batch FROM f, flows, LATERAL (VALUES
+  ('requested by the person', others, jsonb_build_object('requested_by', ops), ops), ('with the person as actor', others, jsonb_build_object('actor', jsonb_build_object('user_id', ops)), ops),
+  ('without a person, in a workflow the person built', built, '{}'::jsonb, NULL::uuid), ('without a person, in a workflow the person activated', activated, '{}', NULL)) AS h(how, workflow, context, person);
+CREATE TEMP TABLE hidden_run AS SELECT h.*, start_workflow_run(workflow, context || jsonb_build_object('organization_id', org, 'settlement_batch_id', batch)) AS run FROM hidden h, f;
+SELECT is(r.started_by, h.person, 'a run ' || how || ' has the right starter') FROM hidden_run h JOIN workflow_runs r ON r.id = h.run;
+SELECT isnt(pg_temp.outcome(run), 'completed', 'a run ' || how || ' does not approve the own settlement') FROM hidden_run;
+SELECT is(pg_temp.status(batch), 'locked', 'and the settlement waits') FROM hidden_run;
+SELECT pg_temp.act(ops) FROM f;
+CREATE TEMP TABLE claimed AS SELECT start_workflow_run(others, jsonb_build_object('organization_id', org, 'requested_by', second_ops)) AS run FROM f, flows;
+SELECT is((SELECT started_by FROM workflow_runs JOIN claimed ON run = id), ops, 'a signed-in person cannot name somebody else as the starter') FROM f;
+SELECT pg_temp.act(NULL);
+
 -- Nor through a schedule, or by changing what the run says about its start.
 CREATE TEMP TABLE scheduled AS SELECT pg_temp.batch(ops, 'locked') AS batch FROM f;
 CREATE TEMP TABLE schedule AS SELECT pg_temp.as_person(ops, format('SELECT api.ui_create_workflow_schedule_trigger_v1(%L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', %L::jsonb, TRUE, ''x'')->>''workflow_schedule_trigger_id''', others, jsonb_build_object('settlement_batch_id', batch)))::uuid AS id FROM f, flows, scheduled;

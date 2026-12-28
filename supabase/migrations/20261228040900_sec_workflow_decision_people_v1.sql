@@ -28,7 +28,10 @@ BEGIN
       WHERE s.id = public.mapping_studio_try_uuid_v1(NULLIF(current_setting('masarx.workflow_run_step_id', TRUE), ''))),
     (SELECT COALESCE(r.started_by, t.created_by) FROM public.workflow_run_triggers t LEFT JOIN public.workflow_runs r ON r.id = public.mapping_studio_try_uuid_v1(NEW.context#>>'{source,workflow_run_id}')
       WHERE t.id = public.mapping_studio_try_uuid_v1(NEW.context->>'workflow_run_trigger_id')),
-    (SELECT t.created_by FROM public.workflow_schedule_triggers t WHERE t.id = public.mapping_studio_try_uuid_v1(NEW.context->>'workflow_schedule_trigger_id'))
+    (SELECT t.created_by FROM public.workflow_schedule_triggers t WHERE t.id = public.mapping_studio_try_uuid_v1(NEW.context->>'workflow_schedule_trigger_id')),
+    -- A server function that acts for a person names that person.
+    (SELECT u.id FROM unnest(ARRAY[NEW.context->>'requested_by', NEW.context#>>'{actor,user_id}', NEW.context->>'actor_user_id', NEW.context#>>'{payload,actor_user_id}']) WITH ORDINALITY AS n(id, place)
+       JOIN public.users u ON u.id = public.mapping_studio_try_uuid_v1(n.id) ORDER BY n.place LIMIT 1)
   );
   RETURN NEW;
 END;
