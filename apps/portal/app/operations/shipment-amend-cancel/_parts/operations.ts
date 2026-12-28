@@ -7,6 +7,7 @@ export type { ShipmentAmendCancelOptions, ShipmentOperation };
 /** Why the server will not take a change now, as a message key with its values; null when it will. */
 export type Blocked =
   | { key: "unknown" }
+  | { key: "routeFrozen" }
   | { key: "window"; hours: number | null }
   | { key: "status"; allowed: string[] }
   | { key: "other" };
@@ -15,6 +16,8 @@ export function blockedReason(operation: ShipmentOperation, options: ShipmentAme
   const state = options.operations?.[operation];
   if (!state) return { key: "unknown" };
   if (state.allowed === true) return null;
+  if (state.reason === "shipment_route_frozen") return { key: "routeFrozen" };
+  if (state.reason === "shipment_route_snapshot_unavailable") return { key: "unknown" };
   if (state.reason === "shipment_delete_window_expired") {
     return { key: "window", hours: state.window_hours ?? options.policy?.delete_window_hours ?? null };
   }
