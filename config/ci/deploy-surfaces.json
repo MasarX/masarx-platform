@@ -1626,7 +1626,13 @@
         "MARKETING_TURNSTILE_SECRET_KEY"
       ],
       "allowed_secret_keys_by_stage": {
-        "dev": [],
+        "dev": [
+          "SUPABASE_ACCESS_TOKEN",
+          "SUPABASE_DB_PASSWORD",
+          "SUPABASE_JWT_SECRET",
+          "MARKETING_IP_HASH_SALT",
+          "MARKETING_TURNSTILE_SECRET_KEY"
+        ],
         "stg": [
           "SUPABASE_ACCESS_TOKEN",
           "SUPABASE_DB_PASSWORD",
@@ -1650,6 +1656,14 @@
       ],
       "allowed_var_keys_by_stage": {
         "dev": [
+          "SUPABASE_PROJECT_REF",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "API_GATEWAY_CORS_ALLOW_ORIGINS",
+          "CORS_ALLOW_ORIGIN",
+          "LABEL_RENDERER_CORS_ALLOW_ORIGINS",
+          "LANDING_CORS_ALLOW_ORIGINS",
+          "PUBLIC_TRACKING_CORS_ALLOW_ORIGINS",
           "DEV_DEPLOY_TARGET"
         ],
         "stg": [

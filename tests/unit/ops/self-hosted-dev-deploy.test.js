@@ -33,3 +33,13 @@ describe('self-hosted DEV pull-controller handoff', () => {
     expect(() => createRequest({ sha, digest, runId: '0', artifact })).toThrow(/Run ID/);
   });
 });
+
+test('keeps managed DEV and STG deploy policy inputs intact', () => {
+  const { surfaces } = require('../../../config/ci/deploy-surfaces.json');
+  const database = surfaces.find(({ surface_id }) => surface_id === 'db');
+  expect(database.allowed_secret_keys_by_stage.dev).toEqual(database.allowed_secret_keys);
+  expect(database.allowed_var_keys_by_stage.dev).toEqual([...database.allowed_var_keys, 'DEV_DEPLOY_TARGET']);
+  expect(database.allowed_secret_keys_by_stage.stg).toContain('SUPABASE_ACCESS_TOKEN');
+  expect(database.allowed_var_keys_by_stage.stg).toContain('DEPLOY_TARGET_ENV');
+  expect(database.allowed_var_keys_by_stage.stg).not.toContain('DEV_DEPLOY_TARGET');
+});

@@ -3580,8 +3580,7 @@ jobs:
     needs: [admit, verify-dev-bundle, main-gate]
     if: >-
       ${{ needs.admit.outputs.lane == 'train' && !cancelled() &&
-      needs.main-gate.result == 'success' && needs.verify-dev-bundle.result == 'success' &&
-      vars.DEV_DEPLOY_TARGET == 'self-hosted' }}
+      needs.main-gate.result == 'success' && needs.verify-dev-bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: dev
@@ -3589,13 +3588,15 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: vars.DEV_DEPLOY_TARGET == 'self-hosted'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
           name: release-bundle-${{ github.sha }}
           path: release
       - name: Verify immutable release bundle
+        if: vars.DEV_DEPLOY_TARGET == 'self-hosted'
         env:
           EXPECTED_SHA: ${{ github.sha }}
           EXPECTED_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
@@ -3605,6 +3606,7 @@ jobs:
           test "$(sha256sum release/masarx-release.tar.gz | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
           test "$(gzip -dc release/masarx-release.tar.gz | git get-tar-commit-id)" = "$EXPECTED_SHA"
       - name: Create pull-controller handoff
+        if: vars.DEV_DEPLOY_TARGET == 'self-hosted'
         run: >-
           node scripts/deploy/self-hosted-dev.cjs
           --output "$RUNNER_TEMP/dev-deploy-request.json"
@@ -3613,6 +3615,7 @@ jobs:
           --run-id "$GITHUB_RUN_ID"
           --artifact "release-bundle-$GITHUB_SHA"
       - name: Publish immutable pull-controller handoff
+        if: vars.DEV_DEPLOY_TARGET == 'self-hosted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dev-deploy-request-${{ github.sha }}
@@ -3633,6 +3636,7 @@ jobs:
     env:
       EDGE_FROZEN_WORKDIR: &edge-frozen-workdir .edge-frozen
       DEPLOY_ENV: dev
+      DEV_DEPLOY_TARGET: ${{ vars.DEV_DEPLOY_TARGET }}
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
       STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
@@ -3664,7 +3668,7 @@ jobs:
       - name: Guard configuration
         id: guard
         env:
-          CONFIGURED: ${{ vars.DEV_DEPLOY_TARGET != 'self-hosted' && secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
+          CONFIGURED: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
         run: &guard-deploy-configuration |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
@@ -3676,7 +3680,9 @@ jobs:
               ;;
             *) echo '::error::Deployment requires dev or stg on the main branch'; exit 1 ;;
           esac
-          if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
+          if [[ "$DEPLOY_ENV" == dev && "${DEV_DEPLOY_TARGET:-}" == self-hosted ]]; then
+            CONFIGURED=false
+          elif [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
             CONFIGURED=false
           fi
           printf 'configured=%s\n' "$CONFIGURED" >> "$GITHUB_OUTPUT"
@@ -3691,8 +3697,12 @@ jobs:
             fi
           fi
       - name: Require database configuration for ingress redaction
-        if: steps.guard.outputs.configured != 'true' && vars.DEV_DEPLOY_TARGET != 'self-hosted'
+        if: steps.guard.outputs.configured != 'true'
         run: |
+          if [[ "${DEV_DEPLOY_TARGET:-}" == self-hosted && "$DEPLOY_ENV" == dev ]]; then
+            echo '::notice::Database configuration skipped: self-hosted DEV target selected'
+            exit 0
+          fi
           echo '::error::Database configuration is required to complete ingress redaction.'
           exit 1
       - name: Require hosted Landing configuration
@@ -5844,6 +5854,7 @@ jobs:
       bundle_name: ${{ needs.verify-stg-bundle.outputs.artifact_name }}
     env: &stg-db-env
       DEPLOY_ENV: stg
+      DEV_DEPLOY_TARGET: ${{ vars.DEV_DEPLOY_TARGET }}
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
       SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
