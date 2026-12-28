@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(34);
+SELECT plan(43);
 
 CREATE TEMP TABLE fixture_ids (
   label TEXT PRIMARY KEY,
@@ -157,7 +157,7 @@ RETURNS BOOLEAN
 LANGUAGE plpgsql
 AS $check$
 BEGIN
-  SELECT pg_temp.act(p_user_id);
+  PERFORM pg_temp.act(p_user_id);
   RETURN public.user_has_capability_v1(p_capability, p_scope_type, p_scope_id);
 END;
 $check$;
@@ -184,6 +184,10 @@ SELECT ok((
     AND lv.status = 'active'
 ) = 4, 'dispatcher and all configured finance/fleet roles are active lookup values');
 
+-- Capability assertions must run as the application role. Running these as
+-- postgres would bypass the real authenticated execution boundary.
+SET LOCAL ROLE authenticated;
+
 -- Every mapped configured role receives one declared capability and each role
 -- except super_admin is denied a capability it does not declare.
 SELECT ok(pg_temp.check_capability(c.user_id, c.allowed_capability, c.scope_type, c.scope_id),
@@ -197,12 +201,106 @@ FROM pg_temp.role_case c
 WHERE c.is_mapped AND c.role_key <> 'super_admin';
 
 SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'super_admin'),
+    'default_deny.unknown',
+    'platform',
+    NULL
+  ),
+  'super_admin fails closed for an unknown capability at the platform boundary'
+);
+
+SELECT ok(
   NOT pg_temp.check_capability(c.user_id, c.allowed_capability, c.scope_type, c.scope_id)
   AND NOT pg_temp.check_capability(c.user_id, c.denied_capability, c.scope_type, c.scope_id),
   'dispatcher is lookup-valid but has no access-control policy mapping'
 )
 FROM pg_temp.role_case c
 WHERE c.role_key = 'dispatcher';
+
+-- Capability resolution applies the same organization, client, sender, and
+-- hierarchy boundaries as the RLS policies below.
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'ops_admin'),
+    'shipments.read',
+    'tenant',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_b')
+  ),
+  'tenant ops_admin cannot resolve a capability in another organization'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_admin'),
+    'shipments.read',
+    'client',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_a2')
+  ),
+  'client_admin cannot resolve a capability for a sibling client'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_admin'),
+    'shipments.read',
+    'client',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_b')
+  ),
+  'client_admin cannot resolve a capability for a client in another organization'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
+    'shipments.read',
+    'sender',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_a2')
+  ),
+  'sender_user cannot resolve a capability for a sibling sender'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
+    'shipments.read',
+    'sender',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_b')
+  ),
+  'sender_user cannot resolve a capability for a sender in another organization'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_admin'),
+    'shipments.write',
+    'tenant',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')
+  ),
+  'client_admin cannot request a write capability above its client scope'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
+    'shipments.read',
+    'client',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_a')
+  ),
+  'sender_user cannot request a capability at its parent client scope'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
+    'shipments.write',
+    'tenant',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')
+  ),
+  'sender_user cannot request a write capability above its sender scope'
+);
+
+RESET ROLE;
 
 -- RLS enforces organization, client, and sender boundaries for real rows.
 SELECT pg_temp.act((SELECT id FROM pg_temp.fixture_ids WHERE label = 'ops_admin'));
