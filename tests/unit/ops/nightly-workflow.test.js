@@ -309,7 +309,7 @@ test('the main delivery train owns promotion and image publication', () => {
     with: { environment: 'dev', mode: 'deploy' },
   });
   expect(main.jobs['promote-stg']).toMatchObject({
-    needs: ['verify-ref', 'verification', 'build-artifact', 'promote-dev'],
+    needs: ['verify-ref', 'verification', 'build-artifact', 'promote-dev', 'stg_binding'],
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
     with: { environment: 'stg', mode: 'deploy', continuous_stg: true },

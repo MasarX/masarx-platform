@@ -111,7 +111,18 @@ describe('Deploy and nightly workflow security and structure', () => {
     expect(main.jobs['promote-dev'].uses).toBe('./.github/workflows/deploy.yml');
     expect(main.jobs['promote-dev'].with).toMatchObject({ environment: 'dev', mode: 'deploy' });
     expect(main.jobs['promote-stg'].uses).toBe('./.github/workflows/deploy.yml');
-    expect(main.jobs['promote-stg'].with).toMatchObject({ environment: 'stg', mode: 'deploy' });
+    expect(main.jobs.stg_binding).toMatchObject({
+      needs: 'promote-dev',
+      environment: { name: 'stg', deployment: false },
+      permissions: {},
+      outputs: { binding: '${{ steps.bind.outputs.binding }}' },
+    });
+    expect(main.jobs.stg_binding.steps.find(step => step.id === 'bind').run).toContain('sha256sum');
+    expect(main.jobs['promote-stg'].uses).toBe('./.github/workflows/deploy.yml');
+    expect(main.jobs['promote-stg'].needs).toContain('stg_binding');
+    expect(main.jobs['promote-stg'].with).toMatchObject({
+      environment: 'stg', mode: 'deploy', stg_database_binding: '${{ needs.stg_binding.outputs.binding }}',
+    });
     expect(deploy.on.workflow_call.inputs.artifact_run_id).toMatchObject({ type: 'string' });
     expect(deploy.jobs.database.steps.find(step => step.name === 'Download the release artifact from this run').with)
       .toMatchObject({ 'github-token': '${{ github.token }}', 'run-id': '${{ inputs.artifact_run_id || github.run_id }}' });

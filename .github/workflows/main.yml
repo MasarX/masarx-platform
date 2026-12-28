@@ -139,9 +139,30 @@ jobs:
       artifact_name: ${{ needs.build-artifact.outputs.artifact_name }}
       artifact_sha256: ${{ needs.build-artifact.outputs.artifact_sha256 }}
 
+  stg_binding:
+    name: Bind the staging database target
+    needs: promote-dev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment:
+      name: stg
+      deployment: false
+    permissions: {}
+    outputs:
+      binding: ${{ steps.bind.outputs.binding }}
+    steps:
+      - name: Derive the immutable staging database binding
+        id: bind
+        env:
+          STG_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          [[ "$STG_PROJECT_REF" =~ ^[a-z]{20}$ ]]
+          printf 'binding=%s\n' "$(printf '%s' "$STG_PROJECT_REF" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
   promote-stg:
     name: Promote the exact artifact to staging
-    needs: [verify-ref, verification, build-artifact, promote-dev]
+    needs: [verify-ref, verification, build-artifact, promote-dev, stg_binding]
     permissions:
       actions: read
       checks: read
@@ -155,6 +176,7 @@ jobs:
       expected_sha: ${{ needs.verify-ref.outputs.sha }}
       artifact_name: ${{ needs.build-artifact.outputs.artifact_name }}
       artifact_sha256: ${{ needs.build-artifact.outputs.artifact_sha256 }}
+      stg_database_binding: ${{ needs.stg_binding.outputs.binding }}
 
   rollback-hook:
     name: Record rollback hook after a failed promotion
