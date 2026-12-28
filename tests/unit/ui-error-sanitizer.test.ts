@@ -65,6 +65,8 @@ describe("sanitizeUiError", () => {
     expect(
       sanitizeUiError(`Failed for +٩٦٦ ٥٠ ٠٠٠ ٠١٢٣ / ٠٥٠٠٠٠٠١٢٣ (${requestId}, ${traceId})`)
     ).toBe(`Failed for [redacted] / [redacted] (${requestId}, ${traceId})`);
+    expect(sanitizeUiError("00000000-0000-4000-0000-000000000000")).toBe("[redacted]");
+    expect(sanitizeUiError("00000000000000000000000000000000")).toBe("[redacted]");
 
     const reporter = jest.fn();
     setUiReporter(reporter);
