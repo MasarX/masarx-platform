@@ -777,19 +777,52 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       const outbox = createOutbox(store);
       const request = await enqueueRouteDeparture(outbox, CONTEXT_A, DEPARTURE_INPUT, "Request departure");
 
-      // Direct unit check on createSupabaseExecutor + isRetriableNetworkError for RN exact error text.
+      // Direct unit check on createSupabaseExecutor + isRetriableNetworkError for both prefixed and bare RN error text.
       const rnNetworkError = new TypeError("Network request failed");
       expect(isRetriableNetworkError(rnNetworkError)).toBe(true);
-      const rnPostgrestClient = {
+      for (const message of [
+        "TypeError: Network request failed",
+        "Network request failed",
+        "FetchError: Network request failed",
+      ]) {
+        const rnPostgrestClient = {
+          rpc: async () => ({
+            data: null,
+            status: 0,
+            error: { code: "", hint: "", message },
+          }),
+        } as unknown as SupabaseClient;
+        const thrown = await createSupabaseExecutor(rnPostgrestClient)("ui_me_v1", {}).catch((e: unknown) => e);
+        expect(thrown).toBeInstanceOf(TypeError);
+        expect((thrown as Error).message).toBe("Failed to fetch RPC.");
+        expect(isRetriableNetworkError(thrown)).toBe(true);
+      }
+
+      // Database errors with matching text must NOT be misclassified as transport failures.
+      const dbErrorClient = {
         rpc: async () => ({
           data: null,
-          status: 0,
-          error: { code: "", hint: "", message: "TypeError: Network request failed" },
+          status: 400,
+          error: { code: "P0001", hint: "", message: "Network request failed" },
         }),
       } as unknown as SupabaseClient;
-      await expect(createSupabaseExecutor(rnPostgrestClient)("ui_me_v1", {})).rejects.toThrow(
-        "Failed to fetch RPC.",
+      const dbThrown = await createSupabaseExecutor(dbErrorClient)("ui_me_v1", {}).catch((e: unknown) => e);
+      expect(isRetriableNetworkError(dbThrown)).toBe(false);
+
+      // Bare "Network request failed" from ui_me_v1 preflight keeps background departure retryable (failed, never dead).
+      const bareRnMeClient = makeDepartureClient(DRIVER_A);
+      bareRnMeClient.scopeRead.mockResolvedValue({
+        data: null,
+        status: 0,
+        error: { code: "", hint: "", message: "Network request failed" },
+      });
+      const bareResult = await outbox.sync(
+        createRouteDepartureExecutor(bareRnMeClient.client, jest.fn(), undefined, { ownerUserId: DRIVER_A }),
+        { shouldRetry },
       );
+      expect(bareResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 1, dead: 0 });
+      expect((await store.get(request.id))?.status).toBe("failed");
+      await store.update(request.id, { status: "queued", attempt_count: 0, next_attempt_at: null });
 
       // End-to-end background sync with real createMobileClient throwing TypeError("Network request failed").
       const supabaseUrl = "https://rn-offline-test.supabase.co";

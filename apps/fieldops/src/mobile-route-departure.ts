@@ -112,6 +112,26 @@ function isAuthSessionMissing(error: unknown): boolean {
   );
 }
 
+const POSTGREST_TRANSPORT_FAILURE =
+  /^(?:(?:TypeError|FetchError|Error):\s*)?(?:failed to fetch|fetch failed|network request failed|networkerror(?: when attempting to fetch resource\.)?)$/i;
+
+function normalizeDepartureTransportError(error: unknown): unknown {
+  if (!error || typeof error !== "object") return error;
+  const err = error as { code?: unknown; hint?: unknown; message?: unknown; status?: unknown };
+  if (
+    (err.code === "" || err.code === undefined) &&
+    (err.hint === "" || err.hint === undefined) &&
+    (err.status === 0 || err.status === undefined) &&
+    typeof err.message === "string" &&
+    POSTGREST_TRANSPORT_FAILURE.test(err.message.trim())
+  ) {
+    const networkError = new TypeError("Failed to fetch RPC.");
+    Object.defineProperty(networkError, "cause", { value: error, configurable: true });
+    return networkError;
+  }
+  return error;
+}
+
 export function createRouteDepartureExecutor(
   client: ReturnType<typeof createMobileClient>, execute: RpcExecutor,
   executeBound: (executor: RpcExecutor, args: Record<string, unknown>) => Promise<unknown> =
@@ -136,10 +156,19 @@ export function createRouteDepartureExecutor(
     // Check scope via PostgREST before GoTrue getUser() so a server-revoked session raises PT401
     // (requeuing the departure instead of marking it dead) and triggers revocation cleanup.
     // Both reads and mutation reuse genuine transport-error classification under the verified token.
-    const bound = (signal?: AbortSignal) => createSupabaseExecutor({ rpc: (name: string, payload: Record<string, unknown>) => {
-      const request = client.schema("api").rpc(name, payload).setHeader("Authorization", `Bearer ${token}`);
-      return signal ? request.abortSignal(signal) : request;
-    } } as unknown as ReturnType<typeof createMobileClient>);
+    const bound = (signal?: AbortSignal): RpcExecutor => {
+      const base = createSupabaseExecutor({ rpc: (name: string, payload: Record<string, unknown>) => {
+        const request = client.schema("api").rpc(name, payload).setHeader("Authorization", `Bearer ${token}`);
+        return signal ? request.abortSignal(signal) : request;
+      } } as unknown as ReturnType<typeof createMobileClient>);
+      return async (name, payload, rpcTransport = "rpc") => {
+        try {
+          return await base(name, payload, rpcTransport);
+        } catch (error) {
+          throw normalizeDepartureTransportError(error);
+        }
+      };
+    };
     const me = await boundedCompletionRead(signal => bound(signal)("ui_me_v1", {}, "rpc"));
     const verified = completionScopeFromMe(me, expectedActor);
     if (!verified || (context !== null && verified.scope !== context.scope))
