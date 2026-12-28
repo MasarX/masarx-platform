@@ -185,7 +185,7 @@ export function MobileV2DriverSignupFlow(
 
   const handleCheckStatus = async () => {
     const token = signupResult?.applicationStatusToken;
-    if (!token || checkingStatus) return;
+    if (!token || checkingStatus || submitting) return;
     setCheckingStatus(true);
     setErrorMessage(null);
     try {
@@ -468,11 +468,11 @@ export function MobileV2DriverSignupFlow(
                   size="lg"
                   full
                   iconRight="refresh"
-                  disabled={checkingStatus}
+                  disabled={checkingStatus || submitting}
                   onPress={handleCheckStatus}
                   accessibilityLabel={copy.checkStatusA11y}
                 >
-                  {checkingStatus ? copy.checkingStatus : copy.checkStatus}
+                  {checkingStatus || submitting ? copy.checkingStatus : copy.checkStatus}
                 </FxButton>
               ) : null}
             </FxCol>

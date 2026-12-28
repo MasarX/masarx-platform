@@ -563,4 +563,34 @@ describe("MobileV2DriverSignupFlow localization (#302)", () => {
       expect(mockReadStatus).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-keep-429" }));
     },
   );
+
+  test("disables Check status while the initial post-signup status read is still in flight", async () => {
+    const copy = EN_STRINGS.driverSignupFlow;
+    mockSubmitSignup.mockResolvedValueOnce({
+      id: "REQ-INFLIGHT",
+      status: "pending",
+      deduped: false,
+      dedupeReason: "",
+      applicationStatusToken: "tok-inflight",
+    });
+
+    let resolveInitialRead: ((value: ReturnType<typeof buildStatus>) => void) | null = null;
+    mockReadStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitialRead = resolve;
+        }),
+    );
+
+    await completeSignupFlow("en-SA", false);
+    const checkBtn = screen.getByRole("button", { name: copy.checkStatusA11y }) as HTMLButtonElement;
+    expect(checkBtn.disabled).toBe(true);
+    fireEvent.click(checkBtn);
+    expect(mockReadStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveInitialRead?.(buildStatus({ status: "pending", applicationState: "pending_review" }));
+    });
+    expect((screen.getByRole("button", { name: copy.checkStatusA11y }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

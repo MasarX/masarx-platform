@@ -122,7 +122,7 @@ const stripCssCommentsOutsideStrings = (raw: string): string => {
     const ch = raw[i];
     if (quote) {
       out += ch;
-      if (ch === quote) quote = null;
+      if (ch === quote || ch === "\n" || ch === "\r" || ch === "\f") quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -162,9 +162,7 @@ const SVG_REJECTIONS = {
   },
 } as const;
 
-const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgRejection | null => {
-  const withoutControls = raw.replace(/[\x00-\x1f\x7f]/g, "");
-  const cleaned = isCssContext ? stripCssCommentsOutsideStrings(withoutControls) : withoutControls;
+const inspectSvgCssCandidate = (cleaned: string, isCssContext: boolean): SvgRejection | null => {
   if (isCssContext && cleaned.includes("\\")) return SVG_REJECTIONS.externalRef;
   if (/(?:expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:)/i.test(cleaned)) {
     return SVG_REJECTIONS.active;
@@ -183,6 +181,22 @@ const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgReject
     if (closeIdx === -1) return SVG_REJECTIONS.externalRef;
     const target = cleaned.slice(start, closeIdx).trim().replace(/^["']|["']$/g, "").trim();
     if (!target.startsWith("#")) return SVG_REJECTIONS.externalRef;
+  }
+  return null;
+};
+
+const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgRejection | null => {
+  const beforeComments = raw.replace(/[\x00-\x1f\x7f]/g, "");
+  const beforeErr = inspectSvgCssCandidate(beforeComments, isCssContext);
+  if (beforeErr || !isCssContext) return beforeErr;
+  const afterOutsideStrings = stripCssCommentsOutsideStrings(raw).replace(/[\x00-\x1f\x7f]/g, "");
+  if (afterOutsideStrings !== beforeComments) {
+    const err = inspectSvgCssCandidate(afterOutsideStrings, true);
+    if (err) return err;
+  }
+  const afterAllComments = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\x00-\x1f\x7f]/g, "");
+  if (afterAllComments !== beforeComments && afterAllComments !== afterOutsideStrings) {
+    return inspectSvgCssCandidate(afterAllComments, true);
   }
   return null;
 };

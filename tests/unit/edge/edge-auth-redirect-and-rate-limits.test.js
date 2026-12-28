@@ -387,6 +387,10 @@ describe('label-designer-assets active SVG refusal and attachment signed URLs', 
     ['26. CSS escape backslash in presentation fill attribute', '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="\\75rl(https://evil.example.test/p.svg#g)"/></svg>', 'svg_external_reference'],
     ['27. CSS comment marks inside string around external url', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url("https://evil.example.test/a/*") url("*/#ok")}</style></svg>', 'svg_external_reference'],
     ['28. unclosed url( at end of style block', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{background:url(https://evil.example.test/a</style></svg>', 'svg_external_reference'],
+    ['29. comment marks inside unquoted url(#...)', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(#ok/*);background:url(https://evil.example.test/a)/*)}</style></svg>', 'svg_external_reference'],
+    ['30. CSS string broken by a line break before external url', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{content:"\n/*";fill:url(https://evil.example.test/a);content:"*/"}</style></svg>', 'svg_external_reference'],
+    ['31. CSS string broken by a line break before comment-split url', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{content:"\n";fill:u/**/rl(https://evil.example.test/a)}</style></svg>', 'svg_external_reference'],
+    ['32. CSS string broken by a line break with comment hiding quote', '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{content:"\n/* "; */fill:u/**/rl(https://evil.example.test/a)}</style></svg>', 'svg_external_reference'],
   ])('refuses active/external SVG upload (%s) before storage', async (_label, svgText, expectedReason) => {
     const { handler, upload } = buildAssetHandler();
     const res = await uploadSvg(handler, svgText);
