@@ -1,11 +1,12 @@
 -- The finance and settings steps of a workflow use only records of the organization of their run.
--- Continues 20261227200200 with its helper workflow_run_record_id_v1:
+-- Continues 20261227206000 with its helper workflow_run_record_id_v1:
 --
---   * settlement_batch, finance_transfer, variance_gate and bank_statement_match find a settlement batch and a task only in
---     the organization of the run, and a new batch belongs to it. Any other id counts as missing;
---   * settings_apply finds the review and the settings version there. The approved review must be about that settings
---     version, and the person who approved it must not be the one who asked for the change, as in the review function. A
---     review from before reviews recorded their run still takes the version from the run.
+--   * settlement_batch, finance_transfer, variance_gate and bank_statement_match find a settlement batch, a task and a cash
+--     session only in the organization of the run, and a new batch belongs to it. Any other id counts as missing. The person
+--     named in the history of a batch belongs to it too, or to the platform;
+--   * settings_apply finds the review and the settings version there. The review must be the approval of exactly that
+--     settings version by a person who did not ask for the change. A setting that belongs to no organization, such as a
+--     platform default, needs two active people of the platform. The order check of 20261227193500 stays.
 --
 -- Bodies start from the live definitions. No signature, data or grant changes, so the prior release keeps working.
 BEGIN;
@@ -40,6 +41,9 @@ DECLARE
   v_cod_summary JSONB := NULL;
   v_summary_patch JSONB := '{}'::jsonb;
   v_resp workflow_handler_response;
+
+  v_run_org UUID := public.resolve_workflow_context_org_id(v_ctx, p_run.workflow_template_id);
+  v_session_id UUID;
 BEGIN
   IF v_action IS NULL THEN
     RAISE EXCEPTION 'settlement_batch: missing metadata.action (expected create|transition|attach_finance_event) (workflow_run_id=% step_id=%)', p_run.id, p_step.id;
@@ -82,12 +86,14 @@ BEGIN
     v_input := jsonb_set(v_input, '{settlement_batch_id}', to_jsonb(v_ctx->>'settlement_batch_id'), TRUE);
   END IF;
 
-  -- The batch, and the organization of a new one, are those of the run. A run of the platform may serve an organization.
-  v_input := (v_input - 'settlement_batch_id') || jsonb_strip_nulls(jsonb_build_object(
+  -- The batch, the organization of a new one, the cash session and the acting person are those of the run. A run of the
+  -- platform may serve an organization. A session of another organization counts as missing.
+  v_session_id := public.mapping_studio_try_uuid_v1(COALESCE(v_input->>'ops_session_id', v_input->>'session_id'));
+  v_input := (v_input - ARRAY['settlement_batch_id', 'ops_session_id', 'session_id', 'actor_user_id']) || jsonb_strip_nulls(jsonb_build_object(
     'settlement_batch_id', public.workflow_run_record_id_v1(p_run, 'public.settlement_batches', v_input->>'settlement_batch_id'),
-    'organization_id', COALESCE(
-      CASE WHEN v_ctx->>'organization_id' = '00000000-0000-0000-0000-000000000000' THEN NULLIF(v_input->>'organization_id', '') END,
-      public.resolve_workflow_context_org_id(v_ctx, p_run.workflow_template_id)::text)));
+    'organization_id', COALESCE(CASE WHEN v_run_org = '00000000-0000-0000-0000-000000000000' THEN public.mapping_studio_try_uuid_v1(v_input->>'organization_id') END, v_run_org),
+    'actor_user_id', public.workflow_run_record_id_v1(p_run, 'public.users', v_input->>'actor_user_id'),
+    'ops_session_id', CASE WHEN v_session_id IS NOT NULL THEN COALESCE(public.workflow_run_record_id_v1(p_run, 'public.ops_sessions', v_session_id::text), '00000000-0000-0000-0000-000000000000') END));
 
   IF v_action = 'create' THEN
     SELECT settlement_batch_id, settlement_event_id, created
@@ -1458,6 +1464,7 @@ DECLARE
     v_task public.manual_review_tasks%ROWTYPE;
     v_settings_version_id UUID;
     v_sv public.settings_versions%ROWTYPE;
+    v_run_org UUID := public.resolve_workflow_context_org_id(v_ctx, p_run.workflow_template_id);
 
     v_org UUID;
     v_now TIMESTAMPTZ := public.workflow_now();
@@ -1490,31 +1497,29 @@ BEGIN
         RETURN v_resp;
     END IF;
 
-    IF v_task.resource_type = 'settings_version' AND v_task.resource_id IS NOT NULL THEN
-      v_settings_version_id := v_task.resource_id;
-    ELSIF NOT COALESCE(v_task.metadata, '{}'::jsonb) ? 'workflow_run_id' THEN
-      v_settings_version_id := NULLIF(v_ctx->>'resource_id', '')::UUID;
-    ELSE
+    -- Only the approval of a settings change counts, and only for the change that the reviewer saw.
+    IF v_task.task_type IS DISTINCT FROM 'settings_approval' OR v_task.resource_type IS DISTINCT FROM 'settings_version' OR v_task.resource_id IS NULL THEN
       RAISE EXCEPTION 'settings_apply: manual review is not about a settings version' USING ERRCODE = '42501';
     END IF;
-
-    IF v_settings_version_id IS NULL THEN
-      RAISE EXCEPTION 'settings_apply: settings_version_id missing (manual_review_task_id=%)', v_task_id;
-    END IF;
+    v_settings_version_id := v_task.resource_id;
 
     SELECT *
       INTO v_sv
       FROM public.settings_versions sv
      WHERE sv.id = v_settings_version_id
-       AND (public.resolve_organization_id_for_scope_v1(sv.scope_type, sv.scope_id) = public.resolve_workflow_context_org_id(v_ctx, p_run.workflow_template_id)
-         OR v_ctx->>'organization_id' = '00000000-0000-0000-0000-000000000000')
+       AND (v_run_org = '00000000-0000-0000-0000-000000000000'
+         OR public.resolve_organization_id_for_scope_v1(sv.scope_type, sv.scope_id) = v_run_org
+         -- A setting without an organization, such as a platform default, is between two people of the platform.
+         OR public.resolve_organization_id_for_scope_v1(sv.scope_type, sv.scope_id) IS NULL
+           AND (SELECT count(*) FROM public.users u WHERE u.id IN (sv.requested_by, v_task.resolved_by)
+                 AND u.access_scope_type = 'platform' AND lower(COALESCE(NULLIF(btrim(u.status), ''), 'active')) = 'active') = 2)
      LIMIT 1;
 
     IF NOT FOUND THEN
       RAISE EXCEPTION 'settings_apply: settings_versions row not found for id=%', v_settings_version_id;
     END IF;
 
-    IF v_sv.requested_by = v_task.resolved_by THEN
+    IF v_task.resolved_by IS NULL OR v_sv.requested_by = v_task.resolved_by THEN
       RAISE EXCEPTION 'settings_apply: a settings change needs the approval of a second person' USING ERRCODE = '42501';
     END IF;
 
@@ -1555,6 +1560,18 @@ BEGIN
           'override_removed', TRUE
         ));
         v_resp.context_patch := jsonb_build_object('settings_applied', v_resp.operation_result || jsonb_build_object('applied_at', v_now));
+        RETURN v_resp;
+    END IF;
+
+    -- Two approved requests can be applied out of order. The older one must not undo the newer one.
+    IF public.settings_change_superseded_v1(v_sv) THEN
+        v_resp.status := 'failed';
+        v_resp.last_error := 'settings_apply: settings_change_superseded';
+        v_resp.operation_result := jsonb_build_object(
+          'manual_review_task_id', v_task_id,
+          'settings_version_id', v_settings_version_id,
+          'reason', 'settings_change_superseded'
+        );
         RETURN v_resp;
     END IF;
 
