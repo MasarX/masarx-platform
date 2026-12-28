@@ -23,7 +23,15 @@ export const readEnv = (primary, fallbacks = []) => {
   const getter = typeof globalThis.Deno?.env?.get === "function"
     ? (key) => globalThis.Deno.env.get(key)
     : () => "";
-  const keys = [primary, ...fallbacks];
+  // Production Edge deployments receive canonical EDGE_* addresses from the
+  // release secret file. Generic URL aliases are local/CI-only so a stale
+  // SUPABASE_URL or API_URL cannot silently retarget a production function.
+  const unsafeProductionAliases = new Set([
+    "SUPABASE_URL", "API_URL", "NEXT_PUBLIC_SUPABASE_URL", "VITE_SUPABASE_URL",
+  ]);
+  const keys = getter("EDGE_ENVIRONMENT") === "prod"
+    ? [primary, ...fallbacks.filter((key) => !unsafeProductionAliases.has(key))]
+    : [primary, ...fallbacks];
   for (const key of keys) {
     const value = sanitizeEnvValue(key, getter(key));
     if (value && value.length > 0) {

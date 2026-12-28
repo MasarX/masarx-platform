@@ -281,6 +281,7 @@ const SUPABASE_STORAGE_SERVICE_KEY = readEnv("LABEL_RENDERER_STORAGE_TOKEN", [
 const LEGACY_SUPABASE_SERVICE_ROLE_KEY = readEnv("SUPABASE_SERVICE_ROLE_KEY", ["SERVICE_ROLE_KEY"]);
 const SUPABASE_ANON_KEY = readEnv("EDGE_SUPABASE_ANON_KEY", ["SUPABASE_ANON_KEY"]);
 const EDGE_DB_JWT = readEnv("LABEL_RENDERER_DB_JWT", ["EDGE_DB_JWT"]);
+const EDGE_ENVIRONMENT = readEnv("EDGE_ENVIRONMENT");
 const EDGE_REQUIRE_DB_JWT = readEnv("EDGE_REQUIRE_DB_JWT", []) === "1";
 const LABEL_BUCKET = (readEnv("LABEL_RENDER_BUCKET", ["LABEL_RENDERER_BUCKET"]) || "labels").trim() || "labels";
 const ASSET_BUCKET =
@@ -437,6 +438,21 @@ const defaultLabelTypeForTargetType = (targetType: string | null): string => {
   if (!targetType) return "shipping";
   return TARGET_LABEL_DEFAULTS[targetType] ?? targetType;
 };
+
+const productionStartupProblems = EDGE_ENVIRONMENT === "prod"
+  ? [
+      !SUPABASE_URL ? "EDGE_SUPABASE_URL" : "",
+      !SUPABASE_ANON_KEY ? "SUPABASE_ANON_KEY" : "",
+      !EDGE_DB_JWT ? "LABEL_RENDERER_DB_JWT" : "",
+      !EDGE_REQUIRE_DB_JWT ? "EDGE_REQUIRE_DB_JWT=1" : "",
+      !STORAGE_AUTH_CANDIDATES.length ? "SUPABASE_SERVICE_ROLE_KEY or LABEL_RENDERER_STORAGE_TOKEN" : "",
+      !/^[a-f0-9]{64}$/.test(readEnv("LABEL_RENDERER_SIGNING_KEY")) ? "LABEL_RENDERER_SIGNING_KEY" : "",
+      !readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS") ? "LABEL_RENDERER_CORS_ALLOW_ORIGINS" : "",
+    ].filter(Boolean)
+  : [];
+if (productionStartupProblems.length) {
+  throw new Error(`[label-renderer] Invalid production configuration. Set ${productionStartupProblems.join(", ")}.`);
+}
 
 if (!SUPABASE_URL || (!SUPABASE_SERVICE_OR_EDGE_KEY && !(SUPABASE_ANON_KEY && EDGE_DB_JWT))) {
   logRenderer("error", "supabase_config_missing");

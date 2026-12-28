@@ -127,11 +127,17 @@ const releaseEnv = {
   NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
   CONSOLE_BASE_URL: site('console'),
   CONSOLE_V2_PROD_ORIGIN: site('console-v2'),
+  PORTAL_BASE_URL: site('portal'),
+  FIELDOPS_BASE_URL: site('fieldops'),
   CORS_ALLOW_ORIGIN: [site('console'), site('console-v2'), site('portal')].join(','),
   LANDING_SITE_URL: site('www'),
   LANDING_TURNSTILE_SITE_KEY: '0x4AAAAAAASynthetic',
 };
 const releaseEdge = {
+  EDGE_SUPABASE_URL: managedUrl(projectRef),
+  EDGE_PUBLIC_SUPABASE_URL: managedUrl(projectRef),
+  SUPABASE_ANON_KEY: 'sb_publishable_synthetic',
+  SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-role-key',
   EDGE_ENVIRONMENT: 'prod', EDGE_REQUIRE_DB_JWT: '1', EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0',
   EDGE_INTERNAL_CALLER_ROLES: 'edge_api_caller_role',
   API_CALLER_GUARDED_EGRESS_PROXY_URL: site('egress'),

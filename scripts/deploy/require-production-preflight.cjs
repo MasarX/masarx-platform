@@ -10,15 +10,20 @@ const turnstileTestKey = /^[123]x0{10,}[A-F]{2}$/;
 const splitList = value => String(value ?? '').split(',').map(entry => entry.trim()).filter(Boolean);
 
 // Settings the operator exports for the web, app and Landing surfaces.
-const requiredOrigins = ['CONSOLE_BASE_URL', 'CONSOLE_V2_PROD_ORIGIN', 'LANDING_SITE_URL', 'CORS_ALLOW_ORIGIN'];
+const requiredOrigins = [
+  'CONSOLE_BASE_URL', 'CONSOLE_V2_PROD_ORIGIN', 'PORTAL_BASE_URL', 'FIELDOPS_BASE_URL',
+  'LANDING_SITE_URL', 'CORS_ALLOW_ORIGIN',
+];
 
 // Function secrets in EDGE_SECRET_FILE. The names match the ones deploy.yml writes for DEV and staging.
 const edgeOrigins = [
-  'API_CALLER_GUARDED_EGRESS_PROXY_URL', 'API_GATEWAY_CORS_ALLOW_ORIGINS', 'CONSOLE_V2_ORIGIN',
+  'EDGE_SUPABASE_URL', 'EDGE_PUBLIC_SUPABASE_URL', 'API_CALLER_GUARDED_EGRESS_PROXY_URL',
+  'API_GATEWAY_CORS_ALLOW_ORIGINS', 'CONSOLE_V2_ORIGIN',
   'CONSOLE_WEBHOOK_TESTER_ORIGIN', 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_CORS_ALLOW_ORIGINS',
   'MARKETING_CORS_ALLOW_ORIGINS', 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS',
 ];
 const edgeRequired = [
+  'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
   'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
   'EDGE_INTERNAL_CALLER_ROLES', 'MARKETING_IP_HASH_SALT', 'MARKETING_TURNSTILE_SECRET_KEY',
 ];
@@ -62,6 +67,17 @@ function productionConfigProblems(env, edge, now = Date.now()) {
     problems.push(error.message.replace(/\.$/, ''));
   }
   for (const name of requiredOrigins) checkOrigins(name, env[name]);
+  if (edge) {
+    try {
+      validatePublicBuildConfig(edge, {
+        hosted: true,
+        urlName: 'EDGE_SUPABASE_URL',
+        keyName: 'SUPABASE_ANON_KEY',
+      });
+    } catch (error) {
+      problems.push(`Edge ${error.message.replace(/^Invalid public build configuration: /, '').replace(/\.$/, '')}`);
+    }
+  }
   if (!splitList(env.CORS_ALLOW_ORIGIN).includes(env.CONSOLE_V2_PROD_ORIGIN)) {
     problems.push('CORS_ALLOW_ORIGIN must include CONSOLE_V2_PROD_ORIGIN');
   }

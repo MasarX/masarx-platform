@@ -91,8 +91,10 @@ const nextConfig = {
 
 const wrappedConfig = withBundleAnalyzer(withNextIntl(nextConfig));
 module.exports = async (phase, context) => {
-  if (phase === PHASE_PRODUCTION_BUILD) {
-    validatePublicBuildConfig(process.env, { optionalUrls: ["NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL"] });
+  if (phase === PHASE_PRODUCTION_BUILD || phase === "phase-production-server") {
+    validatePublicBuildConfig(process.env, {
+      optionalUrls: ["NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL"],
+    });
   }
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     require("../../scripts/frontend/prepare-map-worker").prepareMapWorker(__dirname);

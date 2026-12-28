@@ -91,7 +91,9 @@ test.each(['console', 'portal'])('%s stops a production build that points at a l
   const build = run('phase-production-build');
   expect(build.stderr).toContain('NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTPS URL');
   expect(build.status).toBe(7);
-  expect(run('phase-production-server').status).toBe(0);
+  const server = run('phase-production-server');
+  expect(server.status).toBe(7);
+  expect(server.stderr).toContain('NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTPS URL');
 }, 30_000);
 
 test('Console V2 refuses builds that would ship demo data or no backend', () => {

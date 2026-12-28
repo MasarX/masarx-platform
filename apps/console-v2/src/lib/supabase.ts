@@ -37,6 +37,12 @@ export function getSupabaseClient(): ConsoleSupabaseClient | null {
   const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
   if (!url || !key) {
+    if (import.meta.env.PROD && import.meta.env.VITE_USE_SEED !== 'true') {
+      const missing = [!url ? 'VITE_SUPABASE_URL' : '', !key ? 'VITE_SUPABASE_ANON_KEY' : '']
+        .filter(Boolean)
+        .join(', ');
+      throw new Error(`Console V2 live configuration is incomplete. Set ${missing} and rebuild.`);
+    }
     cached = null;
     return null;
   }
