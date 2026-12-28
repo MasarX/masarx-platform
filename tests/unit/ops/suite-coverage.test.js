@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory,
+  assertMainWorkflowContract, coverageErrors, nightlyPlan, verifyNightlyPlan, verifyBrowserInventory,
 } = require('../../../scripts/ci-hosted/suite-coverage.cjs');
 
 const plan = nightlyPlan();
@@ -11,6 +11,15 @@ const producer = input => extended(input).steps.find(step => step.run?.includes(
 test('requires the scheduled, gated nightly jobs and both browser shards', () => {
   expect(() => verifyNightlyPlan(plan)).not.toThrow();
   expect(require('../../../config/ci/test-suite-quarantine.json')).toEqual([]);
+});
+
+test('requires full CI coverage and keeps main off pull_request triggers', () => {
+  const valid = { on: { push: {} }, jobs: { 'ci-gate': { env: { FULL_CI_REQUESTED: 'true' } } } };
+  expect(() => assertMainWorkflowContract(valid)).not.toThrow();
+  expect(() => assertMainWorkflowContract({ ...valid, on: { pull_request: {} } }))
+    .toThrow('main.yml must not define a pull_request trigger');
+  expect(() => assertMainWorkflowContract({ ...valid, jobs: { 'ci-gate': { env: { FULL_CI_REQUESTED: 'false' } } } }))
+    .toThrow('ci-gate must require FULL_CI_REQUESTED to be true');
 });
 
 test.each([
