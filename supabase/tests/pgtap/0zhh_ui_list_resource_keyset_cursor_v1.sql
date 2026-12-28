@@ -3,7 +3,7 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(38);
+SELECT plan(47);
 
 CREATE TEMP TABLE cursor_test_ids AS
 SELECT
@@ -41,7 +41,10 @@ CREATE TABLE public.ui_test_cursor_feed (
   id UUID PRIMARY KEY,
   organization_id UUID NOT NULL,
   created_at TIMESTAMPTZ,
-  label TEXT NOT NULL
+  label TEXT NOT NULL,
+  scalar_jsonb JSONB NOT NULL,
+  big_value BIGINT NOT NULL,
+  precise_value NUMERIC(40, 12) NOT NULL
 );
 
 ALTER TABLE public.ui_test_cursor_feed ENABLE ROW LEVEL SECURITY;
@@ -49,24 +52,24 @@ CREATE POLICY ui_test_cursor_feed_select ON public.ui_test_cursor_feed
   FOR SELECT USING (organization_id = public.current_user_org_id());
 
 -- Include two NULL created_at rows, a timestamp tie, and interleaved foreign-tenant rows.
-INSERT INTO public.ui_test_cursor_feed (id, organization_id, created_at, label)
-SELECT id, org_a, created_at, label
+INSERT INTO public.ui_test_cursor_feed (id, organization_id, created_at, label, scalar_jsonb, big_value, precise_value)
+SELECT id, org_a, created_at, label, scalar_jsonb, big_value, precise_value
   FROM cursor_test_ids,
   (VALUES
-    ('00000000-0000-0000-0000-000000000006'::uuid, NULL::timestamptz, 'a-null-hi'),
-    ('00000000-0000-0000-0000-000000000005'::uuid, NULL::timestamptz, 'a-null-lo'),
-    ('00000000-0000-0000-0000-000000000004'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-hi'),
-    ('00000000-0000-0000-0000-000000000003'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-lo'),
-    ('00000000-0000-0000-0000-000000000002'::uuid, '2026-12-27T11:00:00Z'::timestamptz, 'a-older-1'),
-    ('00000000-0000-0000-0000-000000000001'::uuid, '2026-12-27T10:00:00Z'::timestamptz, 'a-older-2')
-  ) AS rows(id, created_at, label)
+    ('00000000-0000-0000-0000-000000000006'::uuid, NULL::timestamptz, 'a-null-hi', '"zeta"'::jsonb, 9007199254740993126::bigint, 12345678901234567890.123456789012::numeric),
+    ('00000000-0000-0000-0000-000000000005'::uuid, NULL::timestamptz, 'a-null-lo', '"eta"'::jsonb, 9007199254740993125::bigint, 12345678901234567890.123456789011::numeric),
+    ('00000000-0000-0000-0000-000000000004'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-hi', '"gamma"'::jsonb, 9007199254740993124::bigint, 12345678901234567890.123456789010::numeric),
+    ('00000000-0000-0000-0000-000000000003'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-lo', '"beta"'::jsonb, 9007199254740993123::bigint, 12345678901234567890.123456789009::numeric),
+    ('00000000-0000-0000-0000-000000000002'::uuid, '2026-12-27T11:00:00Z'::timestamptz, 'a-older-1', '"alpha"'::jsonb, 9007199254740993122::bigint, 12345678901234567890.123456789008::numeric),
+    ('00000000-0000-0000-0000-000000000001'::uuid, '2026-12-27T10:00:00Z'::timestamptz, 'a-older-2', '"aardvark"'::jsonb, 9007199254740993121::bigint, 12345678901234567890.123456789007::numeric)
+  ) AS rows(id, created_at, label, scalar_jsonb, big_value, precise_value)
 UNION ALL
-SELECT id, org_b, created_at, label
+SELECT id, org_b, created_at, label, scalar_jsonb, big_value, precise_value
   FROM cursor_test_ids,
   (VALUES
-    ('00000000-0000-0000-0000-0000000000b2'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'b-secret-1'),
-    ('00000000-0000-0000-0000-0000000000b1'::uuid, '2026-12-27T10:30:00Z'::timestamptz, 'b-secret-2')
-  ) AS rows(id, created_at, label);
+    ('00000000-0000-0000-0000-0000000000b2'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'b-secret-1', '"foreign"'::jsonb, 1::bigint, 1::numeric),
+    ('00000000-0000-0000-0000-0000000000b1'::uuid, '2026-12-27T10:30:00Z'::timestamptz, 'b-secret-2', '"foreign-old"'::jsonb, 0::bigint, 0::numeric)
+  ) AS rows(id, created_at, label, scalar_jsonb, big_value, precise_value);
 
 CREATE VIEW public.ui_test_cursor_feed_v1 WITH (security_invoker = true) AS
 SELECT id, organization_id, created_at, label
@@ -112,6 +115,12 @@ DECLARE
   v_rep_all JSONB := '[]'::jsonb;
   v_unproj JSONB;
   v_tenant_b_page JSONB;
+  v_json1 JSONB;
+  v_json2 JSONB;
+  v_big1 JSONB;
+  v_big2 JSONB;
+  v_numeric1 JSONB;
+  v_numeric2 JSONB;
   v_cross_cursor JSONB;
   v_off INT;
 BEGIN
@@ -156,6 +165,36 @@ BEGIN
       'id_column', 'id',
       'scope_columns', jsonb_build_object('tenant', 'organization_id'),
       'default_sort', jsonb_build_object('column', 'created_at', 'direction', 'desc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_jsonb',
+      'label', 'UI JSONB scalar cursor feed',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'scalar_jsonb', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'scalar_jsonb', 'direction', 'asc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_bigint',
+      'label', 'UI bigint cursor feed',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'big_value', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'big_value', 'direction', 'desc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_numeric',
+      'label', 'UI numeric cursor feed',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'precise_value', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'precise_value', 'direction', 'desc'),
       'total_strategy', 'exact'
     ),
     jsonb_build_object(
@@ -277,12 +316,52 @@ BEGIN
   END LOOP;
   RETURN NEXT is(jsonb_array_length(v_rep_all), 12, 'repeated-id view OFFSET fallback reads all 12 rows without skipping');
 
-  -- 5. Unprojected default_sort column stays backward compatible without emitting bogus cursor
+  -- 5. JSONB scalar strings retain JSON quoting across cursor continuation.
+  v_json1 := public.ui_list_resource_v1(
+    'ui_test_cursor_jsonb', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'scalar_jsonb', 'direction', 'asc')
+  );
+  v_json2 := public.ui_list_resource_v1(
+    'ui_test_cursor_jsonb', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'scalar_jsonb', 'direction', 'asc', 'cursor', v_json1->'next_cursor')
+  );
+  RETURN NEXT is(v_json1->'items'->0->>'label', 'a-older-2', 'JSONB scalar cursor page starts at first scalar');
+  RETURN NEXT is(v_json1->'items'->1->>'label', 'a-older-1', 'JSONB scalar cursor page returns second scalar');
+  RETURN NEXT is(v_json2->'items'->0->>'label', 'a-tie-lo', 'JSONB scalar cursor continues after quoted string');
+  RETURN NEXT is(v_json2->'items'->1->>'label', 'a-tie-hi', 'JSONB scalar cursor continues without skipping');
+  RETURN NEXT ok(v_json1->'next_cursor'->'sort_value' = '"alpha"'::jsonb, 'JSONB cursor preserves quoted scalar sort_value');
+
+  -- 6. Bigint and numeric cursor values stay exact strings across a JavaScript round trip.
+  v_big1 := public.ui_list_resource_v1(
+    'ui_test_cursor_bigint', '{}'::jsonb, 1, 0,
+    jsonb_build_object('key', 'big_value', 'direction', 'desc')
+  );
+  v_big2 := public.ui_list_resource_v1(
+    'ui_test_cursor_bigint', '{}'::jsonb, 1, 0,
+    jsonb_build_object('key', 'big_value', 'direction', 'desc',
+      'cursor', jsonb_set(v_big1->'next_cursor', '{sort_value}', to_jsonb(v_big1->'next_cursor'->>'sort_value')))
+  );
+  RETURN NEXT is(v_big1->'next_cursor'->>'sort_value', '9007199254740993126', 'bigint cursor retains exact value as text');
+  RETURN NEXT is(v_big2->'items'->0->>'label', 'a-null-lo', 'bigint cursor continues after exact large value');
+
+  v_numeric1 := public.ui_list_resource_v1(
+    'ui_test_cursor_numeric', '{}'::jsonb, 1, 0,
+    jsonb_build_object('key', 'precise_value', 'direction', 'desc')
+  );
+  v_numeric2 := public.ui_list_resource_v1(
+    'ui_test_cursor_numeric', '{}'::jsonb, 1, 0,
+    jsonb_build_object('key', 'precise_value', 'direction', 'desc',
+      'cursor', jsonb_set(v_numeric1->'next_cursor', '{sort_value}', to_jsonb(v_numeric1->'next_cursor'->>'sort_value')))
+  );
+  RETURN NEXT is(v_numeric1->'next_cursor'->>'sort_value', '12345678901234567890.123456789012', 'numeric cursor retains exact value as text');
+  RETURN NEXT is(v_numeric2->'items'->0->>'label', 'a-null-lo', 'numeric cursor continues after exact high-precision value');
+
+  -- 7. Unprojected default_sort column stays backward compatible without emitting bogus cursor
   v_unproj := public.ui_list_resource_v1('ui_test_cursor_unprojected_sort', '{}'::jsonb, 2, 0, NULL);
   RETURN NEXT is(jsonb_array_length(v_unproj->'items'), 2, 'unprojected default_sort preserves legacy non-cursor page read');
   RETURN NEXT ok(v_unproj->'next_cursor' = 'null'::jsonb, 'unprojected default_sort suppresses next_cursor instead of emitting null sort_value');
 
-  -- 6. Tenant isolation with cross-tenant cursor
+  -- 8. Tenant isolation with cross-tenant cursor
   PERFORM pg_temp.act_as_cursor_actor(v_actor_b);
   v_tenant_b_page := public.ui_list_resource_v1(
     'ui_test_cursor_feed', '{}'::jsonb, 10, 0,
@@ -292,7 +371,7 @@ BEGIN
   RETURN NEXT is(v_tenant_b_page->'items'->0->>'label', 'b-secret-2', 'tenant B cursor read never leaks tenant A rows');
   PERFORM pg_temp.act_as_cursor_actor(v_actor_a);
 
-  -- 7. Fail-closed rejection paths
+  -- 9. Fail-closed rejection paths
   RETURN NEXT throws_ok(
     $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":"not-an-object"}'::jsonb)$q$,
     'P0001',
