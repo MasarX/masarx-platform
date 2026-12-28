@@ -164,7 +164,7 @@ jobs:
         run: npm run typecheck:frontend
 
       - name: Run selected pure in-memory unit tests
-        if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''
+        if: steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''
         shell: bash
         env:
           JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
@@ -184,7 +184,7 @@ jobs:
         run: npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/
 
       - name: Summarize skipped unit tests
-        if: steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')
+        if: steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests == ''
         run: |
           {
             echo '## Unit tests'

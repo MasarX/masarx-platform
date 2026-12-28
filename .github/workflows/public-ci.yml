@@ -51,7 +51,7 @@ env:
   CI: 'true'
   # The called workflow inherits the pull_request event context from ci-gate. Use the explicit
   # suite input to admit the database replay and pgTAP lanes instead of checking event_name.
-  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ (github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+  DATABASE_REPLAY_REQUESTED: &replay_requested ${{ ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay)) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
   ENV_FILE: /dev/null
   ENV_FILE_APPEND: '0'
   ENV_FILE_OVERRIDE: '0'
@@ -181,7 +181,9 @@ jobs:
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
           // A ci-gate-only PR rerun reuses the producer artifacts from the pinned PR attempt.
           // Full reruns and every non-gate producer retain the real GitHub attempt.
-          const run_attempt = pr && gate && /^[1-9]\d*$/.test(GATE_ATTEMPT || '') ? GATE_ATTEMPT : attempt;
+          const validAttempt = value => /^[1-9]\d*$/.test(value || '');
+          const run_attempt = pr && gate && validAttempt(GATE_ATTEMPT) && validAttempt(attempt) && BigInt(GATE_ATTEMPT) <= BigInt(attempt)
+            ? GATE_ATTEMPT : attempt;
           const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
             workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
           appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\nattempt=' + run_attempt + '\n');
@@ -304,7 +306,7 @@ jobs:
   database-replay-build:
     name: From-zero database build (replay benchmark)
     needs: [policy-base]
-    if: ${{ always() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') }}
+    if: ${{ always() && !cancelled() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay)) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((github.event_name == 'pull_request' && needs.policy-base.result == 'skipped') || (github.event_name != 'pull_request' && needs.policy-base.result == 'success')) }}
     env:
       LOAD_PERFORMANCE_REQUESTED: *full_ci
     runs-on: ubuntu-24.04
@@ -320,11 +322,12 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build, policy-base]
-    if: ${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') && needs.database-replay-build.result != 'failure' }}
+    if: ${{ always() && !cancelled() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && ((github.event_name == 'pull_request' && needs.policy-base.result == 'skipped') || (github.event_name != 'pull_request' && needs.policy-base.result == 'success')) && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 6 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     outputs:

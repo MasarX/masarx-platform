@@ -12,7 +12,7 @@ const CONFIG_ONLY_RE = /^(?:\.github\/workflows\/[^/]+\.ya?ml|\.github\/actions\
 const DOCUMENT_RE = /^docs\/|^[^/]+\.md$/;
 const BROWSER_HELPER_TEST_RE = /^tests\/unit\/e2e\//;
 // A source change that selects no pure unit test proves nothing, so it runs the full suite.
-const isSource = file => !isConfigOnly(file) && !file.startsWith('tests/');
+const isSource = file => !DOCUMENT_RE.test(file) && !isConfigOnly(file) && !file.startsWith('tests/');
 const isPureUnitTest = file => tia.UNIT_TEST_RE.test(file) && !BROWSER_HELPER_TEST_RE.test(file);
 const isConfigOnly = file => !FULL_SUITE_INPUT_RE.test(file) && (CONFIG_ONLY_RE.test(file) || isPureUnitTest(file));
 
@@ -45,6 +45,9 @@ function relatedTests(file, root, graph, listers) {
 }
 
 function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests: affected = '' }, { root = process.cwd() } = {}) {
+  // Toolchain and Jest configuration changes invalidate every selection mode. Fail closed before
+  // attempting document or source classification.
+  if (files.some(file => FULL_SUITE_INPUT_RE.test(file))) return { full: true, tests: [], unmatched: [] };
   // A full-mode source change with no affected-test list is an unsafe selector result. Force the
   // full pure suite before honoring the lane bit, so a malformed or stale selector cannot skip it.
   if (mode !== 'tia' && (files.length === 0 || files.some(isSource))) return { full: true, tests: [], unmatched: [] };
@@ -53,7 +56,9 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
   if (mode === 'tia' && files.some(isSource)) return { full: true, tests: [], unmatched: [] };
   const tests = new Set(unit === 'true' ? affected.split(',').filter(isPureUnitTest) : []);
   const unmatched = [];
-  const inputs = mode === 'tia' ? files.filter(file => DOCUMENT_RE.test(file)) : files;
+  const inputs = mode === 'tia'
+    ? files.filter(file => DOCUMENT_RE.test(file) || CONFIG_ONLY_RE.test(file) || isPureUnitTest(file))
+    : files;
   if (inputs.length) {
     const graph = tia.buildImportGraph(root);
     if (graph.incompleteGraph) return { full: true, tests: [], unmatched: [] };

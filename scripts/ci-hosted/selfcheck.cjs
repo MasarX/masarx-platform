@@ -638,7 +638,7 @@ for (const { job, output, legs } of Object.values(prLayout)) {
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
 // The dedicated gate is the sole pull-request workflow. Full CI remains reusable and is never a PR trigger.
-assert.equal(prAdmission.planned, 6);
+assert.equal(prAdmission.planned, 4);
 const ciGateWorkflow = readHostedWorkflow('./.github/workflows/ci-gate.yml');
 assert.deepEqual(workflowEvents(ciGateWorkflow.on), ['pull_request']);
 assert.deepEqual(ciGateWorkflow.permissions, { contents: 'read' });
@@ -689,12 +689,12 @@ assert.ok(changeSelection?.run.includes('fallback_tests='));
 assert.ok(changeSelection?.run.includes('tests/unit/ops/public-ci-workflow.test.js'));
 assert.ok(changeSelection?.run.includes("gate=$(printf 'unit_full=false\\nunit_tests=%s' \"$fallback_tests\")"));
 assert.ok(changeSelection?.run.includes("git ls-tree \"$base\" -- scripts/ci-hosted/gate-unit-tests.cjs"));
-assert.equal(selectedUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''");
+assert.equal(selectedUnit?.if, "steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''");
 assert.ok(selectedUnit?.run.includes('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath'));
 assert.equal(fullUnit?.if, "steps.changes.outputs.unit_full == 'true'");
 assert.equal(fullUnit?.run, 'npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
 const skippedUnit = ciGateSteps.find(step => step.name === 'Summarize skipped unit tests');
-assert.equal(skippedUnit?.if, "steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')");
+assert.equal(skippedUnit?.if, "steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests == ''");
 const databasePgtap = ciGateWorkflow.jobs['database-pgtap'];
 const ciGateChecks = ciGateWorkflow.jobs['ci-gate-checks'];
 assert.equal(ciGateChecks?.if, "\${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");

@@ -656,7 +656,8 @@ unzip() { printf 'unpacked\n'; }
         if (file === 'public-ci.yml' && (id === 'unit' || id === 'ui')) {
           expect(limit).toBe(fullWidth);
         } else {
-          expect(limit).toBe(`\${{ github.event_name == 'pull_request' && 1 || ${fullWidth} }}`);
+          const expectedPrLimit = file === 'public-ci.yml' && id === 'database-pgtap' ? 4 : 1;
+          expect(limit).toBe(`\${{ github.event_name == 'pull_request' && ${expectedPrLimit} || ${fullWidth} }}`);
         }
       }
     }
@@ -773,14 +774,14 @@ unzip() { printf 'unpacked\n'; }
       expect(result.status).toBe(7);
     }
 
-    function selected(job, event, { action, draft = false, replay = false, suites, replayResult = 'skipped', cancelled = false } = {}) {
+    function selected(job, event, { action, draft = false, replay = false, suites, replayResult = 'skipped', policyResult, cancelled = false } = {}) {
       const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
       return runInNewContext(expression, {
         github: { event_name: event, event: { action, pull_request: { draft } } },
         inputs: { reuse_database_replay: replay, suites },
         needs: {
           'database-replay-build': { result: replayResult },
-          'policy-base': { result: 'success' },
+          'policy-base': { result: policyResult ?? (event === 'pull_request' ? 'skipped' : 'success') },
         },
         cancelled: () => cancelled,
         always: () => true,
@@ -796,10 +797,17 @@ unzip() { printf 'unpacked\n'; }
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', { replay: true })).toBe(false);
     expect(selected(jobs['database-pgtap'], 'workflow_dispatch', { replayResult: 'failure' })).toBe(false);
+    expect(selected(jobs['database-replay-build'], 'workflow_dispatch', { replay: true, replayResult: 'skipped' })).toBe(true);
+    expect(selected(jobs['database-replay-build'], 'workflow_dispatch', { suites: 'pgtap', replayResult: 'skipped' })).toBe(true);
+    expect(selected(jobs['database-replay-build'], 'workflow_dispatch', { suites: 'pgtap', replayResult: 'skipped', policyResult: 'skipped' })).toBe(false);
     expect(selected(jobs['append-only'], 'pull_request', { draft: false })).toBe(true);
     expect(selected(jobs['append-only'], 'pull_request', { draft: true })).toBe(false);
     expect(selected(jobs['database-pgtap'], 'pull_request', { suites: 'pgtap', draft: false })).toBe(true);
     expect(selected(jobs['database-pgtap'], 'pull_request', { suites: 'pgtap', draft: true })).toBe(false);
+    expect(jobs['database-replay-build'].if).toContain("!github.event.pull_request.draft");
+    expect(jobs['database-pgtap'].if).toContain("!github.event.pull_request.draft");
+    expect(jobs['ci-gate'].steps.find(step => step.id === 'verdict-base').if)
+      .toContain("env.DRAFT_REQUEST != 'true'");
     expect(successfulJobGraph('pull_request', { suites: 'pgtap' }, true).jobs).toEqual(['ci-gate']);
   });
 
@@ -872,7 +880,6 @@ unzip() { printf 'unpacked\n'; }
     }
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
     expect(publicCiPrTypes).toEqual(readyTypes);
-    expect(workflowSource('public-ci.yml')).toContain('GITHUB_WORKFLOW_SHA');
   });
 
   test('parses workflow YAML and requires a step list for each runner job', () => {
@@ -1142,6 +1149,25 @@ unzip() { printf 'unpacked\n'; }
     expect(checks.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
     expect(checks.steps.find(step => step.name === 'Verify PR checkout matches the workflow commit').run)
       .toContain('GITHUB_WORKFLOW_SHA');
+    const verifyCheckout = checks.steps.find(step => step.name === 'Verify PR checkout matches the workflow commit').run;
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-checkout-'));
+    try {
+      const git = args => execFileSync('git', args, { cwd: fixture, encoding: 'utf8' }).trim();
+      git(['init', '--quiet']);
+      git(['config', 'user.name', 'CI fixture']);
+      git(['config', 'user.email', 'fixture@example.invalid']);
+      fs.writeFileSync(path.join(fixture, 'workflow.yml'), 'name: fixture\n');
+      git(['add', '--', 'workflow.yml']);
+      git(['commit', '--quiet', '-m', 'fixture']);
+      const sha = git(['rev-parse', 'HEAD']);
+      const runVerify = expected => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', verifyCheckout], {
+        cwd: fixture, encoding: 'utf8', env: { ...process.env, GITHUB_WORKFLOW_SHA: expected },
+      });
+      expect(runVerify(sha).status).toBe(0);
+      expect(runVerify('f'.repeat(40)).status).toBe(1);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
     expect(checks.name).toBe('ci-gate checks');
     expect(required.name).toBe('ci-gate');
     expect(required.needs).toEqual(['ci-gate-checks', 'database-pgtap']);
@@ -1282,7 +1308,7 @@ unzip() { printf 'unpacked\n'; }
       for (const unit_full of ['true', 'false']) {
         for (const unit_tests of ['', 'tests/unit/a.test.js']) {
           const outputs = { unit, unit_full, unit_tests };
-          const expected = unit_full === 'true' ? full : unit === 'false' ? skipped : unit_tests ? selected : skipped;
+          const expected = unit_full === 'true' ? full : unit_tests ? selected : skipped;
           expect([selected, full, skipped].filter(step => runs(step, outputs))).toEqual([expected]);
         }
       }
@@ -1403,7 +1429,9 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.on.workflow_call.inputs.reuse_database_replay).toMatchObject({ type: 'boolean', default: false });
     expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
     expect(coldBuild.if).toBe(coldBuildEvent);
-    expect(build.if).toBe(replayEvent);
+    expect(build.if).toContain("!cancelled()");
+    expect(build.if).toContain("needs.policy-base.result == 'success'");
+    expect(build.if).toContain("needs.policy-base.result == 'skipped'");
     expect(build.steps).toEqual(coldBuild.steps);
     expect(build.steps[0]).toEqual({
       name: 'Record database job start',
@@ -1415,6 +1443,7 @@ unzip() { printf 'unpacked\n'; }
     expect(PGTAP_SHARD_COUNT).toBe(6);
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));
     expect(shards.strategy['fail-fast']).toBe(false);
+    expect(shards.strategy['max-parallel']).toBe("${{ github.event_name == 'pull_request' && 4 || 6 }}");
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
     expect(shards.needs).toEqual(['database-replay-build', 'policy-base']);
     for (const job of [coldBuild, build, shards]) {

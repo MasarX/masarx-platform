@@ -112,12 +112,13 @@ const SHARED_REUSABLE_WEIGHTS = {
   'pr-hygiene.yml': { pull_request: 1, pull_request_target: 1, push: 1, schedule: 1 },
 };
 
-function calledMaxParallel(strategy, callInputs) {
+function calledMaxParallel(strategy, callInputs, event) {
   const limit = strategy?.['max-parallel'];
   if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) return limit;
   if (typeof limit !== 'string' || !callInputs) return null;
-  const match = /^\$\{\{ github\.workflow != '[^']+' && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
-  return match ? Number(match[1]) : null;
+  const match = /^\$\{\{ github\.(workflow != '[^']+'|event_name == '([a-z_]+)') && (\d+) \|\| (\d+) \}\}$/.exec(limit.trim());
+  if (!match) return null;
+  return match[2] === undefined || match[2] === event ? Number(match[3]) : Number(match[4]);
 }
 
 function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs) {
@@ -150,7 +151,7 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     if (Object.hasOwn(matrix ?? {}, 'include')) {
       throw new Error(`Cannot count hosted CI matrix for ${id}: include can add jobs`);
     }
-    const maxParallel = count === peakHostedJobs ? calledMaxParallel(job.strategy, callInputs) : null;
+    const maxParallel = count === peakHostedJobs ? calledMaxParallel(job.strategy, callInputs, event) : null;
     const legs = matrix === undefined ? 1 : Math.min(matrixAxisWidth(matrix, id, event), maxParallel ?? Infinity);
 
     if (job.uses) {
@@ -171,16 +172,18 @@ function jobWeights(jobs, event, readWorkflow, count, callInputs, dispatchInputs
     }
     const called = job.uses ? readWorkflow(job.uses) : null;
     const declaredInputs = called?.on.workflow_call?.inputs;
-    const literalInputs = called && declaredInputs
-      ? Object.fromEntries(Object.entries(declaredInputs).filter(([name]) =>
-        typeof job.with?.[name] === 'string' && !job.with[name].includes('${{'))
-        .map(([name]) => [name, job.with[name]]))
-      : {};
-    const suppliedInputs = called && declaredInputs && Object.keys(literalInputs).length
-      ? Object.fromEntries(Object.entries(declaredInputs).map(([name, definition]) => [name, {
-        ...definition,
-        default: literalInputs[name] ?? definition.default,
-      }]))
+    const literalInput = value => (typeof value === 'string' ? !value.includes('${{') :
+      typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)));
+    const suppliedInputs = called && declaredInputs
+      ? Object.fromEntries(Object.entries(declaredInputs).map(([name, definition]) => {
+        const supplied = job.with?.[name];
+        const dynamic = typeof supplied === 'string' && supplied.includes('${{');
+        return [name, { ...definition,
+          // Dynamic caller expressions are unknown at admission time. Do not silently fall back
+          // to a reusable workflow default when the caller supplies one.
+          default: literalInput(supplied) ? supplied : dynamic ? undefined : definition.default,
+        }];
+      }))
       : (declaredInputs ?? {});
     weights[id] = legs * (called
       ? count(called.jobs, event, readWorkflow, suppliedInputs)

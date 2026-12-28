@@ -13,14 +13,30 @@ const PGTAP_SHARD_COUNT = 6;
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
-  const expectedAttempt = env.GATE_ATTEMPT || env.GITHUB_RUN_ATTEMPT;
+  const validAttempt = value => /^[1-9]\d*$/.test(value || '');
+  const currentAttempt = env.GITHUB_RUN_ATTEMPT;
+  const requestedAttempt = env.GITHUB_EVENT_NAME === 'pull_request' ? env.GATE_ATTEMPT : undefined;
+  const expectedAttempt = validAttempt(requestedAttempt) && validAttempt(currentAttempt) && BigInt(requestedAttempt) <= BigInt(currentAttempt)
+    ? requestedAttempt : currentAttempt;
   const expectedHead = env.GITHUB_EVENT_NAME === 'pull_request' ? env.PR_HEAD : env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
-  const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
+  const matchesProvenance = (record, producer_job, leg = '') => {
+    const provenance = record?.provenance;
+    if (!provenance || typeof provenance !== 'object') return false;
+    const { run_attempt: actualAttempt, ...actualRest } = provenance;
+    const expectedRest = { ...context };
+    delete expectedRest.run_attempt;
+    return isDeepStrictEqual(actualRest, { ...expectedRest, producer_job, leg })
+      && validAttempt(actualAttempt) && validAttempt(expectedAttempt) && validAttempt(currentAttempt)
+      && BigInt(expectedAttempt) <= BigInt(actualAttempt) && BigInt(actualAttempt) <= BigInt(currentAttempt);
+  };
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
-    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === expectedAttempt
+    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID
+    && validAttempt(currentAttempt) && validAttempt(expectedAttempt) && validAttempt(context.run_attempt)
+    && BigInt(context.run_attempt) <= BigInt(expectedAttempt) && BigInt(expectedAttempt) <= BigInt(currentAttempt)
+    && context.run_attempt === expectedAttempt
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
-    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && context.head_sha === expectedHead
+    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && /^[a-f0-9]{40}$/.test(expectedHead || '') && context.head_sha === expectedHead
     && /^[a-f0-9]{40}$/.test(context.base_sha);
   if (env.DATABASE_PRESENT === 'false') return { ok: ok && !build && env.PGTAP_RESULT === 'success' && shards.length === 0, markdown: 'Database subject absent; pgTAP skipped by design.\n' };
   ok = ok && env.DATABASE_PRESENT === 'true' && env.PGTAP_RESULT === 'success'
@@ -110,16 +126,25 @@ function main() {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch (error) { errors.push(sanitize(error.message)); return undefined; }
   };
-  const suffix = `${process.env.GITHUB_RUN_ID}-${process.env.GATE_ATTEMPT || process.env.GITHUB_RUN_ATTEMPT}`;
+  const suffixAttempts = new Set();
+  const suffixCurrent = process.env.GITHUB_RUN_ATTEMPT;
+  const suffixRequested = process.env.GITHUB_EVENT_NAME === 'pull_request' ? process.env.GATE_ATTEMPT : undefined;
+  if (/^[1-9]\d*$/.test(suffixCurrent || '')) {
+    const lower = /^[1-9]\d*$/.test(suffixRequested || '') && BigInt(suffixRequested) <= BigInt(suffixCurrent)
+      ? BigInt(suffixRequested) : BigInt(suffixCurrent);
+    for (let attempt = lower; attempt <= BigInt(suffixCurrent); attempt += 1n) suffixAttempts.add(String(attempt));
+  }
   const reports = (dir, name) => {
     const files = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).filter(file => path.basename(file) === name) : [];
     return files.map(file => {
       const row = read(path.join(dir, file));
       const build = name === 'backend.json';
       const artifact = build ? 'backend-summary' : 'pgtap-summary-' + String(row?.shard).split('/')[0];
+      const rowAttempt = row?.provenance?.run_attempt;
       // download-artifact flattens a single match. Multiple matches must preserve the producer directory.
       const flat = build && files.length === 1 && file === name;
-      if (!flat && file !== path.join(artifact + '-' + suffix, name)) {
+      if (!/^[1-9]\d*$/.test(rowAttempt || '') || !suffixAttempts.has(rowAttempt) ||
+          (!flat && file !== path.join(artifact + '-' + process.env.GITHUB_RUN_ID + '-' + rowAttempt, name))) {
         errors.push(`Invalid report artifact: ${file}`);
         return undefined;
       }
