@@ -1236,9 +1236,16 @@ describe('CatalogModule (Phase C5 wiring)', () => {
           filter: { plugin_version_id: versionId },
         }),
       );
-      expect(consumeExternalIntakeSourceToken('api-gateway')).toMatchObject({
+      expect(
+        consumeExternalIntakeSourceToken('api-gateway', {
+          user_id: 'usr_admin_rashed',
+          organization_id: 'org_rashed',
+        }),
+      ).toMatchObject({
         token: 'ipt_api_runtime_source_token',
         source_id: sourceId,
+        user_id: 'usr_admin_rashed',
+        organization_id: 'org_rashed',
         source_name: 'api-runtime-source',
       });
     } finally {
@@ -1341,7 +1348,12 @@ describe('CatalogModule (Phase C5 wiring)', () => {
           },
         });
       });
-      expect(consumeExternalIntakeSourceToken('webhook-tester')).toBeNull();
+      expect(
+        consumeExternalIntakeSourceToken('webhook-tester', {
+          user_id: 'usr_admin_rashed',
+          organization_id: 'org_rashed',
+        }),
+      ).toBeNull();
     } finally {
       listSpy.mockRestore();
     }
@@ -1466,12 +1478,24 @@ describe('CatalogModule (Phase C5 wiring)', () => {
           source_id: 'whs_mixed_1',
         },
       });
-      expect(consumeExternalIntakeSourceToken('api-gateway')).toMatchObject({
+      expect(
+        consumeExternalIntakeSourceToken('api-gateway', {
+          user_id: 'usr_admin_rashed',
+          organization_id: 'org_rashed',
+        }),
+      ).toMatchObject({
         token: 'ipt_mixed_api_source_token',
         source_id: 'whs_mixed_1',
         source_name: 'mixed-webhook-source',
+        user_id: 'usr_admin_rashed',
+        organization_id: 'org_rashed',
       });
-      expect(consumeExternalIntakeSourceToken('webhook-tester')).toBeNull();
+      expect(
+        consumeExternalIntakeSourceToken('webhook-tester', {
+          user_id: 'usr_admin_rashed',
+          organization_id: 'org_rashed',
+        }),
+      ).toBeNull();
     } finally {
       listSpy.mockRestore();
     }
