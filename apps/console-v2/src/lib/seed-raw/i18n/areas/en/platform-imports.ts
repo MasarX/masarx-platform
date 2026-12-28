@@ -333,6 +333,13 @@ const messages = {
       part: 'Showing {shown} of {total}. Only the first rows can be read here.',
     },
     codes: {
+      problem: {
+        record_outside_organization: 'This value cannot be used in this import',
+      },
+      refusal: {
+        platformOnly: 'Only MasarX staff can import this kind of record. Choose another one.',
+        organizationOnly: 'This kind of record belongs to the whole organization. Choose the organization, not one client or sender.',
+      },
       kind: {
         shipments: 'Shipments',
         clients: 'Clients',
