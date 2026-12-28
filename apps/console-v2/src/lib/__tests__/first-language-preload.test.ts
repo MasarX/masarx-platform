@@ -29,31 +29,35 @@ function runPlugin(enFileName: string, arFileName: string) {
   };
 
   const rawGenerateBundle = plugin.generateBundle;
-  const generateBundle = (
-    typeof rawGenerateBundle === 'function' ? rawGenerateBundle : rawGenerateBundle?.handler
-  ) as unknown as (
+  const generateBundle = (typeof rawGenerateBundle === 'function'
+    ? rawGenerateBundle
+    : rawGenerateBundle?.handler) as unknown as (
     this: typeof ctx,
     options: unknown,
     bundle: Record<string, unknown>,
   ) => void;
 
-  generateBundle.call(ctx, {}, {
-    en: {
-      type: 'chunk',
-      facadeModuleId: '/repo/apps/console-v2/src/lib/i18n/messages-en.ts',
-      fileName: enFileName,
+  generateBundle.call(
+    ctx,
+    {},
+    {
+      en: {
+        type: 'chunk',
+        facadeModuleId: '/repo/apps/console-v2/src/lib/i18n/messages-en.ts',
+        fileName: enFileName,
+      },
+      ar: {
+        type: 'chunk',
+        facadeModuleId: '/repo/apps/console-v2/src/lib/i18n/messages-ar.ts',
+        fileName: arFileName,
+      },
     },
-    ar: {
-      type: 'chunk',
-      facadeModuleId: '/repo/apps/console-v2/src/lib/i18n/messages-ar.ts',
-      fileName: arFileName,
-    },
-  });
+  );
 
   const rawTransform = plugin.transformIndexHtml;
-  const transformHandler = (
-    typeof rawTransform === 'function' ? rawTransform : rawTransform?.handler
-  ) as unknown as () => HtmlTagDescriptor[] | undefined;
+  const transformHandler = (typeof rawTransform === 'function'
+    ? rawTransform
+    : rawTransform?.handler) as unknown as () => HtmlTagDescriptor[] | undefined;
 
   return {
     emitted,
