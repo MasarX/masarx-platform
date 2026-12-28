@@ -207,7 +207,11 @@ export function WorkflowRunTriggerComposer({
         notes: notes.trim() || null,
       });
     } catch (err) {
-      setError(isWorkflowPermissionError(err) ? t('runsModule.permissionMissing') : ((err as Error)?.message ?? t('workflowRunTriggerComposer.workflowTriggerCouldNot')));
+      setError(
+        isWorkflowPermissionError(err)
+          ? t('runsModule.permissionMissing')
+          : ((err as Error)?.message ?? t('workflowRunTriggerComposer.workflowTriggerCouldNot')),
+      );
       setSubmitting(false);
     }
   }
@@ -402,7 +406,11 @@ export function WorkflowScheduleComposer({
         notes: notes.trim() || null,
       });
     } catch (err) {
-      setError(isWorkflowPermissionError(err) ? t('runsModule.permissionMissing') : ((err as Error)?.message ?? t('workflowScheduleComposer.scheduleCouldNotBe')));
+      setError(
+        isWorkflowPermissionError(err)
+          ? t('runsModule.permissionMissing')
+          : ((err as Error)?.message ?? t('workflowScheduleComposer.scheduleCouldNotBe')),
+      );
       setSubmitting(false);
     }
   }

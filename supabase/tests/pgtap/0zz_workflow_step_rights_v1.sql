@@ -58,7 +58,9 @@ CREATE FUNCTION pg_temp.activate(p_workflow UUID) RETURNS TEXT LANGUAGE sql AS $
 CREATE FUNCTION pg_temp.outcome(p_run UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_temp.act(NULL);
-  PERFORM public.progress_workflow_run_until_wait_v1(p_run, '{}'::jsonb, 2000, 5);
+  FOR i IN 1..5 LOOP
+    EXIT WHEN public.progress_workflow_run(p_run)->>'status' = 'failed';
+  END LOOP;
   RETURN (SELECT concat_ws(' ', workflow_status, failure_reason) FROM public.workflow_runs WHERE id = p_run);
 END;
 $$;
