@@ -87,8 +87,10 @@ export function sourceOptions(t: Translate): Array<{ value: string; label: strin
 /** The server refuses a table in English only; the reader gets the same sentence in the app language. */
 export function importErrorText(error: unknown, t: Translate): string {
   const message = error instanceof Error ? error.message : String(error ?? '');
-  if (/only platform staff can import it/i.test(message)) return t('platformImports.codes.refusal.platformOnly');
-  if (/it belongs to the whole organization/i.test(message)) return t('platformImports.codes.refusal.organizationOnly');
+  if (/only platform staff can import it/i.test(message))
+    return t('platformImports.codes.refusal.platformOnly');
+  if (/it belongs to the whole organization/i.test(message))
+    return t('platformImports.codes.refusal.organizationOnly');
   return message;
 }
 
