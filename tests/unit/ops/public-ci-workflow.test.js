@@ -988,6 +988,7 @@ unzip() { printf 'unpacked\n'; }
       'ci-gate.yml/ci-gate/Require append-only migrations with protected-base guard': [
         'git show "$base:$path" > "$guard_dir/$file"',
         'node "$guard_dir/base-guard.cjs" migrations.cjs "$base"',
+        'node "$guard_dir/base-guard.cjs" install-policy.cjs',
       ],
       'ci-gate.yml/ci-gate/changes': [
         'git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"',
@@ -1090,6 +1091,26 @@ unzip() { printf 'unpacked\n'; }
     expect(checkoutStep.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
     expect(checkoutStep.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
     expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
+  });
+
+  test('validates protected install policy and dependency severity before PR workspace execution', () => {
+    const steps = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps;
+    const guard = steps.find(step => step.name === 'Require append-only migrations with protected-base guard');
+    const review = steps.find(step => step.name === 'Review dependency changes');
+    const workspace = steps.find(step => step.uses === './.github/actions/ci-workspace-dependencies');
+    expect(guard.run).toContain('install-policy.cjs');
+    expect(review).toEqual({
+      name: 'Review dependency changes',
+      'timeout-minutes': 1,
+      uses: 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec',
+      with: {
+        'fail-on-severity': 'high',
+        'base-ref': '${{ github.event.pull_request.base.sha }}',
+        'head-ref': '${{ github.event.pull_request.head.sha }}',
+      },
+    });
+    expect(steps.indexOf(guard)).toBeLessThan(steps.indexOf(review));
+    expect(steps.indexOf(review)).toBeLessThan(steps.indexOf(workspace));
   });
 
   test('runs either the selected or the full pure unit suite in the PR gate, or reports the skip', () => {

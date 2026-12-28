@@ -650,6 +650,17 @@ const ciGateSteps = ciGateWorkflow.jobs['ci-gate'].steps;
 const migrationGuard = ciGateSteps.find(step => step.name === 'Require append-only migrations with protected-base guard');
 assert.ok(migrationGuard?.run.includes('git show "$base:$path" > "$guard_dir/$file"'));
 assert.ok(migrationGuard?.run.includes('node "$guard_dir/base-guard.cjs" migrations.cjs "$base"'));
+assert.ok(migrationGuard?.run.includes('node "$guard_dir/base-guard.cjs" install-policy.cjs'));
+const dependencyReview = ciGateSteps.find(step => step.name === 'Review dependency changes');
+assert.equal(dependencyReview?.uses, 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec');
+assert.equal(dependencyReview?.if, undefined);
+assert.deepEqual(dependencyReview?.with, {
+  'fail-on-severity': 'high',
+  'base-ref': '${{ github.event.pull_request.base.sha }}',
+  'head-ref': '${{ github.event.pull_request.head.sha }}',
+});
+assert.ok(ciGateSteps.indexOf(dependencyReview) > ciGateSteps.indexOf(migrationGuard));
+assert.ok(ciGateSteps.indexOf(dependencyReview) < ciGateSteps.findIndex(step => step.uses === './.github/actions/ci-workspace-dependencies'));
 const changeSelection = ciGateSteps.find(step => step.id === 'changes');
 const selectedUnit = ciGateSteps.find(step => step.name === 'Run selected pure in-memory unit tests');
 const fullUnit = ciGateSteps.find(step => step.name === 'Run full pure in-memory unit suite');

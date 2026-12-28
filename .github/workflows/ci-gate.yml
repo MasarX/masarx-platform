@@ -40,7 +40,7 @@ jobs:
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
           guard_dir="$RUNNER_TEMP/ci-gate-guards/scripts/ci-hosted"
           mkdir -p "$guard_dir"
-          for file in base-guard.cjs target-policy.cjs migrations.cjs migration-functions.cjs sql-lexer.cjs; do
+          for file in base-guard.cjs target-policy.cjs migrations.cjs migration-functions.cjs sql-lexer.cjs install-policy.cjs; do
             path="scripts/ci-hosted/$file"
             [[ "$(git ls-tree "$base" -- "$path")" == '100644 blob '* ]] || {
               echo "::error::Missing protected-base migration guard $path"
@@ -50,6 +50,19 @@ jobs:
             [[ -s "$guard_dir/$file" ]]
           done
           node "$guard_dir/base-guard.cjs" migrations.cjs "$base"
+          # Validate every PR-controlled workflow/helper installer with the protected base policy
+          # before setup-node, the workspace action, or any helper can execute PR code.
+          node "$guard_dir/base-guard.cjs" install-policy.cjs
+
+      - name: Review dependency changes
+        timeout-minutes: 1
+        # Keep this in the required consolidated PR gate so database PRs that
+        # call public-ci.yml with suites=pgtap still receive dependency review.
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.0 (Node24)
+        with:
+          fail-on-severity: high
+          base-ref: ${{ github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Set up the locked Node.js toolchain
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node24)
