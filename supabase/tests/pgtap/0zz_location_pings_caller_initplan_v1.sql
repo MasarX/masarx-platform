@@ -17,7 +17,7 @@ INSERT INTO public.users(id, organization_id, email, full_name, user_type, statu
   SELECT driver, org, driver || '@example.invalid', 'Driver', 'driver', 'active', 'tenant' FROM ids
   UNION ALL SELECT peer, org, peer || '@example.invalid', 'Peer', 'driver', 'active', 'tenant' FROM ids
   UNION ALL SELECT outsider, other_org, outsider || '@example.invalid', 'Outsider', 'driver', 'active', 'tenant' FROM ids
-  UNION ALL SELECT platform, org, platform || '@example.invalid', 'Platform', 'platform_admin', 'active', 'platform' FROM ids;
+  UNION ALL SELECT platform, org, platform || '@example.invalid', 'Platform', 'super_admin', 'active', 'platform' FROM ids;
 
 -- 'mismatch' names the driver as actor inside another organization; 'unowned' has no actor.
 INSERT INTO public.location_pings(organization_id, actor_user_id, coordinates, captured_at, metadata)
