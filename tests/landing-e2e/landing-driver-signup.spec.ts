@@ -430,6 +430,37 @@ for (const locale of ["en", "ar"]) {
       await expect(form).toBeHidden();
       expect(requests).toBe(0);
     });
+    test("429 during receipt check keeps retry key and shows wait guidance", async ({ page }) => {
+      const requests: any[] = [];
+      await page.route("**" + DOCUMENTS_ENDPOINT, async route => {
+        requests.push(route.request().postDataJSON());
+        await routePayload(
+          requests.length === 1 ? { ok: false, error: { code: "rate_limited" } } : documentReceipt,
+          requests.length === 1 ? 429 : 200,
+        )(route);
+      });
+      await openDocumentReturn(page, locale, routePayload({
+        ...documentStatus, document_return_attempt: { state: "reserved", retry_key: DOCUMENT_RETRY },
+      }, 200));
+      const form = page.locator("[data-driver-documents-form]");
+      await form.locator('button[type="submit"]').click();
+      await expect.poll(() => requests.length).toBe(1);
+      await expect(form.locator("[data-driver-documents-status]")).toContainText(
+        locale === "ar" ? "لا يزال التحقق من الإيصال جاريًا" : "still being checked",
+      );
+      await expect(form.locator('input[type="file"]')).toBeDisabled();
+      await form.locator('button[type="submit"]').click();
+      await expect(form).toBeHidden();
+      expect(requests[1]).toMatchObject({ mode: "readback", retry_key: DOCUMENT_RETRY });
+    });
+    test("429 on status lookup shows wait guidance in " + locale, async ({ page }) => {
+      await openDocumentReturn(page, locale);
+      await mockDriverStatusEndpoint(page, routePayload({ ok: false, error: { code: "rate_limited" } }, 429));
+      await page.locator('[data-driver-status-form] button[type="submit"]').click();
+      await expect(page.locator("[data-driver-status-lookup]")).toContainText(
+        locale === "ar" ? "يرجى الانتظار قليلًا" : "Please wait",
+      );
+    });
     test("status failure clears stale requested-document controls", async ({ page }) => {
       await openDocumentReturn(page, locale);
       await mockDriverStatusEndpoint(page, routePayload({ status: "pending" }, 200));

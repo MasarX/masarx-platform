@@ -54,9 +54,55 @@ const DEFAULT_EXPIRES_SECONDS = Number.parseInt(
   readEnv("LABEL_DOWNLOAD_EXPIRES_SECONDS", ["LABEL_SIGNED_URL_EXPIRES_SECONDS"]),
   10,
 );
+const WORKFLOW_OUTPUT_ALLOWED_ORIGINS = readEnv("UI_RESOURCE_DOWNLOAD_ALLOWED_ORIGINS", [
+  "UI_TRUSTED_EXTERNAL_DATA_ORIGINS",
+]);
 
 const publicStorageUrl = (signedUrl: string) =>
   projectSignedStorageUrlForResponse(signedUrl, SUPABASE_URL, PUBLIC_SUPABASE_URL);
+
+const extractHttpsOrigin = (value: string, strictOriginOnly = false): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed || (strictOriginOnly && /[\s*]/.test(trimmed))) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    if (strictOriginOnly && ((parsed.pathname !== "/" && parsed.pathname !== "") || parsed.search || parsed.hash)) {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+};
+
+const allowedWorkflowOutputOrigins = (): Set<string> => {
+  const origins = new Set<string>();
+  const internalOrigin = extractHttpsOrigin(SUPABASE_URL);
+  if (internalOrigin) origins.add(internalOrigin);
+  const publicOrigin = extractHttpsOrigin(PUBLIC_SUPABASE_URL);
+  if (publicOrigin) origins.add(publicOrigin);
+  for (const entry of WORKFLOW_OUTPUT_ALLOWED_ORIGINS.split(",")) {
+    const normalized = extractHttpsOrigin(entry, true);
+    if (normalized) origins.add(normalized);
+  }
+  return origins;
+};
+
+const resolveAllowedWorkflowOutputUrl = (rawUrl: string): string | null => {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\x00-\x1f\x7f\s]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    if (!allowedWorkflowOutputOrigins().has(parsed.origin.toLowerCase())) return null;
+    return extractHttpsOrigin(PUBLIC_SUPABASE_URL)
+      ? publicStorageUrl(parsed.toString())
+      : parsed.toString();
+  } catch {
+    return null;
+  }
+};
 
 const parsePositiveInt = (value: number, fallback: number) => {
   if (!Number.isFinite(value) || value <= 0) return fallback;
@@ -172,8 +218,12 @@ Deno.serve(async (req: Request) => {
     const statusRecord = asRecord(status as WorkflowOutputStatus);
     const readyUrl = getString(statusRecord?.output_url);
     if (readyUrl) {
+      const trustedReadyUrl = resolveAllowedWorkflowOutputUrl(readyUrl);
+      if (!trustedReadyUrl) {
+        return withCorsJson(403, { error: "Workflow output URL is not allowed." }, corsHeaders);
+      }
       return withCorsJson(200, {
-        url: readyUrl,
+        url: trustedReadyUrl,
         expires_at:
           typeof statusRecord?.status_checked_at === "string"
             ? statusRecord.status_checked_at

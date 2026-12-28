@@ -9,14 +9,17 @@ const compiled = ts.transpileModule(fs.readFileSync(path.join(functionsRoot, 'us
 }).outputText;
 
 const target = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
-const redirect = 'https://console.example.test/auth/callback';
+const consoleOrigin = 'https://console.example.test';
+const redirect = `${consoleOrigin}/auth/callback`;
 const env = {
   EDGE_SUPABASE_URL: 'https://db.example.test',
   EDGE_SUPABASE_ANON_KEY: 'synthetic-anon',
   EDGE_SUPABASE_SERVICE_ROLE_KEY: 'synthetic.service.key',
+  CONSOLE_V2_ORIGIN: consoleOrigin,
 };
 
-function load({ requestError = null, sendError = null, sendThrows = false, completeError = null } = {}) {
+function load({ requestError = null, sendError = null, sendThrows = false, completeError = null, envOverrides = {} } = {}) {
+  const effectiveEnv = { ...env, ...envOverrides };
   const calls = [];
   let handler;
   const createClient = (_url, key, config) => {
@@ -44,7 +47,7 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
       logStructured: () => {},
       extractToken: (req) => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
       parseRequestBody: async (req) => ({ json: await req.json() }),
-      readEnv: (key) => env[key] || '',
+      readEnv: (key) => effectiveEnv[key] || '',
     };
     if (specifier === './_shared/tenant_signup.ts') return {
       normalizeHostedRedirectUrl: (value) => (value.startsWith('https://') ? value : ''),
@@ -108,11 +111,22 @@ describe('user-password-reset', () => {
   test.each([
     [{ ...valid, target_user_id: 'x' }, 400, 'target_user_id_required'],
     [{ ...valid, reason: ' ' }, 400, 'reason_required'],
-    [{ ...valid, redirect_to: 'http://console.example.test/auth/callback' }, 400, 'invalid_redirect_to'],
-    [{ ...valid, redirect_to: 'https://console.example.test/elsewhere' }, 400, 'invalid_redirect_to'],
   ])('refuses invalid input before any call (%j)', async (body, status, code) => {
     const app = load();
     expect(await app.send(body)).toEqual({ status, body: { ok: false, error: { code } } });
+    expect(app.calls).toEqual([]);
+  });
+
+  test('ignores caller redirect_to and pins redirect to CONSOLE_V2_ORIGIN', async () => {
+    const app = load();
+    const result = await app.send({ ...valid, redirect_to: 'https://attacker.example/auth/callback' });
+    expect(result.status).toBe(200);
+    expect(app.calls[1]).toEqual(['service', 'email', 'person@example.test', { redirectTo: redirect }]);
+  });
+
+  test.each(['', 'http://console.example.test'])('fails closed when CONSOLE_V2_ORIGIN is invalid (%j)', async (originValue) => {
+    const app = load({ envOverrides: { CONSOLE_V2_ORIGIN: originValue } });
+    expect(await app.send(valid)).toEqual({ status: 503, body: { ok: false, error: { code: 'password_reset_configuration_unavailable' } } });
     expect(app.calls).toEqual([]);
   });
 

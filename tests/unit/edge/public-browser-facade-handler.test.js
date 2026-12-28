@@ -40,7 +40,7 @@ function loadHandler(name, { env = {}, createResult = {}, approvalResult = {}, p
     if (name === 'tenant_signup_request_create_v1') return { data: { ok: true, id: ID, ...createResult }, error: null };
     if (name === 'tenant_signup_review_apply_v1') return { data: { ok: true, status: 'approved', ...approvalResult }, error: null };
     if (['marketplace_participant_request_create_v1', 'marketplace_application_status_by_token_v1',
-      'public_tracking_session_v1', 'public_tracking_lookup_v1'].includes(name)) {
+      'driver_application_rate_limit_v1', 'public_tracking_session_v1', 'public_tracking_lookup_v1'].includes(name)) {
       return { data: { ok: true, id: ID, status: 'pending' }, error: null };
     }
     throw new Error('Unexpected RPC: ' + name);
@@ -221,7 +221,7 @@ describe('driver status sanitized failure diagnostics', () => {
     [{data:{ok:false,error:{code:'request_not_found'}},error:null},404,'result_contract','unclassified','object',false,false],
   ])('classifies failure without disclosing RPC data (case %#)', async (rpcResult,status,category,code,shape,ok,allowed) => {
     const app=loadHandler('driver-application-status');
-    app.serviceClient.rpc=async()=>rpcResult;
+    app.serviceClient.rpc=async(name)=>name==='driver_application_rate_limit_v1'?{data:{ok:true},error:null}:rpcResult;
     const response=await app.handler(request('driver-application-status'));
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ok:false,error:{code:status===404?'request_not_found':'request_failed'}});

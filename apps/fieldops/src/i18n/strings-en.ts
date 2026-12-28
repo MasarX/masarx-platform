@@ -3455,6 +3455,7 @@ export const EN_STRINGS = {
   driverSignupFlow: {
     submitFailed: "Could not confirm your application. Check your connection and try again.",
     statusFailed: "Could not load your application status. Try again.",
+    statusRateLimited: "Too many requests. Wait a moment and try again.",
     backToSignIn: "Back to sign in",
     backToMobileNumberA11y: "Back to mobile number",
     applicationSentTitle: "Application sent",
