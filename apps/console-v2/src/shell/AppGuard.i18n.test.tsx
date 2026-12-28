@@ -29,10 +29,21 @@ describe('fallback views in Arabic', () => {
     expect(document.documentElement.dir).toBe('rtl');
   });
 
-  it('renders the route error fallback from the Arabic catalog', () => {
-    renderWithProviders(<RouteError error={null} reset={() => {}} />, { locale: 'ar' });
+  it('renders the route error fallback from the Arabic catalog without leaking raw error messages', () => {
+    const correlationId = '550e8400-e29b-41d4-a716-446655440627';
+    const routeErr = Object.assign(
+      new Error('SQL failure Bearer secret-token-999 for customer@example.test'),
+      { correlation_id: correlationId },
+    );
+    const { container } = renderWithProviders(<RouteError error={routeErr} reset={() => {}} />, { locale: 'ar' });
+    const wrapper = container.querySelector('.page');
+    expect(wrapper).toHaveAttribute('dir', 'rtl');
+    expect(wrapper).toHaveAttribute('lang', 'ar');
     expect(screen.getByRole('heading', { name: ar.route.errorTitle })).toBeInTheDocument();
-    expect(screen.getByText(ar.route.errorHint)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(ar.route.errorHint))).toBeInTheDocument();
+    expect(screen.getByText(correlationId).tagName).toBe('BDI');
+    expect(container.textContent).not.toContain('secret-token-999');
+    expect(container.textContent).not.toContain('customer@example.test');
     expect(screen.getByRole('button', { name: ar.common.retry })).toBeInTheDocument();
   });
 });
