@@ -1,3 +1,6 @@
+import { redactOutboxErrorText } from "@masarx/mobile-core";
+import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
+
 type JsonRecord = Record<string, unknown>;
 
 export type MobileUiEventLogResult = {
@@ -29,20 +32,21 @@ export function normalizeMobileUiEvent(input: JsonRecord): JsonRecord | null {
   const eventType = coerceText(input.type) ?? coerceText(input.event_type);
   if (!eventType) return null;
 
-  const meta = {
+  const meta = sanitizeMobileLogRecord({
     ...asRecord(input.meta),
     ...asRecord(input.metadata),
-  };
+  }, { depth: 3 });
   const capturedAt = coerceText(input.captured_at);
   if (capturedAt && !("captured_at" in meta)) {
     meta.captured_at = capturedAt;
   }
+  const rawMessage = coerceText(input.message);
 
   return {
     type: eventType,
     context: coerceText(input.context) ?? undefined,
     name: coerceText(input.name) ?? undefined,
-    message: coerceText(input.message) ?? undefined,
+    message: rawMessage ? redactOutboxErrorText(rawMessage) : undefined,
     digest: coerceText(input.digest) ?? undefined,
     meta,
   };

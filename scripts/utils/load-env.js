@@ -49,8 +49,9 @@ function loadConfiguredEnvFile(filePath, { override = false } = {}) {
  *   5. config/env/.env
  *   6. .env in repo root
  *   7. A cloud example file as a test-only fallback
+ * With `localFiles: false`, only steps 1 and 2 apply.
  */
-function loadEnv() {
+function loadEnv({ localFiles = true } = {}) {
   const repoRoot = process.cwd();
   const envDir = path.join(repoRoot, 'config', 'env');
   const cloudFile = path.join(envDir, '.env.cloud');
@@ -77,7 +78,7 @@ function loadEnv() {
           return;
         }
       } else {
-        console.warn(`[load-env] Explicit ENV_FILE not found at ${resolved}, falling back.`);
+        console.warn(`[load-env] Explicit ENV_FILE not found at ${resolved}${localFiles ? ', falling back' : ''}.`);
         if (path.basename(resolved) === '.env.cloud') {
           exampleFile = `${resolved}.example`;
         }
@@ -86,6 +87,8 @@ function loadEnv() {
       console.warn(`[load-env] Failed to load explicit ENV_FILE=${explicitFile}: ${error.message}`);
     }
   }
+
+  if (!localFiles) return;
 
   const candidates = [
     cloudFile,

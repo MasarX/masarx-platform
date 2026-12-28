@@ -5,6 +5,7 @@ const {
   loadFieldopsReleaseContract,
   resolveFieldopsAppSlug,
 } = require("../../scripts/ops/fieldops-release-contract");
+const { isHostedRelease, validatePublicBuildConfig } = require("../../scripts/ops/vercel/validate-build");
 
 loadPublicEnv({ appDir: __dirname });
 
@@ -151,6 +152,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const supabaseUrl = resolveSupabaseUrl({ buildProfile, isEasBuild });
   const allowLocalCleartext = !isEasBuild && !buildProfile && isLocalHttpUrl(supabaseUrl);
   const supabaseAnonKey = resolveSupabaseAnonKey();
+  // Development builds may use a local backend. An EAS build without a profile counts as a release.
+  validatePublicBuildConfig(
+    { ...process.env, NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: supabaseAnonKey },
+    {
+      hosted: isHostedRelease(process.env) || (requireNativeIds && buildProfile !== "development"),
+      optionalUrls: ["EXPO_PUBLIC_DRIVER_SIGNUP_URL", "NEXT_PUBLIC_DRIVER_SIGNUP_URL"],
+    }
+  );
 
   const updates = updatesUrl
     ? {
