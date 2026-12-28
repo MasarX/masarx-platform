@@ -6,6 +6,7 @@
 // resolves the severities registry from `mobile_damage_severity_policy`.
 
 import * as React from "react";
+import { deleteTemporaryCameraPhoto } from "./mobile-camera-cleanup";
 import {
   Pressable,
   Text as NativeText,
@@ -196,6 +197,7 @@ export function MobileV2DamageHoldSheet(
       setCameraError(copy.cameraNotReady);
       return;
     }
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       const photo = await camera.takePictureAsync({
         quality: 0.55,
@@ -203,6 +205,7 @@ export function MobileV2DamageHoldSheet(
         base64: true,
         skipProcessing: true,
       }) as Record<string, unknown>;
+      capturedPhoto = photo;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         throw new Error(copy.captureNoData);
@@ -216,6 +219,10 @@ export function MobileV2DamageHoldSheet(
     } catch (error) {
       // Catalog copy only: native camera errors are English device text.
       setCameraError(error instanceof Error && error.message === copy.captureNoData ? copy.captureNoData : copy.captureFailed);
+    } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
     }
   }, [busy, copy, props]);
 

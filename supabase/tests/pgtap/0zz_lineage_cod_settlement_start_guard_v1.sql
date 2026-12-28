@@ -13,7 +13,7 @@ DECLARE
   client uuid:=gen_random_uuid(); actor uuid:=gen_random_uuid(); client_actor uuid:=gen_random_uuid(); tenant_no_finance uuid:=gen_random_uuid();
   driver uuid:=gen_random_uuid(); other_driver uuid:=gen_random_uuid();
   template uuid; clone uuid; first_run uuid; ui_run uuid; retry_run uuid; terminal_run uuid; batch uuid;
-  result jsonb; progress jsonb; input jsonb; normalized jsonb; window_start timestamptz:=now()-interval '8 hours'; window_end timestamptz:=now();
+  result jsonb; progress jsonb; input jsonb; normalized jsonb; client_has_finance_role boolean; window_start timestamptz:=now()-interval '8 hours'; window_end timestamptz:=now();
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
   INSERT INTO public.organizations(id,name,slug) VALUES
@@ -155,11 +155,23 @@ BEGIN
   INSERT INTO public.rbac_user_role_assignments(organization_id,user_id,role_id,assigned_by_user_id,metadata)
   SELECT org,client_actor,r.id,actor,'{"source":"lineage_cod_scope_pgtap"}'::jsonb
   FROM public.rbac_roles r WHERE r.organization_id=org AND r.key='finance';
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.rbac_user_role_assignments ura
+    JOIN public.rbac_roles r ON r.id = ura.role_id
+    WHERE ura.organization_id = org
+      AND ura.user_id = client_actor
+      AND ura.revoked_at IS NULL
+      AND r.key = 'finance'
+  ) INTO client_has_finance_role;
   PERFORM set_config('request.jwt.claim.sub',client_actor::text,TRUE);
   PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',client_actor,'role','authenticated')::text,TRUE);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  RETURN NEXT ok(public.user_has_permission_v1('finance.write',org) AND public.current_user_scope_type()='client',
-    'finance.write by itself does not widen a client actor to tenant scope');
+  RETURN NEXT ok(
+    client_has_finance_role
+    AND NOT public.user_has_permission_v1('finance.write',org)
+    AND public.current_user_scope_type()='client',
+    'finance role assignment exists but does not widen a client actor to tenant scope');
   RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L::uuid,%L::jsonb,TRUE)',template,input),
     '42501','ui_start_workflow_run_v1 workflow_step_not_allowed: a client or sender cannot use the step finance_transfer',
     'client scope stays denied before duplicate discovery even with finance.write');

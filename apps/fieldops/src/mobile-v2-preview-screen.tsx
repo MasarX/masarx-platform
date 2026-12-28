@@ -70,6 +70,7 @@ import {
   shouldSyncMobilePushToken,
   useMobilePushTokenLifecycle,
 } from "./mobile-push-registration";
+import { flushPendingPushTokenClear, rememberStoredPushToken } from "./mobile-sign-out";
 import { signOutMobileV2, type MobileV2LocalStores } from "./mobile-v2-sign-out";
 import {
   MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
@@ -9194,6 +9195,12 @@ function MobileV2NativeShellBody(props: {
           ? ((Constants as unknown as { deviceName: string }).deviceName.trim() || null)
           : null;
       const normalizedPushToken = normalizePushToken(input.pushToken);
+      // Flush any offline-sign-out push-token clear BEFORE registering this session's device.
+      await flushPendingPushTokenClear(storage, async (fn, args) =>
+        await (rpcCtx.supabase as unknown as {
+          rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{ error?: unknown }>;
+        }).rpc(fn, args),
+      ).catch(() => undefined);
       const { data, error } = await (rpcCtx.supabase as unknown as {
         rpc: (
           name: string,
@@ -9230,6 +9237,8 @@ function MobileV2NativeShellBody(props: {
         await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
       }
       if (normalizedPushToken !== null) {
+        // Persist the push token only after the server accepted this registration.
+        await rememberStoredPushToken(storage, normalizedPushToken).catch(() => undefined);
         syncedPushTokenRef.current = normalizedPushToken;
         failedPushTokenRef.current = null;
         const activePushPolicy = mobilePushPolicyRef.current;
@@ -9263,6 +9272,14 @@ function MobileV2NativeShellBody(props: {
       storage,
     ],
   );
+
+  React.useEffect(() => {
+    if (!connectivity.online || rpcCtx.supabase === null) return;
+    const supabase = rpcCtx.supabase as unknown as {
+      rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{ error?: unknown }>;
+    };
+    void flushPendingPushTokenClear(storage, async (fn, args) => await supabase.rpc(fn, args)).catch(() => undefined);
+  }, [connectivity.online, rpcCtx.supabase, storage]);
 
   React.useEffect(() => {
     if (rpcCtx.supabase === null) return;
@@ -9358,6 +9375,10 @@ function MobileV2NativeShellBody(props: {
     if (client === null) throw new Error("Sign out needs a live session");
     await signOutMobileV2({
       auth: client.auth,
+      rpc: async (fn, args) =>
+        await (client as unknown as {
+          rpc: (name: string, params: Record<string, unknown>) => PromiseLike<{ error?: unknown }>;
+        }).rpc(fn, args),
       stores: localStores,
       storage,
       shellQueryClient: queryClient,

@@ -7,6 +7,7 @@ import { Pressable, Text as NativeText, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
 import type { FieldOpsStrings } from "./i18n";
+import { deleteTemporaryCameraPhoto } from "./mobile-camera-cleanup";
 import { FxIcon } from "./mobile-v2-icon";
 import type { MobileV2IncidentPhotoCapture } from "./mobile-v2-incident-evidence";
 import { FxButton, FxCol, FxRow } from "./mobile-v2-primitives";
@@ -71,6 +72,7 @@ export function MobileV2IncidentCameraCapture(
       setCameraError(copy.cameraNotReady);
       return;
     }
+    let capturedPhoto: Record<string, unknown> | null = null;
     try {
       const photo = (await camera.takePictureAsync({
         quality: 0.55,
@@ -78,6 +80,7 @@ export function MobileV2IncidentCameraCapture(
         base64: true,
         skipProcessing: true,
       })) as Record<string, unknown>;
+      capturedPhoto = photo;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
         throw new Error(copy.captureNoData);
@@ -96,6 +99,10 @@ export function MobileV2IncidentCameraCapture(
           ? copy.captureNoData
           : copy.captureFailed,
       );
+    } finally {
+      if (capturedPhoto) {
+        void deleteTemporaryCameraPhoto(capturedPhoto);
+      }
     }
   }, [copy.cameraNotReady, copy.captureFailed, copy.captureNoData, props]);
 
