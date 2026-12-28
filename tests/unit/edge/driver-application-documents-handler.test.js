@@ -14,6 +14,7 @@ function load(name, scenario = {}) {
   let handler;
   const rpc = async (name, args) => {
     calls.push([name, args]);
+    if (name === 'driver_application_rate_limit_v1') return { data: { ok: true }, error: null };
     if (scenario.rpc) { const result = await scenario.rpc(name, args); if (result !== undefined) return result; }
     if (name === 'driver_application_document_reserve_v1') {
       manifest = args.p_documents.map((d, i) => ({ ...d, storage_bucket: 'fieldops-evidence', storage_key: 'driver-applications/request/' + ATTEMPT + '/' + i }));
@@ -29,7 +30,7 @@ function load(name, scenario = {}) {
     upload: async (key, bytes, options) => { calls.push(['upload', { bucket, key, bytes, options }]); return scenario.upload ? scenario.upload(key, calls) : { data: { path: key } }; },
     remove: async keys => { calls.push(['remove', keys]); return scenario.remove ? scenario.remove(keys) : { data: keys }; },
   }) } };
-  const env = { EDGE_SUPABASE_URL: 'https://db.example.test', EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture', DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: ORIGIN, ...scenario.env };
+  const env = { EDGE_SUPABASE_URL: 'https://db.example.test', EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture', DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: ORIGIN, DRIVER_SIGNUP_IP_HASH_SALT: 'fixture-driver-salt', ...scenario.env };
   const root = path.resolve('supabase/functions');
   const sandbox = vm.createContext({ Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, crypto: webcrypto, atob, btoa, setTimeout, clearTimeout,
     Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn; } } });
@@ -46,7 +47,7 @@ function load(name, scenario = {}) {
   }
   moduleAt(path.join(root, name, 'index.ts'));
   return { calls, send: payload => handler(new Request('https://edge.example.test/functions/v1/' + name, {
-    method: 'POST', headers: { origin: scenario.origin || ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    method: 'POST', headers: { origin: scenario.origin || ORIGIN, 'content-type': 'application/json', 'x-real-ip': '203.0.113.4' }, body: JSON.stringify(payload),
   })) };
 }
 const payload = () => ({ token: ID, retry_key: RETRY, documents: [{ type: 'license', file_name: 'license.json', content_type: 'application/json', text: '{"reference":"owned"}' }] });
