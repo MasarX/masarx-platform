@@ -1,9 +1,10 @@
 -- An account that is limited to a client or sender changes nothing at the level of its whole organization.
 --
 -- Roles are given to a person, not to a level, so a client account can hold a permission such as settings.write. That
--- permission also counted when a function asked for it at organization level. The three functions that answer "may this
--- person do this here" now ask capability_level_in_reach_v1() too: for a client or sender account, only permissions to
--- read (.read and .download) count at organization level. That covers every function that asks for a permission there.
+-- permission also counted when a function asked for it at organization level. The capability evaluators changed here
+-- ask capability_level_in_reach_v1() too: for a client or sender account, only permissions to read (.read and
+-- .download) count at organization level. Organization-only callers that omit an explicit scope keep their existing
+-- behavior and require separate guards.
 -- Reads stay as they are, because clients and senders inherit what their organization decides.
 --
 -- The three functions that change settings also accept system.write at the caller's own level, so they check the level of
@@ -725,6 +726,709 @@ BEGIN
   );
 
   RETURN NEXT;
+END;
+$function$;
+
+
+-- Organization-level writes must be granted at the organization or global level.
+CREATE OR REPLACE FUNCTION public.user_can_write()
+RETURNS boolean
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+  SELECT CASE
+    WHEN public.current_user_scope_type() = 'platform'
+      THEN public.user_has_capability_v1('system.write', 'global', NULL)
+    ELSE public.user_has_capability_v1('system.write', 'tenant', public.current_user_org_id())
+  END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.user_capability_eval_for_user_v1(p_target_user_id uuid, p_capability_key text, p_scope_type text DEFAULT NULL::text, p_scope_id uuid DEFAULT NULL::uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_actor_id UUID;
+  v_target RECORD;
+  v_scope_type TEXT;
+  v_scope_id UUID;
+  v_policy JSONB;
+  v_row RECORD;
+  v_allowed BOOLEAN := FALSE;
+  v_reason TEXT := 'no_policy';
+  v_roles TEXT[] := ARRAY[]::TEXT[];
+  v_caps TEXT[] := ARRAY[]::TEXT[];
+BEGIN
+  SELECT auth.uid() INTO v_actor_id;
+  IF v_actor_id IS NULL THEN
+    RETURN jsonb_build_object(
+      'allowed', false,
+      'reason', 'unauthenticated',
+      'capability_key', p_capability_key,
+      'role_keys', ARRAY[]::TEXT[],
+      'granted_capabilities', ARRAY[]::TEXT[]
+    );
+  END IF;
+
+  IF p_target_user_id IS NULL THEN
+    RAISE EXCEPTION 'user_capability_eval_for_user_v1 requires target_user_id'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF p_capability_key IS NULL OR btrim(p_capability_key) = '' THEN
+    RAISE EXCEPTION 'user_capability_eval_for_user_v1 requires capability_key'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT u.id,
+         u.organization_id,
+         u.user_type,
+         u.access_scope_type,
+         u.access_scope_id
+    INTO v_target
+    FROM public.users u
+   WHERE u.id = p_target_user_id
+     AND (public.is_platform_user() OR public.request_role_is_service_v1()
+       OR u.organization_id = public.current_user_org_id());
+
+  IF v_target.id IS NULL THEN
+    RAISE EXCEPTION 'target user not found'
+      USING ERRCODE = 'P0002';
+  END IF;
+
+  v_scope_type := lower(COALESCE(NULLIF(p_scope_type, ''), NULLIF(v_target.access_scope_type, ''), 'global'));
+  IF v_scope_type = 'platform' THEN
+    v_scope_type := 'global';
+  ELSIF v_scope_type = 'organization' THEN
+    v_scope_type := 'tenant';
+  END IF;
+
+  v_scope_id := p_scope_id;
+  IF v_scope_type = 'global' THEN
+    v_scope_id := NULL;
+  ELSIF v_scope_id IS NULL AND v_scope_type = 'tenant' THEN
+    v_scope_id := v_target.organization_id;
+  ELSIF v_scope_id IS NULL AND v_scope_type = COALESCE(NULLIF(v_target.access_scope_type, ''), v_scope_type) THEN
+    v_scope_id := v_target.access_scope_id;
+  END IF;
+
+  IF v_scope_type = 'tenant'
+     AND v_scope_id IS NOT NULL
+     AND v_target.organization_id IS DISTINCT FROM v_scope_id THEN
+    RAISE EXCEPTION 'target user outside requested tenant scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_capability_v1('users.read', v_scope_type, v_scope_id);
+  PERFORM public.assert_capability_v1('access_policy.read', v_scope_type, v_scope_id);
+
+  SELECT * INTO v_row
+    FROM public.resolve_access_control_policy_v1(v_scope_type, v_scope_id, FALSE)
+    LIMIT 1;
+
+  v_policy := v_row.policy;
+
+  IF v_policy IS NOT NULL THEN
+    SELECT allowed, reason, role_keys, capability_keys
+      INTO v_allowed, v_reason, v_roles, v_caps
+      FROM public.access_eval_capability_v1(
+        v_policy,
+        p_capability_key,
+        v_scope_type,
+        v_scope_id,
+        p_target_user_id,
+        v_target.user_type
+      );
+  END IF;
+
+  IF v_allowed
+     AND v_scope_type = 'tenant'
+     AND NOT (p_capability_key LIKE '%.read' OR p_capability_key LIKE '%.download')
+     AND COALESCE(v_target.access_scope_type NOT IN ('platform', 'tenant'), TRUE) THEN
+    v_allowed := FALSE;
+    v_reason := 'level_out_of_reach';
+  END IF;
+
+  RETURN jsonb_build_object(
+    'allowed', COALESCE(v_allowed, FALSE),
+    'reason', COALESCE(v_reason, 'unknown'),
+    'capability_key', p_capability_key,
+    'scope_type', v_scope_type,
+    'scope_id', v_scope_id,
+    'target_user_id', p_target_user_id,
+    'role_keys', COALESCE(v_roles, ARRAY[]::TEXT[]),
+    'granted_capabilities', COALESCE(v_caps, ARRAY[]::TEXT[]),
+    'policy_source', jsonb_strip_nulls(jsonb_build_object(
+      'settings_id', v_row.settings_id,
+      'settings_version_id', v_row.settings_version_id,
+      'policy_scope_type', v_row.scope_type,
+      'policy_scope_id', v_row.scope_id,
+      'scope_path', v_row.scope_path
+    ))
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.user_granted_capabilities_v1(p_capability_keys text[], p_scope_type text, p_scope_id uuid)
+ RETURNS text[]
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_user_type TEXT;
+  v_scope_type TEXT := lower(COALESCE(NULLIF(p_scope_type, ''), public.current_user_scope_type(), 'global'));
+  v_scope_id UUID := COALESCE(p_scope_id, public.current_user_scope_id());
+  v_policy JSONB;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RETURN ARRAY[]::text[];
+  END IF;
+
+  IF v_scope_type = 'platform' THEN
+    v_scope_type := 'global';
+    v_scope_id := NULL;
+  ELSIF v_scope_type = 'organization' THEN
+    v_scope_type := 'tenant';
+  END IF;
+
+  SELECT user_type INTO v_user_type
+    FROM public.users
+   WHERE id = v_user_id;
+
+  v_policy := public.access_decision_policy_v1(v_scope_type, v_scope_id);
+  IF v_policy IS NULL THEN
+    RETURN ARRAY[]::text[];
+  END IF;
+
+  RETURN ARRAY(
+    SELECT requested.key
+      FROM unnest(p_capability_keys) AS requested(key)
+     CROSS JOIN LATERAL public.access_eval_capability_v1(
+       v_policy, requested.key, v_scope_type, v_scope_id, v_user_id, v_user_type
+     ) AS decision
+     WHERE decision.allowed
+       AND public.capability_level_in_reach_v1(requested.key, v_scope_type)
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.user_has_permission_v1(
+  p_permission_key TEXT,
+  p_organization_id UUID DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_perm TEXT := lower(NULLIF(btrim(COALESCE(p_permission_key, '')), ''));
+  v_org UUID := COALESCE(p_organization_id, public.current_user_org_id());
+  v_user UUID := auth.uid();
+
+  v_claims JSONB := NULL;
+  v_role TEXT := NULL;
+
+  v_exists BOOLEAN := FALSE;
+BEGIN
+  BEGIN
+    v_claims := current_setting('request.jwt.claims', true)::jsonb;
+  EXCEPTION
+    WHEN others THEN
+      v_claims := NULL;
+  END;
+  v_role := NULLIF(btrim(COALESCE(v_claims->>'role', '')), '');
+
+  -- service_role bypass (required for workflows/RPCs).
+  IF v_role IS NOT DISTINCT FROM 'service_role' THEN
+    RETURN TRUE;
+  END IF;
+
+  -- Platform users are trusted for cross-org support tooling.
+  IF COALESCE(public.is_platform_user(), FALSE) IS TRUE THEN
+    RETURN TRUE;
+  END IF;
+
+  IF NOT public.capability_level_in_reach_v1(v_perm, 'tenant') THEN
+    RETURN FALSE;
+  END IF;
+
+  IF v_perm IS NULL OR v_user IS NULL OR v_org IS NULL THEN
+    RETURN FALSE;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.rbac_user_role_assignments ura
+    JOIN public.rbac_roles r ON r.id = ura.role_id
+    JOIN public.rbac_role_permissions rp ON rp.role_id = r.id
+    JOIN public.lookup_values lv ON lv.id = rp.permission_id
+    JOIN public.lookup_definitions ld ON ld.id = lv.lookup_definition_id
+    WHERE ura.organization_id = v_org
+      AND ura.user_id = v_user
+      AND ura.revoked_at IS NULL
+      AND r.is_active = TRUE
+      AND rp.organization_id = v_org
+      AND ld.category = 'rbac_permission'
+      AND lv.value = v_perm
+  )
+  INTO v_exists;
+
+  RETURN v_exists;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.request_label_reprint(p_label_id uuid, p_reprint_reason text, p_actor_id uuid DEFAULT NULL::uuid, p_requested_source text DEFAULT 'reprint'::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+    v_label RECORD;
+    v_template_snapshot JSONB;
+    v_template_version INTEGER;
+    v_template_id UUID;
+    v_retry JSONB;
+    v_max_attempts INTEGER;
+    v_job_id UUID;
+    v_context JSONB;
+    v_workflow_run_id UUID;
+    v_workflow_run_step_id UUID;
+    v_created_wrapper BOOLEAN := FALSE;
+    v_reprint_reason TEXT := NULLIF(btrim(COALESCE(p_reprint_reason, '')), '');
+    v_source_label_version_id UUID := NULL;
+    v_source_label_version_number INTEGER := NULL;
+    v_claims JSONB := NULLIF(COALESCE(current_setting('request.jwt.claims', true), ''), '')::jsonb;
+    v_claim_role TEXT := COALESCE(
+      lower(NULLIF(btrim(COALESCE(auth.jwt() ->> 'role', '')), '')),
+      lower(NULLIF(btrim(COALESCE(current_setting('request.jwt.claim.role', true), '')), '')),
+      lower(NULLIF(btrim(COALESCE(v_claims ->> 'role', '')), ''))
+    );
+    v_sql_role TEXT := NULLIF(lower(NULLIF(btrim(COALESCE(current_setting('role', true), '')), '')), 'none');
+    v_has_jwt_context BOOLEAN := v_claim_role IS NOT NULL
+      OR COALESCE(v_claims, '{}'::jsonb) <> '{}'::jsonb
+      OR NULLIF(btrim(COALESCE(current_setting('request.jwt.claim.sub', true), '')), '') IS NOT NULL;
+    v_is_privileged BOOLEAN := CASE
+      WHEN v_has_jwt_context THEN COALESCE(v_claim_role IN ('service_role'), FALSE)
+      ELSE COALESCE(COALESCE(v_sql_role, lower(session_user)) IN ('service_role'), FALSE)
+        OR (session_user IN ('postgres', 'supabase_admin')
+          AND (v_sql_role IS NULL OR v_sql_role = lower(session_user)))
+    END;
+BEGIN
+    SELECT
+        l.*,
+        s.organization_id,
+        s.client_id,
+        s.sender_id,
+        sb.id AS matched_box_id
+    INTO v_label
+    FROM public.labels l
+    JOIN public.shipments s ON s.id = l.shipment_id
+    LEFT JOIN public.shipment_boxes sb ON sb.barcode = l.barcode
+    WHERE l.id = p_label_id;
+
+    IF NOT FOUND THEN
+        RETURN public.request_label_artifact_reprint_v1(
+            p_label_id, p_reprint_reason, p_actor_id, p_requested_source, v_is_privileged
+        );
+    END IF;
+
+    IF NOT v_is_privileged THEN
+        IF current_user_org_id() IS NULL OR current_user_org_id() <> v_label.organization_id THEN
+            RAISE EXCEPTION 'Access denied for label %', p_label_id;
+        END IF;
+        IF NOT public.user_has_capability_v1(
+             'labels.reprint',
+             CASE WHEN public.current_user_scope_type() IN ('client', 'sender')
+               THEN public.current_user_scope_type() ELSE 'tenant' END,
+             CASE WHEN public.current_user_scope_type() IN ('client', 'sender')
+               THEN public.current_user_scope_id() ELSE v_label.organization_id END
+           )
+           OR (CASE public.current_user_scope_type()
+             WHEN 'client' THEN v_label.client_id IS DISTINCT FROM public.current_user_client_id()
+             WHEN 'sender' THEN v_label.sender_id IS DISTINCT FROM public.current_user_sender_id()
+             ELSE FALSE
+           END) THEN
+            RAISE EXCEPTION 'Access denied for label %', p_label_id USING ERRCODE = '42501';
+        END IF;
+        p_actor_id := auth.uid();
+    END IF;
+
+    SELECT label_version_id, version_number
+    INTO v_source_label_version_id, v_source_label_version_number
+    FROM public.ensure_label_active_version_v1(v_label.id, v_label.shipment_id);
+
+    v_template_snapshot := COALESCE(v_label.metadata -> 'template', '{}'::jsonb);
+
+    IF jsonb_typeof(v_template_snapshot) IS DISTINCT FROM 'object'
+        OR v_template_snapshot = '{}'::jsonb THEN
+        SELECT
+            rt.template_snapshot,
+            rt.template_version,
+            rt.template_id,
+            rt.max_attempts,
+            rt.retry_backoff
+        INTO v_template_snapshot,
+             v_template_version,
+             v_template_id,
+             v_max_attempts,
+             v_retry
+        FROM public.resolve_label_template(
+            v_label.organization_id,
+            v_label.client_id,
+            v_label.sender_id,
+            v_label.label_type
+        ) AS rt
+        LIMIT 1;
+    ELSE
+        v_template_version := COALESCE((v_template_snapshot ->> 'template_version')::INTEGER, 1);
+        v_template_id := COALESCE(v_label.layout_template_id, (v_template_snapshot ->> 'template_id')::UUID);
+        v_retry := COALESCE(v_template_snapshot -> 'label_config' -> 'retry_backoff_seconds', '[]'::jsonb);
+        v_max_attempts := COALESCE((v_template_snapshot -> 'label_config' ->> 'max_attempts')::INTEGER, 5);
+    END IF;
+
+    IF v_template_id IS NULL THEN
+        RAISE EXCEPTION 'Template reference missing for label %', p_label_id;
+    END IF;
+
+    v_context := jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', v_label.organization_id,
+        'client_id', v_label.client_id,
+        'sender_id', v_label.sender_id,
+        'shipment_id', v_label.shipment_id,
+        'shipment_box_id', v_label.matched_box_id,
+        'label_id', p_label_id,
+        'label_type', v_label.label_type,
+        'job_purpose', 'reprint',
+        'requested_source', p_requested_source,
+        'source_label_version_id', v_source_label_version_id
+    ));
+
+    SELECT workflow_run_id, workflow_run_step_id, created_wrapper
+    INTO v_workflow_run_id, v_workflow_run_step_id, v_created_wrapper
+    FROM public.ensure_label_job_workflow_context(v_context)
+    LIMIT 1;
+
+    INSERT INTO public.label_jobs (
+        organization_id,
+        client_id,
+        shipment_id,
+        shipment_box_id,
+        label_id,
+        label_type,
+        template_id,
+        template_version,
+        template_snapshot,
+        status,
+        attempts,
+        max_attempts,
+        scheduled_at,
+        job_purpose,
+        idempotency_key,
+        requested_by,
+        requested_source,
+        reprint_reason,
+        source_label_version_id,
+        renderer_hint,
+        retry_state,
+        workflow_run_step_id
+    )
+    VALUES (
+        v_label.organization_id,
+        v_label.client_id,
+        v_label.shipment_id,
+        v_label.matched_box_id,
+        p_label_id,
+        v_label.label_type,
+        v_template_id,
+        v_template_version,
+        v_template_snapshot,
+        'pending',
+        0,
+        COALESCE(v_max_attempts, 5),
+        now(),
+        'reprint',
+        gen_random_uuid()::text,
+        p_actor_id,
+        p_requested_source,
+        v_reprint_reason,
+        v_source_label_version_id,
+        v_template_snapshot -> 'label_config' ->> 'provider_hint',
+        COALESCE(v_retry, '[]'::jsonb),
+        v_workflow_run_step_id
+    )
+    RETURNING id INTO v_job_id;
+
+    IF v_created_wrapper AND v_job_id IS NOT NULL THEN
+      UPDATE public.workflow_run_steps
+      SET operation_result = jsonb_strip_nulls(jsonb_build_object(
+            'label_job_id', v_job_id,
+            'label_type', v_label.label_type,
+            'job_purpose', 'reprint',
+            'source_label_version_id', v_source_label_version_id
+          )),
+          updated_at = now()
+      WHERE id = v_workflow_run_step_id;
+
+      UPDATE public.workflow_runs
+      SET context = jsonb_strip_nulls(COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+            'label_job_id', v_job_id,
+            'label_job_status', 'pending'
+          )),
+          updated_at = now()
+      WHERE id = v_workflow_run_id;
+    END IF;
+
+    PERFORM public.log_decision(
+        p_organization_id := v_label.organization_id,
+        p_decision_category := 'label_job',
+        p_resource_type := 'label_job',
+        p_resource_id := v_job_id,
+        p_decision_point := 'request_label_reprint',
+        p_decision_outcome := 'enqueued',
+        p_performed_by_system := 'workflow_engine',
+        p_correlation_id := NULL,
+        p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
+            'label_id', p_label_id,
+            'label_type', v_label.label_type,
+            'template_id', v_template_id,
+            'template_version', v_template_version,
+            'requested_source', p_requested_source,
+            'source_label_version_id', v_source_label_version_id,
+            'source_label_version_number', v_source_label_version_number
+        )),
+        p_decision_reason := v_reprint_reason
+    );
+
+    RETURN v_job_id;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.request_label_artifact_reprint_v1(p_label_id uuid, p_reprint_reason text, p_actor_id uuid, p_requested_source text, p_is_privileged boolean)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+    v_label public.label_artifacts%ROWTYPE;
+    v_template_snapshot JSONB;
+    v_template_version INTEGER;
+    v_template_id UUID;
+    v_retry JSONB;
+    v_max_attempts INTEGER;
+    v_job_id UUID;
+    v_context JSONB;
+    v_workflow_run_id UUID;
+    v_workflow_run_step_id UUID;
+    v_created_wrapper BOOLEAN := FALSE;
+    v_reprint_reason TEXT := NULLIF(btrim(COALESCE(p_reprint_reason, '')), '');
+    v_source_job public.label_jobs%ROWTYPE;
+BEGIN
+    SELECT * INTO v_label
+    FROM public.label_artifacts
+    WHERE id = p_label_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Label % not found', p_label_id;
+    END IF;
+
+    IF p_is_privileged IS NOT TRUE THEN
+        IF public.current_user_org_id() IS DISTINCT FROM v_label.organization_id THEN
+            RAISE EXCEPTION 'Access denied for label %', p_label_id;
+        END IF;
+        -- These labels name no sender.
+        IF NOT public.user_has_capability_v1(
+             'labels.reprint',
+             CASE WHEN public.current_user_scope_type() IN ('client', 'sender')
+               THEN public.current_user_scope_type() ELSE 'tenant' END,
+             CASE WHEN public.current_user_scope_type() IN ('client', 'sender')
+               THEN public.current_user_scope_id() ELSE v_label.organization_id END
+           )
+           OR (CASE public.current_user_scope_type()
+             WHEN 'client' THEN v_label.client_id IS DISTINCT FROM public.current_user_client_id()
+             WHEN 'sender' THEN TRUE
+             ELSE FALSE
+           END) THEN
+            RAISE EXCEPTION 'Access denied for label %', p_label_id USING ERRCODE = '42501';
+        END IF;
+        p_actor_id := auth.uid();
+    END IF;
+
+    IF v_label.source_label_job_id IS NOT NULL THEN
+        SELECT *
+        INTO v_source_job
+        FROM public.label_jobs
+        WHERE id = v_label.source_label_job_id
+        LIMIT 1;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Source label job % not found for label_artifact %', v_label.source_label_job_id, p_label_id;
+        END IF;
+
+        v_template_snapshot := COALESCE(v_source_job.template_snapshot, '{}'::jsonb);
+        v_template_version := v_source_job.template_version;
+        v_template_id := v_source_job.template_id;
+        v_retry := COALESCE(v_source_job.retry_state, '[]'::jsonb);
+        v_max_attempts := v_source_job.max_attempts;
+    ELSE
+        v_template_snapshot := COALESCE(v_label.metadata -> 'template', '{}'::jsonb);
+
+        IF jsonb_typeof(v_template_snapshot) IS DISTINCT FROM 'object'
+            OR v_template_snapshot = '{}'::jsonb THEN
+            SELECT
+                rt.template_snapshot,
+                rt.template_version,
+                rt.template_id,
+                rt.max_attempts,
+                rt.retry_backoff
+            INTO v_template_snapshot,
+                 v_template_version,
+                 v_template_id,
+                 v_max_attempts,
+                 v_retry
+            FROM public.resolve_label_template(
+                v_label.organization_id,
+                v_label.client_id,
+                NULL::uuid,
+                v_label.label_type
+            ) AS rt
+            LIMIT 1;
+        ELSE
+            v_template_version := COALESCE((v_template_snapshot ->> 'template_version')::INTEGER, 1);
+            v_template_id := COALESCE(v_label.layout_template_id, (v_template_snapshot ->> 'template_id')::UUID);
+            v_retry := COALESCE(v_template_snapshot -> 'label_config' -> 'retry_backoff_seconds', '[]'::jsonb);
+            v_max_attempts := COALESCE((v_template_snapshot -> 'label_config' ->> 'max_attempts')::INTEGER, 5);
+        END IF;
+    END IF;
+
+    IF v_template_id IS NULL THEN
+        RAISE EXCEPTION 'Template reference missing for label %', p_label_id;
+    END IF;
+
+    v_context := jsonb_strip_nulls(jsonb_build_object(
+        'organization_id', v_label.organization_id,
+        'client_id', v_label.client_id,
+        'label_artifact_id', p_label_id,
+        'target_type', v_label.target_type,
+        'target_id', v_label.target_id,
+        'target_box_id', v_label.target_box_id,
+        'label_type', v_label.label_type,
+        'job_purpose', 'reprint',
+        'requested_source', p_requested_source,
+        'source_label_job_id', v_label.source_label_job_id
+    ));
+
+    SELECT workflow_run_id, workflow_run_step_id, created_wrapper
+    INTO v_workflow_run_id, v_workflow_run_step_id, v_created_wrapper
+    FROM public.ensure_label_job_workflow_context(v_context)
+    LIMIT 1;
+
+    INSERT INTO public.label_jobs (
+        organization_id,
+        client_id,
+        target_type,
+        target_id,
+        target_box_id,
+        target_metadata,
+        label_type,
+        template_id,
+        template_version,
+        template_snapshot,
+        status,
+        attempts,
+        max_attempts,
+        scheduled_at,
+        job_purpose,
+        idempotency_key,
+        requested_by,
+        requested_source,
+        reprint_reason,
+        renderer_hint,
+        retry_state,
+        workflow_run_step_id
+    )
+    VALUES (
+        v_label.organization_id,
+        COALESCE(v_label.client_id, v_source_job.client_id),
+        v_label.target_type,
+        v_label.target_id,
+        v_label.target_box_id,
+        jsonb_strip_nulls(COALESCE(v_label.metadata, '{}'::jsonb) || jsonb_build_object(
+            'source_label_artifact_id', p_label_id,
+            'source_label_job_id', v_label.source_label_job_id,
+            'reprint_reason', v_reprint_reason
+        )),
+        v_label.label_type,
+        v_template_id,
+        COALESCE(v_template_version, 1),
+        v_template_snapshot,
+        'pending',
+        0,
+        COALESCE(v_max_attempts, 5),
+        now(),
+        'reprint',
+        gen_random_uuid()::text,
+        p_actor_id,
+        p_requested_source,
+        v_reprint_reason,
+        v_template_snapshot -> 'label_config' ->> 'provider_hint',
+        COALESCE(v_retry, '[]'::jsonb),
+        v_workflow_run_step_id
+    )
+    RETURNING id INTO v_job_id;
+
+    IF v_created_wrapper AND v_job_id IS NOT NULL THEN
+      UPDATE public.workflow_run_steps
+      SET operation_result = jsonb_strip_nulls(jsonb_build_object(
+            'label_job_id', v_job_id,
+            'label_type', v_label.label_type,
+            'job_purpose', 'reprint',
+            'source_label_artifact_id', p_label_id
+          )),
+          updated_at = now()
+      WHERE id = v_workflow_run_step_id;
+
+      UPDATE public.workflow_runs
+      SET context = jsonb_strip_nulls(COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+            'label_job_id', v_job_id,
+            'label_job_status', 'pending',
+            'source_label_artifact_id', p_label_id
+          )),
+          updated_at = now()
+      WHERE id = v_workflow_run_id;
+    END IF;
+
+    PERFORM public.log_decision(
+        p_organization_id := v_label.organization_id,
+        p_decision_category := 'label_job',
+        p_resource_type := 'label_job',
+        p_resource_id := v_job_id,
+        p_decision_point := 'request_label_reprint',
+        p_decision_outcome := 'enqueued',
+        p_performed_by_system := 'workflow_engine',
+        p_correlation_id := NULL,
+        p_decision_inputs := jsonb_strip_nulls(jsonb_build_object(
+            'label_artifact_id', p_label_id,
+            'label_type', v_label.label_type,
+            'template_id', v_template_id,
+            'template_version', v_template_version,
+            'requested_source', p_requested_source,
+            'source_label_job_id', v_label.source_label_job_id,
+            'target_type', v_label.target_type,
+            'target_id', v_label.target_id,
+            'target_box_id', v_label.target_box_id
+        )),
+        p_decision_reason := v_reprint_reason
+    );
+
+    RETURN v_job_id;
 END;
 $function$;
 
