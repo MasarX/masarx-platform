@@ -290,27 +290,62 @@ const hydrateArtifacts = async (
   run: JsonRecord,
 ) => {
   const rawArtifacts = Array.isArray(run.artifacts) ? run.artifacts : [];
-  const artifacts = await Promise.all(
-    rawArtifacts.map(async (artifact) => {
-      const record = asRecord(artifact) ?? {};
-      const key = canonicalStorageKey(record.storage_key, run.organization_id);
-      // The service key can sign any bucket; an import run only ever hands out import files.
-      if (record.storage_bucket !== IMPORT_BUCKET || !key) return record;
-      try {
-        const { data, error } = await serviceClient.storage.from(IMPORT_BUCKET).createSignedUrls([key], SIGNED_URL_TTL_SECONDS);
-        const signed = data?.[0];
-        if (!error && signed?.signedUrl) {
-          return {
-            ...record,
-            signed_url: signed.signedUrl,
-          };
-        }
-      } catch {
-        // Ignore signed URL failures; the canonical artifact link still exists.
+  const signBatchSize = 100;
+  const prepared = rawArtifacts.map((artifact) => {
+    const record = asRecord(artifact) ?? {};
+    const key =
+      record.storage_bucket === IMPORT_BUCKET
+        ? canonicalStorageKey(record.storage_key, run.organization_id)
+        : null;
+    return { record, key };
+  });
+
+  const uniqueKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const entry of prepared) {
+    if (!entry.key || seenKeys.has(entry.key)) continue;
+    seenKeys.add(entry.key);
+    uniqueKeys.push(entry.key);
+  }
+
+  if (uniqueKeys.length === 0) {
+    return {
+      ...run,
+      artifacts: prepared.map((entry) => entry.record),
+    };
+  }
+
+  const signedUrlsByKey = new Map<string, string>();
+  // The service key can sign any bucket; an import run only ever hands out import files.
+  const bucket = serviceClient.storage.from(IMPORT_BUCKET);
+  for (let offset = 0; offset < uniqueKeys.length; offset += signBatchSize) {
+    const batch = uniqueKeys.slice(offset, offset + signBatchSize);
+    const batchSet = new Set(batch);
+    try {
+      const { data, error } = await bucket.createSignedUrls(batch, SIGNED_URL_TTL_SECONDS);
+      if (!error && Array.isArray(data)) {
+        data.forEach((signed, index) => {
+          const item = asRecord(signed);
+          const itemPath =
+            typeof item?.path === "string" && batchSet.has(item.path)
+              ? item.path
+              : batch[index];
+          if (itemPath && typeof item?.signedUrl === "string" && item.signedUrl) {
+            signedUrlsByKey.set(itemPath, item.signedUrl);
+          }
+        });
       }
-      return record;
-    }),
-  );
+    } catch {
+      // Ignore signed URL failures; the canonical artifact link still exists.
+    }
+  }
+
+  const artifacts = prepared.map(({ record, key }) => {
+    if (!key) return record;
+    const signedUrl = signedUrlsByKey.get(key);
+    return signedUrl ? { ...record, signed_url: signedUrl } : record;
+  });
+
   return {
     ...run,
     artifacts,
