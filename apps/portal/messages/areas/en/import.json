@@ -203,6 +203,7 @@
     "related_identity_match_ambiguous": "More than one record matches",
     "related_reference_conflict": "This does not fit the linked record",
     "existing_identity_conflict": "This record already exists",
+    "record_outside_organization": "This value cannot be used in this upload",
     "related_target_unknown": "This field is not known",
     "rows_limit_exceeded": "The file has too many rows",
     "rows_missing": "The file has no rows",
@@ -223,7 +224,8 @@
       "target_unresolved": "{field} has no column",
       "duplicate_identity_in_file": "{field} appears more than once in the file",
       "shipment_create_input_too_long": "{field} is too long",
-      "related_match_missing": "{field}: no matching record was found"
+      "related_match_missing": "{field}: no matching record was found",
+      "record_outside_organization": "{field} cannot be used in this upload"
     }
   },
   "errors": {
@@ -239,6 +241,8 @@
     "gone": "This upload was not found. It may belong to another account. Start a new one.",
     "ended": "This upload has already ended. Start a new one.",
     "blocked": "Some rows still have problems, so nothing was created. Fix them and check again.",
+    "platformOnly": "Only MasarX staff can upload this kind of record. Choose another one.",
+    "organizationOnly": "This kind of record belongs to the whole organization. Choose the organization, not one client or sender.",
     "unavailable": "Uploading is not available right now. Your file is still here; try again later.",
     "signIn": "Your session ended. Sign in again, then choose the file.",
     "denied": "Your account cannot do this. Ask your administrator for access.",

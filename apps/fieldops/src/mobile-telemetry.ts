@@ -70,7 +70,10 @@ async function loadSecureStore(): Promise<SecureStoreModule | null> {
   return secureStorePromise;
 }
 
-function normalizeEvent(value: unknown): MobileTelemetryEvent | null {
+function normalizeEvent(
+  value: unknown,
+  options: { preSanitizedKeys?: ReadonlyArray<string> } = {},
+): MobileTelemetryEvent | null {
   const input = asRecord(value);
   const eventType = truncateString(input.event_type);
   const capturedAt = truncateString(input.captured_at) ?? new Date().toISOString();
@@ -80,6 +83,7 @@ function normalizeEvent(value: unknown): MobileTelemetryEvent | null {
     depth: 3,
     maxStringChars: MAX_STRING_CHARS,
     maxKeyChars: 120,
+    ...(options.preSanitizedKeys ? { skipRedactionKeys: options.preSanitizedKeys } : {}),
   });
   return {
     event_type: eventType,
@@ -186,8 +190,11 @@ export function clearMobileTelemetryEvents(): Promise<void> {
   return serializeTelemetry(clearStoredEvents);
 }
 
-export function bufferMobileTelemetryEvent(event: MobileTelemetryEvent): Promise<void> {
-  const normalized = normalizeEvent(event);
+export function bufferMobileTelemetryEvent(
+  event: MobileTelemetryEvent,
+  options: { preSanitizedKeys?: ReadonlyArray<string> } = {},
+): Promise<void> {
+  const normalized = normalizeEvent(event, options);
   if (!normalized) return Promise.resolve();
   return serializeTelemetry(async () => {
     const existing = await readStoredEvents();
