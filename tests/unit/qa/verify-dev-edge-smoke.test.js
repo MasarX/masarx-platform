@@ -71,7 +71,7 @@ test('fails before making any requests if an enabled function lacks a smoke decl
 });
 
 test('runs the smoke only after successful DEV Edge publication and keeps mismatches fatal', () => {
-  const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/main.yml'), 'utf8'));
+  const workflow = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
   const steps = workflow.jobs.database.steps;
   const smoke = steps.find(step => step.run?.includes('node scripts/qa/verify-dev-edge-smoke.cjs'));
   expect(smoke.if).toBe("env.DEPLOY_ENV == 'dev' && steps.deploy.outcome == 'success'");

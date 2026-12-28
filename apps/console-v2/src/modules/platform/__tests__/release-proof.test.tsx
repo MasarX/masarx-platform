@@ -23,7 +23,7 @@ describe('ReleaseProofModule', () => {
     fireEvent.click(staging);
 
     const panel = await screen.findByTestId('release-proof-panel');
-    expect(within(panel).getByText('main.yml')).toBeInTheDocument();
+    expect(within(panel).getByText('deploy-console.yml')).toBeInTheDocument();
     expect(within(panel).getByText('console-stg-deploy-evidence')).toBeInTheDocument();
     expect(within(panel).getByText('console-deploy-evidence-manifest.json')).toBeInTheDocument();
     expect(within(panel).getByText('docs/ops/runbooks/DEPLOYMENTS.md')).toBeInTheDocument();
