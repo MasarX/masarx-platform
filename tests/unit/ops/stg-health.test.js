@@ -54,7 +54,7 @@ test('checks only the Edge inventory deployed to staging and rejects a platform 
 test('the staging caller inherits the required health checks from the deploy workflow', () => {
   const staging = workflow('deploy-stg');
   expect(staging.jobs.deploy.uses).toBe('./.github/workflows/deploy.yml');
-  expect(staging.jobs['qualify-landing'].needs).toBe('deploy');
+  expect(staging.jobs['qualify-landing'].needs).toEqual(['admit', 'deploy']);
   for (const name of ['database', 'console', 'portal', 'landing', 'ingress']) {
     const step = jobs[name].steps.find(candidate => candidate.run?.includes(`scripts/deploy/stg-health.cjs ${name}`));
     if (name === 'console' || name === 'portal') {
@@ -107,13 +107,15 @@ test('a new staging publisher needs health evidence and a direct summary depende
 });
 
 test('staging admission requires database health and every publisher result and health outcome', () => {
-  const gate = jobs.summary.steps.at(-1);
+  const gate = jobs.summary.steps.find(step => step.name === 'Require staging publishers and their health checks');
   expect(gate.name).toBe('Require staging publishers and their health checks');
   expect(gate.if).toBe("env.DEPLOY_ENV == 'stg'");
   expect(gate['continue-on-error']).toBeUndefined();
   expect(gate.env).toEqual({
     DATABASE_READY: "${{ needs.database.result == 'success' && needs.database.outputs.edge_deployed == 'true' }}",
     STAGING_PUBLISHERS: '${{ needs.database.outputs.staging_publishers }}',
+    STG_JOURNEYS_RESULT: '${{ needs.stg-release-journeys.result }}',
+    STG_JOURNEYS_HEALTHY: '${{ needs.stg-release-journeys.outputs.staging_healthy }}',
     RESULTS: '${{ toJSON(needs) }}',
   });
 
@@ -124,6 +126,8 @@ test('staging admission requires database health and every publisher result and 
   const baseEnv = {
     DATABASE_READY: 'true',
     STAGING_PUBLISHERS: JSON.stringify(publishers),
+    STG_JOURNEYS_RESULT: 'success',
+    STG_JOURNEYS_HEALTHY: 'true',
     RESULTS: JSON.stringify(results),
   };
   const cases = [
