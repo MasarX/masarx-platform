@@ -160,7 +160,7 @@ export function createPendingEvidence(store: KeyValueStore) {
       const next = change(record);
       await save(key, records.map(entry => entry.id === id ? next : entry).filter(entry =>
         !(record.phase !== "registered" && next.phase === "registered" && next.kind === "signature" &&
-          entry.kind === "signature" && entry.id !== id)), epoch);
+          entry.kind === "signature" && entry.id !== id && entry.capturedAt <= next.capturedAt)), epoch);
       return next;
     });
   }
@@ -187,10 +187,9 @@ export function createPendingEvidence(store: KeyValueStore) {
           if (immutableIdentity(existing) !== immutableIdentity(record)) throw new Error("evidence_identity_conflict");
           return existing;
         }
-        if (record.kind === "signature" && records.some(entry => entry.kind === "signature" && entry.phase !== "registered"))
-          throw new Error("evidence_signature_pending");
-        if (!Number.isInteger(maxItems) || maxItems < 1 || records.filter(entry =>
-          entry.phase !== "registered" && !(entry.kind === "signature" && record.kind === "signature")).length >= maxItems)
+        const unresolvedCount = records.filter(entry => entry.phase !== "registered").length;
+        const allowedItems = maxItems + (record.kind === "signature" ? 1 : 0);
+        if (!Number.isInteger(maxItems) || maxItems < 1 || unresolvedCount >= allowedItems)
           throw new Error("evidence_limit");
         await save(key, [...records, record], epoch);
         return record;

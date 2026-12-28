@@ -248,6 +248,18 @@ describe("composer pending evidence lifecycle", () => {
     expect((await evidence.list(scope)).map(row => row.id)).toEqual(["new"]);
   });
 
+  test("interrupted signature permits one bounded retake and keeps the newer proof", async () => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, { ...record("old", "signature"), capturedAt: "2026-09-07T00:00:00Z" }, 1);
+    transport.upload.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(evidence.settle(scope, "old", transport)).rejects.toThrow("offline");
+    await evidence.stage(scope, { ...record("new", "signature"), capturedAt: "2026-09-07T00:00:01Z" }, 1);
+    transport.upload.mockResolvedValue(undefined);
+    await evidence.settle(scope, "old", transport);
+    await evidence.settle(scope, "new", transport);
+    expect((await evidence.list(scope)).map(row => row.id)).toEqual(["new"]);
+  });
+
   test("repeated evidence tags remain stageable for safe retakes", async () => {
     const { evidence } = await fixture();
     await evidence.stage(scope, { ...record("one"), evidenceTag: "front" }, 2);
