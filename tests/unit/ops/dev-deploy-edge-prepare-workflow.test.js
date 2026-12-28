@@ -9,18 +9,15 @@ const deploy = workflow('main.yml');
 const ci = workflow('main.yml');
 const edgeCommands = step => step.run.match(/^npm run edge:[^\n]+$/gm);
 
-test('installs locked dependencies before materializing the immutable Edge build', () => {
+test('deploys the Edge archive from the verified immutable release bundle', () => {
   const steps = deploy.jobs.database.steps;
-  const install = steps.find(step => step.name === 'Install locked edge dependencies');
-  const materialize = steps.find(step => step.name === 'Materialize the verified immutable Edge build');
-  expect(install).toMatchObject({
-    if: materialize.if,
-    uses: './.github/actions/ci-workspace-dependencies',
-    with: { fresh: 'true' },
-  });
-  expect(deploy.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(materialize));
-  expect(materialize.run).toContain('release-build.cjs materialize');
+  const materialize = steps.find(step => step.name === 'Materialize the verified immutable release surface');
+  const deployStep = steps.find(step => step.id === 'deploy');
+  expect(materialize.run).toContain('tar -xzf "release/$archive" -C "$EDGE_FROZEN_WORKDIR"');
+  expect(materialize.run).toContain('surface=edge');
+  expect(deployStep.run).toContain('verify-frozen-manifest.sh "$EDGE_FROZEN_WORKDIR"');
+  expect(deployStep.run).toContain('--workdir "$EDGE_FROZEN_WORKDIR"');
+  expect(steps.some(step => step.run?.includes('npm run edge:sync-shared'))).toBe(false);
 });
 
 test.each([
@@ -86,7 +83,10 @@ test('runs the deploy Edge lock checks after locked dependencies are ready in CI
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(detect));
   expect(steps.indexOf(detect)).toBeLessThan(steps.indexOf(deno));
   expect(steps.indexOf(deno)).toBeLessThan(steps.indexOf(check));
-  expect(check.run).toContain('edge-frozen-lock.test.js');
+  expect(edgeCommands(check)).toEqual([
+    'npm run edge:sync-shared',
+    'npm run edge:prepare-resource-import-exceljs',
+  ]);
 });
 
 test.each([

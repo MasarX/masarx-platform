@@ -35,27 +35,36 @@ afterEach(() => {
 
 test('only the protected main train can publish and reruns must repeat the gate', () => {
   const workflow = parse(readFileSync(join(repo, '.github/workflows/main.yml'), 'utf8'));
-  const { 'dev-image-gate': gate, 'publish-dev-images': publish } = workflow.jobs;
+  const { 'dev-image-gate': gate, 'build-container-image': buildImage, 'publish-dev-images': publish } = workflow.jobs;
   for (const text of ["needs.admit.outputs.lane == 'train'", "needs.main-gate.result == 'success'",
     "github.repository == 'MasarX/masarx-platform'", "github.ref == 'refs/heads/main' && github.ref_protected"]) {
     expect(gate.if).toContain(text);
   }
   expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
-  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$EXPECTED_SHA" gh');
-  expect(publish).toMatchObject({
-    name: 'publish / Image digest manifest',
-    needs: ['admit', 'dev-image-gate'],
+  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
+  expect(buildImage).toMatchObject({
+    name: 'Build and archive immutable container images',
+    needs: ['admit', 'main-gate', 'dev-image-gate'],
     environment: 'dev-container-images',
-    permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
+    permissions: { contents: 'read', packages: 'write' },
   });
-  expect(publish.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.dev-image-gate.result == 'success' && "
-    + 'needs.dev-image-gate.outputs.attempt == github.run_attempt }}');
-  const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
+  expect(buildImage.if).toContain("needs.main-gate.result == 'success'");
+  expect(buildImage.if).toContain("needs.dev-image-gate.result == 'success'");
+  const build = buildImage.steps.find(step => step.run?.includes('config/ops/images/dev-runtime/publish.sh'));
   expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
   for (const name of ['DEV_RUNTIME_BROWSER_PROFILE', 'DEV_RUNTIME_TURNSTILE_SITE_KEY']) {
     expect(build.env[name]).toBe('${{ secrets.' + name + ' }}');
     expect(image('publish.sh')).toContain('process.env.' + name);
   }
+  expect(publish).toMatchObject({
+    name: 'publish / Image digest manifest',
+    needs: ['admit', 'dev-image-gate', 'build-bundle', 'verify-dev-bundle'],
+    environment: 'dev-container-images',
+    permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
+  });
+  expect(publish.if).toBe("${{ needs.admit.outputs.lane == 'train' && !cancelled() && needs.dev-image-gate.result == 'success' && "
+    + "needs.build-bundle.result == 'success' && needs.verify-dev-bundle.result == 'success' && "
+    + 'needs.dev-image-gate.outputs.attempt == github.run_attempt }}');
   const actions = [gate, publish].flatMap(job => job.steps).filter(step => step.uses);
   for (const { uses } of actions) expect(uses).toMatch(/@[0-9a-f]{40}$/);
   expect(actions.filter(step => step.uses.startsWith('actions/attest-build-provenance@')).map(step => step.with))

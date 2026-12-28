@@ -102,6 +102,10 @@ test('keeps deploy workflow permissions read-only', () => {
     .toEqual({
       database: { actions: 'read', checks: 'read', contents: 'read' },
       'build-bundle': { actions: 'read', contents: 'read', 'id-token': 'write', attestations: 'write', packages: 'write' },
+      console: { actions: 'read', contents: 'read' },
+      'console-v2': { actions: 'read', contents: 'read' },
+      landing: { actions: 'read', contents: 'read' },
+      portal: { actions: 'read', contents: 'read' },
     });
 });
 
