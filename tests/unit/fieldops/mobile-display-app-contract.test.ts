@@ -91,7 +91,8 @@ describe("actual FieldOps task card identity rendering", () => {
     function collectSync(node: any) {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === 'Pressable' &&
           node.openingElement.attributes.properties.some((attribute: any) =>
-            attribute.name?.getText(source) === 'onPress' && attribute.initializer?.getText(source) === '{() => syncMutation.mutate()}') &&
+          attribute.name?.getText(source) === 'onPress' &&
+          ['{() => syncMutation.mutate()}', '{() => requestSync()}'].includes(attribute.initializer?.getText(source) ?? '')) &&
           node.getText(source).includes('strings.shell.syncNow')) controls.push(node);
       ts.forEachChild(node, collectSync);
     }
@@ -100,10 +101,11 @@ describe("actual FieldOps task card identity rendering", () => {
     const strings = require('../../../apps/fieldops/src/i18n').getFieldOpsStrings(locale);
     for (const pending of [false, true]) {
       const mutate = jest.fn();
+      const requestSync = jest.fn();
       const exported = { exports: undefined as any };
       vm.runInNewContext(ts.transpileModule('module.exports = (' + controls[0].getText(source) + ');', {
         compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
-      }).outputText, { React, ...native, styles: {}, strings, syncMutation: { isPending: pending, mutate }, module: exported });
+      }).outputText, { React, ...native, styles: {}, strings, syncMutation: { isPending: pending, mutate }, requestSync, module: exported });
       const element = exported.exports;
       const html = render(element);
       expect(html).toContain('role="button"');
@@ -111,7 +113,10 @@ describe("actual FieldOps task card identity rendering", () => {
       expect(html.includes('aria-disabled="true"')).toBe(pending);
       expect(html.includes('aria-busy="true"')).toBe(pending);
       expect(element.props.disabled).toBe(pending);
-      if (!pending) { element.props.onPress(); expect(mutate).toHaveBeenCalledTimes(1); }
+      if (!pending) {
+        element.props.onPress();
+        expect(mutate.mock.calls.length + requestSync.mock.calls.length).toBe(1);
+      }
     }
   });
 
