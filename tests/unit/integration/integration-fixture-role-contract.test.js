@@ -51,6 +51,8 @@ const fixtureAdminSqlSeams = [
     expected: [
       [/FROM public\.upsert_settings_value_v1/i, 1],
       [/FROM public\.tabular_import_runs/i, 1],
+      [/INSERT INTO public\.tabular_import_runs/i, 2],
+      [/INSERT INTO public\.tabular_import_run_rows/i, 2],
       [/FROM public\.mapping_operation_reports/i, 1],
       [/FROM public\.shipments/i, 3],
       [/FROM public\.recipients/i, 2],
