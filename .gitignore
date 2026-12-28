@@ -11,6 +11,11 @@ config/env/.env.cloud.*
 !.env.example
 !.env.*.example
 
+# Local tool caches
+.cache/
+.vite/
+.metro/
+
 # Misc secret dumps
 secrets
 

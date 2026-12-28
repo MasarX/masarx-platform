@@ -7,7 +7,7 @@ const JEST_CACHE_DIRECTORY = process.env.JEST_CACHE_DIR
   ? path.resolve(process.env.JEST_CACHE_DIR)
   : (process.env.RUNNER_TEMP
     ? fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'masarx-jest-'))
-    : undefined);
+    : path.join(process.cwd(), '.cache', 'jest'));
 
 const JEST_SCRIPT_WORKERS = ['test:unit', 'test:ui'].includes(process.env.npm_lifecycle_event)
   ? { maxWorkers: process.env.JEST_SHARD ? 4 : 1 }

@@ -118,7 +118,7 @@ export default defineConfig(({ command, mode }) => {
   return {
     root: __dirname,
     envDir,
-    cacheDir: path.join(cacheRoot, 'node_modules/.vite'),
+    cacheDir: path.join(cacheRoot, '.cache', 'vite'),
     html: { cspNonce },
     plugins: [
       {

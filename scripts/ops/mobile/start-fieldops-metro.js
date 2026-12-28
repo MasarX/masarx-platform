@@ -107,6 +107,8 @@ function buildLaunchContext({
     env: {
       ...env,
       EXPO_OVERRIDE_METRO_CONFIG: metroConfigOverride,
+      BABEL_CACHE_PATH: env.BABEL_CACHE_PATH || path.join(appRoot, '.cache', 'babel.json'),
+      METRO_CACHE_ROOT: env.METRO_CACHE_ROOT || path.join(appRoot, '.cache', 'metro'),
     },
     metroConfigOverride,
   };

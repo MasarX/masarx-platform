@@ -45,11 +45,11 @@ test('runs the workspace visual scripts in the pinned image and resolves a linke
     // CI installs inside the checkout, so the checkout mount is the only one.
     expect(args()).toEqual([...head, ...tail]);
     expect(args().join(' ')).not.toContain('never-forwarded');
-    // A linked worktree also sees the shared checkout read-only and its install writable.
+    // A linked worktree sees both the shared checkout and dependency tree read-only.
     fs.rmSync(path.join(checkout, 'node_modules'), { recursive: true });
     fs.symlinkSync(shared, path.join(checkout, 'node_modules'));
     expect(args()).toEqual([...head,
-      '--volume', `${sharedCheckout}:${sharedCheckout}:ro`, '--volume', `${shared}:${shared}`, ...tail]);
+      '--volume', `${sharedCheckout}:${sharedCheckout}:ro`, '--volume', `${shared}:${shared}:ro`, ...tail]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -56,6 +56,18 @@ const config =
     ? getSentryExpoConfig(projectRoot, { includeWebReplay: false })
     : getDefaultConfig(projectRoot);
 
+// Keep Metro's transform cache in the checkout. The dependency tree may be a read-only
+// hardlink view, so cache writes must never target node_modules.
+try {
+  const { FileStore } = require("metro-cache");
+  if (typeof FileStore === "function") {
+    const metroCacheRoot = process.env.METRO_CACHE_ROOT || path.join(projectRoot, ".cache", "metro");
+    config.cacheStores = () => [new FileStore({ root: metroCacheRoot })];
+  }
+} catch {
+  // Expo versions without metro-cache keep their default cache outside node_modules.
+}
+
 const workspaceRootRealPath = resolveExistingRealPath(workspaceRoot) ?? path.resolve(workspaceRoot);
 const projectRootRealPath = resolveExistingRealPath(projectRoot) ?? path.resolve(projectRoot);
 const workspaceAppsRootRealPath =
