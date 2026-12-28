@@ -258,6 +258,8 @@ describe("fieldops app config", () => {
     process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS = "com.masarx.fieldops";
     process.env.NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS = "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7";
     process.env.NEXT_PUBLIC_APP_NAME = "MasarX Field Ops";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_synthetic";
 
     const buildConfig = await loadBuildConfig();
     const output = buildConfig({
@@ -554,6 +556,7 @@ describe("fieldops app config", () => {
   test("keeps production Supabase builds off cleartext traffic", async () => {
     process.env.FIELDOPS_BUILD_PROFILE = "production";
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "sb_publishable_synthetic";
     process.env.NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS = "com.masarx.fieldops";
     process.env.NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS = "com.masarx.fieldops";
     process.env.NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS = "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7";
@@ -640,5 +643,47 @@ describe("fieldops app config", () => {
     } as any);
 
     expect(output.ios?.bundleIdentifier).toBe("com.masarx.fieldops.ci");
+  });
+
+  test.each([
+    ["a missing backend", { NEXT_PUBLIC_SUPABASE_URL: "" }, "NEXT_PUBLIC_SUPABASE_URL is required"],
+    ["a loopback backend", { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" }, "NEXT_PUBLIC_SUPABASE_URL must be an absolute HTTPS URL"],
+    ["the placeholder backend", { NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co" }, "must not use a local or placeholder host"],
+    ["the placeholder key", { NEXT_PUBLIC_SUPABASE_ANON_KEY: "dummy-anon-key" }, "must be an anon JWT or sb_publishable_ key"],
+    ["a secret key", { NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret or privileged key"],
+  ])("release builds refuse %s", async (_label, change, reason) => {
+    const nativeIds = {
+      NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS: "com.masarx.fieldops",
+      NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: "com.masarx.fieldops",
+      NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS: "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7",
+    };
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_ANON_KEY;
+    const buildConfig = await loadBuildConfig();
+    const build = () => buildConfig({ config: { name: "Fieldops", slug: "fieldops", plugins: [], android: {}, ios: {}, extra: {} } } as any);
+    for (const release of [{ FIELDOPS_BUILD_PROFILE: "production" }, { FIELDOPS_BUILD_PROFILE: "stg" }, { EAS_BUILD: "true" }]) {
+      delete process.env.FIELDOPS_BUILD_PROFILE;
+      delete process.env.EAS_BUILD;
+      Object.assign(process.env, nativeIds, release, {
+        NEXT_PUBLIC_SUPABASE_URL: "https://project.supabase.co",
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_publishable_synthetic",
+      });
+      expect(build).not.toThrow();
+      Object.assign(process.env, change);
+      expect(build).toThrow(reason);
+    }
+  });
+
+  test("development builds may still use a local backend", async () => {
+    Object.assign(process.env, {
+      FIELDOPS_BUILD_PROFILE: "development",
+      NEXT_PUBLIC_IOS_BUNDLE_IDENTIFIER_FIELDOPS: "com.masarx.fieldops",
+      NEXT_PUBLIC_ANDROID_PACKAGE_FIELDOPS: "com.masarx.fieldops",
+      NEXT_PUBLIC_EAS_PROJECT_ID_FIELDOPS: "7f2e4d62-0a46-40ac-8f74-c98c3e8630f7",
+      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "synthetic-local-key",
+    });
+    const buildConfig = await loadBuildConfig();
+    expect(() => buildConfig({ config: { name: "Fieldops", slug: "fieldops", plugins: [], android: {}, ios: {}, extra: {} } } as any)).not.toThrow();
   });
 });

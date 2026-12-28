@@ -4,9 +4,6 @@ name: DEV sweep capture
 # Non-gating: findings never fail merges or deploys; the run only queues with DEV deploys.
 'on':
   workflow_dispatch:
-  schedule:
-    - cron: '43 5 * * *'
-
 permissions: {}
 
 # Share the DEV release queue so a deploy cannot replace the swept build mid-run.

@@ -1,6 +1,105 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { hostedUrlProblem, validatePublicBuildConfig } = require('../ops/vercel/validate-build.js');
+const { EDGE_DB_JWT_REQUIREMENTS, inspectEdgeDbJwtClaims } = require('../ops/workspace/jwt-rest-auth.js');
+const { readEnvFile } = require('../utils/env-file.js');
+
+const projectRefPattern = /^[a-z]{20}$/;
+const turnstileTestKey = /^[123]x0{10,}[A-F]{2}$/;
+const splitList = value => String(value ?? '').split(',').map(entry => entry.trim()).filter(Boolean);
+
+// Settings the operator exports for the web, app and Landing surfaces.
+const requiredOrigins = ['CONSOLE_BASE_URL', 'CONSOLE_V2_PROD_ORIGIN', 'LANDING_SITE_URL', 'CORS_ALLOW_ORIGIN'];
+
+// Function secrets in EDGE_SECRET_FILE. The names match the ones deploy.yml writes for DEV and staging.
+const edgeOrigins = [
+  'API_CALLER_GUARDED_EGRESS_PROXY_URL', 'API_GATEWAY_CORS_ALLOW_ORIGINS', 'CONSOLE_V2_ORIGIN',
+  'CONSOLE_WEBHOOK_TESTER_ORIGIN', 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_CORS_ALLOW_ORIGINS',
+  'MARKETING_CORS_ALLOW_ORIGINS', 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS',
+];
+const edgeRequired = [
+  'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
+  'EDGE_INTERNAL_CALLER_ROLES', 'MARKETING_IP_HASH_SALT', 'MARKETING_TURNSTILE_SECRET_KEY',
+];
+const edgeExact = { EDGE_ENVIRONMENT: 'prod', EDGE_REQUIRE_DB_JWT: '1', EDGE_ALLOW_SERVICE_ROLE_FALLBACK: '0' };
+const edgeJwtRoles = {
+  ...EDGE_DB_JWT_REQUIREMENTS,
+  LABEL_RENDERER_GATEWAY_JWT: 'edge_renderer_gateway_role',
+  MARKETING_DB_JWT: 'edge_marketing_role',
+};
+const edgeForbidden = [
+  'CI_SIMULATED_PROVIDER_URL', 'EDGE_SMOKE_ALLOW', 'METRICS_ECHO_TEST_ENABLED',
+  'PUBLIC_EDGE_LOCAL_QA_ENABLED', 'PUBLIC_INGRESS_LOCAL_CORS_ALLOW_ORIGINS',
+];
+
+/** Lists every problem in the production settings. Messages name the setting and never include its value. */
+function productionConfigProblems(env, edge, now = Date.now()) {
+  const problems = [];
+  const checkOrigins = (name, value) => {
+    const entries = splitList(value);
+    if (!entries.length) problems.push(`${name} is required`);
+    for (const entry of entries) {
+      const problem = hostedUrlProblem(entry) ?? (new URL(entry).origin === entry ? null : 'must list exact origins');
+      if (problem) {
+        problems.push(`${name} ${problem}`);
+        break;
+      }
+    }
+  };
+
+  const ref = env.SUPABASE_PROJECT_REF ?? '';
+  const otherRefs = splitList(env.NONPROD_SUPABASE_PROJECT_REFS);
+  if (!projectRefPattern.test(ref)) problems.push('SUPABASE_PROJECT_REF must be a 20-letter project reference');
+  if (new Set(otherRefs).size < 2 || !otherRefs.every(other => projectRefPattern.test(other))) {
+    problems.push('NONPROD_SUPABASE_PROJECT_REFS must list the DEV and staging project references');
+  }
+  if (otherRefs.includes(ref)) problems.push('SUPABASE_PROJECT_REF is a DEV or staging project');
+
+  try {
+    validatePublicBuildConfig(env, { hosted: true });
+  } catch (error) {
+    problems.push(error.message.replace(/\.$/, ''));
+  }
+  for (const name of requiredOrigins) checkOrigins(name, env[name]);
+  if (!splitList(env.CORS_ALLOW_ORIGIN).includes(env.CONSOLE_V2_PROD_ORIGIN)) {
+    problems.push('CORS_ALLOW_ORIGIN must include CONSOLE_V2_PROD_ORIGIN');
+  }
+  if (!env.LANDING_TURNSTILE_SITE_KEY?.trim() || turnstileTestKey.test(env.LANDING_TURNSTILE_SITE_KEY.trim())) {
+    problems.push('LANDING_TURNSTILE_SITE_KEY must be a real Turnstile site key');
+  }
+
+  if (!edge) return [...problems, 'EDGE_SECRET_FILE is missing or unreadable'];
+  for (const [name, expected] of Object.entries(edgeExact)) {
+    if (edge[name] !== expected) problems.push(`Edge ${name} must be ${expected}`);
+  }
+  for (const name of edgeOrigins) checkOrigins(`Edge ${name}`, edge[name]);
+  for (const name of edgeRequired) if (!edge[name]?.trim()) problems.push(`Edge ${name} is required`);
+  for (const name of edgeForbidden) if (edge[name] !== undefined) problems.push(`Edge ${name} is test-only and must be absent`);
+  if (turnstileTestKey.test(edge.MARKETING_TURNSTILE_SECRET_KEY?.trim() ?? '')) {
+    problems.push('Edge MARKETING_TURNSTILE_SECRET_KEY is a Cloudflare test key');
+  }
+  if (!/^[a-f0-9]{64}$/.test(edge.LABEL_RENDERER_SIGNING_KEY ?? '')) {
+    problems.push('Edge LABEL_RENDERER_SIGNING_KEY must be 64 hexadecimal characters');
+  }
+  for (const [name, expectedRole] of Object.entries(edgeJwtRoles)) {
+    const { valid, reason } = inspectEdgeDbJwtClaims({
+      name, token: edge[name], expectedRole, expectedIssuer: 'supabase', supabaseUrl: env.NEXT_PUBLIC_SUPABASE_URL,
+      nowSec: Math.floor(now / 1000),
+    });
+    if (!valid) problems.push(`Edge ${name} is not a usable ${expectedRole} token (${reason})`);
+  }
+
+  for (const [prefix, settings] of [['', env], ['Edge ', edge]]) {
+    for (const [name, value] of Object.entries(settings)) {
+      if (settings === env && !/^(CONSOLE_|CORS_|LANDING_|NEXT_PUBLIC_|SUPABASE_URL$)/.test(name)) continue;
+      if (otherRefs.some(other => projectRefPattern.test(other) && String(value).includes(other))) {
+        problems.push(`${prefix}${name} points to a DEV or staging project`);
+      }
+    }
+  }
+  return problems;
+}
 
 function requireProductionPreflight({ appRun, repo, tag, sha }, exec = execFileSync) {
   if (!appRun || !/^[a-z\d_.-]+\/[a-z\d_.-]+$/i.test(repo) ||
@@ -37,7 +136,18 @@ function requireProductionPreflight({ appRun, repo, tag, sha }, exec = execFileS
   return latest.id;
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv[2] === 'config') {
+  let edge = null;
+  try {
+    edge = readEnvFile(process.env.EDGE_SECRET_FILE);
+  } catch {
+    // Reported below without the path or contents.
+  }
+  const problems = productionConfigProblems(process.env, edge);
+  for (const problem of problems) console.error(`production_config=fail ${problem}`);
+  if (problems.length) process.exitCode = 1;
+  else console.log('production_config=pass');
+} else if (require.main === module) {
   const [appRun, repo, tag, sha] = process.argv.slice(2);
   try {
     const id = requireProductionPreflight({ appRun, repo, tag, sha });
@@ -48,4 +158,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { requireProductionPreflight };
+module.exports = { productionConfigProblems, requireProductionPreflight };

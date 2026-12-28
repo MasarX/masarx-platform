@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readEnvFile } = require('./env-file');
+const { isHostedRelease } = require('../ops/vercel/validate-build');
 
 const PUBLIC_PREFIX = 'NEXT_PUBLIC_';
 const APP_NAME_KEYS = {
@@ -136,14 +137,18 @@ function loadPublicEnv({ appDir, initialEnv } = {}) {
   const repoRoot = resolveRepoRoot(resolvedAppDir);
   const envRoot = path.join(repoRoot, 'config', 'env');
   const explicitEnvFile = normalizeEnvFilePath(process.env.ENV_FILE, repoRoot);
+  // A developer's env files must not fill gaps in a staging or production build. Only a named file may.
+  const localFiles = !isHostedRelease(process.env);
   const primaryCandidates = [
     explicitEnvFile,
-    path.join(envRoot, '.env.cloud'),
-    path.join(envRoot, '.env.local'),
-    path.join(envRoot, '.env'),
-    path.join(repoRoot, '.env'),
+    ...(localFiles ? [
+      path.join(envRoot, '.env.cloud'),
+      path.join(envRoot, '.env.local'),
+      path.join(envRoot, '.env'),
+      path.join(repoRoot, '.env'),
+    ] : []),
   ].filter(Boolean);
-  const secondaryCandidates = [
+  const secondaryCandidates = !localFiles ? [] : [
     path.join(resolvedAppDir, '.env.local'),
     path.join(resolvedAppDir, '.env'),
   ];

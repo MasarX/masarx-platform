@@ -1,17 +1,90 @@
 const fs = require('node:fs');
+const { isIP } = require('node:net');
 const path = require('node:path');
 
-function validatePublicKey(key = '') {
-  if (/^sb_publishable_.+$/.test(key)) return;
+function readJwt(key) {
+  const parts = String(key ?? '').split('.');
+  if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) return null;
   try {
-    const parts = key.split('.');
-    if (parts.length === 3 && parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) {
-      const header = JSON.parse(Buffer.from(parts[0], 'base64url'));
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url'));
-      if (typeof header.alg === 'string' && header.alg && payload.role === 'anon') return;
+    const [header, payload] = parts.slice(0, 2).map(part => JSON.parse(Buffer.from(part, 'base64url')));
+    return typeof header?.alg === 'string' && header.alg && payload && typeof payload === 'object' ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+function validatePublicKey(key = '', name = 'NEXT_PUBLIC_SUPABASE_ANON_KEY') {
+  if (/^sb_publishable_.+$/.test(key) || readJwt(key)?.role === 'anon') return;
+  throw new Error(`${name} must be an anon JWT or sb_publishable_ key`);
+}
+
+// Staging and production builds. Everything else (local, CI, DEV) may use loopback and synthetic values.
+function isHostedRelease(env = process.env) {
+  return ['stg', 'prod'].includes(env.DEPLOY_ENV?.trim()) || env.VERCEL_ENV === 'production'
+    || ['stg', 'production'].includes(env.FIELDOPS_BUILD_PROFILE?.trim());
+}
+
+/** Says why a value cannot be a hosted address, or null. Never includes the value. */
+function hostedUrlProblem(value) {
+  if (!String(value ?? '').trim()) return 'is required';
+  let url;
+  try {
+    url = new URL(String(value).trim());
+  } catch {
+    return 'must be an absolute HTTPS URL';
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    return 'must be an absolute HTTPS URL without credentials';
+  }
+  const host = url.hostname.replace(/^\[|\]$|\.$/g, '');
+  if (isIP(host) || !host.includes('.') || /(^|\.)(localhost|local|internal|invalid|test|example)$/.test(host)
+      || /^example\.|(^|\.)example\.(com|net|org)$/.test(host)) {
+    return 'must not use a local or placeholder host';
+  }
+  return null;
+}
+
+/**
+ * Checks the public Supabase settings that a build copies into browser or app code, and any other public URLs.
+ * A secret key is refused in every environment. Hosted releases also need real, matching values.
+ */
+function validatePublicBuildConfig(env, {
+  urlName = 'NEXT_PUBLIC_SUPABASE_URL', keyName = 'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  hosted = isHostedRelease(env), required = hosted, keyRequired = required, optionalUrls = [],
+} = {}) {
+  const problems = [];
+  const url = env[urlName]?.trim();
+  const key = env[keyName]?.trim();
+  const claims = readJwt(key);
+  if (key?.startsWith('sb_secret_') || (claims?.role && claims.role !== 'anon')) {
+    problems.push(`${keyName} must not hold a secret or privileged key`);
+  } else if (keyRequired && !key) {
+    problems.push(`${keyName} is required`);
+  } else if (hosted && key) {
+    try {
+      validatePublicKey(key, keyName);
+    } catch (error) {
+      problems.push(error.message);
     }
-  } catch {}
-  throw new Error('NEXT_PUBLIC_SUPABASE_ANON_KEY must be an anon JWT or sb_publishable_ key');
+  }
+  if (required && !url) problems.push(`${urlName} is required`);
+  if (hosted && url) {
+    const problem = hostedUrlProblem(url);
+    if (problem) problems.push(`${urlName} ${problem}`);
+    // Managed projects carry their reference in the host, so a value from another environment is detectable.
+    const ref = problem ? null : /^([a-z]{20})\.supabase\.co$/.exec(new URL(url).hostname)?.[1];
+    if (ref && claims?.ref && claims.ref !== ref) problems.push(`${keyName} belongs to a different project than ${urlName}`);
+    if (ref && env.SUPABASE_PROJECT_REF && env.SUPABASE_PROJECT_REF !== ref) {
+      problems.push(`${urlName} does not match SUPABASE_PROJECT_REF`);
+    }
+  }
+  if (hosted) {
+    for (const name of optionalUrls) {
+      const problem = env[name]?.trim() ? hostedUrlProblem(env[name]) : null;
+      if (problem) problems.push(`${name} ${problem}`);
+    }
+  }
+  if (problems.length) throw new Error(`Invalid public build configuration: ${problems.join('; ')}.`);
 }
 
 function verifyPrebuilt(root = process.cwd()) {
@@ -230,5 +303,8 @@ async function main() {
   }
 }
 
-module.exports = { validatePublicKey, verifyPrebuilt, assignAndVerifyDevAlias, restoreDevAlias, getDevWebAlias };
+module.exports = {
+  hostedUrlProblem, isHostedRelease, readJwt, validatePublicBuildConfig, validatePublicKey, verifyPrebuilt,
+  assignAndVerifyDevAlias, restoreDevAlias, getDevWebAlias,
+};
 if (require.main === module) main();

@@ -5,6 +5,7 @@ const {
   loadFieldopsReleaseContract,
   resolveFieldopsAppSlug,
 } = require("../../scripts/ops/fieldops-release-contract");
+const { isHostedRelease, validatePublicBuildConfig } = require("../../scripts/ops/vercel/validate-build");
 
 loadPublicEnv({ appDir: __dirname });
 
@@ -151,6 +152,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const supabaseUrl = resolveSupabaseUrl({ buildProfile, isEasBuild });
   const allowLocalCleartext = !isEasBuild && !buildProfile && isLocalHttpUrl(supabaseUrl);
   const supabaseAnonKey = resolveSupabaseAnonKey();
+  // Development builds may use a local backend. An EAS build without a profile counts as a release.
+  validatePublicBuildConfig(
+    { ...process.env, NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: supabaseAnonKey },
+    {
+      hosted: isHostedRelease(process.env) || (requireNativeIds && buildProfile !== "development"),
+      optionalUrls: ["EXPO_PUBLIC_DRIVER_SIGNUP_URL", "NEXT_PUBLIC_DRIVER_SIGNUP_URL"],
+    }
+  );
 
   const updates = updatesUrl
     ? {
@@ -166,10 +175,24 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   };
 
   type PluginEntry = NonNullable<ExpoConfig["plugins"]>[number];
-  const basePlugins = (Array.isArray(config.plugins) ? [...config.plugins] : []) as PluginEntry[];
-  if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === "expo-dev-client")) {
-    basePlugins.push("expo-dev-client");
-  }
+  const normalizedBuildProfile = buildProfile?.toLowerCase();
+  const disableDevClientScheme = ["1", "true", "yes"].includes(
+    (readEnvString(process.env.FIELDOPS_DISABLE_DEV_CLIENT_SCHEME) ?? "").toLowerCase()
+  );
+  const includeDevClient =
+    !disableDevClientScheme &&
+    (normalizedBuildProfile === "development" ||
+      normalizedBuildProfile === "ci" ||
+      (!isEasBuild && !normalizedBuildProfile));
+  const rawBasePlugins = (Array.isArray(config.plugins) ? [...config.plugins] : []) as PluginEntry[];
+  const basePlugins = rawBasePlugins.filter(
+    (entry) => (typeof entry === "string" ? entry : entry[0]) !== "expo-dev-client"
+  );
+  // Expo auto-applies expo-dev-client whenever it is in package.json; release profiles must
+  // explicitly pass addGeneratedScheme: false so no exp+ URL scheme is emitted in native manifests.
+  basePlugins.push(
+    includeDevClient ? "expo-dev-client" : ["expo-dev-client", { addGeneratedScheme: false }]
+  );
 
   const hasNotificationsPlugin = basePlugins.some((entry) => {
     if (typeof entry === "string") return entry === "expo-notifications";
@@ -196,6 +219,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const androidNoBackupPlugin = "./plugins/with-fieldops-android-no-backup";
   if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === androidNoBackupPlugin)) {
     basePlugins.push(androidNoBackupPlugin);
+  }
+  const iosNoBackupPlugin = "./plugins/with-fieldops-ios-no-backup";
+  if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === iosNoBackupPlugin)) {
+    basePlugins.push(iosNoBackupPlugin);
   }
   let hasLocationPlugin = false;
   const nextPlugins: PluginEntry[] = basePlugins.map((entry) => {

@@ -85,6 +85,7 @@
       "slot_unavailable": "That day is no longer open. The change was not applied.",
       "shipment_write_required": "You can reject this request, but only someone who may change shipments can apply it.",
       "moved_on": "The shipment has moved on, so this can no longer be applied.",
+      "route_frozen": "The delivery route is final, so this can no longer be applied.",
       "return_exists": "This shipment already has a return.",
       "request_closed": "This request was closed without a decision, so it can no longer be decided."
     },
@@ -94,6 +95,7 @@
       "other": "The last attempt to apply this change did not work.",
       "shipment_write_required": "The last attempt did not work: the reviewer may not change shipments.",
       "moved_on": "The last attempt did not work: the shipment has moved on.",
+      "route_frozen": "The last attempt did not work: the delivery route is final.",
       "return_exists": "The last attempt did not work: this shipment already has a return."
     },
     "openFull": "Open full page",
@@ -223,6 +225,7 @@
     },
     "blocked": {
       "unknown": "We could not check the rules for this change. Reload to try again.",
+      "routeFrozen": "The delivery route is final. You can no longer change or cancel this shipment.",
       "window": "{hours, plural, one {Cancelling is only possible in the first hour after the shipment is created.} other {Cancelling is only possible in the first # hours after the shipment is created.}}",
       "windowOver": "The time to cancel this shipment has passed.",
       "status": "Possible only while the shipment is: {statuses}.",
@@ -264,6 +267,7 @@
       "shipment": "Open a shipment first.",
       "operation": "Choose what to change.",
       "blocked": "This change is no longer possible. Reload to see what is.",
+      "routeFrozen": "The delivery route is final. You can no longer change or cancel this shipment.",
       "json": "The extra data is not valid JSON. Correct it and save again.",
       "nothing": "Fill in at least one box.",
       "fields": "These cannot be changed on this shipment: {fields}.",
