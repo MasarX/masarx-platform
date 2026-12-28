@@ -14,62 +14,14 @@ const OUTBOX_TABLE = "outbox";
 const CACHE_TABLE = "kv_store";
 const OFFLINE_OWNER_KEY = "fieldops_offline_owner_v1";
 
-function normalizeFallbackDirectory(directory?: string | null) {
-  const trimmed = String(directory || "").trim().replace(/[\\/]+$/, "");
-  return trimmed ? `${trimmed}_masarx` : null;
-}
-
-function isBlockedDefaultDirectoryError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error || "");
-  return message.includes("Could not open database") && message.includes("SQLite") &&
-    (message.includes("Path already points to a non-normal file") ||
-      message.includes("points to a file, but must point to a directory"));
-}
-
-type ExpoSqliteModule = typeof import("expo-sqlite");
-
-async function loadExpoSqlite(): Promise<ExpoSqliteModule | null> {
-  try {
-    return await import("expo-sqlite");
-  } catch (error) {
-    // Jest's Node runtime does not transform Expo's ESM-only package. The
-    // SQLite stores are mocked in those tests, so leave tuning to the native
-    // runtime instead of making unrelated FieldOps modules unparsable.
-    const message = error instanceof Error ? error.message : String(error || "");
-    if (message.includes("Unexpected token 'export'")) return null;
-    throw error;
-  }
-}
-
-async function openFieldOpsDatabase() {
-  const sqlite = await loadExpoSqlite();
-  if (!sqlite) return null;
-  try {
-    return await sqlite.openDatabaseAsync(DATABASE_NAME);
-  } catch (error) {
-    const fallbackDirectory = normalizeFallbackDirectory(sqlite.defaultDatabaseDirectory);
-    if (!fallbackDirectory || !isBlockedDefaultDirectoryError(error)) throw error;
-    return sqlite.openDatabaseAsync(DATABASE_NAME, undefined, fallbackDirectory);
-  }
-}
-
-/**
- * Keep the existing SQLite store as the source of truth, while applying only
- * SQLite-native tuning that is safe for offline durable writes. The indexes
- * match owner-scoped list/count predicates and are additive for old installs.
- */
-async function tuneFieldOpsSqlite() {
-  const db = await openFieldOpsDatabase();
-  if (!db) return;
-  await db.execAsync([
-    "PRAGMA journal_mode = WAL;",
-    "PRAGMA synchronous = NORMAL;",
-    "PRAGMA temp_store = MEMORY;",
-    "PRAGMA wal_autocheckpoint = 1000;",
-    `CREATE INDEX IF NOT EXISTS ${OUTBOX_TABLE}_owner_status_next_idx ON ${OUTBOX_TABLE} (owner_user_id, owner_organization_id, status, next_attempt_at);`,
-    `CREATE INDEX IF NOT EXISTS ${CACHE_TABLE}_owner_updated_idx ON ${CACHE_TABLE} (owner_user_id, owner_organization_id, updated_at);`,
-  ].join("\n"));
-}
+const FIELDOPS_SQLITE_POST_CLAIM_SQL = [
+  "PRAGMA journal_mode = WAL;",
+  "PRAGMA synchronous = NORMAL;",
+  "PRAGMA temp_store = MEMORY;",
+  "PRAGMA wal_autocheckpoint = 1000;",
+  `CREATE INDEX IF NOT EXISTS ${OUTBOX_TABLE}_owner_status_next_idx ON ${OUTBOX_TABLE} (owner_user_id, owner_organization_id, status, next_attempt_at);`,
+  `CREATE INDEX IF NOT EXISTS ${CACHE_TABLE}_owner_updated_idx ON ${CACHE_TABLE} (owner_user_id, owner_organization_id, updated_at);`,
+] as const;
 
 export type NativeStoreOwner = { userId: string; organizationId: string };
 
@@ -98,13 +50,17 @@ async function readSavedSessionUserId(supabaseUrl: string): Promise<string | nul
  * start; once someone has signed in, nobody owns them, because the saved session may be the wrong one.
  */
 export function prepareNativeStores(supabaseUrl: string, options: { beforeSignIn?: boolean } = {}): Promise<void> {
+  if (prepared) return prepared;
   savedUser ??= readSavedSessionUserId(supabaseUrl);
   const user = options.beforeSignIn ? savedUser : savedUser.catch(() => null);
-  prepared ??= user
+  prepared = user
     .then((userId) => claimUnownedSqliteRows({
-      databaseName: DATABASE_NAME, outboxTableName: OUTBOX_TABLE, keyValueTableName: CACHE_TABLE, userId,
+      databaseName: DATABASE_NAME,
+      outboxTableName: OUTBOX_TABLE,
+      keyValueTableName: CACHE_TABLE,
+      userId,
+      postClaimSql: FIELDOPS_SQLITE_POST_CLAIM_SQL,
     }))
-    .then(() => tuneFieldOpsSqlite())
     .catch((error) => {
       prepared = null;
       throw error;

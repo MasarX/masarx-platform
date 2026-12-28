@@ -1,4 +1,4 @@
-import { defaultDatabaseDirectory, openDatabaseAsync, type SQLiteBindValue } from "expo-sqlite";
+import type { SQLiteBindValue } from "expo-sqlite";
 
 import type { OutboxEnqueueInput, OutboxEntry, OutboxEntryStatus, OutboxEntryVersion, OutboxListOptions, OutboxStore } from "./outbox";
 import { normalizeOutboxDisplay, createOutboxId, createOutboxNow, normalizeOutboxLimit, normalizeOutboxDuration, DEFAULT_OUTBOX_STALE_IN_FLIGHT_MS } from "./outbox";
@@ -18,6 +18,26 @@ type SqliteRow = {
   last_error: string | null;
   owner_user_id?: string | null;
 };
+
+type ExpoSqliteModule = typeof import("expo-sqlite");
+type SqliteDatabase = Awaited<ReturnType<ExpoSqliteModule["openDatabaseAsync"]>>;
+
+function isJestRuntime() {
+  return typeof process !== "undefined" && typeof process.env?.JEST_WORKER_ID === "string";
+}
+
+/** Keep Expo's native-only ESM dependency out of non-SQLite Jest module loads. */
+function loadExpoSqlite(): ExpoSqliteModule | null {
+  try {
+    return require("expo-sqlite") as ExpoSqliteModule;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "");
+    if (isJestRuntime() && message.includes("Unexpected token 'export'")) return null;
+    throw error;
+  }
+}
+
+const expoSqlite = loadExpoSqlite();
 
 function parseRow(row: SqliteRow): OutboxEntry {
   let args: unknown;
@@ -71,7 +91,7 @@ function isBlockedDefaultDirectoryError(error: unknown) {
   );
 }
 
-async function enableSecureDelete(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
+async function enableSecureDelete(db: SqliteDatabase) {
   try {
     await db.execAsync("PRAGMA secure_delete = ON");
   } catch {
@@ -79,7 +99,7 @@ async function enableSecureDelete(db: Awaited<ReturnType<typeof openDatabaseAsyn
   }
 }
 
-async function truncateWalIfActive(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
+async function truncateWalIfActive(db: SqliteDatabase) {
   try {
     await db.execAsync("PRAGMA wal_checkpoint(TRUNCATE)");
   } catch {
@@ -88,15 +108,19 @@ async function truncateWalIfActive(db: Awaited<ReturnType<typeof openDatabaseAsy
 }
 
 async function openDatabaseWithFallback(databaseName: string) {
-  let db: Awaited<ReturnType<typeof openDatabaseAsync>>;
+  if (!expoSqlite) {
+    throw new Error("expo-sqlite is unavailable in this runtime.");
+  }
+  const sqlite = expoSqlite;
+  let db: SqliteDatabase;
   try {
-    db = await openDatabaseAsync(databaseName);
+    db = await sqlite.openDatabaseAsync(databaseName);
   } catch (error) {
-    const fallbackDirectory = normalizeFallbackDirectory(defaultDatabaseDirectory);
+    const fallbackDirectory = normalizeFallbackDirectory(sqlite.defaultDatabaseDirectory);
     if (!fallbackDirectory || !isBlockedDefaultDirectoryError(error)) {
       throw error;
     }
-    db = await openDatabaseAsync(databaseName, undefined, fallbackDirectory);
+    db = await sqlite.openDatabaseAsync(databaseName, undefined, fallbackDirectory);
   }
   await enableSecureDelete(db);
   return db;
@@ -155,7 +179,7 @@ function ownerKeyPrefix(userId: string, organizationId: string) {
   return `owner:${encodeURIComponent(userId)}:${encodeURIComponent(organizationId)}:`;
 }
 
-async function addOwnerColumns(db: Awaited<ReturnType<typeof openDatabaseAsync>>, tableName: string) {
+async function addOwnerColumns(db: SqliteDatabase, tableName: string) {
   const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${tableName})`);
   for (const name of ["owner_user_id", "owner_organization_id"]) {
     if (!columns.some((column) => column.name === name)) {
@@ -175,6 +199,8 @@ export async function claimUnownedSqliteRows(params: {
   outboxTableName?: string;
   keyValueTableName?: string;
   userId: string | null;
+  /** Executes additive caller-owned SQL on the claimed database while its lock is held. */
+  postClaimSql?: readonly string[];
 }) {
   const outboxTable = normalizeTableName(params.outboxTableName);
   const keyValueTable = normalizeTableName(params.keyValueTableName || "kv_store");
@@ -185,6 +211,7 @@ export async function claimUnownedSqliteRows(params: {
     for (const table of [outboxTable, keyValueTable]) {
       await db.runAsync(`UPDATE ${table} SET owner_user_id = ? WHERE owner_user_id IS NULL`, params.userId ?? "");
     }
+    if (params.postClaimSql?.length) await db.execAsync(params.postClaimSql.join("\n"));
   });
 }
 
@@ -192,7 +219,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
   const databaseName = normalizeDatabaseName(params.databaseName);
   const tableName = normalizeTableName(params.tableName);
   const { owner } = params;
-  let dbPromise: ReturnType<typeof openDatabaseAsync> | null = null;
+  let dbPromise: ReturnType<ExpoSqliteModule["openDatabaseAsync"]> | null = null;
 
   /** The extra condition that keeps every statement on the owner's own rows. */
   function owned(): { sql: string; values: string[] } {
@@ -624,7 +651,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
   const databaseName = normalizeDatabaseName(params.databaseName);
   const tableName = normalizeTableName(params.tableName || "kv_store");
   const { owner } = params;
-  let dbPromise: ReturnType<typeof openDatabaseAsync> | null = null;
+  let dbPromise: ReturnType<ExpoSqliteModule["openDatabaseAsync"]> | null = null;
 
   function getDb() {
     if (!dbPromise) {
