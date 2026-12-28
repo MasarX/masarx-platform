@@ -5160,6 +5160,13 @@ export function useFieldopsMarkReturnReceivedMutation(
   const ctx = useMobileV2Rpc();
   return useMutation<MobileV2WriteEnvelope, Error, MarkFieldopsReturnReceivedInput>({
     ...(options ?? {}),
+    // The write itself owns the offline-first boundary. React Query's
+    // default `online` mode pauses a mutation when the browser reports an
+    // offline transition, which bypasses callRpcOrEnqueue and leaves the
+    // return action without a durable outbox entry or an error callback.
+    // Always run the mutation so callRpcOrEnqueue can persist retryable
+    // transport failures before surfacing them to the stop screen.
+    networkMode: "always",
     mutationFn: async (input) => {
       const key = newIdempotencyKey();
       if (isPreviewMode(ctx.supabase)) {
