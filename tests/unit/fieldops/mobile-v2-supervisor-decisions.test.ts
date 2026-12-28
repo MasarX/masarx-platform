@@ -1,8 +1,16 @@
 /** @jest-environment jsdom */
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
-import { mapFieldopsSupervisorQueueEnvelope } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import { parseMobileV2IncidentTypeList } from "../../../apps/fieldops/src/mobile-v2-incident-types";
+import {
+  mapFieldopsSupervisorQueueEnvelope,
+  MobileV2RpcProvider,
+  type MobileV2RpcContext,
+  useFieldopsIncidentTypesRpc,
+  useFieldopsSupervisorQueueRpc,
+} from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
 import {
   MobileV2SupervisorScreen,
   type MobileV2SupervisorItem,
@@ -191,4 +199,122 @@ test.each([
   const shown = localizeMobileV2SupervisorDetail({ id, detail }, "ar-SA");
   expect(shown).toContain(arabic);
   expect(shown).not.toMatch(/severity|awaiting|pending_review|tenant_type|collision/);
+});
+
+test.each([
+  ["en-SA", "Gate delay · Severity: Medium · Held at gate 4", "Dock inspection · Severity: Low · Waiting for bay"],
+  ["ar-SA", "تأخير البوابة · الخطورة: \u2068متوسطة\u2069 · Held at gate 4", "Dock inspection · الخطورة: \u2068منخفضة\u2069 · Waiting for bay"],
+  ["ar-AE", "تأخير البوابة · الخطورة: \u2068متوسطة\u2069 · Held at gate 4", "Dock inspection · الخطورة: \u2068منخفضة\u2069 · Waiting for bay"],
+] as const)("localizes tenant-configured incident types in supervisor Approvals for %s (#1803)", async (locale, bilingualDetail, legacyDetail) => {
+  const policyPayload = {
+    version: 1,
+    types: [
+      {
+        id: "gate_delay",
+        label: "Gate delay",
+        labels: { en: "Gate delay", ar: "تأخير البوابة" },
+        icon: "alert",
+        severity: "med",
+        needs: ["statement"],
+      },
+      {
+        id: "legacy_dock",
+        label: "Dock inspection",
+        icon: "flag",
+        severity: "low",
+        needs: ["statement"],
+      },
+    ],
+  };
+  const bilingualIncident: MobileV2SupervisorItem = {
+    ...item,
+    id: "incident:10000000-0000-4000-8000-000000001803",
+    detail: "gate_delay · severity med · Held at gate 4",
+  };
+  const legacyIncident: MobileV2SupervisorItem = {
+    ...item,
+    id: "incident:10000000-0000-4000-8000-000000001804",
+    detail: "legacy_dock · severity low · Waiting for bay",
+  };
+  const unknownIncident: MobileV2SupervisorItem = {
+    ...item,
+    id: "incident:10000000-0000-4000-8000-000000001805",
+    detail: "removed_tenant_type · severity high · Kept statement",
+  };
+
+  const apiRpc = jest.fn(async (name: string) => {
+    if (name === "resolve_mobile_incident_policy_v1") {
+      return { data: [{ value: policyPayload }], error: null };
+    }
+    return { data: null, error: null };
+  });
+  const rpc = jest.fn(async (name: string) => {
+    if (name === "resolve_fieldops_supervisor_queue_v1") {
+      return {
+        data: {
+          supervisor_name: "Fixture supervisor",
+          queue: [bilingualIncident, legacyIncident, unknownIncident],
+          active_id: bilingualIncident.id,
+          can_decide: true,
+        },
+        error: null,
+      };
+    }
+    return { data: null, error: null };
+  });
+  const supabase = { rpc, schema: () => ({ rpc: apiRpc }) } as unknown as MobileV2RpcContext["supabase"];
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: React.ReactNode }) =>
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(MobileV2RpcProvider, { value: { supabase, activeRole: "supervisor" } }, children),
+    );
+
+  const { result, unmount } = renderHook(
+    () => ({
+      incidentTypes: useFieldopsIncidentTypesRpc({ fallback: [] }),
+      supervisorQueue: useFieldopsSupervisorQueueRpc({ fallback: mapFieldopsSupervisorQueueEnvelope({ queue: [] }) }),
+    }),
+    { wrapper },
+  );
+  await waitFor(() => {
+    expect(result.current.incidentTypes.isSuccess).toBe(true);
+    expect(result.current.supervisorQueue.isSuccess).toBe(true);
+  });
+
+  const incidentTypes = result.current.incidentTypes.data!;
+  const queueData = result.current.supervisorQueue.data!;
+  unmount();
+  queryClient.clear();
+
+  const baseProps: MobileV2SupervisorScreenProps = {
+    ...fixture,
+    locale,
+    queue: queueData.queue,
+    activeId: bilingualIncident.id,
+    incidentTypes,
+  };
+  const { rerender } = render(React.createElement(MobileV2SupervisorScreen, baseProps));
+  expect(screen.getByText(bilingualDetail)).toBeTruthy();
+  expect(screen.queryByText(/gate_delay/)).toBeNull();
+
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...baseProps, activeId: legacyIncident.id }));
+  expect(screen.getByText(legacyDetail)).toBeTruthy();
+  expect(screen.queryByText(/legacy_dock/)).toBeNull();
+
+  rerender(React.createElement(MobileV2SupervisorScreen, { ...baseProps, activeId: unknownIncident.id }));
+  expect(screen.queryByText(/removed_tenant_type/)).toBeNull();
+  expect(screen.getByText(/Kept statement/)).toBeTruthy();
+
+  // Direct helper check with flat label_ar policy row.
+  const flatTypes = parseMobileV2IncidentTypeList([
+    { id: "dock_blocked", label: "Dock blocked", label_ar: "رصيف التحميل مغلق", icon: "truck", severity: "med", needs: [] },
+  ]);
+  const flatShown = localizeMobileV2SupervisorDetail(
+    { id: "incident:9", detail: "dock_blocked · severity med · Gate B" },
+    locale,
+    flatTypes,
+  );
+  expect(flatShown).toContain(locale.startsWith("ar") ? "رصيف التحميل مغلق" : "Dock blocked");
 });

@@ -22,6 +22,7 @@ import {
   type HkTone,
 } from "./mobile-v2-hub-kit";
 import type { MobileV2IconName } from "./mobile-v2-icon-specs";
+import type { MobileV2IncidentType } from "./mobile-v2-incident-types";
 import { FxButton, FxChip, FxLtrText } from "./mobile-v2-primitives";
 import { newIdempotencyKey } from "./mobile-v2-rpc-hooks";
 import { localizeMobileV2SupervisorDetail } from "./mobile-v2-server-text";
@@ -55,6 +56,7 @@ export interface MobileV2SupervisorScreenProps {
   readonly supervisorName: string;
   readonly queue: ReadonlyArray<MobileV2SupervisorItem>;
   readonly activeId: string | null;
+  readonly incidentTypes?: ReadonlyArray<MobileV2IncidentType>;
   readonly onSelectItem?: (id: string) => void;
   /** Resolves after the write is confirmed, with whether the queue refreshed. */
   readonly onDecide?: (id: string, action: MobileV2SupervisorAction, reason: string, requestKey: string) => Promise<boolean>;
@@ -255,7 +257,7 @@ export function MobileV2SupervisorScreen(
       item={active}
       copy={copy}
       age={formatAge(active.atMs)}
-      detail={localizeMobileV2SupervisorDetail(active, props.locale ?? "en")}
+      detail={localizeMobileV2SupervisorDetail(active, props.locale ?? "en", props.incidentTypes)}
       onAction={onDecide ? openDecision : undefined}
     />
   );

@@ -5995,6 +5995,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
               supervisorName={liveSupervisorQueue.supervisorName}
               queue={liveSupervisorQueue.queue}
               activeId={supervisorActiveId ?? liveSupervisorQueue.activeId}
+              incidentTypes={incidentTypes}
               onSelectItem={setSupervisorActiveId}
               showDemoActions={isShowcase}
               onRefresh={async () => (await supervisorQueueRpc.refetch()).isSuccess}
