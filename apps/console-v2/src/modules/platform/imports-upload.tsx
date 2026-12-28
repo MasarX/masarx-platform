@@ -17,6 +17,7 @@ import { useCapability } from '@/lib/identity';
 import { useResourceImportStudioPrepare, useResourceImportStudioStart, useResourceList } from '@/lib/queries';
 import {
   diagnosticText,
+  importErrorText,
   displayNumber,
   isPermissionDeniedError,
   kindOptions,
@@ -873,7 +874,7 @@ export function ImportSubmitPanel({
                 ? t('platformImports.importSubmitPanel.importStudioPermissionDenied')
                 : t('platformImports.importSubmitPanel.importStudioActionFailed')
             }
-            hint={(importStudioError as Error).message}
+            hint={importErrorText(importStudioError, t)}
           />
         </div>
       ) : null}
