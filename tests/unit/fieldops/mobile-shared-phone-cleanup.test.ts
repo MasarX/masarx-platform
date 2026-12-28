@@ -396,4 +396,51 @@ describe("FieldOps shared-phone cleanup (push token clear, temp camera photo del
     expect(noTokenValues.has(signOutMod.STORAGE_KEYS.deviceId)).toBe(false);
     expect(noTokenValues.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
   });
+
+  test("flushPendingPushTokenClear removes only succeeded entries and keeps entries queued concurrently while flush is in flight", async () => {
+    const { signOutMod } = loadSignOutModules();
+    const { values, storage } = makeStorage([
+      [
+        signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY,
+        JSON.stringify({
+          deviceId: "11111111-1111-4111-8111-111111111111",
+          pushToken: "ExponentPushToken[entry-1]",
+        }),
+      ],
+    ]);
+
+    let releaseFirstRpc!: () => void;
+    const rpc = jest.fn(
+      () =>
+        new Promise<{ error: null }>((resolve) => {
+          releaseFirstRpc = () => resolve({ error: null });
+        }),
+    );
+
+    const flushPromise = signOutMod.flushPendingPushTokenClear(storage, rpc);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // While entry-1's RPC is in flight, a second entry is queued (e.g. concurrent sign-out / PT401).
+    await storage.setItem(signOutMod.STORAGE_KEYS.deviceId, "22222222-2222-4222-8222-222222222222");
+    await storage.setItem(signOutMod.STORAGE_KEYS.pushToken, "ExponentPushToken[entry-2]");
+    await signOutMod.queuePendingPushTokenClear(storage, { requirePushToken: true });
+
+    releaseFirstRpc();
+    await expect(flushPromise).resolves.toBe(false);
+
+    // entry-1 was cleared and removed, while entry-2 added during the flush survived intact.
+    expect(JSON.parse(values.get(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY) ?? "null")).toEqual({
+      deviceId: "22222222-2222-4222-8222-222222222222",
+      pushToken: "ExponentPushToken[entry-2]",
+    });
+
+    const secondRpc = jest.fn(async () => ({ error: null }));
+    await expect(signOutMod.flushPendingPushTokenClear(storage, secondRpc)).resolves.toBe(true);
+    expect(secondRpc).toHaveBeenCalledWith("clear_user_device_push_token_v1", {
+      p_device_id: "22222222-2222-4222-8222-222222222222",
+      p_push_token: "ExponentPushToken[entry-2]",
+    });
+    expect(values.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
+  });
 });

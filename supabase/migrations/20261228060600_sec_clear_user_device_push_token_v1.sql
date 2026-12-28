@@ -124,9 +124,6 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.tg_enforce_mobile_attestation_ingest_v1()
-  FROM PUBLIC, anon, authenticated;
-
 -- Deduplicate push_token across users on a shared device when a driver registers or syncs a push token.
 CREATE OR REPLACE FUNCTION public.register_user_device_v1(p_device jsonb)
  RETURNS TABLE(device_id uuid, created boolean)

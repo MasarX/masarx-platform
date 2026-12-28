@@ -1033,6 +1033,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.test_integration_plugin_v1(jsonb)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.tg_block_revoked_user_device_ingest_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.tg_enforce_location_tracking_policy_thresholds_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
+  ('public.tg_enforce_mobile_attestation_ingest_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.tg_route_run_assignments_sync_stop_task_metadata_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.tg_tasks_route_stop_contact_metadata_v1()', '{anon,authenticated}', 'audit-static: trigger function (not directly callable)', 'postgres'),
   ('public.toggle_feature_flag_v1(jsonb)', '{authenticated}', 'reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3)', 'postgres'),

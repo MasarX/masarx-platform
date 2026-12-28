@@ -100,14 +100,27 @@ async function enqueuePendingPushTokenClearEntry(
   await writePendingPushTokenClears(storage, existing);
 }
 
+async function removePendingPushTokenClearEntries(
+  storage: MobileStorageAdapter,
+  entriesToRemove: PendingPushTokenClear[],
+): Promise<boolean> {
+  const raw = await storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null);
+  const existing = parsePendingPushTokenClears(raw);
+  if (entriesToRemove.length === 0) {
+    return existing.length === 0;
+  }
+  const remaining = existing.filter(
+    (item) => !entriesToRemove.some((done) => samePendingClear(item, done)),
+  );
+  await writePendingPushTokenClears(storage, remaining);
+  return remaining.length === 0;
+}
+
 async function removePendingPushTokenClearEntry(
   storage: MobileStorageAdapter,
   entry: PendingPushTokenClear,
 ): Promise<void> {
-  const raw = await storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null);
-  const existing = parsePendingPushTokenClears(raw);
-  const remaining = existing.filter((item) => !samePendingClear(item, entry));
-  await writePendingPushTokenClears(storage, remaining);
+  await removePendingPushTokenClearEntries(storage, [entry]);
 }
 
 export async function rememberStoredPushToken(
@@ -232,23 +245,21 @@ export async function flushPendingPushTokenClear(
       ? options.timeoutMs
       : DEFAULT_PUSH_TOKEN_CLEAR_TIMEOUT_MS;
   const deadline = Date.now() + budgetMs;
-  const remaining: PendingPushTokenClear[] = [];
+  const succeeded: PendingPushTokenClear[] = [];
 
   for (let i = 0; i < pendingEntries.length; i += 1) {
     const entry = pendingEntries[i];
     const remainingBudgetMs = deadline - Date.now();
     if (remainingBudgetMs <= 0) {
-      remaining.push(...pendingEntries.slice(i));
       break;
     }
     const cleared = await invokeClearPushTokenRpc(rpc, entry, remainingBudgetMs);
-    if (!cleared) {
-      remaining.push(entry);
+    if (cleared) {
+      succeeded.push(entry);
     }
   }
 
-  await writePendingPushTokenClears(storage, remaining);
-  return remaining.length === 0;
+  return removePendingPushTokenClearEntries(storage, succeeded);
 }
 
 export async function clearStoredDeviceState(storage: MobileStorageAdapter) {
