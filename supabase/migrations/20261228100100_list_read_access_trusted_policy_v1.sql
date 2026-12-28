@@ -898,7 +898,10 @@ BEGIN
        WHERE entry->>'object_kind' <> 'function'
           OR entry->>'privilege' <> 'EXECUTE'
           OR entry->>'column_name' IS NOT NULL
-          OR NOT (entry->>'object_id')::oid = ANY(allowed_oids)
+          OR NOT EXISTS (
+            SELECT 1 FROM unnest(allowed_oids) AS allowed(object_id)
+            WHERE allowed.object_id = (entry->>'object_id')::oid
+          )
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
   END IF;
