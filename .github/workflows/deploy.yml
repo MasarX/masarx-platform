@@ -46,7 +46,6 @@ permissions:
 concurrency:
   group: ${{ (inputs.environment || 'dev') == 'dev' && 'dev-release' || format('deploy-run-{0}', github.run_id) }}
   cancel-in-progress: false
-  queue: max
 
 defaults:
   run:
@@ -1515,7 +1514,6 @@ jobs:
       deployment: false
     concurrency:
       group: dev-e2e-report
-      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
