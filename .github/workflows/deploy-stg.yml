@@ -4,9 +4,13 @@ name: Deploy staging
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Optional SHA for a manually selected release-candidate tag
+        description: Full SHA for the selected main commit
         type: string
-        required: false
+        required: true
+      artifact_sha256:
+        description: SHA-256 digest of the immutable main-train source artifact
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -14,7 +18,6 @@ permissions:
 concurrency:
   group: deploy-stg
   cancel-in-progress: false
-  queue: max
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
@@ -48,7 +51,7 @@ jobs:
       - &stg-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the release tag and required CI check
@@ -56,6 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ONLY: 'true'
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: bash scripts/deploy/verify-release-tag.sh
       - name: Resolve the successful main train for the admitted commit
         id: artifact_run
@@ -88,6 +92,7 @@ jobs:
         id: artifact_verify
         env:
           RELEASE_SHA: ${{ steps.verify.outputs.sha }}
+          EXPECTED_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release-artifact"
@@ -95,6 +100,7 @@ jobs:
           test -s source.tar.gz
           test -s SHA256SUMS
           digest="$(sha256sum source.tar.gz | cut -d' ' -f1)"
+          [[ "$EXPECTED_ARTIFACT_SHA256" =~ ^[a-f0-9]{64}$ && "$digest" == "$EXPECTED_ARTIFACT_SHA256" ]]
           printf '%s  source.tar.gz\n' "$digest" | cmp SHA256SUMS -
           jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
             '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest' \

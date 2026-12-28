@@ -28,19 +28,26 @@ function runPython(step, env, directory) {
 test('only an admitted numbered release candidate can enter the serialized staging lifecycle', () => {
   expect(staging.on).toEqual({
     workflow_dispatch: { inputs: { expected_sha: {
-      description: 'Optional SHA for a manually selected release-candidate tag',
-      type: 'string', required: false,
+      description: 'Full SHA for the selected main commit', type: 'string', required: true,
+    }, artifact_sha256: {
+      description: 'SHA-256 digest of the immutable main-train source artifact', type: 'string', required: true,
     } } },
   });
   expect(staging.permissions).toEqual({ contents: 'read' });
-  expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' });
+  expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false });
   const verifier = parse(readFileSync(resolve(root, '.github/workflows/verify-release-tag.yml'), 'utf8'));
   const verify = staging.jobs.admit.steps.find(step => step.id === 'verify');
   expect(verify).toMatchObject({
-    env: { GH_TOKEN: '${{ github.token }}', CANDIDATE_ONLY: 'true' },
+    env: { GH_TOKEN: '${{ github.token }}', CANDIDATE_ONLY: 'true', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
     run: 'bash scripts/deploy/verify-release-tag.sh',
   });
   expect(verify.run).toBe(verifier.jobs.verify.steps.find(step => step.id === 'verify').run);
+  expect(staging.jobs.admit.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref)
+    .toBe('${{ inputs.expected_sha || github.sha }}');
+  expect(staging.jobs.admit.steps.find(step => step.id === 'artifact_verify')).toMatchObject({
+    env: { EXPECTED_ARTIFACT_SHA256: '${{ inputs.artifact_sha256 }}' },
+    run: expect.stringContaining('EXPECTED_ARTIFACT_SHA256'),
+  });
   expect(staging.jobs.admit.permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
   expect(staging.jobs.deploy).toEqual({
     needs: ['admit', 'reset'],
