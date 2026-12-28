@@ -9,7 +9,11 @@ SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 BEGIN
-  IF (TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND NEW.user_id IS DISTINCT FROM OLD.user_id))
+  IF (TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND (
+        NEW.id IS DISTINCT FROM OLD.id
+        OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+        OR NEW.user_id IS DISTINCT FROM OLD.user_id
+     )))
      AND (
        EXISTS (
          SELECT 1
@@ -19,12 +23,8 @@ BEGIN
        )
        OR EXISTS (
          SELECT 1
-           FROM public.settlement_batch_finance_events sbfe
-           JOIN public.finance_events fe
-             ON fe.id = sbfe.finance_event_id
-            AND fe.organization_id = sbfe.organization_id
-            AND fe.occurred_at = sbfe.finance_occurred_at
-          WHERE sbfe.organization_id = OLD.organization_id
+           FROM public.finance_events fe
+          WHERE fe.organization_id = OLD.organization_id
             AND (fe.account_id = OLD.id OR fe.subject_id = OLD.id)
        )
      )
@@ -41,7 +41,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_driver_profile_settlement_identity_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE TRIGGER trg_guard_driver_profile_settlement_identity_v1
-  BEFORE UPDATE OF user_id OR DELETE ON public.driver_profiles
+  BEFORE UPDATE OF id, organization_id, user_id OR DELETE ON public.driver_profiles
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_driver_profile_settlement_identity_v1();
 
@@ -52,6 +52,12 @@ SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 BEGIN
+  IF TG_OP = 'UPDATE'
+     AND (NEW.id IS DISTINCT FROM OLD.id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id)
+  THEN
+    RAISE EXCEPTION 'settlement_batch_identity_locked: settlement batch identity cannot be rewritten'
+      USING ERRCODE = '23514';
+  END IF;
   IF lower(COALESCE(NEW.scope_type, '')) = 'driver_shift'
      AND (
        lower(COALESCE(NEW.subject_type, '')) NOT IN ('driver', 'user')
@@ -71,7 +77,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_settlement_batch_shape_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE TRIGGER trg_guard_settlement_batch_shape_v1
-  BEFORE INSERT OR UPDATE OF scope_type, subject_type, subject_id ON public.settlement_batches
+  BEFORE INSERT OR UPDATE OF id, organization_id, scope_type, subject_type, subject_id ON public.settlement_batches
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_settlement_batch_shape_v1();
 
@@ -82,6 +88,12 @@ SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 BEGIN
+  IF TG_OP = 'UPDATE'
+     AND (NEW.id IS DISTINCT FROM OLD.id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id)
+  THEN
+    RAISE EXCEPTION 'settlement_batch_identity_locked: settlement batch identity cannot be rewritten'
+      USING ERRCODE = '23514';
+  END IF;
   IF (
        OLD.metadata->'expected_amount' IS DISTINCT FROM NEW.metadata->'expected_amount'
        OR OLD.metadata->'collected_amount' IS DISTINCT FROM NEW.metadata->'collected_amount'
@@ -112,7 +124,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_settlement_batch_amount_metadata_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE TRIGGER trg_guard_settlement_batch_amount_metadata_v1
-  BEFORE UPDATE OF metadata ON public.settlement_batches
+  BEFORE UPDATE OF id, organization_id, metadata ON public.settlement_batches
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_settlement_batch_amount_metadata_v1();
 
@@ -126,6 +138,12 @@ DECLARE
   v_batch public.settlement_batches%ROWTYPE;
   v_event public.finance_events%ROWTYPE;
 BEGIN
+  IF TG_OP = 'UPDATE'
+     AND NEW.organization_id IS DISTINCT FROM OLD.organization_id
+  THEN
+    RAISE EXCEPTION 'settlement_batch_identity_locked: settlement batch identity cannot be rewritten'
+      USING ERRCODE = '23514';
+  END IF;
   SELECT * INTO v_batch
     FROM public.settlement_batches b
    WHERE b.id = NEW.settlement_batch_id
@@ -176,26 +194,57 @@ SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 BEGIN
-  IF TG_OP = 'UPDATE'
-     AND NEW.driver_user_id IS DISTINCT FROM OLD.driver_user_id
-     AND (
-       lower(COALESCE(OLD.status, '')) IN ('completed', 'canceled', 'cancelled', 'closed')
-       OR (
-         lower(COALESCE(OLD.status, '')) NOT IN ('planned', 'open')
-         AND EXISTS (
-           SELECT 1
-             FROM public.route_stops rs
-             JOIN public.shipments sh ON sh.id = rs.shipment_id AND sh.client_id = rs.client_id
-            WHERE rs.route_run_id = OLD.id
-              AND COALESCE(sh.cod_amount, 0) > 0
-         )
-       )
+  IF current_user = 'postgres'
+     AND current_setting('role', TRUE) IN ('none', 'postgres')
+     AND auth.uid() IS NULL
+  THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF lower(COALESCE(OLD.status, '')) IN ('completed', 'canceled', 'cancelled', 'closed')
        OR EXISTS (
          SELECT 1
            FROM public.route_stops rs
-           JOIN public.tasks t ON t.resource_type = 'route_stop' AND t.resource_id = rs.id
+           JOIN public.shipment_actions sa
+             ON sa.shipment_id = rs.shipment_id
+             OR sa.action_data->>'route_stop_id' = rs.id::text
+             OR sa.action_data #>> '{delivery_completion,route_stop_id}' = rs.id::text
           WHERE rs.route_run_id = OLD.id
-            AND lower(COALESCE(t.status, '')) IN ('completed', 'canceled', 'cancelled')
+            AND sa.payment_collection_outcome IS NOT NULL
+       )
+    THEN
+      RAISE EXCEPTION 'route_run_settlement_lineage_locked: completed route settlement lineage cannot be reassigned'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'UPDATE'
+     AND (
+       (
+         (
+           NEW.id IS DISTINCT FROM OLD.id
+           OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+           OR NEW.branch_id IS DISTINCT FROM OLD.branch_id
+           OR NEW.driver_user_id IS DISTINCT FROM OLD.driver_user_id
+         )
+         AND (
+           lower(COALESCE(OLD.status, '')) IN ('completed', 'canceled', 'cancelled', 'closed')
+           OR EXISTS (
+             SELECT 1
+               FROM public.route_stops rs
+               JOIN public.shipment_actions sa
+                 ON sa.shipment_id = rs.shipment_id
+                 OR sa.action_data->>'route_stop_id' = rs.id::text
+                 OR sa.action_data #>> '{delivery_completion,route_stop_id}' = rs.id::text
+              WHERE rs.route_run_id = OLD.id
+                AND sa.payment_collection_outcome IS NOT NULL
+           )
+         )
+       )
+       OR (
+         NEW.status IS DISTINCT FROM OLD.status
+         AND lower(COALESCE(OLD.status, '')) IN ('completed', 'canceled', 'cancelled', 'closed')
+         AND lower(COALESCE(NEW.status, '')) NOT IN ('completed', 'canceled', 'cancelled', 'closed')
        )
      )
   THEN
@@ -208,7 +257,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_route_run_settlement_lineage_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE TRIGGER trg_guard_route_run_settlement_lineage_v1
-  BEFORE UPDATE OF driver_user_id ON public.route_runs
+  BEFORE UPDATE OF id, organization_id, branch_id, driver_user_id, status OR DELETE ON public.route_runs
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_route_run_settlement_lineage_v1();
 
@@ -219,8 +268,40 @@ SECURITY DEFINER
 SET search_path TO 'public', 'extensions', 'pg_temp'
 AS $function$
 BEGIN
+  IF current_user = 'postgres'
+     AND current_setting('role', TRUE) IN ('none', 'postgres')
+     AND auth.uid() IS NULL
+  THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF EXISTS (
+         SELECT 1
+           FROM public.route_runs rr
+          WHERE rr.id = OLD.route_run_id
+            AND lower(COALESCE(rr.status, '')) IN ('completed', 'canceled', 'cancelled', 'closed')
+       )
+       OR EXISTS (
+         SELECT 1
+           FROM public.shipment_actions sa
+          WHERE (sa.shipment_id = OLD.shipment_id
+             OR sa.action_data->>'route_stop_id' = OLD.id::text
+             OR sa.action_data #>> '{delivery_completion,route_stop_id}' = OLD.id::text)
+            AND sa.payment_collection_outcome IS NOT NULL
+       )
+    THEN
+      RAISE EXCEPTION 'route_stop_settlement_lineage_locked: completed route stop settlement lineage cannot be reassigned'
+        USING ERRCODE = '23514';
+    END IF;
+    RETURN OLD;
+  END IF;
   IF TG_OP = 'UPDATE'
-     AND NEW.route_run_id IS DISTINCT FROM OLD.route_run_id
+     AND (
+       NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.organization_id IS DISTINCT FROM OLD.organization_id
+       OR NEW.route_run_id IS DISTINCT FROM OLD.route_run_id
+       OR NEW.shipment_id IS DISTINCT FROM OLD.shipment_id
+     )
      AND (
        EXISTS (
          SELECT 1 FROM public.route_runs rr
@@ -229,22 +310,11 @@ BEGIN
        )
        OR EXISTS (
          SELECT 1
-           FROM public.route_stops rs
-           JOIN public.tasks t ON t.resource_type = 'route_stop' AND t.resource_id = rs.id
-          WHERE rs.id = OLD.id
-            AND lower(COALESCE(t.status, '')) IN ('completed', 'canceled', 'cancelled')
-       )
-       OR EXISTS (
-         SELECT 1
-           FROM public.shipments sh
-          WHERE sh.id = OLD.shipment_id
-            AND sh.client_id = OLD.client_id
-            AND COALESCE(sh.cod_amount, 0) > 0
-            AND EXISTS (
-              SELECT 1 FROM public.route_runs rr
-               WHERE rr.id = OLD.route_run_id
-                 AND lower(COALESCE(rr.status, '')) NOT IN ('planned', 'open')
-            )
+           FROM public.shipment_actions sa
+          WHERE (sa.shipment_id = OLD.shipment_id
+             OR sa.action_data->>'route_stop_id' = OLD.id::text
+             OR sa.action_data #>> '{delivery_completion,route_stop_id}' = OLD.id::text)
+            AND sa.payment_collection_outcome IS NOT NULL
        )
      )
   THEN
@@ -257,7 +327,7 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.guard_route_stop_settlement_lineage_v1() FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE TRIGGER trg_guard_route_stop_settlement_lineage_v1
-  BEFORE UPDATE OF route_run_id ON public.route_stops
+  BEFORE UPDATE OF id, organization_id, route_run_id, shipment_id OR DELETE ON public.route_stops
   FOR EACH ROW
   EXECUTE FUNCTION public.guard_route_stop_settlement_lineage_v1();
 
@@ -282,8 +352,17 @@ DECLARE
   v_count_amount NUMERIC;
   v_count_expected NUMERIC;
   v_count_variance NUMERIC;
+  v_ledger_expected NUMERIC;
+  v_effective_expected NUMERIC;
+  v_declared_variance NUMERIC;
   v_count RECORD;
 BEGIN
+  IF TG_OP = 'UPDATE'
+     AND (NEW.id IS DISTINCT FROM OLD.id OR NEW.organization_id IS DISTINCT FROM OLD.organization_id)
+  THEN
+    RAISE EXCEPTION 'settlement_batch_identity_locked: settlement batch identity cannot be rewritten'
+      USING ERRCODE = '23514';
+  END IF;
   IF TG_OP = 'UPDATE' AND NEW.status IS NOT DISTINCT FROM OLD.status THEN
     RETURN NEW;
   END IF;
@@ -395,19 +474,43 @@ BEGIN
        )
   LOOP
     v_count_amount := CASE
-      WHEN v_count.payload->>'amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (v_count.payload->>'amount')::numeric
+      WHEN v_count.payload->>'amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (v_count.payload->>'amount')::numeric
       ELSE NULL
     END;
     v_count_expected := CASE
-      WHEN NEW.metadata->>'expected_amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (NEW.metadata->>'expected_amount')::numeric
+      WHEN NEW.metadata->>'expected_amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (NEW.metadata->>'expected_amount')::numeric
       ELSE NULL
     END;
-    v_count_variance := CASE
-      WHEN v_count.payload->>'variance_amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN abs((v_count.payload->>'variance_amount')::numeric)
-      WHEN v_count.payload->>'shortage_amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN abs((v_count.payload->>'shortage_amount')::numeric)
-      WHEN v_count_amount IS NOT NULL AND v_count_expected IS NOT NULL AND v_count_expected <> 0 THEN abs(v_count_amount - v_count_expected)
+    SELECT SUM(CASE WHEN fe.direction = 'in' THEN fe.amount ELSE 0 END)
+      INTO v_ledger_expected
+      FROM public.settlement_batch_finance_events sbfe
+      JOIN public.finance_events fe
+        ON fe.id = sbfe.finance_event_id
+       AND fe.organization_id = sbfe.organization_id
+       AND fe.occurred_at = sbfe.finance_occurred_at
+     WHERE sbfe.settlement_batch_id = NEW.id
+       AND fe.event_type <> 'cod_handover';
+    v_effective_expected := CASE
+      WHEN v_count_expected IS NOT NULL OR v_ledger_expected IS NOT NULL
+        THEN GREATEST(COALESCE(v_count_expected, 0), COALESCE(v_ledger_expected, 0))
       ELSE 0
     END;
+    v_declared_variance := CASE
+      WHEN v_count.payload->>'variance_amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN abs((v_count.payload->>'variance_amount')::numeric)
+      WHEN v_count.payload->>'shortage_amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN abs((v_count.payload->>'shortage_amount')::numeric)
+      ELSE 0
+    END;
+    v_count_variance := GREATEST(
+      COALESCE(v_declared_variance, 0),
+      CASE
+        WHEN v_count_amount IS NOT NULL AND v_effective_expected > 0
+          THEN abs(v_count_amount - v_effective_expected)
+        ELSE 0
+      END
+    );
+    IF v_count_amount IS NULL AND COALESCE(v_effective_expected, 0) > 0 THEN
+      v_count_has_variance := TRUE;
+    END IF;
     IF COALESCE(v_count_variance, 0) > 0 THEN
       v_count_has_variance := TRUE;
     END IF;
@@ -422,7 +525,7 @@ BEGIN
           WHERE sbfe.settlement_batch_id = NEW.id
             AND fe.event_type <> 'cod_handover'
             AND sbfe.created_at >= v_count.completed_at
-            AND (v_count_amount IS NULL OR fe.amount IS DISTINCT FROM v_count_amount)
+            AND (v_count.task_type_key <> 'bank_deposit_bank_match' OR sbfe.created_at > v_count.completed_at)
        )
     THEN
       v_needs_fresh_evidence := TRUE;
@@ -430,8 +533,8 @@ BEGIN
   END LOOP;
 
   IF NEW.metadata ? 'expected_amount' OR NEW.metadata ? 'collected_amount' THEN
-    v_batch_expected := CASE WHEN NEW.metadata->>'expected_amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (NEW.metadata->>'expected_amount')::numeric ELSE NULL END;
-    v_batch_collected := CASE WHEN NEW.metadata->>'collected_amount' ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN (NEW.metadata->>'collected_amount')::numeric ELSE NULL END;
+    v_batch_expected := CASE WHEN NEW.metadata->>'expected_amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (NEW.metadata->>'expected_amount')::numeric ELSE NULL END;
+    v_batch_collected := CASE WHEN NEW.metadata->>'collected_amount' ~ '^-?[0-9]+(\.[0-9]+)?$' THEN (NEW.metadata->>'collected_amount')::numeric ELSE NULL END;
     IF v_batch_expected IS NOT NULL AND v_batch_collected IS NOT NULL
        AND public.settlement_summary_variance_flag_v1(NEW.organization_id, NEW.id, abs(v_batch_expected - v_batch_collected)) THEN
       v_count_has_variance := TRUE;
@@ -481,7 +584,7 @@ COMMENT ON FUNCTION public.guard_settlement_subject_v1() IS
   'Refuses settlement decisions by the person represented by the subject or linked ledger events, and requires complete current workflow evidence.';
 
 CREATE OR REPLACE TRIGGER trg_guard_settlement_subject_v1
-  BEFORE INSERT OR UPDATE OF status ON public.settlement_batches
+  BEFORE INSERT OR UPDATE OF id, organization_id, status ON public.settlement_batches
   FOR EACH ROW
   WHEN (NEW.status IN ('approved', 'canceled', 'posted'))
   EXECUTE FUNCTION public.guard_settlement_subject_v1();

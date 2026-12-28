@@ -394,6 +394,19 @@ SELECT has_trigger('public', 'route_stops', 'trg_guard_route_stop_settlement_lin
 CREATE FUNCTION pg_temp.route_lineage_regression() RETURNS SETOF text LANGUAGE plpgsql AS $$
 DECLARE
   v_run uuid := gen_random_uuid();
+  v_other_run uuid := gen_random_uuid();
+  v_client uuid := gen_random_uuid();
+  v_sender uuid := gen_random_uuid();
+  v_shipment uuid := gen_random_uuid();
+  v_stop uuid := gen_random_uuid();
+  v_profile uuid := gen_random_uuid();
+  v_paid_run uuid := gen_random_uuid();
+  v_paid_stop uuid := gen_random_uuid();
+  v_paid_shipment uuid := gen_random_uuid();
+  v_nested_run uuid := gen_random_uuid();
+  v_nested_stop uuid := gen_random_uuid();
+  v_nested_shipment uuid := gen_random_uuid();
+  v_other_branch uuid := gen_random_uuid();
 BEGIN
   INSERT INTO public.route_runs (id, organization_id, driver_user_id, status)
   VALUES (v_run, (SELECT org FROM f), (SELECT ops FROM f), 'completed');
@@ -401,6 +414,90 @@ BEGIN
     format('UPDATE public.route_runs SET driver_user_id = %L::uuid WHERE id = %L::uuid',
       (SELECT driver FROM f), v_run),
     '23514', NULL, 'completed route driver reassignment is blocked');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_runs SET status = ''planned'' WHERE id = %L::uuid', v_run),
+    '23514', NULL, 'completed route status downgrade is blocked');
+  RETURN NEXT throws_ok(
+    format('DELETE FROM public.route_runs WHERE id = %L::uuid', v_run),
+    '23514', NULL, 'completed route deletion is blocked');
+
+  INSERT INTO public.clients (id, organization_id, name, slug, status)
+  VALUES (v_client, (SELECT org FROM f), 'Settlement lineage client', 'settlement-lineage-' || left(v_client::text, 8), 'active');
+  INSERT INTO public.senders (id, client_id, name, brand_name, auto_provisioned, status)
+  VALUES (v_sender, v_client, 'Settlement lineage sender', 'Settlement lineage sender', TRUE, 'active');
+  INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status)
+  VALUES (v_shipment, (SELECT org FROM f), v_client, v_sender, 'delivery', 'settlement-lineage-' || left(v_shipment::text, 8), 'created');
+  INSERT INTO public.route_runs (id, organization_id, driver_user_id, status)
+  VALUES (v_other_run, (SELECT org FROM f), (SELECT driver FROM f), 'planned');
+  INSERT INTO public.route_stops (id, organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  VALUES (v_stop, (SELECT org FROM f), v_run, v_client, v_shipment, 'delivery', 1);
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_stops SET route_run_id = %L::uuid WHERE id = %L::uuid', v_other_run, v_stop),
+    '23514', NULL, 'stops on completed routes cannot be reparented');
+  RETURN NEXT throws_ok(
+    format('DELETE FROM public.route_stops WHERE id = %L::uuid', v_stop),
+    '23514', NULL, 'stops on completed routes cannot be deleted');
+
+  INSERT INTO public.branches (id, organization_id, name, code, is_active)
+  VALUES (v_other_branch, (SELECT org FROM f), 'Settlement lineage alternate', 'os-alt-' || left(v_other_branch::text, 8), TRUE);
+  INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status)
+  VALUES (v_paid_shipment, (SELECT org FROM f), v_client, v_sender, 'delivery', 'settlement-lineage-paid-' || left(v_paid_shipment::text, 8), 'created');
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status)
+  VALUES (v_paid_run, (SELECT org FROM f), (SELECT branch FROM f), (SELECT driver FROM f), 'planned');
+  INSERT INTO public.route_stops (id, organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  VALUES (v_paid_stop, (SELECT org FROM f), v_paid_run, v_client, v_paid_shipment, 'delivery', 1);
+  INSERT INTO public.shipment_actions (
+    organization_id, client_id, shipment_id, action_type, action_category,
+    canonical_status, action_data, timestamp
+  ) VALUES (
+    (SELECT org FROM f), v_client, v_paid_shipment, 'status_change', 'operational', 'delivered',
+    jsonb_build_object('route_stop_id', v_paid_stop, 'delivery_completion',
+      jsonb_build_object('payment_collection', jsonb_build_object('outcome', 'collected', 'expected_amount', 1, 'collected_amount', 1, 'currency', 'SAR'))),
+    now()
+  );
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_stops SET id = gen_random_uuid() WHERE id = %L::uuid', v_paid_stop),
+    '23514', NULL, 'a paid route stop cannot change its id');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_runs SET branch_id = %L::uuid WHERE id = %L::uuid', v_other_branch, v_paid_run),
+    '23514', NULL, 'a route run with paid evidence cannot change its branch');
+
+  INSERT INTO public.shipments (id, organization_id, client_id, sender_id, service_type, tracking_number, status)
+  VALUES (v_nested_shipment, (SELECT org FROM f), v_client, v_sender, 'delivery', 'settlement-lineage-nested-' || left(v_nested_shipment::text, 8), 'created');
+  INSERT INTO public.route_runs (id, organization_id, branch_id, driver_user_id, status)
+  VALUES (v_nested_run, (SELECT org FROM f), (SELECT branch FROM f), (SELECT driver FROM f), 'planned');
+  INSERT INTO public.route_stops (id, organization_id, route_run_id, client_id, shipment_id, stop_kind, sequence_order)
+  VALUES (v_nested_stop, (SELECT org FROM f), v_nested_run, v_client, v_nested_shipment, 'delivery', 1);
+  INSERT INTO public.shipment_actions (
+    organization_id, client_id, shipment_id, action_type, action_category,
+    canonical_status, action_data, timestamp
+  ) VALUES (
+    (SELECT org FROM f), v_client, v_nested_shipment, 'status_change', 'operational', 'delivered',
+    jsonb_build_object('delivery_completion', jsonb_build_object('route_stop_id', v_nested_stop,
+      'payment_collection', jsonb_build_object('outcome', 'collected', 'expected_amount', 1, 'collected_amount', 1, 'currency', 'SAR'))),
+    now()
+  );
+  RETURN NEXT throws_ok(
+    format('UPDATE public.route_stops SET shipment_id = %L::uuid WHERE id = %L::uuid', v_shipment, v_nested_stop),
+    '23514', NULL, 'nested delivery completion evidence locks route stop shipment lineage');
+
+  INSERT INTO public.driver_profiles (id, organization_id, user_id, status)
+  VALUES (v_profile, (SELECT org FROM f), (SELECT other_driver FROM f), 'active');
+  PERFORM public.record_finance_event_v1(jsonb_build_object(
+    'organization_id', (SELECT org FROM f), 'event_type', 'cod_collected', 'direction', 'in',
+    'amount', 1, 'currency', 'SAR', 'account_type', 'driver', 'account_id', v_profile,
+    'idempotency_key', 'p0-unattached-profile-ledger'));
+  RETURN NEXT throws_ok(
+    format('UPDATE public.driver_profiles SET user_id = %L::uuid WHERE id = %L::uuid',
+      (SELECT driver FROM f), v_profile),
+    '23514', NULL, 'a driver profile referenced by an unattached finance event cannot change identity');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.driver_profiles SET id = gen_random_uuid() WHERE id = %L::uuid', v_profile),
+    '23514', NULL, 'a driver profile referenced by an unattached finance event cannot change its id');
+  RETURN NEXT throws_ok(
+    format('UPDATE public.driver_profiles SET organization_id = %L::uuid WHERE id = %L::uuid',
+      (SELECT solo_org FROM f), v_profile),
+    '23514', NULL, 'a driver profile referenced by an unattached finance event cannot change organization');
 END;
 $$;
 SELECT * FROM pg_temp.route_lineage_regression();
