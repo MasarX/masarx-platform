@@ -1098,7 +1098,7 @@ unzip() { printf 'unpacked\n'; }
     const full = named('Run full pure in-memory unit suite');
     const skipped = named('Summarize skipped unit tests');
     expect(steps.find(step => step.id === 'changes').run)
-      .toContain('gate=$(node "$selector_dir/gate-unit-tests.cjs" "$base" <<< "$selected")');
+      .toContain('gate=$(node "$gate_file" "$base" <<< "$selected")');
     expect(selected.run).toContain('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath');
     expect(full.run).toBe('npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
     const runs = (step, outputs) => runInNewContext(step.if, { steps: { changes: { outputs } } });
