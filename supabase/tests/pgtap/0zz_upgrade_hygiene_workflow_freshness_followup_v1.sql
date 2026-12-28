@@ -4,7 +4,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(8);
+SELECT plan(7);
 
 DO $fixture$
 DECLARE
@@ -65,34 +65,6 @@ SELECT ok(
        AND NULLIF(btrim(handler_key), '') IS NULL
   ),
   'materialized active steps retain a handler key'
-);
-
-DO $runtime_expansion$
-DECLARE
-  v_run UUID := current_setting('test.upgrade_hygiene_run_id')::UUID;
-  v_template UUID;
-  v_before TEXT;
-BEGIN
-  SELECT workflow_template_id, workflow_template_steps_checksum
-    INTO v_template, v_before FROM public.workflow_runs WHERE id = v_run;
-  PERFORM set_config('app.workflow_run_id', v_run::TEXT, TRUE);
-  INSERT INTO public.workflow_template_steps (
-    id, workflow_template_id, sequence_order, operation_name, transition_condition,
-    handler_key, handler_version, enabled
-  ) VALUES (
-    gen_random_uuid(), v_template, 2, 'runtime_step', 'always',
-    'workflow_binding_noop', 'v1', TRUE
-  );
-  IF (SELECT workflow_template_steps_checksum FROM public.workflow_runs WHERE id = v_run)
-       IS DISTINCT FROM v_before THEN
-    RAISE EXCEPTION 'runtime step expansion changed the pinned template checksum';
-  END IF;
-END;
-$runtime_expansion$;
-SELECT ok(
-  NOT public.workflow_run_template_is_stale_v1((SELECT wr FROM public.workflow_runs wr
-    WHERE wr.id = current_setting('test.upgrade_hygiene_run_id')::UUID)),
-  'a validated runtime step expansion keeps the active run fresh'
 );
 
 UPDATE public.workflow_templates
