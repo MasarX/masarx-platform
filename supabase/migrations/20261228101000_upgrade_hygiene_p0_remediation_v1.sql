@@ -64,13 +64,13 @@ BEGIN
 
     v_errors := COALESCE(public.validate_label_renderer_config(v_tpl.renderer_config), '[]'::jsonb);
 
-    -- Detect presence of sectioned blocks.
+    -- Detect presence of sectioned blocks (preserve contract: any present section_key is sectioned).
     IF jsonb_typeof(v_tpl.renderer_config) = 'object'
        AND jsonb_typeof(v_tpl.renderer_config -> 'blocks') = 'array' THEN
         FOR blk IN SELECT * FROM jsonb_array_elements(v_tpl.renderer_config -> 'blocks')
         LOOP
             CONTINUE WHEN jsonb_typeof(blk) <> 'object';
-            IF blk ? 'section_key' AND NULLIF(btrim(blk ->> 'section_key'), '') IS NOT NULL THEN
+            IF blk ? 'section_key' THEN
                 v_has_sectioned_blocks := TRUE;
                 EXIT;
             END IF;
@@ -83,6 +83,59 @@ BEGIN
     FROM public.label_design_tokens
     WHERE template_id = p_template_id
       AND organization_id = p_organization_id;
+
+    -- Validate configured numeric floor tokens upfront so malformed floors fail closed
+    -- instead of being silently ignored and letting below-floor templates pass.
+    IF v_tokens ? 'min_font_size' THEN
+        IF jsonb_typeof(v_tokens -> 'min_font_size') IN ('number', 'string') THEN
+            v_min_font_size := public.__label_try_numeric(v_tokens ->> 'min_font_size');
+        END IF;
+        IF v_min_font_size IS NULL
+           OR v_min_font_size <= 0
+           OR NOT (v_min_font_size < 'Infinity'::numeric) THEN
+            v_errors := v_errors || jsonb_build_object(
+                'code', 'design_token_invalid',
+                'message', 'min_font_size design token must be a positive finite number',
+                'token_key', 'min_font_size',
+                'value', v_tokens -> 'min_font_size'
+            );
+            v_min_font_size := NULL;
+        END IF;
+    END IF;
+
+    IF v_tokens ? 'barcode_min_module_width' THEN
+        IF jsonb_typeof(v_tokens -> 'barcode_min_module_width') IN ('number', 'string') THEN
+            v_min_module_width := public.__label_try_numeric(v_tokens ->> 'barcode_min_module_width');
+        END IF;
+        IF v_min_module_width IS NULL
+           OR v_min_module_width <= 0
+           OR NOT (v_min_module_width < 'Infinity'::numeric) THEN
+            v_errors := v_errors || jsonb_build_object(
+                'code', 'design_token_invalid',
+                'message', 'barcode_min_module_width design token must be a positive finite number',
+                'token_key', 'barcode_min_module_width',
+                'value', v_tokens -> 'barcode_min_module_width'
+            );
+            v_min_module_width := NULL;
+        END IF;
+    END IF;
+
+    IF v_tokens ? 'barcode_min_height' THEN
+        IF jsonb_typeof(v_tokens -> 'barcode_min_height') IN ('number', 'string') THEN
+            v_barcode_min_height := public.__label_try_numeric(v_tokens ->> 'barcode_min_height');
+        END IF;
+        IF v_barcode_min_height IS NULL
+           OR v_barcode_min_height <= 0
+           OR NOT (v_barcode_min_height < 'Infinity'::numeric) THEN
+            v_errors := v_errors || jsonb_build_object(
+                'code', 'design_token_invalid',
+                'message', 'barcode_min_height design token must be a positive finite number',
+                'token_key', 'barcode_min_height',
+                'value', v_tokens -> 'barcode_min_height'
+            );
+            v_barcode_min_height := NULL;
+        END IF;
+    END IF;
 
     -- Detect presence of sections.
     SELECT EXISTS(
@@ -100,84 +153,118 @@ BEGIN
         LOOP
             CONTINUE WHEN jsonb_typeof(blk) <> 'object';
 
-            bx := public.__label_try_numeric(blk ->> 'x');
-            b_y := public.__label_try_numeric(blk ->> 'y');
-            bw := public.__label_try_numeric(blk ->> 'width');
-            bh := public.__label_try_numeric(blk ->> 'height');
+            bx := CASE
+                WHEN jsonb_typeof(blk -> 'x') IN ('number', 'string')
+                    THEN public.__label_try_numeric(blk ->> 'x')
+                ELSE NULL
+            END;
+            b_y := CASE
+                WHEN jsonb_typeof(blk -> 'y') IN ('number', 'string')
+                    THEN public.__label_try_numeric(blk ->> 'y')
+                ELSE NULL
+            END;
+            bw := CASE
+                WHEN jsonb_typeof(blk -> 'width') IN ('number', 'string')
+                    THEN public.__label_try_numeric(blk ->> 'width')
+                ELSE NULL
+            END;
+            bh := CASE
+                WHEN jsonb_typeof(blk -> 'height') IN ('number', 'string')
+                    THEN public.__label_try_numeric(blk ->> 'height')
+                ELSE NULL
+            END;
 
             -- Token-aware font size floor (design-time minimums; safe numeric parsing).
-            IF blk ? 'font_size' AND v_tokens ? 'min_font_size' THEN
-                v_font_size := public.__label_try_numeric(blk ->> 'font_size');
-                v_min_font_size := public.__label_try_numeric(v_tokens ->> 'min_font_size');
-                IF v_min_font_size IS NOT NULL THEN
-                    IF v_font_size IS NOT NULL AND v_font_size < v_min_font_size THEN
-                        v_errors := v_errors || jsonb_build_object(
-                            'code', 'font_size_below_min',
-                            'message', 'font size below min_font_size token',
-                            'block', blk
-                        );
-                    ELSIF NULLIF(btrim(blk ->> 'font_size'), '') IS NOT NULL AND v_font_size IS NULL THEN
+            IF blk ? 'font_size' AND v_min_font_size IS NOT NULL THEN
+                v_font_size := CASE
+                    WHEN jsonb_typeof(blk -> 'font_size') IN ('number', 'string')
+                        THEN public.__label_try_numeric(blk ->> 'font_size')
+                    ELSE NULL
+                END;
+                IF v_font_size IS NULL OR NOT (v_font_size < 'Infinity'::numeric) THEN
+                    IF jsonb_typeof(blk -> 'font_size') <> 'null' THEN
                         v_errors := v_errors || jsonb_build_object(
                             'code', 'font_size_invalid',
-                            'message', 'font size is not numeric',
+                            'message', 'font size is not a finite numeric value',
                             'block', blk
                         );
                     END IF;
+                ELSIF v_font_size < v_min_font_size THEN
+                    v_errors := v_errors || jsonb_build_object(
+                        'code', 'font_size_below_min',
+                        'message', 'font size below min_font_size token',
+                        'block', blk
+                    );
                 END IF;
             END IF;
 
             -- Barcode minimums via tokens (safe numeric parsing).
             IF lower(COALESCE(blk ->> 'type', '')) = 'barcode' THEN
-                IF v_tokens ? 'barcode_min_module_width' AND blk ? 'module_width' THEN
-                    v_module_width := public.__label_try_numeric(blk ->> 'module_width');
-                    v_min_module_width := public.__label_try_numeric(v_tokens ->> 'barcode_min_module_width');
-                    IF v_min_module_width IS NOT NULL THEN
-                        IF v_module_width IS NOT NULL AND v_module_width < v_min_module_width THEN
-                            v_errors := v_errors || jsonb_build_object(
-                                'code', 'barcode_module_width_below_min',
-                                'message', 'barcode module_width below minimum token',
-                                'block', blk
-                            );
-                        ELSIF NULLIF(btrim(blk ->> 'module_width'), '') IS NOT NULL AND v_module_width IS NULL THEN
+                IF v_min_module_width IS NOT NULL AND blk ? 'module_width' THEN
+                    v_module_width := CASE
+                        WHEN jsonb_typeof(blk -> 'module_width') IN ('number', 'string')
+                            THEN public.__label_try_numeric(blk ->> 'module_width')
+                        ELSE NULL
+                    END;
+                    IF v_module_width IS NULL OR NOT (v_module_width < 'Infinity'::numeric) THEN
+                        IF jsonb_typeof(blk -> 'module_width') <> 'null' THEN
                             v_errors := v_errors || jsonb_build_object(
                                 'code', 'barcode_module_width_invalid',
-                                'message', 'barcode module_width is not numeric',
+                                'message', 'barcode module_width is not a finite numeric value',
                                 'block', blk
                             );
                         END IF;
+                    ELSIF v_module_width < v_min_module_width THEN
+                        v_errors := v_errors || jsonb_build_object(
+                            'code', 'barcode_module_width_below_min',
+                            'message', 'barcode module_width below minimum token',
+                            'block', blk
+                        );
                     END IF;
                 END IF;
 
-                IF v_tokens ? 'barcode_min_height' AND blk ? 'height' THEN
-                    v_barcode_min_height := public.__label_try_numeric(v_tokens ->> 'barcode_min_height');
-                    IF v_barcode_min_height IS NOT NULL THEN
-                        IF bh IS NOT NULL AND bh < v_barcode_min_height THEN
-                            v_errors := v_errors || jsonb_build_object(
-                                'code', 'barcode_height_below_min',
-                                'message', 'barcode height below minimum token',
-                                'block', blk
-                            );
-                        ELSIF NULLIF(btrim(blk ->> 'height'), '') IS NOT NULL AND bh IS NULL THEN
+                IF v_barcode_min_height IS NOT NULL AND blk ? 'height' THEN
+                    IF bh IS NULL OR NOT (bh < 'Infinity'::numeric) THEN
+                        IF jsonb_typeof(blk -> 'height') <> 'null' THEN
                             v_errors := v_errors || jsonb_build_object(
                                 'code', 'barcode_height_invalid',
-                                'message', 'barcode height is not numeric',
+                                'message', 'barcode height is not a finite numeric value',
                                 'block', blk
                             );
                         END IF;
+                    ELSIF bh < v_barcode_min_height THEN
+                        v_errors := v_errors || jsonb_build_object(
+                            'code', 'barcode_height_below_min',
+                            'message', 'barcode height below minimum token',
+                            'block', blk
+                        );
                     END IF;
                 END IF;
             END IF;
 
-            -- Section containment: enforce whenever sections exist for this template.
-            v_section_key := NULLIF(btrim(blk ->> 'section_key'), '');
-            IF v_has_sections AND v_section_key IS NOT NULL THEN
-                SELECT *
-                INTO s
-                FROM public.label_sections
-                WHERE template_id = p_template_id
-                  AND organization_id = p_organization_id
-                  AND section_key = v_section_key
-                LIMIT 1;
+            -- Section containment: enforce whenever sections exist for this template
+            -- and the block carries a section_key (including empty/null/non-string values).
+            IF v_has_sections AND blk ? 'section_key' THEN
+                v_section_key := CASE
+                    WHEN jsonb_typeof(blk -> 'section_key') = 'string'
+                        THEN NULLIF(btrim(blk ->> 'section_key'), '')
+                    ELSE NULL
+                END;
+
+                IF v_section_key IS NOT NULL THEN
+                    SELECT *
+                    INTO s
+                    FROM public.label_sections
+                    WHERE template_id = p_template_id
+                      AND organization_id = p_organization_id
+                      AND section_key = blk ->> 'section_key'
+                    LIMIT 1;
+                ELSE
+                    SELECT *
+                    INTO s
+                    FROM public.label_sections
+                    WHERE FALSE;
+                END IF;
 
                 IF NOT FOUND THEN
                     v_errors := v_errors || jsonb_build_object(
@@ -186,7 +273,13 @@ BEGIN
                         'block', blk
                     );
                 ELSE
-                    IF bx IS NULL OR b_y IS NULL OR bw IS NULL OR bh IS NULL THEN
+                    IF bx IS NULL OR b_y IS NULL OR bw IS NULL OR bh IS NULL
+                       OR NOT (
+                           bx > '-Infinity'::numeric AND bx < 'Infinity'::numeric
+                           AND b_y > '-Infinity'::numeric AND b_y < 'Infinity'::numeric
+                           AND bw > '-Infinity'::numeric AND bw < 'Infinity'::numeric
+                           AND bh > '-Infinity'::numeric AND bh < 'Infinity'::numeric
+                       ) THEN
                         v_errors := v_errors || jsonb_build_object(
                             'code', 'block_dim_missing_for_section',
                             'message', 'block requires x/y/width/height for section containment',
@@ -387,8 +480,30 @@ BEGIN
            AND COALESCE(e->>'code', '') = 'block_dim_invalid'
            AND COALESCE(jsonb_typeof(e->'block'), '') = 'object'
            AND lower(COALESCE(e->'block'->>'type', '')) = 'text'
-           AND COALESCE(public.__label_try_numeric(e->'block'->>'width') <= 0, FALSE) IS FALSE
-           AND COALESCE(public.__label_try_numeric(e->'block'->>'height') <= 0, FALSE) IS FALSE
+           AND (
+             NOT (e->'block' ? 'width')
+             OR jsonb_typeof(e->'block'->'width') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'width') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'width') > 0
+               AND public.__label_try_numeric(e->'block'->>'width') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'height')
+             OR jsonb_typeof(e->'block'->'height') = 'null'
+             OR (
+               jsonb_typeof(e->'block'->'height') IN ('number', 'string')
+               AND public.__label_try_numeric(e->'block'->>'height') > 0
+               AND public.__label_try_numeric(e->'block'->>'height') < 'Infinity'::numeric
+             )
+           )
+           AND (
+             NOT (e->'block' ? 'width')
+             OR jsonb_typeof(e->'block'->'width') = 'null'
+             OR NOT (e->'block' ? 'height')
+             OR jsonb_typeof(e->'block'->'height') = 'null'
+           )
          ) IS NOT TRUE
       ) INTO v_all_errors_allowed;
     END IF;
