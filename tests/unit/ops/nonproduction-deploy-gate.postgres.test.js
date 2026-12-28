@@ -8,15 +8,20 @@ jest.setTimeout(120000);
 const root = resolve(__dirname, "../../..");
 const guardSourcePath = join(root, "scripts/deploy/empty-target-guard.sql");
 const guardPath = "/tmp/empty-target-guard.sql";
-const image = process.env.POSTGRES17_TEST_IMAGE || "postgres:17-alpine";
+const configuredImage = process.env.POSTGRES17_TEST_IMAGE || "";
+const { ensureImage } = require("./dev-database-purge-container.cjs");
 
 function runDocker(args, input) {
-  return spawnSync("docker", args, {
-    cwd: root,
-    input,
-    encoding: "utf8",
-    maxBuffer: 4 * 1024 * 1024,
-  });
+  return spawnSync(
+    "docker",
+    ["--host", "unix:///var/run/docker.sock", ...args],
+    {
+      cwd: root,
+      input,
+      encoding: "utf8",
+      maxBuffer: 4 * 1024 * 1024,
+    },
+  );
 }
 
 function psql(container, database, sql, options = []) {
@@ -75,13 +80,13 @@ function setupSql(fixture) {
   const mutation =
     {
       invalid_missing_entry:
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM service_role;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM postgres, anon, authenticated, service_role; DO $$ BEGIN IF (SELECT count(*) FROM pg_default_acl WHERE defaclnamespace = to_regnamespace('public')) <> 5 THEN RAISE EXCEPTION 'missing-entry fixture did not remove exactly one row'; END IF; END $$;",
       invalid_extra_entry:
         "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fixture_extra_owner') THEN CREATE ROLE fixture_extra_owner; END IF; END $$; SET ROLE fixture_extra_owner; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon; RESET ROLE;",
       invalid_altered_grant:
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM anon;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE SELECT ON TABLES FROM anon;",
       invalid_grant_option:
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon WITH GRANT OPTION;",
+        "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO anon WITH GRANT OPTION;",
       invalid_public_object:
         "CREATE TABLE public.fixture_public_object(id integer);",
       invalid_wrong_deptype:
@@ -116,6 +121,7 @@ SELECT max(version) IS NULL AS fresh FROM supabase_migrations.schema_migrations 
 
 test("executes the PostgreSQL 17 empty-target guard for clean and drifted catalogs", () => {
   const container = `empty-target-guard-${randomUUID().slice(0, 12)}`;
+  const image = configuredImage || ensureImage((args) => runDocker(args));
   const start = runDocker([
     "run",
     "--rm",
