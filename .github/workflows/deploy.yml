@@ -27,8 +27,6 @@ name: Deploy dev
         default: deploy
       expected_sha:
         type: string
-      rearm_at:
-        type: string
       stg_database_binding:
         type: string
       artifact_name:
@@ -729,7 +727,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          DEV_DB_REARMED_AT: ${{ inputs.rearm_at || vars.DEV_DB_REARMED_AT }}
+          DEV_DB_REARMED_AT: ${{ vars.DEV_DB_REARMED_AT }}
           DB_REARMED_AT: ${{ vars.DB_REARMED_AT }}
           DB_APPLY_HISTORY_DAYS: ${{ vars.DB_APPLY_HISTORY_DAYS }}
         run: node scripts/deploy/apply-guard.cjs
@@ -788,7 +786,7 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           EDGE_DISPATCH_ENABLED: ${{ (env.DEPLOY_ENV == 'dev' || env.DEPLOY_ENV == 'stg') && 'true' || 'false' }}
           DEV_MIGRATION_REARMED: ${{ steps.apply_guard.outputs.rearmed == 'true' && 'true' || 'false' }}
-          DEV_MIGRATION_REPAIR: ${{ steps.apply_guard.outputs.rearmed == 'true' && '1' || '0' }}
+          DEV_MIGRATION_REPAIR: ${{ steps.apply_guard.outputs.rearmed == 'true' && vars.DEV_MIGRATION_REPAIR == '20261225025500' && '1' || '0' }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_JWT_SECRET: ${{ secrets.SUPABASE_JWT_SECRET }}
@@ -912,7 +910,8 @@ jobs:
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
           # A re-armed DEV apply may have rolled back the landed list-read migration. Re-run
           # its non-policy statements and record the old version before db push can replay it.
-          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true ]]; then
+          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&
+            "${DEV_MIGRATION_REPAIR:-0}" == 1 ]]; then
             node scripts/deploy/repair-dev-failed-migration.cjs
           fi
           apply_status=1

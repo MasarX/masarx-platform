@@ -2,6 +2,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const {
   buildRepairSql,
+  assertRepairHistory,
   migrationFile,
   migrationName,
   migrationVersion,
@@ -35,6 +36,25 @@ test("DEV repair is bound to the append-only landed migration bytes", () => {
   expect(() => buildRepairSql(changed)).toThrow(/bytes are not pinned/);
 });
 
+test("DEV repair fails closed for an earlier missing migration", () => {
+  expect(() =>
+    assertRepairHistory({
+      priorVersion: "20261225012000",
+      expectedPredecessor: "20261225020000",
+    }),
+  ).toThrow(/while DEV is behind its immediate predecessor/);
+});
+
+test("DEV repair refuses a target with any later migration already recorded", () => {
+  expect(() =>
+    assertRepairHistory({
+      laterVersion: "20261225080000",
+      priorVersion: "20261225020000",
+      expectedPredecessor: "20261225020000",
+    }),
+  ).toThrow(/after later migration 20261225080000/);
+});
+
 test("hosted deploy runs the repair before the DEV migration push on re-arm only", () => {
   const workflow = readFileSync(
     join(root, ".github", "workflows", "deploy.yml"),
@@ -48,7 +68,10 @@ test("hosted deploy runs the repair before the DEV migration push on re-arm only
     "DEV_MIGRATION_REARMED: ${{ steps.apply_guard.outputs.rearmed == 'true' && 'true' || 'false' }}",
   );
   expect(workflow).toContain(
-    'if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true ]]; then',
+    "DEV_MIGRATION_REPAIR: ${{ steps.apply_guard.outputs.rearmed == 'true' && vars.DEV_MIGRATION_REPAIR == '20261225025500' && '1' || '0' }}",
+  );
+  expect(workflow).toContain(
+    'if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&',
   );
   expect(
     readFileSync(

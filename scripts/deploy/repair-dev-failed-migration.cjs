@@ -126,6 +126,25 @@ function predecessorVersion() {
   return versions[index - 1];
 }
 
+function assertRepairHistory({
+  laterVersion,
+  priorVersion,
+  expectedPredecessor = predecessorVersion(),
+}) {
+  requireThat(
+    !laterVersion,
+    `Cannot repair ${migrationVersion} after later migration ${laterVersion || "an unknown later migration"}`,
+  );
+  requireThat(
+    priorVersion,
+    "Cannot repair a missing migration on a fresh or uninitialized DEV target",
+  );
+  requireThat(
+    priorVersion === expectedPredecessor,
+    `Cannot repair ${migrationVersion} while DEV is behind its immediate predecessor`,
+  );
+}
+
 function linkedPooler() {
   return execFileSync(
     process.execPath,
@@ -183,22 +202,12 @@ async function repair() {
       "SELECT version FROM supabase_migrations.schema_migrations WHERE version > $1 ORDER BY version LIMIT 1",
       [migrationVersion],
     );
-    requireThat(
-      !later.length,
-      `Cannot repair ${migrationVersion} after later migration ${later[0]?.version}`,
-    );
+    const laterVersion = later[0]?.version;
     const { rows: prior } = await client.query(
       "SELECT version FROM supabase_migrations.schema_migrations WHERE version < $1 ORDER BY version DESC LIMIT 1",
       [migrationVersion],
     );
-    requireThat(
-      prior.length > 0,
-      "Cannot repair a missing migration on a fresh or uninitialized DEV target",
-    );
-    requireThat(
-      prior[0].version === predecessorVersion(),
-      `Cannot repair ${migrationVersion} while DEV is behind its immediate predecessor`,
-    );
+    assertRepairHistory({ laterVersion, priorVersion: prior[0]?.version });
     await client.query(body);
     await client.query(
       `INSERT INTO supabase_migrations.schema_migrations(version, name)
@@ -231,5 +240,6 @@ module.exports = {
   migrationFile,
   migrationName,
   migrationVersion,
+  assertRepairHistory,
   statementContainsTrustedPolicy,
 };

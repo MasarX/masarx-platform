@@ -224,7 +224,6 @@ test('reuses deploy jobs with a target environment and the release evidence perm
     environment: { type: 'string', required: true },
     mode: { type: 'string', default: 'deploy' },
     expected_sha: { type: 'string' },
-    rearm_at: { type: 'string' },
     stg_database_binding: { type: 'string' },
     artifact_name: { type: 'string' },
     artifact_sha256: { type: 'string' },
