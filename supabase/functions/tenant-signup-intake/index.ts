@@ -61,6 +61,25 @@ const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
 
+const SAFE_ERROR_CODE_PATTERN = /^[a-z0-9_.:-]{1,64}$/i;
+
+const readSafeErrorCode = (value: unknown): string => {
+  const candidate = asString(value);
+  return SAFE_ERROR_CODE_PATTERN.test(candidate) ? candidate : "";
+};
+
+const extractAutoApproveErrorCode = (error: unknown): string => {
+  if (error && typeof error === "object") {
+    const code = readSafeErrorCode((error as { code?: unknown }).code);
+    if (code) return code;
+  }
+  if (error instanceof Error) {
+    const msgCode = readSafeErrorCode(error.message);
+    if (msgCode) return msgCode;
+  }
+  return "auto_approve_exception";
+};
+
 const mapRpcErrorToStatus = (code: string): number => {
   switch (code) {
     case "rate_limited":
@@ -295,17 +314,44 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let queueStatus = asString(rpcBody.status) || "under_review";
 
   if (autoApprove && requestId && !matchedExisting) {
-    await observe("auto_approve", () => approveTenantSignupRequest({
-      serviceClient,
-      requestId,
-      reviewerUserId: null,
-      correlationId: resolveCorrelationId(req),
-      decisionReason: "auto_approved_by_policy",
-      decisionMetadata: {
-        source: "tenant-signup-intake:auto-approve",
-      },
-      inviteRedirectOverride: null,
-    }));
+    const correlationId = resolveCorrelationId(req);
+    // Defer auto-approval past returning the HTTP response so new and matched signups share
+    // the same response path and timing; any failure is logged with its code instead of 500ing.
+    const backgroundApproval = Promise.resolve().then(async () => {
+      try {
+        const approvalResult = await observe("auto_approve", () => approveTenantSignupRequest({
+          serviceClient,
+          requestId,
+          reviewerUserId: null,
+          correlationId,
+          decisionReason: "auto_approved_by_policy",
+          decisionMetadata: {
+            source: "tenant-signup-intake:auto-approve",
+          },
+          inviteRedirectOverride: null,
+        }));
+        if (!approvalResult || approvalResult.ok !== true) {
+          const errorObj = (approvalResult?.error && typeof approvalResult.error === "object"
+            ? approvalResult.error
+            : {}) as JsonRecord;
+          logStructured("error", "tenant_signup_auto_approve_failed", {
+            request_id: requestId,
+            correlation_id: correlationId,
+            code: readSafeErrorCode(errorObj.code) || "auto_approve_failed",
+          });
+        }
+      } catch (error) {
+        logStructured("error", "tenant_signup_auto_approve_failed", {
+          request_id: requestId,
+          correlation_id: correlationId,
+          code: extractAutoApproveErrorCode(error),
+        });
+      }
+    });
+    const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil?: (task: Promise<unknown>) => void } }).EdgeRuntime;
+    if (edgeRuntime && typeof edgeRuntime.waitUntil === "function") {
+      edgeRuntime.waitUntil(backgroundApproval);
+    }
   }
 
   // In auto-approve mode or on a deduplicated match, return the same neutral pending reply so
