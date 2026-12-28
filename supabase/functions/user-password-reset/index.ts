@@ -1,6 +1,10 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
-import { normalizeHostedRedirectUrl } from "./_shared/tenant_signup.ts";
+import {
+  AUTH_CALLBACK_PATH,
+  hasCompleteCallbackSurfaceConfig,
+  resolveAuthCallbackUrl,
+} from "./_shared/auth-callback-origin.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -13,16 +17,24 @@ const SERVICE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
   "SERVICE_ROLE_KEY",
 ]) || readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]);
 
-const CONSOLE_V2_ORIGIN = readEnv("CONSOLE_V2_ORIGIN");
-const CALLBACK_PATH = "/auth/callback";
+const CALLBACK_ORIGIN_CONFIG = {
+  consoleV2Origin: readEnv("CONSOLE_V2_ORIGIN"),
+  consoleV2AllowedOrigins: readEnv("CONSOLE_V2_ALLOWED_ORIGINS"),
+  portalOrigin: readEnv("PORTAL_ORIGIN"),
+  portalAllowedOrigins: readEnv("PORTAL_ALLOWED_ORIGINS"),
+};
+const CALLBACK_PATH = AUTH_CALLBACK_PATH;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const asString = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const isJwtLike = (value: string): boolean => value.split(".").length === 3;
-const passwordResetRedirectUrl = (): string => {
-  const origin = normalizeHostedRedirectUrl(CONSOLE_V2_ORIGIN);
-  return origin ? new URL(CALLBACK_PATH, origin).toString() : "";
-};
+const passwordResetRedirectUrl = (accessScopeType: unknown, callerRedirectTo?: unknown): string =>
+  resolveAuthCallbackUrl({
+    accessScopeType,
+    callerRedirectTo,
+    config: CALLBACK_ORIGIN_CONFIG,
+    callbackPath: CALLBACK_PATH,
+  });
 
 const newClient = (key: string, bearer: string | null) =>
   createClient(SUPABASE_URL, key, {
@@ -85,11 +97,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const targetUserId = asString(payload?.target_user_id);
   const reason = asString(payload?.reason);
+  const callerRedirectTo = asString(payload?.redirect_to);
   if (!UUID.test(targetUserId)) return failure(400, "target_user_id_required");
   if (!reason) return failure(400, "reason_required");
-  // Where a password reset link lands is pinned by server config, never taken from the caller.
-  const redirectTo = passwordResetRedirectUrl();
-  if (!redirectTo) return failure(503, "password_reset_configuration_unavailable");
+  // Fail closed up front when either callback surface is missing or malformed so sessions are never revoked without a valid recovery redirect.
+  if (!hasCompleteCallbackSurfaceConfig(CALLBACK_ORIGIN_CONFIG)) {
+    return failure(503, "password_reset_configuration_unavailable");
+  }
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SERVICE_KEY) return failure(500, "server_misconfigured");
 
   // The operator's own token decides. Nothing below runs with the service key before this passes.
@@ -101,9 +115,32 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const request = (requested ?? {}) as JsonRecord;
   const intentId = asString(request.password_reset_intent_id);
   const email = asString(request.email);
+  const targetAccessScopeType = asString(request.access_scope_type).toLowerCase();
   if (!intentId || !email) return failure(502, "password_reset_not_recorded");
 
   const service = newClient(SERVICE_KEY, isJwtLike(SERVICE_KEY) ? SERVICE_KEY : null);
+  // Where a password reset link lands is pinned by target user scope and server allowlists;
+  // caller overrides are ignored unless they match the target surface's allowlist.
+  const redirectTo = passwordResetRedirectUrl(targetAccessScopeType, callerRedirectTo);
+  if (!redirectTo) {
+    const { error: completeError } = await service.rpc("complete_password_reset_v1", {
+      p_intent_id: intentId,
+      p_email_sent: false,
+      p_error_code: "password_reset_configuration_unavailable",
+    });
+    if (completeError) {
+      logStructured("error", "user_password_reset_not_recorded", {
+        service: "user-password-reset",
+        correlation_id: correlationId,
+        trace_id: trace.trace_id,
+        span_id: trace.span_id,
+        password_reset_intent_id: intentId,
+        target_user_id: targetUserId,
+        error_code: completeError.code,
+      });
+    }
+    return failure(503, "password_reset_configuration_unavailable");
+  }
   let errorCode: string | null = null;
   try {
     const { error } = await service.auth.resetPasswordForEmail(email, { redirectTo });

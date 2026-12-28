@@ -67,6 +67,7 @@ describe('env-isolation-lint', () => {
       'API_GATEWAY_CORS_ALLOW_ORIGINS',
       'CLOUDFLARE_PAGES_PROJECT_LANDING',
       'CLOUDFLARE_WORKER_CONSOLE_V2',
+      'CONSOLE_V2_ALLOWED_ORIGINS',
       'CONSOLE_V2_DEV_ORIGIN',
       'CORS_ALLOW_ORIGIN',
       'DEV_DEPLOY_TARGET',
@@ -78,9 +79,13 @@ describe('env-isolation-lint', () => {
       'NEXT_PUBLIC_SUPABASE_URL',
       'NEXT_PUBLIC_UI_MAP_TILE_ORIGINS',
       'NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS',
+      'PORTAL_ALLOWED_ORIGINS',
+      'PORTAL_DEV_ORIGIN',
       'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
       'SUPABASE_PROJECT_REF',
     ]);
+    expect(dev.allowedVarsRaw).not.toContain('PORTAL_STG_ORIGIN');
+    expect(dev.allowedVarsRaw).not.toContain('PORTAL_PROD_ORIGIN');
     for (const secretOnlyKey of SECRET_ONLY_IDENTIFIER_KEYS) {
       expect(dev.allowedVarsRaw).not.toContain(secretOnlyKey);
     }
@@ -111,6 +116,7 @@ describe('env-isolation-lint', () => {
       'API_GATEWAY_CORS_ALLOW_ORIGINS',
       'CLOUDFLARE_PAGES_PROJECT_LANDING',
       'CLOUDFLARE_WORKER_CONSOLE_V2',
+      'CONSOLE_V2_ALLOWED_ORIGINS',
       'CONSOLE_V2_LEGACY_REDIRECTS',
       'CONSOLE_V2_STG_ORIGIN',
       'CORS_ALLOW_ORIGIN',
@@ -125,11 +131,15 @@ describe('env-isolation-lint', () => {
       'NEXT_PUBLIC_SUPABASE_URL',
       'NEXT_PUBLIC_UI_MAP_TILE_ORIGINS',
       'NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS',
+      'PORTAL_ALLOWED_ORIGINS',
+      'PORTAL_STG_ORIGIN',
       'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS',
       'SUPABASE_PROJECT_REF',
     ]);
     expect(stg.allowedSecretsRaw).not.toContain('DEV_SWEEP_DECRYPT_KEY');
     expect(stg.allowedVarsRaw).not.toContain('CONSOLE_V2_DEV_ORIGIN');
+    expect(stg.allowedVarsRaw).not.toContain('PORTAL_DEV_ORIGIN');
+    expect(stg.allowedVarsRaw).not.toContain('PORTAL_PROD_ORIGIN');
     for (const secretOnlyKey of SECRET_ONLY_IDENTIFIER_KEYS) {
       expect(stg.allowedVarsRaw).not.toContain(secretOnlyKey);
     }
@@ -138,7 +148,12 @@ describe('env-isolation-lint', () => {
     expect(prod.kind).toBe('deploy');
     expect(prod.requireReviewers).toBe(true);
     expect(prod.allowedSecretsRaw).toEqual([]);
-    expect(prod.allowedVarsRaw).toEqual(['CONSOLE_V2_PROD_ORIGIN']);
+    expect(prod.allowedVarsRaw).toEqual([
+      'CONSOLE_V2_ALLOWED_ORIGINS',
+      'CONSOLE_V2_PROD_ORIGIN',
+      'PORTAL_ALLOWED_ORIGINS',
+      'PORTAL_PROD_ORIGIN',
+    ]);
 
     const devImages = map.get('dev-container-images');
     expect(devImages.kind).toBe('utility');

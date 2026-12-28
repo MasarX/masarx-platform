@@ -10,15 +10,18 @@ const compiled = ts.transpileModule(fs.readFileSync(path.join(functionsRoot, 'us
 
 const target = '4d1fbd36-6b6e-4c35-acc4-5e3ad9043830';
 const consoleOrigin = 'https://console.example.test';
+const portalOrigin = 'https://portal.example.test';
 const redirect = `${consoleOrigin}/auth/callback`;
+const portalRedirect = `${portalOrigin}/auth/callback`;
 const env = {
   EDGE_SUPABASE_URL: 'https://db.example.test',
   EDGE_SUPABASE_ANON_KEY: 'synthetic-anon',
   EDGE_SUPABASE_SERVICE_ROLE_KEY: 'synthetic.service.key',
   CONSOLE_V2_ORIGIN: consoleOrigin,
+  PORTAL_ORIGIN: portalOrigin,
 };
 
-function load({ requestError = null, sendError = null, sendThrows = false, completeError = null, envOverrides = {} } = {}) {
+function load({ requestError = null, sendError = null, sendThrows = false, completeError = null, envOverrides = {}, scopeType = 'tenant' } = {}) {
   const effectiveEnv = { ...env, ...envOverrides };
   const calls = [];
   const logs = [];
@@ -30,7 +33,7 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
         calls.push([who, name, args]);
         if (name === 'complete_password_reset_v1') return { error: completeError };
         return requestError ? { error: requestError } : { data: {
-          ok: true, password_reset_intent_id: 'intent-1', email: 'person@example.test', sessions_ended: 2,
+          ok: true, password_reset_intent_id: 'intent-1', email: 'person@example.test', access_scope_type: scopeType, sessions_ended: 2,
         } };
       },
       auth: { resetPasswordForEmail: async (email, options) => {
@@ -40,9 +43,25 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
       } },
     };
   };
-  vm.runInNewContext(`(function(require,exports){${compiled}\n})`, {
+  const moduleCache = new Map();
+  const sandbox = vm.createContext({
     Request, Response, URL, console: { error: () => {} }, Deno: { serve: (fn) => { handler = fn; } },
-  })((specifier) => {
+  });
+  const loadShared = (filename) => {
+    const resolved = path.resolve(filename);
+    if (moduleCache.has(resolved)) return moduleCache.get(resolved).exports;
+    const mod = { exports: {} };
+    moduleCache.set(resolved, mod);
+    const code = ts.transpileModule(fs.readFileSync(resolved, 'utf8'), {
+      fileName: resolved.replace(/\.mjs$/, '.ts'),
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    vm.runInContext(`(function(require,module,exports){${code}\n})`, sandbox)((specifier) => {
+      return loadShared(path.resolve(path.dirname(resolved), specifier));
+    }, mod, mod.exports);
+    return mod.exports;
+  };
+  vm.runInContext(`(function(require,exports){${compiled}\n})`, sandbox)((specifier) => {
     if (specifier.startsWith('npm:')) return { createClient };
     if (specifier === './_shared/mod.mjs') return {
       logStructured: (level, event, context) => { logs.push({ level, event, context }); },
@@ -60,9 +79,9 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
       parseRequestBody: async (req) => ({ json: await req.json() }),
       readEnv: (key) => effectiveEnv[key] || '',
     };
-    if (specifier === './_shared/tenant_signup.ts') return {
-      normalizeHostedRedirectUrl: (value) => (value.startsWith('https://') ? value : ''),
-    };
+    if (specifier.startsWith('./_shared/')) {
+      return loadShared(path.join(functionsRoot, specifier));
+    }
     throw new Error(`Unexpected import: ${specifier}`);
   }, {});
   const sendRaw = async (body, token = 'operator', extraHeaders = {}) => {
@@ -159,15 +178,29 @@ describe('user-password-reset', () => {
     expect(app.calls).toEqual([]);
   });
 
-  test('ignores caller redirect_to and pins redirect to CONSOLE_V2_ORIGIN', async () => {
-    const app = load();
-    const result = await app.send({ ...valid, redirect_to: 'https://attacker.example/auth/callback' });
-    expect(result.status).toBe(200);
-    expect(app.calls[1]).toEqual(['service', 'email', 'person@example.test', { redirectTo: redirect }]);
+  test('ignores caller redirect_to and pins redirect to CONSOLE_V2_ORIGIN for tenant/platform scopes', async () => {
+    for (const scopeType of ['tenant', 'platform']) {
+      const app = load({ scopeType });
+      const result = await app.send({ ...valid, redirect_to: 'https://attacker.example/auth/callback' });
+      expect(result.status).toBe(200);
+      expect(app.calls[1]).toEqual(['service', 'email', 'person@example.test', { redirectTo: redirect }]);
+    }
   });
 
-  test.each(['', 'http://console.example.test'])('fails closed when CONSOLE_V2_ORIGIN is invalid (%j)', async (originValue) => {
-    const app = load({ envOverrides: { CONSOLE_V2_ORIGIN: originValue } });
+  test.each(['client', 'sender'])('routes %s password resets to PORTAL_ORIGIN and ignores Console V2 redirect_to', async (scopeType) => {
+    const app = load({ scopeType });
+    const result = await app.send({ ...valid, redirect_to: redirect });
+    expect(result.status).toBe(200);
+    expect(app.calls[1]).toEqual(['service', 'email', 'person@example.test', { redirectTo: portalRedirect }]);
+  });
+
+  test.each([
+    ['missing CONSOLE_V2_ORIGIN and PORTAL_ORIGIN', { CONSOLE_V2_ORIGIN: '', PORTAL_ORIGIN: '' }],
+    ['non-HTTPS CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: 'http://console.example.test', PORTAL_ORIGIN: portalOrigin }],
+    ['missing PORTAL_ORIGIN with valid CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: consoleOrigin, PORTAL_ORIGIN: '' }],
+    ['non-HTTPS PORTAL_ORIGIN with valid CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: consoleOrigin, PORTAL_ORIGIN: 'http://portal.example.test' }],
+  ])('fails closed before calling force_password_reset_v1 when callback configuration is incomplete (%s)', async (_label, envOverrides) => {
+    const app = load({ envOverrides });
     expect(await app.send(valid)).toEqual({ status: 503, body: { ok: false, error: { code: 'password_reset_configuration_unavailable' } } });
     expect(app.calls).toEqual([]);
   });

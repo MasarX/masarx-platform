@@ -27,6 +27,7 @@ const valid = {
   CLOUDFLARE_PAGES_PROJECT_LANDING: 'fixture-landing',
   LANDING_TURNSTILE_SITE_KEY: generated(),
   CONSOLE_V2_STG_ORIGIN: consoleV2,
+  PORTAL_STG_ORIGIN: portal,
   CORS_ALLOW_ORIGIN: allApps,
   API_GATEWAY_CORS_ALLOW_ORIGINS: allApps,
   LABEL_RENDERER_CORS_ALLOW_ORIGINS: allApps,
@@ -40,9 +41,13 @@ const appLists = ['CORS_ALLOW_ORIGIN', 'API_GATEWAY_CORS_ALLOW_ORIGINS', 'LABEL_
 const problems = async overrides => (await checkStagingEnv({ ...valid, ...overrides })).problems;
 
 test('accepts complete settings and reports the stable origins it could not check', async () => {
-  expect(await checkStagingEnv(valid)).toEqual({ problems: [], unchecked: ['CONSOLE_STG_ORIGIN', 'PORTAL_STG_ORIGIN'] });
-  expect(await checkStagingEnv({ ...valid, CONSOLE_STG_ORIGIN: consoleOrigin, PORTAL_STG_ORIGIN: portal }))
-    .toEqual({ problems: [], unchecked: [] });
+  expect(await checkStagingEnv(valid)).toEqual({ problems: [], unchecked: ['CONSOLE_STG_ORIGIN'] });
+  expect(await checkStagingEnv({
+    ...valid,
+    CONSOLE_STG_ORIGIN: consoleOrigin,
+    CONSOLE_V2_ALLOWED_ORIGINS: 'https://console-alt.example.test',
+    PORTAL_ALLOWED_ORIGINS: 'https://portal-alt.example.test',
+  })).toEqual({ problems: [], unchecked: [] });
 });
 
 test.each(Object.keys(valid))('reports %s when it is unset, empty or blank', async name => {
@@ -68,7 +73,9 @@ test.each([
   ['STG_BACKUP_PASSPHRASE', ['a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)]],
   ['CONSOLE_V2_STG_ORIGIN', [`${consoleV2}/`, `${consoleV2}:8443`, 'http://console-v2.example.test', `${consoleV2},${portal}`,
     'https://localhost', '*']],
-  ['PORTAL_STG_ORIGIN', [`${portal}/login`]],
+  ['PORTAL_STG_ORIGIN', [`${portal}/login`, `${portal}:8443`, 'http://portal.example.test', `${portal},${consoleV2}`, '*']],
+  ['PORTAL_ALLOWED_ORIGINS', ['http://portal-alt.example.test', `${portal}/auth/callback`, '*']],
+  ['CONSOLE_V2_ALLOWED_ORIGINS', ['http://console-alt.example.test', 'https://localhost:3000', '*']],
 ])('reports a malformed %s', async (name, values) => {
   for (const value of values) expect(await problems({ [name]: value })).toContain(`${name}: malformed`);
 });
@@ -83,11 +90,11 @@ test.each([...appLists, 'LANDING_CORS_ALLOW_ORIGINS', 'PUBLIC_TRACKING_CORS_ALLO
 );
 
 test.each(appLists)('requires each configured staging origin in %s', async name => {
-  const stable = { CONSOLE_STG_ORIGIN: consoleOrigin, PORTAL_STG_ORIGIN: portal };
+  const stable = { CONSOLE_STG_ORIGIN: consoleOrigin };
   expect(await problems({ ...stable, [name]: 'https://other.example.test' })).toEqual([
     `${name}: does not include CONSOLE_V2_STG_ORIGIN`,
-    `${name}: does not include CONSOLE_STG_ORIGIN`,
     `${name}: does not include PORTAL_STG_ORIGIN`,
+    `${name}: does not include CONSOLE_STG_ORIGIN`,
   ]);
   expect(await problems({ ...stable, [name]: `${consoleV2},${consoleOrigin}` })).toEqual([`${name}: does not include PORTAL_STG_ORIGIN`]);
 });

@@ -18,10 +18,16 @@ const requiredOrigins = [
 // Function secrets in EDGE_SECRET_FILE. The names match the ones deploy.yml writes for DEV and staging.
 const edgeOrigins = [
   'EDGE_SUPABASE_URL', 'EDGE_PUBLIC_SUPABASE_URL', 'API_CALLER_GUARDED_EGRESS_PROXY_URL',
-  'API_GATEWAY_CORS_ALLOW_ORIGINS', 'CONSOLE_V2_ORIGIN',
+  'API_GATEWAY_CORS_ALLOW_ORIGINS', 'CONSOLE_V2_ORIGIN', 'PORTAL_ORIGIN',
   'CONSOLE_WEBHOOK_TESTER_ORIGIN', 'DRIVER_SIGNUP_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_CORS_ALLOW_ORIGINS',
   'MARKETING_CORS_ALLOW_ORIGINS', 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS', 'TENANT_SIGNUP_CORS_ALLOW_ORIGINS',
 ];
+const edgeOptionalOrigins = [
+  'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ALLOWED_ORIGINS',
+];
+const edgeSingleOrigins = new Set([
+  'CONSOLE_V2_ORIGIN', 'CONSOLE_WEBHOOK_TESTER_ORIGIN', 'PORTAL_ORIGIN',
+]);
 const edgeRequired = [
   'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
   'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
@@ -89,7 +95,15 @@ function productionConfigProblems(env, edge, now = Date.now()) {
   for (const [name, expected] of Object.entries(edgeExact)) {
     if (edge[name] !== expected) problems.push(`Edge ${name} must be ${expected}`);
   }
-  for (const name of edgeOrigins) checkOrigins(`Edge ${name}`, edge[name]);
+  for (const name of edgeOrigins) {
+    checkOrigins(`Edge ${name}`, edge[name]);
+    if (edgeSingleOrigins.has(name) && String(edge[name] ?? '').includes(',')) {
+      problems.push(`Edge ${name} must be a single HTTPS origin`);
+    }
+  }
+  for (const name of edgeOptionalOrigins) {
+    if (edge[name] !== undefined && String(edge[name]).trim() !== '') checkOrigins(`Edge ${name}`, edge[name]);
+  }
   for (const name of edgeRequired) if (!edge[name]?.trim()) problems.push(`Edge ${name} is required`);
   for (const name of edgeForbidden) if (edge[name] !== undefined) problems.push(`Edge ${name} is test-only and must be absent`);
   if (turnstileTestKey.test(edge.MARKETING_TURNSTILE_SECRET_KEY?.trim() ?? '')) {
