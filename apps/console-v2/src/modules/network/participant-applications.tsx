@@ -33,6 +33,7 @@ import { KPICard } from '@/components/KPICard';
 import { Button } from '@/components/Button';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { KvGrid, type KvRow } from '@/components/KvGrid';
+import { reportError } from '@/lib/telemetry';
 import { StateView } from '@/components/StateView';
 import {
   useResourceList,
@@ -632,8 +633,13 @@ export function ParticipantApplicationsModule() {
         queryKey: ['list', 'marketplace_participants'],
         type: 'active',
       }),
-    ]).catch((err: Error) => {
-      console.warn('marketplace participant review context refresh failed', err);
+    ]).catch((err: unknown) => {
+      reportError(
+        err instanceof Error
+          ? err
+          : new Error('marketplace participant review context refresh failed'),
+        { context: 'network.participantApplications.refresh' },
+      );
     });
   }, [queryClient]);
 

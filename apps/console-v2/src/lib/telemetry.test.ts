@@ -24,9 +24,12 @@ describe('console-v2 telemetry redaction', () => {
       component_stack: '\n    in SecretComponent (at src/Secret.tsx:10)',
       organization_id: '00000000-0000-4000-8000-000000000001',
       has_destination_address: true,
+      service_health: 'ok',
       email: 'customer@example.test',
       phone: '+966500000000',
       recipient_name: 'Alice Secret',
+      health_status: 'private-health',
+      medical_notes: 'private-note',
       authorization: 'Bearer raw-secret-header',
     });
 
@@ -42,9 +45,12 @@ describe('console-v2 telemetry redaction', () => {
         context: 'ErrorBoundary',
         organization_id: '00000000-0000-4000-8000-000000000001',
         has_destination_address: true,
+        service_health: 'ok',
         email: '[redacted]',
         phone: '[redacted]',
         recipient_name: '[redacted]',
+        health_status: '[redacted]',
+        medical_notes: '[redacted]',
         authorization: '[redacted]',
       },
     });
@@ -70,6 +76,10 @@ describe('console-v2 telemetry redaction', () => {
         nested: {
           api_key: 'super-secret',
           customer_name: 'Hidden Person',
+          phoneNumber: '+٩٦٦٥٠٠٠٠٠١٢٣',
+          dobValue: '1993-07-08',
+          healthStatus: 'private-health',
+          note: 'اتصل على ٠٥٠٠٠٠٠١٢٣ trace 4bf92f3577b34da6a3ce929d0e0e4736',
           shipment_id: '00000000-0000-4000-8000-000000000009',
         },
       },
@@ -82,6 +92,10 @@ describe('console-v2 telemetry redaction', () => {
           nested: {
             api_key: '[redacted]',
             customer_name: '[redacted]',
+            phoneNumber: '[redacted]',
+            dobValue: '[redacted]',
+            healthStatus: '[redacted]',
+            note: 'اتصل على [redacted] trace 4bf92f3577b34da6a3ce929d0e0e4736',
             shipment_id: '00000000-0000-4000-8000-000000000009',
           },
         },

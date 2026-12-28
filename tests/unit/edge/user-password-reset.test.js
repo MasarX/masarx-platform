@@ -21,6 +21,7 @@ const env = {
 function load({ requestError = null, sendError = null, sendThrows = false, completeError = null, envOverrides = {} } = {}) {
   const effectiveEnv = { ...env, ...envOverrides };
   const calls = [];
+  const logs = [];
   let handler;
   const createClient = (_url, key, config) => {
     const who = key === env.EDGE_SUPABASE_SERVICE_ROLE_KEY ? 'service' : config.global.headers.Authorization;
@@ -44,7 +45,17 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
   })((specifier) => {
     if (specifier.startsWith('npm:')) return { createClient };
     if (specifier === './_shared/mod.mjs') return {
-      logStructured: () => {},
+      logStructured: (level, event, context) => { logs.push({ level, event, context }); },
+      resolveCorrelationId: (req) => req.headers.get('x-correlation-id') || '550e8400-e29b-41d4-a716-446655440000',
+      resolveTraceContext: (_req, correlationId) => {
+        const traceId = correlationId.replaceAll('-', '');
+        return {
+          trace_id: traceId,
+          span_id: '00f067aa0ba902b7',
+          traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
+          tracestate: null,
+        };
+      },
       extractToken: (req) => req.headers.get('authorization')?.replace(/^Bearer /, '') || '',
       parseRequestBody: async (req) => ({ json: await req.json() }),
       readEnv: (key) => effectiveEnv[key] || '',
@@ -54,15 +65,23 @@ function load({ requestError = null, sendError = null, sendThrows = false, compl
     };
     throw new Error(`Unexpected import: ${specifier}`);
   }, {});
-  const send = async (body, token = 'operator') => {
+  const sendRaw = async (body, token = 'operator', extraHeaders = {}) => {
     const response = await handler(new Request('https://edge.example.test/', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...extraHeaders,
+      },
       body: JSON.stringify(body),
     }));
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, body: await response.json(), headers: response.headers };
   };
-  return { calls, send };
+  const send = async (body, token = 'operator') => {
+    const { status, body: jsonBody } = await sendRaw(body, token);
+    return { status, body: jsonBody };
+  };
+  return { calls, logs, send, sendRaw };
 }
 
 const valid = { target_user_id: target, reason: 'Lost laptop', redirect_to: redirect, email: 'attacker@example.test' };
@@ -104,8 +123,31 @@ describe('user-password-reset', () => {
   });
 
   test('does not claim success when the result could not be recorded', async () => {
-    const result = await load({ completeError: { code: '23503' } }).send(valid);
-    expect(result).toEqual({ status: 502, body: { ok: false, error: { code: 'password_reset_not_recorded' } } });
+    const app = load({ completeError: { code: '23503' } });
+    const cid = '11111111-2222-4333-8444-555555555555';
+    const result = await app.sendRaw(valid, 'operator', { 'x-correlation-id': cid });
+    expect({ status: result.status, body: result.body }).toEqual({
+      status: 502,
+      body: { ok: false, error: { code: 'password_reset_not_recorded' } },
+    });
+    expect(result.headers.get('x-correlation-id')).toBe(cid);
+    expect(result.headers.get('traceparent')).toMatch(new RegExp(`^00-${cid.replaceAll('-', '')}-[0-9a-f]{16}-01$`));
+    expect(app.logs).toEqual([
+      {
+        level: 'error',
+        event: 'user_password_reset_not_recorded',
+        context: {
+          service: 'user-password-reset',
+          correlation_id: cid,
+          trace_id: cid.replaceAll('-', ''),
+          span_id: '00f067aa0ba902b7',
+          password_reset_intent_id: 'intent-1',
+          target_user_id: target,
+          error_code: '23503',
+        },
+      },
+    ]);
+    expect(JSON.stringify(app.logs)).not.toContain('person@example.test');
   });
 
   test.each([

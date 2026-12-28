@@ -124,9 +124,14 @@ export function normalizeWorkflowRunLogSteps(items: Record<string, unknown>[]) {
 }
 
 const SENSITIVE_KEY_PATTERN = /^(?:[a-z0-9]+[_-])*(authorization|cookie|set-cookie|x-api-key|api[_-]?key|password|secret|token|signature|private[_-]?key)$/i;
+const UI_IDENTITY_KEY_PATTERN = /^(?:id|organization_id|scope_context)$/i;
 
 function isSensitiveKey(key: string) {
   return SENSITIVE_KEY_PATTERN.test(key.trim());
+}
+
+function isUiIdentityKey(key: string) {
+  return UI_IDENTITY_KEY_PATTERN.test(key.trim());
 }
 
 function sanitizeStringValue(value: string) {
@@ -153,7 +158,7 @@ export function redactJsonForUi(value: unknown, maxDepth: number = 6): unknown {
       const record = current as Record<string, unknown>;
       const out: Record<string, unknown> = {};
       Object.entries(record).forEach(([key, entry]) => {
-        if (isSensitiveKey(key)) {
+        if (isSensitiveKey(key) || isUiIdentityKey(key)) {
           out[key] = "[redacted]";
           return;
         }

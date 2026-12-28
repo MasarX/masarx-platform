@@ -49,12 +49,28 @@ const SENSITIVE_META_KEYS = new Set([
 ]);
 
 const SENSITIVE_META_KEY_PATTERN =
-  /(?:authorization|api[_-]?key|api[_-]?secret|cookie|password|secret|session|token|signature|private[_-]?key|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
+  /(?:authorization|api[_-]?key|api[_-]?secret|cookie|password|secret|session|token|signature|private[_-]?key|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iqama|iban|card[_-]?number|date[_-]?of[_-]?birth|birth[_-]?date|dob|ssn|passport|medical|diagnosis|symptom|allerg(?:y|ies)|prescription|blood[_-]?type|disability|injury|illness|fit[_-]?to[_-]?drive|health[_-]?(?:status|detail|details|condition|note|notes|record|info|data|history))(?:$|[_-]))/i;
+const TRACE_ID_VALUE_PATTERN = /^[0-9a-f]{32}$/i;
+const TRACEPARENT_VALUE_PATTERN =
+  /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/i;
 
-const isSensitiveMetaKey = (key: string) => {
-  const lower = key.toLowerCase();
-  if (lower.startsWith("has_") || lower.startsWith("has-")) return false;
-  return SENSITIVE_META_KEYS.has(lower) || SENSITIVE_META_KEY_PATTERN.test(lower);
+const normalizeSensitiveMetaKey = (key: string) =>
+  key
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
+
+const isSensitiveMetaKey = (key: string, value?: unknown) => {
+  const normalized = normalizeSensitiveMetaKey(key);
+  if (!normalized) return false;
+  if (
+    (normalized.startsWith("has_") || normalized.startsWith("has-")) &&
+    typeof value === "boolean"
+  ) {
+    return false;
+  }
+  return SENSITIVE_META_KEYS.has(normalized) || SENSITIVE_META_KEY_PATTERN.test(normalized);
 };
 
 const sanitizeMetaValue = (value: unknown): string | number | boolean | null => {
@@ -62,7 +78,15 @@ const sanitizeMetaValue = (value: unknown): string | number | boolean | null => 
     return value;
   }
   if (typeof value === "string") {
-    return isUuidValue(value) ? value : sanitizeUiError(value) ?? value;
+    const trimmed = value.trim();
+    if (
+      isUuidValue(trimmed) ||
+      TRACE_ID_VALUE_PATTERN.test(trimmed) ||
+      TRACEPARENT_VALUE_PATTERN.test(trimmed)
+    ) {
+      return value;
+    }
+    return sanitizeUiError(value) ?? value;
   }
   return "[redacted]";
 };
@@ -74,8 +98,7 @@ const sanitizeMeta = (meta: UiEventMeta | undefined) => {
   const safeMeta: UiEventMeta = {};
   Object.keys(meta).forEach((key) => {
     const value = meta[key];
-    const lower = key.toLowerCase();
-    safeMeta[key] = isSensitiveMetaKey(lower)
+    safeMeta[key] = isSensitiveMetaKey(key, value)
       ? "[redacted]"
       : sanitizeMetaValue(value);
   });

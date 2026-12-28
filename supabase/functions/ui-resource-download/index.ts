@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { canonicalStorageKey, extractToken, isStorageBucketId, parseRequestBody, parseStorageObjectUrl, readEnv } from "../_shared/mod.mjs";
+import { canonicalStorageKey, extractToken, isStorageBucketId, logStructured, parseRequestBody, parseStorageObjectUrl, readEnv, resolveCorrelationId, resolveTraceContext } from "../_shared/mod.mjs";
 import { buildCorsHeaders, withCorsJson } from "../_shared/cors.mjs";
 import { projectSignedStorageUrlForResponse } from "../_shared/label-storage-url.ts";
 
@@ -123,9 +123,13 @@ const normalizeStoragePath = (
   return isStorageBucketId(bucket) && path ? { bucket, path } : null;
 };
 
-const ensureConfig = () => {
+const ensureConfig = (correlationId: string, traceId: string) => {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.error("ui-resource-download missing Supabase configuration");
+    logStructured("error", "ui_resource_download.missing_config", {
+      service: "ui-resource-download",
+      correlation_id: correlationId,
+      trace_id: traceId,
+    });
     return false;
   }
   return true;
@@ -141,7 +145,14 @@ const getString = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
 Deno.serve(async (req: Request) => {
-  const corsHeaders = buildCorsHeaders(req);
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
+  const corsHeaders: Record<string, string> = {
+    ...buildCorsHeaders(req),
+    "x-correlation-id": correlationId,
+    ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+    ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
+  };
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
@@ -150,7 +161,7 @@ Deno.serve(async (req: Request) => {
     return withCorsJson(405, { error: "Method not allowed." }, corsHeaders);
   }
 
-  if (!ensureConfig()) {
+  if (!ensureConfig(correlationId, trace.trace_id)) {
     return withCorsJson(500, { error: "Missing Supabase configuration." }, corsHeaders);
   }
 

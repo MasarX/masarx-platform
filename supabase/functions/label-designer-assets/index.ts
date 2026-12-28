@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { DOMParser } from "npm:@xmldom/xmldom@0.9.12";
 import { isPngContainer, isJpegContainer } from "./_shared/raster-images.mjs";
-import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { canonicalStorageKey, extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -17,8 +17,18 @@ const ASSET_BUCKET =
   "label-render-assets";
 const DESIGNER_DIR = (readEnv("LABEL_DESIGNER_ASSETS_DIR", []) || "designer").trim() || "designer";
 
-if (!SUPABASE_URL) console.error("[label-designer-assets] Missing SUPABASE_URL");
-if (!SUPABASE_ANON_KEY) console.error("[label-designer-assets] Missing SUPABASE_ANON_KEY");
+if (!SUPABASE_URL) {
+  logStructured("error", "label_designer_assets.missing_env", {
+    service: "label-designer-assets",
+    missing_var: "SUPABASE_URL",
+  });
+}
+if (!SUPABASE_ANON_KEY) {
+  logStructured("error", "label_designer_assets.missing_env", {
+    service: "label-designer-assets",
+    missing_var: "SUPABASE_ANON_KEY",
+  });
+}
 
 const asString = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const asBoolean = (value: unknown) => value === true;
@@ -407,16 +417,28 @@ type RequestBody =
   | { mode: "delete"; user_jwt: string; path: string };
 
 Deno.serve(async (req: Request): Promise<Response> => {
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
   const origin = req.headers.get("origin") ?? "*";
-  const corsHeaders = {
+  const corsHeaders: Record<string, string> = {
     "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-correlation-id, traceparent, tracestate",
+    "Access-Control-Expose-Headers": "x-correlation-id, traceparent",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "x-correlation-id": correlationId,
+    ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+    ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
     Vary: "Origin",
   };
   const rejectWithLog = (status: number, code: string, message: string, error: unknown) => {
-    const correlationId = crypto.randomUUID();
-    logStructured("error", "label_designer_assets.request_failed", { correlation_id: correlationId, code, error });
+    logStructured("error", "label_designer_assets.request_failed", {
+      service: "label-designer-assets",
+      correlation_id: correlationId,
+      trace_id: trace.trace_id,
+      span_id: trace.span_id,
+      code,
+      error,
+    });
     return json(status, { ok: false, error: { code, message }, correlation_id: correlationId }, corsHeaders);
   };
 

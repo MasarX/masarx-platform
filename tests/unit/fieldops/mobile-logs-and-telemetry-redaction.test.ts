@@ -169,6 +169,8 @@ describe("FieldOps logs and telemetry redaction", () => {
         phone,
         customer_name: "Synthetic Customer",
         address,
+        health_status: "private-health",
+        medical_notes: "private-note",
         latitude: 21.4858,
         longitude: 39.1925,
         url: `tel:${phone}`,

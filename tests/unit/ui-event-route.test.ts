@@ -558,4 +558,99 @@ describe("ui-event route helpers", () => {
       },
     });
   });
+
+  test("redacts PII, health details, prefixed secrets, and inline contacts while preserving IDs and flags", () => {
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const orgId = "00000000-0000-4000-8000-000000000001";
+    const event = normalizeUiEvent({
+      type: "ui.error",
+      message: "Delivery failed for customer@example.test (+966500000123) Bearer secret-abc-123 password=topsecret",
+      meta: {
+        organization_id: orgId,
+        trace_id: traceId,
+        has_destination_address: true,
+        service_health: "degraded",
+        email: "customer@example.test",
+        phone: "+966500000123",
+        customer_name: "Secret Customer",
+        address: "123 Riyadh St",
+        health_status: "diabetic",
+        medical_notes: "insulin delivery",
+        diagnosis: "private-condition",
+        x_webhook_token: "wh-secret-1",
+      },
+    });
+
+    expect(event?.message).toBe(
+      "Delivery failed for [redacted] ([redacted]) Bearer [redacted] password=[redacted]"
+    );
+    expect(event?.meta).toEqual({
+      organization_id: orgId,
+      trace_id: traceId,
+      has_destination_address: true,
+      service_health: "degraded",
+      email: "[redacted]",
+      phone: "[redacted]",
+      customer_name: "[redacted]",
+      address: "[redacted]",
+      health_status: "[redacted]",
+      medical_notes: "[redacted]",
+      diagnosis: "[redacted]",
+      x_webhook_token: "[redacted]",
+    });
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain("customer@example.test");
+    expect(serialized).not.toContain("+966500000123");
+    expect(serialized).not.toContain("Secret Customer");
+    expect(serialized).not.toContain("diabetic");
+    expect(serialized).not.toContain("insulin delivery");
+    expect(serialized).not.toContain("wh-secret-1");
+  });
+
+  test("redacts camelCase contact/health keys and Arabic-Indic phone digits while preserving UUID, requestId, and trace IDs", () => {
+    const requestId = "00000000-0000-4000-8000-000000000011";
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const traceparent = `00-${traceId}-00f067aa0ba902b7-01`;
+    const event = normalizeUiEvent({
+      type: "ui.error",
+      requestId,
+      message: `اتصل على +٩٦٦ ٥٠ ٠٠٠ ٠١٢٣ أو ٠٥٠٠٠٠٠١٢٣ للطلب ${requestId} trace ${traceId} ${traceparent}`,
+      meta: {
+        requestId,
+        traceId,
+        traceparent,
+        hasHealthNotes: true,
+        serviceHealth: "ok",
+        phoneNumber: "+٩٦٦٥٠٠٠٠٠١٢٣",
+        dobValue: "1990-01-02",
+        healthDetails: "private-health",
+        medicalNotes: "insulin",
+        emailAddress: "customer@example.test",
+        customerName: "Secret Customer",
+      },
+    });
+
+    expect(event?.requestId).toBe(requestId);
+    expect(event?.message).toBe(
+      `اتصل على [redacted] أو [redacted] للطلب ${requestId} trace ${traceId} ${traceparent}`
+    );
+    expect(event?.meta).toEqual({
+      requestId,
+      traceId,
+      traceparent,
+      hasHealthNotes: true,
+      serviceHealth: "ok",
+      phoneNumber: "[redacted]",
+      dobValue: "[redacted]",
+      healthDetails: "[redacted]",
+      medicalNotes: "[redacted]",
+      emailAddress: "[redacted]",
+      customerName: "[redacted]",
+    });
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain("٩٦٦");
+    expect(serialized).not.toContain("٠٥٠٠٠٠٠١٢٣");
+    expect(serialized).not.toContain("1990-01-02");
+    expect(serialized).not.toContain("private-health");
+  });
 });

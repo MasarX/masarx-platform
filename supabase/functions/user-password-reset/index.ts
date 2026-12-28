@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { extractToken, logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
 import { normalizeHostedRedirectUrl } from "./_shared/tenant_signup.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -45,11 +45,17 @@ const refusal = (code: string | undefined): [number, string] => {
 };
 
 Deno.serve(async (req: Request): Promise<Response> => {
-  const cors = {
+  const correlationId = resolveCorrelationId(req);
+  const trace = resolveTraceContext(req, correlationId);
+  const cors: Record<string, string> = {
     "access-control-allow-origin": req.headers.get("origin")?.trim() || "*",
     "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "authorization, content-type, apikey, x-client-info",
+    "access-control-allow-headers": "authorization, content-type, apikey, x-client-info, x-correlation-id, traceparent, tracestate",
+    "access-control-expose-headers": "x-correlation-id, traceparent",
     "access-control-max-age": "600",
+    "x-correlation-id": correlationId,
+    ...(trace.traceparent ? { traceparent: trace.traceparent } : {}),
+    ...(trace.tracestate ? { tracestate: trace.tracestate } : {}),
     vary: "Origin",
   };
   const json = (status: number, body: JsonRecord) =>
@@ -112,7 +118,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
     p_error_code: errorCode,
   });
   if (completeError) {
-    logStructured("error", "user_password_reset_not_recorded", { error_code: completeError.code });
+    logStructured("error", "user_password_reset_not_recorded", {
+      service: "user-password-reset",
+      correlation_id: correlationId,
+      trace_id: trace.trace_id,
+      span_id: trace.span_id,
+      password_reset_intent_id: intentId,
+      target_user_id: targetUserId,
+      error_code: completeError.code,
+    });
     return failure(502, "password_reset_not_recorded");
   }
 
