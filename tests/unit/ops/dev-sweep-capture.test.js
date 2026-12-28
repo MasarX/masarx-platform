@@ -23,9 +23,8 @@ const passingProof = () => ({
 const synthetic = () => randomBytes(24).toString('hex');
 
 describe('DEV sweep capture workflow', () => {
-  test('runs daily or on dispatch from main in MasarX on free hosted runners only', () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
-    expect(workflow.on.schedule).toEqual([{ cron: expect.stringMatching(/^\d+ \d+ \* \* \*$/) }]);
+  test('runs on manual dispatch from main in MasarX on free hosted runners only', () => {
+    expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
     expect(workflowText).not.toMatch(/pull_request|workflow_run|push:/);
     expect(job.if).toBe("github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main'");
     expect(Object.keys(workflow.jobs)).toEqual(['capture']);

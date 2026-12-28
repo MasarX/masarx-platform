@@ -48,8 +48,6 @@ name: Warm CI caches
       - scripts/ci-hosted/load-performance.cjs
       - .github/actions/k6-go-modules/action.yml
       - .github/workflows/warm-ci-npm-cache.yml
-  schedule:
-    - cron: '17 5 * * *'
   workflow_dispatch:
 
 permissions:

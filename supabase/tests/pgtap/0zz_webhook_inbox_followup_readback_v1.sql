@@ -108,8 +108,13 @@ BEGIN
     'child_webhook_missing','child_webhook','child_org','child_org_missing','child_source','child_source_missing',
     'child_source_id','context_parent','metadata_parent','metadata_shape','metadata_json_null','child_context_shape',
     'both_parents_missing','duplicate_child','duplicate_child_missing_pointer'] LOOP
+    -- The table refuses another or no organization now. An earlier release could have stored it.
+    SET LOCAL session_replication_role = replica;
     UPDATE public.workflow_runs SET context=entry_context WHERE id=entry_id;
     UPDATE public.workflow_runs SET context=child_context,metadata=child_metadata WHERE id=child_id;
+    IF scenario NOT IN ('entry_org','entry_org_missing','child_org','child_org_missing') THEN
+      SET LOCAL session_replication_role = origin;
+    END IF;
     -- Seed malformed history directly; an ingress row must retain its scope on update.
     IF scenario IN ('entry_webhook_missing','child_webhook_missing','child_context_shape') THEN
       PERFORM set_config('app.workflow_run_id',extra_id::text,TRUE);
@@ -166,6 +171,7 @@ BEGIN
           VALUES(extra_id,template_id,1,'webhook','pending',child_context,child_metadata);
     END CASE;
     END IF;
+    SET LOCAL session_replication_role = origin;
     SELECT to_jsonb(v) INTO row_result FROM public.webhook_inbox_followup_read_v1 v WHERE v.id=inbox_id;
     RETURN NEXT ok(row_result->'followup_workflow_run_id'='null'::jsonb AND row_result->'followup_workflow_status'='null'::jsonb
       AND row_result->'followup_last_error'='null'::jsonb,scenario||' refuses unproved identity');

@@ -91,7 +91,7 @@ describe('renderer native-admitted claim defense', () => {
     const auth = body.indexOf('const authorization = authorizeLabelRendererRequest(req, operation,');
     for (const marker of [
       'const previewResult = await handleDesignerPreview(payload);',
-      'smokeAllow === "1" && smokeHeader === "edge-allow"',
+      'if (isEdgeSmokeRequest(req))',
       'req.method === "OPTIONS"',
     ]) {
       const bypass = body.indexOf(marker);

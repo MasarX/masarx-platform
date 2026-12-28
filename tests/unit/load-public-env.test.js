@@ -244,4 +244,19 @@ describe("load-public-env fallback mappings", () => {
     expect(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).toBe("workspace-anon");
   });
 
+
+  test.each([
+    ["DEPLOY_ENV", "stg"], ["DEPLOY_ENV", "prod"], ["VERCEL_ENV", "production"], ["FIELDOPS_BUILD_PROFILE", "production"],
+  ])("a release build with %s=%s ignores local env files unless ENV_FILE names one", (name, value) => {
+    const { dir, consoleDir } = makeTempRepo("NEXT_PUBLIC_SUPABASE_URL=http/example/workspace\n");
+    fs.writeFileSync(path.join(consoleDir, ".env.local"), "NEXT_PUBLIC_SUPABASE_ANON_KEY=local-anon\n");
+    process.env[name] = value;
+    load(consoleDir);
+    expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBeUndefined();
+    expect(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).toBeUndefined();
+
+    process.env.ENV_FILE = path.join(dir, "config", "env", ".env.cloud");
+    load(consoleDir);
+    expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBe("http/example/workspace");
+  });
 });

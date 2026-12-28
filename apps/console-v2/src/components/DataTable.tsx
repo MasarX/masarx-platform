@@ -54,6 +54,7 @@ import { Chip } from '@/components/Chip';
 import { StateView } from '@/components/StateView';
 import { buildDecisionTrailDrawerSpec, DecisionTrailDrawer } from '@/components/decisionTrail';
 import { normalizeConsoleHref } from '@/lib/legacy-hash-navigation';
+import { normalizeSafeSameOriginHref } from '@/lib/safe-url';
 import { formatCapabilityTitle } from '@/lib/capabilities';
 import { localizedLookupLabel } from '@/lib/lookup-label';
 
@@ -977,7 +978,10 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
       acts.push({
         label: t('shell.table.openNewTab'),
         icon: 'external',
-        onClick: (r) => window.open(normalizeConsoleHref(rowDeepLink(r)), '_blank'),
+        onClick: (r) => {
+          const safeHref = normalizeSafeSameOriginHref(normalizeConsoleHref(rowDeepLink(r)));
+          if (safeHref) window.open(safeHref, '_blank', 'noopener,noreferrer');
+        },
       });
     }
     acts.push({

@@ -1064,7 +1064,7 @@ describeIfDb("mapping studio runtime save", () => {
     );
 
     const runId = randomUUID();
-    await client.query(
+    await withFixtureAdminContext(client, (adminClient) => adminClient.query(
       `INSERT INTO public.tabular_import_runs (
          id,
          organization_id,
@@ -1114,8 +1114,8 @@ describeIfDb("mapping studio runtime save", () => {
         }),
         userId,
       ],
-    );
-    await client.query(
+    ));
+    await withFixtureAdminContext(client, (adminClient) => adminClient.query(
       `INSERT INTO public.tabular_import_run_rows (
          run_id,
          organization_id,
@@ -1150,7 +1150,7 @@ describeIfDb("mapping studio runtime save", () => {
         JSON.stringify({ "External ID": "ext-1", Status: "active" }),
         JSON.stringify({ external_id: "ext-1", status: "active" }),
       ],
-    );
+    ));
 
     const getRunResult = await client.query(
       `SELECT public.ui_get_tabular_import_run_v1($1::uuid) AS run`,
@@ -1664,7 +1664,7 @@ describeIfDb("mapping studio runtime save", () => {
     });
 
     const runId = randomUUID();
-    await client.query(
+    await withFixtureAdminContext(client, (adminClient) => adminClient.query(
       `INSERT INTO public.tabular_import_runs (
          id,
          organization_id,
@@ -1715,8 +1715,8 @@ describeIfDb("mapping studio runtime save", () => {
         }),
         userId,
       ],
-    );
-    await client.query(
+    ));
+    await withFixtureAdminContext(client, (adminClient) => adminClient.query(
       `INSERT INTO public.tabular_import_run_rows (
          run_id,
          organization_id,
@@ -1759,7 +1759,7 @@ describeIfDb("mapping studio runtime save", () => {
           email: "queued@example.com",
         }),
       ],
-    );
+    ));
 
     const startResult = await client.query(
       `SELECT public.ui_start_tabular_import_run_v1($1::uuid, $2::jsonb) AS run`,
