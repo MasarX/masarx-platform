@@ -37,7 +37,7 @@ const ensureRendererDeps = (): Promise<void> => {
   }
   return rendererDepsPromise;
 };
-import { canonicalStorageKey, classifyError, logStructured, parseStorageObjectUrl, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
+import { canonicalStorageKey, classifyError, isEdgeSmokeRequest, logStructured, parseStorageObjectUrl, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
 import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
@@ -5982,10 +5982,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
-    // Optional smoke-test bypass: only when explicitly enabled by env
-    const smokeAllow = Deno.env.get("EDGE_SMOKE_ALLOW");
-    const smokeHeader = req.headers.get("x-smoke-test");
-    if (smokeAllow === "1" && smokeHeader === "edge-allow") {
+    if (isEdgeSmokeRequest(req)) {
       // Return 204 to indicate idle/successful no-op
       return withCors(new Response(null, { status: 204 }), corsHeaders);
     }

@@ -1,0 +1,402 @@
+{
+  "schema_version": 1,
+  "description": "Service objectives and uptime probes for production. These are starting targets: review them against measured traffic after the first 30 days. No monitor reads this file yet.",
+  "indicators": {
+    "availability": "Share of requests answered without a 5xx or a timeout. Use probe results where request counts are unavailable.",
+    "latency": "Server response time of successful requests. Probe latency is not a substitute, because Edge probes stop at the access check.",
+    "web_vitals": "Real-user page speed at p75, separate from the document response time in latency_p95_ms.",
+    "burn_rate": "Error rate divided by the error budget rate. An alert fires only while both its windows are above burn_rate."
+  },
+  "services": [
+    {
+      "id": "api-ingress",
+      "surface": "ingress",
+      "depends_on": ["edge-api-gateway", "edge-webhook-receiver"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/healthz",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "expected_json": {
+          "ok": true
+        }
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1750,
+      "latency_p99_ms": 5500,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#api-ingress-and-edge-functions"
+    },
+    {
+      "id": "supabase-auth",
+      "surface": "database",
+      "depends_on": ["supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/auth/v1/health",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "auth": "public_api_key"
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 800,
+      "latency_p99_ms": 2000,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#database-and-auth"
+    },
+    {
+      "id": "supabase-db",
+      "surface": "database",
+      "depends_on": [],
+      "health_probe": {
+        "kind": "postgres",
+        "connection": "session_pooler",
+        "port": 5432,
+        "query": "SELECT 1",
+        "timeout_ms": 5000
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 250,
+      "latency_p99_ms": 1000,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#database-and-auth"
+    },
+    {
+      "id": "edge-api-gateway",
+      "surface": "edge-functions",
+      "depends_on": ["supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/functions/v1/api-gateway",
+        "expected_status": 401,
+        "timeout_ms": 5000
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1500,
+      "latency_p99_ms": 5000,
+      "load_scenario": "api-gateway-http",
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#api-ingress-and-edge-functions"
+    },
+    {
+      "id": "edge-webhook-receiver",
+      "surface": "edge-functions",
+      "depends_on": ["supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "POST",
+        "path": "/functions/v1/webhook-receiver",
+        "expected_status": 401,
+        "timeout_ms": 5000
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1500,
+      "latency_p99_ms": 4500,
+      "load_scenario": "webhook-ingest-http",
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#api-ingress-and-edge-functions"
+    },
+    {
+      "id": "edge-label-renderer",
+      "surface": "edge-functions",
+      "depends_on": ["supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "POST",
+        "path": "/functions/v1/label-renderer",
+        "expected_status": 401,
+        "timeout_ms": 5000,
+        "auth": "public_api_key"
+      },
+      "availability_slo_pct": 99.5,
+      "latency_p95_ms": 5000,
+      "latency_p99_ms": 12000,
+      "load_scenario": "label-renderer-concurrency",
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#label-renderer"
+    },
+    {
+      "id": "edge-api-caller",
+      "surface": "edge-functions",
+      "depends_on": ["supabase-db", "api-ingress"],
+      "health_probe": {
+        "kind": "http",
+        "method": "POST",
+        "path": "/functions/v1/api-caller",
+        "expected_status": 403,
+        "timeout_ms": 5000,
+        "auth": "public_api_key"
+      },
+      "availability_slo_pct": 99.5,
+      "latency_p95_ms": 10000,
+      "latency_p99_ms": 30000,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#outbound-relay-and-egress-proxy"
+    },
+    {
+      "id": "edge-public-shipment-tracking",
+      "surface": "edge-functions",
+      "depends_on": ["supabase-db"],
+      "health_probe": {
+        "kind": "http",
+        "method": "POST",
+        "path": "/functions/v1/public-shipment-tracking/lookup",
+        "expected_status": 415,
+        "timeout_ms": 5000,
+        "origin": "tracking"
+      },
+      "availability_slo_pct": 99.5,
+      "latency_p95_ms": 1500,
+      "latency_p99_ms": 5000,
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#api-ingress-and-edge-functions"
+    },
+    {
+      "id": "console-v2",
+      "surface": "console-v2",
+      "depends_on": ["supabase-auth"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "follow_same_origin_redirects": true
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1000,
+      "latency_p99_ms": 2500,
+      "web_vitals_p75": {
+        "lcp_ms": 2500,
+        "inp_ms": 200
+      },
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
+    },
+    {
+      "id": "portal",
+      "surface": "portal",
+      "depends_on": ["supabase-auth"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "follow_same_origin_redirects": true
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1500,
+      "latency_p99_ms": 2500,
+      "web_vitals_p75": {
+        "lcp_ms": 2500,
+        "inp_ms": 200
+      },
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
+    },
+    {
+      "id": "console",
+      "surface": "console",
+      "depends_on": ["supabase-auth"],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "follow_same_origin_redirects": true
+      },
+      "availability_slo_pct": 99.5,
+      "latency_p95_ms": 1500,
+      "latency_p99_ms": 2500,
+      "web_vitals_p75": {
+        "lcp_ms": 2500,
+        "inp_ms": 200
+      },
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 60,
+      "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
+    },
+    {
+      "id": "landing",
+      "surface": "landing",
+      "depends_on": [],
+      "health_probe": {
+        "kind": "http",
+        "method": "GET",
+        "path": "/",
+        "expected_status": 200,
+        "timeout_ms": 5000,
+        "follow_same_origin_redirects": true
+      },
+      "availability_slo_pct": 99.9,
+      "latency_p95_ms": 1000,
+      "latency_p99_ms": 2500,
+      "web_vitals_p75": {
+        "lcp_ms": 2500,
+        "inp_ms": 200
+      },
+      "error_budget_window_days": 30,
+      "burn_rate_alerts": {
+        "fast_page": {
+          "burn_rate": 14.4,
+          "long_window_minutes": 60,
+          "short_window_minutes": 5
+        },
+        "slow_ticket": {
+          "burn_rate": 1,
+          "long_window_minutes": 4320,
+          "short_window_minutes": 360
+        }
+      },
+      "uptime_check_interval_s": 30,
+      "runbook_anchor": "docs/ops/incident-runbook.md#web-surfaces"
+    }
+  ]
+}

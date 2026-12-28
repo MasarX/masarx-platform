@@ -37,6 +37,8 @@ DECLARE
   acme_application uuid := gen_random_uuid();
   acme_run uuid := gen_random_uuid();
   acme_run_step uuid := gen_random_uuid();
+  old_run uuid := gen_random_uuid();
+  old_run_step uuid := gen_random_uuid();
   session_id uuid;
   result jsonb;
   mapping uuid := gen_random_uuid();
@@ -86,6 +88,13 @@ BEGIN
   FROM public.workflow_templates t ORDER BY t.id LIMIT 1;
   INSERT INTO public.workflow_run_steps (id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, operation_result, max_retries, handler_key, handler_version)
   SELECT acme_run_step, acme_run, s.id, 1, 'pending', 'lifecycle', '{"recipient_name": "Synthetic"}', 3, s.handler_key, 'v1'
+  FROM public.workflow_template_steps s ORDER BY s.id LIMIT 1;
+  -- An earlier release stored runs that name the tenant only in their payload.
+  INSERT INTO public.workflow_runs (id, workflow_template_id, workflow_template_version, entry_point, workflow_status, context)
+  SELECT old_run, t.id, 1, 'manual', 'in_progress', jsonb_build_object('payload', jsonb_build_object('organization_id', acme, 'recipient_name', 'Synthetic'))
+  FROM public.workflow_templates t WHERE t.scope_type = 'global' ORDER BY t.id LIMIT 1;
+  INSERT INTO public.workflow_run_steps (id, workflow_run_id, workflow_template_step_id, sequence_order, step_status, operation_name, operation_result, max_retries, handler_key, handler_version)
+  SELECT old_run_step, old_run, s.id, 1, 'pending', 'lifecycle', '{"recipient_name": "Synthetic"}', 3, s.handler_key, 'v1'
   FROM public.workflow_template_steps s ORDER BY s.id LIMIT 1;
   INSERT INTO public.shipments (id, organization_id, client_id, service_type, tracking_number, status, special_instructions, metadata)
   VALUES (acme_shipment, acme, acme_client, 'standard', 'LC-' || acme_shipment, 'delivered', 'Synthetic note', '{"recipient_phone": "synthetic", "weight": 2}');
@@ -319,8 +328,11 @@ BEGIN
   RETURN NEXT is((SELECT workflow_status || context::text FROM public.workflow_runs WHERE id = acme_run),
     'cancelled' || jsonb_build_object('organization_id', acme)::text, 'an open run is cancelled and holds no input');
   RETURN NEXT is((SELECT step_status || COALESCE(operation_result::text, '') FROM public.workflow_run_steps WHERE id = acme_run_step), 'skipped', 'nor output');
+  RETURN NEXT is((SELECT workflow_status || context::text FROM public.workflow_runs WHERE id = old_run),
+    'cancelled' || jsonb_build_object('payload', jsonb_build_object('organization_id', acme))::text, 'nor does a run that names the tenant only in its payload');
+  RETURN NEXT is((SELECT step_status || COALESCE(operation_result::text, '') FROM public.workflow_run_steps WHERE id = old_run_step), 'skipped', 'or its step');
   RETURN NEXT is((SELECT count(*)::int FROM public.audit_table_changes WHERE table_name IN ('workflow_runs', 'workflow_run_steps')
-    AND pk ->> 'id' IN (acme_run::text, acme_run_step::text) AND COALESCE(row_old, row_new) IS NOT NULL), 0, 'their audit trail holds no old values');
+    AND pk ->> 'id' IN (acme_run::text, acme_run_step::text, old_run::text, old_run_step::text) AND COALESCE(row_old, row_new) IS NOT NULL), 0, 'their audit trail holds no old values');
   RETURN NEXT is((SELECT full_name || COALESCE(phone, '') || verification_documents::text FROM public.marketplace_participant_requests WHERE id = acme_application),
     'Erased{}', 'driver applications are anonymous');
   RETURN NEXT is((SELECT count(*)::int FROM public.artifacts WHERE organization_id = acme) + (SELECT count(*)::int FROM public.driver_documents WHERE organization_id = acme),

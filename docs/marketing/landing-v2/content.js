@@ -478,6 +478,7 @@
       driver_documents_sending: { en: "Sending documents or checking receipt…", ar: "جارٍ إرسال المستندات أو التحقق من الإيصال…" },
       driver_documents_pending: { en: "Receipt not confirmed yet. Use this button again to check; do not start another submission.", ar: "لم يتم تأكيد الإيصال بعد. استخدم الزر للتحقق مجددًا دون بدء إرسال آخر." },
       driver_documents_failed: { en: "Documents were not submitted. Check the application status and try again.", ar: "لم يتم إرسال المستندات. تحقق من حالة الطلب وحاول مجددًا." },
+      driver_documents_unsupported_type: { en: "This file format is not supported. Please send a JPEG, PNG, or PDF file.", ar: "تنسيق هذا الملف غير مدعوم. يرجى إرسال ملف بصيغة JPEG أو PNG أو PDF." },
       driver_documents_abandon: { en: "Cancel pending attempt and choose files again", ar: "إلغاء المحاولة المعلّقة واختيار الملفات مجددًا" },
       driver_documents_file: { en: "Document file", ar: "ملف المستند" },
       driver_documents_file_numbered: { en: "Document file {number}", ar: "ملف المستند {number}" },
