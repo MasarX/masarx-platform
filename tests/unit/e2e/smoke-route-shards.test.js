@@ -55,14 +55,27 @@ describe("smoke-route-shards", () => {
     let active = 0;
     let peak = 0;
     const visited = [];
-    await runBoundedRouteSweep(items, 3, async (item) => {
+    const pendingReleases = [];
+
+    const sweepPromise = runBoundedRouteSweep(items, 3, async (item) => {
       active += 1;
       peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await new Promise((resolve) => {
+        pendingReleases.push(resolve);
+      });
       visited.push(item);
       active -= 1;
     });
-    expect(peak).toBeLessThanOrEqual(3);
+
+    while (visited.length < items.length) {
+      await Promise.resolve();
+      expect(active).toBeLessThanOrEqual(3);
+      const release = pendingReleases.shift();
+      if (release) release();
+    }
+
+    await sweepPromise;
+    expect(peak).toBe(3);
     expect(visited.sort((a, b) => a - b)).toEqual(items);
   });
 
