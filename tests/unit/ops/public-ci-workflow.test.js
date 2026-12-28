@@ -991,6 +991,7 @@ unzip() { printf 'unpacked\n'; }
       ],
       'ci-gate.yml/ci-gate/changes': [
         'git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"',
+        'git show "$base:scripts/ci-hosted/gate-unit-tests.cjs" > "$gate_file"',
       ],
     };
     const checkouts = {};
