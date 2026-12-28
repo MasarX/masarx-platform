@@ -129,7 +129,8 @@ CREATE FUNCTION pg_temp.versions(text) RETURNS integer LANGUAGE sql AS $$
 $$;
 CREATE TEMP TABLE wcs_versions AS SELECT pg_temp.versions('org_a') AS org_a;
 SELECT pg_temp.act('admin_a');
-SELECT ok(user_has_capability_v1('workflow_runs.write', 'tenant', pg_temp.i('org_a')), 'a client admin holds the permission that both calls ask for');
+SELECT ok(user_has_capability_v1('workflow_runs.write', 'client', pg_temp.i('client_a')), 'a client admin holds the permission that both calls ask for, for its own client');
+SELECT ok(NOT user_has_capability_v1('workflow_runs.write', 'tenant', pg_temp.i('org_a')), 'and not for the organization');
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_temp.i('org_a')), '42501',
   format('ui_workflow_binding_%s_override_v1 scope_id outside caller scope', a), format('a client admin cannot %s the organization''s binding', a))
