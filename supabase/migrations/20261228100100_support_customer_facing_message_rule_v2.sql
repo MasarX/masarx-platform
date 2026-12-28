@@ -359,7 +359,7 @@ BEGIN
     INTO v_removed FROM jsonb_array_elements(v_after) entry
    WHERE NOT v_live @> jsonb_build_array(entry);
   IF v_removed <> '[]'::jsonb OR jsonb_array_length(v_added) IS DISTINCT FROM 2
-     OR NOT v_added @> jsonb_build_array(v_invalidation)
+     OR NOT v_added @> jsonb_build_array(v_freshness_guard)
      OR NOT v_added @> jsonb_build_array(v_helper) THEN
     RAISE EXCEPTION 'Unexpected upgrade-hygiene privilege-plan delta: added %, removed %', v_added, v_removed;
   END IF;
