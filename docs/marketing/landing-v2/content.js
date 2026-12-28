@@ -409,7 +409,6 @@
       form_privacy_note: { en: 'We only use this information to respond to your request. No spam.', ar: 'نستخدم هذه المعلومات فقط للرد على طلبك. بدون رسائل مزعجة.' },
       form_status_sending: { en: 'Sending...', ar: 'جارٍ الإرسال...' },
       form_status_success: { en: 'Your request was received.', ar: 'تم استلام طلبك.' },
-      form_status_deduped: { en: 'Your request was already received.', ar: 'تم استلام طلبك مسبقًا.' },
       form_status_error: { en: 'Something went wrong. Please try again.', ar: 'حدث خطأ. رجاءً حاول مرة أخرى.' },
       form_status_missing_endpoint: { en: 'This form is temporarily unavailable. Please try again later.', ar: 'هذا النموذج غير متاح مؤقتًا. يرجى المحاولة لاحقًا.' },
       form_status_turnstile_required: { en: 'Please complete the anti-spam check.', ar: 'يرجى إكمال التحقق.' },

@@ -889,14 +889,14 @@
     });
   }
 
-  function contactReceiptStatus(data, deduped) {
+  function contactReceiptStatus(data) {
     const value = (key) => data?.[key] ?? data?.result?.[key];
     const status = String(value('queue_status') || value('status') || '').trim().toLowerCase();
     if (status === 'rejected' || status === 'declined') return 'form_status_rejected';
     if (value('auto_approve_applied') === true) return 'form_status_auto_approve_applied';
     if (status === 'provisioning') return 'form_status_provisioning';
     if (status === 'approved') return 'form_status_approved';
-    return deduped ? 'form_status_deduped' : 'form_status_under_review';
+    return 'form_status_under_review';
   }
 
 
@@ -1444,10 +1444,9 @@
         return;
       }
 
-      const deduped = Boolean(data && typeof data === 'object' && data.deduped === true);
       setIntakeStatus(
         action,
-        contactReceiptStatus(data, deduped),
+        contactReceiptStatus(data),
         'success'
       );
       appendBackendReference(config.status, reference);

@@ -198,7 +198,12 @@ test.each(['marketing-lead-intake', 'tenant-signup-intake'])(
       success: true, hostname: 'tracking.example.invalid',
       'error-codes': ['fixture-provider-detail'],
     }));
-    if (name === 'marketing-lead-intake') app.fetch.mockResolvedValueOnce(Response.json({ ok: true }));
+    if (name === 'marketing-lead-intake') {
+      app.fetch.mockResolvedValueOnce(Response.json({
+        ok: true,
+        id: '11111111-2222-4333-8444-555555555555',
+      }));
+    }
 
     const response = await app.handler(request(name));
     expect(response.status).toBe(200);
