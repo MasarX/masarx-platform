@@ -266,7 +266,7 @@ test('DEV and staging consume the attested Landing build and publish the matchin
     HAS_MARKETING_TURNSTILE_SECRET_KEY: "${{ secrets.MARKETING_TURNSTILE_SECRET_KEY != '' }}",
     HAS_MARKETING_IP_HASH_SALT: "${{ secrets.MARKETING_IP_HASH_SALT != '' }}",
   });
-  expect(guard.if).toBeUndefined();
+  expect(guard.if).toBe("${{ !(env.DEPLOY_ENV == 'dev' && env.DEV_DEPLOY_TARGET == 'self-hosted') }}");
   expect(database.steps.indexOf(guard)).toBeLessThan(database.steps.findIndex(step => step.uses?.startsWith('actions/checkout@')));
   for (const name of ['landing', 'landing-stg']) {
     const job = workflow.jobs[name];
@@ -284,6 +284,34 @@ test('DEV and staging consume the attested Landing build and publish the matchin
   const writeSalt = `printf 'MARKETING_IP_HASH_SALT=%s\\n' "$MARKETING_IP_HASH_SALT" >> "$secret_file"`;
   expect(deploy.run.indexOf(writeSalt)).toBeGreaterThan(deploy.run.indexOf('umask 077'));
   expect(deploy.run.indexOf(writeSalt)).toBeLessThan(deploy.run.indexOf(publish[0]));
+});
+
+test.each([
+  ['stg', undefined, 1],
+  ['stg', 'self-hosted', 1],
+  ['dev', undefined, 1],
+  ['dev', 'managed', 1],
+  ['dev', 'self-hosted', 0],
+])('hosted Landing guard for %s with DEV_DEPLOY_TARGET=%j exits %i when configuration is missing', (deployEnv, devDeployTarget, status) => {
+  const guard = database.steps.find(step => step.id === 'turnstile-config');
+  expect(guard.if).toBe("${{ !(env.DEPLOY_ENV == 'dev' && env.DEV_DEPLOY_TARGET == 'self-hosted') }}");
+  const output = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', [
+    'if [[ "$DEPLOY_ENV" == dev && "$DEV_DEPLOY_TARGET" == self-hosted ]]; then exit 0; fi',
+    guard.run,
+  ].join('\n')], {
+    env: {
+      PATH: process.env.PATH,
+      DEPLOY_ENV: deployEnv,
+      ...(devDeployTarget === undefined ? {} : { DEV_DEPLOY_TARGET: devDeployTarget }),
+      LANDING_TURNSTILE_SITE_KEY: '',
+      HAS_MARKETING_TURNSTILE_SECRET_KEY: 'false',
+      HAS_MARKETING_IP_HASH_SALT: 'false',
+    },
+    encoding: 'utf8',
+  });
+  expect(output.error).toBeUndefined();
+  expect(output.status).toBe(status);
+  expect(output.stderr).toBe(status === 1 ? '::error::LANDING_TURNSTILE_SITE_KEY is required for the hosted Landing deploy.\n' : '');
 });
 
 test.each([
