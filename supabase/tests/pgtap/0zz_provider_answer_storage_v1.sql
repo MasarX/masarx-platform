@@ -1,0 +1,169 @@
+-- pgTAP: the api-caller stores what a provider answers, with its own role and sign-in, and a call without a stored answer
+-- counts as an attempt.
+BEGIN;
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT no_plan();
+
+CREATE TEMP TABLE f AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS client, gen_random_uuid() AS sender, gen_random_uuid() AS source, gen_random_uuid() AS address, gen_random_uuid() AS shipment, 'PA-' || left(gen_random_uuid()::text, 8) AS tracking;
+INSERT INTO organizations (id, name, slug) SELECT org, 'Provider answer', 'provider-answer-' || org FROM f;
+INSERT INTO clients (id, organization_id, name, slug, status) SELECT client, org, 'Client', 'provider-answer-' || client, 'active' FROM f;
+INSERT INTO senders (id, client_id, name, brand_name, status) SELECT sender, client, 'Sender', 'Sender', 'active' FROM f;
+INSERT INTO mapping_configs (id, organization_id, mapping_type, mapping_key, mapping_config) SELECT source, org, 'webhook_inbound', 'provider-answer-' || source, '{}' FROM f;
+INSERT INTO webhook_sources (id, organization_id, source_identifier, name, provider_type, mapping_config_id, auth_token_hash) SELECT source, org, 'provider-answer-' || source, 'Source', 'api_gateway', source, md5(random()::text) FROM f;
+INSERT INTO addresses (id, organization_id, client_id, line1, city, raw_input, validation_status) SELECT address, org, client, 'Line', 'Riyadh', '{}', 'pending' FROM f;
+SET LOCAL session_replication_role = replica;
+INSERT INTO shipments (id, organization_id, client_id, tracking_number, status, service_type) SELECT shipment, org, client, tracking, 'created', 'delivery' FROM f;
+SET LOCAL session_replication_role = origin;
+
+-- A call to a provider in the place where its workflow makes it.
+CREATE TEMP TABLE kinds AS
+SELECT 'cancellation' AS kind, r.id AS route, r.provider_id AS provider, '{}'::jsonb AS body, '{}'::jsonb AS answer, jsonb_build_object('api_gateway_path_params', jsonb_build_object('shipmentId', tracking)) AS context, 'api_gateway_shipment_cancel_default_v1' AS workflow, 'api_gateway_dispatch_outbound' AS step
+  FROM f, api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_cancel_v1'
+UNION ALL
+SELECT 'new shipment', r.id, r.provider_id, '{"pkg": {"receiverName": "Receiver", "receiverPhone": "+12025550123", "invoiceNumber": "PA-1", "shipmentType": "COD", "serviceType": "STANDARD", "cod": "50", "quantity": 1}, "originAddress": {"addressLine1": "A", "city": "Riyadh", "region": "Riyadh", "country": "SA"}, "destinationAddress": {"addressLine1": "B", "city": "Riyadh", "region": "Riyadh", "country": "SA"}}',
+       jsonb_build_object('id', 12345652, 'barcode', tracking || '-NEW'), '{}', 'api_gateway_shipment_create_default_v1', 'api_gateway_dispatch_outbound'
+  FROM f, api_routes r WHERE r.scope_type = 'global' AND r.enabled AND r.policy#>>'{postprocess,mode}' = 'shipment_create_v1'
+UNION ALL
+SELECT 'geocoding', NULL, t.provider_id, '{}', '{"items": [{"title": "X", "resultType": "houseNumber", "address": {"label": "X", "countryCode": "SAU", "city": "Riyadh"}, "position": {"lat": 24.7, "lng": 46.7}, "scoring": {"queryScore": 0.98, "fieldScore": {"city": 1}}}]}',
+       jsonb_build_object('operation_template_id', t.id, 'operation_name', t.operation_name, 'address_id', address), 'workflow_geocoding_standard', 'provider_dispatch'
+  FROM f, operation_templates t WHERE t.operation_name = 'geocoding_here_forward_v1';
+SELECT set_eq('SELECT kind FROM kinds', ARRAY['cancellation', 'new shipment', 'geocoding'], 'the shipped configuration has all three kinds of calls');
+
+CREATE FUNCTION pg_temp.make_call(p_kind TEXT, p_limit INT) RETURNS UUID LANGUAGE plpgsql AS $$
+DECLARE k RECORD; v_call UUID := gen_random_uuid(); v_request UUID; v_run UUID; v_step RECORD;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', TRUE);
+  SELECT * INTO k FROM kinds, f WHERE kind = p_kind LIMIT 1;
+  v_request := CASE WHEN k.route IS NOT NULL THEN gen_random_uuid() END;
+  IF v_request IS NOT NULL THEN
+    INSERT INTO public.api_gateway_requests (id, organization_id, client_id, sender_id, source_id, correlation_id, route_id, method, path, request_headers, request_body, received_at)
+    VALUES (v_request, k.org, k.client, k.sender, k.source, gen_random_uuid(), k.route, 'POST', '/x', '{}', k.body, now());
+  END IF;
+  v_run := public.start_workflow_run((SELECT id FROM public.workflow_templates WHERE name = k.workflow AND scope_type = 'global'), jsonb_strip_nulls(jsonb_build_object('organization_id', k.org, 'client_id', k.client, 'sender_id', k.sender, 'address_id', CASE WHEN p_kind = 'geocoding' THEN k.address END, 'api_gateway_request_id', v_request, 'api_gateway_route_id', k.route)));
+  SELECT * INTO v_step FROM public.workflow_run_steps s WHERE s.workflow_run_id = v_run AND s.handler_key = k.step ORDER BY s.sequence_order LIMIT 1;
+  SET LOCAL session_replication_role = replica;
+  UPDATE public.workflow_run_steps SET step_status = 'completed', operation_completed_at = now() WHERE workflow_run_id = v_run AND sequence_order < v_step.sequence_order;
+  UPDATE public.workflow_run_steps SET step_status = 'in_progress', operation_started_at = now() WHERE id = v_step.id;
+  UPDATE public.workflow_runs SET workflow_status = 'in_progress' WHERE id = v_run;
+  INSERT INTO public.outbound_calls (id, call_type, target_type, target_id, method, url, headers, body, status, priority, retry_count, max_retries, scheduled_at, correlation_id, workflow_run_step_id, context)
+  VALUES (v_call, 'provider_api', 'provider', k.provider, 'POST', 'https://example.invalid/x', '{}', k.body, 'pending_edge', 100, 0, p_limit, now(), gen_random_uuid(), v_step.id,
+    k.context || jsonb_strip_nulls(jsonb_build_object('organization_id', k.org, 'client_id', k.client, 'api_gateway_request_id', v_request, 'api_gateway_route_id', k.route)));
+  SET LOCAL session_replication_role = origin;
+  UPDATE public.api_gateway_requests SET outbound_call_id = v_call WHERE id = v_request;
+  RETURN v_call;
+END;
+$$;
+-- Runs a statement with the database role and the sign-in of the api-caller, as the API does. Returns 'done' or the error.
+CREATE FUNCTION pg_temp.as_caller(p_statement TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_result TEXT := 'done';
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', '', TRUE), set_config('request.jwt.claims', '{"role": "edge_api_caller_role", "sub": "edge-function", "aud": "authenticated"}', TRUE);
+  BEGIN
+    SET LOCAL ROLE edge_api_caller_role;
+    EXECUTE p_statement;
+  EXCEPTION WHEN OTHERS THEN v_result := sqlstate || ' ' || sqlerrm;
+  END;
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', TRUE);
+  RETURN v_result;
+END;
+$$;
+-- One round: the api-caller takes the call, the provider answers, and the answer is reported. Or nobody reports anything.
+CREATE FUNCTION pg_temp.round(p_call UUID, p_answer JSONB) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_token UUID; v_result TEXT := 'nothing reported';
+BEGIN
+  UPDATE public.outbound_calls SET scheduled_at = now() WHERE id = p_call AND status = 'pending_edge';
+  BEGIN
+    SELECT lease_token INTO v_token FROM public.claim_edge_job_by_id_v1(p_call);
+  EXCEPTION WHEN OTHERS THEN RETURN 'not sent';
+  END;
+  IF p_answer IS NOT NULL THEN
+    v_result := pg_temp.as_caller(format('SELECT api.mark_claimed_edge_job_success_v1(%L, %L, 200, ''{}'', %L, 5)', p_call, v_token, p_answer));
+  END IF;
+  UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second' WHERE id = p_call AND status = 'in_progress_edge';
+  PERFORM public.requeue_expired_edge_jobs(500);
+  RETURN v_result;
+END;
+$$;
+
+-- Every answer is stored at once, and the workflow goes on.
+CREATE TEMP TABLE calls AS SELECT kind, answer, pg_temp.make_call(kind, 3) AS id FROM kinds;
+SELECT is(pg_temp.round(id, answer), 'done', kind || ': the answer is stored') FROM calls;
+SELECT is(o.status || ' ' || s.step_status, 'completed completed', c.kind || ': the call and its workflow step are done') FROM calls c JOIN outbound_calls o USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+SELECT is(pg_temp.round(id, answer), 'not sent', kind || ': the call does not go out again') FROM calls;
+SELECT is((SELECT status FROM shipments JOIN f ON shipments.id = f.shipment), 'cancelled', 'the shipment is canceled here too');
+SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.client_id = f.client AND s.tracking_number = f.tracking || '-NEW'), 1, 'the new shipment exists here once');
+SELECT ok((SELECT coordinates IS NOT NULL AND validation_status = 'valid' FROM addresses JOIN f ON addresses.id = f.address), 'the address has its position');
+
+-- The audit names the service, a person, and nobody for work of the database itself.
+SELECT is((SELECT actor_type || ' ' || COALESCE(actor_user_id::text, '-') || ' ' || (metadata->>'service') FROM audit_events, f WHERE resource_id = shipment::text), 'service - edge_api_caller_role', 'the audit says which service canceled the shipment');
+SELECT is(signed_in_service_v1(), x.answer, x.what) FROM (VALUES
+  ('{"role": "edge_webhook_role", "sub": "edge-function"}', 'edge_webhook_role', 'a service is named by its role'), ('{"role": "service_role", "sub": "nightly-job"}', 'nightly-job', 'or by its name when it has the general role'), ('{"role": "service_role"}', NULL, 'without a name there is none'),
+  ('{"role": "authenticated", "sub": "a0000000-0000-4000-8000-000000000001"}', NULL, 'a person is no service'), ('{"role": "authenticated", "sub": "somebody"}', NULL, 'nor is a user with a broken id')) AS x(claims, answer, what), LATERAL (SELECT set_config('request.jwt.claims', x.claims, TRUE)) c;
+SELECT set_config('request.jwt.claims', '', TRUE);
+
+-- The api-caller reads three settings on this path and no other.
+CREATE FUNCTION pg_temp.may_read(p_category TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', '{"role": "edge_api_caller_role", "sub": "edge-function"}', TRUE), set_config('role', 'edge_api_caller_role', TRUE);
+  PERFORM public.settings_policy_assert_context_scope_v1(p_category, (SELECT jsonb_build_object('organization_id', org, 'client_id', client) FROM pg_temp.f));
+  PERFORM set_config('role', 'none', TRUE), set_config('request.jwt.claims', '', TRUE);
+  RETURN 'yes';
+EXCEPTION WHEN insufficient_privilege THEN RETURN 'no';
+END;
+$$;
+GRANT SELECT ON f TO edge_api_caller_role;
+GRANT EXECUTE ON FUNCTION public.settings_policy_assert_context_scope_v1(TEXT, JSONB, JSONB, UUID) TO edge_api_caller_role;
+SELECT is(pg_temp.may_read(c.category), c.answer, format('the api-caller reads %s: %s', c.category, c.answer)) FROM (VALUES ('client_webhook_policy', 'yes'), ('label_design', 'yes'), ('geocoding_policy', 'yes'), ('access_control_policy', 'no'), ('cod_policy', 'no'), ('settlement_policy', 'no')) AS c(category, answer);
+
+-- A call without a stored answer counts as an attempt, waits like one, and ends when none is left.
+CREATE TEMP TABLE lost AS SELECT pg_temp.make_call('new shipment', 3) AS id;
+CREATE TEMP TABLE rounds AS SELECT n, NULL::text AS sent, NULL::text AS status, NULL::int AS attempts, NULL::int AS wait FROM generate_series(1, 4) n;
+DO $$ DECLARE v_n INT; v_call UUID := (SELECT id FROM lost); v_sent TEXT;
+BEGIN
+  FOR v_n IN 1..4 LOOP
+    v_sent := pg_temp.round(v_call, NULL);
+    UPDATE rounds SET sent = v_sent, status = o.status, attempts = o.retry_count, wait = CASE WHEN o.status = 'pending_edge' THEN extract(epoch FROM o.scheduled_at - now())::int END FROM public.outbound_calls o WHERE o.id = v_call AND rounds.n = v_n;
+  END LOOP;
+END $$;
+SELECT results_eq('SELECT n, sent, status, attempts, wait FROM rounds ORDER BY n', $$VALUES (1, 'nothing reported', 'pending_edge', 1, 30), (2, 'nothing reported', 'pending_edge', 2, 120), (3, 'nothing reported', 'permanently_failed', 3, NULL), (4, 'not sent', 'permanently_failed', 3, NULL)$$, 'three attempts with the usual waiting times, then the call has failed and is not sent again');
+SELECT is(o.error_message, 'no_result_reported: no result was stored for this call after 3 attempts', 'the call says why') FROM outbound_calls o JOIN lost USING (id);
+SELECT is(s.step_status, 'failed', 'and so its workflow step has failed') FROM outbound_calls o JOIN lost USING (id) JOIN workflow_run_steps s ON s.id = o.workflow_run_step_id;
+SELECT is((SELECT array_agg(d.decision_outcome ORDER BY (d.decision_inputs->>'retry_count')::int) FROM decision_log d JOIN lost ON d.resource_id = lost.id WHERE d.decision_point = 'requeue_expired_edge_jobs'), ARRAY['requeued', 'requeued', 'permanently_failed'], 'the decision log has all three');
+CREATE TEMP TABLE late AS SELECT pg_temp.make_call('geocoding', 1) AS id;
+SELECT is(pg_temp.round(id, NULL), 'nothing reported', 'a worker stops before it reports') FROM late;
+SELECT is(o.status || ' ' || o.retry_count, 'pending_edge 1', 'one lost round does not end a call, also with a limit of one') FROM outbound_calls o JOIN late USING (id);
+SELECT is(pg_temp.round(id, (SELECT answer FROM kinds WHERE kind = 'geocoding')), 'done', 'the next worker finishes it') FROM late;
+SELECT is(o.status, 'completed', 'and the call is done') FROM outbound_calls o JOIN late USING (id);
+
+-- An answer that cannot be processed stays with its call. The processing is repeated, not the call.
+CREATE FUNCTION pg_temp.broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'processing is broken'; END; $$;
+SET LOCAL session_replication_role = replica;
+UPDATE shipments SET status = 'created' WHERE id = (SELECT shipment FROM f);
+SET LOCAL session_replication_role = origin;
+CREATE TEMP TABLE kept AS SELECT pg_temp.make_call('cancellation', 3) AS id, pg_temp.make_call('cancellation', 3) AS hopeless;
+CREATE TRIGGER provider_answer_broken BEFORE UPDATE ON shipments FOR EACH ROW EXECUTE FUNCTION pg_temp.broken();
+-- What the every-minute job does after the waiting time.
+CREATE FUNCTION pg_temp.later(p_call UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.outbound_calls SET lease_expires_at = now() - interval '1 second' WHERE id = p_call AND status = 'in_progress_edge';
+  PERFORM public.requeue_expired_edge_jobs(500);
+  RETURN (SELECT concat_ws(' ', status, retry_count, response_status_code, response_body) FROM public.outbound_calls WHERE id = p_call);
+END;
+$$;
+SELECT is(pg_temp.round(c, '{"confirmed": true}'), 'done', 'the api-caller hands over an answer that cannot be processed') FROM kept, unnest(ARRAY[id, hopeless]) c;
+SELECT is(pg_temp.round(id, '{}'), 'not sent', 'the call does not go out again') FROM kept;
+SELECT is(pg_temp.later(id), 'in_progress_edge 2 200 {"confirmed": true}', 'the answer stays while the processing is tried again') FROM kept;
+SELECT is(pg_temp.later(hopeless), 'in_progress_edge 2 200 {"confirmed": true}', 'the same for one that never works') FROM kept;
+SELECT is(pg_temp.later(hopeless), 'permanently_failed 3 200 {"confirmed": true}', 'after three attempts the call has failed and still has its answer') FROM kept;
+SELECT is(error_message, 'answer_not_processed: the provider answered, but the answer could not be processed in 3 attempts', 'and says why') FROM outbound_calls JOIN kept ON outbound_calls.id = hopeless;
+DROP TRIGGER provider_answer_broken ON shipments;
+UPDATE outbound_calls SET retry_count = 1 WHERE id = (SELECT id FROM kept);
+SELECT is(pg_temp.later(id), 'completed 1 200 {"confirmed": true}', 'when the processing works again, the stored answer is enough') FROM kept;
+SELECT is((SELECT status FROM shipments JOIN f ON shipments.id = f.shipment), 'cancelled', 'and the shipment is canceled');
+SELECT ok(NOT context ? 'answer_not_processed', 'nothing is left to do') FROM outbound_calls JOIN kept USING (id);
+
+SELECT ok(NOT has_function_privilege(r, 'public.signed_in_service_v1()', 'EXECUTE'), r || ' cannot call signed_in_service_v1') FROM unnest(ARRAY['anon', 'authenticated']) r;
+SELECT * FROM finish();
+ROLLBACK;
