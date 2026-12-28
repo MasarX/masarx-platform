@@ -36,6 +36,16 @@ await ui.createWorkflowTemplate({ name, steps });
 await ui.rpc("ui_delete_resource_v1", { p_resource: "tasks", p_id: id });
 ```
 
+### Cursor pagination sort types
+
+Keyset cursors preserve exact `bigint` and `numeric` values as strings. JSON and
+JSONB sort columns do not support cursor continuation. JSON sorts fail closed with
+`ui_list_resource_v1 sorting is not supported for sort type json`. JSONB keeps
+ordinary offset reads working and suppresses `next_cursor`; an explicit JSONB
+cursor fails closed with `ui_list_resource_v1 cursor pagination is not supported
+for sort type jsonb`. This avoids PostgreSQL `json` comparison errors, JSONB
+JSON-null ambiguity, and unsafe JavaScript numeric coercion.
+
 ## Dispatcher work queues
 
 Call `api.ui_dispatch_queue_v1` as an authenticated tenant user. Capture one

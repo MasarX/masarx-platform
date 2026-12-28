@@ -18,6 +18,19 @@ export {
   normalizeCommandRegistry,
   resolveResourceCommandCategory,
 } from "./ui-command-registry";
+export {
+  buildListResourceArgs,
+  decodeResourceCursor,
+  encodeResourceCursor,
+  iterateResourceFeed,
+  normalizeResourceCursor,
+} from "./pagination";
+export type {
+  UiListResourceOptions,
+  UiListResourceRpcArgs,
+  UiResourceCursor,
+  UiResourceFeedPageRequest,
+} from "./pagination";
 
 export type UiScope = {
   scope_type: string;
@@ -167,6 +180,7 @@ export type UiSort = {
   key: string;
   direction?: string | null;
   group_key?: string | null;
+  cursor?: import("./pagination").UiResourceCursor | null;
 };
 
 export type UiReadDownload = {
@@ -553,6 +567,8 @@ export type UiResourceList = {
   total?: number | null;
   total_strategy?: string | null;
   total_is_estimate?: boolean | null;
+  has_more?: boolean | null;
+  next_cursor?: import("./pagination").UiResourceCursor | null;
 };
 
 export type UiResourceReorderResult = {
