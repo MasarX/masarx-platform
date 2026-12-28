@@ -3,6 +3,7 @@ import { stableStringify, type KeyValueStore } from "@masarx/mobile-core";
 export type EvidenceScope = {
   organizationId: string; actorId: string; subjectId: string; commandKey: string;
   bucket: string; registrationRpc: string;
+  storagePathPrefix?: string;
 };
 export type PendingEvidence = {
   id: string; kind: "photo" | "signature"; storageKey: string; bucket: string;
@@ -52,10 +53,6 @@ export function evidenceScopeKey(scope: EvidenceScope): string {
 
 export function encodeEvidenceBytes(value: ArrayBuffer): string {
   const bytes = new Uint8Array(value);
-  const BufferCtor = (globalThis as {
-    Buffer?: { from: (input: Uint8Array) => { toString: (encoding: "base64") => string } };
-  }).Buffer;
-  if (BufferCtor !== undefined) return BufferCtor.from(bytes).toString("base64");
   let binary = "";
   // Chunking avoids a large intermediate argument list and keeps base64
   // staging responsive on runtimes without a native Buffer implementation.
@@ -90,8 +87,9 @@ function readRecords(raw: unknown, scope: EvidenceScope): PendingEvidence[] {
         !value.payload || typeof value.payload !== "object" || Array.isArray(value.payload) ||
         (value.phase === "registered" && (typeof value.artifactId !== "string" || !value.artifactId)))
       throw new Error("evidence_store_invalid");
+    const storagePathPrefix = scope.storagePathPrefix ?? `${scope.organizationId}/${scope.subjectId}/`;
     if (value.bucket !== scope.bucket || value.registrationRpc !== scope.registrationRpc ||
-        !value.storageKey.startsWith(`${scope.organizationId}/${scope.subjectId}/`) ||
+        !value.storageKey.startsWith(storagePathPrefix) ||
         value.payload.organization_id !== scope.organizationId || value.payload.storage_bucket !== value.bucket ||
         value.payload.storage_key !== value.storageKey || value.payload.mime_type !== value.mimeType ||
         !Number.isInteger(value.payload.size_bytes) || value.payload.size_bytes <= 0 ||
@@ -116,9 +114,20 @@ function errorStatus(error: unknown): number {
   const row = error as Record<string, unknown>;
   return Number(row.statusCode ?? row.status ?? 0);
 }
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (!error || typeof error !== "object") return String(error ?? "");
+  return String((error as Record<string, unknown>).message ?? "");
+}
 function transient(error: unknown): boolean {
   const status = errorStatus(error);
-  return status === 429 || (status >= 500 && status < 600) || error instanceof TypeError;
+  return status === 429 || (status >= 500 && status < 600) || error instanceof TypeError ||
+    /network|fetch|timeout|timed out|connection|offline/i.test(errorText(error));
+}
+function retryableUpload(error: unknown): boolean {
+  const status = errorStatus(error);
+  return status === 429 || (status >= 500 && status < 600) || error instanceof TypeError ||
+    /network|fetch|timeout|timed out|connection|offline/i.test(errorText(error));
 }
 
 // Only KV operations are serialized. Invalidation never waits for a network request.
@@ -205,7 +214,9 @@ export function createPendingEvidence(store: KeyValueStore) {
         if (record.permanent) throw new Error(record.errorCode || "evidence_permanent_failure");
         // No permissive read authority is established for ambiguous object verification.
         // Never overwrite an unknown upload or infer its success from a conflict.
-        if (record.phase === "uploading") throw new Error("evidence_upload_unconfirmed");
+        if (record.phase === "uploading") {
+          throw new Error("evidence_upload_unconfirmed");
+        }
         if (record.phase === "pending") {
           record = await update(scope, id, epoch, value => ({ ...value, phase: "uploading", attempts: value.attempts + 1 }));
           const uploadBytes = decodeBytes(record.bytes);
@@ -214,10 +225,11 @@ export function createPendingEvidence(store: KeyValueStore) {
             await transport.upload(record, uploadBytes);
           } catch (error) {
             const status = errorStatus(error);
+            const retryable = retryableUpload(error);
             const rejected = status >= 400 && status < 500 && status !== 409;
             await update(scope, id, epoch, value => ({ ...value,
-              phase: rejected ? "pending" : "uploading",
-              errorCode: rejected ? "evidence_upload_rejected" : "evidence_upload_unconfirmed",
+              phase: retryable ? "pending" : rejected ? "pending" : "uploading",
+              errorCode: retryable ? "evidence_upload_transient" : rejected ? "evidence_upload_rejected" : "evidence_upload_unconfirmed",
               permanent: rejected && status !== 429,
             }));
             throw error;
@@ -281,7 +293,7 @@ export async function drainPendingEvidence(
       break;
     }
     const pending = (await evidence.list(scope))
-      .filter((record) => record.phase !== "registered" && record.permanent !== true)
+      .filter((record) => (record.phase === "pending" || record.phase === "uploaded") && record.permanent !== true)
       .slice(0, batchSize);
     if (pending.length === 0) break;
     for (const record of pending) {

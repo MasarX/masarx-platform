@@ -164,6 +164,7 @@ import {
   resolveMobileV2PodFailReasonLabel,
   parseMobileV2PodPolicy,
   resolveMobileV2PodPolicyForStop,
+  type MobileV2PodMethod,
 } from "./mobile-v2-pod-policy";
 import {
   MOBILE_V2_DAMAGE_HOLD_DEFAULT_POLICY,
@@ -1039,16 +1040,17 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const podEvidenceScope = React.useMemo<EvidenceScope | null>(() => {
     const organizationId = readMobileV2PolicyContextId(mobileRpc.policyContext, "organization_id");
     const actorId = readMobileV2PolicyContextId(mobileRpc.policyContext, "user_id");
-    if (organizationId === null || actorId === null) return null;
+    if (organizationId === null || actorId === null || !isMobileV2PersistedUuid(activeStopId)) return null;
     return {
       organizationId,
       actorId,
-      subjectId: "pod",
+      subjectId: activeStopId,
       commandKey: "artifact_capture",
       bucket: MOBILE_V2_FIELDOPS_EVIDENCE_BUCKET,
       registrationRpc: "register_mobile_artifact_v1",
+      storagePathPrefix: `${organizationId}/pod/${activeStopId}/`,
     };
-  }, [mobileRpc.policyContext]);
+  }, [activeStopId, mobileRpc.policyContext]);
   // #2200: the showcase fixtures mark their dead entries "failed"; a showcase
   // "Clear dead" hides them, as the native shell's store clear removes them.
   const [showcaseDeadCleared, setShowcaseDeadCleared] = React.useState(false);
@@ -2751,7 +2753,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         setToast({ id: `out-${Date.now()}`, message: strings.login.signedOutPreview, kind: "warning" });
         return;
       }
-      void Promise.resolve(props.onSignOut()).catch(() => {
+      void Promise.resolve(podEvidence?.invalidate()).then(() => props.onSignOut?.()).catch(() => {
         // The driver is still signed in: say so and offer the same sign-out again.
         confirmMobileV2Action({
           title: strings.confirm.signOutFailedTitle,
@@ -2770,7 +2772,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       destructive: true,
       onConfirm: runSignOut,
     });
-  }, [props, strings]);
+  }, [podEvidence, props, strings]);
 
   // B1 fix: manual sync REALLY drains the offline outbox in the native
   // shell (props.onManualSync replays queued mutations through the live
@@ -3199,18 +3201,46 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     };
   }, [mobileRpc.supabase]);
 
+  const attachRecoveredPodEvidence = React.useCallback(async (
+    manager: ReturnType<typeof createPendingEvidence>,
+    scope: EvidenceScope,
+  ): Promise<void> => {
+    const records = await manager.list(scope);
+    const recovered = records
+      .filter((record) => record.phase === "registered" && typeof record.artifactId === "string")
+      .map((record) => ({
+        artifactId: record.artifactId!,
+        kind: record.kind,
+        method: (record.evidenceTag as MobileV2PodMethod | undefined) ?? null,
+        capturedAt: record.capturedAt,
+        storageKey: record.storageKey,
+      } satisfies MobileV2PodCapturedArtifact));
+    if (recovered.length === 0) return;
+    setPodCapturedArtifactsByStopId((current) => {
+      const existing = current.get(activeStopId) ?? EMPTY_MOBILE_V2_POD_ARTIFACTS;
+      const ids = new Set(existing.map((artifact) => artifact.artifactId));
+      const merged = [...existing, ...recovered.filter((artifact) => !ids.has(artifact.artifactId))];
+      const next = new Map(current);
+      next.set(activeStopId, Object.freeze(merged));
+      return next;
+    });
+  }, [activeStopId]);
+
   React.useEffect(() => {
     if (podEvidence === null || podEvidenceScope === null || podEvidenceTransport === null || !online) return;
     let active = true;
     void drainPendingEvidence(podEvidence, podEvidenceScope, podEvidenceTransport, {
       isOnline: () => active && online,
+    }).then(async () => {
+      if (!active) return;
+      await attachRecoveredPodEvidence(podEvidence, podEvidenceScope);
     }).catch((error: unknown) => {
       logDebugFailure("failed to drain POD evidence", error);
     });
     return () => {
       active = false;
     };
-  }, [online, podEvidence, podEvidenceScope, podEvidenceTransport]);
+  }, [attachRecoveredPodEvidence, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
 
   const registerPodArtifact = React.useCallback(async (
     input: MobileV2PodArtifactCaptureInput,
@@ -3276,6 +3306,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           mimeType: input.mimeType,
           capturedAt,
           registrationRpc: podEvidenceScope.registrationRpc,
+          evidenceTag: input.method ?? undefined,
           payload,
           bytes: encodeEvidenceBytes(bytes),
           phase: "pending",
@@ -3283,7 +3314,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
         };
         await podEvidence.stage(podEvidenceScope, record, 8);
         if (!online) throw new Error("pod_evidence_offline");
-        const settled = await podEvidence.settle(podEvidenceScope, record.id, podEvidenceTransport);
+        let settled: PendingEvidence;
+        try {
+          settled = await podEvidence.settle(podEvidenceScope, record.id, podEvidenceTransport);
+        } catch (error) {
+          void drainPendingEvidence(podEvidence, podEvidenceScope, podEvidenceTransport, {
+            isOnline: () => online,
+          }).then(() => attachRecoveredPodEvidence(podEvidence, podEvidenceScope)).catch(() => undefined);
+          throw error;
+        }
         if (!settled.artifactId) throw new Error("POD artifact registration did not return an artifact id.");
         return {
           artifactId: settled.artifactId,
@@ -3319,7 +3358,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       // image in the JS heap after upload or registration fails.
       new Uint8Array(bytes).fill(0);
     }
-  }, [activeStopId, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
+  }, [activeStopId, attachRecoveredPodEvidence, isShowcase, liveStop.customerName, liveStop.id, mobileRpc.policyContext, mobileRpc.supabase, online, podEvidence, podEvidenceScope, podEvidenceTransport]);
 
   const openDamageHoldForActiveStop = React.useCallback((): void => {
     if (!resolveMobileV2StopAllowedActions(liveStop.closeout, activeStopTerminalState).has("flag_damage_hold")) {

@@ -58,9 +58,9 @@ describe("composer pending evidence lifecycle", () => {
       sleep: async (milliseconds) => { waits.push(milliseconds); },
     });
     expect(result).toMatchObject({ processed: 0, failed: 1, remaining: 1 });
-    expect(transport.upload).toHaveBeenCalledTimes(1);
+    expect(transport.upload).toHaveBeenCalledTimes(3);
     expect(waits).toEqual([evidenceRetryBackoffMs(0), evidenceRetryBackoffMs(1)]);
-    expect((await evidence.list(scope))[0]).toMatchObject({ phase: "uploading", errorCode: "evidence_upload_unconfirmed" });
+    expect((await evidence.list(scope))[0]).toMatchObject({ phase: "pending", errorCode: "evidence_upload_transient" });
   });
 
   test("resumes a durable offline capture when connectivity returns", async () => {
@@ -147,9 +147,10 @@ describe("composer pending evidence lifecycle", () => {
     expect((await evidence.list(scope))[0].artifactId).toBeUndefined();
   });
 
-  test.each([{ status: 409 }, { status: 503 }, new TypeError("network")])("ambiguous upload never overwrites or assumes conflict success (case %#)", async error => {
+  test("ambiguous upload conflict never assumes success", async () => {
     const { evidence, transport, store } = await fixture();
     await evidence.stage(scope, record(), 2);
+    const error = { status: 409 };
     transport.upload.mockRejectedValue(error);
     await expect(evidence.settle(scope, "capture", transport)).rejects.toEqual(error);
     const reopened = createPendingEvidence(store);
@@ -157,6 +158,16 @@ describe("composer pending evidence lifecycle", () => {
     expect(transport.upload).toHaveBeenCalledTimes(1);
     expect(transport.register).not.toHaveBeenCalled();
     expect((await reopened.list(scope))[0].bytes).not.toBe("");
+  });
+
+  test.each([{ status: 503 }, new TypeError("network")])("transient upload failure remains resumable (case %#)", async error => {
+    const { evidence, transport } = await fixture();
+    await evidence.stage(scope, record(), 2);
+    transport.upload.mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
+    await expect(evidence.settle(scope, "capture", transport)).rejects.toEqual(error);
+    expect((await evidence.list(scope))[0]).toMatchObject({ phase: "pending", permanent: false });
+    await evidence.settle(scope, "capture", transport);
+    expect(transport.upload).toHaveBeenCalledTimes(2);
   });
 
   test("explicit throttling rejection keeps pending identity recoverable", async () => {

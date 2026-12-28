@@ -51,7 +51,7 @@ import {
   type MobileV2PodCapturedArtifact,
   type MobileV2SignaturePoint,
 } from "./mobile-v2-pod-artifacts";
-import { mobilePodCameraCaptureOptions, prepareMobilePodMedia } from "./mobile-pod-media";
+import { prepareMobilePodMedia } from "./mobile-pod-media";
 import {
   FxButton,
   FxCard,
@@ -395,7 +395,13 @@ export function MobileV2PodScreen(props: MobileV2PodScreenProps): React.ReactEle
     }
     try {
       const photo = await camera.takePictureAsync({
-        ...mobilePodCameraCaptureOptions("photo"),
+        quality: 0.55,
+        imageType: "jpg",
+        base64: true,
+        exif: false,
+        // Photos need orientation processing. ID and failure evidence keep
+        // the legacy capture path used by the public tracking contract.
+        skipProcessing: cameraCapture.kind !== "photo",
       }) as Record<string, unknown>;
       const base64 = typeof photo.base64 === "string" ? photo.base64 : null;
       if (base64 === null || base64.trim() === "") {
