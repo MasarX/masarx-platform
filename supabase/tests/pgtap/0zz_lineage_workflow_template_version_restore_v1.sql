@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO public, extensions, pg_temp;
-SELECT plan(27);
+SELECT plan(28);
 SELECT has_function('public','workflow_template_version_diff_v1',ARRAY['jsonb'],'canonical template diff exists');
 SELECT has_function('public','restore_workflow_template_v1',ARRAY['jsonb'],'canonical template restore exists');
 SELECT has_function('api','workflow_template_version_diff_v1',ARRAY['jsonb'],'API template diff exists');
@@ -90,9 +90,12 @@ BEGIN
     '23514','restore_workflow_template_v1 template has active runs','continue cannot be mistaken for a terminal workflow');
   EXECUTE 'SET LOCAL ROLE postgres';
   UPDATE public.workflow_runs SET workflow_status='completed',completed_at=now() WHERE id=v_run;
+  -- A client account does not start a draft. The run that is stopped here is one from before that rule.
   EXECUTE 'SET LOCAL ROLE authenticated';
-  v_stopped_run := (public.ui_start_workflow_run_v1(v_target,'{}'::jsonb,FALSE)->>'workflow_run_id')::uuid;
+  RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L,%L::jsonb,FALSE)',v_target,'{}'),
+    '42501','ui_start_workflow_run_v1 workflow_not_active: starting a workflow that is not active needs system.write','a client account cannot start a draft');
   EXECUTE 'SET LOCAL ROLE postgres';
+  v_stopped_run := public.start_workflow_run(v_target,jsonb_build_object('organization_id',v_org,'client_id',v_client,'ui',jsonb_build_object('allow_inactive',TRUE)));
   PERFORM public.workflow_mark_run_stopped(v_stopped_run,'lineage restore stop');
   RETURN NEXT is((SELECT workflow_status FROM public.workflow_runs WHERE id=v_stopped_run),'stopped',
     'real browser preview and canonical stop produce the carrier terminal status');

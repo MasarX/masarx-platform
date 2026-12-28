@@ -49,7 +49,10 @@ INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) 
 INSERT INTO workflow_template_steps(workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled, metadata)
 SELECT pg_temp.i(k), 1, 'binding_marketing_lead_review_task', 'success', 'task_enqueue_dynamic', 'v1', true,
        '{"task_path":"$.context.binding_payload.task","context_key":"task"}'::jsonb
-  FROM unnest(ARRAY['tpl_a', 'tpl_b', 'tpl_client_a', 'tpl_client_a2']) k;
+  FROM unnest(ARRAY['tpl_a', 'tpl_b']) k;
+-- A workflow of a client only has steps that touch no record of the organization.
+INSERT INTO workflow_template_steps(workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, handler_version, enabled)
+SELECT pg_temp.i(k), 1, 'noop', 'success', 'workflow_binding_noop', 'v1', true FROM unnest(ARRAY['tpl_client_a', 'tpl_client_a2']) k;
 INSERT INTO workflow_template_start_policy(workflow_template_id, required_capability)
 SELECT pg_temp.i(k), 'workflow_runs.write' FROM unnest(ARRAY['tpl_a', 'tpl_b']) k;
 INSERT INTO mapping_configs(id, organization_id, mapping_type, mapping_key, mapping_config)

@@ -43,8 +43,8 @@ BEGIN
     'Template used for schedule Run-now readback pgTAP coverage.',
     1,
     'active',
-    'client',
-    v_client,
+    'tenant',
+    v_org,
     'pgTAP fixture workflow template'
   );
 
@@ -55,8 +55,8 @@ BEGIN
     'Template used for schedule Run-now task payload preflight pgTAP coverage.',
     1,
     'active',
-    'client',
-    v_client,
+    'tenant',
+    v_org,
     'pgTAP fixture workflow template with dynamic task payload requirement'
   );
 
@@ -87,9 +87,9 @@ BEGIN
     v_org,
     'schedule-run-now-' || left(v_user::text, 8) || '@example.com',
     'Schedule Run Now User',
-    'client_admin',
-    'client',
-    v_client
+    'ops_admin',
+    'tenant',
+    NULL
   );
 
   EXECUTE 'RESET ROLE';

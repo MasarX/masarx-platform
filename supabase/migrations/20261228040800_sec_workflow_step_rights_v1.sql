@@ -1,0 +1,1288 @@
+-- A workflow does not do what the person who starts it may not do directly.
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+
+-- What each kind of step needs. A new handler needs a line here; without one it needs system.write.
+-- permission: what a person of the organization needs to start it. NULL: nothing of its own.
+-- own_level: a workflow of one client or sender may use it.
+-- shared_only: there only as part of an unchanged platform workflow, started by a binding or, with own_permission, by a
+-- person or schedule of that client or sender.
+CREATE FUNCTION public.workflow_step_rights_v1()
+RETURNS TABLE (handler_key TEXT, permission TEXT, own_level BOOLEAN, shared_only BOOLEAN, own_permission TEXT)
+LANGUAGE sql IMMUTABLE SET search_path TO 'pg_catalog', 'pg_temp' AS $$
+  VALUES
+    ('context_require', NULL::text, TRUE, FALSE, NULL::text),
+    ('context_set_defaults', NULL, TRUE, FALSE, NULL),
+    ('workflow_control', NULL, TRUE, FALSE, NULL),
+    ('workflow_binding_noop', NULL, TRUE, FALSE, NULL),
+    ('compute_webhook_ack', NULL, TRUE, FALSE, NULL),
+    ('barcode_generate', NULL, TRUE, FALSE, NULL),
+    ('context_extract_from_mapping', NULL, FALSE, FALSE, NULL),
+    ('render_http_response', NULL, FALSE, FALSE, NULL),
+    ('variance_gate', NULL, FALSE, FALSE, NULL),
+    ('task_wait', NULL, FALSE, FALSE, NULL),
+    ('manual_review_wait', NULL, FALSE, FALSE, NULL),
+    ('wait_workflow', NULL, FALSE, FALSE, NULL),
+    ('wait_for_shipment', NULL, FALSE, FALSE, NULL),
+    ('geocode_cache', NULL, FALSE, FALSE, NULL),
+    ('geo_normalize', NULL, FALSE, FALSE, NULL),
+    ('geo_decision', NULL, FALSE, FALSE, NULL),
+    ('geo_local_lookup', NULL, FALSE, FALSE, NULL),
+    ('geo_coordinate', 'addresses.write', FALSE, FALSE, NULL),
+    ('geo_ai_extract', 'addresses.write', FALSE, FALSE, NULL),
+    ('geo_short_code_registry', 'addresses.write', FALSE, FALSE, NULL),
+    ('address_intake', 'addresses.write', FALSE, FALSE, NULL),
+    ('geocode_manual_review_enqueue', 'addresses.write', FALSE, FALSE, NULL),
+    ('settlement_batch', 'settlements.write', FALSE, FALSE, NULL),
+    ('finance_transfer', 'finance.write', FALSE, FALSE, NULL),
+    ('bank_statement_match', 'finance.write', FALSE, FALSE, NULL),
+    ('settings_apply', 'settings.approve', FALSE, FALSE, NULL),
+    ('warehouse_transfer', 'warehouse_transfers.write', FALSE, FALSE, NULL),
+    ('basket_assign', 'baskets.write', FALSE, FALSE, NULL),
+    ('shipment_create', 'shipments.write', FALSE, TRUE, 'shipments.create'),
+    ('shipment_delete', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_modify', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_reschedule', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_resort', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_status_update', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_update_action', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_update_address', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_update_attachment', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_update_driver', 'shipments.write', FALSE, FALSE, NULL),
+    ('shipment_update_geocode', 'shipments.write', FALSE, FALSE, NULL),
+    ('reserve_identifiers', 'shipments.write', FALSE, FALSE, NULL),
+    ('reserve_shipment_identifiers', 'shipments.write', FALSE, TRUE, 'shipments.create'),
+    ('zone_assign', 'shipments.write', FALSE, FALSE, NULL),
+    ('promise_assign', 'shipments.write', FALSE, FALSE, NULL),
+    ('task_completion_effects', 'shipments.write', FALSE, FALSE, NULL),
+    ('label_job', 'shipments.write', FALSE, FALSE, NULL),
+    ('label_bundle', 'shipments.write', FALSE, FALSE, NULL),
+    ('label_render', 'shipments.write', FALSE, FALSE, NULL),
+    ('label_print_prepare', 'labels.download', FALSE, FALSE, NULL),
+    ('label_print_execute', 'labels.download', FALSE, FALSE, NULL),
+    ('label_print_finalize', 'labels.download', FALSE, FALSE, NULL),
+    ('zone_override_apply', 'zones.write', FALSE, FALSE, NULL),
+    ('route_plan_apply', 'route_plans.write', FALSE, FALSE, NULL),
+    ('route_run_create', 'routes.write', FALSE, FALSE, NULL),
+    ('route_stop_finalize', 'routes.write', FALSE, FALSE, NULL),
+    ('dispatch_exception_resolution_apply', 'tasks.write', FALSE, FALSE, NULL),
+    ('task_enqueue', 'tasks.write', FALSE, FALSE, NULL),
+    ('task_enqueue_dynamic', 'tasks.write', FALSE, TRUE, NULL),
+    ('task_enqueue_many', 'tasks.write', FALSE, FALSE, NULL),
+    ('manual_review', 'manual_review.resolve', FALSE, FALSE, NULL),
+    ('manual_review_assign', 'manual_review.resolve', FALSE, FALSE, NULL),
+    ('manual_review_resolve', 'manual_review.resolve', FALSE, FALSE, NULL),
+    ('comms_reply', 'comms.write', FALSE, FALSE, NULL),
+    ('recipient_notification_dynamic', 'comms.write', FALSE, TRUE, NULL),
+    ('shipment_created_notification', 'comms.write', FALSE, FALSE, NULL),
+    ('outbound_http', 'webhooks.write', FALSE, FALSE, NULL),
+    ('persist_http_response', 'webhooks.write', FALSE, FALSE, NULL),
+    ('provider_dispatch', 'webhooks.write', FALSE, FALSE, NULL),
+    ('api_gateway_dispatch_outbound', 'api_gateway.write', FALSE, FALSE, NULL),
+    ('api_gateway_materialize_addresses', 'api_gateway.write', FALSE, FALSE, NULL),
+    ('start_workflow', 'system.write', FALSE, FALSE, NULL),
+    ('dispatch_followup_workflow', 'system.write', FALSE, FALSE, NULL),
+    ('logistics_customer_migration', 'system.write', FALSE, FALSE, NULL),
+    ('ops_maintenance_quarantine_label_jobs', 'system.write', FALSE, FALSE, NULL),
+    ('ops_maintenance_quarantine_outbound_calls', 'system.write', FALSE, FALSE, NULL),
+    ('ops_maintenance_quarantine_stale_workflow_runs', 'system.write', FALSE, FALSE, NULL),
+    ('ops_maintenance_retry_domain_events', 'system.write', FALSE, FALSE, NULL),
+    ('ops_maintenance_retry_webhook_inbox', 'system.write', FALSE, FALSE, NULL),
+    ('ops_sweeper_dispatch_exception_review_sla_breaches', 'system.write', FALSE, FALSE, NULL),
+    ('ops_sweeper_ensure_cron_jobs', 'system.write', FALSE, FALSE, NULL),
+    ('ops_sweeper_label_renderer_cron_guard', 'system.write', FALSE, FALSE, NULL);
+$$;
+
+-- Whether these steps are exactly steps of one active platform workflow.
+CREATE FUNCTION public.workflow_steps_unchanged_v1(p_steps JSONB)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.workflow_templates g
+     WHERE g.scope_type = public.get_root_scope_type_key_v1() AND g.status = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM jsonb_array_elements(p_steps) own
+          WHERE NOT EXISTS (SELECT 1 FROM public.workflow_template_steps s
+                             WHERE s.workflow_template_id = g.id AND s.handler_key = own->>'handler_key' AND COALESCE(s.metadata, '{}') = COALESCE(own->'metadata', '{}'))
+       )
+  );
+$$;
+
+-- What a schedule or follow-up of one client or sender may not set for its runs. Direct creation refuses the same.
+CREATE FUNCTION public.workflow_own_input_refusal_v1(p_context_patch JSONB, p_client_id UUID, p_sender_id UUID)
+RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM jsonb_object_keys(COALESCE(p_context_patch, '{}')) k
+                  WHERE k IN ('workflow', 'binding', 'ui', 'webhook_id', 'initial_status', 'create_rules', 'shipment_id', 'reserve_identifiers', 'reserve_new_tracking', 'workflow_schedule_trigger_id', 'workflow_run_trigger_id')
+                     OR k LIKE 'planned\_%' OR k LIKE 'tracking\_scope\_%')
+      OR p_context_patch#>>'{shipment,id}' IS NOT NULL OR p_context_patch#>>'{shipment,tracking_number}' IS NOT NULL
+      THEN 'workflow_input_not_allowed: a workflow of a client or sender cannot set this field'
+    WHEN COALESCE(NULLIF(p_context_patch->>'client_id', ''), p_client_id::text) IS DISTINCT FROM p_client_id::text
+      OR NULLIF(p_context_patch->>'sender_id', '') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM public.senders s WHERE s.id::text = p_context_patch->>'sender_id' AND s.client_id = p_client_id AND (p_sender_id IS NULL OR s.id = p_sender_id))
+      THEN 'workflow_input_not_allowed: a workflow of a client or sender works only for that client or sender'
+  END;
+$$;
+
+-- Asks before a person starts a workflow by hand, or lets a schedule, another workflow or a binding start it.
+CREATE FUNCTION public.assert_workflow_start_right_v1(p_workflow_template_id UUID, p_caller TEXT)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
+DECLARE
+  v_template public.workflow_templates%ROWTYPE;
+  v_whole_organization BOOLEAN := COALESCE(public.current_user_scope_type() = 'tenant', FALSE);
+  v_step RECORD;
+  v_unchanged BOOLEAN;
+BEGIN
+  IF public.request_role_is_service_v1() OR public.is_platform_user() THEN
+    RETURN;
+  END IF;
+
+  SELECT * INTO v_template FROM public.workflow_templates WHERE id = p_workflow_template_id;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  IF v_template.status IS DISTINCT FROM 'active' AND NOT (v_whole_organization AND public.user_has_capability_v1('system.write')) THEN
+    RAISE EXCEPTION '% workflow_not_active: starting a workflow that is not active needs system.write', p_caller USING ERRCODE = '42501';
+  END IF;
+
+  FOR v_step IN
+    SELECT DISTINCT s.handler_key, CASE WHEN r.handler_key IS NULL THEN 'system.write' ELSE r.permission END AS permission, COALESCE(r.own_level, FALSE) AS own_level, r.own_permission
+      FROM public.workflow_template_steps s LEFT JOIN public.workflow_step_rights_v1() r ON r.handler_key = s.handler_key
+     WHERE s.workflow_template_id = p_workflow_template_id AND s.enabled IS NOT FALSE
+     ORDER BY 1
+  LOOP
+    IF v_step.own_level THEN
+      CONTINUE;
+    END IF;
+    IF NOT v_whole_organization OR v_template.scope_type IN ('client', 'sender') THEN
+      v_unchanged := COALESCE(v_unchanged, public.workflow_steps_unchanged_v1((SELECT jsonb_agg(jsonb_build_object('handler_key', s.handler_key, 'metadata', s.metadata))
+        FROM public.workflow_template_steps s WHERE s.workflow_template_id = p_workflow_template_id AND s.enabled IS NOT FALSE)));
+      IF v_unchanged AND v_step.own_permission IS NOT NULL AND public.user_has_capability_v1(v_step.own_permission) THEN
+        CONTINUE;
+      END IF;
+      RAISE EXCEPTION '% workflow_step_not_allowed: a client or sender cannot use the step %', p_caller, COALESCE(v_step.handler_key, 'without a handler') USING ERRCODE = '42501';
+    END IF;
+    IF v_step.permission IS NOT NULL AND NOT public.user_has_capability_v1(v_step.permission) THEN
+      RAISE EXCEPTION '% workflow_step_permission: the step % needs %', p_caller, COALESCE(v_step.handler_key, 'without a handler'), v_step.permission USING ERRCODE = '42501';
+    END IF;
+  END LOOP;
+END;
+$$;
+
+-- Why a run may not do its next step, or NULL. The level is that of the workflow, or of the schedule or trigger that
+-- started it.
+CREATE FUNCTION public.workflow_step_refusal_v1(p_workflow_run_id UUID, p_handler_key TEXT)
+RETURNS TEXT LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
+DECLARE
+  v_context JSONB;
+  v_level TEXT;
+  v_level_id UUID;
+  v_patch JSONB;
+  v_client UUID;
+  v_sender UUID;
+  v_right RECORD;
+  v_refusal TEXT;
+BEGIN
+  SELECT r.context, t.scope_type, t.scope_id INTO v_context, v_level, v_level_id
+    FROM public.workflow_runs r JOIN public.workflow_templates t ON t.id = r.workflow_template_id WHERE r.id = p_workflow_run_id;
+  SELECT s.context_patch, CASE WHEN v_level IN ('client', 'sender') THEN v_level ELSE s.scope_type END, CASE WHEN v_level IN ('client', 'sender') THEN v_level_id ELSE s.scope_id END
+    INTO v_patch, v_level, v_level_id FROM (
+      SELECT t.scope_type, t.scope_id, t.context_patch FROM public.workflow_schedule_triggers t WHERE t.id = public.mapping_studio_try_uuid_v1(v_context->>'workflow_schedule_trigger_id')
+      UNION ALL
+      SELECT t.scope_type, t.scope_id, t.context_patch FROM public.workflow_run_triggers t WHERE t.id = public.mapping_studio_try_uuid_v1(v_context->>'workflow_run_trigger_id')
+      UNION ALL SELECT v_level, v_level_id, NULL
+    ) s ORDER BY s.scope_type IN ('client', 'sender') DESC NULLS LAST, s.context_patch IS NULL LIMIT 1;
+  IF v_level IS NULL OR v_level NOT IN ('client', 'sender') THEN
+    RETURN NULL;
+  END IF;
+
+  v_sender := CASE WHEN v_level = 'sender' THEN v_level_id END;
+  v_client := CASE WHEN v_level = 'client' THEN v_level_id ELSE (SELECT s.client_id FROM public.senders s WHERE s.id = v_level_id) END;
+  v_refusal := COALESCE(public.workflow_own_input_refusal_v1(v_patch, v_client, v_sender),
+    public.workflow_own_input_refusal_v1(jsonb_build_object('client_id', v_context->'client_id', 'sender_id', v_context->'sender_id'), v_client, v_sender));
+  IF v_refusal IS NOT NULL THEN
+    RETURN v_refusal;
+  END IF;
+
+  SELECT * INTO v_right FROM public.workflow_step_rights_v1() r WHERE r.handler_key = p_handler_key;
+  IF v_right.own_level OR (v_right.shared_only AND (v_right.own_permission IS NOT NULL OR v_context ? 'binding')
+    AND public.workflow_steps_unchanged_v1((SELECT jsonb_agg(jsonb_build_object('handler_key', s.handler_key, 'metadata', s.metadata)) FROM public.workflow_run_steps s WHERE s.workflow_run_id = p_workflow_run_id))) THEN
+    RETURN NULL;
+  END IF;
+  RETURN format('workflow_step_not_allowed: a workflow of a %s cannot use the step %s', v_level, p_handler_key);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.ui_start_workflow_run_v1(p_workflow_template_id uuid, p_payload jsonb DEFAULT '{}'::jsonb, p_require_active boolean DEFAULT true)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+ SET row_security TO 'on'
+AS $function$
+DECLARE
+  v_scope_type TEXT := public.current_user_scope_type();
+  v_scope_id UUID := public.current_user_scope_id();
+  v_is_service BOOLEAN := public.request_role_is_service_v1();
+  v_require_active BOOLEAN := COALESCE(p_require_active, TRUE);
+  v_context JSONB;
+  v_run_id UUID;
+  v_policy RECORD;
+BEGIN
+  PERFORM public.assert_capability_v1('workflow_runs.write', v_scope_type, v_scope_id);
+
+  IF NOT v_is_service AND NOT EXISTS (
+    SELECT 1
+    FROM public.workflow_templates wt
+    WHERE wt.id = p_workflow_template_id
+      AND public.workflow_template_scope_allowed(wt.scope_type, wt.scope_id)
+  ) THEN
+    RAISE EXCEPTION 'workflow template access denied' USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_workflow_start_right_v1(p_workflow_template_id, 'ui_start_workflow_run_v1');
+
+  FOR v_policy IN
+    SELECT required_capability, scope_type
+    FROM public.workflow_template_start_policy
+    WHERE workflow_template_id = p_workflow_template_id AND is_active IS TRUE
+    ORDER BY required_capability
+  LOOP
+    PERFORM public.assert_capability_v1(
+      v_policy.required_capability,
+      COALESCE(NULLIF(v_policy.scope_type, ''), v_scope_type),
+      CASE
+        WHEN COALESCE(NULLIF(v_policy.scope_type, ''), v_scope_type) = v_scope_type THEN v_scope_id
+        WHEN v_policy.scope_type = 'tenant' THEN public.current_user_org_id()
+        ELSE v_scope_id
+      END
+    );
+  END LOOP;
+
+  PERFORM public.assert_workflow_start_payload_policy_v1(
+    p_workflow_template_id, COALESCE(p_payload, '{}'::jsonb)
+  );
+
+  v_context := jsonb_build_object(
+    'trigger_source', 'manual',
+    'organization_id', public.current_user_org_id(),
+    'requested_by', auth.uid(),
+    'payload', COALESCE(p_payload, '{}'::jsonb),
+    'ui', jsonb_build_object(
+      'allow_inactive', (NOT v_require_active),
+      'workflow_template_id', p_workflow_template_id
+    )
+  ) || jsonb_strip_nulls(jsonb_build_object(
+    'client_id', public.current_user_client_id(),
+    'sender_id', public.current_user_sender_id()
+  ));
+
+  v_run_id := start_workflow_run(p_workflow_template_id, v_context);
+
+  RETURN jsonb_build_object(
+    'status', 'workflow_started',
+    'workflow_template_id', p_workflow_template_id,
+    'workflow_run_id', v_run_id
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.ui_run_workflow_schedule_trigger_v1(p_workflow_schedule_trigger_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+ SET row_security TO 'on'
+AS $function$
+DECLARE
+  v_scope_type TEXT := public.current_user_scope_type();
+  v_scope_id UUID := public.current_user_scope_id();
+  v_row public.workflow_schedule_triggers%ROWTYPE;
+  v_context JSONB;
+  v_preflight JSONB;
+  v_preflight_reason TEXT;
+  v_run_id UUID;
+  v_now TIMESTAMPTZ := public.workflow_now();
+BEGIN
+  IF p_workflow_schedule_trigger_id IS NULL THEN
+    RAISE EXCEPTION 'ui_run_workflow_schedule_trigger_v1 requires workflow_schedule_trigger_id';
+  END IF;
+
+  PERFORM public.assert_capability_v1('workflows.write', v_scope_type, v_scope_id);
+
+  SELECT *
+  INTO v_row
+  FROM public.workflow_schedule_triggers
+  WHERE id = p_workflow_schedule_trigger_id
+  FOR UPDATE;
+
+  IF v_row.id IS NULL THEN
+    RAISE EXCEPTION 'ui_run_workflow_schedule_trigger_v1 schedule trigger not found';
+  END IF;
+  IF NOT public.request_role_is_service_v1() AND NOT public.is_platform_user()
+     AND NOT public.workflow_template_scope_allowed(v_row.scope_type, v_row.scope_id) THEN
+    RAISE EXCEPTION 'ui_run_workflow_schedule_trigger_v1 schedule trigger outside caller scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_workflow_start_right_v1(v_row.workflow_template_id, 'ui_run_workflow_schedule_trigger_v1');
+
+  v_context := public.build_workflow_schedule_trigger_context_v1(
+    v_row,
+    'manual',
+    NULL,
+    NULL,
+    auth.uid()
+  );
+
+  v_preflight := public.workflow_schedule_trigger_preflight_v1(v_row, v_context);
+  IF COALESCE((v_preflight->>'ok')::BOOLEAN, FALSE) IS NOT TRUE THEN
+    v_preflight_reason := COALESCE(v_preflight->>'reason', 'workflow schedule preflight failed');
+
+    UPDATE public.workflow_schedule_triggers
+    SET
+      last_error = v_preflight_reason,
+      last_error_at = v_now,
+      updated_at = now()
+    WHERE id = v_row.id;
+
+    RETURN jsonb_build_object(
+      'status', 'preflight_failed',
+      'workflow_schedule_trigger_id', v_row.id,
+      'workflow_template_id', v_row.workflow_template_id,
+      'workflow_run_id', NULL,
+      'last_error', v_preflight_reason,
+      'last_error_at', v_now,
+      'preflight', v_preflight
+    );
+  END IF;
+
+  v_run_id := public.start_workflow_run(v_row.workflow_template_id, v_context);
+
+  UPDATE public.workflow_schedule_triggers
+  SET
+    last_run_at = v_now,
+    last_run_id = v_run_id,
+    last_error = NULL,
+    last_error_at = NULL,
+    updated_at = now()
+  WHERE id = v_row.id;
+
+  RETURN jsonb_build_object(
+    'status', 'workflow_started',
+    'workflow_schedule_trigger_id', v_row.id,
+    'workflow_template_id', v_row.workflow_template_id,
+    'workflow_run_id', v_run_id,
+    'last_run_at', v_now
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.register_workflow_binding_v1(p_args jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+  v_user_id UUID := auth.uid();
+  v_org_id UUID := public.current_user_org_id();
+  v_correlation_id TEXT := gen_random_uuid()::text;
+  v_decision_id UUID := gen_random_uuid();
+  v_resource_id UUID;
+  v_binding_key TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'binding_key', '')), ''));
+  v_stage_key TEXT := lower(NULLIF(btrim(COALESCE(p_args->>'stage_key', '')), ''));
+  v_workflow_template_id UUID := NULLIF(p_args->>'workflow_template_id', '')::uuid;
+  v_scope_type TEXT := lower(COALESCE(NULLIF(btrim(p_args->>'scope_type'), ''), 'tenant'));
+  v_scope_id UUID := NULLIF(p_args->>'scope_id', '')::uuid;
+  v_enabled BOOLEAN := COALESCE((p_args->>'enabled')::boolean, TRUE);
+  v_inline_steps INTEGER := NULLIF(p_args->>'inline_progress_steps', '')::int;
+  v_sequence_order INTEGER := NULLIF(p_args->>'priority', '')::int;
+  v_notes TEXT := NULLIF(btrim(COALESCE(p_args->>'notes', '')), '');
+  v_current JSONB;
+  v_existing_stage JSONB;
+  v_condition JSONB;
+  v_next JSONB;
+  v_next_version INT;
+BEGIN
+  IF v_user_id IS NULL THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 requires authenticated user'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.assert_capability_v1('workflows.write');
+
+  IF v_binding_key IS NULL OR v_stage_key IS NULL THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 requires binding_key and stage_key'
+      USING ERRCODE = '23502';
+  END IF;
+  IF v_scope_type NOT IN ('global', 'tenant', 'client', 'sender') THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 invalid scope_type %', v_scope_type
+      USING ERRCODE = '22023';
+  END IF;
+  IF v_scope_type = 'global' AND NOT public.is_platform_user() THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 scope=global requires platform user'
+      USING ERRCODE = '42501';
+  END IF;
+  IF v_scope_type = 'tenant' AND v_scope_id IS NULL THEN
+    v_scope_id := v_org_id;
+  END IF;
+  IF v_scope_type = 'tenant'
+     AND v_org_id IS NOT NULL
+     AND v_scope_id <> v_org_id
+     AND NOT public.is_platform_user() THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 scope_id outside tenant scope'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF v_scope_type <> 'global'
+     AND (
+       NOT public.access_policy_scope_is_visible_to_current_user_v1(v_scope_type, v_scope_id)
+       OR (v_scope_type = 'tenant' AND public.current_user_scope_type() NOT IN ('tenant', 'platform'))
+     ) THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 scope_id outside caller scope'
+      USING ERRCODE = '42501';
+  END IF;
+  IF v_workflow_template_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1
+         FROM public.workflow_templates wt
+        WHERE wt.id = v_workflow_template_id
+          AND public.workflow_template_scope_allowed(wt.scope_type, wt.scope_id)
+     ) THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 workflow template is outside caller scope'
+      USING ERRCODE = '42501';
+  END IF;
+  IF v_workflow_template_id IS NOT NULL THEN
+    PERFORM public.assert_workflow_start_right_v1(v_workflow_template_id, 'register_workflow_binding_v1');
+  END IF;
+
+  SELECT value INTO v_current
+    FROM public.settings_versions
+   WHERE category = 'workflow_binding_policy'
+     AND scope_type = v_scope_type
+     AND scope_id IS NOT DISTINCT FROM v_scope_id
+   ORDER BY version DESC
+   LIMIT 1;
+
+  v_current := COALESCE(v_current, jsonb_build_object('version', 1, 'bindings', '{}'::jsonb));
+  IF jsonb_typeof(v_current->'bindings') IS DISTINCT FROM 'object' THEN
+    v_current := jsonb_set(v_current, ARRAY['bindings'], '{}'::jsonb, TRUE);
+  END IF;
+
+  v_existing_stage := COALESCE(v_current #> ARRAY['bindings', v_binding_key, 'stages', v_stage_key], '{}'::jsonb);
+  v_condition :=
+    CASE
+      WHEN p_args ? 'condition' THEN COALESCE(NULLIF(p_args->'condition', 'null'::jsonb), '{}'::jsonb)
+      ELSE COALESCE(v_existing_stage->'condition', '{}'::jsonb)
+    END;
+
+  IF jsonb_typeof(v_condition) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'register_workflow_binding_v1 condition must be a JSON object'
+      USING ERRCODE = '22023';
+  END IF;
+
+  v_next := jsonb_set(
+    v_current,
+    ARRAY['bindings', v_binding_key],
+    jsonb_set(
+      jsonb_set(
+        COALESCE(v_current #> ARRAY['bindings', v_binding_key], '{}'::jsonb),
+        ARRAY['stages'],
+        COALESCE(v_current #> ARRAY['bindings', v_binding_key, 'stages'], '{}'::jsonb),
+        TRUE
+      ),
+      ARRAY['stages', v_stage_key],
+      jsonb_strip_nulls(jsonb_build_object(
+        'enabled', v_enabled,
+        'workflow_template_id', COALESCE(v_workflow_template_id::text, NULL),
+        'condition', v_condition,
+        'inline_progress_steps', v_inline_steps,
+        'priority', v_sequence_order,
+        'notes', v_notes
+      )),
+      TRUE
+    ),
+    TRUE
+  );
+
+  SELECT COALESCE(MAX(version), 0) + 1
+    INTO v_next_version
+    FROM public.settings_versions
+   WHERE category = 'workflow_binding_policy'
+     AND scope_type = v_scope_type
+     AND scope_id IS NOT DISTINCT FROM v_scope_id;
+
+  UPDATE public.settings_versions
+     SET effective_until = GREATEST(now(), effective_from + interval '1 millisecond')
+   WHERE category = 'workflow_binding_policy'
+     AND scope_type = v_scope_type
+     AND scope_id IS NOT DISTINCT FROM v_scope_id
+     AND approved_at IS NOT NULL
+     AND effective_until IS NULL;
+
+  INSERT INTO public.settings_versions (
+    category, scope_type, scope_id, version, value, schema_version,
+    change_reason, approved_at, effective_from
+  ) VALUES (
+    'workflow_binding_policy', v_scope_type, v_scope_id, v_next_version, v_next, 1,
+    COALESCE('register_workflow_binding_v1: ' || v_binding_key || '/' || v_stage_key, 'register_workflow_binding_v1'),
+    now(), now()
+  );
+
+  INSERT INTO public.settings (category, scope_type, scope_id, settings_version_id, cached_value, last_updated)
+  SELECT sv.category, sv.scope_type, sv.scope_id, sv.id, sv.value, now()
+    FROM public.settings_versions sv
+   WHERE sv.category = 'workflow_binding_policy'
+     AND sv.scope_type = v_scope_type
+     AND sv.scope_id IS NOT DISTINCT FROM v_scope_id
+     AND sv.version = v_next_version
+  ON CONFLICT (category, scope_type, scope_hash)
+  DO UPDATE SET
+    settings_version_id = EXCLUDED.settings_version_id,
+    cached_value = EXCLUDED.cached_value,
+    last_updated = EXCLUDED.last_updated;
+
+  IF v_scope_type = 'global' THEN
+    INSERT INTO public.workflow_binding_registry (
+      binding_key,
+      label,
+      description,
+      resource_type,
+      actor_surface,
+      entrypoint_type,
+      current_execution_kind,
+      configurability_status,
+      owner,
+      migration_phase,
+      is_business_affecting
+    ) VALUES (
+      v_binding_key,
+      COALESCE(NULLIF(p_args->>'label', ''), replace(v_binding_key, '.', ' ')),
+      COALESCE(v_notes, 'Console-registered workflow binding'),
+      NULLIF(p_args->>'resource_type', ''),
+      'console',
+      'rpc',
+      'workflow_native',
+      'workflow_configurable',
+      COALESCE(NULLIF(p_args->>'owner', ''), 'ops'),
+      'console_registered',
+      COALESCE((p_args->>'is_business_affecting')::boolean, TRUE)
+    )
+    ON CONFLICT (binding_key) DO UPDATE
+    SET
+      label = EXCLUDED.label,
+      description = EXCLUDED.description,
+      resource_type = COALESCE(EXCLUDED.resource_type, public.workflow_binding_registry.resource_type),
+      actor_surface = EXCLUDED.actor_surface,
+      entrypoint_type = EXCLUDED.entrypoint_type,
+      current_execution_kind = EXCLUDED.current_execution_kind,
+      configurability_status = EXCLUDED.configurability_status,
+      owner = EXCLUDED.owner,
+      migration_phase = EXCLUDED.migration_phase,
+      is_business_affecting = EXCLUDED.is_business_affecting,
+      updated_at = now();
+
+    INSERT INTO public.workflow_binding_stage_registry (
+      binding_key,
+      stage_key,
+      label,
+      description,
+      sequence_order,
+      is_enabled,
+      workflow_template_id,
+      condition
+    ) VALUES (
+      v_binding_key,
+      v_stage_key,
+      COALESCE(NULLIF(p_args->>'stage_label', ''), v_stage_key),
+      COALESCE(v_notes, 'Console-registered workflow binding stage'),
+      COALESCE(v_sequence_order, 10),
+      v_enabled,
+      v_workflow_template_id,
+      v_condition
+    )
+    ON CONFLICT (binding_key, stage_key) DO UPDATE
+    SET
+      label = EXCLUDED.label,
+      description = EXCLUDED.description,
+      sequence_order = EXCLUDED.sequence_order,
+      is_enabled = EXCLUDED.is_enabled,
+      workflow_template_id = EXCLUDED.workflow_template_id,
+      condition = EXCLUDED.condition,
+      updated_at = now();
+  ELSE
+    -- The registry is shared by every tenant: a scoped registration adds a missing key and nothing of its own values.
+    INSERT INTO public.workflow_binding_registry (
+      binding_key, label, description, resource_type, actor_surface, entrypoint_type,
+      current_execution_kind, configurability_status, owner, migration_phase, is_business_affecting
+    ) VALUES (
+      v_binding_key, replace(v_binding_key, '.', ' '), 'Console-registered workflow binding',
+      NULLIF(p_args->>'resource_type', ''), 'console', 'rpc',
+      'workflow_native', 'workflow_configurable', 'ops', 'console_registered',
+      COALESCE((p_args->>'is_business_affecting')::boolean, TRUE)
+    )
+    ON CONFLICT (binding_key) DO NOTHING;
+
+    INSERT INTO public.workflow_binding_stage_registry (binding_key, stage_key, label, description, sequence_order)
+    SELECT v_binding_key, v_stage_key, v_stage_key, 'Console-registered workflow binding stage',
+           -- A stage added to a known key goes last, so it does not become the first stage other tenants see.
+           COALESCE(MAX(s.sequence_order) + 10, v_sequence_order, 10)
+      FROM public.workflow_binding_stage_registry s
+     WHERE s.binding_key = v_binding_key
+    ON CONFLICT (binding_key, stage_key) DO NOTHING;
+  END IF;
+
+  INSERT INTO public.workflow_binding_registrations (
+    organization_id, binding_key, stage_key, workflow_template_id,
+    scope_type, scope_id, binding_payload, changed_by,
+    correlation_id, decision_log_id
+  ) VALUES (
+    v_org_id, v_binding_key, v_stage_key, v_workflow_template_id,
+    v_scope_type, v_scope_id, p_args, v_user_id,
+    v_correlation_id, v_decision_id
+  )
+  RETURNING id INTO v_resource_id;
+
+  INSERT INTO public.decision_log (
+    id, organization_id, decision_category, resource_type, resource_id,
+    decision_point, decision_outcome, decision_inputs, performed_by_system, correlation_id
+  ) VALUES (
+    v_decision_id, COALESCE(v_org_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    'workflows.binding_register', 'workflow_binding', v_resource_id,
+    'register_workflow_binding_v1', 'registered',
+    jsonb_strip_nulls(jsonb_build_object(
+      'binding_key', v_binding_key,
+      'stage_key', v_stage_key,
+      'scope_type', v_scope_type,
+      'scope_id', v_scope_id,
+      'condition', v_condition
+    )),
+    'register_workflow_binding_v1', v_correlation_id::uuid
+  );
+
+  IF v_org_id IS NOT NULL THEN
+    INSERT INTO public.domain_events (
+      organization_id, event_type, resource_type, resource_id, payload, correlation_id, status
+    ) VALUES (
+      v_org_id, 'workflow_binding.registered', 'workflow_binding', v_resource_id,
+      jsonb_build_object(
+        'binding_key', v_binding_key,
+        'stage_key', v_stage_key,
+        'scope_type', v_scope_type,
+        'condition', v_condition
+      ),
+      v_correlation_id::uuid, 'pending'
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'workflow_binding_registration_id', v_resource_id,
+    'binding_key', v_binding_key,
+    'stage_key', v_stage_key,
+    'workflow_template_id', v_workflow_template_id,
+    'condition', v_condition,
+    'settings_version', v_next_version,
+    'correlation_id', v_correlation_id,
+    'settings_resolution_id', v_decision_id
+  );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.progress_workflow_run_base(p_workflow_run_id uuid, p_operation_result jsonb DEFAULT '{}'::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'workflow_handlers', 'extensions', 'pg_temp'
+AS $function$
+DECLARE
+    v_run workflow_runs%ROWTYPE;
+    v_step workflow_run_steps%ROWTYPE;
+    v_template_step workflow_template_steps%ROWTYPE;
+    v_handler operation_handlers%ROWTYPE;
+    v_handler_key TEXT;
+    v_response_json JSONB;
+    v_step_status TEXT;
+    v_now TIMESTAMPTZ := clock_timestamp();
+    v_error TEXT;
+    v_context JSONB;
+    v_duration_ms INT;
+    v_next_run_at TIMESTAMPTZ;
+    v_retry_attempt INT;
+    v_operation_result JSONB;
+    v_proc REGPROCEDURE;
+    v_decision_payload JSONB;
+    v_decision_id UUID;
+    v_context_patch JSONB;
+    v_skip_handler_key TEXT;
+    v_skip_handler_version TEXT;
+    v_policy_ctx JSONB;
+    v_defaults JSONB;
+    v_inline_dispatch BOOLEAN := FALSE;
+    v_inline_error TEXT := NULL;
+    v_refusal TEXT;
+    v_has_explicit_input BOOLEAN := COALESCE(p_operation_result, '{}'::jsonb) <> '{}'::jsonb;
+BEGIN
+    SELECT *
+    INTO v_run
+    FROM workflow_runs
+    WHERE id = p_workflow_run_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'progress_workflow_run: workflow % not found', p_workflow_run_id;
+    END IF;
+    PERFORM set_config('app.workflow_run_id', p_workflow_run_id::text, true);
+    PERFORM set_config('app.workflow_run_step_id', '', true);
+
+    IF v_run.workflow_status IN ('completed', 'failed', 'cancelled') THEN
+        RETURN jsonb_build_object(
+            'workflow_run_id', p_workflow_run_id,
+            'status', v_run.workflow_status
+        );
+    END IF;
+
+    -- Sequence gate: only the earliest pending step is eligible to execute.
+    SELECT *
+    INTO v_step
+    FROM workflow_run_steps
+    WHERE workflow_run_id = p_workflow_run_id
+      AND step_status = 'pending'
+    ORDER BY sequence_order
+    LIMIT 1
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        UPDATE workflow_runs
+        SET workflow_status = 'completed',
+            current_step_id = NULL,
+            completed_at = COALESCE(completed_at, v_now),
+            updated_at = v_now
+        WHERE id = p_workflow_run_id;
+
+        RETURN jsonb_build_object(
+            'workflow_run_id', p_workflow_run_id,
+            'status', 'completed'
+        );
+    END IF;
+
+    -- Scheduling gate applies only to passive polling. Explicit input is treated as
+    -- an interactive wake-up for the first pending step and can bypass run_at.
+    IF COALESCE(v_step.run_at, v_now) > v_now AND NOT v_has_explicit_input THEN
+        RETURN jsonb_build_object(
+            'workflow_run_id', p_workflow_run_id,
+            'status', 'waiting',
+            'next_run_at', v_step.run_at
+        );
+    END IF;
+
+    PERFORM set_config('app.workflow_run_step_id', v_step.id::text, true);
+
+    SELECT *
+    INTO v_template_step
+    FROM workflow_template_steps
+    WHERE id = v_step.workflow_template_step_id;
+
+    -- Skip disabled template steps (row-driven control).
+    IF COALESCE(v_template_step.enabled, TRUE) IS FALSE THEN
+        UPDATE workflow_runs
+        SET workflow_status = 'in_progress',
+            current_step_id = v_step.workflow_template_step_id,
+            started_at = COALESCE(started_at, v_now),
+            updated_at = v_now
+        WHERE id = p_workflow_run_id;
+
+        v_skip_handler_key := COALESCE(NULLIF(v_step.handler_key, ''), NULLIF(v_template_step.handler_key, ''), 'disabled_step');
+        v_skip_handler_version := COALESCE(NULLIF(v_step.handler_version, ''), NULLIF(v_template_step.handler_version, ''), NULL);
+
+        v_operation_result := public.jsonb_deep_merge(
+          COALESCE(v_step.operation_result, '{}'::jsonb),
+          jsonb_strip_nulls(jsonb_build_object(
+            'status', 'skipped',
+            'reason', 'template_step_disabled',
+            'workflow_template_step_id', v_step.workflow_template_step_id,
+            'operation_name', v_template_step.operation_name
+          ))
+        );
+
+        UPDATE workflow_run_steps
+        SET step_status = 'completed',
+            operation_started_at = COALESCE(operation_started_at, v_now),
+            operation_completed_at = v_now,
+            duration_ms = COALESCE(duration_ms, 0),
+            operation_result = v_operation_result,
+            last_error = NULL,
+            updated_at = v_now
+        WHERE id = v_step.id;
+
+        v_decision_payload := jsonb_build_object(
+            'status', 'completed',
+            'handler_key', v_skip_handler_key,
+            'handler_version', v_skip_handler_version,
+            'operation_result', v_operation_result,
+            'response', jsonb_build_object('status', 'completed', 'skipped', TRUE, 'reason', 'template_step_disabled'),
+            'workflow_run_step_id', v_step.id
+        );
+        v_decision_id := record_workflow_decision(p_workflow_run_id, v_step.id, v_decision_payload);
+        UPDATE workflow_run_steps
+        SET decision_log_id = v_decision_id,
+            updated_at = v_now
+        WHERE id = v_step.id;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM workflow_run_steps
+          WHERE workflow_run_id = p_workflow_run_id
+            AND step_status = 'pending'
+        ) THEN
+          UPDATE workflow_runs
+          SET workflow_status = 'completed',
+              current_step_id = NULL,
+              completed_at = COALESCE(completed_at, v_now),
+              updated_at = v_now
+          WHERE id = p_workflow_run_id;
+        END IF;
+
+        RETURN jsonb_build_object(
+          'workflow_run_id', p_workflow_run_id,
+          'step_id', v_step.id,
+          'status', 'completed',
+          'skipped', TRUE
+        );
+    END IF;
+
+    v_handler_key := COALESCE(
+        NULLIF(v_step.handler_key, ''),
+        NULLIF(v_template_step.handler_key, ''),
+        CASE
+            WHEN v_template_step.operation_settings_category = 'operation_template' THEN 'outbound_http'
+            ELSE NULL
+        END
+    );
+
+    IF v_handler_key IS NULL THEN
+        RAISE EXCEPTION 'progress_workflow_run: handler_key unresolved for step %', v_step.id;
+    END IF;
+
+    SELECT *
+    INTO v_handler
+    FROM operation_handlers
+    WHERE handler_key = v_handler_key
+      AND is_active = TRUE
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'progress_workflow_run: handler % not registered or inactive', v_handler_key;
+    END IF;
+
+    v_proc := to_regprocedure(format('%I.%I%s', v_handler.handler_schema, v_handler.handler_name, v_handler.handler_signature));
+    IF v_proc IS NULL THEN
+        RAISE EXCEPTION 'progress_workflow_run: handler function %I.%I%s missing',
+            v_handler.handler_schema,
+            v_handler.handler_name,
+            v_handler.handler_signature;
+    END IF;
+
+    UPDATE workflow_runs
+    SET workflow_status = 'in_progress',
+        current_step_id = v_step.workflow_template_step_id,
+        started_at = COALESCE(started_at, v_now),
+        updated_at = v_now
+    WHERE id = p_workflow_run_id;
+
+    UPDATE workflow_run_steps
+    SET step_status = 'in_progress',
+        operation_started_at = v_now,
+        handler_key = v_handler_key,
+        handler_version = v_handler.handler_version,
+        updated_at = v_now
+    WHERE id = v_step.id;
+
+    v_step.step_status := 'in_progress';
+    v_step.handler_key := v_handler_key;
+    v_step.handler_version := v_handler.handler_version;
+    v_step.operation_started_at := v_now;
+
+    PERFORM set_config('masarx.workflow_engine', '1', true);
+    PERFORM set_config('masarx.workflow_run_step_id', v_step.id::text, true);
+
+    BEGIN
+        -- A step that this workflow may not use ends the run with a reason instead of running.
+        v_refusal := public.workflow_step_refusal_v1(v_run.id, v_handler_key);
+        IF v_refusal IS NOT NULL THEN
+            v_response_json := jsonb_build_object('status', 'failed', 'last_error', v_refusal);
+        ELSE
+            EXECUTE format(
+                'SELECT to_jsonb(%I.%I($1,$2,$3))',
+                v_handler.handler_schema,
+                v_handler.handler_name
+            )
+            INTO v_response_json
+            USING v_step, v_run, p_operation_result;
+        END IF;
+    EXCEPTION
+        WHEN OTHERS THEN
+            PERFORM set_config('masarx.workflow_run_step_id', '', true);
+            PERFORM set_config('masarx.workflow_engine', '', true);
+            RAISE;
+    END;
+
+    PERFORM set_config('masarx.workflow_run_step_id', '', true);
+    PERFORM set_config('masarx.workflow_engine', '', true);
+
+    v_context_patch := (v_response_json->'context_patch')::jsonb;
+
+    IF v_response_json->>'status' IS NULL OR btrim(v_response_json->>'status') = '' THEN
+        RAISE EXCEPTION 'progress_workflow_run: handler % returned NULL status', v_handler_key;
+    END IF;
+
+    v_step_status := lower(btrim(v_response_json->>'status'));
+    v_step_status := translate(v_step_status, E'"()', '');
+    IF v_step_status = '' THEN
+        RAISE EXCEPTION 'progress_workflow_run: handler % returned NULL status', v_handler_key;
+    END IF;
+    IF v_step_status LIKE 'pending%' THEN
+        v_step_status := 'pending';
+    ELSIF v_step_status LIKE 'in_progress%' THEN
+        v_step_status := 'in_progress';
+    ELSIF v_step_status LIKE 'completed%' THEN
+        v_step_status := 'completed';
+    ELSIF v_step_status LIKE 'failed%' THEN
+        v_step_status := 'failed';
+    ELSE
+        RAISE EXCEPTION 'progress_workflow_run: handler % returned invalid status %', v_handler_key, v_response_json->>'status';
+    END IF;
+
+    v_operation_result := COALESCE((v_response_json->'operation_result')::jsonb, p_operation_result);
+    v_retry_attempt := COALESCE(
+        (v_response_json->>'retry_attempt')::INT,
+        LEAST(v_step.retry_attempt + 1, v_step.max_retries)
+    );
+    v_next_run_at := (v_response_json->>'next_run_at')::TIMESTAMPTZ;
+
+    IF v_context_patch IS NOT NULL
+       AND jsonb_typeof(v_context_patch) = 'object' THEN
+
+        v_context := public.jsonb_deep_merge(COALESCE(v_run.context, '{}'::jsonb), v_context_patch);
+        v_context := jsonb_set(
+            v_context,
+            '{workflow,context_patch}',
+            jsonb_strip_nulls(
+                public.jsonb_deep_merge(
+                    COALESCE(COALESCE(v_run.context, '{}'::jsonb)->'workflow'->'context_patch', '{}'::jsonb),
+                    v_context_patch
+                )
+            ),
+            TRUE
+        );
+    ELSE
+        v_context := COALESCE(v_run.context, '{}'::jsonb);
+    END IF;
+
+    IF v_step_status = 'completed' THEN
+        v_duration_ms := GREATEST(0, (extract(epoch FROM now() - COALESCE(v_step.operation_started_at, v_now)) * 1000)::INT);
+        UPDATE workflow_run_steps
+        SET step_status = 'completed',
+            operation_completed_at = now(),
+            duration_ms = COALESCE(duration_ms, v_duration_ms),
+            operation_result = v_operation_result,
+            last_error = NULL,
+            updated_at = now()
+        WHERE id = v_step.id;
+    ELSIF v_step_status = 'pending' THEN
+        UPDATE workflow_run_steps
+        SET step_status = 'pending',
+            operation_started_at = NULL,
+            operation_completed_at = NULL,
+            run_at = COALESCE(v_next_run_at, now()),
+            retry_attempt = v_retry_attempt,
+            max_retries = COALESCE((v_response_json->>'max_retries')::INT, max_retries),
+            last_error = NULL,
+            operation_result = v_operation_result,
+            updated_at = now()
+        WHERE id = v_step.id;
+    ELSIF v_step_status = 'in_progress' THEN
+        UPDATE workflow_run_steps
+        SET operation_result = COALESCE(v_operation_result, workflow_run_steps.operation_result),
+            last_error = NULL,
+            updated_at = now()
+        WHERE id = v_step.id;
+
+        IF v_handler_key = 'outbound_http' THEN
+            UPDATE workflow_run_steps wrs
+            SET operation_result = sub.payload
+            FROM (
+                SELECT jsonb_build_object(
+                           'outbound_call_id', oc.id,
+                           'headers', oc.headers,
+                           'body', oc.body
+                       ) AS payload
+                FROM outbound_calls oc
+                WHERE oc.workflow_run_step_id = v_step.id
+                ORDER BY oc.created_at DESC
+                LIMIT 1
+            ) sub
+            WHERE wrs.id = v_step.id;
+        END IF;
+    ELSE
+        UPDATE workflow_run_steps
+        SET step_status = 'failed',
+            operation_completed_at = now(),
+            last_error = COALESCE(v_response_json->>'last_error', 'handler_failure'),
+            operation_result = v_operation_result,
+            updated_at = now()
+        WHERE id = v_step.id;
+    END IF;
+
+    IF v_step_status = 'in_progress' AND v_handler_key = 'outbound_http' THEN
+        v_policy_ctx := COALESCE(v_run.context, '{}'::jsonb);
+        SELECT value
+          INTO v_defaults
+          FROM public.resolve_settings_row_from_context('workflow_defaults', v_policy_ctx)
+         LIMIT 1;
+        IF v_defaults IS NULL THEN
+            v_defaults := public.resolve_settings('workflow_defaults', 'global', NULL);
+        END IF;
+        BEGIN
+            v_inline_dispatch := NULLIF(v_defaults->>'inline_outbound_dispatch', '')::BOOLEAN;
+        EXCEPTION
+            WHEN others THEN
+                v_inline_dispatch := NULL;
+        END;
+        IF v_inline_dispatch IS NULL THEN
+            v_inline_dispatch := FALSE;
+        END IF;
+
+        IF v_inline_dispatch THEN
+            PERFORM set_config('app.force_worker', 'outbound_worker', true);
+            BEGIN
+                PERFORM public.run_outbound_worker();
+            EXCEPTION
+                WHEN OTHERS THEN
+                    v_inline_error := SQLERRM;
+            END;
+            PERFORM set_config('app.force_worker', '', true);
+
+            IF v_inline_error IS NOT NULL THEN
+                v_decision_payload := jsonb_build_object(
+                    'status', 'inline_dispatch_failed',
+                    'decision_point', 'workflow_inline_dispatch',
+                    'decision_reason', v_inline_error,
+                    'handler_key', v_handler_key,
+                    'workflow_run_step_id', v_step.id
+                );
+                BEGIN
+                    PERFORM record_workflow_decision(p_workflow_run_id, v_step.id, v_decision_payload);
+                EXCEPTION
+                    WHEN OTHERS THEN
+                        NULL;
+                END;
+            END IF;
+        END IF;
+    END IF;
+
+    IF v_step_status = 'failed' THEN
+        UPDATE workflow_runs
+        SET workflow_status = 'failed',
+            failure_reason = COALESCE(v_response_json->>'last_error', 'handler_failure'),
+            last_error = jsonb_build_object('error', COALESCE(v_response_json->>'last_error', 'handler_failure')),
+            context = v_context,
+            updated_at = now()
+        WHERE id = p_workflow_run_id;
+
+        v_decision_payload := jsonb_build_object(
+            'status', v_step_status,
+            'handler_key', v_handler_key,
+            'handler_version', v_handler.handler_version,
+            'operation_result', v_operation_result,
+            'response', v_response_json,
+            'workflow_run_step_id', v_step.id
+        );
+        v_decision_id := record_workflow_decision(p_workflow_run_id, v_step.id, v_decision_payload);
+        UPDATE workflow_run_steps
+        SET decision_log_id = v_decision_id,
+            updated_at = now()
+        WHERE id = v_step.id;
+
+        RETURN jsonb_build_object(
+            'workflow_run_id', p_workflow_run_id,
+            'status', 'failed',
+            'handler_key', v_handler_key,
+            'error', COALESCE(v_response_json->>'last_error', 'handler_failure')
+        );
+    END IF;
+
+    IF v_response_json->>'workflow_status' IS NOT NULL THEN
+        IF v_response_json->>'workflow_status' = 'completed' THEN
+            UPDATE workflow_runs
+            SET workflow_status = 'completed',
+                current_step_id = NULL,
+                completed_at = COALESCE(completed_at, now()),
+                context = v_context,
+                updated_at = now()
+            WHERE id = p_workflow_run_id;
+        ELSE
+            UPDATE workflow_runs
+            SET workflow_status = v_response_json->>'workflow_status',
+                context = v_context,
+                updated_at = now()
+            WHERE id = p_workflow_run_id;
+        END IF;
+    ELSE
+        UPDATE workflow_runs
+        SET context = v_context,
+            updated_at = now()
+        WHERE id = p_workflow_run_id;
+    END IF;
+
+    v_decision_payload := jsonb_build_object(
+        'status', v_step_status,
+        'handler_key', v_handler_key,
+        'handler_version', v_handler.handler_version,
+        'operation_result', v_operation_result,
+        'response', v_response_json,
+        'workflow_run_step_id', v_step.id
+    );
+    v_decision_id := record_workflow_decision(p_workflow_run_id, v_step.id, v_decision_payload);
+
+    UPDATE workflow_run_steps
+    SET decision_log_id = v_decision_id,
+        updated_at = now()
+    WHERE id = v_step.id;
+
+    RETURN jsonb_build_object(
+        'workflow_run_id', p_workflow_run_id,
+        'step_id', v_step.id,
+        'status', v_step_status,
+        'handler_key', v_handler_key,
+        'next_run_at', v_next_run_at
+    );
+EXCEPTION
+    WHEN OTHERS THEN
+        v_error := SQLERRM;
+
+        IF v_step.id IS NOT NULL THEN
+            UPDATE workflow_run_steps
+            SET step_status = 'failed',
+                last_error = v_error,
+                updated_at = now()
+            WHERE id = v_step.id;
+        END IF;
+
+        UPDATE workflow_runs
+        SET workflow_status = 'failed',
+            failure_reason = v_error,
+            last_error = jsonb_build_object('error', v_error),
+            updated_at = now()
+        WHERE id = p_workflow_run_id;
+
+        RETURN jsonb_build_object(
+            'workflow_run_id', p_workflow_run_id,
+            'status', 'failed',
+            'error', v_error
+        );
+
+END;
+$function$;
+
+-- The steps of an active workflow change what it does at once, so changing them needs the permission to activate it.
+-- A copy that is made active together with its steps comes from a function with its own check.
+CREATE FUNCTION public.guard_active_workflow_steps_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL AND NOT public.request_role_is_service_v1() AND NOT public.is_platform_user()
+     AND EXISTS (SELECT 1 FROM public.workflow_templates t
+                  WHERE t.id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.workflow_template_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.workflow_template_id END)
+                    AND t.status = 'active' AND NOT (TG_OP = 'INSERT' AND t.created_at = now()))
+     AND NOT (COALESCE(public.current_user_scope_type() = 'tenant', FALSE) AND public.user_has_capability_v1('system.write')) THEN
+    RAISE EXCEPTION 'workflow_active_change: changing the steps of an active workflow needs system.write' USING ERRCODE = '42501';
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END;
+$$;
+CREATE TRIGGER trg_guard_active_workflow_steps_v1 BEFORE INSERT OR UPDATE OR DELETE ON public.workflow_template_steps
+  FOR EACH ROW EXECUTE FUNCTION public.guard_active_workflow_steps_v1();
+
+-- A schedule or a follow-up starts a workflow later without the person, so the person is asked when setting it up.
+CREATE FUNCTION public.guard_workflow_start_rule_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
+DECLARE
+  v_column TEXT := TG_ARGV[0];
+  v_refusal TEXT;
+BEGIN
+  IF auth.uid() IS NULL OR NEW.enabled IS FALSE THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.enabled IS NOT FALSE AND to_jsonb(OLD)->>v_column IS NOT DISTINCT FROM to_jsonb(NEW)->>v_column
+       AND (OLD.context_patch, OLD.scope_type, OLD.scope_id) IS NOT DISTINCT FROM (NEW.context_patch, NEW.scope_type, NEW.scope_id) THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  PERFORM public.assert_workflow_start_right_v1((to_jsonb(NEW)->>v_column)::uuid, TG_TABLE_NAME);
+  IF NEW.scope_type IN ('client', 'sender') THEN
+    v_refusal := public.workflow_own_input_refusal_v1(NEW.context_patch,
+      CASE NEW.scope_type WHEN 'client' THEN NEW.scope_id ELSE (SELECT s.client_id FROM public.senders s WHERE s.id = NEW.scope_id) END,
+      CASE NEW.scope_type WHEN 'sender' THEN NEW.scope_id END);
+    IF v_refusal IS NOT NULL THEN
+      RAISE EXCEPTION '%', v_refusal USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_guard_workflow_start_rule_v1 BEFORE INSERT OR UPDATE ON public.workflow_schedule_triggers
+  FOR EACH ROW EXECUTE FUNCTION public.guard_workflow_start_rule_v1('workflow_template_id');
+CREATE TRIGGER trg_guard_workflow_start_rule_v1 BEFORE INSERT OR UPDATE ON public.workflow_run_triggers
+  FOR EACH ROW EXECUTE FUNCTION public.guard_workflow_start_rule_v1('target_workflow_template_id');
+
+REVOKE ALL ON FUNCTION public.workflow_step_rights_v1(), public.assert_workflow_start_right_v1(UUID, TEXT), public.workflow_step_refusal_v1(UUID, TEXT), public.workflow_steps_unchanged_v1(JSONB), public.workflow_own_input_refusal_v1(JSONB, UUID, UUID),
+  public.guard_active_workflow_steps_v1(), public.guard_workflow_start_rule_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.workflow_step_rights_v1(), public.assert_workflow_start_right_v1(UUID, TEXT), public.workflow_step_refusal_v1(UUID, TEXT), public.workflow_steps_unchanged_v1(JSONB), public.workflow_own_input_refusal_v1(JSONB, UUID, UUID) TO service_role;
+GRANT EXECUTE ON FUNCTION public.guard_active_workflow_steps_v1(), public.guard_workflow_start_rule_v1() TO ui_rpc_executor;
+
+-- The sealed list of what ui_rpc_executor may do names the trigger functions granted above.
+DO $receipt$
+DECLARE
+  v_seal text := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  v_digest text;
+  v_before jsonb;
+  v_after jsonb;
+  v_added jsonb;
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  IF v_digest IS NULL OR v_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || v_digest THEN
+    RAISE EXCEPTION 'Privilege receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  SELECT jsonb_agg(jsonb_build_object('object_kind', 'function', 'object_id', signature::regprocedure::oid,
+      'privilege', 'EXECUTE', 'column_name', NULL) ORDER BY signature::regprocedure::oid)
+    INTO v_added
+    FROM unnest(ARRAY['public.guard_active_workflow_steps_v1()', 'public.guard_workflow_start_rule_v1()']) signature;
+
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value)
+  VALUES ('workflow_step_rights_v1', jsonb_build_object('predecessor_seal', v_seal,
+    'plan_before', v_before, 'plan_after', v_after, 'added', v_added));
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || v_added) entry
+  ) WHERE key IN ('plan_before', 'plan_after');
+
+  IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+        FROM public.ui_rpc_executor_privilege_plan_v1() p)
+     IS DISTINCT FROM (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after') THEN
+    RAISE EXCEPTION 'Unexpected privilege change for the workflow step rights';
+  END IF;
+
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || v_digest);
+END;
+$receipt$;
+
+COMMIT;

@@ -1,0 +1,175 @@
+-- pgTAP: a workflow does not do what the person who starts it may not do directly. The people have the shipped roles, and
+-- every refusal is paired with somebody who may.
+BEGIN;
+SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+SELECT no_plan();
+
+-- A new handler belongs on the list. Without a line it needs system.write and stops at client level.
+SELECT set_eq('SELECT handler_key FROM operation_handlers WHERE is_active', 'SELECT handler_key FROM workflow_step_rights_v1()', 'every active handler has one line in workflow_step_rights_v1, and no line is left over');
+SELECT is_empty('SELECT handler_key FROM workflow_step_rights_v1() GROUP BY 1 HAVING count(*) > 1', 'and only one');
+SELECT is_empty($$SELECT permission FROM workflow_step_rights_v1() WHERE permission IS NOT NULL EXCEPT SELECT jsonb_array_elements_text(r->'capability_keys') FROM settings, jsonb_array_elements(cached_value->'roles') r WHERE category = 'access_control_policy' AND scope_type = 'global'$$,
+  'every permission on the list is one that a shipped role holds');
+SELECT set_eq('SELECT handler_key FROM workflow_step_rights_v1() WHERE own_level', ARRAY['context_require', 'context_set_defaults', 'workflow_control', 'workflow_binding_noop', 'compute_webhook_ack', 'barcode_generate'],
+  'a workflow of a client or sender only has steps that touch no record');
+
+CREATE TEMP TABLE f AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS client, gen_random_uuid() AS other_client, gen_random_uuid() AS sender, gen_random_uuid() AS other_sender, gen_random_uuid() AS branch, gen_random_uuid() AS driver,
+  gen_random_uuid() AS ops, gen_random_uuid() AS manager, gen_random_uuid() AS client_user, gen_random_uuid() AS sender_user, gen_random_uuid() AS staff, gen_random_uuid() AS batch, gen_random_uuid() AS shipment;
+GRANT SELECT ON f TO authenticated;
+INSERT INTO organizations (id, name, slug) SELECT org, 'Step rights', 'step-rights-' || org FROM f;
+INSERT INTO clients (id, organization_id, name, slug, status) SELECT c, org, 'Client', 'step-rights-' || c, 'active' FROM f, unnest(ARRAY[client, other_client]) c;
+INSERT INTO senders (id, client_id, name, brand_name, status) SELECT s.id, s.client, 'Sender', 'Sender', 'active' FROM f, LATERAL (VALUES (sender, client), (other_sender, other_client)) AS s(id, client);
+INSERT INTO branches (id, organization_id, code, name) SELECT branch, org, 'sr-' || left(branch::text, 8), 'Branch' FROM f;
+INSERT INTO users (id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+SELECT u.id, org, u.id || '@example.invalid', u.type, u.type, 'active', u.level, u.level_id FROM f, LATERAL (VALUES (driver, 'driver', 'tenant', NULL::uuid), (ops, 'ops_admin', 'tenant', NULL), (manager, 'account_manager', 'tenant', NULL),
+  (staff, 'super_admin', 'platform', NULL), (client_user, 'client_admin', 'client', client), (sender_user, 'sender_user', 'sender', sender)) AS u(id, type, level, level_id);
+SET LOCAL session_replication_role = replica;
+INSERT INTO settlement_batches (id, organization_id, kind, scope_type, branch_id, subject_type, subject_id, status) SELECT batch, org, 'cod', 'driver_shift', branch, 'driver', driver, 'locked' FROM f;
+INSERT INTO shipments (id, organization_id, client_id, tracking_number, status, service_type) SELECT shipment, org, other_client, 'SR-' || left(shipment::text, 8), 'created', 'delivery' FROM f;
+SET LOCAL session_replication_role = origin;
+
+CREATE FUNCTION pg_temp.act(p_user UUID) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claim.sub', COALESCE(p_user::text, ''), TRUE), set_config('request.jwt.claim.role', CASE WHEN p_user IS NULL THEN 'service_role' ELSE 'authenticated' END, TRUE),
+         set_config('request.jwt.claims', jsonb_strip_nulls(jsonb_build_object('sub', p_user, 'role', CASE WHEN p_user IS NULL THEN 'service_role' ELSE 'authenticated' END))::text, TRUE);
+$$;
+-- Runs a query as a signed-in person. Returns its value or why not.
+CREATE FUNCTION pg_temp.as_person(p_user UUID, p_query TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_result TEXT;
+BEGIN
+  PERFORM pg_temp.act(p_user);
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    EXECUTE p_query INTO v_result;
+  EXCEPTION WHEN OTHERS THEN
+    v_result := sqlstate || ' ' || regexp_replace(sqlerrm, '^\w+_v1 ', '');
+  END;
+  RESET ROLE;
+  RETURN v_result;
+END;
+$$;
+CREATE FUNCTION pg_temp.new_workflow(p_user UUID, p_level TEXT, p_id UUID) RETURNS UUID LANGUAGE sql AS $$
+  SELECT pg_temp.as_person(p_user, format('SELECT api.ui_create_workflow_template_v1(%L::jsonb)->>''workflow_template_id''', jsonb_build_object('name', 'step rights ' || gen_random_uuid(), 'scope_type', p_level, 'scope_id', p_id)))::uuid;
+$$;
+CREATE FUNCTION pg_temp.add_step(p_user UUID, p_workflow UUID, p_handler TEXT, p_metadata JSONB DEFAULT '{}') RETURNS TEXT LANGUAGE sql AS $$
+  SELECT pg_temp.as_person(p_user, format('SELECT CASE WHEN api.ui_create_workflow_template_step_v1(%L::jsonb) IS NOT NULL THEN ''added'' END',
+    jsonb_build_object('workflow_template_id', p_workflow, 'operation_name', 'step', 'transition_condition', 'always', 'handler_key', p_handler, 'sequence_order', 1, 'metadata', p_metadata)));
+$$;
+CREATE FUNCTION pg_temp.activate(p_workflow UUID) RETURNS TEXT LANGUAGE sql AS $$ SELECT pg_temp.as_person(ops, format('SELECT api.ui_set_workflow_template_status_v1(%L, ''active'', ''x'')::text', p_workflow)) FROM pg_temp.f $$;
+CREATE FUNCTION pg_temp.outcome(p_run UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.act(NULL);
+  PERFORM public.progress_workflow_run_until_wait_v1(p_run, '{}'::jsonb, 2000, 5);
+  RETURN (SELECT concat_ws(' ', workflow_status, failure_reason) FROM public.workflow_runs WHERE id = p_run);
+END;
+$$;
+-- Starts by hand and follows the run. Returns how it ended or why it did not start.
+CREATE FUNCTION pg_temp.start(p_user UUID, p_workflow UUID, p_input JSONB DEFAULT '{}', p_active BOOLEAN DEFAULT TRUE) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_run TEXT := pg_temp.as_person(p_user, format('SELECT api.ui_start_workflow_run_v1(%L, %L::jsonb, %L)->>''workflow_run_id''', p_workflow, p_input, p_active));
+BEGIN
+  RETURN CASE WHEN v_run ~ '^[0-9a-f-]{36}$' THEN pg_temp.outcome(v_run::uuid) ELSE v_run END;
+END;
+$$;
+CREATE FUNCTION pg_temp.shipped(p_name TEXT) RETURNS UUID LANGUAGE sql AS $$ SELECT id FROM public.workflow_templates WHERE name = p_name AND scope_type = 'global' $$;
+CREATE FUNCTION pg_temp.records() RETURNS TEXT LANGUAGE sql AS $$ SELECT (SELECT status FROM public.settlement_batches WHERE id = batch) || ' ' || (SELECT status FROM public.shipments WHERE id = shipment) FROM pg_temp.f $$;
+
+-- Every shipped workflow: who may start it by hand.
+CREATE FUNCTION pg_temp.may_start(p_user UUID, p_workflow UUID) RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.act(p_user);
+  PERFORM public.assert_workflow_start_right_v1(p_workflow, 'test');
+  RETURN TRUE;
+EXCEPTION WHEN insufficient_privilege THEN RETURN FALSE;
+END;
+$$;
+CREATE TEMP TABLE may AS SELECT t.name, pg_temp.may_start(ops, t.id) AS ops, pg_temp.may_start(manager, t.id) AS manager, pg_temp.may_start(client_user, t.id) AS client_user, pg_temp.may_start(sender_user, t.id) AS sender_user
+  FROM workflow_templates t, f WHERE t.scope_type = 'global' AND t.status = 'active';
+SELECT is_empty('SELECT name FROM may WHERE NOT ops', 'an operator may start every shipped workflow');
+SELECT set_eq('SELECT name FROM may WHERE client_user', ARRAY['outbound_wrapper_v1', 'recurring_shipment_create_v1', 'three_day_whatsapp_reminder_v1'], 'a client administrator only those without a step of the organization; outbound_wrapper_v1 has no enabled step');
+SELECT set_eq('SELECT name FROM may WHERE sender_user', ARRAY['outbound_wrapper_v1', 'recurring_shipment_create_v1', 'three_day_whatsapp_reminder_v1'], 'and so does a sender');
+SELECT is_empty($$SELECT name FROM may WHERE manager AND EXISTS (SELECT 1 FROM workflow_template_steps s JOIN workflow_step_rights_v1() r USING (handler_key) WHERE s.workflow_template_id = pg_temp.shipped(name) AND r.permission IN
+  ('settlements.write', 'finance.write', 'settings.approve', 'shipments.write', 'warehouse_transfers.write', 'tasks.write', 'manual_review.resolve', 'system.write'))$$, 'an account manager none that needs a permission the role does not hold');
+
+-- By hand, for real.
+SELECT is(pg_temp.start(p.id, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), p.reason, p.who || ' cannot cancel a shipment through a shipped workflow')
+  FROM f, LATERAL (VALUES (client_user, 'a client administrator', '42501 workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, 'an account manager', '42501 workflow_step_permission: the step shipment_delete needs shipments.write')) AS p(id, who, reason);
+CREATE TEMP TABLE own AS SELECT pg_temp.new_workflow(client_user, 'client', client) AS client_draft, pg_temp.new_workflow(manager, 'tenant', org) AS draft, pg_temp.new_workflow(ops, 'client', client) AS client_active, pg_temp.new_workflow(ops, 'tenant', org) AS active,
+  pg_temp.new_workflow(ops, 'client', client) AS client_old FROM f;
+SELECT is(pg_temp.add_step(p.id, p.workflow, 'settlement_batch', '{"action": "transition", "to_status": "approved"}'), 'added', p.who || ' can still draft a workflow') FROM f, own, LATERAL (VALUES (client_user, client_draft, 'a client administrator'), (manager, draft, 'an account manager')) AS p(id, workflow, who);
+SELECT is(pg_temp.start(p.id, p.workflow, jsonb_build_object('settlement_batch_id', batch), FALSE), '42501 workflow_not_active: starting a workflow that is not active needs system.write', p.who || ' cannot start a draft')
+  FROM f, own, LATERAL (VALUES (client_user, client_draft, 'a client administrator'), (manager, draft, 'an account manager')) AS p(id, workflow, who);
+SELECT pg_temp.add_step(ops, w, 'workflow_binding_noop') FROM f, own, unnest(ARRAY[client_active, active]) w;
+SELECT pg_temp.activate(w) FROM own, unnest(ARRAY[client_active, active]) w;
+-- Only a copy made active together with its steps may add them; these two are older.
+UPDATE workflow_templates SET created_at = now() - interval '1 day' WHERE id IN (SELECT unnest(ARRAY[client_active, active]) FROM own);
+CREATE TEMP TABLE changes AS SELECT p.id, p.who, p.workflow, c.what, format(c.call, CASE WHEN c.what = 'adding' THEN p.workflow ELSE (SELECT s.id FROM workflow_template_steps s WHERE s.workflow_template_id = p.workflow) END) AS call
+  FROM f, own, LATERAL (VALUES (client_user, client_active, 'a client administrator'), (manager, active, 'an account manager'), (ops, active, 'an operator')) AS p(id, workflow, who), (VALUES
+  (1, 'adding', 'SELECT CASE WHEN api.ui_create_workflow_template_step_v1(jsonb_build_object(''workflow_template_id'', %L, ''operation_name'', ''x'', ''transition_condition'', ''always'', ''handler_key'', ''settlement_batch'', ''enabled'', false)) IS NOT NULL THEN ''done'' END'),
+  (2, 'changing', 'SELECT CASE WHEN api.ui_update_workflow_template_step_v1(jsonb_build_object(''step_id'', %L, ''patch'', ''{"label": "x"}''::jsonb)) IS NOT NULL THEN ''done'' END'),
+  (3, 'copying', 'SELECT CASE WHEN api.ui_duplicate_workflow_template_step_v1(jsonb_build_object(''step_id'', %L)) IS NOT NULL THEN ''done'' END'),
+  (4, 'deleting', 'SELECT CASE WHEN api.ui_delete_workflow_template_step_v1(jsonb_build_object(''step_id'', %L)) IS NOT NULL THEN ''done'' END')) AS c(n, what, call) ORDER BY p.who, c.n;
+SELECT is(pg_temp.as_person(id, call), CASE WHEN who = 'an operator' THEN 'done' ELSE '42501 workflow_active_change: changing the steps of an active workflow needs system.write' END, format('%s: %s a step of an active workflow', who, what)) FROM changes WHERE who <> 'an operator';
+SELECT is(pg_temp.as_person(id, call), 'done', format('%s: %s a step of an active workflow', who, what)) FROM changes WHERE who = 'an operator';
+SELECT is(pg_temp.start(client_user, client_active), 'completed', 'a client administrator can start an active workflow of the own client') FROM f, own;
+SELECT is(pg_temp.records(), 'locked created', 'no settlement was approved and no shipment canceled');
+
+-- The engine checks each step, so it also stops what was set up before. The reason stands on the run.
+SET LOCAL session_replication_role = replica;
+INSERT INTO workflow_template_steps (workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, metadata, enabled) SELECT client_old, 1, 'x', 'always', 'settlement_batch', '{"action": "transition", "to_status": "approved"}', TRUE FROM own;
+UPDATE workflow_templates SET status = 'active' WHERE id = (SELECT client_old FROM own);
+SET LOCAL session_replication_role = origin;
+SELECT is(pg_temp.start(ops, client_old, jsonb_build_object('settlement_batch_id', batch)), '42501 workflow_step_not_allowed: a client or sender cannot use the step settlement_batch', 'an operator learns at once that a client workflow has such a step') FROM f, own;
+SELECT pg_temp.act(NULL);
+SELECT is(pg_temp.outcome(start_workflow_run(client_old, jsonb_build_object('organization_id', org, 'client_id', client, 'settlement_batch_id', batch))), 'failed workflow_step_not_allowed: a workflow of a client cannot use the step settlement_batch', 'a run of an old client workflow ends with the reason') FROM f, own;
+SELECT is(pg_temp.outcome(start_workflow_run(client_active, jsonb_build_object('organization_id', org, 'client_id', other_client))), 'failed workflow_input_not_allowed: a workflow of a client or sender works only for that client or sender', 'and does not run for another client') FROM f, own;
+
+-- Schedules and follow-ups.
+CREATE FUNCTION pg_temp.schedule(p_user UUID, p_workflow UUID, p_patch JSONB DEFAULT '{}') RETURNS TEXT LANGUAGE sql AS $$
+  SELECT pg_temp.as_person(p_user, format('SELECT api.ui_create_workflow_schedule_trigger_v1(%L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', %L::jsonb, TRUE, ''x'')->>''workflow_schedule_trigger_id''', p_workflow, p_patch));
+$$;
+SELECT is(pg_temp.schedule(client_user, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), '42501 workflow_schedule_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping', 'a client administrator cannot schedule it either') FROM f;
+SELECT is(pg_temp.schedule(manager, pg_temp.shipped('cod_driver_shift_settlement_v1')), '42501 workflow_schedule_triggers workflow_step_permission: the step settlement_batch needs settlements.write', 'nor can an account manager schedule a settlement') FROM f;
+SELECT is(pg_temp.as_person(client_user, format('WITH a AS (INSERT INTO api.workflow_schedule_triggers (organization_id, scope_type, scope_id, workflow_template_id, schedule, next_run_at) VALUES (%L, ''client'', %L, %L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', now()) RETURNING id) SELECT id::text FROM a', org, client, pg_temp.shipped('shipment_delete_v1'))),
+  '42501 workflow_schedule_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping', 'also not by writing the table') FROM f;
+SELECT is(pg_temp.as_person(p.id, format('SELECT api.ui_create_workflow_run_trigger_v1(%L, %L, ARRAY[''completed''], ''{}'', TRUE, ''x'')::text', p.source, pg_temp.shipped('shipment_delete_v1'))), p.reason, p.who || ' cannot let another workflow start it')
+  FROM f, own, LATERAL (VALUES (client_user, client_active, 'a client administrator', '42501 workflow_run_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, active, 'an account manager', '42501 workflow_run_triggers workflow_step_permission: the step shipment_delete needs shipments.write')) AS p(id, source, who, reason);
+SELECT matches(pg_temp.schedule(ops, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), '^[0-9a-f-]{36}$', 'an operator can') FROM f;
+-- A schedule of a client from before this rule.
+CREATE TEMP TABLE old_schedule AS SELECT gen_random_uuid() AS id;
+SET LOCAL session_replication_role = replica;
+INSERT INTO workflow_schedule_triggers (id, organization_id, scope_type, scope_id, workflow_template_id, schedule, context_patch, next_run_at)
+SELECT o.id, org, 'client', client, pg_temp.shipped('shipment_delete_v1'), '{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}', jsonb_build_object('payload', jsonb_build_object('shipment_id', shipment)), now() FROM f, old_schedule o;
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.act(NULL);
+SELECT is(pg_temp.outcome(start_workflow_run(t.workflow_template_id, build_workflow_schedule_trigger_context_v1(t, 'worker', NULL, t.next_run_at, NULL))), 'failed workflow_step_not_allowed: a workflow of a client cannot use the step context_extract_from_mapping', 'its run ends with the reason')
+  FROM workflow_schedule_triggers t JOIN old_schedule USING (id);
+SELECT is(pg_temp.records(), 'locked created', 'and the shipment of the other client stays');
+
+-- Recurring shipments of the own client keep working.
+CREATE TEMP TABLE recurring AS SELECT pg_temp.schedule(client_user, pg_temp.shipped('recurring_shipment_create_v1'), jsonb_build_object('sender_id', sender, 'recipient', jsonb_build_object('name', 'Step rights', 'phone_number', '+966500000077'))) AS id FROM f;
+SELECT is(pg_temp.as_person(client_user, format('SELECT api.ui_run_workflow_schedule_trigger_v1(%L)->>''status''', id)), 'workflow_started', 'a client administrator can schedule and run recurring shipments') FROM f, recurring;
+SELECT is(pg_temp.outcome(t.last_run_id), 'completed', 'the run completes') FROM workflow_schedule_triggers t JOIN recurring r ON r.id = t.id::text;
+SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.organization_id = org AND s.client_id = client AND s.sender_id IS NULL AND s.status = 'pending'), 1, 'with one new shipment for the own client');
+SELECT is(pg_temp.schedule(client_user, pg_temp.shipped('recurring_shipment_create_v1'), patch), '42501 workflow_input_not_allowed: ' || reason, 'but cannot set ' || (SELECT string_agg(k, ', ') FROM jsonb_object_keys(patch) k)) FROM f, LATERAL (VALUES
+  (jsonb_build_object('sender_id', other_sender), 'a workflow of a client or sender works only for that client or sender'), (jsonb_build_object('client_id', other_client), 'a workflow of a client or sender works only for that client or sender'),
+  ('{"initial_status": "delivered"}', 'a workflow of a client or sender cannot set this field'), (jsonb_build_object('webhook_id', shipment), 'a workflow of a client or sender cannot set this field'), ('{"planned_tracking_number": "X"}', 'a workflow of a client or sender cannot set this field'),
+  ('{"workflow": {"context_patch": {"initial_status": "delivered"}}}', 'a workflow of a client or sender cannot set this field'), ('{"binding": {}}', 'a workflow of a client or sender cannot set this field')) AS p(patch, reason);
+
+-- A binding copied for one client keeps working as long as it is an unchanged copy.
+SELECT pg_temp.act(client_user) FROM f;
+CREATE TEMP TABLE copied AS SELECT (public.ui_workflow_binding_clone_override_v1('customer_shipment_change', 'post_apply', 'client', client)->>'workflow_template_id')::uuid AS id FROM f;
+SELECT is((SELECT scope_type || ' ' || status FROM workflow_templates JOIN copied USING (id)), 'client active', 'a client administrator can copy a binding for the own client');
+SELECT pg_temp.act(NULL);
+CREATE FUNCTION pg_temp.notify() RETURNS TEXT LANGUAGE sql AS $$
+  SELECT pg_temp.outcome((public.run_workflow_binding_stage_v1(jsonb_build_object('binding_key', 'customer_shipment_change', 'stage_key', 'post_apply', 'organization_id', org, 'client_id', client,
+    'context', jsonb_build_object('binding_payload', jsonb_build_object('notification', jsonb_build_object('stage', 'x')))))->>'workflow_run_id')::uuid) FROM pg_temp.f;
+$$;
+SELECT is(pg_temp.notify(), 'completed', 'and its run completes');
+UPDATE workflow_template_steps SET metadata = metadata || '{"changed": true}' WHERE workflow_template_id = (SELECT id FROM copied);
+SELECT is(pg_temp.notify(), 'failed workflow_step_not_allowed: a workflow of a client cannot use the step recipient_notification_dynamic', 'a changed copy does not run');
+SELECT is(pg_temp.as_person(client_user, format('SELECT api.register_workflow_binding_v1(%L::jsonb)::text', jsonb_build_object('binding_key', 'customer_shipment_change', 'stage_key', 'post_apply', 'scope_type', 'client', 'scope_id', client, 'workflow_template_id', pg_temp.shipped('shipment_delete_v1')))),
+  '42501 workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping', 'a client administrator cannot bind a workflow it could not start') FROM f;
+
+SELECT ok(NOT has_function_privilege(r, fn, 'EXECUTE'), format('%s cannot call %s', r, fn)) FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.workflow_step_rights_v1()', 'public.assert_workflow_start_right_v1(uuid,text)', 'public.workflow_step_refusal_v1(uuid,text)',
+  'public.workflow_steps_unchanged_v1(jsonb)', 'public.workflow_own_input_refusal_v1(jsonb,uuid,uuid)', 'public.guard_active_workflow_steps_v1()', 'public.guard_workflow_start_rule_v1()']) fn;
+SELECT * FROM finish();
+ROLLBACK;
