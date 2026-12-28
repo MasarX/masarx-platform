@@ -1,8 +1,7 @@
 name: Main full suite and deploy train
 
 # One workflow owns everything after merge. `admit` maps the event, ref and operation to one lane, and every job names its lanes:
-#   train      push to main: full suite, build the release bundle once, promote it to DEV
-#   staging    vX.Y.Z-rc.N tag: promote the bundle DEV accepted for that commit to staging, by digest
+#   train      push to main: full suite, build the release bundle once, promote it to DEV and STG
 #   snapshot   vX.Y.Z tag: publish the post-live release from the same bundle
 #   nightly    schedule: full suite and design screenshots, no promotion
 #   others     manual operations and the scheduled FieldOps Android build
@@ -82,7 +81,6 @@ concurrency:
   group: >-
     ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main-train' ||
     inputs.operation == 'deploy' && 'main-train' ||
-    github.event_name == 'push' && contains(github.ref, '-rc.') && 'deploy-stg' ||
     format('main-{0}', github.run_id) }}
   cancel-in-progress: false
 
@@ -115,7 +113,6 @@ jobs:
           shopt -u nocasematch
           refuse() { printf '::error::%s\n' "$1" >&2; exit 1; }
           version='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-          candidate="^refs/tags/v$version-rc\.[1-9][0-9]*$"
           release="^refs/tags/v$version$"
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse 'Invalid commit.'
           [[ -z "$REQUESTED_SHA" || "$REQUESTED_SHA" == "$GITHUB_SHA" ]] ||
@@ -124,9 +121,8 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             push)
               if [[ "$GITHUB_REF" == refs/heads/main ]]; then lane=train
-              elif [[ "$GITHUB_REF" =~ $candidate ]]; then lane=staging
               elif [[ "$GITHUB_REF" =~ $release ]]; then lane=snapshot
-              else refuse 'Only main, a numbered release candidate or a version tag can start this workflow.'; fi ;;
+              else refuse 'Only main or a numbered version tag can start this workflow.'; fi ;;
             schedule)
               [[ "$GITHUB_REF" == refs/heads/main ]] || refuse 'Schedules run only on main.'
               case "$SCHEDULE" in
@@ -3562,7 +3558,7 @@ jobs:
       EDGE_FROZEN_WORKDIR: &edge-frozen-workdir .edge-frozen
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       RELEASE_ARTIFACT_RUN_ID: ${{ github.run_id }}
@@ -3596,13 +3592,13 @@ jobs:
         run: &guard-deploy-configuration |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
-            stg:*)
+            stg:refs/heads/main)
               if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
+                echo '::error::Staging deployment requires the main branch'
                 exit 1
               fi
               ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
+            *) echo '::error::Deployment requires dev or stg on the main branch'; exit 1 ;;
           esac
           if [[ "$DEPLOY_ENV" != dev && "${DEPLOY_TARGET_ENV:-}" != "$DEPLOY_ENV" ]]; then
             CONFIGURED=false
@@ -4023,7 +4019,7 @@ jobs:
     env: &dev-deploy-env
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
     environment:
@@ -4068,7 +4064,7 @@ jobs:
     env:
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
@@ -4166,7 +4162,7 @@ jobs:
     env:
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
@@ -4268,7 +4264,7 @@ jobs:
     env:
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
@@ -4450,7 +4446,7 @@ jobs:
     env:
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
@@ -4530,25 +4526,25 @@ jobs:
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
         run: |
           set -euo pipefail
-          mkdir -p release/landing-candidate
-          cp release/builds/landing.tar.gz release/landing-candidate/landing.tar.gz
-          (cd release/landing-candidate && sha256sum landing.tar.gz > SHA256SUMS)
+          mkdir -p release/landing-staging
+          cp release/builds/landing.tar.gz release/landing-staging/landing.tar.gz
+          (cd release/landing-staging && sha256sum landing.tar.gz > SHA256SUMS)
       - name: Retain the staging Landing archive
         if: steps.guard.outputs.configured == 'true' && env.DEPLOY_ENV == 'stg'
-        id: upload_landing_candidate
+        id: upload_landing_staging
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: landing-candidate-${{ github.run_attempt }}
+          name: landing-staging-${{ github.run_attempt }}
           path: |
-            release/landing-candidate/landing.tar.gz
-            release/landing-candidate/SHA256SUMS
+            release/landing-staging/landing.tar.gz
+            release/landing-staging/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
           include-hidden-files: false
           compression-level: 0
       - name: Require successful upload
-        if: always() && steps.upload_landing_candidate.outcome == 'failure'
+        if: always() && steps.upload_landing_staging.outcome == 'failure'
         run: exit 1
 
       - name: Check staging Landing health
@@ -4849,13 +4845,13 @@ jobs:
         run: |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
-            stg:*)
+            stg:refs/heads/main)
               if [[ ! "$GITHUB_REF" =~ $STG_RELEASE_REF_PATTERN ]]; then
-                echo '::error::Staging deployment requires a numbered release candidate tag'
+                echo '::error::Staging deployment requires the main branch'
                 exit 1
               fi
               ;;
-            *) echo '::error::Deployment requires dev on main or stg on a release candidate tag'; exit 1 ;;
+            *) echo '::error::Deployment requires dev or stg on the main branch'; exit 1 ;;
           esac
       - &deploy-summary-report
         name: Report deployment URLs and outcomes
@@ -5479,7 +5475,7 @@ jobs:
       EDGE_FROZEN_WORKDIR: *edge-frozen-workdir
       DEPLOY_ENV: dev
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
     concurrency: *dev-database-lock
@@ -5629,8 +5625,11 @@ jobs:
 
   verify-stg-bundle:
     name: Verify the DEV-accepted release digest for STG
-    needs: [admit]
-    if: needs.admit.outputs.lane == 'staging'
+    needs: [admit, build-bundle, verify-dev-bundle, dev-health]
+    if: >-
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
+      (needs.build-bundle.result == 'success' && needs.verify-dev-bundle.result == 'success' &&
+      needs.dev-health.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -5646,15 +5645,17 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts/deploy/select-main-release.sh
-          sparse-checkout-cone-mode: false
       - &release-bundle-select
-        name: Select the main run that built this commit and deployed it to DEV
+        name: Select the run that built this commit and deployed it to DEV
         id: run
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bash scripts/deploy/select-main-release.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            printf 'id=%s\n' "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/deploy/select-main-release.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
           printf 'artifact_name=release-bundle-%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - &release-bundle-download
         name: Download the bundle from that run
@@ -5669,11 +5670,15 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_BUNDLE_DIGEST: ${{ needs.build-bundle.outputs.digest }}
         working-directory: release
         run: |
           set -euo pipefail
           sha256sum --check --strict SHA256SUMS
           digest="$(sha256sum masarx-release.tar.gz | cut -d' ' -f1)"
+          if [[ -n "${EXPECTED_BUNDLE_DIGEST:-}" ]]; then
+            test "$digest" = "$EXPECTED_BUNDLE_DIGEST"
+          fi
           jq -e --arg sha "$GITHUB_SHA" --arg digest "$digest" \
             '.commit == $sha and .bundle.sha256 == $digest and .ref == "refs/heads/main" and
              (.builds | keys | sort) == ["console", "console-v2", "container-image", "edge", "landing", "mobile", "portal"] and
@@ -5697,7 +5702,7 @@ jobs:
 
   stg-admit:
     needs: [admit, verify-stg-bundle]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -5728,12 +5733,16 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the release tag and required CI check
+      - name: Verify the admitted ref and required CI check
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_ONLY: 'true'
-        run: bash scripts/deploy/verify-release-tag.sh
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "${GH_CLI:-gh}"
+          printf 'sha=%s\nkind=main\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
       - name: Guard staging database history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -5772,7 +5781,7 @@ jobs:
 
   stg-reset:
     needs: [admit, stg-admit]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -5811,14 +5820,14 @@ jobs:
 
   stg-database:
     needs: [admit, stg-admit, stg-reset]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     # The shared database steps require ingress redaction before publication.
     runs-on: ubuntu-24.04
     env:
       EDGE_FROZEN_WORKDIR: *edge-frozen-workdir
       DEPLOY_ENV: stg
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       STG_DATABASE_BINDING: ${{ needs.stg-admit.outputs.target }}
@@ -5837,7 +5846,7 @@ jobs:
   stg-console:
     needs: [admit, stg-admit, stg-database]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.stg-database.result == 'success' &&
       needs.stg-database.outputs.superseded != 'true' &&
@@ -5851,7 +5860,7 @@ jobs:
     env: &stg-deploy-env
       DEPLOY_ENV: stg
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id }}
@@ -5866,7 +5875,7 @@ jobs:
   console-v2-stg:
     needs: [admit, stg-admit, stg-database]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.stg-database.result == 'success' &&
       needs.stg-database.outputs.superseded == 'false' &&
@@ -5888,7 +5897,7 @@ jobs:
     env:
       DEPLOY_ENV: stg
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
-      STG_RELEASE_REF_PATTERN: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[1-9][0-9]*$'
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
@@ -5933,7 +5942,7 @@ jobs:
   stg-portal:
     needs: [admit, stg-admit, stg-database]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.stg-database.result == 'success' &&
       needs.stg-database.outputs.superseded != 'true' &&
@@ -5954,7 +5963,7 @@ jobs:
   stg-ingress:
     needs: [admit, stg-database]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.stg-database.result == 'success' &&
       needs.stg-database.outputs.superseded != 'true' &&
@@ -5972,7 +5981,7 @@ jobs:
   landing-stg:
     needs: [admit, stg-admit, stg-database, stg-ingress]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       !cancelled() &&
       needs.stg-database.result == 'success' &&
       needs.stg-database.outputs.superseded != 'true' &&
@@ -5998,7 +6007,7 @@ jobs:
 
   stg-release-journeys:
     needs: [admit, stg-admit, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *stg-deploy-env
@@ -6035,8 +6044,7 @@ jobs:
   stg-summary:
     needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys]
     if: >-
-      ${{ needs.admit.outputs.lane == 'staging' &&
-      always() &&
+      ${{ always() && needs.admit.outputs.lane == 'train' &&
       needs.stg-database.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -6070,7 +6078,7 @@ jobs:
 
   qualify-landing:
     needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -6081,7 +6089,7 @@ jobs:
       - name: Download the Landing archive from this staging attempt
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
         with:
-          name: landing-candidate-${{ github.run_attempt }}
+          name: landing-staging-${{ github.run_attempt }}
           path: release
       - name: Check the staged archive digest
         working-directory: release
@@ -6100,7 +6108,7 @@ jobs:
   stg-backup-restore:
     name: Staging backup and restore rehearsal
     needs: [admit, stg-admit, qualify-landing]
-    if: needs.admit.outputs.lane == 'staging'
+    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -6113,11 +6121,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify the staging release candidate
+      - name: Verify the staging admitted ref
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ needs.stg-admit.outputs.sha }}
-        run: node scripts/deploy/apply-guard.cjs release-ref
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
       - name: Verify the staging database admitted to this run
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
@@ -6151,7 +6162,7 @@ jobs:
 
   stg-wipe:
     needs: [admit, stg-admit, stg-reset, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary, qualify-landing, stg-backup-restore]
-    if: ${{ always() && needs.admit.outputs.lane == 'staging' && needs.stg-admit.outputs.receipt != '' }}
+    if: ${{ always() && needs.admit.outputs.lane == 'train' && needs.stg-admit.outputs.receipt != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:

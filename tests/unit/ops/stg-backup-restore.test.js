@@ -59,13 +59,13 @@ case "$1" in
 esac
 `;
 
-test('uploads only the encrypted archive after a successful rehearsal called by a staging candidate', () => {
+test('uploads only the encrypted archive after a successful staging rehearsal', () => {
   const workflow = parse(readFileSync(join(root, '.github/workflows/main.yml'), 'utf8'));
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['stg-backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
-  expect(job.if).toBe("needs.admit.outputs.lane == 'staging'");
-  expect(job.steps.at(-5).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
+  expect(job.steps.at(-5).run).toContain('test "$GITHUB_REF" = refs/heads/main');
   expect(job.steps.at(-4)).toMatchObject({
     env: { STG_DATABASE_BINDING: '${{ needs.stg-admit.outputs.target }}' },
     run: 'node scripts/deploy/stg-database.cjs verify',

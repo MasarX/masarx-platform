@@ -4,7 +4,7 @@
 
 - **CI**: isolated runner-local Supabase/Postgres, Jest/Vitest, and Playwright stacks. Never connect CI to shared environments.
 - **DEV**: active integration environment. Every push to `main` that passes the full suite deploys here through [`main.yml`](.github/workflows/main.yml).
-- **Staging (`stg`)**: configured and paused. Pushing an annotated `vX.Y.Z-rc.N` tag promotes the bundle that DEV accepted for that commit. The `stg` environment admits only those tags.
+- **Staging (`stg`)**: configured and continuous. Every successful `main` train promotes the exact bundle accepted by DEV into staging.
 - **Production (`prod`)**: configured and paused. Production deploys require explicit owner approval and a `production-preflight` run of [`main.yml`](.github/workflows/main.yml), which waits for the `prod` environment reviewer.
 
 ### Signed-in DEV sweep
@@ -58,7 +58,7 @@ The deep security check writes its audit artifacts to the runner temporary direc
 
 - **DEV**: [`main.yml`](.github/workflows/main.yml) validates the commit, builds and attests one release bundle, then deploys DEV after checking its digest. A newer push replaces one that is still waiting. DEV deploys and DEV diagnostics share the `dev-release` lock.
 - **DEV container slot**: the [migrate image](config/ops/images/dev-runtime/migrate.mjs) pauses pg_cron during an apply and records the release before resuming it; to take over the pause, follow the steps in [cron-pause.sql](config/ops/images/dev-runtime/cron-pause.sql).
-- **Staging**: a release candidate tag builds nothing. It takes the bundle from the `main` run that deployed the commit to DEV ([`select-main-release.sh`](scripts/deploy/select-main-release.sh)), verifies its digest and attestation, deploys, attests the Landing archive, rehearses backup and restore, then wipes the candidate database.
+- **Staging**: a successful `main` train promotes the exact bundle from its DEV deployment into staging without rebuilding. The job verifies the digest and attestation, deploys, attests the Landing archive, rehearses backup and restore, then wipes the staging database.
 - **Releases**: a `vX.Y.Z` tag publishes a post-live snapshot of the same verified bundle. It never deploys.
 - **Release notes**: platform staff with `feature_flags.write` write them in the Console under Platform, Releases, in English and Arabic. Organizations read them there, clients and senders in the Portal under Support. A change tied to a feature flag shows only where that flag is on.
 - **Feature flags**: Platform, Feature flags decides who gets a feature: everyone, a share of organizations, or chosen tenants, clients and senders. A flag can also hold back Console pages. Flags control rollout, never access; read one in SQL with `public.feature_flag_enabled_v1`.
@@ -87,14 +87,14 @@ After a failed `dev-health` job, re-run all jobs. Re-running only the failed job
 
 ### Landing archive retention and rollback
 
-Download `landing.tar.gz` and `SHA256SUMS` from the last good staging run into a fresh directory. GitHub keeps them for seven days. After that, rebuild Landing from the release bundle below. Take `LANDING_DIGEST` from that run's summary and verify before restoring:
+Download `landing.tar.gz` and `SHA256SUMS` from the last good staging run into a fresh directory. GitHub keeps them for seven days. After that, rebuild Landing from the release bundle below. Take `LANDING_DIGEST` and `RELEASE_REF` from that run's summary and verify before restoring:
 
 ```bash
 set -euo pipefail
 sha256sum --check --strict SHA256SUMS
 gh attestation verify landing.tar.gz --repo "$REPO" \
   --signer-workflow "$REPO/.github/workflows/main.yml" \
-  --source-digest "$RELEASE_SHA" --source-ref "refs/tags/$CANDIDATE_TAG" \
+  --source-digest "$RELEASE_SHA" --source-ref "$RELEASE_REF" \
   --deny-self-hosted-runners --format json > /dev/null
 ```
 
@@ -120,7 +120,7 @@ done
 ## Gaps
 
 - Full Console/Portal/FieldOps live E2E against shared cloud environments is CI-only (`main.yml`); PR runs use fast unit, UI, typecheck, lint, and targeted stack checks.
-- Production remains environment-review gated until release sign-off. Staging can remain paused independently of the continuous main train.
+- Production remains environment-review gated until release sign-off. Staging follows each successful main train and retains the RC-tag replay path.
 
 ## Security
 

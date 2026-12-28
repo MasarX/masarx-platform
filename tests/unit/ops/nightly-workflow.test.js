@@ -51,7 +51,6 @@ const tag = { refType: 'tag' };
 
 test.each([
   ['a main push', { event: 'push', ref: 'refs/heads/main' }, 'train'],
-  ['a release candidate tag', { event: 'push', ref: 'refs/tags/v1.2.3-rc.4', ...tag }, 'staging'],
   ['a version tag', { event: 'push', ref: releaseTag, ...tag }, 'snapshot'],
   ['the six-hourly schedule', { event: 'schedule', ref: 'refs/heads/main', schedule: '17 */6 * * *' }, 'nightly'],
   ['the Android schedule', { event: 'schedule', ref: 'refs/heads/main', schedule: '41 3 * * 1,4' }, 'fieldops-android'],
@@ -69,6 +68,7 @@ test.each([
 
 test.each([
   ['a branch push', { event: 'push', ref: topic }, 'Only main'],
+  ['a release candidate tag', { event: 'push', ref: 'refs/tags/v1.2.3-rc.4', ...tag }, 'Only main'],
   ['a push to a case variant of main', { event: 'push', ref: 'refs/heads/Main' }, 'Only main'],
   ['a candidate numbered zero', { event: 'push', ref: 'refs/tags/v1.2.3-rc.0', ...tag }, 'Only main'],
   ['a candidate with a suffix', { event: 'push', ref: 'refs/tags/v1.2.3-rc.1-x', ...tag }, 'Only main'],
@@ -165,7 +165,7 @@ test('one deploy train runs at a time and a waiting push is replaced by a newer 
   expect(main.concurrency['cancel-in-progress']).toBe(false);
   expect(main.concurrency.queue).toBeUndefined();
   for (const text of ["github.ref == 'refs/heads/main' && 'main-train'", "inputs.operation == 'deploy' && 'main-train'",
-    "contains(github.ref, '-rc.') && 'deploy-stg'", "format('main-{0}', github.run_id)"]) expect(main.concurrency.group).toContain(text);
+    "format('main-{0}', github.run_id)"]) expect(main.concurrency.group).toContain(text);
 });
 
 test('always uploads only redacted extended suite diagnostics with policy retention', () => {

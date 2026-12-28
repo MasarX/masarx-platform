@@ -16,7 +16,7 @@ const refGuard = summary.steps[0].run;
 const deployJobs = ['database', 'console', 'portal', 'landing', 'ingress'];
 const stagingJobs = { database: 'stg-database', console: 'stg-console', portal: 'stg-portal', landing: 'landing-stg', ingress: 'stg-ingress' };
 const surfaces = ['stg-database', 'stg-console', 'console-v2-stg', 'stg-portal', 'landing-stg', 'stg-ingress', 'stg-release-journeys', 'stg-summary'];
-const releasePattern = database.env.STG_RELEASE_REF_PATTERN;
+const releasePattern = workflow.jobs['stg-database'].env.STG_RELEASE_REF_PATTERN;
 
 function runPython(step, env, directory) {
   const [, script] = step.run.match(/python3 - <<'PY'\n([\s\S]*?)\nPY/);
@@ -27,20 +27,19 @@ function runPython(step, env, directory) {
   });
 }
 
-test('only the staging lane can enter the serialized staging lifecycle, after the bundle is verified', () => {
+test('staging lanes can enter the serialized lifecycle only after the bundle is verified', () => {
   const { jobs } = workflow;
   const staged = Object.entries(jobs).filter(([, job]) => (job.environment?.name ?? job.environment) === 'stg').map(([id]) => id);
   expect(staged.sort()).toEqual(['stg-admit', 'stg-reset', 'stg-backup-restore', 'stg-wipe', ...surfaces.filter(id => id !== 'stg-summary')].sort());
   const ancestors = id => [].concat(jobs[id].needs ?? []).flatMap(need => [need, ...ancestors(need)]);
   for (const id of [...staged, 'stg-summary', 'qualify-landing']) {
-    expect([...jobs[id].if.matchAll(/lane == '([\w-]+)'/g)].map(([, lane]) => lane)).toEqual(['staging']);
+    expect([...jobs[id].if.matchAll(/lane == '([\w-]+)'/g)].map(([, lane]) => lane)).toEqual(['train']);
     expect(ancestors(id)).toContain('verify-stg-bundle');
     expect(jobs[id].env?.DEPLOY_ENV ?? 'stg').toBe('stg');
   }
-  expect(workflow.concurrency.group).toContain("contains(github.ref, '-rc.') && 'deploy-stg'");
   expect(jobs['stg-admit'].steps.find(step => step.id === 'verify')).toMatchObject({
-    env: { GH_TOKEN: '${{ github.token }}', CANDIDATE_ONLY: 'true' },
-    run: 'bash scripts/deploy/verify-release-tag.sh',
+    env: { GH_TOKEN: '${{ github.token }}' },
+    run: expect.stringContaining('bash scripts/deploy/require-ci-gate.sh'),
   });
   expect(jobs['stg-admit'].permissions).toMatchObject({ contents: 'read', checks: 'read', actions: 'read' });
   expect(jobs['stg-database']).toMatchObject({
@@ -115,10 +114,9 @@ test('validates replay inputs before recording the wipe obligation and before mu
   const { 'stg-admit': admit, 'stg-reset': reset } = workflow.jobs;
   expect(admit.needs).toEqual(['admit', 'verify-stg-bundle']);
   expect(admit.environment).toEqual({ name: 'stg', deployment: false });
-  expect(admit.steps.map(step => step.run).filter(Boolean)).toEqual([
-    'bash scripts/deploy/verify-release-tag.sh',
-    expect.stringContaining('actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA'),
-    expect.stringContaining('release-manifest.json'),
+  const runs = admit.steps.map(step => step.run).filter(Boolean);
+  expect(runs[0]).toContain('bash scripts/deploy/require-ci-gate.sh');
+  expect(runs.slice(1)).toEqual([
     'node scripts/deploy/apply-guard.cjs',
     'node scripts/deploy/stg-database.cjs bind',
     'bash scripts/deploy/stg-database.sh install',
@@ -161,7 +159,7 @@ test('runs backup after qualification and attempts wipe even when the reset runn
   expect(backup.steps.map(step => step.env?.STG_DATABASE_BINDING).filter(Boolean)).toEqual(['${{ needs.stg-admit.outputs.target }}']);
   expect(reset.outputs).toBeUndefined();
   expect(wipe.needs).toEqual(['admit', 'stg-admit', 'stg-reset', ...surfaces, 'qualify-landing', 'stg-backup-restore']);
-  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.lane == 'staging' && needs.stg-admit.outputs.receipt != '' }}");
+  expect(wipe.if).toBe("${{ always() && needs.admit.outputs.lane == 'train' && needs.stg-admit.outputs.receipt != '' }}");
   expect(wipe.environment).toEqual(admit.environment);
   expect(wipe.steps.at(-2)).toMatchObject({
     if: "${{ always() && steps.link.outcome == 'success' }}",
@@ -220,9 +218,9 @@ test('staging repeats the exact DEV deploy steps in its own environment and lock
 test.each([
   ['dev', 'refs/heads/main', 0],
   ['dev', 'refs/tags/v0.2.0-rc.1', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 0],
-  ['stg', 'refs/tags/v10.21.32-rc.40', 0],
-  ['stg', 'refs/heads/main', 1],
+  ['stg', 'refs/heads/main', 0],
+  ['stg', 'refs/tags/v0.2.0-rc.1', 1],
+  ['stg', 'refs/tags/v10.21.32-rc.40', 1],
   ['stg', 'refs/heads/v0.2.0-rc.1', 1],
   ['stg', 'refs/tags/v00.2.0-rc.1', 1],
   ['stg', 'refs/tags/v0.2.0-rc.01', 1],
@@ -241,10 +239,10 @@ test.each([
 test.each([
   ['dev', 'refs/heads/main', '', 'true', 'true', 0],
   ['dev', 'refs/heads/main', '', 'false', 'false', 0],
-  ['stg', 'refs/tags/v0.2.0-rc.1', '', 'true', 'false', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'dev', 'true', 'false', 1],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'true', 'true', 0],
-  ['stg', 'refs/tags/v0.2.0-rc.1', 'stg', 'false', 'false', 1],
+  ['stg', 'refs/heads/main', '', 'true', 'false', 1],
+  ['stg', 'refs/heads/main', 'dev', 'true', 'false', 1],
+  ['stg', 'refs/heads/main', 'stg', 'true', 'true', 0],
+  ['stg', 'refs/heads/main', 'stg', 'false', 'false', 1],
 ])('deploy guard for %s on %s with target %j and credentials %s reports configured=%s and exits %i',
   (environment, ref, target, credentials, configured, status) => {
     const directory = mkdtempSync(join(tmpdir(), 'stg-deploy-guard-'));
@@ -351,7 +349,7 @@ test.each([
           DEPLOY_TARGET_ENV: target,
           GITHUB_JOB: 'console-v2-stg',
           GITHUB_OUTPUT: output,
-          GITHUB_REF: 'refs/tags/v0.2.0-rc.1',
+          GITHUB_REF: 'refs/heads/main',
           STG_RELEASE_REF_PATTERN: releasePattern,
         },
         encoding: 'utf8',
@@ -540,7 +538,7 @@ test('staging ingress mirrors DEV routes and verifies the staging Supabase origi
     expect(landing.needs).toEqual(['admit', 'verify-dev-bundle', 'database']);
     expect(landing.if).toContain("needs.admit.outputs.lane == 'train'");
     expect(stagingLanding.needs).toEqual(['admit', 'stg-admit', 'stg-database', 'stg-ingress']);
-    expect(stagingLanding.if).toContain("needs.admit.outputs.lane == 'staging'");
+    expect(stagingLanding.if).toContain("needs.admit.outputs.lane == 'train'");
     expect(stagingLanding.if).toContain("needs.stg-ingress.result == 'success' && needs.stg-ingress.outputs.configured == 'true'");
     expect(ingress.outputs.configured).toBe('${{ steps.guard.outputs.configured }}');
     expect(stagingLanding.env.DEPLOY_TARGET_ENV).toBe(landing.env.DEPLOY_TARGET_ENV);

@@ -1021,7 +1021,7 @@ const stagingReadoutEnv = {
   DEPLOY_ENV: 'stg',
   DEPLOY_TARGET_ENV: 'stg',
   GITHUB_EVENT_NAME: 'push',
-  GITHUB_REF: 'refs/tags/v1.2.3-rc.1',
+  GITHUB_REF: 'refs/heads/main',
   STG_RELEASE_REF_PATTERN: stagingWorkflow.jobs['console-v2-stg'].env.STG_RELEASE_REF_PATTERN,
 };
 
@@ -1059,7 +1059,6 @@ test('staging runs the same live read with a staging-scoped synthetic dispatcher
 test.each([
   { DEPLOY_TARGET_ENV: '' },
   { DEPLOY_TARGET_ENV: 'dev' },
-  { GITHUB_REF: 'refs/heads/main' },
   { GITHUB_REF: 'refs/tags/v1.2.3' },
   { GITHUB_REF: 'refs/tags/v1.2.3-rc.01' },
   { GITHUB_EVENT_NAME: 'pull_request' },
@@ -1075,7 +1074,7 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   const stage = jobs['console-v2-stg'];
   expect(stage.environment).toBe('stg');
   expect(stage.needs).toEqual(['admit', 'stg-admit', 'stg-database']);
-  expect(stage.if).toContain("needs.admit.outputs.lane == 'staging'");
+  expect(stage.if).toContain("needs.admit.outputs.lane == 'train'");
   expect(stage.if).toContain("needs.stg-database.outputs.edge_deployed == 'true'");
   expect(stage.steps[0].run).toBe(jobs.database.steps[0].run);
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);

@@ -8,9 +8,9 @@ const workflow = yaml.parse(readFileSync(resolve(__dirname, '../../../.github/wo
 const stepsOf = job => ['Guard deployment ref', 'Report deployment URLs and outcomes']
   .map(name => job.steps.find(step => step.name === name));
 
-// A main push deploys DEV. A release candidate tag deploys staging.
+// A main push deploys DEV and staging.
 const dev = { job: workflow.jobs.summary, environment: 'dev', event: 'push', ref: 'refs/heads/main' };
-const staging = { job: workflow.jobs['stg-summary'], environment: 'stg', event: 'push', ref: 'refs/tags/v1.2.3-rc.1' };
+const staging = { job: workflow.jobs['stg-summary'], environment: 'stg', event: 'push', ref: 'refs/heads/main' };
 
 function renderSummary({ job, environment, event, ref }, results) {
   const [guard, report] = stepsOf(job);
@@ -85,7 +85,7 @@ test('renders the DEV heading and exact surface outcomes for a deploy on main', 
   ]);
 });
 
-test('renders the staging heading and exact surface outcomes for a candidate tag deploy', () => {
+test('renders the staging heading and exact surface outcomes for a main train', () => {
   const lines = renderSummary(staging, {
     'stg-database': database,
     'stg-console': { result: 'success', outputs: { preview_origin: 'https://console-preview.example.com' } },
