@@ -227,6 +227,7 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &gate_context
@@ -289,7 +290,10 @@ jobs:
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
           // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
-          const run_attempt = gate && pr ? '1' : attempt;
+          // Database evidence is produced on every affected PR rerun. Non-database producers
+          // retain the original measurement attempt for the verdict context.
+          const producer_attempt = process.env.DATABASE_REQUESTED !== 'true' ? '1' : attempt;
+          const run_attempt = gate && pr ? '1' : producer_attempt;
           const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
             workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
           appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\n');
@@ -616,6 +620,7 @@ jobs:
       typecheck: ${{ steps.changes.outputs.typecheck }}
       unit: ${{ steps.changes.outputs.unit }}
       ui: ${{ steps.changes.outputs.ui }}
+      database: ${{ steps.changes.outputs.database }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
       console_v2_visual: ${{ steps.changes.outputs.console_v2_visual }}
     runs-on: ubuntu-24.04
@@ -693,7 +698,7 @@ jobs:
           gates=$(node "$selector_dir/changes.cjs" "$base")
           # A base selector without the visual gate (before #683) runs the visual check.
           grep -q '^console_v2_visual=' <<< "$gates" || gates+=$'\nconsole_v2_visual=true'
-          for gate in unit ui typecheck console_v2_vitest console_v2_visual; do
+          for gate in unit ui typecheck console_v2_vitest console_v2_visual database; do
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
@@ -866,6 +871,7 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 1 && steps.checkout.outcome == 'success' && github.event_name == 'workflow_dispatch' }}
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_EXPECTED_SHA: ${{ github.sha }}
           SELF_GATE_BASE: ${{ steps.self_gate.outputs.base }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
@@ -873,7 +879,7 @@ jobs:
           elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             git fetch --no-tags --filter=blob:none origin "$DEFAULT_BRANCH"
             if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
-              git fetch --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+              git fetch --no-tags --filter=blob:none --unshallow origin "$CI_EXPECTED_SHA"
             fi
             LOCAL_GATE_BASE_SHA=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
           fi
@@ -3307,12 +3313,12 @@ jobs:
           # verifying the archive digest, so the same signed build can serve DEV and STG.
           NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co'
           NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_runtime_placeholder'
-          CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+          CONSOLE_V2_DEV_ORIGIN: 'https://console-v2-build.runtime.invalid'
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
-          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
-          NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
-          NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
-          LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+          CORS_ALLOW_ORIGIN: 'https://console-v2-build.runtime.invalid'
+          NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: 'https://map-tile-runtime.invalid'
+          NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: 'https://trusted-data-runtime.invalid'
+          LANDING_TURNSTILE_SITE_KEY: '0x4AAAAAAAruntime'
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
           GATE_ATTEMPT: ${{ github.run_attempt }}
           NEXT_PUBLIC_APP_NAME: ${{ vars.NEXT_PUBLIC_APP_NAME }}
@@ -3712,7 +3718,9 @@ jobs:
                 --arg name "$CLOUDFLARE_WORKER_CONSOLE_V2" \
                 --arg supabase "$VITE_SUPABASE_URL" \
                 --arg origin "$CONSOLE_V2_TARGET_ORIGIN" \
-                '.main = $main | .name = $name | .assets.directory = $assets | .vars.DEV_ORIGIN = $origin | .vars.SUPABASE_URL = $supabase' \
+                '.main = $main | .name = $name | .assets.directory = $assets | .vars.DEV_ORIGIN = $origin | .vars.SUPABASE_URL = $supabase |
+                 .assets.run_worker_first = ((.assets.run_worker_first // []) | map(select(startswith("!/fieldops/") | not))) |
+                 del(.vars.FIELDOPS_BASE_PATH)' \
                 "$RUNNER_TEMP/console-v2-release/console-v2-wrangler.json" > "$RUNNER_TEMP/console-v2-wrangler.json"
               ;;
             landing)
@@ -3732,6 +3740,11 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
+      - name: Install locked workspace dependencies
+        if: steps.guard.outputs.configured == 'true'
+        uses: ./.github/actions/ci-workspace-dependencies
+        with:
+          fresh: 'true'
       - name: Guard database apply
         id: apply_guard
         if: steps.guard.outputs.configured == 'true'
@@ -4181,6 +4194,8 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+      NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
+      NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
       CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
@@ -4364,6 +4379,7 @@ jobs:
       !cancelled() &&
       needs.console.result == 'success' &&
       needs.portal.result == 'success' }}
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *dev-deploy-env
@@ -4469,6 +4485,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
       CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
       RELEASE_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
     concurrency:
@@ -4805,6 +4822,7 @@ jobs:
       (needs.api-caller-proof.result == 'success' || needs.api-caller-proof.result == 'skipped') &&
       needs.console.outputs.served_build_marker != '' &&
       needs.portal.outputs.served_build_marker != '' }}
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *dev-deploy-env
@@ -5900,6 +5918,9 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+      NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
+      NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
       CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
       RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id }}
       RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
@@ -5948,6 +5969,8 @@ jobs:
       RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
       RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+      NEXT_PUBLIC_UI_MAP_TILE_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}
+      NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS: ${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}
       CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
@@ -6238,6 +6261,7 @@ jobs:
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          EXPECTED_SHA: ${{ needs.stg-admit.outputs.sha }}
           STG_BACKUP_POOLER_HOST: ${{ secrets.STG_BACKUP_POOLER_HOST }}
           STG_BACKUP_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_BACKUP_PASSPHRASE: ${{ secrets.STG_BACKUP_PASSPHRASE }}

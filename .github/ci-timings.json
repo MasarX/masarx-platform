@@ -1286,7 +1286,8 @@
     "jobs": {
       "stg-rollback": {
         "p95_minutes": 3.0,
-        "reason": "Initial bounded rollback sample. Replace with measured p95 data after 25 green train runs while retaining the five-minute timeout cap."
+        "reason": "Initial bounded rollback baseline before the first successful main delivery train run. Measure and replace after 25 green train runs while retaining the five-minute timeout cap.",
+        "status": "unsampled"
       }
     }
   },

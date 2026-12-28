@@ -37,30 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
-          selector_base="$base"
-          if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -s "${GITHUB_EVENT_PATH:-}" ]]; then
-            event_base=$(jq -er '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
-            event_head=$(jq -er '.pull_request.head.sha // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
-            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_base^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$event_base"
-            fi
-            if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_head^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=2 origin "$event_head"
-            fi
-            if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && git rev-parse --is-shallow-repository | grep -qx true; then
-              # The merge base can predate the two fetched PR commits. Complete the
-              # trusted origin history before asking Git to compute it.
-              git fetch --no-tags --unshallow origin "$event_head"
-            fi
-            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_base^{commit}" 2>/dev/null; then
-              base="$event_base"
-            fi
-            if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_head^{commit}" 2>/dev/null; then
-              selector_base=$(git merge-base "$base" "$event_head")
-            fi
-          fi
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
-          printf 'selector_base=%s\n' "$selector_base" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
           for file in changes.cjs workspace-tia.cjs gate-units.cjs; do
@@ -76,7 +53,9 @@ jobs:
             fi
             [[ -s "$selector_dir/$file" ]]
           done
-          node "$selector_dir/gate-units.cjs" "$selector_base" "$RUNNER_TEMP/unit-tests.txt"
+          # The merge checkout's first parent is the trusted target-policy base.
+          # Diffing it against the merge revision yields only the PR change set.
+          node "$selector_dir/gate-units.cjs" "$base" "$RUNNER_TEMP/unit-tests.txt"
 
       - name: Load the trusted append-only migration guard
         id: migration-guard

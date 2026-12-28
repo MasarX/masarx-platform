@@ -7,11 +7,11 @@ fail() {
   exit 1
 }
 
-manual_main=false
-if [[ ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
-  manual_main=true
+main_train=false
+if [[ ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_EVENT_NAME:-} =~ ^(push|workflow_dispatch)$ ]]; then
+  main_train=true
 fi
-[[ ( ${GITHUB_REF:-} == refs/tags/v*-rc.* || $manual_main == true ) && ${DEPLOY_TARGET_ENV:-} == stg &&
+[[ ( ${GITHUB_REF:-} == refs/tags/v*-rc.* || $main_train == true ) && ${DEPLOY_TARGET_ENV:-} == stg &&
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
    ${EXPECTED_SHA:-} =~ ^[a-fA-F0-9]{40}$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration
