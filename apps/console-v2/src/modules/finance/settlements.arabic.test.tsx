@@ -7,6 +7,7 @@ import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
 import { getLookups } from '@/lib/data-source';
 import { englishT } from '@/lib/i18n';
+import { useIdentity } from '@/lib/identity';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
 import { SettlementsModule } from './settlements';
 
@@ -78,6 +79,28 @@ describe('SettlementsModule in Arabic', () => {
     const drawer = [...document.querySelectorAll('.drawer .card, .drawer h4.eyebrow')];
     expect(drawer.length).toBeGreaterThan(2);
     expect(drawer.flatMap((element) => findUntranslated(element))).toEqual([]);
+  });
+
+  it('switches decisions about the own settlement off, with the reason', async () => {
+    const user = userEvent.setup();
+    let signedInId = '';
+    function SignedIn() {
+      signedInId = useIdentity().user?.id ?? '';
+      return null;
+    }
+    const probe = renderWithProviders(<SignedIn />, { locale: 'ar', capabilities: ['all'] });
+    probe.unmount();
+    expect(signedInId).not.toBe('');
+    vi.mocked(api.ui_list_resource_complete).mockImplementation(async (resource, opts) => {
+      if (resource === 'settlement_batches') return listFromRows([{ ...settlementBatchRows[1], subject_id: signedInId }], opts);
+      if (resource === 'settlement_batch_summary') return listFromRows([settlementSummaryRows[1]], opts);
+      return realCompleteList(resource, opts);
+    });
+    renderWithProviders(<SettlementsModule />, { locale: 'ar', capabilities: ['all'] });
+    await user.click((await screen.findByText('sb_4518')).closest('.kanban__card') as HTMLElement);
+    const blocked = await screen.findAllByTitle(ar.settlements.reasons.ownSettlement);
+    expect(blocked.length).toBeGreaterThanOrEqual(2);
+    blocked.forEach((button) => expect(button).toBeDisabled());
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {

@@ -219,7 +219,9 @@ SELECT throws_ok(format('SELECT pg_temp.copy(%L)', id), NULL, NULL, 'a client ad
 SELECT throws_ok(format('SELECT pg_temp.copy(NULL, %L)', jsonb_build_object('scope_type', s, 'scope_id', pg_temp.i(k))), '42501', NULL, 'a client admin cannot create a template for ' || k)
   FROM (VALUES ('client', 'client_a2'), ('tenant', 'org_a')) v(s, k);
 SELECT ok(pg_temp.copy(id), 'a client admin copies a shared template')
-  FROM (SELECT id FROM api.workflow_templates WHERE scope_type = 'global' ORDER BY name LIMIT 1) g;
+  FROM (SELECT id FROM api.workflow_templates WHERE scope_type = 'global' AND name = 'three_day_whatsapp_reminder_v1') g;
+SELECT throws_ok(format('SELECT pg_temp.copy(%L)', id), '42501', 'workflow_step_not_allowed: a client or sender cannot use the step settlement_batch', 'but not one with a step of the organization')
+  FROM (SELECT id FROM api.workflow_templates WHERE scope_type = 'global' AND name = 'cod_driver_shift_settlement_v1') g;
 SELECT ok(pg_temp.schedule(pg_temp.i('tpl_client_a')) IS NOT NULL, 'a client admin schedules its own template');
 SELECT throws_ok(format('SELECT pg_temp.schedule(%L)', pg_temp.i('tpl_client_a2')), '42501', NULL, 'a client admin cannot schedule a sibling''s template');
 RESET ROLE;

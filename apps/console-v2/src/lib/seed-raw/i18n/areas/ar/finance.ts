@@ -610,6 +610,7 @@ const messages: CatalogShape<typeof English> = {
       transitionRunning: 'نقل حالة التسوية قيد التنفيذ بالفعل.',
       approvalRunning: 'اعتماد التسوية قيد التنفيذ بالفعل.',
       approveNotAllowed: 'حالة التسوية هذه لا تسمح بالاعتماد.',
+      ownSettlement: 'هذه التسوية تخصّك. يجب أن يبتّ فيها شخص آخر.',
       rejectionRunning: 'رفض التسوية قيد التنفيذ بالفعل.',
       rejectNotAllowed: 'حالة التسوية هذه لا تسمح بالرفض.',
     },

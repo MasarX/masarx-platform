@@ -45,7 +45,7 @@ BEGIN
     (v_source,'lineage_source_'||left(v_source::text,8),'Source',1,'draft','client',v_client,v_actor),
     (v_target,'lineage_target_'||left(v_target::text,8),'Target',1,'draft','client',v_client,v_actor),
     (v_foreign,'lineage_foreign_'||left(v_foreign::text,8),'Foreign',1,'draft','client',v_foreign_client,v_actor);
-  SELECT * INTO STRICT v_seed FROM public.workflow_template_steps WHERE enabled ORDER BY id LIMIT 1;
+  SELECT * INTO STRICT v_seed FROM public.workflow_template_steps WHERE enabled AND handler_key='workflow_control' ORDER BY id LIMIT 1;
   INSERT INTO public.workflow_template_steps(workflow_template_id,sequence_order,operation_name,
     operation_settings_category,transition_condition,condition_jsonlogic,next_operation_name,
     next_operation_priority,next_operation_delay_seconds,manual_action_required,metadata,enabled,handler_key,handler_version)
