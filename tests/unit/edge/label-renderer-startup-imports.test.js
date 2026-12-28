@@ -800,6 +800,12 @@ describe('label renderer response privacy', () => {
 });
 
 describe('label renderer lazy dependency startup', () => {
+  test('fails closed during production startup when required settings are absent', () => {
+    expect(() => loadRenderer({ env: { EDGE_ENVIRONMENT: 'prod' } })).toThrow(
+      '[label-renderer] Invalid production configuration. Set',
+    );
+  });
+
   test('module registration, OPTIONS and generic unauthenticated denial do not load renderer dependencies', async () => {
     const renderer = loadRenderer();
     expect(typeof renderer.handler).toBe('function');

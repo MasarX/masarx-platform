@@ -109,7 +109,11 @@ function formatFallbackAppName(appDir) {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-function applySupabaseFallbacks() {
+function applySupabaseFallbacks({ hosted = isHostedRelease(process.env) } = {}) {
+  // Hosted artifacts must declare their public contract explicitly. A generic
+  // SUPABASE_* value can belong to a different workspace or environment and
+  // must never be promoted into browser code during a release build.
+  if (hosted) return;
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_URL) {
     process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.SUPABASE_URL;
   }
@@ -156,17 +160,17 @@ function loadPublicEnv({ appDir, initialEnv } = {}) {
   const primaryEntries = mergeEnvEntries(primaryCandidates);
   const secondaryEntries = mergeEnvEntries(secondaryCandidates);
   applyFallbackEnv(primaryEntries, { secondaryEntries, initialEnv });
-  if (!primaryEntries.NEXT_PUBLIC_SUPABASE_URL && primaryEntries.SUPABASE_URL) {
+  if (localFiles && !primaryEntries.NEXT_PUBLIC_SUPABASE_URL && primaryEntries.SUPABASE_URL) {
     primaryEntries.NEXT_PUBLIC_SUPABASE_URL = process.env.SUPABASE_URL;
   }
-  if (!primaryEntries.NEXT_PUBLIC_SUPABASE_ANON_KEY && primaryEntries.SUPABASE_ANON_KEY) {
+  if (localFiles && !primaryEntries.NEXT_PUBLIC_SUPABASE_ANON_KEY && primaryEntries.SUPABASE_ANON_KEY) {
     primaryEntries.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
   }
   applyPublicEnv(primaryEntries, { secondaryEntries, initialEnv });
-  applySupabaseFallbacks();
+  applySupabaseFallbacks({ hosted: !localFiles });
   applyPublicEnv(secondaryEntries);
   applyFallbackEnv(secondaryEntries);
-  applySupabaseFallbacks();
+  applySupabaseFallbacks({ hosted: !localFiles });
   applyAppNameFallback(resolvedAppDir);
 }
 

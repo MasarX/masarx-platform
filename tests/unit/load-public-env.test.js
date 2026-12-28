@@ -259,4 +259,19 @@ describe("load-public-env fallback mappings", () => {
     load(consoleDir);
     expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBe("http/example/workspace");
   });
+
+  test.each([
+    ["DEPLOY_ENV", "stg"], ["DEPLOY_ENV", "prod"], ["VERCEL_ENV", "production"],
+  ])("a hosted build does not promote generic Supabase variables into public config (%s=%s)", (name, value) => {
+    const { consoleDir } = makeTempRepo([
+      "SUPABASE_URL=https://stale.supabase.co",
+      "SUPABASE_ANON_KEY=stale-anon",
+    ].join("\n"));
+    process.env[name] = value;
+
+    load(consoleDir);
+
+    expect(process.env.NEXT_PUBLIC_SUPABASE_URL).toBeUndefined();
+    expect(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).toBeUndefined();
+  });
 });

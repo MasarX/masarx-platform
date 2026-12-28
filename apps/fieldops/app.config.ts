@@ -56,6 +56,7 @@ function isLocalHttpUrl(value?: string): boolean {
 function resolveSupabaseUrl(options: {
   buildProfile?: string;
   isEasBuild: boolean;
+  hosted?: boolean;
 }): string | undefined {
   const androidEmulatorUrl = readEnvString(process.env[ANDROID_EMULATOR_SUPABASE_URL_ENV]);
   if (androidEmulatorUrl) {
@@ -76,19 +77,19 @@ function resolveSupabaseUrl(options: {
   if (publicUrl && !isPlaceholderSupabaseUrl(publicUrl)) {
     return publicUrl;
   }
-  const fallbackUrl = readEnvString(process.env.SUPABASE_URL);
+  const fallbackUrl = options.hosted ? undefined : readEnvString(process.env.SUPABASE_URL);
   if (fallbackUrl && !isPlaceholderSupabaseUrl(fallbackUrl)) {
     return fallbackUrl;
   }
   return publicUrl ?? fallbackUrl;
 }
 
-function resolveSupabaseAnonKey(): string | undefined {
+function resolveSupabaseAnonKey(hosted = false): string | undefined {
   const publicAnonKey = readEnvString(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
   if (publicAnonKey && !isPlaceholderSupabaseAnonKey(publicAnonKey)) {
     return publicAnonKey;
   }
-  const fallbackAnonKey = readEnvString(process.env.SUPABASE_ANON_KEY);
+  const fallbackAnonKey = hosted ? undefined : readEnvString(process.env.SUPABASE_ANON_KEY);
   if (fallbackAnonKey && !isPlaceholderSupabaseAnonKey(fallbackAnonKey)) {
     return fallbackAnonKey;
   }
@@ -99,6 +100,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const buildProfile = readEnvString(process.env.FIELDOPS_BUILD_PROFILE);
   const isEasBuild = readEnvString(process.env.EAS_BUILD) === "true";
   const requireNativeIds = isEasBuild || Boolean(buildProfile);
+  const hostedBuild = isHostedRelease(process.env) || (requireNativeIds && buildProfile !== "development");
   if (readEnvString(process.env[IOS_A11Y_HARNESS_ENV]) && requireNativeIds) {
     throw new Error(
       `[fieldops-config] ${IOS_A11Y_HARNESS_ENV} is local/CI-simulator-only and cannot be used with EAS_BUILD or FIELDOPS_BUILD_PROFILE.`
@@ -149,14 +151,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     readEnvString(process.env.NEXT_PUBLIC_APP_NAME) ??
     readEnvString(config.name) ??
     "Fieldops";
-  const supabaseUrl = resolveSupabaseUrl({ buildProfile, isEasBuild });
+  const supabaseUrl = resolveSupabaseUrl({ buildProfile, isEasBuild, hosted: hostedBuild });
   const allowLocalCleartext = !isEasBuild && !buildProfile && isLocalHttpUrl(supabaseUrl);
-  const supabaseAnonKey = resolveSupabaseAnonKey();
+  const supabaseAnonKey = resolveSupabaseAnonKey(hostedBuild);
   // Development builds may use a local backend. An EAS build without a profile counts as a release.
   validatePublicBuildConfig(
     { ...process.env, NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: supabaseAnonKey },
     {
-      hosted: isHostedRelease(process.env) || (requireNativeIds && buildProfile !== "development"),
+      hosted: hostedBuild,
       optionalUrls: ["EXPO_PUBLIC_DRIVER_SIGNUP_URL", "NEXT_PUBLIC_DRIVER_SIGNUP_URL"],
     }
   );

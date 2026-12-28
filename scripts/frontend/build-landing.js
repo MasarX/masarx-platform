@@ -104,9 +104,23 @@ function isLocalSiteUrl(value) {
 
 // Staging and production must not publish a site with local addresses or without working form protection.
 function validateHostedLandingConfig(env) {
-  // Check the key that the build publishes, including its fallback name.
+  const fallbackKey = String(env.SUPABASE_ANON_KEY || "").trim();
+  const explicitEnvFile = Boolean(String(env.ENV_FILE || "").trim());
+  if (isHostedRelease(env) && fallbackKey && !String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim() && !explicitEnvFile) {
+    // Validate the rejected value only to produce the same actionable key
+    // classification, then refuse the generic alias for hosted artifacts.
+    validatePublicBuildConfig(
+      { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: fallbackKey },
+      { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
+    );
+    throw new Error("NEXT_PUBLIC_SUPABASE_ANON_KEY is required; SUPABASE_ANON_KEY is local/CI-only.");
+  }
+  // Hosted builds publish only the explicit public key. A generic SUPABASE_*
+  // variable can belong to another workspace and is local/CI compatibility only.
   validatePublicBuildConfig(
-    { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY },
+    !isHostedRelease(env) || explicitEnvFile
+      ? { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY }
+      : env,
     { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
   );
   if (!isHostedRelease(env)) return;
@@ -756,7 +770,11 @@ function main() {
   }
   const turnstileSiteKey = String(process.env.LANDING_TURNSTILE_SITE_KEY || "").trim();
   const supabaseAnonKey = String(
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "",
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      (!isHostedRelease(process.env) || String(process.env.ENV_FILE || "").trim()
+        ? process.env.SUPABASE_ANON_KEY
+        : "") ||
+      "",
   ).trim();
   const cspReportUri = String(process.env.LANDING_CSP_REPORT_URI || "").trim();
   const openMapAssets = PUBLIC_ASSETS && typeof PUBLIC_ASSETS.openMap === "object" ? PUBLIC_ASSETS.openMap : null;
