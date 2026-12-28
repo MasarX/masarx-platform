@@ -19,7 +19,13 @@ deploy_temp=$2
 bash() {
   [[ "$1" == scripts/deploy/supabase-db-push.sh ]] || return 1
   shift
-  command bash "$DEPLOY_RETRY_HELPER" "$@"
+  # The real workflow enters this fallback only outside DEV. Run the helper
+  # under its explicit DEV retry contract while the outer branch remains stg.
+  if [[ ${DEPLOY_ENV:-} == stg ]]; then
+    command bash "$DEPLOY_RETRY_HELPER" "$@"
+  else
+    DEPLOY_ENV=dev command bash "$DEPLOY_RETRY_HELPER" "$@"
+  fi
 }
 
 sleep() {
@@ -28,11 +34,18 @@ sleep() {
 }
 export -f sleep
 PUSH
-awk '
+structure_count=$(awk '
   /^          export NO_COLOR=1$/ { capture = 1 }
-  capture && /^          apply_status=0$/ { complete = 1; exit }
-  capture { count++; print }
-  END { if (!complete || count != 3) exit 1 }
+  capture && /^          apply_status=0$/ { print count; exit }
+  capture { count++ }
+' "$root/.github/workflows/main.yml")
+[[ "$structure_count" == 7 ]]
+awk '
+  /^          export NO_COLOR=1$/ { capture = 1; print; next }
+  capture && /^          else$/ { in_else = 1; next }
+  in_else && /^          fi$/ { complete = 1; exit }
+  in_else { print }
+  END { if (!complete) exit 1 }
 ' "$root/.github/workflows/main.yml" >> push.sh
 
 cat > cli <<'MOCK'

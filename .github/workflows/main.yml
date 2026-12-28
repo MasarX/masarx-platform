@@ -4027,12 +4027,6 @@ jobs:
             preapply_mode=renderer
           fi
           bash scripts/deploy/prepare-executor-plan.sh "$preapply_mode"
-          # A re-armed DEV apply may have rolled back the landed list-read migration. Re-run
-          # its non-policy statements and record the old version before db push can replay it.
-          if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&
-            "${DEV_MIGRATION_REPAIR:-0}" == 1 ]]; then
-            node scripts/deploy/repair-dev-failed-migration.cjs
-          fi
           apply_status=1
           export NO_COLOR=1
           if [[ "$DEPLOY_ENV" == dev ]]; then

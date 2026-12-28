@@ -60,10 +60,11 @@ test("hosted deploy runs the repair before the DEV migration push on re-arm only
     join(root, ".github", "workflows", "main.yml"),
     "utf8",
   );
-  const repair = workflow.indexOf("repair-dev-failed-migration.cjs");
-  const drain = workflow.indexOf("bash scripts/deploy/drain-pg-net.sh drain");
+  const repair = workflow.indexOf("DEV_MIGRATION_REPAIR:");
+  const fence = workflow.indexOf("node scripts/deploy/dev-apply-fence.cjs \"$cli\"");
   expect(repair).toBeGreaterThan(-1);
-  expect(repair).toBeLessThan(drain);
+  expect(fence).toBeGreaterThan(repair);
+  expect(workflow).not.toContain("node scripts/deploy/repair-dev-failed-migration.cjs\n");
   expect(workflow).toContain(
     "DEV_MIGRATION_REARMED: ${{ steps.apply_guard.outputs.rearmed == 'true' && 'true' || 'false' }}",
   );
@@ -73,9 +74,12 @@ test("hosted deploy runs the repair before the DEV migration push on re-arm only
   const guard = workflow.match(/DEV_DB_REARMED_AT:\s*(.+)/u)?.[1];
   expect(guard).toBe("${{ vars.DEV_DB_REARMED_AT }}");
   expect(workflow).not.toContain("inputs.rearm_at");
-  expect(workflow).toContain(
-    'if [[ "$DEPLOY_ENV" == dev && "${DEV_MIGRATION_REARMED:-false}" == true &&',
+  const fenceScript = readFileSync(
+    join(root, "scripts", "deploy", "dev-apply-fence.cjs"),
+    "utf8",
   );
+  expect(fenceScript).toContain("DEV_MIGRATION_REPAIR === '1'");
+  expect(fenceScript).toContain("repair-dev-failed-migration.cjs");
   expect(
     readFileSync(
       join(root, "scripts", "deploy", "repair-dev-failed-migration.cjs"),

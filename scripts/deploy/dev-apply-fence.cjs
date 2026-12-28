@@ -23,9 +23,11 @@ async function acquireFence(db) {
       to_regclass('cron.job') IS NOT NULL AS cron,
       to_regclass('public.cron_config') IS NOT NULL AS workers`);
   if (!state.acquired) throw new Error('apply busy');
-  if (!state.cron && !state.workers) {
+  // Without pg_cron there are no scheduled jobs to fence. Leave any shared
+  // worker setting untouched because no recovery scheduler exists to restore it.
+  if (!state.cron) {
     await db.query('COMMIT');
-    return { count: 0, wake: false };
+    return { count: 0, wake: false, restore: null };
   }
   const { rows } = await db.query(`SELECT jobid, starts_with(jobname, '${recoveryPrefix}') AS recovery
     FROM cron.job WHERE ${owned} AND active ORDER BY jobid`);
@@ -99,7 +101,7 @@ async function restore(db, fence) {
   await db.query(`SELECT pg_advisory_unlock(${fenceKey})`);
 }
 
-async function withFence(db, push, report) {
+async function withFence(db, push, report, prepare = null, waitIdle = waitForCronJobsIdle) {
   let stage = 'pause';
   let fence;
   const controller = new AbortController();
@@ -112,7 +114,7 @@ async function withFence(db, push, report) {
     fence = await acquireFence(db);
     report(`Paused ${fence.count} scheduled jobs. Outbound wake ${fence.wake ? 'paused' : 'unchanged'}.`);
     stage = 'drain';
-    await waitForCronJobsIdle(db);
+    await waitIdle(db);
     if (fence.restore) {
       const { rows: [state] } = await db.query(`SELECT
         EXISTS (SELECT FROM cron.job WHERE ${owned} AND active AND jobname IS DISTINCT FROM $1) AS running,
@@ -125,6 +127,11 @@ async function withFence(db, push, report) {
       }
     }
     controller.signal.throwIfAborted();
+    if (prepare) {
+      stage = 'repair';
+      await prepare();
+      controller.signal.throwIfAborted();
+    }
     stage = 'push';
     const status = await observe(db, push, report, controller);
     report(`Migration push exited with status ${status}.`);
@@ -148,12 +155,12 @@ async function withFence(db, push, report) {
   }
 }
 
-function pushOnce(cli, url, password, signal) {
+function pushOnce(cli, url, password, signal, spawnProcess = spawn) {
   // The pinned CLI ignores PGOPTIONS. Supply only non-secret connection settings in argv.
   url.password = '';
   url.searchParams.set('options', '-c lock_timeout=' + LOCK_TIMEOUT);
   return new Promise((resolve, reject) => {
-    const child = spawn(cli, ['db', 'push', '--db-url', url.href, '--yes'], {
+    const child = spawnProcess(cli, ['db', 'push', '--db-url', url.href, '--yes'], {
       env: { ...process.env, PGPASSWORD: password }, stdio: 'inherit',
     });
     const cancel = () => child.kill('SIGTERM');
@@ -182,7 +189,10 @@ async function main() {
     report('Could not connect to the linked database. Push did not start.');
     throw error;
   }
-  return withFence(db, signal => pushOnce(process.argv[2], url, password, signal), report);
+  const prepare = process.env.DEV_MIGRATION_REPAIR === '1'
+    ? async () => require('./repair-dev-failed-migration.cjs').repairWithClient(db)
+    : null;
+  return withFence(db, signal => pushOnce(process.argv[2], url, password, signal), report, prepare);
 }
 
 if (require.main === module) {
