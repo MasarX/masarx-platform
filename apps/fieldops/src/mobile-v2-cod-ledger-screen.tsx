@@ -264,14 +264,13 @@ export function MobileV2CodLedgerScreen(
       );
     });
 
-  const renderStop = React.useCallback(
-    ({ item: s }: { item: MobileV2CodLedgerStop }) => {
-      const isPaid = s.state === "paid";
-      const stopCurrency = s.currency === undefined ? currency : s.currency;
-      const seq = formatMobileV2Amount(s.seq, displayLocale, {
-        useGrouping: false,
-      });
-      return (
+  const renderStop = ({ item: s }: { item: MobileV2CodLedgerStop }) => {
+    const isPaid = s.state === "paid";
+    const stopCurrency = s.currency === undefined ? currency : s.currency;
+    const seq = formatMobileV2Amount(s.seq, displayLocale, {
+      useGrouping: false,
+    });
+    return (
         <AkRow
           theme={theme}
           dir={direction}
@@ -309,19 +308,8 @@ export function MobileV2CodLedgerScreen(
             </FxCol>
           }
         />
-      );
-    },
-    [
-      copy,
-      currency,
-      direction,
-      displayLocale,
-      strings.eor.cashUnassigned,
-      text.sub,
-      text.value,
-      theme,
-    ],
-  );
+    );
+  };
 
   return (
     <View style={[{ flex: 1, backgroundColor: theme.bg }, props.style]}>
