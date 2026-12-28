@@ -28,7 +28,7 @@ export async function parseBoundedCsv(
   input: File | ArrayBuffer,
   options: BoundedCsvParseOptions = {},
 ): Promise<string[][]> {
-  const { signal, onProgress, yieldEveryBytes = 256 * 1024 } = options;
+  const { signal, onProgress, yieldEveryBytes } = options;
   const checkCancelled = () => {
     if (signal?.aborted) throw new DOMException("File parsing cancelled.", "AbortError");
   };
@@ -45,7 +45,6 @@ export async function parseBoundedCsv(
       checkCancelled();
       const { value, done } = await reader.read();
       if (value) { total += value.byteLength; if (total > TABULAR_LIMITS.fileBytes) throw new Error("fileSize"); chunks.push(value); }
-      onProgress?.({ bytesRead: total, totalBytes: input.size });
       if (done) break;
     }
     const bytes = new Uint8Array(total);
@@ -101,19 +100,20 @@ export async function parseBoundedCsv(
     }
   };
   const bytes = new Uint8Array(buffer);
-  const chunkSize = 64 * 1024;
+  const yieldBudget = yieldEveryBytes && Number.isFinite(yieldEveryBytes) && yieldEveryBytes >= 1
+    ? Math.floor(yieldEveryBytes)
+    : 256 * 1024;
   let bytesRead = 0;
-  let bytesSinceYield = 0;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    checkCancelled();
-    consume(decoder.decode(bytes.subarray(offset, offset + chunkSize), { stream: offset + chunkSize < bytes.length }));
-    bytesRead = Math.min(bytes.length, offset + chunkSize);
-    bytesSinceYield += Math.min(chunkSize, bytes.length - offset);
-    onProgress?.({ bytesRead, totalBytes });
-    if (bytesSinceYield >= Math.max(1, yieldEveryBytes) && bytesRead < bytes.length) {
-      bytesSinceYield = 0;
-      await yieldToEventLoop();
+  while (bytesRead < totalBytes) {
+    const nextYield = Math.min(totalBytes, bytesRead + yieldBudget);
+    while (bytesRead < nextYield) {
+      checkCancelled();
+      const end = Math.min(nextYield, bytesRead + 64 * 1024);
+      consume(decoder.decode(bytes.subarray(bytesRead, end), { stream: end < totalBytes }));
+      bytesRead = end;
+      onProgress?.({ bytesRead, totalBytes });
     }
+    if (bytesRead < totalBytes) await yieldToEventLoop();
   }
   checkCancelled();
   consume(decoder.decode());

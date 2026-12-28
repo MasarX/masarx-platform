@@ -52,9 +52,7 @@ export function useTableSelection({
   const allSelected =
     selectionEnabled &&
     rowIds.length > 0 &&
-    // Row IDs are unique and reconciliation removes IDs outside the current query page.
-    // Comparing cardinalities keeps select-all state constant-time for large pages.
-    selectedIds.size === rowIds.length;
+    selectedIdList.length === rowIds.length;
 
   React.useEffect(() => {
     if (!selectionEnabled) return;

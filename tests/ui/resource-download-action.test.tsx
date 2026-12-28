@@ -100,6 +100,12 @@ test("chunkLabelSelection preserves order for 100k synthetic labels", () => {
   expect(batches.at(-1)).toEqual(ids.slice(-500));
 });
 
+test("invalid batch limits still make bounded forward progress", () => {
+  for (const limit of [0.5, 0, -1, NaN, Infinity]) {
+    expect(chunkLabelSelection(["1", "2"], limit)).toEqual([["1"], ["2"]]);
+  }
+});
+
 test("download action enables when selection is within batch", () => {
   renderWithToast(
     <ResourceDownloadAction
@@ -178,9 +184,36 @@ test("large label downloads issue bounded requests in order", async () => {
     const button = screen.getByRole("button", { name: "Download selected labels" });
     expect(button).toHaveTextContent("Download labels (3)");
     await userEvent.click(button);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(downloadTrustedFile).toHaveBeenCalledTimes(3);
     const ids = fetchMock.mock.calls.map(([href]) => new URL(href, window.location.origin).searchParams.get("ids"));
     expect(ids).toEqual(["1", "2", "3"]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test.each([
+  ["unsafe URL", { urls: ["javascript:alert(1)"] }],
+  ["empty result", { urls: [] }],
+] as const)("a batch with %s retains its own request ID and prevents all activation", async (_, payload) => {
+  const originalFetch = global.fetch;
+  const response = (id: string, body: unknown) => ({
+    ok: true, headers: { get: () => id }, json: async () => body,
+  });
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(response("first", { urls: ["/download/one"] }))
+    .mockResolvedValueOnce(response("second", payload))
+    .mockResolvedValueOnce(response("third", { urls: ["/download/three"] }));
+  global.fetch = fetchMock;
+  try {
+    renderWithToast(<ResourceDownloadAction resourceKey="shipments" downloadBasePath="/api/resource-download"
+      selectedIds={["1", "2", "3"]} maxBatch={1} />);
+    await userEvent.click(screen.getByRole("button", { name: "Download selected labels" }));
+    await waitFor(() => expect(document.querySelector('[data-tone="error"]')).toHaveTextContent("requestId=second"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(downloadTrustedFile).not.toHaveBeenCalled();
   } finally {
     global.fetch = originalFetch;
   }
