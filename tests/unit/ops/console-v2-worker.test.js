@@ -1194,7 +1194,7 @@ test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed du
       if (scenario === 'failed list') failedListResponse.resolve({ ok: () => false, status: () => 504 });
     },
   }));
-  jest.replaceProperty(process, 'env', { ...process.env, ...env, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
+  jest.replaceProperty(process, 'env', { ...process.env, ...env, CI_EXPECTED_SHA: env.GITHUB_SHA, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
     DEV_SWEEP_JOURNEY_PASSWORDS: randomUUID() });
   const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
   const operations = [];

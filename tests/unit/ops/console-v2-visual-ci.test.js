@@ -239,7 +239,7 @@ test('regenerates candidates for Design review only on manual main dispatches', 
 });
 
 test('treats a base selector without the visual gate as selecting the comparison', () => {
-  const selectorOutput = 'unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false\\n';
+  const selectorOutput = 'unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false\\ndatabase=false\\n';
   const stubs = [
     "git() { case \"$1\" in rev-parse) echo " + 'a'.repeat(40) + " ;; ls-tree) printf '100644 blob x\\tf\\n' ;; show) echo stub ;; esac; }",
     'node() { printf "$SELECTOR_OUT"; }',
@@ -255,7 +255,7 @@ test('treats a base selector without the visual gate as selecting the comparison
       });
       return { status: result.status, output: fs.readFileSync(output, 'utf8') };
     };
-    expect(select('')).toEqual({ status: 0, output: selectorOutput.replaceAll('\\n', '\n') + 'console_v2_visual=true\n' });
+    expect(select('')).toEqual({ status: 0, output: selectorOutput.replaceAll('\\n', '\n') });
     expect(select('console_v2_visual=false\\n').output).toContain('console_v2_visual=false\n');
     expect(select('console_v2_visual=false\\nconsole_v2_visual=true\\n').status).not.toBe(0);
 

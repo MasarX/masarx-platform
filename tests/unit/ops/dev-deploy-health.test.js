@@ -108,7 +108,15 @@ test('keeps deploy workflow permissions read-only', () => {
   expect(deploy.permissions).toEqual({ contents: 'read' });
   expect(Object.fromEntries(Object.entries(deploy.jobs)
     .filter(([, job]) => job.permissions).map(([name, job]) => [name, job.permissions])))
-    .toEqual({ database: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' } });
+    .toEqual({
+      database: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
+      console: { actions: 'read', contents: 'read' },
+      'console-v2': { actions: 'read', contents: 'read' },
+      'console-v2-stg': { actions: 'read', contents: 'read' },
+      portal: { actions: 'read', contents: 'read' },
+      landing: { actions: 'read', contents: 'read' },
+      'landing-stg': { actions: 'read', contents: 'read' },
+    });
 });
 
 test('accepts a main page after a same-origin redirect and an API health response with status 200', async () => {

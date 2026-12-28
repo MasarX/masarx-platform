@@ -146,7 +146,7 @@ test('selects only the UI job for changes under tests/preview-sweep/', () => {
 test('requires full CI and an installed workspace for preview capture', () => {
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/public-ci.yml'), 'utf8'));
   const { env, steps } = jobs.ui;
-  expect(env.FULL_CI).toBe(jobs['ci-gate'].env.DATABASE_REQUESTED);
+  expect(env.FULL_CI).toBe(jobs['ci-gate'].env.FULL_CI_REQUESTED);
   expect(steps.find(step => step.id === 'chromium').if)
     .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
   expect(steps.find(step => step.id === 'preview-sweep').if)

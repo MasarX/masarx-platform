@@ -611,7 +611,7 @@ describe('public CI workflow contract', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-context-'));
     const output = path.join(cwd, 'output');
     const env = {
-      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: '1/2',
+      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), CI_EXPECTED_SHA: key === 'GITHUB_SHA' ? value : 'a'.repeat(40), JEST_SHARD: '1/2',
       UI_REQUESTED: 'true', GITHUB_OUTPUT: output, [key]: value,
     };
     const context = { run: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA };
