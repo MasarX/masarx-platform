@@ -3,115 +3,363 @@ BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
 
-SELECT plan(11);
+SELECT plan(38);
+
+CREATE TEMP TABLE cursor_test_ids AS
+SELECT
+  gen_random_uuid() AS org_a,
+  gen_random_uuid() AS org_b,
+  gen_random_uuid() AS actor_a,
+  gen_random_uuid() AS actor_b;
 
 DO $caller$
-DECLARE v_org UUID := gen_random_uuid(); v_actor UUID := gen_random_uuid();
+DECLARE
+  v_org_a UUID;
+  v_org_b UUID;
+  v_actor_a UUID;
+  v_actor_b UUID;
 BEGIN
-  INSERT INTO public.organizations(id,name,slug,billing_status)
-    VALUES(v_org,'UI cursor fixture caller','ui-cursor-fixture-'||v_org,'active');
-  INSERT INTO public.users(id,organization_id,email,full_name,user_type,status,access_scope_type,access_scope_id)
-    VALUES(v_actor,v_org,v_actor||'@example.test','UI cursor fixture caller','ops_admin','active','tenant',NULL);
-  PERFORM set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',v_actor)::text,TRUE);
-  PERFORM set_config('request.jwt.claim.sub',v_actor::text,TRUE);
-  PERFORM set_config('request.jwt.claim.role','authenticated',TRUE);
+  SELECT org_a, org_b, actor_a, actor_b
+    INTO v_org_a, v_org_b, v_actor_a, v_actor_b
+    FROM cursor_test_ids;
+
+  INSERT INTO public.organizations(id, name, slug, billing_status) VALUES
+    (v_org_a, 'UI cursor fixture tenant A', 'ui-cursor-a-' || v_org_a, 'active'),
+    (v_org_b, 'UI cursor fixture tenant B', 'ui-cursor-b-' || v_org_b, 'active');
+
+  INSERT INTO public.users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id) VALUES
+    (v_actor_a, v_org_a, v_actor_a || '@example.test', 'UI cursor tenant A actor', 'ops_admin', 'active', 'tenant', NULL),
+    (v_actor_b, v_org_b, v_actor_b || '@example.test', 'UI cursor tenant B actor', 'ops_admin', 'active', 'tenant', NULL);
+
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_actor_a)::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', v_actor_a::text, TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
 END;
 $caller$;
 
 CREATE TABLE public.ui_test_cursor_feed (
   id UUID PRIMARY KEY,
+  organization_id UUID NOT NULL,
   created_at TIMESTAMPTZ,
   label TEXT NOT NULL
 );
 
 ALTER TABLE public.ui_test_cursor_feed ENABLE ROW LEVEL SECURITY;
 CREATE POLICY ui_test_cursor_feed_select ON public.ui_test_cursor_feed
-  FOR SELECT USING (TRUE);
+  FOR SELECT USING (organization_id = public.current_user_org_id());
 
--- Include a NULL created_at row and a timestamp tie to verify deterministic keyset ordering.
-INSERT INTO public.ui_test_cursor_feed (id, created_at, label) VALUES
-  ('00000000-0000-0000-0000-000000000005', NULL, 'row-null'),
-  ('00000000-0000-0000-0000-000000000004', '2026-12-27T12:00:00Z', 'row-tie-hi'),
-  ('00000000-0000-0000-0000-000000000003', '2026-12-27T12:00:00Z', 'row-tie-lo'),
-  ('00000000-0000-0000-0000-000000000002', '2026-12-27T11:00:00Z', 'row-older-1'),
-  ('00000000-0000-0000-0000-000000000001', '2026-12-27T10:00:00Z', 'row-older-2');
+-- Include two NULL created_at rows, a timestamp tie, and interleaved foreign-tenant rows.
+INSERT INTO public.ui_test_cursor_feed (id, organization_id, created_at, label)
+SELECT id, org_a, created_at, label
+  FROM cursor_test_ids,
+  (VALUES
+    ('00000000-0000-0000-0000-000000000006'::uuid, NULL::timestamptz, 'a-null-hi'),
+    ('00000000-0000-0000-0000-000000000005'::uuid, NULL::timestamptz, 'a-null-lo'),
+    ('00000000-0000-0000-0000-000000000004'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-hi'),
+    ('00000000-0000-0000-0000-000000000003'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'a-tie-lo'),
+    ('00000000-0000-0000-0000-000000000002'::uuid, '2026-12-27T11:00:00Z'::timestamptz, 'a-older-1'),
+    ('00000000-0000-0000-0000-000000000001'::uuid, '2026-12-27T10:00:00Z'::timestamptz, 'a-older-2')
+  ) AS rows(id, created_at, label)
+UNION ALL
+SELECT id, org_b, created_at, label
+  FROM cursor_test_ids,
+  (VALUES
+    ('00000000-0000-0000-0000-0000000000b2'::uuid, '2026-12-27T12:00:00Z'::timestamptz, 'b-secret-1'),
+    ('00000000-0000-0000-0000-0000000000b1'::uuid, '2026-12-27T10:30:00Z'::timestamptz, 'b-secret-2')
+  ) AS rows(id, created_at, label);
 
-GRANT SELECT ON public.ui_test_cursor_feed TO ui_rpc_executor;
+CREATE VIEW public.ui_test_cursor_feed_v1 WITH (security_invoker = true) AS
+SELECT id, organization_id, created_at, label
+  FROM public.ui_test_cursor_feed;
+
+CREATE VIEW public.ui_test_cursor_repeated_id_v1 WITH (security_invoker = true) AS
+SELECT f.id, f.organization_id, f.created_at, f.label, copy
+  FROM public.ui_test_cursor_feed f, generate_series(1, 2) AS copy;
+
+GRANT SELECT ON public.ui_test_cursor_feed, public.ui_test_cursor_feed_v1, public.ui_test_cursor_repeated_id_v1
+  TO ui_rpc_executor;
+
+CREATE FUNCTION pg_temp.act_as_cursor_actor(p_actor UUID) RETURNS void
+LANGUAGE plpgsql AS $actor$
+BEGIN
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', p_actor)::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', p_actor::text, TRUE);
+  PERFORM set_config('request.jwt.claim.role', 'authenticated', TRUE);
+END $actor$;
 
 CREATE FUNCTION pg_temp.ui_cursor_feed_assertions() RETURNS SETOF TEXT
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql AS $fn$
 DECLARE
+  v_org_a UUID;
+  v_org_b UUID;
+  v_actor_a UUID;
+  v_actor_b UUID;
   v_current JSONB;
   v_schema INTEGER;
   v_resources JSONB;
   v_page1 JSONB;
   v_page2 JSONB;
   v_page3 JSONB;
-  v_offset_page2 JSONB;
+  v_page4 JSONB;
+  v_offset_page JSONB;
+  v_asc1 JSONB;
+  v_asc2 JSONB;
+  v_asc3 JSONB;
+  v_asc4 JSONB;
+  v_view1 JSONB;
+  v_view2 JSONB;
+  v_rep1 JSONB;
+  v_rep_all JSONB := '[]'::jsonb;
+  v_unproj JSONB;
+  v_tenant_b_page JSONB;
+  v_cross_cursor JSONB;
+  v_off INT;
 BEGIN
+  SELECT org_a, org_b, actor_a, actor_b
+    INTO v_org_a, v_org_b, v_actor_a, v_actor_b
+    FROM cursor_test_ids;
+
   SELECT sv.value, sv.schema_version
     INTO v_current, v_schema
     FROM public.settings s
-    JOIN public.settings_versions sv ON sv.id=s.settings_version_id AND sv.scope_hash=s.scope_hash
+    JOIN public.settings_versions sv ON sv.id = s.settings_version_id AND sv.scope_hash = s.scope_hash
    WHERE s.category = 'ui_read_registry'
      AND s.scope_type = 'global'
      AND s.scope_id IS NULL;
 
   v_resources := COALESCE(v_current->'resources', '[]'::jsonb) || jsonb_build_array(
     jsonb_build_object(
-      'key','ui_test_cursor_feed',
-      'label','UI test cursor feed',
-      'relation','public.ui_test_cursor_feed',
-      'select',jsonb_build_array('id','created_at','label'),
-      'id_column','id',
-      'default_sort',jsonb_build_object('column','created_at','direction','desc'),
-      'total_strategy','exact'
+      'key', 'ui_test_cursor_feed',
+      'label', 'UI test cursor feed',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'created_at', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'created_at', 'direction', 'desc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_feed_view',
+      'label', 'UI test cursor feed view',
+      'relation', 'public.ui_test_cursor_feed_v1',
+      'select', jsonb_build_array('id', 'created_at', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'created_at', 'direction', 'desc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_repeated_id',
+      'label', 'UI test cursor repeated id view',
+      'relation', 'public.ui_test_cursor_repeated_id_v1',
+      'select', jsonb_build_array('id', 'created_at', 'label', 'copy'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'created_at', 'direction', 'desc'),
+      'total_strategy', 'exact'
+    ),
+    jsonb_build_object(
+      'key', 'ui_test_cursor_unprojected_sort',
+      'label', 'UI test cursor unprojected sort',
+      'relation', 'public.ui_test_cursor_feed',
+      'select', jsonb_build_array('id', 'label'),
+      'id_column', 'id',
+      'scope_columns', jsonb_build_object('tenant', 'organization_id'),
+      'default_sort', jsonb_build_object('column', 'created_at', 'direction', 'desc'),
+      'total_strategy', 'exact'
     )
   );
 
   v_current := jsonb_set(v_current, '{resources}', v_resources, true);
-  PERFORM public.upsert_settings_value_v1('ui_read_registry','global',NULL,v_current,v_schema,
+  PERFORM public.upsert_settings_value_v1('ui_read_registry', 'global', NULL, v_current, v_schema,
     'Rollback-only UI cursor fixture');
-  PERFORM public.upsert_settings_value_v1('ui_read_registry','tenant',public.current_user_org_id(),v_current,v_schema,
-    'Rollback-only UI cursor fixture presentation');
+  PERFORM public.upsert_settings_value_v1('ui_read_registry', 'tenant', v_org_a, v_current, v_schema,
+    'Rollback-only UI cursor fixture tenant A');
+  PERFORM public.upsert_settings_value_v1('ui_read_registry', 'tenant', v_org_b, v_current, v_schema,
+    'Rollback-only UI cursor fixture tenant B');
 
-  -- Page 1 (no cursor): returns 2 items, exact total=5, has_more=true, next_cursor populated
+  -- 1. DESC order across NULL-to-NULL, NULL-to-non-NULL, and tie boundaries + OFFSET parity
   v_page1 := public.ui_list_resource_v1(
-    'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
+    'ui_test_cursor_feed', '{}'::jsonb, 1, 0,
     jsonb_build_object('key', 'created_at', 'direction', 'desc')
   );
+  RETURN NEXT is((v_page1->>'total')::int, 6, 'DESC page 1 sees only tenant A exact total=6');
+  RETURN NEXT is(v_page1->'items'->0->>'label', 'a-null-hi', 'DESC page 1 starts with highest NULLS FIRST row');
+  RETURN NEXT ok(v_page1->'next_cursor'->'sort_value' = 'null'::jsonb, 'DESC NULL row emits explicit JSON null sort_value');
 
-  RETURN NEXT is(jsonb_array_length(v_page1->'items'), 2, 'page 1 returns requested limit');
-  RETURN NEXT is((v_page1->>'total')::int, 5, 'page 1 preserves exact total when no cursor is passed');
-  RETURN NEXT ok((v_page1->>'has_more')::boolean, 'page 1 reports has_more=true');
-  RETURN NEXT ok(jsonb_typeof(v_page1->'next_cursor') = 'object', 'page 1 emits next_cursor');
-
-  -- Page 2 via cursor: crosses tie boundary deterministically and skips COUNT(*)
   v_page2 := public.ui_list_resource_v1(
     'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
     jsonb_build_object('key', 'created_at', 'direction', 'desc', 'cursor', v_page1->'next_cursor')
   );
+  RETURN NEXT is(v_page2->>'total_strategy', 'cursor', 'DESC cursor page skips COUNT via cursor total_strategy');
+  RETURN NEXT ok(v_page2->'total' = 'null'::jsonb, 'DESC cursor page returns null total');
+  RETURN NEXT is(v_page2->'items'->0->>'label', 'a-null-lo', 'DESC NULL cursor continues to second NULL row');
+  RETURN NEXT is(v_page2->'items'->1->>'label', 'a-tie-hi', 'DESC NULL cursor transitions cleanly to non-NULL rows');
 
-  RETURN NEXT is(v_page2->>'total_strategy', 'cursor', 'cursor page uses cursor total_strategy (skips COUNT)');
-  RETURN NEXT ok(v_page2->'total' = 'null'::jsonb, 'cursor page returns null total');
-  RETURN NEXT is(v_page2->'items'->0->>'label', 'row-tie-lo', 'cursor page 2 starts at tied row deterministically');
-  RETURN NEXT is(v_page2->'items'->1->>'label', 'row-older-1', 'cursor page 2 returns second row');
+  v_cross_cursor := v_page2->'next_cursor';
 
-  -- Compare with legacy OFFSET page 2 to prove full compatibility
-  v_offset_page2 := public.ui_list_resource_v1(
-    'ui_test_cursor_feed', '{}'::jsonb, 2, 2,
-    jsonb_build_object('key', 'created_at', 'direction', 'desc')
-  );
-  RETURN NEXT is(v_page2->'items', v_offset_page2->'items', 'cursor page 2 matches legacy OFFSET page 2 items');
-
-  -- Page 3 via cursor: final page
   v_page3 := public.ui_list_resource_v1(
     'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
-    jsonb_build_object('key', 'created_at', 'direction', 'desc', 'cursor', v_page2->'next_cursor')
+    jsonb_build_object('key', 'created_at', 'direction', 'desc', 'cursor', v_cross_cursor)
   );
-  RETURN NEXT is(v_page3->'items'->0->>'label', 'row-older-2', 'cursor page 3 returns final row');
-  RETURN NEXT ok(NOT (v_page3->>'has_more')::boolean AND v_page3->'next_cursor' = 'null'::jsonb, 'final cursor page terminates cleanly');
-END $$;
+  v_offset_page := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 3,
+    jsonb_build_object('key', 'created_at', 'direction', 'desc')
+  );
+  RETURN NEXT is(v_page3->'items', v_offset_page->'items', 'DESC tie-boundary cursor page matches legacy OFFSET page');
+
+  v_page4 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'desc', 'cursor', v_page3->'next_cursor')
+  );
+  RETURN NEXT is(v_page4->'items'->0->>'label', 'a-older-2', 'DESC final cursor page returns last tenant A row');
+  RETURN NEXT ok(NOT (v_page4->>'has_more')::boolean AND v_page4->'next_cursor' = 'null'::jsonb, 'DESC final cursor page terminates cleanly');
+
+  -- 2. ASC order across tie boundary and NULLS LAST cursor transition + OFFSET parity
+  v_asc1 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc')
+  );
+  RETURN NEXT is(v_asc1->'items'->0->>'label', 'a-older-2', 'ASC page 1 starts at oldest non-NULL row');
+  RETURN NEXT is(v_asc1->'next_cursor'->>'sort_direction', 'asc', 'ASC page 1 emits asc cursor');
+
+  v_asc2 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc', 'cursor', v_asc1->'next_cursor')
+  );
+  v_offset_page := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 2,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc')
+  );
+  RETURN NEXT is(v_asc2->'items', v_offset_page->'items', 'ASC cursor page 2 matches legacy OFFSET page 2 across tie');
+
+  v_asc3 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 1, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc', 'cursor', v_asc2->'next_cursor')
+  );
+  RETURN NEXT is(v_asc3->'items'->0->>'label', 'a-null-lo', 'ASC non-NULL cursor transitions cleanly into NULLS LAST rows');
+  RETURN NEXT ok(v_asc3->'next_cursor'->'sort_value' = 'null'::jsonb, 'ASC NULLS LAST row emits explicit JSON null sort_value');
+
+  v_asc4 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc', 'cursor', v_asc3->'next_cursor')
+  );
+  RETURN NEXT is(v_asc4->'items'->0->>'label', 'a-null-hi', 'ASC NULL cursor continues to final NULL row');
+  RETURN NEXT ok(NOT (v_asc4->>'has_more')::boolean AND v_asc4->'next_cursor' = 'null'::jsonb, 'ASC final cursor page terminates cleanly');
+
+  -- 3. Security-invoker view pagination (unique ids)
+  v_view1 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed_view', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc')
+  );
+  v_view2 := public.ui_list_resource_v1(
+    'ui_test_cursor_feed_view', '{}'::jsonb, 2, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'asc', 'cursor', v_view1->'next_cursor')
+  );
+  RETURN NEXT is(v_view2->>'total_strategy', 'cursor', 'security_invoker view cursor page uses cursor strategy');
+  RETURN NEXT is(v_view2->'items', v_asc2->'items', 'security_invoker view cursor page matches table cursor page');
+
+  -- 4. View with repeated resource ids suppresses unsafe next_cursor and never skips rows
+  v_rep1 := public.ui_list_resource_v1(
+    'ui_test_cursor_repeated_id', '{}'::jsonb, 3, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'desc')
+  );
+  RETURN NEXT is(jsonb_array_length(v_rep1->'items'), 3, 'repeated-id view returns full requested page');
+  RETURN NEXT ok((v_rep1->>'has_more')::boolean, 'repeated-id view reports has_more=true');
+  RETURN NEXT ok(v_rep1->'next_cursor' = 'null'::jsonb, 'repeated-id view suppresses next_cursor instead of skipping rows');
+  FOR v_off IN 0..9 BY 3 LOOP
+    v_rep_all := v_rep_all || (
+      public.ui_list_resource_v1(
+        'ui_test_cursor_repeated_id', '{}'::jsonb, 3, v_off,
+        jsonb_build_object('key', 'created_at', 'direction', 'desc')
+      )->'items'
+    );
+  END LOOP;
+  RETURN NEXT is(jsonb_array_length(v_rep_all), 12, 'repeated-id view OFFSET fallback reads all 12 rows without skipping');
+
+  -- 5. Unprojected default_sort column stays backward compatible without emitting bogus cursor
+  v_unproj := public.ui_list_resource_v1('ui_test_cursor_unprojected_sort', '{}'::jsonb, 2, 0, NULL);
+  RETURN NEXT is(jsonb_array_length(v_unproj->'items'), 2, 'unprojected default_sort preserves legacy non-cursor page read');
+  RETURN NEXT ok(v_unproj->'next_cursor' = 'null'::jsonb, 'unprojected default_sort suppresses next_cursor instead of emitting null sort_value');
+
+  -- 6. Tenant isolation with cross-tenant cursor
+  PERFORM pg_temp.act_as_cursor_actor(v_actor_b);
+  v_tenant_b_page := public.ui_list_resource_v1(
+    'ui_test_cursor_feed', '{}'::jsonb, 10, 0,
+    jsonb_build_object('key', 'created_at', 'direction', 'desc', 'cursor', v_cross_cursor)
+  );
+  RETURN NEXT is(jsonb_array_length(v_tenant_b_page->'items'), 1, 'tenant B with tenant A cursor sees only tenant B rows after boundary');
+  RETURN NEXT is(v_tenant_b_page->'items'->0->>'label', 'b-secret-2', 'tenant B cursor read never leaks tenant A rows');
+  PERFORM pg_temp.act_as_cursor_actor(v_actor_a);
+
+  -- 7. Fail-closed rejection paths
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":"not-an-object"}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor must be a json object',
+    'rejects non-object cursor token'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"created_at","sort_direction":"desc","id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor requires sort_value',
+    'rejects cursor missing sort_value'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"created_at","sort_direction":"desc","sort_value":{"nested":1},"id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor sort_value must be scalar or null',
+    'rejects cursor with non-scalar sort_value'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"created_at","sort_direction":"desc","sort_value":null,"id":"   "}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor requires id',
+    'rejects cursor with blank id'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"label","sort_direction":"desc","sort_value":"x","id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor sort_key mismatch',
+    'rejects cursor with mismatched sort_key'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"created_at","sort_direction":"asc","sort_value":null,"id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor sort_direction mismatch',
+    'rejects cursor with mismatched sort_direction'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","cursor":{"sort_key":"created_at","sort_direction":"desc","sort_value":null,"id":"00000000-0000-0000-0000-000000000004","extra":true}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor contains unsupported keys',
+    'rejects cursor with unexpected extra keys'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"created_at","direction":"desc","group_key":"label","cursor":{"sort_key":"created_at","sort_direction":"desc","sort_value":null,"id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor pagination is not supported with group_key',
+    'rejects cursor combined with group_key'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"organization_id","direction":"desc","cursor":{"sort_key":"organization_id","sort_direction":"desc","sort_value":"00000000-0000-0000-0000-000000000004","id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor pagination requires projected sort column organization_id',
+    'rejects cursor targeting unprojected p_sort.key'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_unprojected_sort', '{}'::jsonb, 2, 0, '{"cursor":{"sort_key":"created_at","sort_direction":"desc","sort_value":null,"id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor pagination requires projected sort column created_at',
+    'rejects cursor when default_sort column is absent from projection'
+  );
+  RETURN NEXT throws_ok(
+    $q$SELECT public.ui_list_resource_v1('ui_test_cursor_feed', '{}'::jsonb, 2, 0, '{"key":"id","direction":"desc","cursor":{"sort_key":"id","sort_direction":"desc","sort_value":null,"id":"00000000-0000-0000-0000-000000000004"}}'::jsonb)$q$,
+    'P0001',
+    'ui_list_resource_v1 cursor sort_value must match id when sorting by id',
+    'rejects cursor with mismatched null sort_value when sorting by id'
+  );
+END $fn$;
 
 SELECT * FROM pg_temp.ui_cursor_feed_assertions();
 
