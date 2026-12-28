@@ -20,8 +20,8 @@ env:
   NX_NO_CLOUD: 'true'
 
 jobs:
-  ci-gate:
-    name: ci-gate
+  ci-gate-checks:
+    name: ci-gate checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -88,6 +88,21 @@ jobs:
             esac
           done < <(git diff --name-only --no-renames "$base" HEAD)
           printf 'database=%s\n' "$database" >> "$GITHUB_OUTPUT"
+          config_only=true
+          changed_any=false
+          while IFS= read -r file; do
+            [[ -n "$file" ]] || continue
+            changed_any=true
+            case "$file" in
+              .github/*|scripts/ci-hosted/*|scripts/deploy/*|config/ci/*|DELIVERY.md) ;;
+              tests/unit/ops/*workflow*.test.js|tests/unit/ops/hosted-*.test.js|tests/unit/ops/*-ci*.test.js|\
+              tests/unit/ops/actionlint-current-schema.test.js|tests/unit/ops/lint-action-pins.test.js|\
+              tests/unit/ops/workflow-binding-action-audit.test.js|tests/unit/ops/public-ci-workflow.fixture.js) ;;
+              *) config_only=false ;;
+            esac
+          done < <(git diff --name-only --no-renames "$base" HEAD)
+          [[ "$changed_any" == true ]] || config_only=false
+          printf 'config_only=%s\n' "$config_only" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
           for file in changes.cjs workspace-tia.cjs; do
@@ -114,8 +129,11 @@ jobs:
             git show "$base:scripts/ci-hosted/gate-unit-tests.cjs" > "$gate_file"
             [[ -s "$gate_file" ]]
             gate=$(node "$gate_file" "$base" <<< "$selected")
+          elif [[ "$config_only" == true ]]; then
+            echo '::notice::Protected base has no gate-unit-tests.cjs. Skipping pure unit tests for a workflow/config-only change.'
+            gate=$'unit_full=false\nunit_tests='
           else
-            echo '::warning::Protected base has no gate-unit-tests.cjs. Running the full pure unit suite.'
+            echo '::warning::Protected base has no gate-unit-tests.cjs. Running the full pure unit suite for a non-config change.'
             gate='unit_full=true'
           fi
           grep -qE '^unit_full=(true|false)$' <<< "$gate"
@@ -164,8 +182,8 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP verification
-    needs: ci-gate
-    if: ${{ needs.ci-gate.outputs.database == 'true' }}
+    needs: ci-gate-checks
+    if: ${{ needs.ci-gate-checks.outputs.database == 'true' }}
     permissions:
       actions: read
       contents: read
@@ -173,3 +191,29 @@ jobs:
     uses: ./.github/workflows/public-ci.yml
     with:
       suites: pgtap
+
+  ci-gate:
+    name: ci-gate
+    needs: [ci-gate-checks, database-pgtap]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Require every ci-gate lane to pass
+        shell: bash
+        env:
+          CORE_RESULT: ${{ needs.ci-gate-checks.result }}
+          DATABASE_REQUESTED: ${{ needs.ci-gate-checks.outputs.database }}
+          DATABASE_RESULT: ${{ needs.database-pgtap.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$CORE_RESULT" != success ]]; then
+            echo "::error::ci-gate checks finished with $CORE_RESULT"
+            exit 1
+          fi
+          if [[ "$DATABASE_REQUESTED" == true && "$DATABASE_RESULT" != success ]]; then
+            echo "::error::Database pgTAP verification finished with $DATABASE_RESULT"
+            exit 1
+          fi

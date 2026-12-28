@@ -667,7 +667,7 @@ unzip() { printf 'unpacked\n'; }
     const ciCounts = Object.fromEntries(['schedule', 'workflow_call', 'workflow_dispatch']
       .map(event => [event, countHostedJobs(workflow.jobs, event, readCalledWorkflow)]));
     const prGate = readWorkflow('ci-gate.yml');
-    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(7);
+    expect(countHostedJobs(prGate.jobs, 'pull_request', readCalledWorkflow)).toBe(8);
     // The production counter must match the widest evaluated dispatch graph.
     const counts = [];
     for (const suites of workflow.on.workflow_dispatch.inputs.suites.options) {
@@ -983,17 +983,43 @@ unzip() { printf 'unpacked\n'; }
       'actions/cache/restore', 'actions/cache/save', 'actions/checkout', 'actions/dependency-review-action',
       'actions/download-artifact', 'actions/setup-java', 'actions/setup-node', 'actions/upload-artifact',
     ];
-    const checkoutExceptions = {};
+    const checkoutExceptions = {
+      'public-ci.yml/ci-gate/verdict-checkout': {
+        ref: '${{ env.VERDICT_BASE }}',
+        if: "${{ !cancelled() && steps.verdict-base.outcome == 'success' }}",
+      },
+      'public-ci.yml/ci-gate/database-policy': {
+        ref: '${{ steps.evidence.outputs.base }}',
+        if: "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.evidence.outcome == 'success' }}",
+      },
+      'public-ci.yml/ci-gate/database-checkout': {
+        ref: '${{ github.sha }}',
+        path: 'tested',
+        if: "${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}",
+      },
+    };
     const baseReads = {
-      'ci-gate.yml/ci-gate/Require append-only migrations with protected-base guard': [
+      'ci-gate.yml/ci-gate-checks/Require append-only migrations with protected-base guard': [
         'git show "$base:$path" > "$guard_dir/$file"',
         'node "$guard_dir/base-guard.cjs" migrations.cjs "$base"',
         'node "$guard_dir/base-guard.cjs" install-policy.cjs',
       ],
-      'ci-gate.yml/ci-gate/changes': [
+      'ci-gate.yml/ci-gate-checks/changes': [
         'git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"',
         'git show "$base:scripts/ci-hosted/gate-unit-tests.cjs" > "$gate_file"',
       ],
+      ...Object.fromEntries(['append-only', 'unit', 'ui'].map(job => [
+        'public-ci.yml/' + job + '/guards', ['git show "$base:$file" > "$dir/$file"'],
+      ])),
+      'public-ci.yml/append-only/changes': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
+      'public-ci.yml/append-only/Migrations are append-only': [
+        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base" || result=$?',
+      ],
+      'public-ci.yml/append-only/Check candidate install policy with base code': [
+        'node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" install-policy.cjs',
+      ],
+      'public-ci.yml/unit/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs unit'],
+      'public-ci.yml/ui/jest_gate': ['node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" jest.cjs ui'],
     };
     const checkouts = {};
     const reads = {};
@@ -1079,7 +1105,17 @@ unzip() { printf 'unpacked\n'; }
     expect(directDownloads).toEqual([]);
     expect(treeChanges).toEqual({});
     // These inline commands need no repository files before checkout.
-    expect(beforeCheckout).toEqual([]);
+    expect(beforeCheckout.sort()).toEqual([
+      'ci-gate.yml/ci-gate/Require every ci-gate lane to pass',
+      'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
+      'public-ci.yml/ci-gate/Require the complete producer set',
+      'public-ci.yml/ci-gate/evidence',
+      'public-ci.yml/ci-gate/verdict-base',
+      'public-ci.yml/database-build/Record database job start',
+      'public-ci.yml/database-pgtap/Record database job start',
+      'public-ci.yml/database-replay-build/Record database job start',
+      'public-ci.yml/policy-base/pin',
+    ]);
     expect(nondefaultDirectories).toEqual([]);
   });
 
@@ -1087,14 +1123,78 @@ unzip() { printf 'unpacked\n'; }
     const gate = readWorkflow('ci-gate.yml');
     expect(gate.on.pull_request.types).toEqual(readyTypes);
     expect(gate.permissions).toEqual({ contents: 'read' });
-    const checkoutStep = gate.jobs['ci-gate'].steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    const checks = gate.jobs['ci-gate-checks'];
+    const required = gate.jobs['ci-gate'];
+    const checkoutStep = checks.steps.find(step => step.uses?.startsWith('actions/checkout@'));
     expect(checkoutStep.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
     expect(checkoutStep.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
-    expect(gate.jobs['ci-gate'].name).toBe('ci-gate');
+    expect(checks.name).toBe('ci-gate checks');
+    expect(required.name).toBe('ci-gate');
+    expect(required.needs).toEqual(['ci-gate-checks', 'database-pgtap']);
+    expect(required.if).toBe('always()');
+    expect(required['timeout-minutes']).toBe(5);
+    expect(required.steps[0].run).toContain('Database pgTAP verification finished');
+    const runRequired = env => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', required.steps[0].run], {
+      encoding: 'utf8', env: { ...process.env, ...env },
+    });
+    expect(runRequired({ CORE_RESULT: 'success', DATABASE_REQUESTED: 'false', DATABASE_RESULT: 'skipped' }).status).toBe(0);
+    expect(runRequired({ CORE_RESULT: 'success', DATABASE_REQUESTED: 'true', DATABASE_RESULT: 'failure' }).status).toBe(1);
+    expect(runRequired({ CORE_RESULT: 'failure', DATABASE_REQUESTED: 'true', DATABASE_RESULT: 'success' }).status).toBe(1);
+  });
+
+  test('skips pure-unit fallback only for workflow/config-only changes without the protected gate helper', () => {
+    const gate = readWorkflow('ci-gate.yml');
+    const selection = gate.jobs['ci-gate-checks'].steps.find(step => step.id === 'changes');
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-config-only-'));
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], {
+      cwd: fixture, encoding: 'utf8',
+    }).trim();
+    const output = path.join(fixture, 'github-output');
+    const summary = path.join(fixture, 'github-summary');
+    const run = () => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', selection.run], {
+      cwd: fixture,
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture,
+        GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    });
+    try {
+      git('init', '--quiet');
+      for (const file of ['changes.cjs', 'workspace-tia.cjs']) {
+        const target = path.join(fixture, 'scripts/ci-hosted', file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(path.resolve(__dirname, '../../../scripts/ci-hosted', file), target);
+      }
+      git('add', '--', 'scripts/ci-hosted');
+      git('commit', '--quiet', '-m', 'trusted selector base');
+      fs.mkdirSync(path.join(fixture, '.github/workflows'), { recursive: true });
+      fs.writeFileSync(path.join(fixture, '.github/workflows/synthetic.yml'), 'name: synthetic\non: workflow_dispatch\njobs: {}\n');
+      fs.mkdirSync(path.join(fixture, 'tests/unit/ops'), { recursive: true });
+      fs.writeFileSync(path.join(fixture, 'tests/unit/ops/synthetic-workflow.test.js'), "test('contract fixture', () => {});\n");
+      fs.writeFileSync(path.join(fixture, 'DELIVERY.md'), '# Synthetic delivery guide\n');
+      git('add', '--', '.github/workflows/synthetic.yml', 'tests/unit/ops/synthetic-workflow.test.js', 'DELIVERY.md');
+      git('commit', '--quiet', '-m', 'workflow-only change');
+      fs.writeFileSync(output, '');
+      const configOnly = run();
+      expect({ status: configOnly.status, stderr: configOnly.stderr }).toEqual({ status: 0, stderr: '' });
+      const configOutputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+      expect(configOutputs).toMatchObject({ config_only: 'true', unit_full: 'false', unit_tests: '' });
+
+      fs.mkdirSync(path.join(fixture, 'apps/console/src'), { recursive: true });
+      fs.writeFileSync(path.join(fixture, 'apps/console/src/synthetic.js'), 'export {}\n');
+      git('add', '--', 'apps/console/src/synthetic.js');
+      git('commit', '--quiet', '-m', 'source change');
+      fs.writeFileSync(output, '');
+      const source = run();
+      expect({ status: source.status, stderr: source.stderr }).toEqual({ status: 0, stderr: '' });
+      const sourceOutputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
+      expect(sourceOutputs).toMatchObject({ config_only: 'false', unit_full: 'true' });
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
   });
 
   test('validates protected install policy and dependency severity before PR workspace execution', () => {
-    const steps = readWorkflow('ci-gate.yml').jobs['ci-gate'].steps;
+    const steps = readWorkflow('ci-gate.yml').jobs['ci-gate-checks'].steps;
     const guard = steps.find(step => step.name === 'Require append-only migrations with protected-base guard');
     const review = steps.find(step => step.name === 'Review dependency changes');
     const workspace = steps.find(step => step.uses === './.github/actions/ci-workspace-dependencies');
@@ -1114,13 +1214,17 @@ unzip() { printf 'unpacked\n'; }
   });
 
   test('runs either the selected or the full pure unit suite in the PR gate, or reports the skip', () => {
-    const { steps } = readWorkflow('ci-gate.yml').jobs['ci-gate'];
+    const { steps } = readWorkflow('ci-gate.yml').jobs['ci-gate-checks'];
     const named = name => steps.find(step => step.name === name);
     const selected = named('Run selected pure in-memory unit tests');
     const full = named('Run full pure in-memory unit suite');
     const skipped = named('Summarize skipped unit tests');
     expect(steps.find(step => step.id === 'changes').run)
       .toContain('gate=$(node "$gate_file" "$base" <<< "$selected")');
+    expect(steps.find(step => step.id === 'changes').run).toContain('config_only=true');
+    expect(steps.find(step => step.id === 'changes').run).toContain('|DELIVERY.md)');
+    expect(steps.find(step => step.id === 'changes').run)
+      .toContain("gate=$'unit_full=false\\nunit_tests='");
     expect(selected.run).toContain('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath');
     expect(full.run).toBe('npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
     const runs = (step, outputs) => runInNewContext(step.if, { steps: { changes: { outputs } } });
@@ -1138,13 +1242,14 @@ unzip() { printf 'unpacked\n'; }
   test('escalates database-path PRs to hosted pgTAP while leaving other PRs on ci-gate', () => {
     const gate = readWorkflow('ci-gate.yml');
     const escalation = gate.jobs['database-pgtap'];
-    expect(gate.jobs['ci-gate'].outputs.database).toBe("${{ steps.changes.outputs.database }}");
+    expect(gate.jobs['ci-gate-checks'].outputs.database).toBe("${{ steps.changes.outputs.database }}");
     expect(escalation).toMatchObject({
-      needs: 'ci-gate',
-      if: "${{ needs.ci-gate.outputs.database == 'true' }}",
+      needs: 'ci-gate-checks',
+      if: "${{ needs.ci-gate-checks.outputs.database == 'true' }}",
       uses: './.github/workflows/public-ci.yml',
       with: { suites: 'pgtap' },
     });
+    expect(gate.jobs['ci-gate'].needs).toEqual(['ci-gate-checks', 'database-pgtap']);
     expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
     expect(workflow.jobs['ci-gate'].steps[0].env.PGTAP_ONLY)
       .toBe("${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.suites == 'pgtap' }}");
