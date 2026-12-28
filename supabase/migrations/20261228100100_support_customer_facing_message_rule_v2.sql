@@ -233,7 +233,7 @@ $$;
 REVOKE ALL ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.support_message_is_customer_facing_v1(TEXT, TEXT)
   TO authenticated, service_role, ui_rpc_executor;
-GRANT EXECUTE ON FUNCTION public.invalidate_label_template_validation_v1()
+GRANT EXECUTE ON FUNCTION public.guard_workflow_run_step_freshness_v1()
   TO ui_rpc_executor;
 
 ALTER POLICY support_messages_select ON public.support_messages
@@ -312,7 +312,7 @@ ALTER POLICY support_case_events_select ON public.support_case_events
 COMMENT ON POLICY support_case_events_select ON public.support_case_events IS
   'Platform and same-tenant users read all events. Client and sender scoped users read events for cases they own, except events that record a support message whose direction or channel is not marked customer-facing.';
 
--- 20261228100000 added the label-template invalidation trigger after the previous executor
+-- 20261228100000 added the workflow-run freshness trigger after the previous executor
 -- receipt epoch. Seal that one pre-existing dependency explicitly before this
 -- migration records its own support-visibility helper.
 DO $resolver_receipt$
@@ -324,9 +324,9 @@ DECLARE
   v_live jsonb;
   v_added jsonb;
   v_removed jsonb;
-  v_invalidation jsonb := jsonb_build_object(
+  v_freshness_guard jsonb := jsonb_build_object(
     'object_kind', 'function',
-    'object_id', 'public.invalidate_label_template_validation_v1()'::regprocedure::oid,
+    'object_id', 'public.guard_workflow_run_step_freshness_v1()'::regprocedure::oid,
     'privilege', 'EXECUTE',
     'column_name', NULL
   );
@@ -369,12 +369,12 @@ BEGIN
     'predecessor_seal', v_seal,
     'plan_before', v_before,
     'plan_after', v_after,
-    'added', jsonb_build_array(v_invalidation)
+    'added', jsonb_build_array(v_freshness_guard)
   ));
   UPDATE public.marketplace_review_readback_state_v1 SET value = (
     SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
       entry->>'privilege', entry->>'column_name')
-    FROM jsonb_array_elements(value || jsonb_build_array(v_invalidation)) entry
+    FROM jsonb_array_elements(value || jsonb_build_array(v_freshness_guard)) entry
   ) WHERE key IN ('plan_before', 'plan_after');
   SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
     INTO v_digest FROM public.marketplace_review_readback_state_v1;
