@@ -868,6 +868,19 @@ DECLARE
     'public.audit_capture_row_change()'::regprocedure::oid
   ];
 BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  IF (SELECT relowner FROM pg_class WHERE oid = 'public.marketplace_review_readback_state_v1'::regclass)
+      IS DISTINCT FROM current_user::regrole::oid THEN
+    RAISE EXCEPTION 'Trusted executor receipt extension requires the existing receipt owner' USING ERRCODE = '42501';
+  END IF;
+  prior_seal := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO digest FROM public.marketplace_review_readback_state_v1;
+  IF prior_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || digest THEN
+    RAISE EXCEPTION 'Marketplace predecessor receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT prior_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT prior_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
   SELECT jsonb_agg(entry) INTO current_plan
   FROM (SELECT to_jsonb(p) AS entry FROM public.ui_rpc_executor_privilege_plan_v1() AS p
         ORDER BY p.object_kind, p.object_id, p.privilege, p.column_name) ordered;
