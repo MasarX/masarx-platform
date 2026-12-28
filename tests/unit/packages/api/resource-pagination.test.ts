@@ -92,6 +92,35 @@ describe("resource feed keyset cursor pagination", () => {
     }
   });
 
+  test("preserves JSON scalar quoting and high-precision numeric cursor strings", () => {
+    const jsonCursor: UiResourceCursor = {
+      sort_key: "metadata",
+      sort_direction: "asc",
+      sort_value: "alpha",
+      id: "row-1",
+    };
+    expect(decodeResourceCursor(encodeResourceCursor(jsonCursor))).toEqual(jsonCursor);
+
+    const exactNumeric = "9007199254740993126.12345678901234567890";
+    const numericCursor: UiResourceCursor = {
+      sort_key: "amount",
+      sort_direction: "desc",
+      sort_value: exactNumeric,
+      id: "row-2",
+    };
+    expect(decodeResourceCursor(encodeResourceCursor(numericCursor))).toEqual(numericCursor);
+
+    const legacyUnsafeToken = Buffer.from(
+      JSON.stringify({
+        sort_key: "amount",
+        sort_direction: "desc",
+        sort_value: 9007199254740993,
+        id: "row-3",
+      }).replace("9007199254740992", "9007199254740993")
+    ).toString("base64url");
+    expect(decodeResourceCursor(legacyUnsafeToken)?.sort_value).toBe("9007199254740993");
+  });
+
   test("normalizeResourceCursor fails closed on empty strings, missing sort_value, and non-finite numbers", () => {
     expect(normalizeResourceCursor(null)).toBeNull();
     expect(normalizeResourceCursor(undefined)).toBeNull();

@@ -65,6 +65,27 @@ function decodeBase64Url(token: string): string | null {
   }
 }
 
+const CURSOR_SORT_NUMBER_PATTERN =
+  /"sort_value"\s*:\s*(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)(?=\s*[,}])/;
+
+function parseCursorPayload(decoded: string): unknown {
+  const rawNumber = decoded.match(CURSOR_SORT_NUMBER_PATTERN)?.[1];
+  const parsed = JSON.parse(decoded) as unknown;
+  if (!rawNumber || !parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
+
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.sort_value !== "number") return parsed;
+
+  // JSON.parse has already rounded an unsafe number by this point. Keep the raw
+  // token as a string whenever converting it to Number would lose its digits.
+  const significantDigits = rawNumber.replace(/^[+-]/, "").replace(/[.eE+-]/g, "").replace(/^0+/, "").length;
+  const numericValue = Number(rawNumber);
+  if (!Number.isFinite(numericValue) || (Number.isInteger(numericValue) && !Number.isSafeInteger(numericValue)) || significantDigits > 15) {
+    record.sort_value = rawNumber;
+  }
+  return parsed;
+}
+
 function isValidSortValue(value: unknown): value is string | number | boolean | null {
   return (
     value === null ||
@@ -125,7 +146,7 @@ export function decodeResourceCursor(token: string): UiResourceCursor | null {
   const decoded = decodeBase64Url(token.trim());
   if (!decoded) return null;
   try {
-    return validateCursorObject(JSON.parse(decoded));
+    return validateCursorObject(parseCursorPayload(decoded));
   } catch {
     return null;
   }
