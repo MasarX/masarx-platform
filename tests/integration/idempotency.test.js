@@ -63,6 +63,43 @@ describe('Workflow start idempotency', () => {
     );
     expect(countRows[0].cnt).toBe(1);
   });
+
+  test('parallel starts with one key give each organization exactly one run of its own', async () => {
+    const { rows: [template] } = await pool.query(
+      "SELECT id FROM workflow_templates WHERE name = 'manual_review_v1' AND scope_type = 'global' LIMIT 1",
+    );
+    const organizations = [randomUUID(), randomUUID()];
+    const key = `parallel-${randomUUID()}`;
+    await withFixtureAdminContext(pool, (db) => db.query(
+      `INSERT INTO public.organizations (id, name, slug)
+       SELECT id, 'Parallel starts', 'parallel-starts-' || id FROM unnest($1::uuid[]) AS id`,
+      [organizations],
+    ));
+
+    // The organizations alternate, so starts of both meet on every connection of the pool. Between them the server starts for no
+    // organization. Each one is spelled in different ways.
+    const spellings = [[organizations[0], ` ${organizations[0].toUpperCase()} `], [organizations[1], organizations[1].toUpperCase()], ['', '  ']];
+    const starts = Array.from({ length: 24 }, (_, index) => ({ owner: index % 3, spelling: spellings[index % 3][Math.floor(index / 3) % 2] }));
+    const started = await Promise.all(starts.map(async ({ owner, spelling }) => {
+      const { rows: [{ run_id: runId }] } = await pool.query(
+        'SELECT start_workflow_run($1::uuid, $2::jsonb) AS run_id',
+        [template.id, JSON.stringify({ organization_id: spelling, idempotency_key: key })],
+      );
+      return { organizationId: organizations[owner] ?? null, runId };
+    }));
+
+    const { rows: runs } = await pool.query(
+      `SELECT r.id, r.context->>'organization_id' AS organization_id,
+              (SELECT count(*) = count(DISTINCT s.sequence_order) AND count(*) > 0
+                 FROM workflow_run_steps s WHERE s.workflow_run_id = r.id) AS steps_once
+         FROM workflow_runs r WHERE r.workflow_template_id = $1 AND r.idempotency_key = $2`,
+      [template.id, key],
+    );
+    expect(runs.map((run) => String(run.organization_id)).sort()).toEqual([...organizations, 'null'].sort());
+    expect(runs.every((run) => run.steps_once)).toBe(true);
+    const runOf = Object.fromEntries(runs.map((run) => [run.organization_id, run.id]));
+    for (const { organizationId, runId } of started) expect(runId).toBe(runOf[organizationId]);
+  });
 });
 
 async function expectReceiptWait(observer, waiter, holder) {
