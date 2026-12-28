@@ -113,7 +113,7 @@ function verifyPrPartitions(context, selector, unit, ui) {
   assert(['true', 'false'].includes(selector.unit) && ['true', 'false'].includes(selector.ui), 'Missing PR selection');
   const selection = JSON.parse(selector.partition_selection);
   assert(provenanceMatches(selection.provenance, { ...context, producer_job: 'append-only', leg: '' }), 'Invalid partition selector');
-  assert.equal(context.run_attempt, '1', 'Expected first-attempt PR evidence');
+  assert(provenanceMatches(context, context), 'Invalid gate provenance');
   assert.equal(typeof selection.vitest, 'boolean', 'Missing Vitest selection');
   const inventory = JSON.parse(unit.partition_inventory);
   assert(provenanceMatches(inventory.provenance, { ...context, producer_job: 'unit', leg: '1' }), 'Invalid partition inventory');

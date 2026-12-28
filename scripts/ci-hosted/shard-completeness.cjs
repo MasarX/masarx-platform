@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 
+const validRunAttempt = value => /^[1-9]\d*$/.test(String(value));
+
 // A GitHub Actions rerun keeps the same run ID, workflow and checkout SHA while
 // incrementing run_attempt. A producer rerun can therefore be newer than the
 // gate's pinned first-attempt context. Keep every other provenance field exact,
@@ -12,10 +14,13 @@ function provenanceMatches(actual, expected, { latestAttempt = process.env.GITHU
   const { run_attempt: actualAttempt, ...actualRest } = actual;
   const { run_attempt: expectedAttempt, ...expectedRest } = expected;
   if (!isDeepStrictEqual(actualRest, expectedRest)) return false;
-  if (!/^[1-9]\d*$/.test(String(actualAttempt)) || !/^[1-9]\d*$/.test(String(expectedAttempt))) return false;
+  if (!validRunAttempt(actualAttempt) || !validRunAttempt(expectedAttempt)) return false;
+  if (latestAttempt !== undefined && !validRunAttempt(latestAttempt)) return false;
+  if (latestAttempt !== undefined &&
+      (BigInt(expectedAttempt) > BigInt(latestAttempt) || BigInt(actualAttempt) > BigInt(latestAttempt))) return false;
   if (String(actualAttempt) === String(expectedAttempt)) return true;
-  if (!/^[1-9]\d*$/.test(String(latestAttempt))) return false;
-  return BigInt(actualAttempt) > BigInt(expectedAttempt) && BigInt(actualAttempt) <= BigInt(latestAttempt);
+  if (latestAttempt === undefined) return false;
+  return BigInt(actualAttempt) > BigInt(expectedAttempt);
 }
 
 function partitionRowsMatch(actual, expected) {
@@ -108,7 +113,12 @@ function terminalPartition(context, suite, logicalShard, files, ids) {
 // The gate owns the layout. Never count successful jobs or accept a report's
 // claimed physical job as proof of the output slot it arrived on.
 function verifyPartitions(context, suite, layout, plan, reports) {
-  assert.equal(context.run_attempt, '1', 'Invalid logical partition attempt');
+  assert(validRunAttempt(context?.run_attempt), 'Invalid logical partition attempt');
+  if (process.env.GITHUB_RUN_ATTEMPT !== undefined) {
+    assert(validRunAttempt(process.env.GITHUB_RUN_ATTEMPT) &&
+      BigInt(context.run_attempt) <= BigInt(process.env.GITHUB_RUN_ATTEMPT),
+    'Invalid logical partition attempt');
+  }
   assert(Array.isArray(plan) && plan.length && plan.length === layout.length, 'Missing or invalid partition plan');
   const expected = partitionPlan(context, suite, plan, layout);
   assert(plan.every((row, index) => partitionRowsMatch(row, expected[index])), 'Invalid logical partition plan binding');
