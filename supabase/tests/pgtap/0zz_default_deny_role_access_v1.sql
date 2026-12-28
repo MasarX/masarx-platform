@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL search_path TO public, extensions, pgtap, pg_temp;
 
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(43);
+SELECT plan(46);
 
 CREATE TEMP TABLE fixture_ids (
   label TEXT PRIMARY KEY,
@@ -203,11 +203,11 @@ WHERE c.is_mapped AND c.role_key <> 'super_admin';
 SELECT ok(
   NOT pg_temp.check_capability(
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'super_admin'),
-    'default_deny.unknown',
+    '',
     'platform',
     NULL
   ),
-  'super_admin fails closed for an unknown capability at the platform boundary'
+  'super_admin fails closed for a blank capability at the platform boundary'
 );
 
 SELECT ok(
@@ -228,6 +228,16 @@ SELECT ok(
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_b')
   ),
   'tenant ops_admin cannot resolve a capability in another organization'
+);
+
+SELECT ok(
+  NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'ops_admin'),
+    'shipments.read',
+    'platform',
+    NULL
+  ),
+  'tenant ops_admin cannot request a capability at the platform scope'
 );
 
 SELECT ok(
@@ -271,13 +281,19 @@ SELECT ok(
 );
 
 SELECT ok(
-  NOT pg_temp.check_capability(
+  pg_temp.check_capability(
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_admin'),
-    'shipments.write',
+    'shipments.create',
+    'client',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_a')
+  )
+  AND NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'client_admin'),
+    'shipments.create',
     'tenant',
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')
   ),
-  'client_admin cannot request a write capability above its client scope'
+  'client_admin''s create capability is allowed at client scope and denied at tenant scope'
 );
 
 SELECT ok(
@@ -291,13 +307,19 @@ SELECT ok(
 );
 
 SELECT ok(
-  NOT pg_temp.check_capability(
+  pg_temp.check_capability(
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
-    'shipments.write',
+    'shipments.create',
+    'sender',
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_a')
+  )
+  AND NOT pg_temp.check_capability(
+    (SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'),
+    'shipments.create',
     'tenant',
     (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')
   ),
-  'sender_user cannot request a write capability above its sender scope'
+  'sender_user''s create capability is allowed at sender scope and denied at tenant scope'
 );
 
 RESET ROLE;
@@ -319,6 +341,8 @@ SELECT is((SELECT count(*) FROM public.shipments WHERE client_id = (SELECT id FR
   'client_admin cannot read a sibling client''s shipments');
 SELECT is((SELECT count(*) FROM public.shipments WHERE organization_id = (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')), 2::bigint,
   'client_admin cannot use an upward tenant scope to read all organization shipments');
+SELECT is((SELECT count(*) FROM public.shipments WHERE organization_id = (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_b')), 0::bigint,
+  'client_admin cannot read another organization''s shipments');
 RESET ROLE;
 
 SELECT pg_temp.act((SELECT id FROM pg_temp.fixture_ids WHERE label = 'sender_user'));
@@ -329,6 +353,8 @@ SELECT is((SELECT count(*) FROM public.shipments WHERE sender_id = (SELECT id FR
   'sender_user cannot read a sibling sender''s shipments');
 SELECT is((SELECT count(*) FROM public.shipments WHERE organization_id = (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_a')), 1::bigint,
   'sender_user cannot use an upward client or tenant scope to read more shipments');
+SELECT is((SELECT count(*) FROM public.shipments WHERE organization_id = (SELECT id FROM pg_temp.fixture_ids WHERE label = 'org_b')), 0::bigint,
+  'sender_user cannot read another organization''s shipments');
 RESET ROLE;
 
 SELECT pg_temp.act((SELECT id FROM pg_temp.fixture_ids WHERE label = 'dispatcher'));
