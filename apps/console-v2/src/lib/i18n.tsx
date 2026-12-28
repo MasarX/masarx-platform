@@ -240,6 +240,10 @@ export function useI18n() {
   return ctx;
 }
 
+export function useOptionalI18n(): I18nCtx | null {
+  return useContext(Ctx);
+}
+
 /** Shared components use the active locale or the preloaded English catalog. */
 export function useT(): I18nCtx['t'] {
   return useContext(Ctx)?.t ?? englishT;

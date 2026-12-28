@@ -14,18 +14,85 @@ export interface TelemetryEvent {
   correlation_id?: string;
 }
 
+const TELEMETRY_SENSITIVE_KEY_RE =
+  /(?:pass(?:word|code)?|secret|token|api[_-]?key|authorization|cookie|jwt|private[_-]?key|signature|stack|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
+const TELEMETRY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TELEMETRY_BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=_-]+(?:\.[A-Za-z0-9_-]+)*/gi;
+const TELEMETRY_JWT_RE = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
+const TELEMETRY_EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const TELEMETRY_KV_SECRET_RE =
+  /(^|[^a-z0-9_-])((?:["']?)(?:authorization|cookie|set-cookie|x-api-key|(?:[a-z0-9]+[_-])*(?:api[_-]?key|password|secret|token|signature|private[_-]?key))["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/gi;
+
+function sanitizeTelemetryString(value: string): string {
+  if (TELEMETRY_UUID_RE.test(value.trim())) return value.trim();
+  return value
+    .replace(TELEMETRY_BEARER_RE, '$1 [redacted]')
+    .replace(TELEMETRY_KV_SECRET_RE, '$1$2[redacted]')
+    .replace(TELEMETRY_JWT_RE, '[redacted]')
+    .replace(TELEMETRY_EMAIL_RE, '[redacted]')
+    .replace(/[A-Za-z0-9+/=_-]{32,}/g, '[redacted]');
+}
+
+function isSensitiveTelemetryKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed) return false;
+  if (/^has[_-]/i.test(trimmed)) return false;
+  return TELEMETRY_SENSITIVE_KEY_RE.test(trimmed);
+}
+
+function sanitizeTelemetryValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (depth > 5) return '[truncated]';
+  if (typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'string') return sanitizeTelemetryString(value);
+  if (Array.isArray(value)) return value.map((item) => sanitizeTelemetryValue(item, depth + 1));
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k === 'stack' || k === 'component_stack') continue;
+      out[k] = isSensitiveTelemetryKey(k) ? '[redacted]' : sanitizeTelemetryValue(v, depth + 1);
+    }
+    return out;
+  }
+  return '[redacted]';
+}
+
+function extractCorrelationId(error: unknown, context?: Record<string, unknown>): string | undefined {
+  const candidates: unknown[] = [context?.correlation_id, context?.request_id];
+  if (error && typeof error === 'object') {
+    const rec = error as Record<string, unknown>;
+    candidates.push(rec.correlation_id, rec.request_id, rec.trace_id, rec.digest);
+  }
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const match = candidate.trim().match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    if (match) return match[0].toLowerCase();
+  }
+  return undefined;
+}
+
 export function reportEvent(event: TelemetryEvent) {
   try {
-    api.ui_log_event_v1?.(event, 'console-v2');
+    const sanitized: TelemetryEvent = {
+      ...event,
+      payload: (sanitizeTelemetryValue(event.payload) as Record<string, unknown>) ?? {},
+    };
+    api.ui_log_event_v1?.(sanitized, 'console-v2');
   } catch {
     // never throw from telemetry
   }
 }
 
 export function reportError(error: Error, context?: Record<string, unknown>) {
+  const correlation_id = extractCorrelationId(error, context);
   reportEvent({
     kind: 'ui.error',
-    payload: { message: error.message, stack: error.stack, ...context },
+    ...(correlation_id ? { correlation_id } : {}),
+    payload: {
+      error_name: error.name || 'Error',
+      message: error.message || 'Unexpected error',
+      ...context,
+    },
   });
 }
 

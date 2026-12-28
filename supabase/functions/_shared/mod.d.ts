@@ -25,6 +25,8 @@ export declare function recordFailureDiagnostic<T = unknown>(params: {
   write: () => PromiseLike<{ data?: T | null; error?: { code?: unknown } | null } | T>;
   recordKind: string;
   correlationId?: string | null;
+  traceId?: string | null;
+  entityIds?: Record<string, string | null | undefined> | null;
   service?: string;
   level?: "warn" | "error";
   logger?: typeof logStructured;

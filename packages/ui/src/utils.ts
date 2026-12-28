@@ -244,6 +244,7 @@ export function sanitizeUiError(message: string | null) {
       return looksLikeJwt ? "[redacted]" : match;
     }
   );
+  sanitized = sanitized.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted]");
   sanitized = sanitized.replace(/[A-Za-z0-9+/=_-]{32,}/g, "[redacted]");
   return sanitized.trim() || null;
 }
