@@ -8,7 +8,7 @@
 // minimum count in `map_policy` it says which one is missing. The cloud key is
 // `clustering.grid_px`; the workspace seed still stores `clustering.grid`.
 
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Icon } from '@/components/Icon';
@@ -160,7 +160,11 @@ export function TrackingMapModule() {
   const project = useMemo(() => (view ? projector(view, W, H) : null), [view, W, H]);
 
   const needle = search.trim().toLowerCase();
-  const liveItems = useLatestFrameValue(tracked.items);
+  const applyFirstSnapshotImmediately = useCallback(
+    (previous: TrackedShipment[], next: TrackedShipment[]) => previous.length === 0 && next.length > 0,
+    [],
+  );
+  const liveItems = useLatestFrameValue(tracked.items, applyFirstSnapshotImmediately);
   const items = liveItems;
   const matches = useMemo(
     () => items.filter((item) => !needle || matchesSearch(item, needle)).sort(urgencyOrder),

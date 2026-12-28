@@ -23,7 +23,10 @@ describe('tracking map performance pipeline', () => {
   afterEach(() => vi.useRealTimers());
 
   it('culls thousands of projected markers before grouping', () => {
-    const shipments = Array.from({ length: 10_000 }, (_, index) => plotted(index, index, index) as TrackedShipment);
+    const shipments = Array.from(
+      { length: 10_000 },
+      (_, index) => plotted(index, index, index) as TrackedShipment,
+    );
     const result = projectInViewport(shipments, (lat, lng) => ({ x: lng, y: lat }), 100, 100);
 
     expect(result.visible).toHaveLength(101);
@@ -33,7 +36,9 @@ describe('tracking map performance pipeline', () => {
   });
 
   it('clusters ten thousand synthetic markers in one linear pass', () => {
-    const markers = Array.from({ length: 10_000 }, (_, index) => plotted(index, index % 1000, Math.floor(index / 100)));
+    const markers = Array.from({ length: 10_000 }, (_, index) =>
+      plotted(index, index % 1000, Math.floor(index / 100)),
+    );
     const started = performance.now();
     const groups = groupPins(markers, { enabled: true, gridPx: 48, minCount: 2 });
     const elapsed = performance.now() - started;
@@ -48,9 +53,12 @@ describe('tracking map performance pipeline', () => {
     const first = { version: 1 };
     const second = { version: 2 };
     const third = { version: 3 };
-    const { result, rerender } = renderHook(({ value }: { value: { version: number } }) => useLatestFrameValue(value), {
-      initialProps: { value: first },
-    });
+    const { result, rerender } = renderHook(
+      ({ value }: { value: { version: number } }) => useLatestFrameValue(value),
+      {
+        initialProps: { value: first },
+      },
+    );
 
     rerender({ value: second });
     rerender({ value: third });

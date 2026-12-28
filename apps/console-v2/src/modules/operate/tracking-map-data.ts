@@ -56,12 +56,16 @@ export interface TrackedShipment {
 }
 
 /** Coalesce a burst of live query snapshots into one paint-frame update. */
-export function useLatestFrameValue<T>(value: T): T {
+export function useLatestFrameValue<T>(value: T, applyImmediately?: (previous: T, next: T) => boolean): T {
   const [latest, setLatest] = useState(value);
   const pending = useRef<number | ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (Object.is(value, latest)) return undefined;
+    if (applyImmediately?.(latest, value)) {
+      setLatest(value);
+      return undefined;
+    }
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       pending.current = window.requestAnimationFrame(() => {
         pending.current = null;
@@ -74,14 +78,18 @@ export function useLatestFrameValue<T>(value: T): T {
       }, 16);
     }
     return () => {
-      if (pending.current != null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      if (
+        pending.current != null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
         window.cancelAnimationFrame(pending.current as number);
       } else if (pending.current != null) {
         clearTimeout(pending.current as ReturnType<typeof setTimeout>);
       }
       pending.current = null;
     };
-  }, [latest, value]);
+  }, [applyImmediately, latest, value]);
 
   return latest;
 }
