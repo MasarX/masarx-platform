@@ -7,9 +7,10 @@ SET LOCAL lock_timeout = '10s';
 -- says which one it is; a service with the general role has only its name.
 CREATE FUNCTION public.signed_in_service_v1()
 RETURNS TEXT LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $$
-  SELECT CASE WHEN public.signed_in_person_v1() IS NULL AND c.name IS NOT NULL AND c.role IS DISTINCT FROM 'authenticated' AND c.role IS DISTINCT FROM 'anon'
+  SELECT CASE WHEN public.signed_in_person_v1() IS NULL AND c.name IS NOT NULL AND c.role IS NOT NULL AND c.role NOT IN ('authenticated', 'anon')
               THEN CASE WHEN c.role LIKE 'edge\_%' THEN c.role ELSE left(c.name, 60) END END
-    FROM (SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.sub', TRUE), ''), j.claims->>'sub') AS name, COALESCE(NULLIF(current_setting('request.jwt.claim.role', TRUE), ''), j.claims->>'role') AS role
+    FROM (SELECT NULLIF(btrim(COALESCE(NULLIF(current_setting('request.jwt.claim.sub', TRUE), ''), j.claims->>'sub')), '') AS name,
+                 NULLIF(btrim(COALESCE(NULLIF(current_setting('request.jwt.claim.role', TRUE), ''), j.claims->>'role')), '') AS role
             FROM (SELECT NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb AS claims) j) c;
 $$;
 
@@ -189,6 +190,36 @@ BEGIN
 END;
 $function$;
 
+-- Avoid parsing a service subject such as edge-function as a UUID while checking paused work.
+CREATE OR REPLACE FUNCTION public.workflow_run_paused_v1(p_workflow_run_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp
+AS $function$
+DECLARE
+  v_paused text[] := public.paused_organization_ids_v1();
+  v_organization text;
+BEGIN
+  IF v_paused IS NULL THEN
+    RETURN FALSE;
+  END IF;
+  SELECT public.workflow_run_organization_v1(r.context, r.workflow_template_id) INTO v_organization
+  FROM public.workflow_runs r WHERE r.id = p_workflow_run_id;
+  RETURN COALESCE(v_organization = ANY (v_paused)
+    AND (public.signed_in_person_v1() IS NULL OR public.is_platform_user() OR v_organization = public.current_user_org_id()::text), FALSE);
+END;
+$function$;
+
+-- The organization of the call whose answer is being stored, or NULL outside the three answer-time settings.
+CREATE FUNCTION public.provider_answer_setting_organization_v1(p_category TEXT)
+RETURNS UUID LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT CASE WHEN p_category IN ('client_webhook_policy', 'label_design', 'geocoding_policy') THEN
+    (SELECT COALESCE(
+      public.outbound_call_organization_v1(o.workflow_run_step_id, o.shipment_id)::uuid,
+      public.mapping_studio_try_uuid_v1(o.context->>'organization_id'))
+       FROM public.outbound_calls o
+      WHERE o.id = public.mapping_studio_try_uuid_v1(current_setting('app.answered_call_id', TRUE)))
+  END;
+$$;
+
 -- Storing the answer of a provider needs three settings: where the client wants a cancellation reported, the label design for a
 -- new shipment, and how sure a geocode must be. The api-caller reads these three, only while it stores an answer, and only
 -- for the organization of that call.
@@ -251,8 +282,9 @@ BEGIN
   -- A request retains its SQL role inside a definer. Edge lookups are limited to their workflow categories.
   v_has_privileged_scope := COALESCE(v_role = 'service_role', FALSE);
   IF v_role = v_sql_role THEN
-    v_has_privileged_scope := v_has_privileged_scope
-      OR (v_role = 'edge_api_caller_role' AND public.provider_answer_setting_allowed_v1(p_category, v_context, p_scope_path));
+    IF p_bound_org IS NULL AND NOT v_has_privileged_scope AND v_role = 'edge_api_caller_role' THEN
+      p_bound_org := public.provider_answer_setting_organization_v1(p_category);
+    END IF;
     IF p_scope_path IS NOT NULL THEN
       v_has_privileged_scope := v_has_privileged_scope OR COALESCE(
         (v_role IN ('edge_api_gateway_role', 'edge_webhook_role', 'edge_api_caller_role', 'edge_label_renderer_role')
@@ -923,7 +955,45 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() TO service_role;
+-- Service-role Edge calls do not have a UUID auth.uid() subject.
+CREATE OR REPLACE FUNCTION public.record_audit_event_v1(
+  p_action TEXT,
+  p_resource_type TEXT,
+  p_resource_id TEXT DEFAULT NULL,
+  p_organization_id UUID DEFAULT NULL,
+  p_changes JSONB DEFAULT NULL,
+  p_metadata JSONB DEFAULT '{}'::jsonb,
+  p_outcome TEXT DEFAULT 'success',
+  p_reason TEXT DEFAULT NULL,
+  p_actor_user_id UUID DEFAULT NULL
+)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path TO public, extensions, pg_temp
+AS $function$
+DECLARE
+  v_org UUID := p_organization_id;
+BEGIN
+  IF p_action IS NULL OR p_action !~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$' THEN
+    RAISE EXCEPTION 'Audit action must look like billing.invoice_refunded' USING ERRCODE = '22023';
+  END IF;
+  IF p_resource_type IS NULL OR p_resource_type !~ '^[a-z][a-z0-9_]*$' THEN
+    RAISE EXCEPTION 'Audit resource type must be a lower-case name' USING ERRCODE = '22023';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('success', 'failure', 'denied') THEN
+    RAISE EXCEPTION 'Audit outcome must be success, failure or denied' USING ERRCODE = '22023';
+  END IF;
+  -- A signed-in user acts in their own organization; only platform staff may name another.
+  IF public.signed_in_person_v1() IS NOT NULL AND NOT COALESCE(public.is_platform_user(), FALSE) THEN
+    IF v_org IS NOT NULL AND v_org IS DISTINCT FROM public.current_user_org_id() THEN
+      RAISE EXCEPTION 'Audit event belongs to another organization' USING ERRCODE = '42501';
+    END IF;
+    v_org := public.current_user_org_id();
+  END IF;
+  RETURN public.audit_append_v1(v_org, p_action, p_outcome, p_resource_type, p_resource_id,
+    NULL, p_changes, p_metadata, p_reason, p_actor_user_id);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_organization_v1(TEXT), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.signed_in_service_v1(), public.provider_answer_setting_organization_v1(TEXT), public.provider_answer_setting_allowed_v1(TEXT, JSONB, JSONB), public.outbound_call_creates_shipment_v1(UUID), public.shipment_creation_unknown_v1() TO service_role;
 
 COMMIT;

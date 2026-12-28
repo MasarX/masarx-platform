@@ -115,11 +115,18 @@ SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.client_id = f.client
 SELECT ok((SELECT coordinates IS NOT NULL AND validation_status = 'valid' FROM addresses JOIN f ON addresses.id = f.address), 'the address has its position');
 
 -- The audit names the service, a person, and nobody for work of the database itself.
-SELECT is((SELECT actor_type || ' ' || COALESCE(actor_user_id::text, '-') || ' ' || (metadata->>'service') FROM audit_events, f WHERE resource_id = shipment::text), 'service - edge_api_caller_role', 'the audit says which service canceled the shipment');
+SELECT is((SELECT actor_type || ' ' || COALESCE(actor_user_id::text, '-') || ' ' || (metadata->>'service') FROM audit_events, f WHERE resource_id = shipment::text ORDER BY audit_events.created_at DESC, audit_events.id DESC LIMIT 1), 'service - edge_api_caller_role', 'the audit says which service canceled the shipment');
 SELECT is(signed_in_service_v1(), x.answer, x.what) FROM (VALUES
   ('{"role": "edge_webhook_role", "sub": "edge-function"}', 'edge_webhook_role', 'a service is named by its role'), ('{"role": "service_role", "sub": "nightly-job"}', 'nightly-job', 'or by its name when it has the general role'), ('{"role": "service_role"}', NULL, 'without a name there is none'),
-  ('{"role": "authenticated", "sub": "a0000000-0000-4000-8000-000000000001"}', NULL, 'a person is no service'), ('{"role": "authenticated", "sub": "somebody"}', NULL, 'nor is a user with a broken id')) AS x(claims, answer, what), LATERAL (SELECT set_config('request.jwt.claims', x.claims, TRUE)) c;
+  ('{"role": "authenticated", "sub": "a0000000-0000-4000-8000-000000000001"}', NULL, 'a person is no service'), ('{"role": "authenticated", "sub": "somebody"}', NULL, 'nor is a user with a broken id'),
+  ('{"role": "service_role", "sub": "   "}', NULL, 'blank service names are ignored'), ('{"sub": "spoofed-service"}', NULL, 'a service name without a role is ignored')) AS x(claims, answer, what), LATERAL (SELECT set_config('request.jwt.claims', x.claims, TRUE)) c;
 SELECT set_config('request.jwt.claims', '', TRUE);
+
+-- A second organization makes cross-organization scope checks observable.
+CREATE TEMP TABLE other_f AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS client, gen_random_uuid() AS sender;
+INSERT INTO organizations (id, name, slug) SELECT org, 'Other provider answer', 'provider-answer-other-' || org FROM other_f;
+INSERT INTO clients (id, organization_id, name, slug, status) SELECT client, org, 'Other Client', 'provider-answer-other-' || client, 'active' FROM other_f;
+INSERT INTO senders (id, client_id, name, brand_name, status) SELECT sender, client, 'Other Sender', 'Other Sender', 'active' FROM other_f;
 
 -- The api-caller reads three settings while it stores an answer, only for the organization of that call, and no other.
 CREATE FUNCTION pg_temp.may_read(p_category TEXT, p_call UUID, p_organization UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
@@ -131,11 +138,45 @@ BEGIN
 EXCEPTION WHEN insufficient_privilege THEN RETURN 'no';
 END;
 $$;
+CREATE FUNCTION pg_temp.scope_result(p_category TEXT, p_call UUID, p_context JSONB, p_scope_path JSONB) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_result TEXT := 'allowed';
+BEGIN
+  PERFORM set_config('app.answered_call_id', p_call::text, TRUE), set_config('request.jwt.claims', '{"role": "edge_api_caller_role", "sub": "edge-function"}', TRUE), set_config('role', 'edge_api_caller_role', TRUE);
+  BEGIN
+    PERFORM public.settings_policy_assert_context_scope_v1(p_category, p_context, p_scope_path);
+  EXCEPTION WHEN OTHERS THEN
+    v_result := SQLSTATE;
+  END;
+  PERFORM set_config('role', 'none', TRUE), set_config('request.jwt.claims', '', TRUE);
+  RETURN v_result;
+END;
+$$;
 GRANT EXECUTE ON FUNCTION public.settings_policy_assert_context_scope_v1(TEXT, JSONB, JSONB, UUID) TO edge_api_caller_role;
 SELECT is(pg_temp.may_read(c.category, id, org), c.answer, format('the api-caller reads %s: %s', c.category, c.answer)) FROM f, (SELECT id FROM calls WHERE kind = 'cancellation') k, (VALUES ('client_webhook_policy', 'yes'), ('label_design', 'yes'), ('geocoding_policy', 'yes'), ('access_control_policy', 'no'), ('cod_policy', 'no'), ('settlement_policy', 'no')) AS c(category, answer);
 SELECT is(pg_temp.may_read(c, NULL, org), 'no', format('without an answer to store it does not read %s', c)) FROM f, unnest(ARRAY['client_webhook_policy', 'label_design', 'geocoding_policy']) c;
 SELECT is(pg_temp.may_read(c, id, gen_random_uuid()), 'no', format('nor %s of another organization', c)) FROM calls, unnest(ARRAY['client_webhook_policy', 'label_design', 'geocoding_policy']) c WHERE kind = 'cancellation';
-SELECT is(COALESCE(current_setting('app.answered_call_id', TRUE), ''), '', 'nothing stays open after an answer') FROM (SELECT set_config('app.answered_call_id', '', TRUE)) x, LATERAL (SELECT pg_temp.round(pg_temp.make_call('geocoding', 3), (SELECT answer FROM kinds WHERE kind = 'geocoding'))) y;
+SELECT is(pg_temp.scope_result('client_webhook_policy', (SELECT id FROM calls WHERE kind = 'cancellation' LIMIT 1),
+  jsonb_build_object('organization_id', f.org, 'sender_id', o.sender), NULL), '42501', 'a sender from another organization is rejected')
+  FROM f, other_f o;
+SELECT is(pg_temp.scope_result('label_design', (SELECT id FROM calls WHERE kind = 'cancellation' LIMIT 1),
+  jsonb_build_object('organization_id', f.org),
+  jsonb_build_array(jsonb_build_object('scope_type', 'tenant', 'scope_id', f.org), jsonb_build_object('scope_type', 'client', 'scope_id', o.client))),
+  '42501', 'a mixed-organization scope path is rejected')
+  FROM f, other_f o;
+SELECT is(COALESCE(current_setting('app.answered_call_id', TRUE), ''), '', 'nothing stays open after an answer') FROM (SELECT set_config('app.answered_call_id', '', TRUE)) x, LATERAL (SELECT pg_temp.round(pg_temp.make_call('geocoding', 3), (SELECT answer FROM kinds WHERE kind = 'geocoding' LIMIT 1))) y;
+
+-- A response already in flight is stored even after its organization is paused, and no next step starts.
+CREATE TEMP TABLE paused_call AS SELECT pg_temp.make_call('geocoding', 3) AS id;
+CREATE TEMP TABLE paused_lease AS SELECT lease_token FROM public.claim_edge_job_by_id_v1((SELECT id FROM paused_call));
+UPDATE organizations SET billing_status = 'suspended' WHERE id = (SELECT org FROM f);
+SELECT is(pg_temp.as_caller(format('SELECT api.mark_claimed_edge_job_success_v1(%L, %L, 200, ''{}'', %L, 5)',
+  (SELECT id FROM paused_call), (SELECT lease_token FROM paused_lease), (SELECT answer FROM kinds WHERE kind = 'geocoding' LIMIT 1))), 'done',
+  'an in-flight answer is accepted for a paused organization');
+SELECT is((SELECT status FROM outbound_calls WHERE id = (SELECT id FROM paused_call)), 'completed', 'the paused call stores its answer');
+SELECT ok((SELECT NOT context ? 'answer_not_processed' FROM outbound_calls WHERE id = (SELECT id FROM paused_call)), 'the paused answer is not parked for retry');
+SELECT is((SELECT count(*) FROM workflow_run_steps s JOIN outbound_calls o ON o.workflow_run_step_id = s.id
+  WHERE o.id = (SELECT id FROM paused_call) AND s.step_status = 'in_progress'), 0::bigint, 'the paused organization starts no next workflow step');
+UPDATE organizations SET billing_status = 'active' WHERE id = (SELECT org FROM f);
 
 -- A call without a stored answer counts as an attempt, waits like one, and ends when none is left.
 CREATE TEMP TABLE lost AS SELECT pg_temp.make_call('geocoding', 3) AS id;
@@ -182,7 +223,7 @@ INSERT INTO users (id, organization_id, email, full_name, user_type, status, acc
 CREATE FUNCTION pg_temp.seen(p_call UUID) RETURNS TEXT LANGUAGE plpgsql AS $$
 DECLARE v_run UUID := (SELECT s.workflow_run_id FROM public.outbound_calls o JOIN public.workflow_run_steps s ON s.id = o.workflow_run_step_id WHERE o.id = p_call); v_seen TEXT;
 BEGIN
-  PERFORM set_config('request.jwt.claims', (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'aal', 'aal2')::text FROM public.users JOIN pg_temp.f ON organization_id = org WHERE full_name = 'Operator'), TRUE), set_config('role', 'authenticated', TRUE);
+  PERFORM set_config('request.jwt.claims', (SELECT jsonb_build_object('sub', id, 'role', 'authenticated', 'aal', 'aal2')::text FROM public.users JOIN pg_temp.f ON organization_id = org WHERE full_name = 'Operator' ORDER BY public.users.id LIMIT 1), TRUE), set_config('role', 'authenticated', TRUE);
   SELECT workflow_status || ' ' || split_part(failure_reason, ':', 1) INTO v_seen FROM api.workflow_runs WHERE id = v_run;
   PERFORM set_config('role', 'none', TRUE), set_config('request.jwt.claims', '', TRUE);
   RETURN v_seen;
@@ -194,7 +235,7 @@ SELECT is((SELECT count(*)::int FROM shipments s, f WHERE s.client_id = f.client
 CREATE TEMP TABLE late AS SELECT pg_temp.make_call('geocoding', 1) AS id;
 SELECT is(pg_temp.round(id, NULL), 'nothing reported', 'a worker stops before it reports') FROM late;
 SELECT is(o.status || ' ' || o.retry_count, 'pending_edge 1', 'one lost round does not end a call, also with a limit of one') FROM outbound_calls o JOIN late USING (id);
-SELECT is(pg_temp.round(id, (SELECT answer FROM kinds WHERE kind = 'geocoding')), 'done', 'the next worker finishes it') FROM late;
+SELECT is(pg_temp.round(id, (SELECT answer FROM kinds WHERE kind = 'geocoding' LIMIT 1)), 'done', 'the next worker finishes it') FROM late;
 SELECT is(o.status, 'completed', 'and the call is done') FROM outbound_calls o JOIN late USING (id);
 
 -- An answer that cannot be processed stays with its call. The processing is repeated, not the call.
@@ -224,6 +265,6 @@ SELECT is(pg_temp.later(id), 'completed 1 200 {"confirmed": true}', 'when the pr
 SELECT is((SELECT status FROM shipments JOIN f ON shipments.id = f.shipment), 'cancelled', 'and the shipment is canceled');
 SELECT ok(NOT context ? 'answer_not_processed', 'nothing is left to do') FROM outbound_calls JOIN kept USING (id);
 
-SELECT ok(NOT has_function_privilege(r, fn, 'EXECUTE'), r || ' cannot call ' || fn) FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.signed_in_service_v1()', 'public.provider_answer_setting_allowed_v1(text, jsonb, jsonb)', 'public.outbound_call_creates_shipment_v1(uuid)', 'public.shipment_creation_unknown_v1()']) fn;
+SELECT ok(NOT has_function_privilege(r, fn, 'EXECUTE'), r || ' cannot call ' || fn) FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.signed_in_service_v1()', 'public.provider_answer_setting_organization_v1(text)', 'public.provider_answer_setting_allowed_v1(text, jsonb, jsonb)', 'public.outbound_call_creates_shipment_v1(uuid)', 'public.shipment_creation_unknown_v1()']) fn;
 SELECT * FROM finish();
 ROLLBACK;
