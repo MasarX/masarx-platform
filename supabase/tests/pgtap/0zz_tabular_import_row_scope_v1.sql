@@ -136,10 +136,21 @@ SELECT is(pg_temp.refused(pg_temp.prepare('workflow_templates', 'create', jsonb_
   'name', 'import_scope_staff', 'scope_type', 'global', 'status', 'draft', 'version', 1), jsonb_build_object('tenant', org))),
   NULL, 'platform staff can add a workflow template for everyone') FROM fixture;
 
+CREATE TEMP TABLE staff_imports AS SELECT v.* FROM fixture, LATERAL (VALUES
+  ('lookup_definitions', jsonb_build_object('category', 'irs_' || replace(org::text, '-', '_'), 'description', 'd', 'is_mutable', 'true', 'owner_role', 'super_admin', 'approval_policy', 'none')),
+  ('organizations', jsonb_build_object('name', 'Import scope C', 'slug', 'import-row-c-' || org))) AS v(resource, row_data);
+GRANT SELECT ON staff_imports TO authenticated;
+CREATE TEMP TABLE staff_runs AS SELECT resource, pg_temp.prepare(resource, 'create', row_data, jsonb_build_object('tenant', (SELECT org FROM fixture))) AS prepared FROM staff_imports;
+SELECT is(pg_temp.refused(prepared), NULL, 'platform staff can prepare an import of ' || resource) FROM staff_runs;
+SELECT is(pg_temp.run_import(prepared, (SELECT staff FROM fixture)), 'completed', 'and run it: ' || resource) FROM staff_runs;
+SELECT is((SELECT count(*)::int FROM public.lookup_definitions l, fixture WHERE l.category = 'irs_' || replace(org::text, '-', '_') AND l.organization_id IS NULL), 1, 'the lookup is there for everyone');
+SELECT is((SELECT count(*)::int FROM public.organizations o, fixture WHERE o.slug = 'import-row-c-' || org), 1, 'and the organization exists');
+
 -- The check itself, for records an import reaches in other ways than the prepare step above.
 CREATE TEMP TABLE more AS
 SELECT gen_random_uuid() AS sibling, gen_random_uuid() AS sibling_recipient, gen_random_uuid() AS sibling_sender, gen_random_uuid() AS former_staff,
-       gen_random_uuid() AS other_user, gen_random_uuid() AS sibling_user, gen_random_uuid() AS sibling_box, gen_random_uuid() AS client_label, gen_random_uuid() AS own_shipment, gen_random_uuid() AS sibling_shipment,
+       gen_random_uuid() AS other_user, gen_random_uuid() AS sibling_user, gen_random_uuid() AS sibling_box, gen_random_uuid() AS sibling_owned, gen_random_uuid() AS shared_recipient, gen_random_uuid() AS own_recipient,
+       gen_random_uuid() AS twin_own, gen_random_uuid() AS twin_sibling, gen_random_uuid() AS client_label, gen_random_uuid() AS own_shipment, gen_random_uuid() AS sibling_shipment,
        gen_random_uuid() AS other_shipment, gen_random_uuid() AS branch, gen_random_uuid() AS second_branch, gen_random_uuid() AS other_branch,
        gen_random_uuid() AS other_second_branch, gen_random_uuid() AS transfer, gen_random_uuid() AS other_transfer, gen_random_uuid() AS label,
        gen_random_uuid() AS other_label, gen_random_uuid() AS other_template, gen_random_uuid() AS shared_template;
@@ -219,6 +230,16 @@ RETURNS TEXT LANGUAGE sql AS $$
     FROM fixture f;
 $$;
 
+-- An organization id counts as an id, however it is written.
+SELECT is(pg_temp.outside('recipients', jsonb_build_object('organization_id', upper(org::text), 'client_id', client)), NULL, 'its own organization in capitals is its own organization') FROM fixture;
+SELECT is(pg_temp.outside('recipients', jsonb_build_object('organization_id', upper(other_org::text), 'client_id', client)), 'organization_id', 'and another one is still another one') FROM fixture;
+SELECT is(pg_temp.outside('mapping_configs', t.row, NULL, jsonb_build_object('created_by', staff, 'prepared_by_platform', TRUE)), t.refused, t.what)
+  FROM fixture, LATERAL (VALUES ('{"organization_id": null}'::jsonb, NULL, 'platform staff can add a record of nobody to a table without a rule'),
+    (jsonb_build_object('organization_id', org), NULL, 'or one of the organization of the import'),
+    (jsonb_build_object('organization_id', other_org), 'organization_id', 'but not one of another organization')) AS t(row, refused, what);
+SELECT is(pg_temp.outside('recipients', '{"name": "X"}', NULL, jsonb_build_object('created_by', staff, 'prepared_by_platform', TRUE)), 'organization_id',
+  'a table with a rule needs its owner from platform staff too') FROM fixture;
+
 -- An empty organization, client or sender.
 SELECT pg_temp.act_as(ops) FROM fixture;
 SET LOCAL ROLE authenticated;
@@ -250,6 +271,40 @@ INSERT INTO public.shipment_boxes (id, organization_id, client_id, shipment_id, 
 SELECT sibling_box, org, sibling, sibling_shipment, 1, 'IRSSIBLING:1' FROM fixture, more;
 SELECT is(pg_temp.outside('shipment_boxes', jsonb_build_object('shipment_id', own_shipment, 'client_id', client), sibling_box, jsonb_build_object('client_id', client)), 'id',
   'nor a box of another client, for an import that names a client') FROM fixture, more;
+-- One sender among several of a client.
+INSERT INTO public.recipients (id, organization_id, client_id, owner_sender_id, external_id, name, phone_number)
+SELECT r.id, org, client, r.owner, r.key, r.key, r.phone FROM fixture, more, LATERAL (VALUES
+  (sibling_owned, sibling_sender, 'EXT-S2', '+966500000021'), (shared_recipient, NULL, 'EXT-SHARED', '+966500000022'), (own_recipient, sender, 'EXT-S1', '+966500000023'),
+  (twin_own, sender, 'EXT-TWIN', '+966500000024'), (twin_sibling, sibling_sender, 'EXT-TWIN', '+966500000025')) AS r(id, owner, key, phone);
+CREATE FUNCTION pg_temp.as_sender(p_resource TEXT, p_mode TEXT, p_row JSONB) RETURNS JSONB LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.act_as(ops) FROM fixture;
+  RETURN pg_temp.prepare(p_resource, p_mode, p_row, (SELECT jsonb_build_object('tenant', org, 'client', client, 'sender', sender) FROM fixture));
+END;
+$$;
+CREATE TEMP TABLE sender_runs AS SELECT c.key, pg_temp.as_sender('recipients', 'upsert', jsonb_build_object('external_id', c.key, 'name', 'Changed', 'phone_number', c.phone)) AS prepared
+  FROM (VALUES ('EXT-S2', '+966500000031'), ('EXT-SHARED', '+966500000022'), ('EXT-S1', '+966500000023'), ('EXT-TWIN', '+966500000024'), ('EXT-NONE', '+966500000032')) AS c(key, phone);
+SELECT is(prepared#>>'{rows,0,target_record_id}', NULL, 'the recipient of another sender is not given away') FROM sender_runs WHERE key = 'EXT-S2';
+SELECT is((SELECT (prepared#>'{rows,0}') - ARRAY['id', 'mapped_row', 'original_row'] FROM sender_runs WHERE key = 'EXT-S2'),
+  (SELECT (prepared#>'{rows,0}') - ARRAY['id', 'mapped_row', 'original_row'] FROM sender_runs WHERE key = 'EXT-NONE'), 'and the answer is the same as for one that does not exist');
+SELECT is(pg_temp.refused(prepared), 'id', 'a recipient that the client shares cannot be changed for one sender') FROM sender_runs WHERE key = 'EXT-SHARED';
+SELECT is(prepared#>>'{rows,0,target_record_id}', own_recipient::text, 'its own recipient is found') FROM sender_runs, more WHERE key = 'EXT-S1';
+SELECT is(prepared#>>'{rows,0,target_record_id}', twin_own::text, 'also when another sender has one with the same number') FROM sender_runs, more WHERE key = 'EXT-TWIN';
+SELECT is(pg_temp.run_import(prepared, (SELECT ops FROM fixture)), 'completed', 'and its own recipient can change') FROM sender_runs WHERE key = 'EXT-S1';
+SELECT is(pg_temp.run_import(prepared, (SELECT ops FROM fixture)), 'completed', 'and a new one can be added') FROM sender_runs WHERE key = 'EXT-NONE';
+SELECT is((SELECT string_agg(name, ',' ORDER BY external_id) FROM public.recipients, more WHERE id IN (sibling_owned, shared_recipient, own_recipient)), 'Changed,EXT-S2,EXT-SHARED',
+  'only its own recipient changed');
+SELECT is(pg_temp.outside('recipients', '{"name": "X"}', t.id, jsonb_build_object('client_id', client, 'sender_id', sender)), t.refused, t.what) FROM fixture, more, LATERAL (VALUES
+  (shared_recipient, 'id', 'the check when the row is written refuses a shared recipient'), (sibling_owned, 'id', 'and one of another sender'),
+  (own_recipient, NULL, 'but not its own')) AS t(id, refused, what);
+SELECT is(pg_temp.outside('recipients', '{"name": "X"}', shared_recipient, jsonb_build_object('client_id', client)), NULL, 'an import for the whole client can change a shared recipient') FROM fixture, more;
+-- The recipient of a shipment in the same file.
+CREATE TEMP TABLE linked_runs AS SELECT c.key, pg_temp.as_sender('shipments', 'create', jsonb_build_object('tracking_number', 'IRS-' || c.key, 'client_reference_number', 'IRS-' || c.key,
+    'service_type', pg_temp.lookup('service_type'), 'status', pg_temp.lookup('shipment_status'), 'recipient.external_id', c.key, 'recipient.name', 'New', 'recipient.phone_number', c.phone))#>'{rows,0,related_nodes,0}' AS node
+  FROM (VALUES ('EXT-S2', '+966500000041'), ('EXT-SHARED', '+966500000022')) AS c(key, phone);
+SELECT is(concat_ws(' ', node->>'action', node->>'target_record_id'), 'create', 'a shipment does not link to the recipient of another sender') FROM linked_runs WHERE key = 'EXT-S2';
+SELECT ok(node IS NOT NULL AND node->>'action' IN ('link', 'create') AND COALESCE(node->>'target_record_id', shared_recipient::text) = shared_recipient::text, 'and still uses one that the client shares') FROM linked_runs, more WHERE key = 'EXT-SHARED';
+
 -- Tables that are not on the list, whatever the row says.
 SELECT is_empty($$SELECT DISTINCT r->>'relation' FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') r
   WHERE (r#>>'{import,enabled}')::boolean AND pg_temp.outside(r->>'relation', '{}') IS DISTINCT FROM 'resource'
@@ -315,9 +370,11 @@ UPDATE public.recipients SET owner_sender_id = sibling_sender FROM fixture, more
 SELECT is(pg_temp.outside('shipments', jsonb_build_object('organization_id', org, 'client_id', client, 'sender_id', sender, 'recipient_id', recipient), NULL,
   jsonb_build_object('client_id', client, 'sender_id', sender)), 'recipient_id', 'but not a recipient of another sender') FROM fixture;
 
+SELECT is((SELECT count(*)::int FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('tabular_import_ownership_v1', 'tabular_import_by_platform_v1',
+  'tabular_import_record_outside_v1', 'tabular_import_table_v1', 'tabular_import_match_in_run_v1', 'tabular_import_row_outside_v1', 'tabular_import_row_outside_diagnostic_v1')), 7, 'the seven functions of the check exist');
 SELECT ok(NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'), f || ' is not for browser accounts')
   FROM (SELECT p.oid::regprocedure AS f FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('tabular_import_ownership_v1',
-    'tabular_import_by_platform_v1', 'tabular_import_record_outside_v1', 'tabular_import_links_v1', 'tabular_import_row_outside_v1', 'tabular_import_row_outside_diagnostic_v1')) fns;
+    'tabular_import_by_platform_v1', 'tabular_import_record_outside_v1', 'tabular_import_table_v1', 'tabular_import_match_in_run_v1', 'tabular_import_row_outside_v1', 'tabular_import_row_outside_diagnostic_v1')) fns;
 
 SELECT * FROM finish();
 ROLLBACK;

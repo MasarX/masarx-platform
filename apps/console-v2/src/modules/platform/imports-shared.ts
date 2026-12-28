@@ -1,5 +1,6 @@
 // imports-shared.ts: helpers used by both the imports page and the upload panel.
 import { getLookups } from '@/lib/api';
+import { catalogLabel } from '@/lib/decision-labels';
 import { fill, type Translate, type useI18n } from '@/lib/i18n';
 import { importCodeLabel } from './imports-list';
 
@@ -83,6 +84,14 @@ export function sourceOptions(t: Translate): Array<{ value: string; label: strin
     .map((r) => ({ value: r.value, label: importCodeLabel('source', r.value, t) }));
 }
 
+/** The server refuses a table in English only; the reader gets the same sentence in the app language. */
+export function importErrorText(error: unknown, t: Translate): string {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/only platform staff can import it/i.test(message)) return t('platformImports.codes.refusal.platformOnly');
+  if (/it belongs to the whole organization/i.test(message)) return t('platformImports.codes.refusal.organizationOnly');
+  return message;
+}
+
 export function isPermissionDeniedError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   return /42501|permission denied|requires .*permission|requires .*capability/i.test(message);
@@ -99,6 +108,7 @@ export function diagnosticText(
   const field = String(diagnostic.fieldPath ?? diagnostic.field_path ?? diagnostic.field ?? '').trim();
   const row = displayNumber(diagnostic.row ?? diagnostic.row_number, fmtNumber);
   const body =
+    catalogLabel(t, 'platformImports.codes.problem', code) ||
     message ||
     (code
       ? importSummaryLabel(code)
