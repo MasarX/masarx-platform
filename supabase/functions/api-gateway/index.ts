@@ -680,19 +680,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
     method: API_GATEWAY_CORS_METHODS.includes(req.method) ? req.method : "other",
   });
 
-  const rpcResult = await invokeSupabaseRpcWithAuthFallback({
-    url: `${SUPABASE_URL}/rest/v1/rpc/workflow_intake_api_gateway_v1`,
-    authAttempts: rpcAuthAttempts,
-    body: {
-      p_token: token,
-      p_method: req.method,
-      p_path: upstreamPath,
-      p_query_string: queryString,
-      p_headers: requestHeaders,
-      p_body: body,
-    },
-    timeoutMs: RPC_TIMEOUT_MS,
-  }).catch(() => null);
+  let rpcResult: Awaited<ReturnType<typeof invokeSupabaseRpcWithAuthFallback>> | null = null;
+  try {
+    rpcResult = await invokeSupabaseRpcWithAuthFallback({
+      url: `${SUPABASE_URL}/rest/v1/rpc/workflow_intake_api_gateway_v1`,
+      authAttempts: rpcAuthAttempts,
+      body: {
+        p_token: token,
+        p_method: req.method,
+        p_path: upstreamPath,
+        p_query_string: queryString,
+        p_headers: requestHeaders,
+        p_body: body,
+      },
+      timeoutMs: RPC_TIMEOUT_MS,
+    });
+  } catch (rpcError) {
+    logStructured("error", "edge.rpc.intake_exception", {
+      service: SERVICE_NAME,
+      correlation_id: correlationId,
+      request_id: requestId,
+      trace_id: trace.trace_id,
+      span_id: trace.span_id,
+      error: rpcError,
+    });
+  }
 
   const data = rpcResult?.body;
   if (!rpcResult?.ok || !data || typeof data !== "object") {

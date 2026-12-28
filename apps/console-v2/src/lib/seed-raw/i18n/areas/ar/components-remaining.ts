@@ -24,6 +24,7 @@ const messages: CatalogShape<typeof English> = {
     errorBoundary: {
       title: 'حدث خطأ غير متوقع',
       fallbackMessage: 'حدث خطأ غير متوقع. تم إشعار الفريق المختص.',
+      referenceLabel: 'الرقم المرجعي:',
       tryAgain: 'حاول مرة أخرى',
     },
     kvGrid: {
