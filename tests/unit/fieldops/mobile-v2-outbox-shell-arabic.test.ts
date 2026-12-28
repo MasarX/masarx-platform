@@ -4,7 +4,7 @@
 // and live-route MobileV2SyncQueueScreen mount without onToggleConnectivity.
 import { dirname } from "node:path";
 import * as React from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 
 import {
   AR_STRINGS,
@@ -16,6 +16,8 @@ import { MOBILE_V2_PREVIEW_NAV_PAYLOAD } from "../../../apps/fieldops/src/fixtur
 import type { MobileV2LocaleCode } from "../../../apps/fieldops/src/mobile-v2-display-prefs";
 import { parseMobileV2NavigationPayload } from "../../../apps/fieldops/src/mobile-v2-navigation";
 import type { MobileV2Connectivity, MobileV2OutboxDisplayEntry } from "../../../apps/fieldops/src/mobile-v2-connectivity";
+import type { MobileV2OutboxHandle, MobileV2RpcContext } from "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
+import type { MobileV2StopDetail, MobileV2StopScreenProps } from "../../../apps/fieldops/src/mobile-v2-stop-screen";
 import type { MobileV2SyncQueueScreenProps } from "../../../apps/fieldops/src/mobile-v2-sync-queue-screen";
 
 const rpcModule = "../../../apps/fieldops/src/mobile-v2-rpc-hooks";
@@ -68,6 +70,35 @@ interface BodyOverrides {
 const mockTrees: AnyElement[] = [];
 let activeLocale = "en-SA";
 let bodyOverrides: BodyOverrides | undefined;
+let rpcContextOverride: MobileV2RpcContext | undefined;
+let stopDetailOverride: MobileV2StopDetail | undefined;
+
+const FAILED_RETURN_STOP_ID = "44444444-4444-4444-8444-444444444444";
+
+function makeFailedStopDetail(id: string): MobileV2StopDetail {
+  return {
+    id,
+    seq: 1,
+    customerInitials: "MX",
+    customerName: "MX-TEST-0001",
+    trackingCode: "MX-TEST-0001",
+    stopType: "delivery",
+    hazards: [],
+    etaMinutes: 5,
+    distanceKm: 1.2,
+    window: "10:00",
+    addressLines: ["Riyadh"],
+    parcels: [{ id: "p-1", code: "PCL-1", status: "pending", state: "failed" }],
+    proofChecklist: [],
+    timeline: [],
+    closeout: {
+      state: "failed",
+      reason_code: "recipient_unavailable",
+      closed_at: "2026-12-28T10:00:00Z",
+      allowed_actions: ["mark_return_received"],
+    },
+  };
+}
 
 const mockNative = () => ({
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => undefined }) },
@@ -122,10 +153,29 @@ beforeAll(() => {
     const actual = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
     return {
       ...actual,
+      MobileV2RpcProvider: (props: Parameters<typeof actual.MobileV2RpcProvider>[0]) =>
+        React.createElement(actual.MobileV2RpcProvider, {
+          ...props,
+          value: rpcContextOverride ?? props.value,
+        }),
       useFieldopsNavigationRpc: (options: Parameters<typeof actual.useFieldopsNavigationRpc>[0]) => ({
         ...actual.useFieldopsNavigationRpc(options),
         data: NAV_WITH_OUTBOX,
       }),
+      useFieldopsStopDetailRpc: (
+        stopId: Parameters<typeof actual.useFieldopsStopDetailRpc>[0],
+        fallback: Parameters<typeof actual.useFieldopsStopDetailRpc>[1],
+      ) => {
+        const result = actual.useFieldopsStopDetailRpc(stopId, fallback);
+        if (stopDetailOverride === undefined) return result;
+        return {
+          ...result,
+          data: stopDetailOverride,
+          isLoading: false,
+          isError: false,
+          error: null,
+        };
+      },
     };
   });
   jest.doMock(themeContextModule, () => {
@@ -175,6 +225,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   bodyOverrides = undefined;
+  rpcContextOverride = undefined;
+  stopDetailOverride = undefined;
   activeLocale = "en-SA";
   mockTrees.length = 0;
 });
@@ -201,16 +253,28 @@ function latestDrawer(): DrawerProps {
   return drawer.props as unknown as DrawerProps;
 }
 
-function findSyncQueueScreen(node: React.ReactNode): MobileV2SyncQueueScreenProps | undefined {
+function findComponentProps<T>(node: React.ReactNode, componentName: string): T | undefined {
   for (const child of React.Children.toArray(node)) {
     if (!React.isValidElement<Record<string, unknown>>(child)) continue;
-    if (typeof child.type === "function" && child.type.name === "MobileV2SyncQueueScreen") {
-      return child.props as unknown as MobileV2SyncQueueScreenProps;
+    if (typeof child.type === "function" && child.type.name === componentName) {
+      return child.props as unknown as T;
     }
-    const match = findSyncQueueScreen(child.props.children as React.ReactNode);
+    const match = findComponentProps<T>(child.props.children as React.ReactNode, componentName);
     if (match !== undefined) return match;
   }
   return undefined;
+}
+
+function findSyncQueueScreen(node: React.ReactNode): MobileV2SyncQueueScreenProps | undefined {
+  return findComponentProps<MobileV2SyncQueueScreenProps>(node, "MobileV2SyncQueueScreen");
+}
+
+function findRouteScreen(node: React.ReactNode): { readonly onSelectStop: (id: string) => void } | undefined {
+  return findComponentProps<{ readonly onSelectStop: (id: string) => void }>(node, "MobileV2RouteScreen");
+}
+
+function findStopScreen(node: React.ReactNode): MobileV2StopScreenProps | undefined {
+  return findComponentProps<MobileV2StopScreenProps>(node, "MobileV2StopScreen");
 }
 
 function renderOutboxShell(locale: string, overrides?: BodyOverrides): ReturnType<typeof render> {
@@ -314,5 +378,176 @@ describe("FieldOps V2 Outbox shell header, subtitle, mount and manual sync toast
       kind: "danger",
     });
     liveView.unmount();
+  });
+
+  test.each([
+    ["ar-SA", AR_STRINGS],
+    ["en-SA", EN_STRINGS],
+  ] as const)(
+    "queues mark_fieldops_return_received_v1 on retryable network failure and shows waitingToSend alert toast in %s",
+    async (locale, strings) => {
+      const enqueued: Array<{ rpc: string; args: Record<string, unknown> }> = [];
+      const outbox: MobileV2OutboxHandle = {
+        enqueue: jest.fn(async (input) => {
+          enqueued.push({ rpc: input.rpc, args: input.args });
+          return { id: "queued-1" };
+        }),
+      };
+      const supabase = {
+        schema: () => ({
+          rpc: jest.fn(async (name: string) => {
+            if (name === "mark_fieldops_return_received_v1") {
+              throw new TypeError("Failed to fetch");
+            }
+            return { data: [], error: null };
+          }),
+        }),
+      } as unknown as NonNullable<MobileV2RpcContext["supabase"]>;
+
+      activeLocale = locale;
+      rpcContextOverride = { supabase, activeRole: "driver", outbox };
+      stopDetailOverride = makeFailedStopDetail(FAILED_RETURN_STOP_ID);
+      mockTrees.length = 0;
+
+      const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+      const { ToastHost } = require(shellModule) as typeof import("../../../apps/fieldops/src/mobile-v2-shell");
+      const view = render(React.createElement(MobileV2PreviewScreen));
+
+      act(() => {
+        latestDrawer().onSelectItem({ id: "mobile-route", label: "Route" });
+      });
+      const routeScreen = findRouteScreen(latestShell().children);
+      expect(routeScreen).toBeDefined();
+      act(() => {
+        routeScreen?.onSelectStop(`stop:${FAILED_RETURN_STOP_ID}`);
+      });
+
+      const stopScreen = findStopScreen(latestShell().children);
+      expect(stopScreen?.onMarkReturnReceived).toBeDefined();
+      act(() => {
+        stopScreen?.onMarkReturnReceived?.();
+      });
+
+      await waitFor(() => {
+        expect(enqueued).toEqual([
+          {
+            rpc: "mark_fieldops_return_received_v1",
+            args: {
+              p_stop_id: FAILED_RETURN_STOP_ID,
+              p_idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/i),
+            },
+          },
+        ]);
+        expect(latestShell().toast).toMatchObject({
+          message: strings.delivered.waitingToSend,
+          kind: "info",
+        });
+      });
+      expect(latestShell().toast?.message).not.toBe(strings.stop.returnRecordFailed);
+
+      // Verify ToastHost exposes role="alert" (accessibilityRole="alert") for info queued toasts.
+      const toastView = render(
+        React.createElement(ToastHost, {
+          toast: { id: "stop-rto-queued-test", message: strings.delivered.waitingToSend, kind: "info" },
+          onDismiss: jest.fn(),
+        }),
+      );
+      const alertNode = toastView.container.querySelector('[accessibilityrole="alert"]');
+      expect(alertNode).not.toBeNull();
+      expect(alertNode?.textContent).toBe(strings.delivered.waitingToSend);
+      toastView.unmount();
+      view.unmount();
+    },
+  );
+
+  test("shows returnRecordFailed danger toast and does not enqueue on non-retryable server refusal", async () => {
+    const outbox: MobileV2OutboxHandle = {
+      enqueue: jest.fn(async () => ({ id: "unexpected" })),
+    };
+    const supabase = {
+      schema: () => ({
+        rpc: jest.fn(async (name: string) => {
+          if (name === "mark_fieldops_return_received_v1") {
+            return {
+              data: null,
+              error: { code: "42501", message: "permission denied for function mark_fieldops_return_received_v1" },
+            };
+          }
+          return { data: [], error: null };
+        }),
+      }),
+    } as unknown as NonNullable<MobileV2RpcContext["supabase"]>;
+
+    activeLocale = "ar-SA";
+    rpcContextOverride = { supabase, activeRole: "driver", outbox };
+    stopDetailOverride = makeFailedStopDetail(FAILED_RETURN_STOP_ID);
+    mockTrees.length = 0;
+
+    const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const view = render(React.createElement(MobileV2PreviewScreen));
+    act(() => {
+      latestDrawer().onSelectItem({ id: "mobile-route", label: "Route" });
+    });
+    act(() => {
+      findRouteScreen(latestShell().children)?.onSelectStop(`stop:${FAILED_RETURN_STOP_ID}`);
+    });
+
+    act(() => {
+      findStopScreen(latestShell().children)?.onMarkReturnReceived?.();
+    });
+
+    await waitFor(() => {
+      expect(latestShell().toast).toMatchObject({
+        message: AR_STRINGS.stop.returnRecordFailed,
+        kind: "danger",
+      });
+    });
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  test("updates queued return toast copy after switching locale from en-SA to ar-SA", async () => {
+    const outbox: MobileV2OutboxHandle = {
+      enqueue: jest.fn(async () => ({ id: "queued-locale-switch" })),
+    };
+    const supabase = {
+      schema: () => ({
+        rpc: jest.fn(async (name: string) => {
+          if (name === "mark_fieldops_return_received_v1") {
+            throw new TypeError("Failed to fetch");
+          }
+          return { data: [], error: null };
+        }),
+      }),
+    } as unknown as NonNullable<MobileV2RpcContext["supabase"]>;
+
+    activeLocale = "en-SA";
+    rpcContextOverride = { supabase, activeRole: "driver", outbox };
+    stopDetailOverride = makeFailedStopDetail(FAILED_RETURN_STOP_ID);
+    mockTrees.length = 0;
+
+    const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const view = render(React.createElement(MobileV2PreviewScreen));
+    act(() => {
+      latestDrawer().onSelectItem({ id: "mobile-route", label: "Route" });
+    });
+    act(() => {
+      findRouteScreen(latestShell().children)?.onSelectStop(`stop:${FAILED_RETURN_STOP_ID}`);
+    });
+
+    activeLocale = "ar-SA";
+    view.rerender(React.createElement(MobileV2PreviewScreen));
+
+    act(() => {
+      findStopScreen(latestShell().children)?.onMarkReturnReceived?.();
+    });
+
+    await waitFor(() => {
+      expect(latestShell().toast).toMatchObject({
+        message: AR_STRINGS.delivered.waitingToSend,
+        kind: "info",
+      });
+    });
+    view.unmount();
   });
 });

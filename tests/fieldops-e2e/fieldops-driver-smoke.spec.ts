@@ -2350,12 +2350,13 @@ test('an Arabic Outbox replays a queued driver return and stays drained on reloa
         // Drop only the initial return request. All reads and the replay use the disposable backend.
         await page.route(submitUrl, route => route.request().method() === 'POST'
           ? route.abort('internetdisconnected') : route.fallback());
-        const returnFailed = AR_STRINGS.stop.returnRecordFailed;
+        const returnQueued = AR_STRINGS.delivered.waitingToSend;
         const [failed] = await Promise.all([
           page.waitForEvent('requestfailed', request => rpcName(request, origin) === returnReceivedRpc),
-          expect(page.getByRole('alert').filter({ hasText: returnFailed })).toHaveText(returnFailed),
+          expect(page.getByRole('alert').filter({ hasText: returnQueued })).toHaveText(returnQueued),
           page.getByRole('button', { name: AR_STRINGS.stop.markReturnReceived, exact: true }).click(),
         ]);
+        await expect(page.getByRole('alert').filter({ hasText: AR_STRINGS.stop.returnRecordFailed })).toHaveCount(0);
         const queued = failed.postDataJSON();
         expect(queued).toEqual({ p_stop_id: driver.routeStopId, p_idempotency_key: expect.stringMatching(opaqueId) });
         await page.unroute(submitUrl);
