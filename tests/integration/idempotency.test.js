@@ -76,14 +76,16 @@ describe('Workflow start idempotency', () => {
       [organizations],
     ));
 
-    // The organizations alternate, so starts of both meet on every connection of the pool.
-    const starts = Array.from({ length: 16 }, (_, index) => organizations[index % 2]);
-    const started = await Promise.all(starts.map(async (organizationId) => {
+    // The organizations alternate, so starts of both meet on every connection of the pool. Between them the server starts for no
+    // organization. Each one is spelled in different ways.
+    const spellings = [[organizations[0], ` ${organizations[0].toUpperCase()} `], [organizations[1], organizations[1].toUpperCase()], ['', '  ']];
+    const starts = Array.from({ length: 24 }, (_, index) => ({ owner: index % 3, spelling: spellings[index % 3][Math.floor(index / 3) % 2] }));
+    const started = await Promise.all(starts.map(async ({ owner, spelling }) => {
       const { rows: [{ run_id: runId }] } = await pool.query(
         'SELECT start_workflow_run($1::uuid, $2::jsonb) AS run_id',
-        [template.id, JSON.stringify({ organization_id: organizationId, idempotency_key: key })],
+        [template.id, JSON.stringify({ organization_id: spelling, idempotency_key: key })],
       );
-      return { organizationId, runId };
+      return { organizationId: organizations[owner] ?? null, runId };
     }));
 
     const { rows: runs } = await pool.query(
@@ -93,7 +95,7 @@ describe('Workflow start idempotency', () => {
          FROM workflow_runs r WHERE r.workflow_template_id = $1 AND r.idempotency_key = $2`,
       [template.id, key],
     );
-    expect(runs.map((run) => run.organization_id).sort()).toEqual([...organizations].sort());
+    expect(runs.map((run) => String(run.organization_id)).sort()).toEqual([...organizations, 'null'].sort());
     expect(runs.every((run) => run.steps_once)).toBe(true);
     const runOf = Object.fromEntries(runs.map((run) => [run.organization_id, run.id]));
     for (const { organizationId, runId } of started) expect(runId).toBe(runOf[organizationId]);
