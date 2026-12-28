@@ -91,11 +91,11 @@ SELECT is_empty($$SELECT name FROM may WHERE manager AND EXISTS (SELECT 1 FROM w
 
 -- By hand, for real.
 SELECT is(pg_temp.start(p.id, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), p.reason, p.who || ' cannot cancel a shipment through a shipped workflow')
-  FROM f, LATERAL (VALUES (client_user, 'a client administrator', '42501 workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, 'an account manager', '42501 workflow_step_permission: the step shipment_delete needs shipments.write')) AS p(id, who, reason);
+  FROM f, LATERAL (VALUES (client_user, 'a client administrator', '42501 workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, 'an account manager', '42501 Capability denied: shipments.write for the step shipment_delete')) AS p(id, who, reason);
 CREATE TEMP TABLE own AS SELECT pg_temp.new_workflow(client_user, 'client', client) AS client_draft, pg_temp.new_workflow(manager, 'tenant', org) AS draft, pg_temp.new_workflow(ops, 'client', client) AS client_active, pg_temp.new_workflow(ops, 'tenant', org) AS active,
   pg_temp.new_workflow(ops, 'client', client) AS client_old FROM f;
 SELECT is(pg_temp.add_step(p.id, p.workflow, 'settlement_batch', '{"action": "transition", "to_status": "approved"}'), 'added', p.who || ' can still draft a workflow') FROM f, own, LATERAL (VALUES (client_user, client_draft, 'a client administrator'), (manager, draft, 'an account manager')) AS p(id, workflow, who);
-SELECT is(pg_temp.start(p.id, p.workflow, jsonb_build_object('settlement_batch_id', batch), FALSE), '42501 workflow_not_active: starting a workflow that is not active needs system.write', p.who || ' cannot start a draft')
+SELECT is(pg_temp.start(p.id, p.workflow, jsonb_build_object('settlement_batch_id', batch), FALSE), '42501 Capability denied: system.write to start a workflow that is not active', p.who || ' cannot start a draft')
   FROM f, own, LATERAL (VALUES (client_user, client_draft, 'a client administrator'), (manager, draft, 'an account manager')) AS p(id, workflow, who);
 SELECT pg_temp.add_step(ops, w, 'workflow_binding_noop') FROM f, own, unnest(ARRAY[client_active, active]) w;
 SELECT pg_temp.activate(w) FROM own, unnest(ARRAY[client_active, active]) w;
@@ -107,7 +107,7 @@ CREATE TEMP TABLE changes AS SELECT p.id, p.who, p.workflow, c.what, format(c.ca
   (2, 'changing', 'SELECT CASE WHEN api.ui_update_workflow_template_step_v1(jsonb_build_object(''step_id'', %L, ''patch'', ''{"label": "x"}''::jsonb)) IS NOT NULL THEN ''done'' END'),
   (3, 'copying', 'SELECT CASE WHEN api.ui_duplicate_workflow_template_step_v1(jsonb_build_object(''step_id'', %L)) IS NOT NULL THEN ''done'' END'),
   (4, 'deleting', 'SELECT CASE WHEN api.ui_delete_workflow_template_step_v1(jsonb_build_object(''step_id'', %L)) IS NOT NULL THEN ''done'' END')) AS c(n, what, call) ORDER BY p.who, c.n;
-SELECT is(pg_temp.as_person(id, call), CASE WHEN who = 'an operator' THEN 'done' ELSE '42501 workflow_active_change: changing the steps of an active workflow needs system.write' END, format('%s: %s a step of an active workflow', who, what)) FROM changes WHERE who <> 'an operator';
+SELECT is(pg_temp.as_person(id, call), CASE WHEN who = 'an operator' THEN 'done' ELSE '42501 Capability denied: system.write to change the steps of an active workflow' END, format('%s: %s a step of an active workflow', who, what)) FROM changes WHERE who <> 'an operator';
 SELECT is(pg_temp.as_person(id, call), 'done', format('%s: %s a step of an active workflow', who, what)) FROM changes WHERE who = 'an operator';
 SELECT is(pg_temp.start(client_user, client_active), 'completed', 'a client administrator can start an active workflow of the own client') FROM f, own;
 SELECT is(pg_temp.records(), 'locked created', 'no settlement was approved and no shipment canceled');
@@ -127,11 +127,11 @@ CREATE FUNCTION pg_temp.schedule(p_user UUID, p_workflow UUID, p_patch JSONB DEF
   SELECT pg_temp.as_person(p_user, format('SELECT api.ui_create_workflow_schedule_trigger_v1(%L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', %L::jsonb, TRUE, ''x'')->>''workflow_schedule_trigger_id''', p_workflow, p_patch));
 $$;
 SELECT is(pg_temp.schedule(client_user, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), '42501 workflow_schedule_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping', 'a client administrator cannot schedule it either') FROM f;
-SELECT is(pg_temp.schedule(manager, pg_temp.shipped('cod_driver_shift_settlement_v1')), '42501 workflow_schedule_triggers workflow_step_permission: the step settlement_batch needs settlements.write', 'nor can an account manager schedule a settlement') FROM f;
+SELECT is(pg_temp.schedule(manager, pg_temp.shipped('cod_driver_shift_settlement_v1')), '42501 workflow_schedule_triggers Capability denied: settlements.write for the step settlement_batch', 'nor can an account manager schedule a settlement') FROM f;
 SELECT is(pg_temp.as_person(client_user, format('WITH a AS (INSERT INTO api.workflow_schedule_triggers (organization_id, scope_type, scope_id, workflow_template_id, schedule, next_run_at) VALUES (%L, ''client'', %L, %L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', now()) RETURNING id) SELECT id::text FROM a', org, client, pg_temp.shipped('shipment_delete_v1'))),
   '42501 workflow_schedule_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping', 'also not by writing the table') FROM f;
 SELECT is(pg_temp.as_person(p.id, format('SELECT api.ui_create_workflow_run_trigger_v1(%L, %L, ARRAY[''completed''], ''{}'', TRUE, ''x'')::text', p.source, pg_temp.shipped('shipment_delete_v1'))), p.reason, p.who || ' cannot let another workflow start it')
-  FROM f, own, LATERAL (VALUES (client_user, client_active, 'a client administrator', '42501 workflow_run_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, active, 'an account manager', '42501 workflow_run_triggers workflow_step_permission: the step shipment_delete needs shipments.write')) AS p(id, source, who, reason);
+  FROM f, own, LATERAL (VALUES (client_user, client_active, 'a client administrator', '42501 workflow_run_triggers workflow_step_not_allowed: a client or sender cannot use the step context_extract_from_mapping'), (manager, active, 'an account manager', '42501 workflow_run_triggers Capability denied: shipments.write for the step shipment_delete')) AS p(id, source, who, reason);
 SELECT matches(pg_temp.schedule(ops, pg_temp.shipped('shipment_delete_v1'), jsonb_build_object('shipment_id', shipment)), '^[0-9a-f-]{36}$', 'an operator can') FROM f;
 -- A schedule of a client from before this rule.
 CREATE TEMP TABLE old_schedule AS SELECT gen_random_uuid() AS id;

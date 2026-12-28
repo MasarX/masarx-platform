@@ -4,6 +4,7 @@ import { Button } from '@/components/Button';
 import { CAP } from '@/lib/capabilities';
 import { fill } from '@/lib/i18n';
 import { normalizeWorkflowRunTriggerStatus, useWorkflowRunsT } from './run-parts';
+import { isWorkflowPermissionError } from '../_shared/permission-error';
 
 interface TemplateChoice {
   id: string;
@@ -206,7 +207,7 @@ export function WorkflowRunTriggerComposer({
         notes: notes.trim() || null,
       });
     } catch (err) {
-      setError((err as Error)?.message ?? t('workflowRunTriggerComposer.workflowTriggerCouldNot'));
+      setError(isWorkflowPermissionError(err) ? t('runsModule.permissionMissing') : ((err as Error)?.message ?? t('workflowRunTriggerComposer.workflowTriggerCouldNot')));
       setSubmitting(false);
     }
   }
@@ -401,7 +402,7 @@ export function WorkflowScheduleComposer({
         notes: notes.trim() || null,
       });
     } catch (err) {
-      setError((err as Error)?.message ?? t('workflowScheduleComposer.scheduleCouldNotBe'));
+      setError(isWorkflowPermissionError(err) ? t('runsModule.permissionMissing') : ((err as Error)?.message ?? t('workflowScheduleComposer.scheduleCouldNotBe')));
       setSubmitting(false);
     }
   }

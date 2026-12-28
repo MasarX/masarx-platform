@@ -56,6 +56,15 @@ test("formatUiError hides technical guard messages from the UI", () => {
   expect(formatUiError("Open debug trace failed", "Try again")).toBe("Try again");
 });
 
+test("formatUiError says why a workflow did not start", () => {
+  expect(
+    formatUiError({ code: "42501", message: "ui_start_workflow_run_v1 Capability denied: shipments.write for the step shipment_delete" }, "Try again")
+  ).toMatch(/^You do not have/);
+  expect(
+    formatUiError({ code: "42501", message: "workflow_step_not_allowed: a client or sender cannot use the step settlement_batch" }, "Try again")
+  ).toBe("This workflow does something only your logistics provider can start. Ask them to run it for you.");
+});
+
 test("isStatementTimeoutUiError detects statement timeout messages", () => {
   expect(isStatementTimeoutUiError("canceling statement due to statement timeout")).toBe(true);
   expect(isStatementTimeoutUiError({ details: "canceling statement due to statement timeout" })).toBe(true);

@@ -142,7 +142,7 @@ BEGIN
   END IF;
 
   IF v_template.status IS DISTINCT FROM 'active' AND NOT (v_whole_organization AND public.user_has_capability_v1('system.write')) THEN
-    RAISE EXCEPTION '% workflow_not_active: starting a workflow that is not active needs system.write', p_caller USING ERRCODE = '42501';
+    RAISE EXCEPTION '% Capability denied: system.write to start a workflow that is not active', p_caller USING ERRCODE = '42501';
   END IF;
 
   FOR v_step IN
@@ -163,7 +163,7 @@ BEGIN
       RAISE EXCEPTION '% workflow_step_not_allowed: a client or sender cannot use the step %', p_caller, COALESCE(v_step.handler_key, 'without a handler') USING ERRCODE = '42501';
     END IF;
     IF v_step.permission IS NOT NULL AND NOT public.user_has_capability_v1(v_step.permission) THEN
-      RAISE EXCEPTION '% workflow_step_permission: the step % needs %', p_caller, COALESCE(v_step.handler_key, 'without a handler'), v_step.permission USING ERRCODE = '42501';
+      RAISE EXCEPTION '% Capability denied: % for the step %', p_caller, v_step.permission, COALESCE(v_step.handler_key, 'without a handler') USING ERRCODE = '42501';
     END IF;
   END LOOP;
 END;
@@ -1195,7 +1195,7 @@ BEGIN
                   WHERE t.id IN (CASE WHEN TG_OP <> 'INSERT' THEN OLD.workflow_template_id END, CASE WHEN TG_OP <> 'DELETE' THEN NEW.workflow_template_id END)
                     AND t.status = 'active' AND NOT (TG_OP = 'INSERT' AND t.created_at = now()))
      AND NOT (COALESCE(public.current_user_scope_type() = 'tenant', FALSE) AND public.user_has_capability_v1('system.write')) THEN
-    RAISE EXCEPTION 'workflow_active_change: changing the steps of an active workflow needs system.write' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'Capability denied: system.write to change the steps of an active workflow' USING ERRCODE = '42501';
   END IF;
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END;

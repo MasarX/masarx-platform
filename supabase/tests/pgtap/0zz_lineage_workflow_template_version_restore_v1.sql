@@ -93,7 +93,7 @@ BEGIN
   -- A client account does not start a draft. The run that is stopped here is one from before that rule.
   EXECUTE 'SET LOCAL ROLE authenticated';
   RETURN NEXT throws_ok(format('SELECT public.ui_start_workflow_run_v1(%L,%L::jsonb,FALSE)',v_target,'{}'),
-    '42501','ui_start_workflow_run_v1 workflow_not_active: starting a workflow that is not active needs system.write','a client account cannot start a draft');
+    '42501','ui_start_workflow_run_v1 Capability denied: system.write to start a workflow that is not active','a client account cannot start a draft');
   EXECUTE 'SET LOCAL ROLE postgres';
   v_stopped_run := public.start_workflow_run(v_target,jsonb_build_object('organization_id',v_org,'client_id',v_client,'ui',jsonb_build_object('allow_inactive',TRUE)));
   PERFORM public.workflow_mark_run_stopped(v_stopped_run,'lineage restore stop');
