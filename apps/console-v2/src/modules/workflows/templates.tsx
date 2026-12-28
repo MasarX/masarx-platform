@@ -2130,7 +2130,7 @@ export function TemplatesModule() {
                 modal.close();
                 pushToast(fill(t('diff.restored'), { name: activeTemplate.name, version: sourceVersion }), 'good');
               } catch (err) {
-                pushToast(t('diff.restoreFailed'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'diff.restoreFailed'), 'danger');
               }
             }}
           />
@@ -2285,7 +2285,7 @@ export function TemplatesModule() {
                   'good',
                 );
               } catch (err) {
-                pushToast(t('create.failed'), 'danger');
+                pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'create.failed'), 'danger');
               }
             }}
           />
@@ -2921,7 +2921,7 @@ export function TemplatesModule() {
                 'good',
               );
             } catch (err) {
-              pushToast(t('topbar.publishFailed'), 'danger');
+              pushToast(t(isWorkflowPermissionError(err) ? 'toast.permissionMissing' : 'topbar.publishFailed'), 'danger');
             }
           }}
           capability={CAP.WORKFLOWS_WRITE}
