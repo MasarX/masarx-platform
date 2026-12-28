@@ -13,6 +13,14 @@ async function flushMicrotasks(turns = 6) {
 
 describe("FieldOps storage, session revocation, and external URL hardening", () => {
   afterEach(() => {
+    jest.dontMock("react-native");
+    jest.dontMock("expo-secure-store");
+    jest.dontMock("expo-sqlite");
+    jest.dontMock("@supabase/supabase-js");
+    jest.dontMock("../../../apps/fieldops/src/mobile-background-location");
+    jest.dontMock("../../../apps/fieldops/src/mobile-crash-reporting");
+    jest.dontMock("../../../apps/fieldops/src/mobile-debug");
+    jest.dontMock("../../../apps/fieldops/src/mobile-telemetry");
     jest.resetModules();
     jest.restoreAllMocks();
   });
@@ -44,8 +52,8 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       }),
     };
     jest.resetModules();
-    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }), { virtual: true });
-    jest.doMock("expo-secure-store", () => secureStore, { virtual: true });
+    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
+    jest.doMock("expo-secure-store", () => secureStore);
 
     const { createFieldOpsStorage } = require("../../../apps/fieldops/src/mobile-storage");
     const storage = createFieldOpsStorage();
@@ -86,8 +94,8 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       }),
     };
     jest.resetModules();
-    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }), { virtual: true });
-    jest.doMock("expo-secure-store", () => secureStore, { virtual: true });
+    jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
+    jest.doMock("expo-secure-store", () => secureStore);
 
     const { createFieldOpsStorage } = require("../../../apps/fieldops/src/mobile-storage");
     const storage = createFieldOpsStorage();
@@ -109,22 +117,18 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     const execCalls: string[] = [];
     const baseOpen = memory.expoSqlite().openDatabaseAsync;
     jest.resetModules();
-    jest.doMock(
-      "expo-sqlite",
-      () => ({
-        openDatabaseAsync: async () => {
-          const adapter = await baseOpen();
-          return {
-            ...adapter,
-            execAsync: async (sql: string) => {
-              execCalls.push(sql);
-              return adapter.execAsync(sql);
-            },
-          };
-        },
-      }),
-      { virtual: true },
-    );
+    jest.doMock("expo-sqlite", () => ({
+      openDatabaseAsync: async () => {
+        const adapter = await baseOpen();
+        return {
+          ...adapter,
+          execAsync: async (sql: string) => {
+            execCalls.push(sql);
+            return adapter.execAsync(sql);
+          },
+        };
+      },
+    }));
 
     try {
       const { createSqliteKeyValueStore, createSqliteOutboxStore } =
@@ -152,7 +156,7 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
 
   test("clearStoredDeviceState removes offline owner and active shift session keys alongside device keys", async () => {
     jest.resetModules();
-    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }), { virtual: true });
+    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
     jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({ stopBackgroundLocationTracking: jest.fn() }));
     jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({ setMobileCrashReportingUser: jest.fn() }));
     jest.doMock("../../../apps/fieldops/src/mobile-debug", () => ({ logDebugFailure: jest.fn() }));
@@ -187,8 +191,8 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     const setMobileCrashReportingUser = jest.fn();
     const clearMobileTelemetryEvents = jest.fn(async () => undefined);
     jest.resetModules();
-    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }), { virtual: true });
-    jest.doMock("expo-sqlite", memory.expoSqlite, { virtual: true });
+    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
+    jest.doMock("expo-sqlite", memory.expoSqlite);
     jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({ stopBackgroundLocationTracking }));
     jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({ setMobileCrashReportingUser }));
     jest.doMock("../../../apps/fieldops/src/mobile-debug", () => ({ logDebugFailure: jest.fn() }));
@@ -372,15 +376,11 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     const openURL = jest.fn(async () => undefined);
     const canOpenURL = jest.fn(async () => true);
     jest.resetModules();
-    jest.doMock(
-      "react-native",
-      () => ({
-        Platform: { OS: "android" },
-        Linking: { openURL, canOpenURL },
-        Share: { share: jest.fn() },
-      }),
-      { virtual: true },
-    );
+    jest.doMock("react-native", () => ({
+      Platform: { OS: "android" },
+      Linking: { openURL, canOpenURL },
+      Share: { share: jest.fn() },
+    }));
 
     const { openMobileV2Url } = require("../../../apps/fieldops/src/mobile-v2-intents");
 
