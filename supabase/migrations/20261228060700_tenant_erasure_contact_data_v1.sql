@@ -8,8 +8,14 @@
 --     for the audit rows of sessions, call attempts and settings;
 --   * each step changes only rows of the organization, also where two organizations have a row with the same id;
 --   * a connection of a disabled provider no longer stops the erasure;
---   * jsonb_without_personal_data_v1, which only the erasure uses, also drops recipients, contacts, message texts and
---     network addresses.
+--   * reasons and notes that staff typed get a neutral mark. Status, times and actor ids stay;
+--   * jsonb_without_samples_v1 takes the pasted samples out of plugin versions and mappings. Their configuration stays;
+--   * triggers and steps of its own workflow templates lose the fixed values that they pass on;
+--   * jsonb_without_personal_data_v1, which only the erasure uses, also drops recipients, contacts, message texts, reasons,
+--     titles and network addresses.
+--
+-- Refused requests to the webhook and gateway intake are kept for 90 days, as the retention schedule says for logs. The table
+-- stays append-only: a row cannot change, and only a row older than that can be deleted.
 --
 -- Function bodies start from the live definitions. No signature, owner or grant changes, so the prior release keeps working.
 -- An erasure that is not finished starts its steps again, because their numbers change. A repeated step finds nothing to do.
@@ -376,13 +382,36 @@ BEGIN
     WHEN 'object' THEN (
       SELECT COALESCE(jsonb_object_agg(e.key, public.jsonb_without_personal_data_v1(e.value)), '{}'::jsonb)
       FROM jsonb_each(p_value) e
-      WHERE lower(e.key) !~ '(name|phone|mobile|email|address|line1|line2|raw_input|building|short_code|postal|direction|note|comment|summary|message|instruction|identity|national|signature|geostamp|coordinate|latitude|longitude|^lat$|^lng$|^lon$|location|contacts|^contact$|^recipients?$|^to$|^cc$|^body$|^text$|^subject$|^ip$|user_agent)')
+      WHERE lower(e.key) !~ '(name|phone|mobile|email|address|line1|line2|raw_input|building|short_code|postal|direction|note|comment|summary|message|instruction|identity|national|signature|geostamp|coordinate|latitude|longitude|^lat$|^lng$|^lon$|location|contacts|^contact$|^recipients?$|^to$|^cc$|^body$|^text$|^subject$|^ip$|user_agent|reason|title|description)')
     WHEN 'array' THEN (
       SELECT COALESCE(jsonb_agg(public.jsonb_without_personal_data_v1(e.value) ORDER BY e.position), '[]'::jsonb)
       FROM jsonb_array_elements(p_value) WITH ORDINALITY e(value, position))
     ELSE p_value END;
 END;
 $function$;
+
+CREATE FUNCTION public.jsonb_without_samples_v1(p_value jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+BEGIN
+  RETURN CASE jsonb_typeof(p_value)
+    WHEN 'object' THEN (
+      SELECT COALESCE(jsonb_object_agg(e.key, public.jsonb_without_samples_v1(e.value)), '{}'::jsonb)
+      FROM jsonb_each(p_value) e
+      WHERE e.key NOT IN ('sample', 'samples', 'sample_payload', 'sample_value', 'sample_rows', 'body_sample', 'example', 'examples',
+        'coerced_preview', 'original_value', 'converted_value', 'query_string'))
+    WHEN 'array' THEN (
+      SELECT COALESCE(jsonb_agg(public.jsonb_without_samples_v1(e.value) ORDER BY e.position), '[]'::jsonb)
+      FROM jsonb_array_elements(p_value) WITH ORDINALITY e(value, position))
+    ELSE p_value END;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.jsonb_without_samples_v1(jsonb) FROM PUBLIC, anon, authenticated, service_role;
+COMMENT ON FUNCTION public.jsonb_without_samples_v1(jsonb) IS
+  'A plugin or mapping configuration without the sample values that it was made from. Only the erasure of an organization uses it.';
 
 CREATE OR REPLACE FUNCTION public.tenant_erase_batch_v1(p_organization_id uuid, p_batch integer DEFAULT 500)
  RETURNS boolean
@@ -421,9 +450,12 @@ DECLARE
     ['public.shipment_boxes', 't.organization_id = $1', 'contents_description = NULL'],
     ['public.shipment_reference_numbers', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.shipment_actions', 't.organization_id = $1',
-      'notes = NULL, coordinates = NULL, action_data = public.jsonb_without_personal_data_v1(t.action_data)'],
+      $$notes = NULL, coordinates = NULL, action_data = public.jsonb_without_personal_data_v1(t.action_data),
+        root_cause = CASE WHEN t.root_cause IS NOT NULL THEN 'Erased' END,
+        resolution = CASE WHEN t.resolution IS NOT NULL THEN 'Erased' END$$],
     ['public.scan_events', 't.organization_id = $1',
-      'device_id = NULL, coordinates = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+      $$device_id = NULL, coordinates = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata),
+        correction_reason = CASE WHEN t.correction_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.location_pings', 't.organization_id = $1', 'DELETE'],
     ['public.mobile_attestation_events', 't.organization_id = $1', 'DELETE'],
     ['public.mobile_attestation_challenges', 't.organization_id = $1', 'DELETE'],
@@ -437,9 +469,11 @@ DECLARE
       'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
     -- Labels of branches and locations, in label_artifacts, hold no personal data and cannot change.
     ['public.label_versions', 't.organization_id = $1 AND t.label_artifact_id IS NULL',
-      'metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+      $$metadata = public.jsonb_without_personal_data_v1(t.metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata),
+        reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.label_jobs', 't.organization_id = $1',
-      'target_metadata = public.jsonb_without_personal_data_v1(t.target_metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata)'],
+      $$target_metadata = public.jsonb_without_personal_data_v1(t.target_metadata), renderer_metadata = public.jsonb_without_personal_data_v1(t.renderer_metadata),
+        reprint_reason = CASE WHEN t.reprint_reason IS NOT NULL THEN 'Erased' END$$],
     -- Drivers: documents, health declarations and field reports.
     ['public.driver_documents', 't.organization_id = $1', 'DELETE'],
     ['public.fieldops_v2_kyc_docs', 't.organization_id = $1', 'DELETE'],
@@ -472,7 +506,8 @@ DECLARE
       'notes = NULL, payload = public.jsonb_without_personal_data_v1(t.payload)'],
     ['public.route_plans', 't.organization_id = $1',
       $$inputs = public.jsonb_without_personal_data_v1(t.inputs), constraints = public.jsonb_without_personal_data_v1(t.constraints),
-        solution = public.jsonb_without_personal_data_v1(t.solution), metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+        solution = public.jsonb_without_personal_data_v1(t.solution), metadata = public.jsonb_without_personal_data_v1(t.metadata),
+        status_reason = CASE WHEN t.status_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.route_plan_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
     ['public.route_runs', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.route_stops', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
@@ -492,11 +527,59 @@ DECLARE
     ['public.ops_quarantine', 't.organization_id = $1',
       'reason = NULL, resolution_notes = NULL, details = public.jsonb_without_personal_data_v1(t.details)'],
     ['public.fieldops_hub_pickups', 't.organization_id = $1', 'phone_binding = NULL'],
-    ['public.tasks', 't.organization_id = $1', 'metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+    -- Reasons and notes that people typed. The mark says that there was one.
+    ['public.tasks', 't.organization_id = $1', $$metadata = public.jsonb_without_personal_data_v1(t.metadata),
+        status_reason = CASE WHEN t.status_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.manual_review_tasks', 't.organization_id = $1',
-      'resolution_notes = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END, resolution_notes = NULL,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.task_bulk_transition_runs', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        failures = public.jsonb_without_personal_data_v1(t.failures)$$],
+    ['public.basket_transitions', 't.basket_id IN (SELECT b.id FROM public.baskets b WHERE b.organization_id = $1)',
+      $$notes = CASE WHEN t.notes IS NOT NULL THEN 'Erased' END$$],
+    ['public.capability_grant_requests', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        decision_notes = CASE WHEN t.decision_notes IS NOT NULL THEN 'Erased' END,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.tenant_support_sessions', 't.organization_id = $1',
+      $$reason = 'Erased'$$],
+    ['public.token_rotation_requests', 't.organization_id = $1',
+      $$reason = 'Erased',
+        review_note = CASE WHEN t.review_note IS NOT NULL THEN 'Erased' END$$],
+    ['public.fieldops_reassignment_requests', 't.organization_id = $1',
+      $$reason = 'Erased'$$],
+    ['public.mid_route_stop_injections', 't.route_id IN (SELECT r.id FROM public.route_runs r WHERE r.organization_id = $1)',
+      $$position = NULL,
+        reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.vehicle_maintenance_windows', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        notes = NULL,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.calendar_events', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.branch_coverage_windows', 't.branch_id IN (SELECT b.id FROM public.branches b WHERE b.organization_id = $1)',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+    ['public.revocation_audit', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.webhook_inbox_replays', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.feature_flag_kill_events', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        payload = public.jsonb_without_personal_data_v1(t.payload)$$],
+    ['public.workflow_template_status_changes', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.senders', 't.client_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)',
+      $$suspension_reason = CASE WHEN t.suspension_reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.automation_asset_reviews', 't.organization_id = $1',
+      $$submission_notes = CASE WHEN t.submission_notes IS NOT NULL THEN 'Erased' END,
+        decision_notes = CASE WHEN t.decision_notes IS NOT NULL THEN 'Erased' END,
+        evidence = public.jsonb_without_personal_data_v1(t.evidence)$$],
     ['public.support_cases', 't.organization_id = $1',
-      $$subject = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)$$],
+      $$subject = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata),
+        status_reason = CASE WHEN t.status_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.support_messages', 't.organization_id = $1',
       'body = NULL, metadata = public.jsonb_without_personal_data_v1(t.metadata)'],
     ['public.support_case_events', 't.organization_id = $1', 'payload = public.jsonb_without_personal_data_v1(t.payload)'],
@@ -505,11 +588,31 @@ DECLARE
     ['public.comms_reply_rate_limits', 't.organization_id = $1', 'ALL DELETE'],
     ['public.tabular_import_run_rows', 't.organization_id = $1', 'DELETE'],
     ['public.tabular_import_runs', 't.organization_id = $1', 'source_file_name = NULL'],
-    ['public.import_jobs', 't.organization_id = $1', $$error_summary = '{}'::jsonb$$],
+    ['public.import_jobs', 't.organization_id = $1', $$error_summary = '{}'::jsonb, cancelled_reason = CASE WHEN t.cancelled_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.logistics_migration_items', 't.organization_id = $1',
       $$external_id = NULL, validation_errors = '[]'::jsonb, result_summary = '{}'::jsonb$$],
     ['public.integration_plugin_validation_runs', 't.organization_id = $1',
       $$request_payload = '{}'::jsonb, result_payload = '{}'::jsonb, error_message = NULL$$],
+    -- What someone pasted to make a plugin or a mapping, and the copies of it in the configuration.
+    ['public.integration_plugin_versions', 't.organization_id = $1',
+      $$source_payload = '{}'::jsonb,
+        approval_reason = CASE WHEN t.approval_reason IS NOT NULL THEN 'Erased' END,
+        normalized_contract = public.jsonb_without_samples_v1(t.normalized_contract),
+        inbound_config = public.jsonb_without_samples_v1(t.inbound_config),
+        mapping_config = public.jsonb_without_samples_v1(t.mapping_config),
+        outbound_operations = public.jsonb_without_samples_v1(t.outbound_operations),
+        validation_summary = public.jsonb_without_samples_v1(t.validation_summary),
+        metadata = public.jsonb_without_samples_v1(t.metadata)$$],
+    ['public.integration_plugin_approval_events', 't.organization_id = $1',
+      $$reason = CASE WHEN t.reason IS NOT NULL THEN 'Erased' END,
+        payload = public.jsonb_without_samples_v1(t.payload)$$],
+    ['public.mapping_config_revisions', 't.mapping_config_id IN (SELECT m.id FROM public.mapping_configs m WHERE m.organization_id = $1)',
+      $$before_value = public.jsonb_without_samples_v1(t.before_value),
+        after_value = public.jsonb_without_samples_v1(t.after_value)$$],
+    ['public.mapping_configs', 't.organization_id = $1',
+      $$notes = NULL,
+        mapping_config = public.jsonb_without_samples_v1(t.mapping_config),
+        managed_metadata = public.jsonb_without_samples_v1(t.managed_metadata)$$],
     ['public.mapping_operation_reports', 't.organization_id = $1', 'DELETE'],
     ['public.geocoding_alias_audit', 't.organization_id = $1', 'DELETE'],
     ['public.ui_event_log', 't.organization_id = $1', 'DELETE'],
@@ -567,6 +670,22 @@ DECLARE
           THEN jsonb_build_object('organization_id', $1) ELSE jsonb_build_object('payload', jsonb_build_object('organization_id', $1)) END, failure_reason = NULL, last_error = NULL, metadata = NULL,
         workflow_status = CASE WHEN t.workflow_status IN ('pending', 'in_progress', 'waiting', 'continue') THEN 'cancelled'
           ELSE t.workflow_status END$$],
+    -- Fixed values that triggers and steps pass on can name a recipient. Revisions cannot change, and only hold older copies.
+    ['public.workflow_schedule_triggers', 't.organization_id = $1',
+      $$context_patch = '{}'::jsonb,
+        notes = NULL,
+        last_error = NULL$$],
+    ['public.workflow_run_triggers', 't.organization_id = $1',
+      $$context_patch = '{}'::jsonb,
+        notes = NULL,
+        delete_reason = CASE WHEN t.delete_reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.workflow_template_revisions', $$t.organization_id = $1 AND t.scope_type <> 'global'$$, 'DELETE'],
+    ['public.workflow_template_steps', $$t.workflow_template_id IN (SELECT w.id FROM public.workflow_templates w WHERE (w.scope_id = $1 OR w.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+        OR w.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))$$,
+      $$metadata = t.metadata - 'payload' - 'defaults' - 'context_patch' - 'task_metadata' - 'route_run_metadata' - 'metadata' - 'recipient_id'
+        - 'reason' - 'status_reason' - 'resolution_notes'$$],
+    ['public.workflow_templates', $$(t.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+        OR t.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1))$$, 'notes = NULL'],
     -- Without its provider, because a connection to a disabled one cannot change.
     ['public.integration_connections', 't.organization_id = $1',
       $$provider_id = NULL, runtime_auth_config_id = NULL, oauth_metadata = '{}'::jsonb, secret_hint = NULL,
@@ -581,7 +700,9 @@ DECLARE
     ['public.settings_versions', $$(t.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)) AND t.category
         IN ('ops_oncall_alerting', 'alert_dispatch_policy', 'communication_policy', 'support_policy', 'organization_business_profile')$$,
       $$value = CASE t.category WHEN 'organization_business_profile' THEN t.value - 'contact_email' - 'contact_phone' ELSE '{}'::jsonb END$$],
-    ['public.clients', 't.organization_id = $1', 'billing_settings = public.jsonb_without_personal_data_v1(t.billing_settings)'],
+    ['public.settings_versions', 't.scope_id = $1 OR t.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)', $$change_reason = CASE WHEN t.change_reason IS NOT NULL THEN 'Erased' END$$],
+    ['public.clients', 't.organization_id = $1', $$billing_settings = public.jsonb_without_personal_data_v1(t.billing_settings),
+        suspension_reason = CASE WHEN t.suspension_reason IS NOT NULL THEN 'Erased' END$$],
     ['public.tenant_user_invite_requests', 't.organization_id = $1', 'DELETE'],
     ['public.password_reset_intents', 't.organization_id = $1', 'DELETE'],
     ['public.marketplace_participant_profiles', 't.organization_id = $1', $$contact_email = NULL, contact_phone = NULL, legal_name = NULL, display_name = 'Erased',
@@ -602,7 +723,8 @@ DECLARE
         decision_metadata = public.jsonb_without_personal_data_v1(t.decision_metadata)$$],
     ['public.webhook_sources', 't.organization_id = $1', 'enabled = FALSE, auth_token = NULL'],
     ['public.decision_log', 't.organization_id = $1',
-      'geocoding_match = NULL, decision_inputs = public.jsonb_without_personal_data_v1(t.decision_inputs)'],
+      $$geocoding_match = NULL, decision_inputs = public.jsonb_without_personal_data_v1(t.decision_inputs),
+        decision_reason = CASE WHEN t.decision_reason IS NOT NULL THEN 'Erased' END$$],
     -- Last, because the steps above record old values here. Tables without an organization column are
     -- recorded under the zero organization.
     ['public.audit_table_changes', 't.organization_id = $1', 'row_old = NULL, row_new = NULL'],
@@ -646,6 +768,12 @@ DECLARE
           SELECT r.id::text FROM public.recipients r WHERE r.organization_id = $1)
         WHEN t.table_name IN ('marketplace_verification_records', 'marketplace_participant_capabilities') THEN COALESCE(t.row_new, t.row_old) ->> 'participant_profile_id' IN (
           SELECT m.id::text FROM public.marketplace_participant_profiles m WHERE m.organization_id = $1)
+        WHEN t.table_name = 'basket_transitions' THEN COALESCE(t.row_new, t.row_old) ->> 'basket_id' IN (SELECT b.id::text FROM public.baskets b WHERE b.organization_id = $1)
+        WHEN t.table_name = 'branch_coverage_windows' THEN COALESCE(t.row_new, t.row_old) ->> 'branch_id' IN (SELECT b.id::text FROM public.branches b WHERE b.organization_id = $1)
+        WHEN t.table_name = 'senders' THEN COALESCE(t.row_new, t.row_old) ->> 'client_id' IN (SELECT c.id::text FROM public.clients c WHERE c.organization_id = $1)
+        WHEN t.table_name IN ('workflow_templates', 'workflow_template_steps') THEN COALESCE(COALESCE(t.row_new, t.row_old) ->> 'workflow_template_id', COALESCE(t.row_new, t.row_old) ->> 'id') IN (
+          SELECT w.id::text FROM public.workflow_templates w WHERE (w.scope_id = $1 OR w.scope_id IN (SELECT c.id FROM public.clients c WHERE c.organization_id = $1)
+        OR w.scope_id IN (SELECT s.id FROM public.senders s JOIN public.clients c ON c.id = s.client_id WHERE c.organization_id = $1)))
         -- A row of a partitioned table is recorded under the name of the partition.
         WHEN t.table_name LIKE 'settings%' THEN
           COALESCE(COALESCE(t.row_new, t.row_old) ->> 'scope_id', COALESCE(t.row_new, t.row_old) ->> 'settings_scope_id') IN (
@@ -708,6 +836,97 @@ BEGIN
   RETURN v_state.erase_step > array_length(v_steps, 1);
 END;
 $function$;
+
+CREATE OR REPLACE FUNCTION public.intake_auth_append_only_immutable_v1()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'extensions', 'pg_temp'
+AS $function$
+BEGIN
+  -- purge_log_retention_v1 deletes refused requests after 90 days. Nothing else about them can change.
+  IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'intake_auth_rejections' THEN
+    IF OLD.occurred_at < now() - interval '90 days' THEN
+      RETURN OLD;
+    END IF;
+  END IF;
+  RAISE EXCEPTION '% is append-only and immutable', TG_TABLE_NAME
+    USING ERRCODE = '2F003';
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.purge_log_retention_v1(
+  p_targets jsonb DEFAULT '[
+    {"rel":"public.audit_table_changes","ts":"created_at","keep":"30 days"},
+    {"rel":"cron.job_run_details","ts":"start_time","keep":"7 days"},
+    {"rel":"public.request_contexts","ts":"started_at","keep":"7 days"},
+    {"rel":"public.outbound_calls","ts":"completed_at","keep":"90 days"}, {"rel":"public.intake_auth_rejections","ts":"occurred_at","keep":"90 days"}
+  ]'::jsonb,
+  p_batch integer DEFAULT 50000
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path TO pg_catalog, pg_temp
+SET lock_timeout TO '5s'
+AS $$
+DECLARE
+  t jsonb;
+  row_tableoid oid;
+  row_ctid tid;
+  deleted_count bigint;
+  row_deleted bigint;
+  skipped_fk_count bigint;
+  target_errors jsonb;
+  out jsonb := '{}'::jsonb;
+BEGIN
+  IF p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'p_batch must be >= 1';
+  END IF;
+  FOR t IN SELECT * FROM jsonb_array_elements(p_targets) LOOP
+    deleted_count := 0;
+    skipped_fk_count := 0;
+    target_errors := '[]'::jsonb;
+    BEGIN
+      EXECUTE format(
+        'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2)',
+        (t->>'rel')::regclass, t->>'ts')
+      USING t->>'keep', p_batch;
+      GET DIAGNOSTICS deleted_count = ROW_COUNT;
+    EXCEPTION
+      WHEN foreign_key_violation THEN
+        BEGIN
+          FOR row_tableoid, row_ctid IN EXECUTE format(
+            'SELECT tableoid, ctid FROM %1$s WHERE %2$I < now() - $1::interval LIMIT $2',
+            (t->>'rel')::regclass, t->>'ts')
+          USING t->>'keep', p_batch LOOP
+            BEGIN
+              EXECUTE format('DELETE FROM %1$s WHERE tableoid = $1 AND ctid = $2', (t->>'rel')::regclass)
+              USING row_tableoid, row_ctid;
+              GET DIAGNOSTICS row_deleted = ROW_COUNT;
+              deleted_count := deleted_count + row_deleted;
+            EXCEPTION
+              WHEN foreign_key_violation THEN
+                skipped_fk_count := skipped_fk_count + 1;
+              WHEN OTHERS THEN
+                target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+                EXIT;
+            END;
+          END LOOP;
+        EXCEPTION
+          WHEN OTHERS THEN
+            target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+        END;
+      WHEN OTHERS THEN
+        target_errors := target_errors || jsonb_build_array(jsonb_build_object('sqlstate', SQLSTATE, 'message', SQLERRM));
+    END;
+    out := out || jsonb_build_object(
+      t->>'rel',
+      jsonb_build_object('deleted', deleted_count, 'skipped_fk', skipped_fk_count, 'errors', target_errors));
+  END LOOP;
+  RETURN out;
+END;
+$$;
 
 UPDATE public.organization_lifecycle SET erase_step = 0, erase_after = '00000000-0000-0000-0000-000000000000'
 WHERE status = 'closed' AND erase_step > 0;

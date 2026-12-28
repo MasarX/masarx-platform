@@ -3,11 +3,12 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(28);
+SELECT plan(36);
 
 CREATE TEMP TABLE tec(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO tec(key) SELECT k || '_' || o FROM unnest(ARRAY['org', 'user', 'client', 'shipment', 'recipient', 'provider', 'template', 'rule', 'trigger',
-  'old_trigger', 'old_call', 'shipment_call', 'shared_call', 'connection', 'mapping', 'profile', 'application', 'import', 'plan', 'plugin', 'version']) k, unnest(ARRAY['a', 'b']) o;
+  'old_trigger', 'old_call', 'shipment_call', 'shared_call', 'connection', 'mapping', 'profile', 'application', 'import', 'plan', 'plugin', 'version',
+  'task', 'grant', 'basket', 'visit', 'decision', 'workflow', 'step', 'schedule']) k, unnest(ARRAY['a', 'b']) o;
 INSERT INTO tec(key) VALUES ('shared_shipment');
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM tec WHERE key = $1 $$;
 -- Contact data of an organization: a word that nothing else contains, and a phone number that belongs to no country.
@@ -152,13 +153,50 @@ INSERT INTO logistics_migration_items(import_job_id, organization_id, item_key, 
 SELECT pg_temp.i('import_' || o), pg_temp.i('org_' || o), 'row-1', 'recipient', pg_temp.phone(o), 'failed', jsonb_build_array(pg_temp.word(o)), pg_temp.contact(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO integration_plugin_validation_runs(plugin_version_id, organization_id, run_type, status, request_payload, result_payload, error_message)
 SELECT pg_temp.i('version_' || o), pg_temp.i('org_' || o), 'sandbox', 'failed', pg_temp.contact(o), pg_temp.contact(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+
+-- Reasons and notes that people typed, in the tables where staff can type one.
+INSERT INTO tasks(id, organization_id, task_type_id, task_type_key, status, status_reason, assigned_to, canceled_at, priority, version, metadata)
+SELECT pg_temp.i('task_' || o), pg_temp.i('org_' || o), gen_random_uuid(), 'dispatch_exception_review', 'canceled', pg_temp.word(o), pg_temp.i('user_' || o), '2026-12-01', 1, 1, jsonb_build_object('dispatch_exception_reason', pg_temp.word(o), 'stop', 1) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO manual_review_tasks(organization_id, task_type, status, reason, resolution_notes) SELECT pg_temp.i('org_' || o), 'synthetic', 'pending', pg_temp.word(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO capability_grant_requests(id, organization_id, capability_key, scope_type, status, reason, decided_by, decided_at, decision_notes)
+SELECT pg_temp.i('grant_' || o), pg_temp.i('org_' || o), 'tasks.write', 'tenant', 'approved', pg_temp.word(o), pg_temp.i('user_' || o), '2026-12-01', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO baskets(id, organization_id, state) SELECT pg_temp.i('basket_' || o), pg_temp.i('org_' || o), 'open' FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO basket_transitions(basket_id, new_state, changed_at, notes) SELECT pg_temp.i('basket_' || o), 'closed', now(), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO task_bulk_transition_runs(organization_id, to_status, reason, failures) SELECT pg_temp.i('org_' || o), 'canceled', pg_temp.word(o), jsonb_build_array(jsonb_build_object('sqlstate', 'P0001', 'message', pg_temp.word(o))) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO tenant_support_sessions(id, organization_id, staff_user_id, reason, expires_at) SELECT pg_temp.i('visit_' || o), pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.word(o), '2026-12-01' FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO token_rotation_requests(organization_id, webhook_source_id, status, reason, requested_by, review_note) SELECT pg_temp.i('org_' || o), gen_random_uuid(), 'completed', pg_temp.word(o), pg_temp.i('user_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO decision_log(id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_reason)
+SELECT pg_temp.i('decision_' || o), pg_temp.i('org_' || o), 'manual_review', 'task', pg_temp.i('task_' || o), 'synthetic', 'approved', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO senders(client_id, name, status, suspension_reason) SELECT pg_temp.i('client_' || o), 'Sender', 'suspended', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO audit_table_changes(organization_id, schema_name, table_name, op, pk, row_old)
+SELECT '00000000-0000-0000-0000-000000000000', 'public', x.tab, 'UPDATE', '{}', x.val || jsonb_build_object('note', pg_temp.word(o)) FROM unnest(ARRAY['a', 'b']) o CROSS JOIN LATERAL (VALUES
+  ('basket_transitions', jsonb_build_object('basket_id', pg_temp.i('basket_' || o))), ('senders', jsonb_build_object('client_id', pg_temp.i('client_' || o))),
+  ('workflow_templates', jsonb_build_object('id', pg_temp.i('workflow_' || o))), ('workflow_template_steps', jsonb_build_object('id', gen_random_uuid(), 'workflow_template_id', pg_temp.i('workflow_' || o)))) x(tab, val);
+
+-- The sample behind a plugin and a mapping, with its copies, and fixed values in a workflow.
+UPDATE integration_plugin_versions v SET approval_reason = pg_temp.word(o), source_payload = jsonb_build_object('sample', pg_temp.contact(o)),
+    normalized_contract = jsonb_build_object('route', jsonb_build_object('method', 'POST', 'body_sample', pg_temp.contact(o)), 'webhook', jsonb_build_object('name', 'orders', 'sample_payload', pg_temp.contact(o))),
+    inbound_config = jsonb_build_object('webhook', jsonb_build_object('name', 'orders', 'sample_payload', pg_temp.contact(o))),
+    mapping_config = jsonb_build_object('fields', jsonb_build_array(jsonb_build_object('target_field', 'customer_phone', 'source_path', 'customer.phone', 'sample_value', pg_temp.phone(o))))
+  FROM unnest(ARRAY['a', 'b']) o WHERE v.id = pg_temp.i('version_' || o);
+UPDATE mapping_configs m SET notes = pg_temp.word(o), mapping_config = jsonb_build_object('fields', jsonb_build_array(jsonb_build_object('target_field', 'name', 'sample_value', pg_temp.word(o)))) FROM unnest(ARRAY['a', 'b']) o WHERE m.id = pg_temp.i('mapping_' || o);
+INSERT INTO mapping_config_revisions(mapping_config_id, revision, promoted_to_version, after_value) SELECT pg_temp.i('mapping_' || o), 1, 1, jsonb_build_object('sample_value', pg_temp.word(o)) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id, notes) SELECT pg_temp.i('workflow_' || o), 'Erasure', 1, 'draft', 'tenant', pg_temp.i('org_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_template_steps(id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, metadata)
+SELECT pg_temp.i('step_' || o), pg_temp.i('workflow_' || o), 1, 'notify', 'always', 'context_set_defaults', jsonb_build_object('mode', 'overwrite', 'defaults', pg_temp.contact(o), 'payload', pg_temp.contact(o)) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_template_revisions(workflow_template_id, organization_id, scope_type, scope_id, revision_no, snapshot, artifact_hash)
+SELECT pg_temp.i('workflow_' || o), pg_temp.i('org_' || o), 'tenant', pg_temp.i('org_' || o), 1, pg_temp.contact(o), 'synthetic' FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_schedule_triggers(id, organization_id, scope_type, scope_id, workflow_template_id, schedule, context_patch, notes)
+SELECT pg_temp.i('schedule_' || o), pg_temp.i('org_' || o), 'tenant', pg_temp.i('org_' || o), pg_temp.i('workflow_' || o), '{"type":"daily"}', pg_temp.contact(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE before_a AS SELECT * FROM pg_temp.found('a');
 CREATE TEMP TABLE before_b AS SELECT * FROM pg_temp.found('b');
 SELECT cmp_ok((SELECT count(*)::int FROM before_a), '>', 40, 'before the erasure its contact data is in many places');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY['outbound_calls.context', 'workflow_runs.context', 'audit_table_changes.row_new', 'comms_attempts.error_message', 'decision_log.decision_inputs',
-    'settings.cached_value', 'settings_versions.value', 'user_account_preferences.phone_number', 'route_plans.solution']) p WHERE p NOT IN (SELECT place FROM before_a)), 0, 'also in the places that this test is about');
+    'settings.cached_value', 'settings_versions.value', 'user_account_preferences.phone_number', 'route_plans.solution', 'tasks.status_reason', 'manual_review_tasks.reason',
+    'basket_transitions.notes', 'task_bulk_transition_runs.failures', 'token_rotation_requests.review_note', 'senders.suspension_reason', 'mapping_config_revisions.after_value',
+    'integration_plugin_versions.normalized_contract', 'workflow_template_revisions.snapshot', 'workflow_schedule_triggers.context_patch']) p WHERE p NOT IN (SELECT place FROM before_a)), 0, 'also in the places that this test is about');
 
 SELECT throws_ok(format('SELECT tenant_erase_batch_v1(%L)', pg_temp.i('org_a')), '22023', 'tenant_not_closed', 'an open organization is not erased');
 INSERT INTO organization_lifecycle(organization_id, status) SELECT pg_temp.i('org_' || o), 'closed' FROM unnest(ARRAY['a']) o
@@ -194,6 +232,20 @@ SELECT is((SELECT provider_id FROM integration_connections WHERE id = pg_temp.i(
 SELECT is((SELECT array_agg(v.decrypted_secret ORDER BY p.key) FROM tec p JOIN provider_auth_configs c ON c.provider_id = p.id JOIN vault.decrypted_secrets v ON v.id = c.credentials_vault_id
     WHERE p.key IN ('provider_a', 'provider_b')), ARRAY['erased', pg_temp.word('b')], 'the stored credential of a provider is overwritten, that of the other organization is not');
 SELECT is((SELECT credentials FROM provider_auth_configs WHERE provider_id = pg_temp.i('provider_a')), '{}'::jsonb, 'and its readable part is empty');
+
+SELECT is((SELECT jsonb_build_object('status', status, 'reason', status_reason, 'actor', assigned_to = pg_temp.i('user_a'), 'time', canceled_at = '2026-12-01', 'metadata', metadata) FROM tasks WHERE id = pg_temp.i('task_a')),
+  '{"status":"canceled","reason":"Erased","actor":true,"time":true,"metadata":{"stop":1,"dispatch_exception_reason":"Erased"}}'::jsonb, 'a task keeps its status, time and actor, and a mark for its reason');
+SELECT is((SELECT jsonb_build_object('status', status, 'reason', reason, 'notes', decision_notes, 'actor', decided_by = pg_temp.i('user_a'), 'time', decided_at = '2026-12-01') FROM capability_grant_requests WHERE id = pg_temp.i('grant_a')),
+  '{"status":"approved","reason":"Erased","notes":"Erased","actor":true,"time":true}'::jsonb, 'so does a request for a capability');
+SELECT is((SELECT jsonb_build_object('reason', reason, 'actor', staff_user_id = pg_temp.i('user_a'), 'time', expires_at = '2026-12-01') FROM tenant_support_sessions WHERE id = pg_temp.i('visit_a')),
+  '{"reason":"Erased","actor":true,"time":true}'::jsonb, 'and a support visit');
+SELECT is((SELECT decision_outcome || ' ' || decision_reason FROM decision_log WHERE id = pg_temp.i('decision_a')), 'approved Erased', 'and a decision');
+SELECT is((SELECT jsonb_build_array(source_payload, normalized_contract, inbound_config, mapping_config) FROM integration_plugin_versions WHERE id = pg_temp.i('version_a')),
+  '[{}, {"route":{"method":"POST"},"webhook":{"name":"orders"}}, {"webhook":{"name":"orders"}}, {"fields":[{"target_field":"customer_phone","source_path":"customer.phone"}]}]'::jsonb,
+  'a plugin version keeps its configuration, without the sample and its copies');
+SELECT is((SELECT mapping_config FROM mapping_configs WHERE id = pg_temp.i('mapping_a')), '{"fields":[{"target_field":"name"}]}'::jsonb, 'and so does a mapping');
+SELECT is((SELECT metadata FROM workflow_template_steps WHERE id = pg_temp.i('step_a')), '{"mode":"overwrite"}'::jsonb, 'a workflow step keeps its settings, without fixed values');
+SELECT is((SELECT jsonb_build_array(schedule, context_patch) FROM workflow_schedule_triggers WHERE id = pg_temp.i('schedule_a')), '[{"type":"daily"}, {}]'::jsonb, 'and so does a schedule');
 
 SELECT is(jsonb_without_personal_data_v1('{"to":"x","recipients":["x"],"support_contacts":{},"text":"x","total":2,"token_count":3,"context":"kept","body_type":"van"}'),
   '{"total":2,"token_count":3,"context":"kept","body_type":"van"}'::jsonb, 'the filter drops recipients, contacts and texts, not other keys');

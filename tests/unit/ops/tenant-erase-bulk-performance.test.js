@@ -112,6 +112,8 @@ function script() {
     CREATE SCHEMA auth; CREATE SCHEMA bench; CREATE SCHEMA vault; CREATE SCHEMA extensions;
     CREATE TABLE public.organizations (id uuid PRIMARY KEY);
     CREATE TABLE public.providers (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.baskets (id uuid PRIMARY KEY, organization_id uuid);
+    CREATE TABLE public.branches (id uuid PRIMARY KEY, organization_id uuid);
     CREATE TABLE bench.statements (seq bigserial, table_name text, changed bigint);
     CREATE FUNCTION bench.count_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
       INSERT INTO bench.statements (table_name, changed)
