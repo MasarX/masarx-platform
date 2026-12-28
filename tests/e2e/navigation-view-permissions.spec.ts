@@ -6,7 +6,7 @@ import { isStrictE2EEnv } from "./utils/env";
 import { fetchUserContext } from "./utils/role-matrix";
 import { applyResourceLimit, resolveResourceKeysForUser } from "./utils/core-resource";
 import { hasCapability, resolveCapabilitySet } from "./utils/capabilities";
-import { openPortalSaveView, portalListWords } from "./utils/portal-list";
+import { openPortalSaveView, portalListWords, removePortalSavedView } from "./utils/portal-list";
 import enMessages from "../../packages/config/messages/en.json";
 import arMessages from "../../packages/config/messages/ar.json";
 
@@ -90,10 +90,11 @@ async function resolveUserByCapability(params: {
 }
 
 /**
- * A Portal view belongs to one person in their own browser, so everybody may save and remove one,
- * and saving it never asks for a change to the shared settings.
+ * A Portal personal view belongs to one person (stored on their account via ui_saved_views, or in
+ * their browser offline), so everybody may save and remove one without requesting shared settings
+ * changes; only users with `settings.request` see the share option.
  */
-async function expectPersonalView(page: Page, testId: string) {
+async function expectPersonalView(page: Page, testId: string, canShare: boolean) {
   const settingsRequests: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/rpc/request_settings_change")) settingsRequests.push(request.method());
@@ -108,7 +109,7 @@ async function expectPersonalView(page: Page, testId: string) {
   await expect(view).toHaveAttribute("aria-pressed", "true");
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(view).toHaveAttribute("aria-pressed", "true");
-  await list.getByRole("button", { name: words.removeView.replace("{name}", viewName), exact: true }).click();
+  await removePortalSavedView(page, testId, viewName, { canShare });
   await expect(view).toHaveCount(0);
   expect(settingsRequests).toEqual([]);
 }
@@ -209,7 +210,7 @@ for (const config of appConfigs) {
       await openFirstReadyResource({ page, config, resourceKeys });
 
       if (config.app === "portal") {
-        await expectPersonalView(page, config.tableTestIdPrefix);
+        await expectPersonalView(page, config.tableTestIdPrefix, false);
         return;
       }
 
@@ -276,7 +277,7 @@ for (const config of appConfigs) {
 
       await openFirstReadyResource({ page, config, resourceKeys });
       if (config.app === "portal") {
-        await expectPersonalView(page, config.tableTestIdPrefix);
+        await expectPersonalView(page, config.tableTestIdPrefix, true);
         return;
       }
 

@@ -53,3 +53,48 @@ export async function openPortalSaveView(page: Page, testId: string) {
   await expect(name).toBeFocused();
   return name;
 }
+
+/**
+ * Removes an active saved view in a Portal list, supporting both server-backed views
+ * (`SavedViewMenu` with options trigger + menu delete) and the offline browser fallback
+ * (`removeView` button). When `canShare` is provided for a server-backed view, asserts
+ * that the share option matches the user's `settings.request` permission.
+ */
+export async function removePortalSavedView(
+  page: Page,
+  testId: string,
+  viewName: string,
+  options?: { canShare?: boolean },
+) {
+  const words = await portalListWords(page);
+  const list = page.getByTestId(testId);
+  const optionsButton = list.getByRole("button", {
+    name: words.viewOptions.replace("{name}", viewName),
+    exact: true,
+  });
+  const removeButton = list.getByRole("button", {
+    name: words.removeView.replace("{name}", viewName),
+    exact: true,
+  });
+  await expect(optionsButton.or(removeButton)).toBeVisible();
+  if (await optionsButton.isVisible()) {
+    await optionsButton.click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    if (options?.canShare !== undefined) {
+      const shareItem = menu.getByRole("menuitem", {
+        name: words.shareView,
+        exact: true,
+      });
+      if (options.canShare) {
+        await expect(shareItem).toBeVisible();
+      } else {
+        await expect(shareItem).toHaveCount(0);
+      }
+    }
+    await menu.getByRole("menuitem", { name: words.deleteView, exact: true }).click();
+    return "server" as const;
+  }
+  await removeButton.click();
+  return "local" as const;
+}

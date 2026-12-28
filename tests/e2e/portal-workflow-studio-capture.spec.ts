@@ -7,6 +7,8 @@ import {
   focusWithTab,
   resolveEvidencePath,
 } from "./utils/evidence";
+import { waitForPortalList } from "./utils/portal-list";
+import { waitForWorkflowTestRunOutcome } from "./utils/workflow-studio";
 
 const demoContext = loadDemoContext();
 
@@ -90,6 +92,7 @@ test.describe("portal workflow studio screenshots", () => {
     if (!(await templatesReady.isVisible())) return;
 
     // A row opens in a side panel and puts its id in the address.
+    await waitForPortalList(page, "portal-workflow-templates-table");
     await page.locator("table tbody tr button[aria-expanded]").first().click();
     await page.waitForURL((url) => Boolean(url.searchParams.get("open")));
     const templateId = new URL(page.url()).searchParams.get("open")!;
@@ -176,11 +179,10 @@ test.describe("portal workflow studio screenshots", () => {
     if (await testRunButton.isVisible()) {
       if (await testRunButton.isEnabled()) {
         await testRunButton.click({ timeout: 20_000 });
-        await expect(
-          page.locator(
-            '[data-testid="portal-workflow-template-studio-actions-test-run-modal"]'
-          )
-        ).toBeVisible();
+        const testRunModal = page.locator(
+          '[data-testid="portal-workflow-template-studio-actions-test-run-modal"]'
+        );
+        await expect(testRunModal).toBeVisible();
         await captureFullPageIfEnabled(page, evidencePath, "portal-workflow-template-studio-test-run-modal.png");
 
         const submitRun = page.locator(
@@ -190,23 +192,29 @@ test.describe("portal workflow studio screenshots", () => {
         if (await submitRun.isVisible()) {
           if (await submitRun.isEnabled()) {
             await submitRun.click({ timeout: 20_000 });
-            try {
-              await page.waitForURL(/\/workflows\/runs\//, { timeout: 60_000 });
-            } catch {
+            const outcome = await waitForWorkflowTestRunOutcome({
+              page,
+              modal: testRunModal,
+              timeoutMs: 15_000,
+            });
+            if (outcome === "navigated") {
+              await page.goto(templateUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+              await expect(
+                page.locator(
+                  '[data-testid="portal-workflow-template-studio-ready"], [data-testid="portal-workflow-template-studio-error"], [data-testid="portal-auth-required"]'
+                )
+              ).toBeVisible({ timeout: 60_000 });
+            } else {
               await page.keyboard.press("Escape");
+              await expect(testRunModal).toBeHidden({ timeout: 20_000 });
             }
-
-            await page.goto(templateUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
-            await expect(
-              page.locator(
-                '[data-testid="portal-workflow-template-studio-ready"], [data-testid="portal-workflow-template-studio-error"], [data-testid="portal-auth-required"]'
-              )
-            ).toBeVisible({ timeout: 60_000 });
           } else {
             await page.keyboard.press("Escape");
+            await expect(testRunModal).toBeHidden({ timeout: 20_000 });
           }
         } else {
           await page.keyboard.press("Escape");
+          await expect(testRunModal).toBeHidden({ timeout: 20_000 });
         }
       }
     }
