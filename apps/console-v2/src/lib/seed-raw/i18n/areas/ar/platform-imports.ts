@@ -335,6 +335,13 @@ const messages: CatalogShape<typeof English> = {
       part: 'يظهر {shown} من {total}. يمكن قراءة الصفوف الأولى فقط هنا.',
     },
     codes: {
+      problem: {
+        record_outside_organization: 'لا يمكن استخدام هذه القيمة في هذا الاستيراد',
+      },
+      refusal: {
+        platformOnly: 'هذا النوع من السجلات يستورده فريق مسار إكس فقط. اختر نوعًا آخر.',
+        organizationOnly: 'هذا النوع من السجلات يخص المؤسسة كلها. اختر المؤسسة بدلًا من عميل أو مرسل واحد.',
+      },
       kind: {
         shipments: 'الشحنات',
         clients: 'العملاء',

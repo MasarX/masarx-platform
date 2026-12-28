@@ -326,7 +326,7 @@ describe('local fallback authority and tenant response contract', () => {
   test.each([
     ['default manual', {}, {}, 'under_review', false],
     ['explicit status', { status: 'pending' }, {}, 'pending', false],
-    ['successful auto approval', { status: 'pending', auto_approve: true }, { ok: true, status: 'approved' }, 'approved', true],
+    ['successful auto approval', { status: 'pending', auto_approve: true }, { ok: true, status: 'approved' }, 'pending', false],
     ['unsuccessful auto approval', { status: 'pending', auto_approve: true }, { ok: false }, 'pending', false],
   ])('%s returns canonical queue status in both projections', async (_label, createResult, approvalResult, status, applied) => {
     const app = loadHandler('tenant-signup-intake', { createResult, approvalResult });

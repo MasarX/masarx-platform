@@ -74,7 +74,7 @@ test('FieldOps inventories, discovers and executes the entire lane in band on UI
 });
 
 const { createHash } = require('node:crypto');
-const { verifyPartitions } = require('./shard-completeness.cjs');
+const { provenanceMatches, verifyPartitions } = require('./shard-completeness.cjs');
 const context = {
   schema: 1, repo: 'example/project', base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),
   tested_sha: 'c'.repeat(40), workflow: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge',
@@ -85,15 +85,15 @@ function digest(values) {
   return { count: values.length, digest: createHash('sha256').update(JSON.stringify(values.sort())).digest('hex') };
 }
 
-function fixture(layout = ['1', '1']) {
+function fixture(layout = ['1', '1'], gateContext = context) {
   const plan = layout.map((leg, i) => ({
-    provenance: { ...context, producer_job: 'unit', leg },
+    provenance: { ...gateContext, producer_job: 'unit', leg },
     physicalJob: 'unit/' + leg, suite: 'unit', logicalShard: (i + 1) + '/2',
     files: digest(['file' + i]), ids: digest(['case' + i, 'second' + i]),
   }));
   const reports = Object.groupBy(structuredClone(plan).map(row => ({ ...row, status: 'complete' })), row => row.physicalJob);
   return { plan, reports, check: (expected = plan, actual = reports) =>
-    verifyPartitions(context, 'unit', layout, expected, actual) };
+    verifyPartitions(gateContext, 'unit', layout, expected, actual) };
 }
 
 test('native partitions are complete with separate or shared physical jobs', () => {
@@ -104,12 +104,69 @@ test('native partitions are complete with separate or shared physical jobs', () 
   }
 });
 
+test('accepts successful producer reruns while retaining run, workflow and SHA provenance', () => {
+  const { plan, reports, check } = fixture();
+  const previousAttempt = process.env.GITHUB_RUN_ATTEMPT;
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  try {
+    const rerunPlan = structuredClone(plan);
+    const rerunReports = structuredClone(reports);
+    rerunPlan.forEach(row => { row.provenance.run_attempt = '2'; });
+    Object.values(rerunReports).flat().forEach(row => { row.provenance.run_attempt = '2'; });
+    check(rerunPlan, rerunReports);
+
+    const mixedPlan = structuredClone(plan);
+    const mixedReports = structuredClone(reports);
+    mixedPlan[0].provenance.run_attempt = '2';
+    mixedReports['unit/1'][0].provenance.run_attempt = '2';
+    check(mixedPlan, mixedReports);
+
+    const tooNew = structuredClone(plan);
+    tooNew[0].provenance.run_attempt = '3';
+    assert.throws(() => check(tooNew), /logical partition/i);
+
+    const wrongRun = structuredClone(plan);
+    wrongRun[0].provenance.run_attempt = '2';
+    wrongRun[0].provenance.run_id = '999';
+    assert.throws(() => check(wrongRun), /logical partition/i);
+    const wrongReportRun = structuredClone(reports);
+    wrongReportRun['unit/1'][0].provenance.run_attempt = '2';
+    wrongReportRun['unit/1'][0].provenance.run_id = '999';
+    assert.throws(() => check(plan, wrongReportRun), /logical partition/i);
+    assert(provenanceMatches({ ...context, run_attempt: '2' }, context));
+    assert(!provenanceMatches({ ...context, run_attempt: '3' }, context));
+    assert(!provenanceMatches({ ...context, run_attempt: '2', tested_sha: 'd'.repeat(40) }, context));
+    for (const attempt of ['0', '-1', 'not-an-attempt', 2, ['2']]) {
+      assert(!provenanceMatches({ ...context, run_attempt: attempt }, context), `accepted invalid attempt ${attempt}`);
+    }
+    assert(!provenanceMatches({ ...context, run_attempt: '2' }, context, { latestAttempt: '1' }));
+  } finally {
+    if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+    else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
+  }
+});
+
+test('accepts a gate rerun and producer rerun at the active attempt', () => {
+  const previousAttempt = process.env.GITHUB_RUN_ATTEMPT;
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  try {
+    const gateContext = { ...context, run_attempt: '2' };
+    const { plan, reports, check } = fixture(['1', '1'], gateContext);
+    check();
+    assert(provenanceMatches(plan[0].provenance, { ...gateContext, producer_job: 'unit', leg: '1' }));
+    assert(provenanceMatches({ ...gateContext, run_attempt: '1' }, gateContext) === false);
+  } finally {
+    if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+    else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
+  }
+});
+
 for (const [reason, change] of [
   ['missing logical partition despite physical success', rows => rows.pop()],
   ['duplicate replacing a missing partition', rows => { rows[1] = rows[0]; }],
   ['same-count native ID substitution', rows => { rows[1].ids = digest(['case1', 'replacement']); }],
   ['same-count file substitution', rows => { rows[1].files = digest(['other']); }],
-  ['wrong attempt', rows => { rows[0].provenance.run_attempt = '2'; }],
+  ['invalid attempt', rows => { rows[0].provenance.run_attempt = '0'; }],
   ['stale merge', rows => { rows[1].provenance.tested_sha = 'd'.repeat(40); }],
   ['wrong physical job', rows => { rows[1].physicalJob = 'unit/2'; }],
   ['wrong producer leg', rows => { rows[1].provenance.leg = '2'; }],
