@@ -88,7 +88,6 @@ for (const config of appConfigs) {
 
     for (const user of scopedUsers) {
       test(`${config.label} shipments actions for ${user.email}`, async ({ page }) => {
-        test.setTimeout(600_000);
         const capture = captureRuntimeErrors(page);
 
         const baseUrl = config.baseUrl();

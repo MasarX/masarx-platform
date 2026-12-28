@@ -113,7 +113,6 @@ for (const config of appConfigs) {
     if (!user) return;
 
     test(`${config.label} filter apply logs ui event`, async ({ page }) => {
-      test.setTimeout(600_000);
       const baseUrl = config.baseUrl();
       const events = captureUiEvents(page);
       const requestEvents = captureUiEventRequests(page);

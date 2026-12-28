@@ -19,6 +19,8 @@ export type DraftRow = {
   status: string;
   updated_at: string | null;
   published_at: string | null;
+  /** When the design now in use went live, on an open draft started before it. Publishing that draft is refused. */
+  superseded_at?: string | null;
 };
 
 export type ShipmentOption = {
