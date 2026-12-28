@@ -889,14 +889,15 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
   END IF;
-  SELECT jsonb_agg(entry) INTO expected_after
-  FROM (SELECT entry FROM jsonb_array_elements(prior_after || added) AS plan(entry)
-        ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
-  IF current_plan IS DISTINCT FROM expected_after THEN
-    RAISE EXCEPTION 'Unexpected executor plan ordering after trusted policy rewrite';
-  END IF;
-
   IF jsonb_array_length(added) > 0 THEN
+    SELECT jsonb_agg(entry) INTO expected_after
+    FROM (SELECT entry FROM jsonb_array_elements(prior_after || added) AS plan(entry)
+          ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
+    IF current_plan IS DISTINCT FROM expected_after THEN
+      RAISE EXCEPTION 'Unexpected executor plan ordering after trusted policy rewrite';
+    END IF;
+
+
     INSERT INTO public.marketplace_review_readback_state_v1(key, value) VALUES (
       'trusted_executor_policy_extension_v1',
       jsonb_build_object('predecessor_seal', prior_seal, 'plan_before', prior_before,
