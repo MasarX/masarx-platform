@@ -167,6 +167,9 @@ DECLARE
   v_table regclass;
   v_count integer;
 BEGIN
+  IF p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'p_batch must be >= 1' USING ERRCODE = '22023';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM public.organization_lifecycle WHERE organization_id = p_organization_id AND status = 'closed') THEN
     RAISE EXCEPTION 'tenant_not_closed' USING ERRCODE = '22023';
   END IF;
@@ -184,8 +187,17 @@ BEGIN
       IF clock_timestamp() - v_started > interval '3 seconds' THEN
         RETURN FALSE;
       END IF;
-      EXECUTE format('DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE organization_id = $1 LIMIT $2)', v_table)
-        USING p_organization_id, p_batch;
+      IF v_table = 'public.provider_health_logs'::regclass
+         OR (EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = v_table AND c.relnamespace = to_regnamespace('archive') AND starts_with(c.relname, 'provider_health_logs_'))
+             AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = v_table AND a.attname = 'provider_id' AND NOT a.attisdropped)) THEN
+        EXECUTE format(
+          'DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE organization_id = $1 OR (organization_id IS NULL AND provider_id IN (SELECT v.id FROM public.providers v WHERE v.organization_id = $1)) LIMIT $2)',
+          v_table)
+          USING p_organization_id, p_batch;
+      ELSE
+        EXECUTE format('DELETE FROM %1$s WHERE (tableoid, ctid) IN (SELECT tableoid, ctid FROM %1$s WHERE organization_id = $1 LIMIT $2)', v_table)
+          USING p_organization_id, p_batch;
+      END IF;
       GET DIAGNOSTICS v_count = ROW_COUNT;
       EXIT WHEN v_count < p_batch;
     END LOOP;
@@ -194,6 +206,7 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.tenant_erase_logs_v1(uuid, integer) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.tenant_erase_logs_v1(uuid, integer) TO postgres;
 COMMENT ON FUNCTION public.tenant_erase_logs_v1(uuid, integer) IS
   'Deletes the settings resolutions, provider health records and archived log rows of a closed organization. FALSE means: call again.';
 
