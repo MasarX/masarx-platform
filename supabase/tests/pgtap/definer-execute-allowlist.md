@@ -29,8 +29,7 @@ only for the test transaction.
 Reasons prefixed with `audit-static:` come from the static audit model. The
 original hosted grant diagnostics omitted function owners, so those owner
 values are marked `unverified`. The `reviewed:` prefix identifies per-function
-caller review. Pre-existing entries track grants pending remediation or
-follow-up review.
+caller review. Every remaining client-role entry has an evidence-backed reason.
 
 The import prepare helper `public.tabular_import_prepare_base_v1(jsonb)`
 retains `service_role` EXECUTE. Authenticated imports reach it through the
@@ -112,58 +111,31 @@ is stale. Use a temporary copy of the test for mutations and roll back.
 
 ## Hosted catalog findings
 
-The first [hosted pgTAP replay](https://github.com/MasarX/masarx-platform/actions/runs/44792347491/job/136483098616)
-reported 58 unlisted grant rows. They comprise 33 rows on corrected
-signatures, six on excluded extension members, and 19 application grant
-rows initially labeled `unreviewed: pending audit L-secdef-misses`. Per-function
-caller review resolved the pending-audit entries in PR #1060.
+The initial hosted replay reported unlisted grants and corrected signature spellings.
+The batch migrations removed unsupported client-role access from the legacy
+onboarding helpers and the typed credential-rotation/import overloads. The final
+reconciliation migration applies the same per-signature rule to the remaining
+legacy `public` functions. Eight signatures retain client execution because current Marketplace callers invoke
+them directly. Authenticated execution also remains for
+`public.workflow_template_scope_contract_valid_v1(text,uuid)`,
+`public.resolve_settings_row_from_context(text,jsonb)`,
+`public.resolve_tabular_import_policy_v1(jsonb)`, and
+`public.route_run_scan_out_reconciliation_v1(uuid)`,
+`public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)`,
+`public.resolve_ndr_branch_next_action_v2(jsonb)`, and
+`public.get_root_scope_type_key_v1()`,
+`public.resolve_webhook_ingest_policy(uuid)`, and
+`public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)` because their existing workflow,
+sender, resource-import, route-execution, NDR policy, scope-hierarchy, Mapping
+Studio policy-readback and API-route RLS contracts require it. All other reconciled signatures retain only the owner and
+`service_role` operational path.
 
-| Catalog signature | Roles | Disposition |
-| --- | --- | --- |
-| `api.add_support_tag_v1(jsonb)` | authenticated | Console V2 tag editor (support.write) |
-| `api.assign_support_case_v1(jsonb)` | authenticated | Console V2 case assignment (support.write) |
-| `api.bulk_assign_support_cases_v1(jsonb)` | authenticated | Console V2 bulk assignment (support.write) |
-| `api.bulk_resolve_support_cases_v1(jsonb)` | authenticated | Console V2 bulk resolution (support.write) |
-| `api.bulk_toggle_feature_flags_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
-| `api.create_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.create_support_case_v1(jsonb)` | authenticated | Console V2 new case form (support.write) |
-| `api.engage_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | EXECUTE revoked from authenticated in #1377. Only the function owner and service_role retain EXECUTE on the typed overload. |
-| `api.release_kill_switch_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.reopen_support_case_v1(jsonb)` | authenticated | Console V2 reopen action (support.write) |
-| `api.resolve_support_case_v1(jsonb)` | authenticated | Console V2 resolve action (support.write) |
-| `api.send_support_message_v1(jsonb)` | authenticated | Console V2 case message composer (support.write) |
-| `api.set_rollout_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.toggle_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.update_feature_flag_v1(jsonb)` | authenticated | reviewed: caller check assert_capability_v1 feature_flags.write platform scope (SEC-DEFINER-3) |
-| `api.update_support_case_v1(jsonb)` | authenticated | Console V2 case edit (support.write) |
-| `public.build_workflow_schedule_trigger_context_v1(workflow_schedule_triggers, text, uuid, timestamp with time zone, uuid)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.compute_cod_payment_collection_summary_v1(uuid, uuid, text, uuid, timestamp with time zone, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
-| `public.compute_delivery_attempt_projection_v1(uuid, uuid, uuid, uuid, text, text, jsonb, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.compute_shipment_promise_v1(timestamp with time zone, text, text, jsonb, date)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.compute_shipment_promise_v2(timestamp with time zone, text, jsonb, jsonb, date)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.integration_connection_rotate_v1(uuid, jsonb, boolean, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
-| `public.integration_connection_upsert_v1(uuid, text, uuid, uuid, text, text, text, jsonb, jsonb, jsonb, jsonb, text, boolean, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
-| `public.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)` | authenticated | Corrected signature, original reason retained |
-| `public.list_usage_events_v1(uuid, text, timestamp with time zone, timestamp with time zone, integer, integer)` | authenticated | Corrected signature, original reason retained |
-| `public.marketplace_availability_upsert_v1(uuid, timestamp with time zone, timestamp with time zone, text, jsonb, jsonb)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.marketplace_award_offer_v1(uuid, text, jsonb, timestamp with time zone, jsonb)` | authenticated | Corrected signature, original reason retained |
-| `public.marketplace_offer_counter_v1(uuid, text, jsonb, jsonb, timestamp with time zone, jsonb)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.marketplace_offer_submit_v1(uuid, text, jsonb, jsonb, timestamp with time zone, jsonb)` | authenticated | Corrected signature, original reason retained |
-| `public.marketplace_request_create_v1(text, text, text, jsonb, jsonb, jsonb, timestamp with time zone, jsonb)` | authenticated | Corrected signature, original reason retained |
-| `public.record_webhook_ack(uuid, uuid, text, integer, jsonb, jsonb, text, text, jsonb, timestamp with time zone, text, uuid, text, uuid, integer, uuid)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.request_settings_change_v1(text, text, uuid, jsonb, text, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.st_estimatedextent(text, text)` | anon, authenticated | Extension member, excluded |
-| `public.st_estimatedextent(text, text, text)` | anon, authenticated | Extension member, excluded |
-| `public.st_estimatedextent(text, text, text, boolean)` | anon, authenticated | Extension member, excluded |
-| `public.submit_fieldops_eod_recon_v1(integer, integer, numeric, numeric, text, uuid, uuid)` | authenticated | FieldOps reconciliation through its SECURITY INVOKER API wrapper |
-| `public.submit_fieldops_eod_recon_v2(integer, integer, jsonb, text, uuid, uuid)` | authenticated | FieldOps reconciliation by currency with a caller-owned route check |
-| `public.submit_fieldops_reschedule_v1(uuid, timestamp with time zone, timestamp with time zone, text, uuid)` | authenticated | Corrected signature, original reason retained |
-| `public.touch_recipient_channel_session(uuid, text, timestamp with time zone)` | anon, authenticated | Corrected signature, original reason retained |
-| `public.ui_execute_shipment_update_geocode_v1_base(text, text, text[], text, integer, jsonb)` | authenticated | Authenticated EXECUTE revoked from the superseded implementation |
-| `public.ui_request_access_policy_change_v1(jsonb, text, uuid, text, timestamp with time zone)` | authenticated | Corrected signature, original reason retained |
-| `public.upsert_provider_usage_tracking(uuid, uuid, uuid, uuid, text, timestamp with time zone, integer, numeric)` | anon, authenticated | Corrected signature, original reason retained |
+The eight retained Marketplace direct-caller signatures are listed in the allowlist
+test and checked against the exact overloads. The workflow scope validator, settings context resolver,
+resource-import policy, route reconciliation, NDR policy, scope hierarchy,
+webhook policy readback and API-route RLS are covered by their existing
+access-boundary tests. The
+migration does not alter global default privileges.
 
 ## Feature flag implementation entries
 

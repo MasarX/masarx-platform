@@ -16,6 +16,7 @@ type SqliteRow = {
   attempt_count: number;
   next_attempt_at: string | null;
   last_error: string | null;
+  owner_user_id?: string | null;
 };
 
 function parseRow(row: SqliteRow): OutboxEntry {
@@ -44,6 +45,9 @@ function parseRow(row: SqliteRow): OutboxEntry {
       ? row.attempt_count : 0,
     next_attempt_at: row.next_attempt_at ?? null,
     last_error: row.last_error ?? null,
+    ...(typeof row.owner_user_id === "string" && row.owner_user_id.trim().length > 0
+      ? { owner_user_id: row.owner_user_id }
+      : {}),
   };
 }
 
