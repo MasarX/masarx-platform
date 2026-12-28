@@ -42,17 +42,17 @@ test.each([
   const completed = { run_attempt: 1, status: 'completed', conclusion: 'failure', updated_at: latest };
   const previous = withCheckSuite({ ...completed, id: 41 });
   const tier3 = withCheckSuite({ ...completed, id: 43, referenced_workflows: [
-    { path: `example/repo/.github/workflows/main.yml@${tip}` },
+    { path: `example/repo/.github/workflows/public-ci.yml@${tip}` },
   ] });
   const oldJob = jobRecord(411, { conclusion: oldFailure ? 'failure' : 'success' });
   const newJob = jobRecord(431, {
     name: layout === 'nested' ? 'tier3 / promote-dev / database' : 'promote-dev / database',
     conclusion: newFailure ? 'failure' : 'success', completed_at: later,
   });
-  if (layout) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/main.yml@${tip}` });
+  if (layout) tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/nightly-suite.yml@${tip}` });
   const hasDatabase = newFailure || layout === 'direct';
   if (hasDatabase || layout?.endsWith('-skipped')) {
-    tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/main.yml@${tip}` });
+    tier3.referenced_workflows.push({ path: `example/repo/.github/workflows/deploy.yml@${tip}` });
   }
   const get = jest.fn(endpoint => {
     const url = new URL(endpoint, 'https://example.test');
