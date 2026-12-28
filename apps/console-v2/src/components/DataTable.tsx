@@ -76,6 +76,7 @@ import type { PaletteItem as CanonicalPaletteItem } from '@/components/Palette';
 import { pushToast } from '@/components/toastStore';
 import { reportSavedView, savedViewItems, savedViewNote } from '@/components/savedViewMenu';
 import { useSavedViews, type SavedViews } from '@/lib/saved-views-queries';
+import { getVirtualTableWindow } from './DataTable.virtualization';
 
 // ---------- Types ----------
 
@@ -2192,30 +2193,25 @@ function OwnedDataTable<T extends Record<string, unknown>>(props: DataTableProps
 
     // Virtualized window
     if (virtualize && processed.length >= VIRTUALIZE_THRESHOLD) {
-      const viewportH = wrapRef.current?.clientHeight || 600;
-      const visibleCount = Math.ceil(viewportH / rowHeight) + 2 * OVERSCAN + SCROLL_STEP;
-      // A filter can leave fewer rows than were scrolled past.
-      const start = Math.min(windowStart, Math.max(0, processed.length - visibleCount));
-      const end = Math.min(processed.length, start + visibleCount);
-      const padTop = start * rowHeight;
-      const padBot = (processed.length - end) * rowHeight;
-      const win = processed.slice(start, end);
+      const viewportH = tableHostRef.current?.clientHeight || 600;
+      const window = getVirtualTableWindow(processed.length, windowStart, viewportH, rowHeight);
+      const win = processed.slice(window.start, window.end);
       return (
         <tbody role={role('rowgroup')}>
-          {padTop > 0 ? (
+          {window.padTop > 0 ? (
             <tr aria-hidden="true">
               <td
                 colSpan={colCount}
-                style={{ padding: 0, height: `${padTop}px`, border: 'none' }}
+                style={{ padding: 0, height: `${window.padTop}px`, border: 'none' }}
               />
             </tr>
           ) : null}
-          {win.map((r, i) => renderRow(r, i + start, cols))}
-          {padBot > 0 ? (
+          {win.map((r, i) => renderRow(r, i + window.start, cols))}
+          {window.padBottom > 0 ? (
             <tr aria-hidden="true">
               <td
                 colSpan={colCount}
-                style={{ padding: 0, height: `${padBot}px`, border: 'none' }}
+                style={{ padding: 0, height: `${window.padBottom}px`, border: 'none' }}
               />
             </tr>
           ) : null}
