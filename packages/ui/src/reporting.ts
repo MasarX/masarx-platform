@@ -48,8 +48,14 @@ const SENSITIVE_META_KEYS = new Set([
   "token",
 ]);
 
-const isSensitiveMetaKey = (key: string) =>
-  SENSITIVE_META_KEYS.has(key.toLowerCase()) || key.toLowerCase().includes("token");
+const SENSITIVE_META_KEY_PATTERN =
+  /(?:authorization|api[_-]?key|api[_-]?secret|cookie|password|secret|session|token|signature|private[_-]?key|(?:^|[_-])(?:email|e[_-]?mail|phone|mobile|tel(?:ephone)?|address|street|contact|full[_-]?name|first[_-]?name|last[_-]?name|customer[_-]?name|recipient[_-]?name|sender[_-]?name|driver[_-]?name|user[_-]?name|person[_-]?name|national[_-]?id|iban|card[_-]?number)(?:$|[_-]))/i;
+
+const isSensitiveMetaKey = (key: string) => {
+  const lower = key.toLowerCase();
+  if (lower.startsWith("has_") || lower.startsWith("has-")) return false;
+  return SENSITIVE_META_KEYS.has(lower) || SENSITIVE_META_KEY_PATTERN.test(lower);
+};
 
 const sanitizeMetaValue = (value: unknown): string | number | boolean | null => {
   if (value === null || typeof value === "number" || typeof value === "boolean") {

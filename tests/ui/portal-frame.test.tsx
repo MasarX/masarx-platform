@@ -107,13 +107,25 @@ test("the account menu says who, where and what in plain words, keeps ids in det
   expect(within(menu).getByTestId("ui-context-strip-sign-out")).toHaveAttribute("href", "/auth/sign-out?request_id=req-1");
 });
 
-test("a failed page offers another try; a refused one does not", () => {
+test("a failed page offers another try, keeps raw text out of reference, and a refused one does not", () => {
   const reset = jest.fn();
-  const { unmount } = show(<PageError error={new Error("boom")} reset={reset} />, "ar");
+  const unsafeError = Object.assign(new Error("boom Bearer secret-token"), {
+    digest: "Bearer secret-token",
+  });
+  const { unmount } = show(<PageError error={unsafeError} reset={reset} />, "ar");
+  const alert = screen.getByTestId("portal-page-error");
+  expect(alert.textContent).not.toContain("secret-token");
+  expect(alert.textContent).not.toContain("boom");
   fireEvent.click(screen.getByRole("button", { name: ar.states.retry }));
   expect(reset).toHaveBeenCalled();
   expect(mockRefresh).toHaveBeenCalled();
   unmount();
+
+  const reqId = "550e8400-e29b-41d4-a716-446655440627";
+  const refError = Object.assign(new Error("internal stack"), { digest: `request:${reqId}` });
+  const { unmount: unmountRef } = show(<PageError error={refError} reset={reset} />, "ar");
+  expect(screen.getByText(reqId).tagName).toBe("BDI");
+  unmountRef();
 
   show(<PageError error={Object.assign(new Error("permission denied"), { code: "42501" })} reset={reset} />);
   expect(screen.getByTestId("portal-no-access")).toBeInTheDocument();
