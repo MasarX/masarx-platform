@@ -7,7 +7,7 @@ SELECT no_plan();
 
 CREATE TEMP TABLE wcs(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wcs(key) SELECT unnest(ARRAY[
-  'org_a', 'org_b', 'client_a', 'client_a2', 'client_b', 'sender_a', 'ops_a', 'ops_b', 'admin_a', 'platform',
+  'org_a', 'org_b', 'client_a', 'client_a2', 'client_b', 'sender_a', 'ops_a', 'ops_b', 'admin_a', 'shop_a', 'platform',
   'tpl_a', 'tpl_b', 'tpl_client_a', 'tpl_client_a2', 'map_a', 'map_b', 'map_shared', 'src_a', 'trace']);
 GRANT SELECT ON wcs TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM wcs WHERE key = $1 $$;
@@ -31,6 +31,7 @@ SELECT pg_temp.i(k), pg_temp.i(o), k || '-' || pg_temp.i(k) || '@example.test', 
     ('ops_a', 'org_a', 'ops_admin', 'tenant', NULL),
     ('ops_b', 'org_b', 'ops_admin', 'tenant', NULL),
     ('admin_a', 'org_a', 'client_admin', 'client', 'client_a'),
+    ('shop_a', 'org_a', 'sender_user', 'sender', 'sender_a'),
     ('platform', 'org_b', 'super_admin', 'platform', NULL)) v(k, o, t, s, sid);
 SELECT provision_rbac_roles_from_templates_v1(pg_temp.i('org_a'), ARRAY['ops_admin'], pg_temp.i('ops_a'));
 SELECT provision_rbac_roles_from_templates_v1(pg_temp.i('org_b'), ARRAY['ops_admin'], pg_temp.i('ops_b'));
@@ -135,10 +136,27 @@ SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_tem
   FROM unnest(ARRAY['clone', 'reset']) a;
 SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', NULL)', a), '42501', NULL, format('leaving the organization out does not help to %s it', a))
   FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''organization'', %L)', a, pg_temp.i('org_a')), '42501',
+  format('ui_workflow_binding_%s_override_v1 scope_id outside caller scope', a), format('nor does the other name of that level help to %s it', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
 SELECT throws_ok(format('SELECT pg_temp.override(%L, ''client'', %L)', a, pg_temp.i('client_a2')), '42501', NULL, format('a client admin cannot %s a sibling''s binding', a))
   FROM unnest(ARRAY['clone', 'reset']) a;
 SELECT is(pg_temp.override(a, 'client', pg_temp.i('client_a')), 'true', format('a client admin can %s its own binding', a))
   FROM unnest(ARRAY['clone', 'reset']) a;
+RESET ROLE;
+-- The organization gives one sender account the permission.
+SELECT ok(settings_id IS NOT NULL, 'an access rule of the organization names the sender account') FROM upsert_settings_value_v1('access_control_policy', 'tenant', pg_temp.i('org_a'),
+  jsonb_build_object('assignments', jsonb_build_object('user_id', jsonb_build_object(pg_temp.i('shop_a'), jsonb_build_array('client_admin')))), 1, 'Scope test');
+SELECT pg_temp.act('shop_a');
+SET LOCAL ROLE authenticated;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_temp.i('org_a')), '42501',
+  format('ui_workflow_binding_%s_override_v1 scope_id outside caller scope', a), format('a sender account with the permission cannot %s the organization''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+SELECT throws_ok(format('SELECT pg_temp.override(%L, ''client'', %L)', a, pg_temp.i('client_a')), '42501', NULL, format('nor %s the binding of its client', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
+-- Its own binding names no workflow yet, so it takes over the one of its client before it can copy it.
+SELECT is(pg_temp.override(a, 'sender', pg_temp.i('sender_a')), 'true', format('but it can %s its own binding', a))
+  FROM unnest(ARRAY['reset', 'clone']) a;
 RESET ROLE;
 SELECT is(pg_temp.versions('org_a'), (SELECT org_a FROM wcs_versions), 'the organization''s binding did not change');
 SELECT pg_temp.act('ops_a');
@@ -150,7 +168,8 @@ SELECT throws_ok(format('SELECT pg_temp.override(%L, ''tenant'', %L)', a, pg_tem
 RESET ROLE;
 SELECT pg_temp.act('platform');
 SET LOCAL ROLE authenticated;
-SELECT is(pg_temp.override('reset', 'tenant', pg_temp.i('org_a')), 'true', 'a platform account can reset an organization''s binding');
+SELECT is(pg_temp.override(a, 'tenant', pg_temp.i('org_a')), 'true', format('a platform account can %s an organization''s binding', a))
+  FROM unnest(ARRAY['clone', 'reset']) a;
 RESET ROLE;
 SELECT pg_temp.act('platform');
 SET LOCAL ROLE authenticated;
