@@ -11,6 +11,7 @@
 
 - Synthetic DEV sweep roles live in [`config/dev/sweep-roles.json`](config/dev/sweep-roles.json) and are provisioned by `operation=dev-sweep-users` in [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml).
 - `operation=dev-sweep-capture` in the same workflow captures signed-in DEV screenshots into bounded workflow artifacts without logging credentials.
+- `operation=dev-diagnostic` with `diagnostic_mode=recovery-report` performs a read-only, first-attempt `main` recovery report. It requires the reviewed `DEV_RECOVERY_BINDING` secret, validates the frozen migration and routine catalog contract, and fails closed on missing or mismatched evidence.
 
 ## Checks
 
