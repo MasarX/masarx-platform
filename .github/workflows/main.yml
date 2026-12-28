@@ -3261,7 +3261,7 @@ jobs:
 
   build-bundle:
     name: Build and attest immutable release bundle
-    needs: [admit, main-gate, build-container-image]
+    needs: [admit, main-gate, build-container-image, android-sign]
     # Skipped suite legs would skip every later job without these explicit result checks.
     if: >-
       ${{ needs.admit.outputs.lane == 'train' &&
@@ -4167,6 +4167,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
       CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+      CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
@@ -5629,7 +5630,7 @@ jobs:
     if: >-
       ${{ always() && needs.admit.outputs.lane == 'train' &&
       (needs.build-bundle.result == 'success' && needs.verify-dev-bundle.result == 'success' &&
-      needs.dev-health.result == 'success')) }}
+      needs.dev-health.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -5702,7 +5703,9 @@ jobs:
 
   stg-admit:
     needs: [admit, verify-stg-bundle]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.verify-stg-bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -5781,7 +5784,9 @@ jobs:
 
   stg-reset:
     needs: [admit, stg-admit]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.stg-admit.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -5820,7 +5825,9 @@ jobs:
 
   stg-database:
     needs: [admit, stg-admit, stg-reset]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.stg-admit.result == 'success' && needs.stg-reset.result == 'success' }}
     # The shared database steps require ingress redaction before publication.
     runs-on: ubuntu-24.04
     env:
@@ -5908,6 +5915,7 @@ jobs:
       RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
       RELEASE_DIGEST: ${{ needs.stg-admit.outputs.digest }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+      CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
@@ -6007,7 +6015,11 @@ jobs:
 
   stg-release-journeys:
     needs: [admit, stg-admit, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.stg-admit.result == 'success' && needs.stg-console.result == 'success' &&
+      needs.console-v2-stg.result == 'success' && needs.stg-portal.result == 'success' &&
+      needs.landing-stg.result == 'success' && needs.stg-ingress.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env: *stg-deploy-env
@@ -6078,7 +6090,12 @@ jobs:
 
   qualify-landing:
     needs: [admit, stg-database, stg-console, console-v2-stg, stg-portal, landing-stg, stg-ingress, stg-release-journeys, stg-summary]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.stg-database.result == 'success' && needs.stg-console.result == 'success' &&
+      needs.console-v2-stg.result == 'success' && needs.stg-portal.result == 'success' &&
+      needs.landing-stg.result == 'success' && needs.stg-ingress.result == 'success' &&
+      needs.stg-release-journeys.result == 'success' && needs.stg-summary.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -6108,7 +6125,9 @@ jobs:
   stg-backup-restore:
     name: Staging backup and restore rehearsal
     needs: [admit, stg-admit, qualify-landing]
-    if: ${{ always() && needs.admit.outputs.lane == 'train' }}
+    if: >-
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
+      needs.stg-admit.result == 'success' && needs.qualify-landing.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -6316,7 +6335,9 @@ jobs:
   android-build:
     name: FieldOps Android build
     needs: [admit]
-    if: needs.admit.outputs.lane == 'fieldops-android'
+    if: >-
+      ${{ !cancelled() && (needs.admit.outputs.lane == 'fieldops-android' ||
+      needs.admit.outputs.lane == 'train') }}
     runs-on: ubuntu-24.04
     env:
       ANDROID_BUILD_TOOLS: '36.0.0'
@@ -6484,7 +6505,9 @@ jobs:
   android-sign:
     name: FieldOps Android sign
     needs: [admit, android-build]
-    if: needs.admit.outputs.lane == 'fieldops-android'
+    if: >-
+      ${{ !cancelled() && (needs.admit.outputs.lane == 'fieldops-android' ||
+      needs.admit.outputs.lane == 'train') && needs.android-build.result == 'success' }}
     permissions: {}
     outputs:
       artifact: fieldops-android-ci-${{ github.run_attempt }}

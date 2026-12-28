@@ -147,6 +147,8 @@ function evaluateSelfGate({
         return {
           ...selected,
           unit: 'false',
+          ui: 'true',
+          console_v2_vitest: 'true',
           tia_mode: 'full',
           affected_unit_tests: '',
           source: 'trusted_current_selector_ci_only',

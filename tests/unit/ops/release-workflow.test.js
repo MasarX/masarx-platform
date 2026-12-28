@@ -61,6 +61,7 @@ describe('release workflow contract', () => {
   });
 
   test('normalizes deployable surface archives before recording immutable digests', () => {
+    expect(workflow.jobs['build-bundle'].needs).toContain('android-sign');
     const pack = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/landing.tar.gz'));
     const manifest = workflow.jobs['build-bundle'].steps.find(step => step.run?.includes('builds/*.tar.gz'));
     expect(pack.run).toContain('build_vercel console');

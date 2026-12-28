@@ -19,7 +19,10 @@ test('refreshes the signed APK on main twice a week within its artifact retentio
   const twiceWeekly = workflow.on.schedule.filter(({ cron }) => /^[0-5]?\d (?:[01]?\d|2[0-3]) \* \* 1,4$/.test(cron));
   expect(twiceWeekly).toHaveLength(1);
   expect(workflow.jobs.admit.steps[0].run).toContain(`'${twiceWeekly[0].cron}') lane=fieldops-android`);
-  for (const job of [build, sign]) expect(job.if).toBe("needs.admit.outputs.lane == 'fieldops-android'");
+  for (const job of [build, sign]) {
+    expect(job.if).toContain("needs.admit.outputs.lane == 'fieldops-android'");
+    expect(job.if).toContain("needs.admit.outputs.lane == 'train'");
+  }
   expect(sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
   expect(signing.jobs.build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
