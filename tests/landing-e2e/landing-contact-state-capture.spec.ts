@@ -101,7 +101,7 @@ test.describe("landing contact interaction capture", () => {
     await setContactInputs(formLocator);
     await submitButton.click();
     await expect(statusLocator).toHaveText(
-      "Your request is under review.",
+      "Your request is under review. Reference: 22222222-2222-4222-8222-222222222222",
     );
     await captureFullPageIfEnabled(page, resolveEvidencePath, evidenceGroup, "landing-contact-deduped.png");
   });

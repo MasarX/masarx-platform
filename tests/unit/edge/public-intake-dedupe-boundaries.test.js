@@ -139,30 +139,53 @@ function makeRequest(name, body = {}) {
 }
 
 describe('public intake deduplication boundaries', () => {
-  test.each(['pending', 'approved', 'rejected'])(
-    'tenant-signup-intake never runs or claims auto-approval on a deduplicated %s request',
-    async (existingStatus) => {
+  test.each([
+    [true, 'pending'],
+    [true, 'approved'],
+    [true, 'rejected'],
+    [false, 'pending'],
+    [false, 'approved'],
+    [false, 'rejected'],
+  ])(
+    'tenant-signup-intake (auto_approve=%s) returns identical neutral pending shape for fresh and deduplicated %s requests without running auto-approval on matches',
+    async (autoApprove, existingStatus) => {
+      const freshApp = loadHandler('tenant-signup-intake', {
+        createResult: {
+          id: ATTEMPT_ID,
+          status: 'pending',
+          deduped: false,
+          auto_approve: autoApprove,
+        },
+      });
       const dedupedApp = loadHandler('tenant-signup-intake', {
         createResult: {
           id: EXISTING_ID,
           attempt_id: ATTEMPT_ID,
           status: existingStatus,
           deduped: true,
-          auto_approve: true,
+          auto_approve: autoApprove,
         },
       });
 
+      const freshRes = await freshApp.handler(makeRequest('tenant-signup-intake'));
       const dedupedRes = await dedupedApp.handler(makeRequest('tenant-signup-intake'));
 
+      expect(freshRes.status).toBe(200);
       expect(dedupedRes.status).toBe(200);
-      expect(await dedupedRes.json()).toEqual({
+      const freshBody = await freshRes.json();
+      const dedupedBody = await dedupedRes.json();
+      expect(dedupedBody).toEqual(freshBody);
+      expect(dedupedBody).toEqual({
         ok: true,
         status: 'pending',
         queue_status: 'pending',
         request_id: ATTEMPT_ID,
-        auto_approve: true,
+        auto_approve: autoApprove,
         auto_approve_applied: false,
       });
+      // New requests in auto mode still run auto-approval (so the invite email carries the result).
+      expect(freshApp.calls.some((c) => c.kind === 'invite')).toBe(autoApprove);
+      // Matched requests never trigger approval or invite side effects.
       expect(dedupedApp.calls.some((c) => c.kind === 'table')).toBe(false);
       expect(dedupedApp.calls.some((c) => c.kind === 'invite')).toBe(false);
       expect(dedupedApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(false);

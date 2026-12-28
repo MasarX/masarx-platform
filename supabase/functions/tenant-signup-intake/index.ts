@@ -293,10 +293,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const matchedExisting = Boolean(rpcBody.deduped);
 
   let queueStatus = asString(rpcBody.status) || "under_review";
-  let autoApproveResult: JsonRecord | null = null;
 
   if (autoApprove && requestId && !matchedExisting) {
-    autoApproveResult = await observe("auto_approve", () => approveTenantSignupRequest({
+    await observe("auto_approve", () => approveTenantSignupRequest({
       serviceClient,
       requestId,
       reviewerUserId: null,
@@ -307,15 +306,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       },
       inviteRedirectOverride: null,
     }));
-
-    if (autoApproveResult.ok === true) {
-      const maybeStatus = asString(autoApproveResult.status);
-      if (maybeStatus) queueStatus = maybeStatus;
-    }
   }
 
-  const autoApproveApplied = !matchedExisting && autoApprove && autoApproveResult?.ok === true;
-  if (matchedExisting) {
+  // In auto-approve mode or on a deduplicated match, return the same neutral pending reply so
+  // new and existing emails are indistinguishable; the invitation email carries any approval outcome.
+  if (autoApprove || matchedExisting) {
     queueStatus = "pending";
   }
 
@@ -327,7 +322,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       request_id: (matchedExisting ? asString(rpcBody.attempt_id) || crypto.randomUUID() : requestId) || null,
       queue_status: queueStatus,
       auto_approve: autoApprove,
-      auto_approve_applied: autoApproveApplied,
+      auto_approve_applied: false,
     },
     cors.headers,
   );
