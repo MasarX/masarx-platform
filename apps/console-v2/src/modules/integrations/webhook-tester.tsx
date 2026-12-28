@@ -512,8 +512,15 @@ export function WebhookTesterModule() {
   );
   const receiverTokenReady = receiverToken.trim().length > 0;
 
+  const ownerUserId = identity.user.id;
+  const ownerOrganizationId = identity.currentTenantId();
+
   useEffect(() => {
-    const handoff = peekExternalIntakeSourceToken('webhook-tester');
+    if (!ownerUserId || !ownerOrganizationId) return;
+    const handoff = peekExternalIntakeSourceToken('webhook-tester', {
+      user_id: ownerUserId,
+      organization_id: ownerOrganizationId,
+    });
     if (!handoff) return;
     setReceiverToken(handoff.token);
     setMode('receiver');
@@ -526,7 +533,7 @@ export function WebhookTesterModule() {
         : t('integrationsWebhookTester.webhookTesterModule.loadedOneTimeSource'),
       'good',
     );
-  }, [t]);
+  }, [ownerOrganizationId, ownerUserId, t]);
 
   // Phase C5: when an operator opens the tester with a real `inbox_id`
   // (deep-link from /integrations/intake or Mapping remediation), Replay

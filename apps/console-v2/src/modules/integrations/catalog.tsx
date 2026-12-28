@@ -1130,7 +1130,7 @@ export function CatalogModule() {
   const consoleNavigate = useConsoleNavigator();
   const drawer = useDrawer();
   const modal = useModal();
-  const { scope } = useIdentity();
+  const { user, scope, currentTenantId } = useIdentity();
   const canRead = useCapability(CAP.INTEGRATION_PLUGINS_READ);
   const installPlugin = useInstallIntegrationPlugin();
   const uninstallPlugin = useUninstallIntegrationPlugin();
@@ -1462,6 +1462,8 @@ export function CatalogModule() {
                     ? String(apiSourceBinding.runtime_resource_id)
                     : null,
                   source_name: sourceName,
+                  user_id: user.id,
+                  organization_id: currentTenantId(),
                 });
                 if (!stashed) {
                   pushToast(t('integrationsCatalog.catalogModule.tokenHandoffIsUnavailable'), 'warn');
@@ -1495,6 +1497,8 @@ export function CatalogModule() {
                   ? String(webhookSourceBinding.runtime_resource_id)
                   : null,
                 source_name: sourceName,
+                user_id: user.id,
+                organization_id: currentTenantId(),
               });
               if (!stashed) {
                 pushToast(t('integrationsCatalog.catalogModule.tokenHandoffIsUnavailable'), 'warn');

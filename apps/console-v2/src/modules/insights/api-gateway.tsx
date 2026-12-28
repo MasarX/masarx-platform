@@ -4122,13 +4122,25 @@ function ApiGatewayShipmentTestForm({
   const { t } = useI18n();
   const tl = useMemo(() => scopeT(t, 'insightsApiGateway.apiGatewayShipmentTestForm'), [t]);
   const go = useConsoleNavigator();
+  const { user, currentTenantId } = useIdentity();
+  const ownerUserId = user.id;
+  const ownerOrganizationId = currentTenantId();
   const allowed = useCapability(CAP.API_GATEWAY_WRITE);
   const testRequest = useRunApiGatewayRequestTest();
   const selectableSources = useMemo(
     () => sourceRows.filter((row) => !isArchivedApiGatewaySource(row)),
     [sourceRows],
   );
-  const initialTokenHandoff = useMemo(() => peekExternalIntakeSourceToken('api-gateway'), []);
+  const initialTokenHandoff = useMemo(
+    () =>
+      ownerUserId && ownerOrganizationId
+        ? peekExternalIntakeSourceToken('api-gateway', {
+            user_id: ownerUserId,
+            organization_id: ownerOrganizationId,
+          })
+        : null,
+    [ownerOrganizationId, ownerUserId],
+  );
   const initialTokenHandoffSourceId = initialTokenHandoff?.source_id ?? '';
   const replaySourceId = String(replayRequest?.source_id ?? '').trim();
   const replayRouteId = String(replayRequest?.route_id ?? '').trim();
