@@ -207,7 +207,10 @@ function legacySource(file: string) {
 }
 
 function v2RouteFile(target: string) {
-  return join(here, '../routes', target === '/' ? 'index.tsx' : `${target.slice(1)}.tsx`);
+  const routePath = target === '/' ? 'index.tsx' : target.slice(1);
+  const direct = join(here, '../routes', target === '/' ? routePath : `${routePath}.tsx`);
+  const index = join(here, '../routes', routePath, 'index.tsx');
+  return existsSync(direct) ? direct : index;
 }
 
 describe('Next.js Console route inventory', () => {
@@ -329,6 +332,18 @@ describe('Next.js Console route inventory', () => {
   ])('resolves %s before dynamic fallbacks when paths overlap', (source, target) => {
     expect(resolveLegacyConsoleRoute(source)).toBe(target);
     expect(findHostRedirect(source)?.destination).toBe(legacyOrigin + target);
+  });
+
+  it.each([
+    '/insights/reporting',
+    '/insights/traces',
+    '/insights/ui-events',
+    '/operate/amend-cancel',
+    '/operate/exceptions',
+    '/operate/tracking-map',
+    '/platform/records',
+  ])('redirects the V2-only legacy Console alias %s to the V2 host', (path) => {
+    expect(findHostRedirect(path)?.destination).toBe(`${legacyOrigin}${path}`);
   });
 
   it.each([
