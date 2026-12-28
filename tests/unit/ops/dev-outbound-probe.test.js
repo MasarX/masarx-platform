@@ -179,7 +179,7 @@ test('maps fixed api-caller errors to count labels without projecting database e
   const caller = read('supabase/functions/api-caller/egress.mjs') + read('supabase/functions/api-caller/proxy.mjs');
   const reasonCase = script.split('CASE\n      WHEN o.error_message')[1].split('END AS failure_reason')[0];
   const knownMessages = [...reasonCase.matchAll(/'(Egress policy violation: guarded proxy[^']+|(?:Guarded egress proxy|Deno guarded proxy)[^']+)'/g)];
-  expect(knownMessages).toHaveLength(8);
+  expect(knownMessages).toHaveLength(9);
   for (const [, message] of knownMessages) expect(caller).toContain('"' + message + '"');
   expect(script.split('SELECT count(*)')[1]).not.toContain('error_message');
 });
