@@ -54,7 +54,6 @@ defaults:
 env:
   DEPLOY_ENV: ${{ inputs.environment || 'dev' }}
   CI_EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
-  CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
   DEPLOY_CONTINUOUS_STG: ${{ inputs.continuous_stg && 'true' || 'false' }}
   RELEASE_ARTIFACT_NAME: ${{ inputs.artifact_name }}
   RELEASE_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
@@ -1308,6 +1307,7 @@ jobs:
       publication: ${{ steps.deploy.outputs.publication }}
     env:
       CONSOLE_V2_DEV_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+      CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
       VITE_USE_SEED: 'false'
       VITE_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
@@ -1418,6 +1418,7 @@ jobs:
     env:
       DEPLOY_TARGET_ENV: *deploy-target-env
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
+      CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       STG_DATABASE_BINDING: ${{ inputs.stg_database_binding }}
       CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
@@ -1460,6 +1461,7 @@ jobs:
         if: steps.deploy.outputs.superseded != 'true'
         env:
           E2E_CONSOLE_LIVE: '1'
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
@@ -2093,6 +2095,7 @@ jobs:
         id: verify-journeys
         env:
           DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}

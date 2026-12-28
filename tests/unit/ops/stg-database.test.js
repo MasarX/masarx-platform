@@ -73,11 +73,11 @@ test('replays the prior final tag and keeps candidate-only migrations out of the
     '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false',
     '-c', 'tag.gpgSign=false', ...args], { cwd: directory, encoding: 'utf8', windowsHide: true });
   const migration = name => join(directory, 'supabase/migrations', name);
-  const run = () => spawnSync('bash', [script, 'previous'], {
+  const run = (overrides = {}) => spawnSync('bash', [script, 'previous'], {
     cwd: directory,
     env: {
       ...process.env, RUNNER_TEMP: directory, GITHUB_STEP_SUMMARY: summary, GITHUB_REF_NAME: 'v0.3.0-rc.12',
-      GITHUB_OUTPUT: join(directory, 'outputs'),
+      GITHUB_OUTPUT: join(directory, 'outputs'), ...overrides,
     },
     encoding: 'utf8',
     windowsHide: true,
@@ -113,6 +113,10 @@ test('replays the prior final tag and keeps candidate-only migrations out of the
       expect(readFileSync(join(stagedProject, filename))).toEqual(readFileSync(join(root, filename)));
     }
     expect(readFileSync(summary, 'utf8')).toContain('Previous release baseline: v0.2.0 (' + git('rev-parse', 'v0.2.0^{commit}').trim() + ')');
+    rmSync(join(directory, 'stg-previous-release'), { recursive: true, force: true });
+    writeFileSync(join(directory, 'outputs'), '');
+    expect(run({ GITHUB_REF_NAME: 'main' })).toMatchObject({ status: 0 });
+    expect(readdirSync(destination)).toEqual(['20261101000000_base.sql']);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

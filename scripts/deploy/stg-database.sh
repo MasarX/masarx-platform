@@ -23,13 +23,15 @@ case "$1" in
     sha="${STG_BASELINE_SHA:-}"
     if [[ -z "$sha" ]]; then
       sha=none
-      version="${GITHUB_REF_NAME%-rc.*}"
+      version="${GITHUB_REF_NAME:-}"
       number='(0|[1-9][0-9]*)'
       releases="$(git tag --merged HEAD --sort=-version:refname --list 'v*')"
       main_history="$(git rev-list --first-parent HEAD)"
       while IFS= read -r tag; do
         [[ "$tag" =~ ^v$number\.$number\.$number$ && "$tag" != "$version" ]] || continue
-        [[ "$(printf '%s\n%s\n' "$tag" "$version" | sort -V | head -n 1)" == "$tag" ]] || continue
+        if [[ "$version" =~ ^v$number\.$number\.$number-rc\.[1-9][0-9]*$ ]]; then
+          [[ "$(printf '%s\n%s\n' "$tag" "${version%-rc.*}" | sort -V | head -n 1)" == "$tag" ]] || continue
+        fi
         [[ "$(git cat-file -t "refs/tags/$tag")" == tag ]] || fail 'previous tag admission'
         sha="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
         grep -Fxq "$sha" <<< "$main_history" || fail 'previous tag first-parent admission'

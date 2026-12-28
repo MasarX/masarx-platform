@@ -82,7 +82,7 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   const main = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
   const verifyRef = main.jobs['verify-ref'].steps.find(step => step.id === 'ref');
   expect(verifyRef.run).toContain('git rev-list --first-parent HEAD | grep -Fx "$selected_sha"');
-  expect(verifyRef.run).not.toContain('"$EXPECTED_SHA" != "$GITHUB_SHA"');
+  expect(verifyRef.run).toContain('"$selected_sha" != "$GITHUB_SHA"');
 
   const build = main.jobs['build-artifact'];
   expect(build.needs).toEqual(['verify-ref', 'verification', 'publish-dev-images', 'build-mobile']);
@@ -200,6 +200,7 @@ test('requires signed-in and tracking journeys for staging and binds the Console
   expect(job.steps.at(-1)).toMatchObject({
     id: 'verify-journeys',
     env: {
+      EXPECTED_SHA: '${{ inputs.expected_sha }}',
       STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}',
       CONSOLE_PREVIEW_ORIGIN: '${{ needs.console.outputs.preview_origin }}',
       PORTAL_PREVIEW_ORIGIN: '${{ needs.portal.outputs.preview_origin }}',

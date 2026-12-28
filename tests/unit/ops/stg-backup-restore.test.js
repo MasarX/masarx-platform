@@ -79,7 +79,7 @@ test('uploads only the encrypted archive after a successful rehearsal called by 
     run: 'node scripts/deploy/apply-guard.cjs',
   });
   expect(job.steps.at(-4)).toMatchObject({
-    env: { STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
+    env: { EXPECTED_SHA: '${{ inputs.expected_sha }}', STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
     run: 'node scripts/deploy/stg-database.cjs verify',
   });
   expect(job.steps.at(-3).run).toBe(`bash ${script}`);

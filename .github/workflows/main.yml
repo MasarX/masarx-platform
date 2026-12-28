@@ -58,6 +58,10 @@ jobs:
             echo '::error::Selected main commit must be a 40-character lowercase SHA.'
             exit 1
           fi
+          if [[ "$selected_sha" != "$GITHUB_SHA" ]]; then
+            echo '::error::expected_sha must equal github.sha because attestations are bound to the dispatched workflow commit.'
+            exit 1
+          fi
           if ! git rev-list --first-parent HEAD | grep -Fx "$selected_sha" > /dev/null; then
             echo "::error::Selected commit $selected_sha is not on the first-parent history of main."
             exit 1

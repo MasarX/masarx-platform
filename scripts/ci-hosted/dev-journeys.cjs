@@ -49,8 +49,9 @@ async function run(env, setStage = () => {}) {
 
 async function runPublishedJourneys(env, origins, accounts, { markerRequest = fetch, previewStorage, setStage = () => {} } = {}) {
   const markers = [env.CONSOLE_BUILD_MARKER, env.PORTAL_BUILD_MARKER];
+  const expectedSha = env.CI_EXPECTED_SHA || env.EXPECTED_SHA || env.GITHUB_SHA;
   const readShas = () => Promise.all(origins.map((origin, index) =>
-    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, env.GITHUB_SHA, markerRequest)));
+    readServedSha(origin, markers[index], env.GITHUB_RUN_ID, expectedSha, markerRequest)));
   setStage('initial build verification');
   const [consoleSha, portalSha] = await readShas();
   setStage('browser setup');

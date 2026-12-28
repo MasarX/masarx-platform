@@ -872,6 +872,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
+  expect(job.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
   expect(guard.name).toBe('Guard Console V2 DEV configuration');
   expect(guard.if).toBeUndefined();
   expect(guard['continue-on-error']).toBeUndefined();
@@ -1074,6 +1075,7 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.steps[0].run).toBe(jobs.database.steps[0].run);
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
+  expect(stage.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
   expect(stage.steps.some(step => step.name === 'Download the immutable Console V2 staging build outputs')).toBe(true);
@@ -1086,6 +1088,7 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(readout.if).toBe(jobs['console-v2'].steps.at(-1).if);
   expect(readout.env).toEqual({
     E2E_CONSOLE_LIVE: '1',
+    EXPECTED_SHA: '${{ inputs.expected_sha }}',
     SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
