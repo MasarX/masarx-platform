@@ -75,7 +75,7 @@ export function createFieldOpsScanPipeline(options: FieldOpsScanPipelineOptions)
     ? options.batchSize!
     : 200;
   const now = options.now ?? (() => new Date().toISOString());
-  const createId = options.createId ?? (() => crypto.randomUUID());
+  const createId = options.createId ?? ((sequence) => `fieldops-scan-${sequence.toString(36)}`);
   const schedule = options.schedule ?? ((flush) => queueMicrotask(flush));
   const accepted = new Map<string, FieldOpsScanEvent>();
   let pending: FieldOpsScanEvent[] = [];
