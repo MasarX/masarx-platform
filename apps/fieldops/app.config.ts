@@ -166,8 +166,19 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   };
 
   type PluginEntry = NonNullable<ExpoConfig["plugins"]>[number];
-  const basePlugins = (Array.isArray(config.plugins) ? [...config.plugins] : []) as PluginEntry[];
-  if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === "expo-dev-client")) {
+  const normalizedBuildProfile = buildProfile?.toLowerCase();
+  const includeDevClient =
+    normalizedBuildProfile === "development" ||
+    normalizedBuildProfile === "ci" ||
+    (!isEasBuild && !normalizedBuildProfile);
+  const rawBasePlugins = (Array.isArray(config.plugins) ? [...config.plugins] : []) as PluginEntry[];
+  const basePlugins = includeDevClient
+    ? rawBasePlugins
+    : rawBasePlugins.filter((entry) => (typeof entry === "string" ? entry : entry[0]) !== "expo-dev-client");
+  if (
+    includeDevClient &&
+    !basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === "expo-dev-client")
+  ) {
     basePlugins.push("expo-dev-client");
   }
 
@@ -196,6 +207,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const androidNoBackupPlugin = "./plugins/with-fieldops-android-no-backup";
   if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === androidNoBackupPlugin)) {
     basePlugins.push(androidNoBackupPlugin);
+  }
+  const iosNoBackupPlugin = "./plugins/with-fieldops-ios-no-backup";
+  if (!basePlugins.some((entry) => (typeof entry === "string" ? entry : entry[0]) === iosNoBackupPlugin)) {
+    basePlugins.push(iosNoBackupPlugin);
   }
   let hasLocationPlugin = false;
   const nextPlugins: PluginEntry[] = basePlugins.map((entry) => {
