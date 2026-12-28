@@ -33,7 +33,10 @@ export function LabelList({ show }: { show: LabelShow }) {
     if (busy || !rows.length) return;
     // Opened inside the click, before the files arrive, so the browser does not block it.
     const page = action === "print" ? window.open("", "_blank") : null;
-    if (page) page.document.title = t("preparing");
+    if (page) {
+      page.opener = null;
+      page.document.title = t("preparing");
+    }
     setBusy(action);
     setNotice(null);
     try {
