@@ -8,7 +8,7 @@ SELECT plan(36);
 CREATE TEMP TABLE tec(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO tec(key) SELECT k || '_' || o FROM unnest(ARRAY['org', 'user', 'client', 'shipment', 'recipient', 'provider', 'template', 'rule', 'trigger',
   'old_trigger', 'old_call', 'shipment_call', 'shared_call', 'connection', 'mapping', 'profile', 'application', 'import', 'plan', 'plugin', 'version',
-  'task', 'grant', 'basket', 'visit', 'decision', 'workflow', 'step', 'schedule']) k, unnest(ARRAY['a', 'b']) o;
+  'task', 'grant', 'basket', 'visit', 'decision', 'workflow', 'step', 'schedule', 'type', 'source']) k, unnest(ARRAY['a', 'b']) o;
 INSERT INTO tec(key) VALUES ('shared_shipment');
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM tec WHERE key = $1 $$;
 -- Contact data of an organization: a word that nothing else contains, and a phone number that belongs to no country.
@@ -56,6 +56,8 @@ INSERT INTO providers(id, organization_id, name, provider_type, enabled, metadat
 SELECT pg_temp.i('provider_' || o), pg_temp.i('org_' || o), 'Erasure provider', 'comms', TRUE, '{"base_url":"https://example.test"}' FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO mapping_configs(id, organization_id, mapping_type, mapping_key, mapping_config)
 SELECT pg_temp.i('mapping_' || o), pg_temp.i('org_' || o), 'webhook_inbound', 'tec-' || pg_temp.i('org_' || o), '{}' FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO webhook_sources(id, organization_id, source_identifier, name, provider_type, auth_token, mapping_config_id, rate_limit_per_hour, enabled)
+SELECT pg_temp.i('source_' || o), pg_temp.i('org_' || o), 'tec-' || pg_temp.i('source_' || o), 'Erasure source', 'logestechs_3pl', encode(gen_random_bytes(16), 'hex'), pg_temp.i('mapping_' || o), 1000, true FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO operation_templates(id, provider_id, mapping_config_id, operation_name, handler_key, handler_version, call_type, method, url_template, body_template)
 SELECT pg_temp.i('template_' || o), pg_temp.i('provider_' || o), pg_temp.i('mapping_' || o), 'alert', 'outbound_http', 'v1', 'comms_whatsapp', 'POST', 'https://example.test/alert', '{"to":"{{to}}","text":"{{message}}"}'
   FROM unnest(ARRAY['a', 'b']) o;
@@ -155,8 +157,9 @@ INSERT INTO integration_plugin_validation_runs(plugin_version_id, organization_i
 SELECT pg_temp.i('version_' || o), pg_temp.i('org_' || o), 'sandbox', 'failed', pg_temp.contact(o), pg_temp.contact(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 
 -- Reasons and notes that people typed, in the tables where staff can type one.
+INSERT INTO task_types(id, organization_id, key, name) SELECT pg_temp.i('type_' || o), pg_temp.i('org_' || o), 'tec_review', 'Erasure' FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO tasks(id, organization_id, task_type_id, task_type_key, status, status_reason, assigned_to, canceled_at, priority, version, metadata)
-SELECT pg_temp.i('task_' || o), pg_temp.i('org_' || o), gen_random_uuid(), 'dispatch_exception_review', 'canceled', pg_temp.word(o), pg_temp.i('user_' || o), '2026-12-01', 1, 1, jsonb_build_object('dispatch_exception_reason', pg_temp.word(o), 'stop', 1) FROM unnest(ARRAY['a', 'b']) o;
+SELECT pg_temp.i('task_' || o), pg_temp.i('org_' || o), pg_temp.i('type_' || o), 'tec_review', 'canceled', pg_temp.word(o), pg_temp.i('user_' || o), '2026-12-01', 1, 1, jsonb_build_object('dispatch_exception_reason', pg_temp.word(o), 'stop', 1) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO manual_review_tasks(organization_id, task_type, status, reason, resolution_notes) SELECT pg_temp.i('org_' || o), 'synthetic', 'pending', pg_temp.word(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO capability_grant_requests(id, organization_id, capability_key, scope_type, status, reason, decided_by, decided_at, decision_notes)
 SELECT pg_temp.i('grant_' || o), pg_temp.i('org_' || o), 'tasks.write', 'tenant', 'approved', pg_temp.word(o), pg_temp.i('user_' || o), '2026-12-01', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
@@ -164,7 +167,7 @@ INSERT INTO baskets(id, organization_id, state) SELECT pg_temp.i('basket_' || o)
 INSERT INTO basket_transitions(basket_id, new_state, changed_at, notes) SELECT pg_temp.i('basket_' || o), 'closed', now(), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO task_bulk_transition_runs(organization_id, to_status, reason, failures) SELECT pg_temp.i('org_' || o), 'canceled', pg_temp.word(o), jsonb_build_array(jsonb_build_object('sqlstate', 'P0001', 'message', pg_temp.word(o))) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO tenant_support_sessions(id, organization_id, staff_user_id, reason, expires_at) SELECT pg_temp.i('visit_' || o), pg_temp.i('org_' || o), pg_temp.i('user_' || o), pg_temp.word(o), '2026-12-01' FROM unnest(ARRAY['a', 'b']) o;
-INSERT INTO token_rotation_requests(organization_id, webhook_source_id, status, reason, requested_by, review_note) SELECT pg_temp.i('org_' || o), gen_random_uuid(), 'completed', pg_temp.word(o), pg_temp.i('user_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO token_rotation_requests(organization_id, webhook_source_id, status, reason, requested_by, review_note) SELECT pg_temp.i('org_' || o), pg_temp.i('source_' || o), 'completed', pg_temp.word(o), pg_temp.i('user_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO decision_log(id, organization_id, decision_category, resource_type, resource_id, decision_point, decision_outcome, decision_reason)
 SELECT pg_temp.i('decision_' || o), pg_temp.i('org_' || o), 'manual_review', 'task', pg_temp.i('task_' || o), 'synthetic', 'approved', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO senders(client_id, name, status, suspension_reason) SELECT pg_temp.i('client_' || o), 'Sender', 'suspended', pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
@@ -181,13 +184,13 @@ UPDATE integration_plugin_versions v SET approval_reason = pg_temp.word(o), sour
   FROM unnest(ARRAY['a', 'b']) o WHERE v.id = pg_temp.i('version_' || o);
 UPDATE mapping_configs m SET notes = pg_temp.word(o), mapping_config = jsonb_build_object('fields', jsonb_build_array(jsonb_build_object('target_field', 'name', 'sample_value', pg_temp.word(o)))) FROM unnest(ARRAY['a', 'b']) o WHERE m.id = pg_temp.i('mapping_' || o);
 INSERT INTO mapping_config_revisions(mapping_config_id, revision, promoted_to_version, after_value) SELECT pg_temp.i('mapping_' || o), 1, 1, jsonb_build_object('sample_value', pg_temp.word(o)) FROM unnest(ARRAY['a', 'b']) o;
-INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id, notes) SELECT pg_temp.i('workflow_' || o), 'Erasure', 1, 'draft', 'tenant', pg_temp.i('org_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id, notes) SELECT pg_temp.i('workflow_' || o), 'Erasure ' || pg_temp.i('workflow_' || o), 1, 'draft', 'tenant', pg_temp.i('org_' || o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO workflow_template_steps(id, workflow_template_id, sequence_order, operation_name, transition_condition, handler_key, metadata)
 SELECT pg_temp.i('step_' || o), pg_temp.i('workflow_' || o), 1, 'notify', 'always', 'context_set_defaults', jsonb_build_object('mode', 'overwrite', 'defaults', pg_temp.contact(o), 'payload', pg_temp.contact(o)) FROM unnest(ARRAY['a', 'b']) o;
 INSERT INTO workflow_template_revisions(workflow_template_id, organization_id, scope_type, scope_id, revision_no, snapshot, artifact_hash)
 SELECT pg_temp.i('workflow_' || o), pg_temp.i('org_' || o), 'tenant', pg_temp.i('org_' || o), 1, pg_temp.contact(o), 'synthetic' FROM unnest(ARRAY['a', 'b']) o;
-INSERT INTO workflow_schedule_triggers(id, organization_id, scope_type, scope_id, workflow_template_id, schedule, context_patch, notes)
-SELECT pg_temp.i('schedule_' || o), pg_temp.i('org_' || o), 'tenant', pg_temp.i('org_' || o), pg_temp.i('workflow_' || o), '{"type":"daily"}', pg_temp.contact(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
+INSERT INTO workflow_schedule_triggers(id, organization_id, scope_type, scope_id, workflow_template_id, schedule, next_run_at, context_patch, notes)
+SELECT pg_temp.i('schedule_' || o), pg_temp.i('org_' || o), 'tenant', pg_temp.i('org_' || o), pg_temp.i('workflow_' || o), '{"type":"daily"}', now(), pg_temp.contact(o), pg_temp.word(o) FROM unnest(ARRAY['a', 'b']) o;
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE before_a AS SELECT * FROM pg_temp.found('a');
@@ -234,7 +237,7 @@ SELECT is((SELECT array_agg(v.decrypted_secret ORDER BY p.key) FROM tec p JOIN p
 SELECT is((SELECT credentials FROM provider_auth_configs WHERE provider_id = pg_temp.i('provider_a')), '{}'::jsonb, 'and its readable part is empty');
 
 SELECT is((SELECT jsonb_build_object('status', status, 'reason', status_reason, 'actor', assigned_to = pg_temp.i('user_a'), 'time', canceled_at = '2026-12-01', 'metadata', metadata) FROM tasks WHERE id = pg_temp.i('task_a')),
-  '{"status":"canceled","reason":"Erased","actor":true,"time":true,"metadata":{"stop":1,"dispatch_exception_reason":"Erased"}}'::jsonb, 'a task keeps its status, time and actor, and a mark for its reason');
+  '{"status":"canceled","reason":"Erased","actor":true,"time":true,"metadata":{"stop":1}}'::jsonb, 'a task keeps its status, time and actor, and a mark for its reason');
 SELECT is((SELECT jsonb_build_object('status', status, 'reason', reason, 'notes', decision_notes, 'actor', decided_by = pg_temp.i('user_a'), 'time', decided_at = '2026-12-01') FROM capability_grant_requests WHERE id = pg_temp.i('grant_a')),
   '{"status":"approved","reason":"Erased","notes":"Erased","actor":true,"time":true}'::jsonb, 'so does a request for a capability');
 SELECT is((SELECT jsonb_build_object('reason', reason, 'actor', staff_user_id = pg_temp.i('user_a'), 'time', expires_at = '2026-12-01') FROM tenant_support_sessions WHERE id = pg_temp.i('visit_a')),

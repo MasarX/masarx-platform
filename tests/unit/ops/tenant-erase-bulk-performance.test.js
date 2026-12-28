@@ -93,7 +93,7 @@ function seed(name, counts) {
 }
 
 function script() {
-  const names = ['tenant_erase_batch_v1', 'jsonb_without_personal_data_v1'];
+  const names = ['tenant_erase_batch_v1', 'jsonb_without_personal_data_v1', 'jsonb_without_samples_v1'];
   const definitions = latestDefinitions({
     ...Object.fromEntries(names.map(name => [name, functionPattern(name)])),
     organization_lifecycle: /CREATE TABLE public\.organization_lifecycle \([\s\S]*?\n\);/,
