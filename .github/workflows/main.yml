@@ -5651,7 +5651,7 @@ jobs:
     name: Verify the DEV-accepted release digest for STG
     needs: [admit, build-bundle, verify-dev-bundle, dev-health]
     if: >-
-      ${{ always() && needs.admit.outputs.lane == 'train' &&
+      ${{ always() && !cancelled() && needs.admit.outputs.lane == 'train' &&
       (needs.build-bundle.result == 'success' && needs.verify-dev-bundle.result == 'success' &&
       needs.dev-health.result == 'success') }}
     runs-on: ubuntu-24.04
@@ -5694,6 +5694,7 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_BUNDLE_DIGEST: ${{ needs.build-bundle.outputs.digest }}
         working-directory: release
         run: |
           set -euo pipefail

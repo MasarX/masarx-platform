@@ -186,7 +186,7 @@ function prepare() {
     env: {
       ...env,
       CONSOLE_V2_CSP_NONCE_PLACEHOLDER: placeholder,
-      VITE_AUTH_REDIRECT_URL: `${origin}/auth/callback`,
+      VITE_AUTH_REDIRECT_URL: 'https://console-v2.runtime.invalid/auth/callback',
     },
     stdio: 'inherit',
   });

@@ -39,13 +39,19 @@ jobs:
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
           selector_base="$base"
           if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -s "${GITHUB_EVENT_PATH:-}" ]]; then
+            event_base=$(jq -er '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
             event_head=$(jq -er '.pull_request.head.sha // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
+            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$event_base"
+            fi
             if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_head^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=2 origin "$event_head"
             fi
+            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_base^{commit}" 2>/dev/null; then
+              base="$event_base"
+            fi
             if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_head^{commit}" 2>/dev/null; then
-              selector_parent=$(git rev-parse --verify "$event_head^1^{commit}" 2>/dev/null || true)
-              if [[ "$selector_parent" =~ ^[a-f0-9]{40}$ ]]; then selector_base="$selector_parent"; fi
+              selector_base=$(git merge-base "$base" "$event_head")
             fi
           fi
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"

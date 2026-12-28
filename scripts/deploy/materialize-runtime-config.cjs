@@ -9,6 +9,13 @@ const replacements = new Map([
   ['https://aaaaaaaaaaaaaaaaaaaa.supabase.co', String(process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim()],
   ['sb_publishable_runtime_placeholder', String(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim()],
 ]);
+if (surface === 'console-v2') {
+  const origin = String(process.env.CONSOLE_V2_TARGET_ORIGIN || '').trim();
+  if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(origin)) {
+    throw new Error('Missing or invalid Console V2 target origin');
+  }
+  replacements.set('https://console-v2.runtime.invalid/auth/callback', origin + '/auth/callback');
+}
 if (surface === 'landing') {
   replacements.set('https://landing.runtime.invalid', String(process.env.LANDING_SITE_URL || '').trim());
 }
