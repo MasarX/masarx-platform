@@ -29,7 +29,12 @@ const uuidRegex =
 const json = (status: number, body: JsonRecord, corsHeaders: HeadersInit) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "content-type": "application/json" },
+    headers: {
+      ...corsHeaders,
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
   });
 
 const isJwtLike = (value: string): boolean => String(value || "").trim().split(".").length === 3;
@@ -70,6 +75,125 @@ const DOCUMENT_BUCKET = readEnv("FIELDOPS_EVIDENCE_BUCKET", ["MOBILE_FIELDOPS_EV
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const allowedTypes = new Set(["image/jpeg", "image/png", "application/pdf", "application/json"]);
+const allowedTopLevelKeys = new Set(["token", "status_token", "retry_key", "mode", "documents", "note"]);
+const allowedDocumentKeys = new Set(["type", "doc_type", "file_name", "fileName", "content_type", "contentType", "base64", "text"]);
+const cleanFileName = (raw: string): string => {
+  const cleaned = raw
+    .replace(/[\/\\\x00-\x1f\x7f]+/g, "")
+    .trim()
+    .slice(0, 180)
+    .trim();
+  if (!cleaned || /^\.+$/.test(cleaned)) return "document";
+  return cleaned;
+};
+
+// Endpoint-local container checks: accept phone camera/scanner files that carry trailing bytes after
+// IEND/EOI (Samsung trailers, MPF gain maps, motion photos, padding) or a leading BOM/PJL header
+// before %PDF-. Shared raster helpers remain strict-EOF for logos and public proof stripping.
+const hasPngContainer = (bytes: Uint8Array): boolean => {
+  if (bytes.length < 8) return false;
+  if (![137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let hasData = false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const length = view.getUint32(offset);
+    if (length > bytes.length - offset - 12) return false;
+    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+    if (!/^[A-Za-z]{4}$/.test(type)) return false;
+    if (offset === 8) {
+      if (type !== "IHDR" || length !== 13 || !view.getUint32(offset + 8) || !view.getUint32(offset + 12)) return false;
+      if (bytes[offset + 18] !== 0 || bytes[offset + 19] !== 0 || bytes[offset + 20] > 1) return false;
+    } else if (type === "IHDR") return false;
+    if (type === "IDAT" && length > 0) hasData = true;
+    const end = offset + length + 12;
+    if (type === "IEND") return length === 0 && hasData;
+    offset = end;
+  }
+  return false;
+};
+
+const hasJpegContainer = (bytes: Uint8Array): boolean => {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 2;
+  let hasFrame = false;
+  let hasScan = false;
+  while (offset < bytes.length) {
+    if (bytes[offset++] !== 0xff) return false;
+    while (bytes[offset] === 0xff) offset += 1;
+    if (offset >= bytes.length) return false;
+    const marker = bytes[offset++];
+    if (marker === 0xd9) return hasFrame && hasScan;
+    if (marker === 0x01) continue;
+    if (marker === 0x00 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || offset + 2 > bytes.length) return false;
+    const length = view.getUint16(offset);
+    if (length < 2 || length > bytes.length - offset) return false;
+    const end = offset + length;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (length < 8 || !bytes[offset + 7] || length !== 8 + 3 * bytes[offset + 7]) return false;
+      hasFrame = true;
+    }
+    if (marker !== 0xda) {
+      offset = end;
+      continue;
+    }
+    if (!hasFrame || length < 6 || !bytes[offset + 2] || length !== 6 + 2 * bytes[offset + 2]) return false;
+    offset = end;
+    let hasEntropy = false;
+    while (offset < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        hasEntropy = true;
+        offset += 1;
+        continue;
+      }
+      const start = offset++;
+      while (bytes[offset] === 0xff) offset += 1;
+      if (offset >= bytes.length) return false;
+      const next = bytes[offset];
+      if (next === 0x00 || next === 0x01 || (next >= 0xd0 && next <= 0xd7)) {
+        if (next === 0x00) hasEntropy = true;
+        offset += 1;
+        continue;
+      }
+      offset = start;
+      break;
+    }
+    if (!hasEntropy) return false;
+    hasScan = true;
+  }
+  return false;
+};
+
+const hasPdfHeader = (bytes: Uint8Array): boolean => {
+  const limit = Math.min(bytes.length, 1024) - 5;
+  for (let i = 0; i <= limit; i += 1) {
+    if (
+      bytes[i] === 0x25 &&
+      bytes[i + 1] === 0x50 &&
+      bytes[i + 2] === 0x44 &&
+      bytes[i + 3] === 0x46 &&
+      bytes[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const matchesDeclaredContentType = (bytes: Uint8Array, contentType: string): boolean => {
+  if (contentType === "image/png") return hasPngContainer(bytes);
+  if (contentType === "image/jpeg") return hasJpegContainer(bytes);
+  if (contentType === "application/pdf") return hasPdfHeader(bytes);
+  if (contentType === "application/json") {
+    try {
+      const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+      return parsed !== null && typeof parsed === "object";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+};
 const failure = (code: string) => ({ ok: false, error: { code } });
 const committedResult = (result: JsonRecord | null | undefined) => result?.ok === true
   && result.status === "pending" && result.application_state === "documents_resubmitted"
@@ -103,6 +227,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     payload = JSON.parse(new TextDecoder().decode(bytes));
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid_json");
   } catch { return json(400, failure("invalid_json"), cors.headers); }
+  if (Object.keys(payload).some((key) => !allowedTopLevelKeys.has(key))) {
+    return json(400, failure("invalid_document_manifest"), cors.headers);
+  }
   const token = asString(payload.token) || asString(payload.status_token);
   const retryKey = asString(payload.retry_key);
   if (!uuidRegex.test(token) || !uuidRegex.test(retryKey)) {
@@ -157,21 +284,34 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const documents: { descriptor: JsonRecord; bytes: Uint8Array }[] = [];
   try {
     for (const raw of payload.documents) {
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error();
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("invalid_document_manifest");
       const d = raw as JsonRecord;
-      if (["status", "verified_at", "verified_by_user_id", "storage_key", "storage_bucket", "ref"].some(key => key in d)) throw new Error();
+      if (Object.keys(d).some(key => !allowedDocumentKeys.has(key))) throw new Error("invalid_document_manifest");
       const type = asString(d.type) || asString(d.doc_type);
-      const fileName = asString(d.file_name) || asString(d.fileName);
-      const contentType = asString(d.content_type) || asString(d.contentType);
+      const rawFileName = asString(d.file_name) || asString(d.fileName);
+      const contentType = (asString(d.content_type) || asString(d.contentType)).toLowerCase();
       const base64 = asString(d.base64);
-      if (!type || type.length > 100 || !fileName || !allowedTypes.has(contentType) || (!base64 && !asString(d.text))) throw new Error();
-      const bytes = base64 ? Uint8Array.from(atob(base64), c => c.charCodeAt(0)) : new TextEncoder().encode(asString(d.text));
-      if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error();
+      if (!type || type.length > 100 || (!base64 && !asString(d.text))) throw new Error("invalid_document_manifest");
+      if (!allowedTypes.has(contentType)) throw new Error("unsupported_document_file_type");
+      let bytes: Uint8Array;
+      try {
+        bytes = base64 ? Uint8Array.from(atob(base64), c => c.charCodeAt(0)) : new TextEncoder().encode(asString(d.text));
+      } catch {
+        throw new Error("invalid_document_manifest");
+      }
+      if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error("invalid_document_manifest");
+      if (!matchesDeclaredContentType(bytes, contentType)) throw new Error("unsupported_document_file_type");
+      const fileName = cleanFileName(rawFileName);
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
       documents.push({ descriptor: { type, file_name: fileName, content_type: contentType, sha256, size_bytes: bytes.length }, bytes });
     }
-  } catch { return json(400, failure("invalid_document_manifest"), cors.headers); }
+  } catch (err) {
+    const code = err instanceof Error && err.message === "unsupported_document_file_type"
+      ? "unsupported_document_file_type"
+      : "invalid_document_manifest";
+    return json(400, failure(code), cors.headers);
+  }
   const reservation = await rpc("driver_application_document_reserve_v1", {
     p_status_token: token, p_retry_key: retryKey, p_documents: documents.map(d => d.descriptor), p_note: asString(payload.note) || null, p_storage_bucket: DOCUMENT_BUCKET,
   });
@@ -195,8 +335,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       transportUncertain = true; uploadFailed = true; break;
     }
     try {
+      // Private bucket with fixed non-active contentType from the validated manifest; any future
+      // signed-URL download endpoint for driver-applications/ must also force attachment download.
       const uploaded = await client.storage.from(asString(m.storage_bucket)).upload(asString(m.storage_key), doc.bytes, {
-        upsert: false, contentType: asString(m.content_type),
+        upsert: false,
+        contentType: asString(m.content_type),
       });
       if (uploaded.error) {
         uploadFailed = true;

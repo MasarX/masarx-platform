@@ -200,6 +200,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const code = asString(err.code) || "approval_failed";
       return json(400, {
         ok: false,
+        ...(typeof approveResult.diagnostic_persisted === "boolean"
+          ? { diagnostic_persisted: approveResult.diagnostic_persisted }
+          : {}),
         error: {
           code,
           message: asString(err.message) || "approval_failed",

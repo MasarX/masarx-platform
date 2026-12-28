@@ -288,6 +288,40 @@ describe('shared Edge failure diagnostic helper', () => {
     expect(JSON.stringify(context)).not.toContain('not-a-uuid-secret');
   });
 
+  test('forwards valid traceId and UUID-only entityIds while dropping non-UUID PII', async () => {
+    const customLogger = jest.fn();
+    const traceId = '11112222333344445555666677778888';
+    const shipmentId = '22222222-3333-4444-8555-666666666666';
+    await shared.recordFailureDiagnostic({
+      service: 'label-renderer',
+      correlationId: CORRELATION_ID,
+      traceId,
+      entityIds: {
+        organization_id: TENANT_ID,
+        shipment_id: shipmentId,
+        recipient_name: 'Alice Secret',
+        customer_id: 'pii@example.com',
+      },
+      recordKind: 'label_bundle_upload_failure_decision',
+      logger: customLogger,
+      write: () => postgrestLike(() => ({ data: null, error: { code: '23505', message: 'secret' } })),
+    });
+
+    expect(customLogger).toHaveBeenCalledTimes(1);
+    const [, , context] = customLogger.mock.calls[0];
+    expect(context).toEqual({
+      service: 'label-renderer',
+      correlation_id: CORRELATION_ID,
+      trace_id: traceId,
+      organization_id: TENANT_ID,
+      shipment_id: shipmentId,
+      record_kind: 'label_bundle_upload_failure_decision',
+      db_error_code: '23505',
+    });
+    expect(JSON.stringify(context)).not.toContain('Alice Secret');
+    expect(JSON.stringify(context)).not.toContain('pii@example.com');
+  });
+
   test('normalizes uppercase and 32-hex UUID correlationIds for custom loggers', async () => {
     const customLogger = jest.fn();
     await shared.recordFailureDiagnostic({
@@ -453,6 +487,8 @@ describe('integration-plugin-studio failure report persistence', () => {
           context: {
             service: 'integration-plugin-studio',
             correlation_id: CORRELATION_ID,
+            trace_id: CORRELATION_ID.replaceAll('-', ''),
+            organization_id: TENANT_ID,
             record_kind: 'plugin_studio_operation_report',
             db_error_code: expectedDbCode,
           },
@@ -518,6 +554,8 @@ describe('integration-plugin-studio failure report persistence', () => {
           context: {
             service: 'integration-plugin-studio',
             correlation_id: CORRELATION_ID,
+            trace_id: CORRELATION_ID.replaceAll('-', ''),
+            organization_id: TENANT_ID,
             record_kind: 'plugin_studio_operation_report',
             db_error_code: expectedDbCode,
           },
@@ -543,6 +581,18 @@ describe('failure diagnostic workaround regression guard (#627)', () => {
 
     expect(tenantSignupSource).toContain('recordFailureDiagnostic');
     expect(tenantSignupSource).toMatch(/recordFailureDiagnostic\(\{[\s\S]*tenant_signup_request_record_error_v1/);
+
+    const apiGatewaySource = fs.readFileSync(
+      path.join(repoRoot, 'supabase', 'functions', 'api-gateway', 'index.ts'),
+      'utf8',
+    );
+    expect(apiGatewaySource).not.toMatch(/invokeSupabaseRpcWithAuthFallback\([\s\S]*?\)\.catch\(\(\)\s*=>\s*null\)/);
+
+    const labelRendererSource = fs.readFileSync(
+      path.join(repoRoot, 'supabase', 'functions', 'label-renderer', 'index.ts'),
+      'utf8',
+    );
+    expect(labelRendererSource).not.toMatch(/catch\s*\([^)]*\)\s*\{\s*\/\/\s*ignore\s*\}/);
   });
 
   test('regression guard detects reintroduced .catch(() => null) and empty catch workarounds', () => {

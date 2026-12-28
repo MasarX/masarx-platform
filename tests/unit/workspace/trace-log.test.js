@@ -122,4 +122,34 @@ describe('workspace/trace-log', () => {
     expect(sanitized.clientCredential).toBe('[REDACTED]');
     expect(sanitized.plain).toBe('ok');
   });
+
+  test('sanitizeLogFields redacts PII keys, inline emails, and omits error stack traces while preserving IDs', () => {
+    const err = new Error('Lookup failed for driver@example.test');
+    err.stack = 'Error: secret stack\n    at /internal/path.js:12:3';
+    const sanitized = sanitizeLogFields({
+      organization_id: '00000000-0000-4000-8000-000000000001',
+      shipment_id: '00000000-0000-4000-8000-000000000002',
+      has_destination_address: true,
+      email: 'customer@example.test',
+      phone: '+966500000000',
+      recipient_name: 'Jane Doe',
+      address: '123 Riyadh St',
+      error: err,
+    });
+
+    expect(sanitized.organization_id).toBe('00000000-0000-4000-8000-000000000001');
+    expect(sanitized.shipment_id).toBe('00000000-0000-4000-8000-000000000002');
+    expect(sanitized.has_destination_address).toBe(true);
+    expect(sanitized.email).toBe('[REDACTED]');
+    expect(sanitized.phone).toBe('[REDACTED]');
+    expect(sanitized.recipient_name).toBe('[REDACTED]');
+    expect(sanitized.address).toBe('[REDACTED]');
+    expect(sanitized.error).toEqual({
+      name: 'Error',
+      message: 'Lookup failed for [REDACTED]',
+    });
+    expect(JSON.stringify(sanitized)).not.toContain('customer@example.test');
+    expect(JSON.stringify(sanitized)).not.toContain('driver@example.test');
+    expect(JSON.stringify(sanitized)).not.toContain('/internal/path.js');
+  });
 });

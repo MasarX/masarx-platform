@@ -72,4 +72,41 @@ describe('useConsoleNavigator', () => {
       expect(window.location.search).toBe('?focus=map_live');
     });
   });
+
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,<svg onload=alert(1)>',
+    '//evil.example/phish',
+    '/\\evil.example/phish',
+    '/%5cevil.example/phish',
+    'https://evil.example/phish',
+    '/\r\n/evil.example',
+  ])('refuses unsafe fallback navigation target %s without assigning window.location', (unsafeHref) => {
+    const origLocation = window.location;
+    const assignFn = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      writable: true,
+      value: {
+        ...origLocation,
+        origin: 'https://console.example.invalid',
+        href: 'https://console.example.invalid/',
+        assign: assignFn,
+      },
+    });
+    try {
+      const { result } = renderHook(() => useConsoleNavigator());
+      act(() => {
+        result.current(unsafeHref);
+      });
+      expect(navigateMock).not.toHaveBeenCalled();
+      expect(assignFn).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        writable: true,
+        value: origLocation,
+      });
+    }
+  });
 });

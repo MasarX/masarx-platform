@@ -251,6 +251,8 @@ SELECT is(
   current_setting('test.label_design_publish_result')::jsonb->>'settings_version_id',
   'the design in use stays'
 );
+-- Each publication is its own request. now() stands still in this transaction, so the next one runs a second later.
+SELECT set_config('platform.now_override', (now() + INTERVAL '1 second')::TEXT, TRUE);
 SET LOCAL ROLE authenticated;
 SELECT is(
   api.label_designer_publish_label_design_draft((api.label_designer_create_draft('tenant', current_setting('test.label_design_publish_org')::UUID,
@@ -258,6 +260,7 @@ SELECT is(
   'true',
   'the same design in a new draft can be published'
 );
+SELECT set_config('platform.now_override', '', TRUE);
 SELECT is(
   has_function_privilege('authenticated', 'public.label_design_live_since_v1(text,uuid)', 'EXECUTE'),
   FALSE,

@@ -39,7 +39,7 @@ async function studio(rpc, moduleOverrides = {}) {
   expect(compiled.diagnostics).toEqual([]);
   const edgeModule = new vm.SourceTextModule(compiled.outputText, { context });
   await edgeModule.link((name) => name.startsWith('npm:') ? dependency({ createClient: () => ({ rpc }) })
-    : name === '../api-caller/egress.mjs' ? dependency({ isPublicIpAddress: egress.isPublicIpAddress })
+    : name === '../api-caller/egress.mjs' ? dependency(egress)
     : name === './studio-response.mjs' ? projection
     : runtimeModules[name] ? dependency({ ...runtimeModules[name], ...moduleOverrides[name] }) : dependency(shared));
   await edgeModule.evaluate();
