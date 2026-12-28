@@ -2573,11 +2573,54 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.keep_record_id_unique_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.keep_record_id_unique_v1() TO ui_rpc_executor;
 
 -- The names sort last, so the triggers see the organization that the scope trigger filled in.
 CREATE TRIGGER trg_zz_shipments_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.shipments
   FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('shipments');
 CREATE TRIGGER trg_zz_addresses_keep_id_unique BEFORE INSERT OR UPDATE OF id ON public.addresses
   FOR EACH ROW EXECUTE FUNCTION public.keep_record_id_unique_v1('addresses');
+
+-- The sealed list of what ui_rpc_executor may do names the trigger function granted above.
+DO $receipt$
+DECLARE
+  v_seal text := obj_description('public.marketplace_review_readback_state_v1'::regclass, 'pg_class');
+  v_digest text;
+  v_before jsonb;
+  v_after jsonb;
+  v_added jsonb;
+BEGIN
+  LOCK TABLE public.marketplace_review_readback_state_v1 IN EXCLUSIVE MODE;
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  IF v_digest IS NULL OR v_seal IS DISTINCT FROM 'marketplace_review_readback_state_v1:sha256:' || v_digest THEN
+    RAISE EXCEPTION 'Privilege receipt integrity mismatch';
+  END IF;
+  SELECT value INTO STRICT v_before FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_before';
+  SELECT value INTO STRICT v_after FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after';
+  v_added := jsonb_build_array(jsonb_build_object('object_kind', 'function', 'object_id', 'public.keep_record_id_unique_v1()'::regprocedure::oid,
+      'privilege', 'EXECUTE', 'column_name', NULL));
+
+  INSERT INTO public.marketplace_review_readback_state_v1(key, value)
+  VALUES ('keep_record_id_unique_v1', jsonb_build_object('predecessor_seal', v_seal,
+    'plan_before', v_before, 'plan_after', v_after, 'added', v_added));
+  UPDATE public.marketplace_review_readback_state_v1 SET value = (
+    SELECT jsonb_agg(entry ORDER BY entry->>'object_kind', (entry->>'object_id')::oid,
+      entry->>'privilege', entry->>'column_name')
+    FROM jsonb_array_elements(value || v_added) entry
+  ) WHERE key IN ('plan_before', 'plan_after');
+
+  IF (SELECT jsonb_agg(to_jsonb(p) ORDER BY object_kind, object_id, privilege, column_name)
+        FROM public.ui_rpc_executor_privilege_plan_v1() p)
+     IS DISTINCT FROM (SELECT value FROM public.marketplace_review_readback_state_v1 WHERE key = 'plan_after') THEN
+    RAISE EXCEPTION 'Unexpected privilege change for the rule about record ids';
+  END IF;
+
+  SELECT encode(sha256(convert_to(jsonb_object_agg(key, value ORDER BY key)::text, 'UTF8')), 'hex')
+    INTO v_digest FROM public.marketplace_review_readback_state_v1;
+  EXECUTE format('COMMENT ON TABLE public.marketplace_review_readback_state_v1 IS %L',
+    'marketplace_review_readback_state_v1:sha256:' || v_digest);
+END;
+$receipt$;
 
 COMMIT;
