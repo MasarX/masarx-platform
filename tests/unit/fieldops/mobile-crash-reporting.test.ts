@@ -169,7 +169,7 @@ describe("mobile crash reporting", () => {
     mod.setMobileCrashReportingUser({ id: "u-2", email: "" as any });
     mod.setMobileCrashReportingUser(null);
 
-    expect(sentry.setUser).toHaveBeenCalledWith({ id: "u-1", email: "driver@example.com" });
+    expect(sentry.setUser).toHaveBeenCalledWith({ id: "u-1" });
     expect(sentry.captureException).toHaveBeenCalledTimes(2);
     const secondCapture = sentry.captureException.mock.calls[1]?.[0];
     expect(secondCapture).toBeInstanceOf(Error);
