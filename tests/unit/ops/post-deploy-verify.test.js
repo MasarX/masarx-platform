@@ -152,7 +152,8 @@ describe('Web and worker /healthz readiness endpoints', () => {
         cwd: root,
         encoding: 'utf8',
         env: {
-          ...process.env,
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
           DEPLOY_ENV: 'dev',
           NEXT_PUBLIC_SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
           NEXT_PUBLIC_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
