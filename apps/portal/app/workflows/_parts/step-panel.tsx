@@ -12,6 +12,7 @@ import { text, type Rec } from "./data";
 import { useWorkflowNames } from "./names";
 import { useActions } from "./step-add";
 import { hasRules, readStep, settingsOf, stepPatch, stepProblems, type StepForm } from "./step-form";
+import { canUseWorkflowStep } from "./step-rights";
 import { StepRules } from "./step-rules";
 import { checkSettings, StepSettings, useSettingName, useStepSchema } from "./step-settings";
 import { useTook } from "./took";
@@ -48,6 +49,7 @@ export function StepPanel({ step, steps, editable, position, run, onMove, onSave
   const names = useWorkflowNames();
   const settingName = useSettingName();
   const format = useFormat();
+  const { scopeType, can } = usePortal();
   const { toast } = useToast();
   const id = text(step.id);
   const [form, setForm] = React.useState(() => readStep(step));
@@ -137,7 +139,7 @@ export function StepPanel({ step, steps, editable, position, run, onMove, onSave
             <Field label={t("ids.handler")} htmlFor={`${id}-handler`}>
               <input dir="ltr" className={`${fieldClasses} font-mono`} disabled={locked} value={form.handler} list={`${id}-handlers`} onChange={(event) => set({ handler: event.target.value })} />
             </Field>
-            <datalist id={`${id}-handlers`}>{(actions.data ?? []).map((row) => <option key={text(row.id) || text(row.handler_key)} value={text(row.handler_key)} />)}</datalist>
+            <datalist id={`${id}-handlers`}>{(actions.data ?? []).filter((row) => canUseWorkflowStep(text(row.handler_key), { scopeType, can })).map((row) => <option key={text(row.id) || text(row.handler_key)} value={text(row.handler_key)} />)}</datalist>
           </div>
         ) : null}
         <Facts

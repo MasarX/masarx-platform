@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { assertE2EMutationsAllowed } from "./mutations";
 import { waitForPortalList } from "./portal-list";
 import { appendMutationManifestEntry } from "./mutation-manifest";
@@ -469,6 +469,28 @@ export async function wheelZoomWorkflowTemplateFlowCanvas(params: {
   }
   await canvasScroll.dispatchEvent("wheel", eventInit);
   return true;
+}
+
+export async function waitForWorkflowTestRunOutcome(params: {
+  page: Page;
+  modal: Locator;
+  timeoutMs?: number;
+}): Promise<"navigated" | "refused" | "timeout"> {
+  const { page, modal, timeoutMs = 15_000 } = params;
+  const navigation = page
+    .waitForURL(/\/workflows\/runs\//, { timeout: timeoutMs })
+    .then(() => "navigated" as const)
+    .catch(() => null);
+  const refusal = modal
+    .getByRole("alert")
+    .first()
+    .waitFor({ state: "visible", timeout: timeoutMs })
+    .then(() => "refused" as const)
+    .catch(() => null);
+  const first = await Promise.race([navigation, refusal]);
+  if (first) return first;
+  const [navResult, refusalResult] = await Promise.all([navigation, refusal]);
+  return navResult ?? refusalResult ?? "timeout";
 }
 
 export async function keyboardZoomWorkflowTemplateFlowCanvas(params: {

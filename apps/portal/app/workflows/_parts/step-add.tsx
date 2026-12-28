@@ -7,9 +7,11 @@ import { createUiClient } from "@masarx/api";
 import { formatUiError } from "@masarx/ui/client";
 import { listAllResources } from "../../../../../packages/ui/src/resource-list-utils";
 import { ActionButton, Field, fieldClasses, Notice } from "../../_kit";
+import { usePortal } from "../../_kit/client";
 import { ActionError, Dialog, Loading } from "./bits";
 import { text } from "./data";
 import { useWorkflowNames } from "./names";
+import { canUseWorkflowStep } from "./step-rights";
 
 /** Everything a step can do. */
 export function useActions() {
@@ -31,11 +33,13 @@ export function AddStep({ templateId, ids, at, onClose, onAdded }: {
   const t = useTranslations("portal.templates.steps");
   const locale = useLocale();
   const names = useWorkflowNames();
+  const { scopeType, can } = usePortal();
   const [q, setQ] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const library = useActions();
   const rows = [...new Map((library.data ?? []).map((row) => [text(row.handler_key), row])).entries()]
+    .filter(([key]) => canUseWorkflowStep(key, { scopeType, can }))
     .map(([key, row]) => ({ key, label: names.step(key), about: text(row.ui_label) }))
     .filter((row) => row.key && `${row.key} ${row.label} ${row.about}`.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
     .sort((a, b) => a.label.localeCompare(b.label, locale));

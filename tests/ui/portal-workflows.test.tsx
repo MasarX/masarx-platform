@@ -24,6 +24,7 @@ import { webhookWorkflows } from "../../apps/portal/app/workflows/_parts/templat
 import { TemplateList } from "../../apps/portal/app/workflows/_parts/template-list";
 import { readCondition, writeCondition } from "../../apps/portal/app/workflows/_parts/conditions";
 import { StartsWhen } from "../../apps/portal/app/workflows/_parts/starts-when";
+import { AddStep } from "../../apps/portal/app/workflows/_parts/step-add";
 import { readStep, stepPatch } from "../../apps/portal/app/workflows/_parts/step-form";
 import { TemplateSteps } from "../../apps/portal/app/workflows/_parts/template-steps";
 import { readSchedule, writeSchedule, zoneChoices, zoneLabel } from "../../apps/portal/app/workflows/_parts/trigger-model";
@@ -35,12 +36,12 @@ const messages = (locale: "en" | "ar") => ({
   portal: Object.fromEntries(areas.map((area) => [area, require(`../../apps/portal/messages/areas/${locale}/${area}.json`)])),
 });
 
-function show(node: React.ReactNode, { locale = "en" as "en" | "ar", capabilities = ["*"] } = {}) {
+function show(node: React.ReactNode, { locale = "en" as "en" | "ar", capabilities = ["*"], scopeType = "tenant" as "platform" | "tenant" | "client" | "sender" | null } = {}) {
   return render(
     <NextIntlClientProvider locale={locale} messages={messages(locale)} timeZone="UTC">
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ToastHost>
-          <PortalContextProvider value={{ basePath: "/portal", userId: "user-1", timeZone: "UTC", organization: null, scopeType: "tenant", scopeId: null, capabilities }}>
+          <PortalContextProvider value={{ basePath: "/portal", userId: "user-1", timeZone: "UTC", organization: null, scopeType, scopeId: null, capabilities }}>
             {node}
           </PortalContextProvider>
         </ToastHost>
@@ -129,6 +130,32 @@ describe("steps", () => {
     fireEvent.click(screen.getAllByRole("listitem")[0]!.querySelector("button")!);
     expect(screen.queryByRole("button", { name: "Add step" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove step" })).toBeNull();
+  });
+
+  it("filters AddStep handlers by scope and capability so client users only see allowed steps", async () => {
+    const handlers = [
+      { handler_key: "address_intake", ui_label: "Address intake" },
+      { handler_key: "barcode_generate", ui_label: "Barcode generate" },
+      { handler_key: "context_require", ui_label: "Context require" },
+      { handler_key: "finance_transfer", ui_label: "Finance transfer" },
+      { handler_key: "shipment_create", ui_label: "Shipment create" },
+    ];
+    ui({ listResource: jest.fn().mockResolvedValue({ items: handlers, total: handlers.length }) });
+
+    const { unmount } = show(
+      <AddStep templateId="t" ids={[]} at={null} onClose={jest.fn()} onAdded={jest.fn()} />,
+      { scopeType: "client", capabilities: ["workflow_runs.read", "workflow_runs.write", "shipments.create"] },
+    );
+    expect(await screen.findAllByRole("listitem")).toHaveLength(2);
+    const clientLabels = screen.getAllByRole("listitem").map((item) => item.textContent);
+    expect(clientLabels.join(" | ")).not.toMatch(/address intake|finance transfer|shipment create/i);
+    unmount();
+
+    show(
+      <AddStep templateId="t" ids={[]} at={null} onClose={jest.fn()} onAdded={jest.fn()} />,
+      { scopeType: "tenant", capabilities: ["workflow_runs.read", "workflow_runs.write", "shipments.write"] },
+    );
+    expect(await screen.findAllByRole("listitem")).toHaveLength(3);
   });
 });
 
