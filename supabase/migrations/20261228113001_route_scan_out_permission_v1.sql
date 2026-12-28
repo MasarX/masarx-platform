@@ -2,7 +2,7 @@
 -- the caller's route permission before evaluating owner-protected data.
 BEGIN;
 
-SELECT pg_advisory_lock(hashtext('20261228100001_route_scan_out_permission_v1'));
+SELECT pg_advisory_lock(hashtext('20261228113001_route_scan_out_permission_v1'));
 SET search_path TO public, extensions, pg_temp;
 SET LOCAL lock_timeout TO '30s';
 
@@ -273,5 +273,5 @@ COMMENT ON FUNCTION public.route_run_scan_out_reconciliation_v1(UUID) IS
 REVOKE ALL ON FUNCTION public.route_run_scan_out_reconciliation_v1(UUID) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(UUID) TO authenticated, service_role;
 
-SELECT pg_advisory_unlock(hashtext('20261228100001_route_scan_out_permission_v1'));
+SELECT pg_advisory_unlock(hashtext('20261228113001_route_scan_out_permission_v1'));
 COMMIT;
