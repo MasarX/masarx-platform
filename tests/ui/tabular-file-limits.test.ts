@@ -84,7 +84,7 @@ test("a queued cancellation interrupts CSV parsing between chunks", async () => 
     signal: controller.signal,
     onProgress: ({ bytesRead }) => {
       progress.push(bytesRead);
-      if (bytesRead === 8) setTimeout(() => controller.abort(), 0);
+      if (bytesRead === 8) queueMicrotask(() => controller.abort());
     },
   })).rejects.toMatchObject({ name: "AbortError" });
   expect(progress).toEqual([8]);
