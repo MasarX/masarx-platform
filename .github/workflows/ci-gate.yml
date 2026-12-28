@@ -22,6 +22,7 @@ env:
 jobs:
   ci-gate-checks:
     name: ci-gate checks
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -32,6 +33,15 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+
+      - name: Verify PR checkout matches the workflow commit
+        if: github.event_name == 'pull_request'
+        run: |
+          head=$(git rev-parse --verify HEAD)
+          if [[ "$head" != "${GITHUB_WORKFLOW_SHA:?Missing workflow SHA}" ]]; then
+            printf '::error::PR checkout %s differs from workflow commit %s.\n' "$head" "$GITHUB_WORKFLOW_SHA"
+            exit 1
+          fi
 
       - name: Require append-only migrations with protected-base guard
         shell: bash
@@ -185,7 +195,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP verification
     needs: ci-gate-checks
-    if: ${{ needs.ci-gate-checks.outputs.database == 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-gate-checks.outputs.database == 'true' }}
     permissions:
       actions: read
       contents: read

@@ -13,11 +13,12 @@ const PGTAP_SHARD_COUNT = 6;
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
+  const expectedAttempt = env.GATE_ATTEMPT || env.GITHUB_RUN_ATTEMPT;
   const expectedHead = env.GITHUB_EVENT_NAME === 'pull_request' ? env.PR_HEAD : env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
   const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
-    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
+    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === expectedAttempt
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
     && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && context.head_sha === expectedHead
     && /^[a-f0-9]{40}$/.test(context.base_sha);
@@ -109,7 +110,7 @@ function main() {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch (error) { errors.push(sanitize(error.message)); return undefined; }
   };
-  const suffix = `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+  const suffix = `${process.env.GITHUB_RUN_ID}-${process.env.GATE_ATTEMPT || process.env.GITHUB_RUN_ATTEMPT}`;
   const reports = (dir, name) => {
     const files = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).filter(file => path.basename(file) === name) : [];
     return files.map(file => {

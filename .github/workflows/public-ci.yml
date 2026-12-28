@@ -110,6 +110,7 @@ jobs:
     outputs:
       present: ${{ steps.subject.outputs.present }}
       summary_id: ${{ steps.backend-summary.outputs.artifact-id }}
+      attempt: ${{ steps.evidence.outputs.attempt }}
     steps: &database_build_steps
       - name: Record database job start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -132,7 +133,8 @@ jobs:
           const { execFileSync } = require('node:child_process');
           const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
-            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE, PGTAP_ONLY } = process.env;
+            GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE, PGTAP_ONLY,
+            GATE_ATTEMPT } = process.env;
           const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
           const sha = /^[a-f0-9]{40}$/;
           const id = /^[1-9]\d*$/;
@@ -177,11 +179,12 @@ jobs:
             }
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
-          // Preserve the real attempt so reruns cannot be accepted as the original producer.
-          const run_attempt = attempt;
+          // A ci-gate-only PR rerun reuses the producer artifacts from the pinned PR attempt.
+          // Full reruns and every non-gate producer retain the real GitHub attempt.
+          const run_attempt = pr && gate && /^[1-9]\d*$/.test(GATE_ATTEMPT || '') ? GATE_ATTEMPT : attempt;
           const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
             workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
-          appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\n');
+          appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\nattempt=' + run_attempt + '\n');
           appendFileSync(process.env.GITHUB_ENV, 'GATE_PROVENANCE=' + JSON.stringify(context) + '\n');
           NODE
       - &timing_begin
@@ -301,7 +304,7 @@ jobs:
   database-replay-build:
     name: From-zero database build (replay benchmark)
     needs: [policy-base]
-    if: ${{ always() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) }}
+    if: ${{ always() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') }}
     env:
       LOAD_PERFORMANCE_REQUESTED: *full_ci
     runs-on: ubuntu-24.04
@@ -309,6 +312,7 @@ jobs:
     outputs:
       present: ${{ steps.subject.outputs.present }}
       summary_id: ${{ steps.backend-summary.outputs.artifact-id }}
+      attempt: ${{ steps.evidence.outputs.attempt }}
       replay-sha256: ${{ steps.qualification.outputs.replay_sha256 }}
       replay-artifact-id: ${{ steps.replay-upload.outputs.artifact-id }}
     steps: *database_build_steps
@@ -316,7 +320,7 @@ jobs:
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [database-replay-build, policy-base]
-    if: ${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.database-replay-build.result != 'failure' }}
+    if: ${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') && needs.database-replay-build.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -1523,6 +1527,7 @@ jobs:
       DATABASE_REQUESTED: *full_ci
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+      GATE_ATTEMPT: ${{ github.event_name == 'pull_request' && (needs.append-only.outputs.pr_pin_attempt || needs.database-replay-build.outputs.attempt || needs.database-build.outputs.attempt) || github.run_attempt }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
       VERDICT_BASE: ${{ needs.append-only.outputs.pr_base }}
     steps:
@@ -1530,6 +1535,7 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           PGTAP_ONLY: ${{ inputs.suites == 'pgtap' }}
+          PR_EVENT: ${{ github.event_name == 'pull_request' }}
           AFFECTED_REQUESTED: ${{ github.event_name == 'pull_request' && inputs.suites != 'pgtap' }}
           VISUAL_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false }}
           # Any regeneration request skips the compare job, including one refused on another branch.
@@ -1545,6 +1551,8 @@ jobs:
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
           pgtap_jobs = {'database-replay-build', 'database-pgtap'}
+          if os.environ['PR_EVENT'] != 'true':
+              pgtap_jobs.add('policy-base')
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:

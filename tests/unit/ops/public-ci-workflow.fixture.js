@@ -26,8 +26,8 @@ const fullJobs = [
 const fullEvent = "${{ github.event_name != 'pull_request' || inputs.suites == 'pgtap' }}";
 const fullRunning = "${{ github.event_name != 'pull_request' && inputs.suites != 'pgtap' && !cancelled() }}";
 const coldBuildEvent = "${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}";
-const replayEvent = "${{ (github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}";
-const shardEvent = "${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.database-replay-build.result != 'failure' }}";
+const replayEvent = "${{ always() && ((github.event_name != 'pull_request' && (inputs.suites == 'pgtap' || inputs.reuse_database_replay) || inputs.suites == 'pgtap') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') }}";
+const shardEvent = "${{ always() && (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.policy-base.result == 'success' || needs.policy-base.result == 'skipped') && needs.database-replay-build.result != 'failure' }}";
 const databaseEscalation = "${{ needs.ci-gate-checks.outputs.database == 'true' }}";
 // Hosted Unit and Ui Jest legs export their own leg. A fixture that runs the evidence step sets the leg explicitly.
 const runnerLegReset = { RUNNER_LEG: '', PGTAP_SHARD: '' };

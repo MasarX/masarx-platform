@@ -340,6 +340,8 @@ describe('public CI workflow contract', () => {
     expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
     expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
+    expect(jobs['ci-gate'].env.GATE_ATTEMPT)
+      .toBe("${{ github.event_name == 'pull_request' && (needs.append-only.outputs.pr_pin_attempt || needs.database-replay-build.outputs.attempt || needs.database-build.outputs.attempt) || github.run_attempt }}");
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-pin-'));
     const cwd = path.join(root, 'example/project');
@@ -364,7 +366,7 @@ describe('public CI workflow contract', () => {
     expect(jobs['ci-gate'].steps.find(step => step.id === 'evidence').env.PGTAP_ONLY).toBe('${{ inputs.suites == \'pgtap\' }}');
     expect(evidence).toContain("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE");
     expect(evidence).toContain('workflow_sha !== tested_sha');
-    expect(evidence).toContain('const run_attempt = attempt;');
+    expect(evidence).toContain("const run_attempt = pr && gate && /^[1-9]\\d*$/.test(GATE_ATTEMPT || '') ? GATE_ATTEMPT : attempt;");
     const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
     try {
       fs.mkdirSync(cwd, { recursive: true });
@@ -478,10 +480,11 @@ describe('public CI workflow contract', () => {
       const shardReport = (record, index) => ({ provenance: record, sha: tested, shard: `${index + 1}/6`, migrations: 2,
         migrationFailed: 0, migrationNotRun: 0, ok: true, run: 1, passed: 1, failed: 0, selected: [`${index}.sql`], notRun: [],
         files: [{ file: `${index}.sql`, status: 'passed', ...wall }] });
-      const database = (reports, buildReport = built, attempt = '1') => databaseResult(buildReport, reports, pgtap.map((_, index) => `${index}.sql`), {
+      const database = (reports, buildReport = built, attempt = '1', gateAttempt) => databaseResult(buildReport, reports, pgtap.map((_, index) => `${index}.sql`), {
         BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success', DATABASE_REPLAY_REQUESTED: 'false',
         GITHUB_SHA: tested, GITHUB_RUN_ID: '50088097148', GITHUB_RUN_ATTEMPT: attempt, GITHUB_REPOSITORY: 'example/project',
-        GITHUB_WORKFLOW_REF: dispatch.GITHUB_WORKFLOW_REF, GITHUB_WORKFLOW_SHA: tested, GATE_PROVENANCE: JSON.stringify(context),
+        GITHUB_WORKFLOW_REF: dispatch.GITHUB_WORKFLOW_REF, GITHUB_WORKFLOW_SHA: tested, GATE_ATTEMPT: gateAttempt,
+        GATE_PROVENANCE: JSON.stringify(context),
       }).ok;
       const reports = pgtap.map(shardReport);
       expect(database(reports)).toBe(true);
@@ -490,6 +493,7 @@ describe('public CI workflow contract', () => {
       expect(database(reports.map((row, index) => index === 2 ? { ...row, sha: advanced } : row))).toBe(false);
       expect(database(reports, { ...built, provenance: swap(build, 'producer_job', 'database-replay-build') })).toBe(false);
       expect(database(reports, built, '2')).toBe(false);
+      expect(database(reports, built, '2', '1')).toBe(true);
       expect(database(reports.slice(1))).toBe(false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -568,6 +572,7 @@ describe('public CI workflow contract', () => {
       HOSTED_INTEGRATION_REQUIRED: 'true',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
+      PR_HEAD: '${{ github.event.pull_request.head.sha }}',
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
   });

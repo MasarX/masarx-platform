@@ -696,7 +696,10 @@ assert.equal(fullUnit?.run, 'npm run test:unit -- --maxWorkers=2 --testPathIgnor
 const skippedUnit = ciGateSteps.find(step => step.name === 'Summarize skipped unit tests');
 assert.equal(skippedUnit?.if, "steps.changes.outputs.unit_full != 'true' && (steps.changes.outputs.unit != 'true' || steps.changes.outputs.unit_tests == '')");
 const databasePgtap = ciGateWorkflow.jobs['database-pgtap'];
-assert.equal(databasePgtap?.if, "\${{ needs.ci-gate-checks.outputs.database == 'true' }}");
+const ciGateChecks = ciGateWorkflow.jobs['ci-gate-checks'];
+assert.equal(ciGateChecks?.if, "\${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
+assert.ok(ciGateChecks?.steps.some(step => step.name === 'Verify PR checkout matches the workflow commit' && step.run.includes('GITHUB_WORKFLOW_SHA')));
+assert.equal(databasePgtap?.if, "\${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-gate-checks.outputs.database == 'true' }}");
 assert.equal(databasePgtap?.needs, 'ci-gate-checks');
 assert.equal(databasePgtap?.uses, './.github/workflows/public-ci.yml');
 assert.deepEqual(databasePgtap?.with, { suites: 'pgtap' });

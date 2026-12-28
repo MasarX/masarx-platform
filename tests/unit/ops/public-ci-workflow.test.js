@@ -780,8 +780,10 @@ unzip() { printf 'unpacked\n'; }
         inputs: { reuse_database_replay: replay, suites },
         needs: {
           'database-replay-build': { result: replayResult },
+          'policy-base': { result: 'success' },
         },
         cancelled: () => cancelled,
+        always: () => true,
       }, { timeout: 1000 });
     }
 
@@ -869,6 +871,8 @@ unzip() { printf 'unpacked\n'; }
       expect(readWorkflow(file).on.pull_request).toBeUndefined();
     }
     expect(workflow.jobs['visual-baselines'].if).toBe("github.event_name == 'workflow_dispatch' && inputs.regenerate_visual_baselines && inputs.suites != 'pgtap' && github.ref == 'refs/heads/main' && github.event.repository.fork == false");
+    expect(publicCiPrTypes).toEqual(readyTypes);
+    expect(workflowSource('public-ci.yml')).toContain('GITHUB_WORKFLOW_SHA');
   });
 
   test('parses workflow YAML and requires a step list for each runner job', () => {
@@ -1135,6 +1139,9 @@ unzip() { printf 'unpacked\n'; }
     const checkoutStep = checks.steps.find(step => step.uses?.startsWith('actions/checkout@'));
     expect(checkoutStep.uses).toMatch(/^actions\/checkout@[a-f0-9]{40}$/);
     expect(checkoutStep.with).toEqual({ 'fetch-depth': 2, 'persist-credentials': false });
+    expect(checks.if).toBe("${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
+    expect(checks.steps.find(step => step.name === 'Verify PR checkout matches the workflow commit').run)
+      .toContain('GITHUB_WORKFLOW_SHA');
     expect(checks.name).toBe('ci-gate checks');
     expect(required.name).toBe('ci-gate');
     expect(required.needs).toEqual(['ci-gate-checks', 'database-pgtap']);
@@ -1288,7 +1295,7 @@ unzip() { printf 'unpacked\n'; }
     expect(gate.jobs['ci-gate-checks'].outputs.database).toBe("${{ steps.changes.outputs.database }}");
     expect(escalation).toMatchObject({
       needs: 'ci-gate-checks',
-      if: "${{ needs.ci-gate-checks.outputs.database == 'true' }}",
+      if: "${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.ci-gate-checks.outputs.database == 'true' }}",
       uses: './.github/workflows/public-ci.yml',
       with: { suites: 'pgtap' },
     });
@@ -1337,8 +1344,8 @@ unzip() { printf 'unpacked\n'; }
       .toEqual({ full: true, tests: [], unmatched: [] });
     expect(pick(['apps/console-v2/src/a.tsx'], 'tia', 'tests/unit/e2e-env.test.ts').full).toBe(true);
     expect(pick(['tests/ui/a.test.tsx'], 'tia').full).toBe(false);
-    expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))
-      .toEqual({ full: false, tests: [], unmatched: [] });
+    expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }).full).toBe(false);
+    expect(selectGateUnitTests(['DELIVERY.md'], { unit: 'false', tia_mode: 'full' }).tests.length).toBeGreaterThan(0);
     expect(selectGateUnitTests(['apps/console-v2/src/a.tsx'], {
       unit: 'false', tia_mode: 'full', affected_unit_tests: '',
     })).toEqual({ full: true, tests: [], unmatched: [] });

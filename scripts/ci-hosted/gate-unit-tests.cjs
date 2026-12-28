@@ -51,8 +51,7 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
   // TIA cannot prove a source change is covered when the affected list is empty or stale. Run the
   // full pure suite for source changes in that mode instead of silently returning no tests.
   if (mode === 'tia' && files.some(isSource)) return { full: true, tests: [], unmatched: [] };
-  if (unit !== 'true') return { full: false, tests: [], unmatched: [] };
-  const tests = new Set(affected.split(',').filter(isPureUnitTest));
+  const tests = new Set(unit === 'true' ? affected.split(',').filter(isPureUnitTest) : []);
   const unmatched = [];
   const inputs = mode === 'tia' ? files.filter(file => DOCUMENT_RE.test(file)) : files;
   if (inputs.length) {
