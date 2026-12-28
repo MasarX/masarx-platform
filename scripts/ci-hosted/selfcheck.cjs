@@ -688,9 +688,11 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   assert.match(plan.run, /^for file in changes\.cjs workspace-tia\.cjs gate-units\.cjs; do$/m);
   assert.match(plan.run, /git show "\$base:scripts\/ci-hosted\/\$file"/, 'The plan must use the base selector');
   const units = find('Run pure in-memory unit tests');
-  assert.equal(units.if, "steps.plan.outputs.mode != 'skip'");
+  assert.equal(units.if, "steps.plan.outputs.mode == 'selected'");
+  const failClosed = find('Fail closed when source tests cannot be selected safely');
+  assert.equal(failClosed.if, "steps.plan.outputs.mode == 'fail'");
+  assert.match(failClosed.run, /Refusing to run an unscoped Jest suite/);
   assert.match(units.run, /^jest_args=\(--maxWorkers=2\)$/m);
-  assert.match(units.run, /^ {2}full\) jest_args\+=\(--testPathIgnorePatterns=tests\/unit\/e2e\) ;;$/m);
   assert.match(units.run, /jest_args\+=\(--runTestsByPath "\$\{selected\[@\]\}"\) ;;$/m);
   // The suites fail without these fixtures, and the Edge mirrors must exist before Jest starts.
   assert.match(find('Prepare the Edge unit fixtures').run, /^npm run edge:sync-shared$/m);
@@ -719,13 +721,14 @@ for (const { jobs } of [mainWorkflow, scheduledWorkflow]) {
   assert.deepEqual([seen, mixed.mode, mixed.tests, mixed.contracts],
     [['scripts/deploy/apply-guard.cjs'], 'selected', ['tests/unit/ops/a.test.js'], true]);
   for (const file of ['package-lock.json', 'tsconfig.json', '.nvmrc', 'config/edge/functions.json', 'config/tooling/jest.shared.js',
-    'packages/ui/src/synthetic.ts', 'scripts/ci-hosted/changes.cjs', 'scripts/deploy/require-ci-gate.sh', 'unknown/path.ts']) {
-    assert.equal(planUnits([file]).mode, 'full', file);
+    'packages/ui/src/synthetic.ts', 'scripts/deploy/require-ci-gate.sh', 'unknown/path.ts']) {
+    assert.equal(planUnits([file]).mode, 'fail', file);
   }
+  assert.equal(planUnits(['scripts/ci-hosted/changes.cjs']).mode, 'skip');
   const source = ['apps/portal/app/page.tsx'];
-  assert.deepEqual(outcome(undefined, refuse), { mode: 'full', tests: [], contracts: true });
-  assert.equal(outcome(source, tia('', { tia_mode: 'full' })).mode, 'full');
-  assert.equal(outcome(source, tia('', { unit: undefined })).mode, 'full');
+  assert.deepEqual(outcome(undefined, refuse), { mode: 'fail', tests: [], contracts: true });
+  assert.equal(outcome(source, tia('', { tia_mode: 'full' })).mode, 'fail');
+  assert.equal(outcome(source, tia('', { unit: undefined })).mode, 'fail');
   assert.match(planUnits(source, { select: tia('') }).reason, /No unit test imports: apps\/portal\/app\/page\.tsx/);
   assert.deepEqual(outcome(source, tia('tests/unit/e2e/x.test.ts,tests/unit/a.test.ts')).tests, ['tests/unit/a.test.ts']);
 }

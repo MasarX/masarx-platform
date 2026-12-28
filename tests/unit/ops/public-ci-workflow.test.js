@@ -1089,7 +1089,9 @@ unzip() { printf 'unpacked\n'; }
   }
 
   test('a workflow or CI configuration change skips the unit suite and says why', () => {
-    const plan = runPlan({ '.github/workflows/main.yml': 'on: push\n', 'config/ci/example.json': '{}', 'DELIVERY.md': 'text\n' });
+    const plan = runPlan({ '.github/workflows/main.yml': 'on: push\n', 'config/ci/example.json': '{}',
+      'scripts/ci-hosted/selfcheck.cjs': 'module.exports = 1;\n', 'tests/unit/ops/workflow.test.js': 'test();\n',
+      'DELIVERY.md': 'text\n' });
     expect(plan).toEqual({ mode: 'skip', contracts: 'true', tests: [],
       summary: '## Unit tests\n\nSkipped: Only workflow, CI configuration or documentation files changed.\n' });
   });
@@ -1106,19 +1108,18 @@ unzip() { printf 'unpacked\n'; }
     ['source that no test imports', { 'scripts/deploy/lonely.cjs': 'module.exports = 2;\n' }],
     ['a lockfile', { 'package-lock.json': '{}' }],
     ['runtime configuration', { 'config/edge/functions.json': '{}' }],
-    ['the selector itself', { 'scripts/ci-hosted/changes.cjs': "throw new Error('proposed selector must not run');\n" }],
-  ])('%s runs the full unit suite', (_label, files) => {
+  ])('%s fails closed instead of running an unscoped unit suite', (_label, files) => {
     const plan = runPlan(files);
-    expect(plan.mode).toBe('full');
-    expect(plan.summary).toContain(`Full suite: The import graph cannot bound the effect of: ${Object.keys(files)[0]}.`);
+    expect(plan.mode).toBe('fail');
+    expect(plan.summary).toContain(`Failed closed: The import graph cannot safely select unit tests for: ${Object.keys(files)[0]}.`);
   });
 
   test('a base without the plan uses the proposed plan with the base selector', () => {
-    expect(runPlan({ 'README.md': 'text\n' }, { baseHasPlan: false })).toMatchObject({ mode: 'full', contracts: 'true' });
+    expect(runPlan({ 'README.md': 'text\n' }, { baseHasPlan: false })).toMatchObject({ mode: 'skip', contracts: 'true' });
   });
 
   test.each([
-    ['full', '', 0, '--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e'],
+    ['skip', '', 0, ''],
     ['selected', 'package.json\n', 0, '--maxWorkers=2 --runTestsByPath package.json'],
     ['selected', '', 1, 'The plan selected no unit tests.'],
     ['selected', 'tests/unit/missing.test.js\n', 1, 'Selected unit test is missing: tests/unit/missing.test.js'],
