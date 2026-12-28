@@ -22,11 +22,12 @@ test.each([
         stalledWorker: [async ({}, use) => {
           await use();
           // Block the heartbeat during teardown, with a finite fallback if Playwright misses it.
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
         }, { scope: 'worker' }],
       });
       test('finishes before worker shutdown stalls', ({ stalledWorker }) => {});
     `,
+    globalTimeoutDivisor: 30,
     title: 'finishes before worker shutdown stalls',
   },
   {
@@ -36,9 +37,10 @@ test.each([
         await base.step('Wait for the fixture', () => new Promise(() => {}));
       });
     `,
+    globalTimeoutDivisor: 150,
     title: 'stalls with a step open › Wait for the fixture',
   },
-])('reports a real Playwright deadline as $reason', ({ reason, spec, title }) => {
+])('reports a real Playwright deadline as $reason', ({ reason, spec, globalTimeoutDivisor, title }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'landing-ci-deadlines-'));
   try {
     const configFile = path.join(dir, 'playwright.config.cjs');
@@ -48,13 +50,13 @@ test.each([
       const hosted = require(${JSON.stringify(config)});
       process.env.PWTEST_CHILD_PROCESS_TIMEOUT = String(Number(process.env.PWTEST_CHILD_PROCESS_TIMEOUT) / 30);
       module.exports = { ...hosted, testDir: __dirname, outputDir: 'results', webServer: undefined,
-        globalTimeout: hosted.globalTimeout / 20, reporter: [[${JSON.stringify(reporter)}]] };
+        globalTimeout: hosted.globalTimeout / ${globalTimeoutDivisor}, reporter: [[${JSON.stringify(reporter)}]] };
     `);
     const env = { ...process.env };
     delete env.JEST_WORKER_ID;
     delete env.PLAYWRIGHT_JSON_OUTPUT_NAME;
     const result = spawnSync(process.execPath, [cli, 'test', '-c', configFile], {
-      cwd: dir, env, encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
+      cwd: dir, env, encoding: 'utf8', timeout: 9_000, killSignal: 'SIGKILL',
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
@@ -65,7 +67,7 @@ test.each([
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 const terminal = require.resolve('../../../scripts/ci-hosted/playwright-terminal.cjs');
 const runLandingE2e = () => browserTest('landing-e2e')();

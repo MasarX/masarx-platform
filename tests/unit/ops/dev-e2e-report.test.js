@@ -493,7 +493,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
     ], {
       env,
       stdio: 'ignore',
-      timeout: 20_000,
+      timeout: 9_000,
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
@@ -514,7 +514,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 test('normalizes fixed categories without exposing unknown error text', () => {
   const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
