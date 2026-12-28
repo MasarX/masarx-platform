@@ -2,9 +2,14 @@ import { Platform } from "react-native";
 
 import type { MobileStorageAdapter } from "@masarx/auth/mobile";
 
+type SecureStoreOptions = {
+  keychainAccessible?: number;
+};
+
 type SecureStoreModule = {
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY?: number;
   getItemAsync: (key: string) => Promise<string | null>;
-  setItemAsync: (key: string, value: string) => Promise<void>;
+  setItemAsync: (key: string, value: string, options?: SecureStoreOptions) => Promise<void>;
   deleteItemAsync: (key: string) => Promise<void>;
 };
 
@@ -112,7 +117,13 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
         return;
       }
       try {
-        await secureStore.setItemAsync(key, value);
+        if (typeof secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY === "number") {
+          await secureStore.setItemAsync(key, value, {
+            keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+          });
+        } else {
+          await secureStore.setItemAsync(key, value);
+        }
         blockedKeys.delete(key);
       } catch {
         blockedKeys.add(key);

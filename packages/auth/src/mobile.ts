@@ -37,6 +37,7 @@ type MobileClientParams = {
   getTraceContext?: () => MobileTraceContext;
   onRequestFailure?: (context: MobileRequestFailureContext) => void;
   onRequestTrace?: (event: MobileRequestTraceEvent) => void;
+  onSessionRevoked?: () => Promise<void> | void;
 };
 
 function toHex(n: number) {
@@ -217,7 +218,15 @@ export function createMobileClient(params: MobileClientParams) {
       // out, unless it has moved on to another session since the request was sent.
       fetch: createMobileFetch(params.onRequestFailure, params.getTraceContext, params.onRequestTrace,
         (bearer) => void client.auth.getSession().then(async ({ data }) => {
-          if (bearer === `Bearer ${data.session?.access_token}`) await client.auth.signOut({ scope: "local" });
+          if (bearer === `Bearer ${data.session?.access_token}`) {
+            try {
+              await params.onSessionRevoked?.();
+            } catch {
+              // Always finish local sign-out even if local cleanup partially fails.
+            } finally {
+              await client.auth.signOut({ scope: "local" });
+            }
+          }
         }).catch(() => undefined)),
     },
   });

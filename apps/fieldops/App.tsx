@@ -1506,6 +1506,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
   const queryClient = useQueryClient();
   const safeAreaInsets = useSafeAreaInsets();
 
+  const revokedCleanupRef = React.useRef<() => Promise<void>>(async () => undefined);
   const client = React.useMemo(
     () =>
       createMobileClient({
@@ -1513,6 +1514,7 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         supabaseAnonKey: publicConfig.supabaseAnonKey,
         storage,
         onRequestTrace: logMobileRequestTrace,
+        onSessionRevoked: () => revokedCleanupRef.current(),
         onRequestFailure: (context) => {
           addMobileNetworkFailureBreadcrumb(context);
           const { method, url, status, statusText, correlationId, traceparent, error } = context;
@@ -1635,6 +1637,14 @@ function BootstrapConfigured({ publicConfig, storage }: BootstrapConfiguredProps
         : createNativeKeyValueStore(offlineStoreScope, prepareStores),
     [offlineStoreScope, prepareStores]
   );
+  revokedCleanupRef.current = async () => {
+    if (offlineStoreScope) {
+      await Promise.allSettled([outboxStore.clear(), cacheStore.clear()]);
+    }
+    setMobileCrashReportingUser(null);
+    await Promise.allSettled([clearMobileTelemetryEvents(), clearStoredDeviceState(storage)]);
+    queryClient.clear();
+  };
 
   const outboxInitQuery = useQuery({
     queryKey: ["outbox", "init", offlineScopeKey],

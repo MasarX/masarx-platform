@@ -35,8 +35,9 @@ type BackgroundLocationState = {
 };
 
 type SecureStoreModule = {
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY?: number;
   getItemAsync: (key: string) => Promise<string | null>;
-  setItemAsync: (key: string, value: string) => Promise<void>;
+  setItemAsync: (key: string, value: string, options?: { keychainAccessible?: number }) => Promise<void>;
   deleteItemAsync: (key: string) => Promise<void>;
 };
 
@@ -127,7 +128,13 @@ async function writeBackgroundState(state: BackgroundLocationState): Promise<voi
       backgroundStateBlocked = true;
       return;
     }
-    await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, JSON.stringify(normalized));
+    if (typeof secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY === "number") {
+      await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, JSON.stringify(normalized), {
+        keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+      });
+    } else {
+      await secureStore.setItemAsync(BACKGROUND_LOCATION_STATE_KEY, JSON.stringify(normalized));
+    }
     backgroundStateBlocked = false;
   } catch (error) {
     backgroundStateBlocked = true;

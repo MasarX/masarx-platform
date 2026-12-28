@@ -7,17 +7,22 @@ import { stopBackgroundLocationTracking } from "./mobile-background-location";
 import { setMobileCrashReportingUser } from "./mobile-crash-reporting";
 import { logDebugFailure } from "./mobile-debug";
 import { clearMobileTelemetryEvents } from "./mobile-telemetry";
+import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "./mobile-v2-driver-shift";
 
 export const STORAGE_KEYS = {
   deviceInstallId: "fieldops_device_install_id_v1",
   deviceId: "fieldops_device_id_v1",
   attestationKeyId: MOBILE_ATTESTATION_KEY_ID_STORAGE_KEY,
+  offlineOwner: "fieldops_offline_owner_v1",
+  activeOpsSession: MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY,
 } as const;
 
 export async function clearStoredDeviceState(storage: MobileStorageAdapter) {
   await storage.removeItem(STORAGE_KEYS.deviceId);
   await storage.removeItem(STORAGE_KEYS.deviceInstallId);
   await storage.removeItem(STORAGE_KEYS.attestationKeyId);
+  await storage.removeItem(STORAGE_KEYS.offlineOwner);
+  await storage.removeItem(STORAGE_KEYS.activeOpsSession);
 }
 
 /** What each shell binds to its own stores; the order and failure handling live in runFieldOpsLocalSignOut. */

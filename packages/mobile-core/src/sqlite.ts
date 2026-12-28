@@ -67,16 +67,35 @@ function isBlockedDefaultDirectoryError(error: unknown) {
   );
 }
 
-async function openDatabaseWithFallback(databaseName: string) {
+async function enableSecureDelete(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
   try {
-    return await openDatabaseAsync(databaseName);
+    await db.execAsync("PRAGMA secure_delete = ON");
+  } catch {
+    // Minimal test adapters may not implement PRAGMA statements.
+  }
+}
+
+async function truncateWalIfActive(db: Awaited<ReturnType<typeof openDatabaseAsync>>) {
+  try {
+    await db.execAsync("PRAGMA wal_checkpoint(TRUNCATE)");
+  } catch {
+    // Ignore when WAL mode is inactive or unsupported by the runtime.
+  }
+}
+
+async function openDatabaseWithFallback(databaseName: string) {
+  let db: Awaited<ReturnType<typeof openDatabaseAsync>>;
+  try {
+    db = await openDatabaseAsync(databaseName);
   } catch (error) {
     const fallbackDirectory = normalizeFallbackDirectory(defaultDatabaseDirectory);
     if (!fallbackDirectory || !isBlockedDefaultDirectoryError(error)) {
       throw error;
     }
-    return openDatabaseAsync(databaseName, undefined, fallbackDirectory);
+    db = await openDatabaseAsync(databaseName, undefined, fallbackDirectory);
   }
+  await enableSecureDelete(db);
+  return db;
 }
 
 function normalizeTableName(name?: string) {
@@ -448,6 +467,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
     values.push(...own.values);
 
     const res = await db.runAsync(`DELETE FROM ${tableName} WHERE ${where}${own.sql}`, ...values);
+    if (res.changes > 0) await truncateWalIfActive(db);
     return res.changes;
   }
 
@@ -571,6 +591,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
     const res = values
       ? await db.runAsync(`DELETE FROM ${tableName} WHERE owner_user_id = ? AND owner_organization_id = ?`, ...values)
       : await db.runAsync(`DELETE FROM ${tableName}`);
+    if (res.changes > 0) await truncateWalIfActive(db);
     return res.changes;
   }
 
