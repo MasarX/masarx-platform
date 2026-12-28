@@ -3,7 +3,7 @@
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const {
-  existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
+  existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } = require('node:fs');
 const { resolve, join } = require('node:path');
 
@@ -25,6 +25,54 @@ function readJson(file) {
 
 function digest(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function replaceInTree(root, replacements) {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const file = join(root, entry.name);
+    if (entry.isDirectory()) {
+      replaceInTree(file, replacements);
+    } else if (entry.isFile()) {
+      let contents = readFileSync(file, 'utf8');
+      let changed = false;
+      for (const [from, to] of replacements) {
+        if (contents.includes(from)) {
+          contents = contents.split(from).join(to);
+          changed = true;
+        }
+      }
+      if (changed) writeFileSync(file, contents);
+    }
+  }
+}
+
+function injectPublicConfig(root, surface) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const replacements = [];
+  if (['console', 'portal', 'console-v2', 'landing'].includes(surface)) {
+    if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(supabaseUrl ?? '')) fail('is missing the target Supabase URL');
+    replacements.push(['https://abcdefghijklmnopqrst.supabase.co', supabaseUrl.replace(/\/$/, '')]);
+  }
+  if (['console', 'portal', 'console-v2'].includes(surface)) {
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+    if (!anonKey || (!anonKey.startsWith('sb_publishable_') && anonKey.split('.').length !== 3)) {
+      fail('is missing the target public Supabase key');
+    }
+    replacements.push(['sb_publishable_runtime_placeholder', anonKey]);
+  }
+  if (surface === 'console-v2') {
+    const origin = process.env.CONSOLE_V2_TARGET_ORIGIN?.trim();
+    if (!/^https:\/\/[^\s/]+$/.test(origin ?? '')) fail('is missing the target Console V2 origin');
+    replacements.push(['https://console-v2-runtime.invalid', origin.replace(/\/$/, '')]);
+  }
+  if (surface === 'landing') {
+    const site = process.env.LANDING_SITE_URL?.trim();
+    if (!/^https:\/\/[^\s/]+$/.test(site ?? '')) fail('is missing the target Landing URL');
+    replacements.push(['https://landing-runtime.invalid', site.replace(/\/$/, '')]);
+    const turnstile = process.env.LANDING_TURNSTILE_SITE_KEY?.trim();
+    if (turnstile) replacements.push(['0x4AAAAAAAruntime', turnstile]);
+  }
+  if (replacements.length) replaceInTree(root, replacements);
 }
 
 function verify(root, expectedCommit, expectedSourceDigest, surface) {
@@ -67,10 +115,12 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     const output = resolve('.vercel/output');
     mkdirSync(output, { recursive: true });
     execFileSync('tar', ['-xzf', archive, '-C', output]);
+    injectPublicConfig(output, surface);
   } else if (surface === 'landing') {
     const output = resolve('dist/landing');
     mkdirSync(output, { recursive: true });
     execFileSync('tar', ['-xzf', archive, '-C', output]);
+    injectPublicConfig(output, surface);
   } else if (surface === 'edge') {
     const deployEnv = process.env.DEPLOY_ENV || 'dev';
     if (!['dev', 'stg'].includes(deployEnv)) fail(`does not support Edge deploy environment ${deployEnv}`);
@@ -101,6 +151,8 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     if (typeof origin !== 'string' || !origin) fail('is missing the target Console V2 origin');
     config.assets = { ...config.assets, directory: output };
     config.vars = { ...config.vars, DEV_ORIGIN: origin };
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL) config.vars.SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
+    injectPublicConfig(output, surface);
     writeFileSync(join(process.env.RUNNER_TEMP || '/tmp', 'console-v2-wrangler.json'), JSON.stringify(config));
   }
 }

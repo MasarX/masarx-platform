@@ -83,6 +83,9 @@ jobs:
     needs: [verify-ref, verification]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment:
+      name: dev
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -115,12 +118,12 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID_CONSOLE: ${{ secrets.VERCEL_PROJECT_ID_CONSOLE }}
           VERCEL_PROJECT_ID_PORTAL: ${{ secrets.VERCEL_PROJECT_ID_PORTAL }}
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          CONSOLE_V2_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: https://abcdefghijklmnopqrst.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_runtime_placeholder
+          CONSOLE_V2_ORIGIN: https://console-v2-runtime.invalid
           CLOUDFLARE_WORKER_CONSOLE_V2: ${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}
-          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
-          LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
+          CORS_ALLOW_ORIGIN: https://console-v2-runtime.invalid
+          LANDING_TURNSTILE_SITE_KEY: 0x4AAAAAAAruntime
           CLOUDFLARE_PAGES_PROJECT_LANDING: ${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}
         run: |
           set -euo pipefail
@@ -165,7 +168,7 @@ jobs:
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -czf "$RUNNER_TEMP/release/builds/console-v2.tar.gz" -C "$RUNNER_TEMP/release/console-v2-build" .
 
           DEPLOY_ENV=dev \
-            LANDING_SITE_URL="https://dev.${CLOUDFLARE_PAGES_PROJECT_LANDING}.pages.dev" \
+            LANDING_SITE_URL="https://landing-runtime.invalid" \
             LANDING_CONTACT_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/marketing-lead-intake" \
             LANDING_TENANT_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/tenant-signup-intake" \
             LANDING_DRIVER_SIGNUP_ENDPOINT="${NEXT_PUBLIC_SUPABASE_URL%/}/functions/v1/driver-signup-intake" \
@@ -340,7 +343,7 @@ jobs:
     steps:
       - name: Record the failed artifact and operator rollback path
         env:
-          RELEASE_SHA: ${{ needs.verify-ref.outputs.sha || github.sha }}
+          RELEASE_SHA: ${{ needs.verify-ref.outputs.sha }}
         run: |
           set -euo pipefail
           {

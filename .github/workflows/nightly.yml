@@ -77,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -112,7 +112,7 @@ jobs:
       - name: Admit the exact Console route screenshot set
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           node scripts/ci-hosted/console-rotation-captures.cjs \
@@ -122,7 +122,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/console-rotation-upload/*.png
             ${{ runner.temp }}/console-rotation-upload/*.json

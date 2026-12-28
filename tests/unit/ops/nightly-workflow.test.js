@@ -237,11 +237,11 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   expect(capture.run).toContain('for locale in en ar');
   expect(capture.run).toContain('--output="$RUNNER_TEMP/console-rotation-results/$locale"');
   expect(admit.if).toBeUndefined();
-  expect(admit.env).toEqual({ EXPECTED_SHA: '${{ github.sha }}' });
+  expect(admit.env).toEqual({ EXPECTED_SHA: '${{ inputs.expected_sha || github.sha }}' });
   expect(admit.run).toContain('node scripts/ci-hosted/console-rotation-captures.cjs');
   expect(admit.run).toContain('"$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"');
   expect(upload.if).toBeUndefined();
-  expect(upload.with.name).toBe('console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+  expect(upload.with.name).toBe('console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/console-rotation-upload/*.png',
     '${{ runner.temp }}/console-rotation-upload/*.json',
@@ -268,9 +268,9 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
   expect(gate.needs).toEqual(['codeql']);
   expect(gate.needs).not.toContain('extended-tests');
   expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
-  expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
+  expect(gate.steps[0].with).toEqual({ ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false });
   expect(gate.steps.at(-1)).toMatchObject({
-    env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
+    env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha || github.sha }}' },
     run: 'node scripts/deploy/check-code-scanning-gate.cjs',
   });
   expect(suite.jobs['nightly-gate']).toMatchObject({

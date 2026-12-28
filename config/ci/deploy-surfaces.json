@@ -1771,6 +1771,20 @@
         "LANDING_TURNSTILE_SITE_KEY"
       ],
       "allowed_var_keys_by_stage": {
+        "dev": [
+          "CLOUDFLARE_PAGES_PROJECT_LANDING",
+          "LANDING_TURNSTILE_SITE_KEY",
+          "LANDING_SITE_URL",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+        ],
+        "stg": [
+          "CLOUDFLARE_PAGES_PROJECT_LANDING",
+          "LANDING_TURNSTILE_SITE_KEY",
+          "LANDING_SITE_URL",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+        ],
         "prod": []
       },
       "preview": {

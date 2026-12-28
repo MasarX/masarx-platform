@@ -1056,7 +1056,7 @@ jobs:
           printf 'DEV_DRY_RUN_PROJECT_REF=%s\n' "$project_ref" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - name: Install pinned Node.js for Edge preparation
         run: |
@@ -1228,6 +1228,8 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
@@ -1239,6 +1241,8 @@ jobs:
           "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch="$DEPLOY_ENV"
       - name: Verify the prebuilt Console files
         if: steps.guard.outputs.configured == 'true'
+        env:
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node scripts/ops/vercel/validate-build.js prebuilt
@@ -1334,6 +1338,8 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
           CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_DEV_ORIGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - name: Clean up stale DEV dispatcher fixtures
         env:
@@ -1422,6 +1428,8 @@ jobs:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
           CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" console-v2
       - *console-v2-chromium
       - *console-v2-deploy
@@ -1487,6 +1495,8 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" portal
       - name: Pull project configuration
         if: steps.guard.outputs.configured == 'true'
@@ -1498,6 +1508,8 @@ jobs:
           "$GITHUB_WORKSPACE/tooling/apps/deploy/node_modules/.bin/vercel" pull --yes --environment=preview --git-branch="$DEPLOY_ENV"
       - name: Verify the prebuilt Portal files
         if: steps.guard.outputs.configured == 'true'
+        env:
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           node scripts/ops/vercel/validate-build.js public-key
           node scripts/ops/vercel/validate-build.js prebuilt
@@ -1543,7 +1555,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.1.0 (Node24)
@@ -1662,6 +1674,9 @@ jobs:
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_sha }}
           EXPECTED_SOURCE_DIGEST: ${{ inputs.artifact_sha256 }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          LANDING_SITE_URL: https://${{ inputs.environment || 'dev' }}.${{ vars.CLOUDFLARE_PAGES_PROJECT_LANDING }}.pages.dev
+          LANDING_TURNSTILE_SITE_KEY: ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
         run: node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" landing
       - name: Install locked deployment tools
         if: steps.guard.outputs.configured == 'true'
