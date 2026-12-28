@@ -141,7 +141,10 @@ export function MobileV2StopParcelScanSheet(
   const submit = (raw: string, inputMode: MobileScanEntryMode, reason?: string): void => {
     const barcode = normalizeScanBarcode(raw);
     // The sheet stays mounted during its exit animation, after the target clears.
-    if (!props.visible || props.busy || inputMode !== mode || !barcode) return;
+    // Scanner wedges can emit a burst while the previous batch is being
+    // persisted. The in-memory pipeline owns ordering and duplicate checks, so
+    // only camera/manual submissions are gated by the busy state.
+    if (!props.visible || (props.busy && inputMode !== "scanner") || inputMode !== mode || !barcode) return;
     props.onBarcode(barcode, inputMode, reason);
   };
   const onCameraScan = (result: { data?: string }): void => {
@@ -291,7 +294,7 @@ export function MobileV2StopParcelScanSheet(
               showSoftInputOnFocus={false}
               autoCapitalize="none"
               autoCorrect={false}
-              editable={!props.busy}
+              editable={mode === "scanner" || !props.busy}
               accessibilityLabel={strings.scan.barcodePlaceholder}
               placeholder={strings.scan.barcodePlaceholder}
               placeholderTextColor={theme.muted}

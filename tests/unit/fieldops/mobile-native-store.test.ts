@@ -154,4 +154,14 @@ describe("FieldOps native stores", () => {
     expect(await native.readNativeStoreOwner(storage, A.userId)).toEqual(A);
     expect(await native.readNativeStoreOwner(storage, B.userId)).toBeNull();
   });
+
+  test("prepares owner-scoped indexes for WAL-backed offline reads", async () => {
+    const native = start(A.userId);
+    await native.prepareNativeStores(URL_A, { beforeSignIn: true });
+
+    const outboxIndexes = memory.db.prepare("PRAGMA index_list(outbox)").all() as Array<{ name: string }>;
+    const cacheIndexes = memory.db.prepare("PRAGMA index_list(kv_store)").all() as Array<{ name: string }>;
+    expect(outboxIndexes.map((index) => index.name)).toContain("outbox_owner_status_next_idx");
+    expect(cacheIndexes.map((index) => index.name)).toContain("kv_store_owner_updated_idx");
+  });
 });

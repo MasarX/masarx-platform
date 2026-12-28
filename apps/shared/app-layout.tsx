@@ -33,6 +33,7 @@ import { loadUiContextCached } from "./ui-context-cache";
 import { appFontClassName } from "./fonts";
 import { resolveSafeAppBasePath } from "../../packages/ui/src/url-guard";
 import { resolveAppBasePath } from "./app-base-path";
+import { pointAppHomeNavigationAt, resolveAppLandingHref } from "../../packages/ui/src/app-landing";
 
 export type AppKey = "console" | "portal";
 export type AppAuthMode = "required" | "optional";
@@ -94,6 +95,7 @@ export type AppViewContextWithConfig = AppContextWithConfig & {
   signOutHref: string | null;
   signOutRequestId: string | null;
   uiDefaults: ReturnType<typeof getUiDefaults>;
+  landingHref: string | null;
 };
 
 export type AppGate = React.ComponentType<React.ComponentProps<typeof AuthGate>>;
@@ -280,6 +282,7 @@ export async function createAppViewContext({
   let hasSession = false;
   let accessToken: string | null = null;
   let sessionUserId: string | null = null;
+  let landingHref: string | null = null;
 
   try {
     const { user, accessToken: verifiedAccessToken, error } =
@@ -312,6 +315,21 @@ export async function createAppViewContext({
         : await ui.context(appKey);
       me = context.me;
       navigation = localizeNavigation(normalizeNavigation(context.navigation), baseContext.locale);
+      if (appKey === "portal" && me?.user?.user_type) {
+        const dashboardConfig = await ui.dashboardConfig().catch(() => null);
+        landingHref = resolveAppLandingHref(dashboardConfig, {
+          appKey,
+          appBasePath,
+          userType: me.user.user_type,
+          dashboardPath: "/overview",
+        });
+        if (landingHref) {
+          navigation = pointAppHomeNavigationAt(navigation, {
+            appBasePath,
+            dashboardPath: "/overview",
+          });
+        }
+      }
     } catch (error) {
       contextError = error;
     }
@@ -345,6 +363,7 @@ export async function createAppViewContext({
     signOutHref,
     signOutRequestId: signOutHref ? createServerRequestId() : null,
     uiDefaults,
+    landingHref,
   };
 }
 

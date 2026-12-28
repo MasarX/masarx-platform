@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { resolveUiDisplayTimeZone } from "../../../packages/ui/src/i18n";
 import { portalPage } from "./_kit/portal-page";
 import { Home } from "./_home/home";
@@ -10,7 +11,8 @@ import {
 import { dayPart } from "./_home/work";
 
 export default portalPage(
-  ({ me, navigation, locale, safeBasePath, t: translate }) => {
+  ({ me, navigation, locale, safeBasePath, t: translate, landingHref }) => {
+    if (landingHref) redirect(landingHref);
     const t = (key: string, values?: Record<string, string | number>) =>
       translate(`portal.home.${key}`, values);
     const context = { me, navigation, basePath: safeBasePath ?? "", locale, t };

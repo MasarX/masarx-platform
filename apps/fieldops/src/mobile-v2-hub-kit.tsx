@@ -5,6 +5,7 @@
 import * as React from "react";
 import {
   Pressable,
+  FlatList,
   ScrollView,
   Text as NativeText,
   TextInput,
@@ -13,6 +14,7 @@ import {
   type TextProps,
   type TextStyle,
   type ViewStyle,
+  type FlatListProps,
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -40,7 +42,7 @@ import {
 } from "./mobile-v2-themes";
 
 const Text = createFieldOpsText(NativeText);
-const HkDirection = React.createContext<"ltr" | "rtl" | null>(null);
+export const HkDirection = React.createContext<"ltr" | "rtl" | null>(null);
 
 /** Text that follows the screen's direction even when it starts with a code or a Latin name. */
 export function HkText(props: TextProps): React.ReactElement {
@@ -143,6 +145,41 @@ export function HkScreen(props: {
       </ScrollView>
       {props.footer ? <HkFooter theme={props.theme}>{props.footer}</HkFooter> : null}
     </View>
+    </HkDirection.Provider>
+  );
+}
+
+/** Virtualized variant of HkScreen for large row collections. */
+export function HkVirtualizedScreen<T>(props: {
+  readonly theme: MobileV2Theme;
+  readonly locale?: string;
+  readonly footer?: React.ReactNode;
+  readonly data: ReadonlyArray<T>;
+  readonly renderItem: FlatListProps<T>["renderItem"];
+  readonly keyExtractor: (item: T, index: number) => string;
+  readonly ListHeaderComponent?: FlatListProps<T>["ListHeaderComponent"];
+  readonly ListEmptyComponent?: FlatListProps<T>["ListEmptyComponent"];
+  readonly contentContainerStyle?: FlatListProps<T>["contentContainerStyle"];
+  readonly style?: StyleProp<ViewStyle>;
+}): React.ReactElement {
+  const { direction } = useHkLocale(props.locale);
+  return (
+    <HkDirection.Provider value={direction}>
+      <View style={[{ flex: 1, backgroundColor: props.theme.bg }, props.style]}>
+        <FlatList
+          data={props.data}
+          renderItem={props.renderItem}
+          keyExtractor={props.keyExtractor}
+          ListHeaderComponent={props.ListHeaderComponent}
+          ListEmptyComponent={props.ListEmptyComponent}
+          contentContainerStyle={[{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 24, rowGap: 12 }, props.contentContainerStyle]}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={9}
+          removeClippedSubviews
+        />
+        {props.footer ? <HkFooter theme={props.theme}>{props.footer}</HkFooter> : null}
+      </View>
     </HkDirection.Provider>
   );
 }
