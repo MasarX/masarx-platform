@@ -139,33 +139,48 @@ function makeRequest(name, body = {}) {
 }
 
 describe('public intake deduplication boundaries', () => {
-  test('tenant-signup-intake never runs auto-approval on a deduplicated existing request', async () => {
-    const dedupedApp = loadHandler('tenant-signup-intake', {
-      createResult: {
-        id: EXISTING_ID,
-        attempt_id: ATTEMPT_ID,
-        status: 'pending',
-        deduped: true,
-        auto_approve: true,
-      },
-    });
-    const freshApp = loadHandler('tenant-signup-intake', {
-      createResult: {
-        id: ATTEMPT_ID,
-        status: 'pending',
-        auto_approve: true,
-      },
-    });
+  test.each(['pending', 'approved', 'rejected'])(
+    'tenant-signup-intake never runs or claims auto-approval on a deduplicated %s request',
+    async (existingStatus) => {
+      const dedupedApp = loadHandler('tenant-signup-intake', {
+        createResult: {
+          id: EXISTING_ID,
+          attempt_id: ATTEMPT_ID,
+          status: existingStatus,
+          deduped: true,
+          auto_approve: true,
+        },
+      });
 
-    const dedupedRes = await dedupedApp.handler(makeRequest('tenant-signup-intake'));
-    const freshRes = await freshApp.handler(makeRequest('tenant-signup-intake'));
+      const dedupedRes = await dedupedApp.handler(makeRequest('tenant-signup-intake'));
 
-    expect(dedupedRes.status).toBe(200);
-    expect(freshRes.status).toBe(200);
-    expect(await dedupedRes.json()).toEqual(await freshRes.json());
-    expect(dedupedApp.calls.some((c) => c.kind === 'table')).toBe(false);
-    expect(dedupedApp.calls.some((c) => c.kind === 'invite')).toBe(false);
-    expect(dedupedApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(false);
+      expect(dedupedRes.status).toBe(200);
+      expect(await dedupedRes.json()).toEqual({
+        ok: true,
+        status: 'pending',
+        queue_status: 'pending',
+        request_id: ATTEMPT_ID,
+        auto_approve: true,
+        auto_approve_applied: false,
+      });
+      expect(dedupedApp.calls.some((c) => c.kind === 'table')).toBe(false);
+      expect(dedupedApp.calls.some((c) => c.kind === 'invite')).toBe(false);
+      expect(dedupedApp.calls.some((c) => c.name === 'tenant_signup_review_apply_v1')).toBe(false);
+    },
+  );
+
+  test.each([
+    ['missing ok flag', { id: ATTEMPT_ID }],
+    ['non-boolean ok', { ok: 'yes', id: ATTEMPT_ID }],
+    ['missing id on new lead', { ok: true }],
+    ['blank id on new lead', { ok: true, id: '   ' }],
+    ['array response', [{ ok: true, id: ATTEMPT_ID }]],
+    ['scalar response', 'ok'],
+  ])('marketing-lead-intake fails closed on malformed RPC response (%s)', async (_label, marketingRpcBody) => {
+    const app = loadHandler('marketing-lead-intake', { marketingRpcBody });
+    const res = await app.handler(makeRequest('marketing-lead-intake'));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ ok: false, error: { code: 'rpc_failed' } });
   });
 
   test('marketing-lead-intake hides deduplication and internal workflow IDs with uniform shape', async () => {

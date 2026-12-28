@@ -453,28 +453,38 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  if (typeof rpcBody === "object" && rpcBody !== null) {
-    const bodyObj = rpcBody as JsonRecord;
-    const ok = bodyObj.ok;
-    if (ok === false) {
-      const err = bodyObj.error;
-      const code = err && typeof err === "object" && "code" in err ? asString((err as any).code) : "";
-      logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
-      const status = mapRpcErrorToStatus(code);
-      return json(
-        status,
-        { ok: false, error: code ? { code } : {} },
-        cors.headers,
-      );
-    }
-
-    // A match may belong to another submitter: return only an opaque reference without internal workflow IDs.
-    const matchedExisting = Boolean(bodyObj.deduped);
-    const publicId = matchedExisting
-      ? asString(bodyObj.attempt_id) || crypto.randomUUID()
-      : asString(bodyObj.id) || crypto.randomUUID();
-    return json(200, { ok: true, id: publicId }, cors.headers);
+  if (typeof rpcBody !== "object" || rpcBody === null || Array.isArray(rpcBody)) {
+    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
   }
 
-  return json(200, { ok: true, result: rpcBody }, cors.headers);
+  const bodyObj = rpcBody as JsonRecord;
+  if (bodyObj.ok === false) {
+    const err = bodyObj.error;
+    const code = err && typeof err === "object" && "code" in err ? asString((err as any).code) : "";
+    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    const status = mapRpcErrorToStatus(code);
+    return json(
+      status,
+      { ok: false, error: code ? { code } : {} },
+      cors.headers,
+    );
+  }
+
+  if (bodyObj.ok !== true) {
+    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
+  }
+
+  // A match may belong to another submitter: return only an opaque reference without internal workflow IDs.
+  const matchedExisting = Boolean(bodyObj.deduped);
+  const publicId = matchedExisting
+    ? asString(bodyObj.attempt_id) || crypto.randomUUID()
+    : asString(bodyObj.id);
+  if (!publicId) {
+    logStructured("error", "marketing_lead_intake_failed", { stage: "intake_rpc" });
+    return json(500, { ok: false, error: { code: "rpc_failed" } }, cors.headers);
+  }
+
+  return json(200, { ok: true, id: publicId }, cors.headers);
 });

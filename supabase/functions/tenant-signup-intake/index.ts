@@ -314,9 +314,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
   }
 
-  const autoApproveApplied = matchedExisting ? autoApprove : (autoApprove && autoApproveResult?.ok === true);
+  const autoApproveApplied = !matchedExisting && autoApprove && autoApproveResult?.ok === true;
   if (matchedExisting) {
-    queueStatus = autoApprove ? "approved" : "pending";
+    queueStatus = "pending";
   }
 
   return json(
