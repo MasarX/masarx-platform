@@ -542,7 +542,28 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
   writeFileSync(join(root, 'index.html'), '<script nonce="MASARX_CSP_NONCE" src="/assets/index.js"></script>');
   writeFileSync(join(root, 'ar/track/index.html'), 'ar');
   writeFileSync(join(root, 'ar/drivers/status/index.html'), 'status');
-  writeFileSync(join(root, '_headers'), '/*\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n');
+  writeFileSync(join(root, '_headers'), [
+    '/*',
+    '  X-Frame-Options: DENY',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    '  Cache-Control: public, max-age=0, must-revalidate, stale-while-revalidate=60',
+    '',
+    '/ar/track',
+    '  ! Referrer-Policy',
+    '  Referrer-Policy: no-referrer',
+    '',
+    '/ar/track/*',
+    '  ! Referrer-Policy',
+    '  Referrer-Policy: no-referrer',
+    '',
+    '/ar/drivers/status/*',
+    '  ! Referrer-Policy',
+    '  Referrer-Policy: no-referrer',
+    '  ! Cache-Control',
+    '  Cache-Control: no-store',
+    '',
+  ].join('\n'));
   const server = createStaticServer({ root, commit, service, gateway: 'https://gateway.example.test' });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -552,7 +573,10 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
     expect(marker.status).toBe(200);
     expect(marker.headers.get('Cache-Control')).toBe('no-store');
     expect(await marker.json()).toEqual({ commit, service });
-    expect((await request('/__masarx_health', { method: 'POST' })).status).toBe(405);
+    const methodNotAllowed = await request('/__masarx_health', { method: 'POST' });
+    expect(methodNotAllowed.status).toBe(405);
+    expect(methodNotAllowed.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(methodNotAllowed.headers.get('Cache-Control')).toBe('no-store');
     expect((await request('/assets/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
     expect((await request('/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
     expect((await request('/broken/%ff')).status).toBe(400);
@@ -560,10 +584,18 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
       const localized = await request('/ar/track/');
       expect(await localized.text()).toBe('ar');
       expect(localized.headers.get('X-Content-Type-Options')).toBe('nosniff');
-      expect(await (await request('/ar/drivers/status/synthetic')).text()).toBe('status');
+      expect(localized.headers.get('Referrer-Policy')).toBe('no-referrer');
+      const encodedTrack = await request('/ar/%74rack/');
+      expect(await encodedTrack.text()).toBe('ar');
+      expect(encodedTrack.headers.get('Referrer-Policy')).toBe('no-referrer');
+      const driverStatus = await request('/ar/drivers/status/synthetic');
+      expect(await driverStatus.text()).toBe('status');
+      expect(driverStatus.headers.get('Referrer-Policy')).toBe('no-referrer');
+      expect(driverStatus.headers.get('Cache-Control')).toBe('no-store');
       expect((await request('/_headers')).status).toBe(404);
-      expect((await request('/ar/track?status=pending', { redirect: 'manual' })).headers.get('Location'))
-        .toBe('/ar/track/?status=pending');
+      const trackRedirect = await request('/ar/track?status=pending', { redirect: 'manual' });
+      expect(trackRedirect.headers.get('Location')).toBe('/ar/track/?status=pending');
+      expect(trackRedirect.headers.get('Referrer-Policy')).toBe('no-referrer');
     } else {
       const open = () => request('/auth/callback', { headers: { Accept: 'text/html' } });
       const first = await open();

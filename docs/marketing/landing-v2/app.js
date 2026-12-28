@@ -1142,6 +1142,30 @@
     }
   }
 
+  function scrubDriverStatusTokenFromUrl() {
+    try {
+      const nextUrl = new URL(window.location.href);
+      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', pathLang);
+      let changed = false;
+
+      if (relativePath.startsWith('/drivers/status/')) {
+        nextUrl.pathname = `${buildLangPath(pathLang)}drivers/status/`;
+        changed = true;
+      }
+      if (nextUrl.searchParams.has('token')) {
+        nextUrl.searchParams.delete('token');
+        changed = true;
+      }
+      if (changed && window.history && typeof window.history.replaceState === 'function') {
+        const search = nextUrl.searchParams.toString();
+        const cleanUrl = `${nextUrl.pathname}${search ? `?${search}` : ''}${nextUrl.hash}`;
+        window.history.replaceState(window.history.state, '', cleanUrl);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   function resolveDriverStatusKey(data) {
     const status = typeof data?.application_state === 'string' ? data.application_state.trim() : (typeof data?.status === 'string' ? data.status.trim() : '');
     if (status === 'additional_documents_requested') return 'driver_documents_requested';
@@ -1182,17 +1206,21 @@
   async function applyDriverRoute() {
     if (driverRoute.mode === 'default') return;
 
+    scrubDriverStatusTokenFromUrl();
+
     const isStatusRoute = driverRoute.mode === 'status';
     revealDriverSection({ focusStatus: isStatusRoute });
 
     if (!isStatusRoute) return;
 
     const input = getDriverStatusInput();
-    const token = String(driverRoute.token || '').trim();
+    const routeToken = String(driverRoute.token || '').trim();
+    const savedToken = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
+    const token = routeToken || savedToken;
     if (!input || !token) return;
 
     input.value = token;
-    persistDriverStatusToken(token);
+    if (routeToken) persistDriverStatusToken(routeToken);
     await submitDriverStatusLookup();
   }
 

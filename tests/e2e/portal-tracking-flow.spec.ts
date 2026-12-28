@@ -15,6 +15,14 @@ const LAST_EVENT_TIME_AR = "7 ديسمبر، 12:30 م";
 const DELIVERY_DATE_LABEL_AR = "يوم التسليم";
 // PROMISED_WINDOW 2026-12-20T11:00:00Z to 15:00:00Z.
 const DELIVERY_WINDOW_AR = "الأحد، 20 ديسمبر، 2:00\u20136:00 م";
+// What a sender may ask for on the fixture's new, pending shipment: each choice, and why a closed one is closed.
+// The fixture tenant sets no delivery slots, so it has no other day to offer.
+const EXPECTED_CHANGES = [
+  { kind: "reschedule_date", label: "يوم جديد", closed: "لا يوجد يوم آخر متاح للتسليم حاليًا." },
+  { kind: "location_change", label: "عنوان جديد", closed: null },
+  { kind: "cancel", label: "إلغاء الشحنة", closed: null },
+  { kind: "return", label: "إرجاع الشحنة", closed: `غير ممكن وحالة الشحنة: ${PENDING_AR}.` },
+] as const;
 
 type FixtureAccount = {
   shipment?: { id?: unknown };
@@ -175,6 +183,27 @@ test("Portal sender tracks an owned shipment in Arabic", async ({ context }, inf
       }
     });
     await check("many-other-reference", () => expect(references.getByText(excludedReference, { exact: true })).toHaveCount(0));
+
+    // Only reads: every color and size variant opens the same shipment, so none of them sends a request.
+    const changeForm = page.getByTestId("portal-shipment-change-form");
+    await check("change-open", async () => {
+      await page.goto(new URL(`/resources/shipments/change?id=${fixture.ownId}`, target).href, { waitUntil: "domcontentloaded" });
+      await expect(changeForm).toBeVisible();
+    });
+    await check("change-kinds", async () => {
+      await expect(changeForm.locator('input[name="kind"]')).toHaveCount(EXPECTED_CHANGES.length);
+      for (const { kind, label, closed } of EXPECTED_CHANGES) {
+        const choice = changeForm.getByTestId(`portal-shipment-change-${kind}`);
+        await expect(choice).toHaveAccessibleName(closed ? `${label} ${closed}` : label);
+        await expect(choice).toBeEnabled({ enabled: !closed });
+      }
+    });
+    await check("change-cancel-not-chosen", () => expect(changeForm.getByTestId("portal-shipment-change-cancel")).not.toBeChecked());
+    await check("change-other-sender", async () => {
+      await page.goto(new URL(`/resources/shipments/change?id=${fixture.otherId}`, target).href, { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("portal-shipment-change")).toContainText("لم نعثر على هذه الشحنة.");
+      await expect(changeForm).toHaveCount(0);
+    });
   } catch (error) {
     // Record only checkpoints and locator observations. Browser traces can contain session credentials.
     const observations = {
