@@ -766,6 +766,7 @@ function retryableHttpStatus(status: unknown): boolean | undefined {
 
 export function isRetryableRpcError(error: unknown, responseStatus?: number): boolean {
   if (!error) return false;
+  if (isMobileV2StopParcelScanReadbackError(error)) return false;
   const { code, message: objectMessage } = readRpcErrorFields(error);
   // PostgREST returns status alongside error. Edge errors and callRpc carry it on the error.
   const status = responseStatus ?? (error as { status?: unknown }).status;
@@ -1946,6 +1947,28 @@ export function useFieldopsRecordRouteLoadScanMutation(
 }
 
 /**
+ * #1012: raised by `recordMobileV2StopParcelScan` when `record_scan_event_v1`
+ * returned without an RPC error, but the response body lacked a non-empty
+ * `scan_event_id`. Callers verify the stop readback instead of treating this
+ * as a refused or offline-queued write.
+ */
+export class MobileV2StopParcelScanReadbackError extends Error {
+  readonly code = "MOBILE_V2_STOP_PARCEL_SCAN_READBACK" as const;
+
+  constructor() {
+    super("mobile_v2_rpc: unexpected stop parcel scan readback");
+    this.name = "MobileV2StopParcelScanReadbackError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export function isMobileV2StopParcelScanReadbackError(
+  error: unknown,
+): error is MobileV2StopParcelScanReadbackError {
+  return error instanceof MobileV2StopParcelScanReadbackError;
+}
+
+/**
  * #983: record one V2 stop parcel scan (`scan_type` `stop_parcel`) through
  * the shared RPC execution point, so offline enqueue and device checks
  * apply as for every other V2 write. Resolves the recorded scan event id.
@@ -1958,7 +1981,11 @@ export async function recordMobileV2StopParcelScan(
   const raw = await callRpcOrEnqueue(ctx, "record_scan_event_v1", { p_scan: args.p_scan });
   const scanEventId = asNonEmpty(readRouteLoadScanRow(raw)?.scan_event_id);
   if (scanEventId === null) {
-    throw new Error("mobile_v2_rpc: unexpected stop parcel scan readback");
+    emitMobileV2TraceEvent("rpc.error", {
+      rpc: "record_scan_event_v1",
+      message: "unexpected stop parcel scan readback",
+    });
+    throw new MobileV2StopParcelScanReadbackError();
   }
   return scanEventId;
 }
