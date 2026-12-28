@@ -1310,8 +1310,8 @@ describe('Dispatch stop exceptions pipeline', () => {
     );
     expect(followupTaskId).toBeTruthy();
 
-    // Completing the follow-up task emits a domain_event and runs task_completion_effects_v1.
-    await client.query(
+    // The follow-up changes the shipment, so the operator it is assigned to completes it and the driver of the stop cannot.
+    const completeFollowup = () => client.query(
       `SELECT transition_task_v1(
         $1::uuid,
         'completed',
@@ -1321,6 +1321,15 @@ describe('Dispatch stop exceptions pipeline', () => {
       )`,
       [followupTaskId, `dispatch-reschedule-idem-${randomUUID()}`]
     );
+    await setAuthContext(client, seed.userId, { organization_id: seed.organizationId });
+    await client.query('SAVEPOINT driver_followup');
+    await expect(completeFollowup()).rejects.toMatchObject({ code: '42501' });
+    await client.query('ROLLBACK TO SAVEPOINT driver_followup');
+
+    // Completing the follow-up task emits a domain_event and runs task_completion_effects_v1.
+    await setAuthContext(client, seed.opsOwnerId, { organization_id: seed.organizationId });
+    await completeFollowup();
+    await setServiceContext(seed.organizationId, seed.userId);
 
     const { rows: followupDomainEventRows } = await withFixtureAdminContext(client, (adminClient) => adminClient.query(
       `SELECT id

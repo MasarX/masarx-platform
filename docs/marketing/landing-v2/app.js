@@ -128,8 +128,8 @@
     return buildLangPath(lang);
   }
 
-  function getPathLang() {
-    const pathname = normalizeBasePath(window.location.pathname || '/');
+  function getPathLang(rawPathname = window.location.pathname || '/') {
+    const pathname = normalizeBasePath(rawPathname || '/');
     const arPath = normalizeBasePath(buildLangPath('ar'));
     if (pathname === arPath || pathname.startsWith(`${arPath}/`)) return 'ar';
     return 'en';
@@ -230,6 +230,7 @@
   const driverReviewNote = document.querySelector('[data-driver-review-note]');
   const driverStatusTokenNote = document.querySelector('[data-driver-status-token-note]');
   const driverStatusSubmitBtn = driverStatusForm ? driverStatusForm.querySelector('button[type="submit"]') : null;
+  const driverStatusClearBtn = driverStatusForm ? driverStatusForm.querySelector('[data-driver-status-clear]') : null;
   const trackingPage = document.querySelector('[data-public-tracking-page]');
   const lookupStage = document.querySelector('[data-track-stage="lookup"]');
   const verifyStage = document.querySelector('[data-track-stage="verify"]');
@@ -1116,59 +1117,113 @@
       : '';
   }
 
+  function setDriverStatusTokenNote(key) {
+    if (!driverStatusTokenNote) return;
+    const lang = root.lang || 'en';
+    const text = getText(key, lang);
+    if (text) {
+      driverStatusTokenNote.dataset.i18n = key;
+      driverStatusTokenNote.textContent = text;
+    } else {
+      delete driverStatusTokenNote.dataset.i18n;
+      driverStatusTokenNote.textContent = '';
+    }
+  }
+
+  function updateDriverStatusClearControl() {
+    if (!driverStatusClearBtn) return;
+    const saved = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
+    const current = String(getDriverStatusInput()?.value || '').trim();
+    driverStatusClearBtn.hidden = !(saved || current);
+  }
+
   function persistDriverStatusToken(token) {
     const normalized = String(token || '').trim();
-    if (!normalized) return;
+    if (!normalized) return false;
+    let saved = false;
     try {
       writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, normalized);
+      saved = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY) === normalized;
     } catch {
-      // ignore
+      saved = false;
+    }
+    if (!saved) {
+      // Remove any earlier applicant's token if storage is full and cannot store the new one.
+      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
     }
     if (driverStatusForm) {
       const input = driverStatusForm.querySelector('input[name="status_token"]');
       if (input) input.value = normalized;
     }
-    if (driverStatusTokenNote) {
-      const lang = root.lang || 'en';
-      const savedText = getText('driver_status_token_saved', lang);
-      if (savedText) {
-        driverStatusTokenNote.dataset.i18n = 'driver_status_token_saved';
-        driverStatusTokenNote.textContent = savedText;
-      } else {
-        delete driverStatusTokenNote.dataset.i18n;
-        driverStatusTokenNote.textContent = normalized;
-      }
+    setDriverStatusTokenNote(saved ? 'driver_status_token_saved' : 'driver_status_token_not_saved');
+    updateDriverStatusClearControl();
+    return saved;
+  }
+
+  function clearDriverStatusSession() {
+    state.driverStatusLookupGeneration += 1;
+    state.driverReceiptReference = '';
+    setIntakeStatus('driver', '');
+    writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
+    const input = getDriverStatusInput();
+    if (input) input.value = '';
+    clearDriverDocuments();
+    setDriverReviewNote('');
+    setDriverStatusTokenNote('driver_status_help');
+    scrubDriverStatusTokenFromUrl();
+    updateDriverStatusClearControl();
+    setDriverStatusLookup('driver_status_cleared');
+    if (input && typeof input.focus === 'function') {
+      input.focus({ preventScroll: true });
     }
   }
 
   function hydrateDriverStatusToken() {
     try {
       const saved = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
-      if (!saved || !driverStatusForm) return;
-      const input = driverStatusForm.querySelector('input[name="status_token"]');
-      if (input && !input.value) input.value = saved;
+      if (saved && driverStatusForm) {
+        const input = driverStatusForm.querySelector('input[name="status_token"]');
+        if (input && !input.value) input.value = saved;
+      }
     } catch {
       // ignore
     }
+    updateDriverStatusClearControl();
   }
 
-  function scrubDriverStatusTokenFromUrl() {
+  function sanitizeDriverStatusUrl(href = window.location.href) {
     try {
-      const nextUrl = new URL(window.location.href);
-      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', pathLang);
+      const nextUrl = new URL(href, window.location.href);
+      const urlLang = getPathLang(nextUrl.pathname);
+      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', urlLang);
       let changed = false;
 
       if (relativePath.startsWith('/drivers/status/')) {
-        nextUrl.pathname = `${buildLangPath(pathLang)}drivers/status/`;
+        nextUrl.pathname = `${buildLangPath(urlLang)}drivers/status/`;
         changed = true;
       }
       if (nextUrl.searchParams.has('token')) {
         nextUrl.searchParams.delete('token');
         changed = true;
       }
-      if (changed && window.history && typeof window.history.replaceState === 'function') {
-        const search = nextUrl.searchParams.toString();
-        const cleanUrl = `${nextUrl.pathname}${search ? `?${search}` : ''}${nextUrl.hash}`;
+      return { url: nextUrl, changed };
+    } catch {
+      return null;
+    }
+  }
+
+  function getSanitizedPageUrl() {
+    const sanitized = sanitizeDriverStatusUrl(window.location.href);
+    return sanitized ? sanitized.url.href : window.location.href;
+  }
+
+  function scrubDriverStatusTokenFromUrl() {
+    const sanitized = sanitizeDriverStatusUrl(window.location.href);
+    if (!sanitized || !sanitized.changed) return;
+    try {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        const search = sanitized.url.searchParams.toString();
+        const cleanUrl = `${sanitized.url.pathname}${search ? `?${search}` : ''}${sanitized.url.hash}`;
         window.history.replaceState(window.history.state, '', cleanUrl);
       }
     } catch {
@@ -1216,12 +1271,14 @@
   async function applyDriverRoute() {
     if (driverRoute.mode === 'default') return;
 
-    scrubDriverStatusTokenFromUrl();
-
     const isStatusRoute = driverRoute.mode === 'status';
-    revealDriverSection({ focusStatus: isStatusRoute });
+    if (!isStatusRoute) {
+      scrubDriverStatusTokenFromUrl();
+      revealDriverSection({ focusStatus: false });
+      return;
+    }
 
-    if (!isStatusRoute) return;
+    revealDriverSection({ focusStatus: true });
 
     const input = getDriverStatusInput();
     const routeToken = String(driverRoute.token || '').trim();
@@ -1230,7 +1287,14 @@
     if (!input || !token) return;
 
     input.value = token;
-    if (routeToken) persistDriverStatusToken(routeToken);
+    if (routeToken) {
+      // Clean the address bar only after reading the saved token back from storage.
+      if (persistDriverStatusToken(routeToken)) {
+        scrubDriverStatusTokenFromUrl();
+      }
+    } else {
+      updateDriverStatusClearControl();
+    }
     await submitDriverStatusLookup();
   }
 
@@ -1429,7 +1493,7 @@
       role,
       notes: String(fd.get('notes') || '').trim(),
       locale: root.lang || 'en',
-      page_url: window.location.href,
+      page_url: getSanitizedPageUrl(),
       referrer: document.referrer || '',
       marketing: {
         ...marketingParams,
@@ -1532,7 +1596,7 @@
       organization_name: String(fd.get('organization_name') || '').trim(),
       phone: String(fd.get('phone') || '').trim(),
       locale: root.lang || 'en',
-      page_url: window.location.href,
+      page_url: getSanitizedPageUrl(),
       referrer: document.referrer || '',
       experience_summary: String(fd.get('experience_summary') || '').trim(),
       capabilities_requested: capabilities,
@@ -1594,8 +1658,8 @@
       );
       appendBackendReference(config.status, state.driverReceiptReference);
       if (statusToken) {
-        persistDriverStatusToken(statusToken);
-        setDriverStatusLookup('driver_status_token_saved', 'success');
+        const saved = persistDriverStatusToken(statusToken);
+        setDriverStatusLookup(saved ? 'driver_status_token_saved' : 'driver_status_token_not_saved', saved ? 'success' : 'info');
         if (resolveDriverStatusEndpoint()) await submitDriverStatusLookup({ fromSignup: true, receiptReference: state.driverReceiptReference });
       }
       config.form.reset();
@@ -4593,9 +4657,13 @@
       clearDriverDocuments();
       setDriverStatusLookup('');
       setDriverReviewNote('');
+      updateDriverStatusClearControl();
     };
     driverStatusForm.addEventListener('input', clearDriverStatusResult);
     driverStatusForm.addEventListener('reset', clearDriverStatusResult);
+    driverStatusClearBtn?.addEventListener('click', () => {
+      clearDriverStatusSession();
+    });
   }
 
   if (driverDocumentsForm) {

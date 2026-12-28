@@ -70,6 +70,7 @@ import {
 import { RunEvents } from './_runs/run-events';
 import { RunOutput } from './_runs/run-output';
 import { workflowName } from './_shared/workflow-names';
+import { isWorkflowPermissionError } from './_shared/permission-error';
 import type { ScheduleTypeOption, WorkflowRunTrigger, WorkflowStatusOption } from './_runs/composers';
 
 // The trigger and schedule forms open in a dialog, so they load on demand.
@@ -622,7 +623,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
       pushToast(fill(t('runDrawerBody.replayStarted'), { value: String(workflowRunDisplayId(replay.workflow_run_id)) }), 'good');
       if (!replayUnmounted.current) void stepsQuery.refetch();
     } catch (err) {
-      pushToast(t('runDrawerBody.replayCouldNotBe'), 'danger');
+      pushToast(t(isWorkflowPermissionError(err) ? 'runsModule.permissionMissing' : 'runDrawerBody.replayCouldNotBe'), 'danger');
     } finally {
       const releaseMs = replayAnimation?.cursor_release_ms ?? 0;
       if (!replayUnmounted.current && releaseMs > 0) {
@@ -644,7 +645,7 @@ function RunDrawerBody({ run, template, onNavigateRun, initialReplay }: RunDrawe
       pushToast(fill(t('runDrawerBody.retrySucceeded'), { label: String(step.label) }), 'good');
       void stepsQuery.refetch();
     } catch (err) {
-      pushToast(t('runDrawerBody.retryCouldNotBe'), 'danger');
+      pushToast(t(isWorkflowPermissionError(err) ? 'runsModule.permissionMissing' : 'runDrawerBody.retryCouldNotBe'), 'danger');
     }
   }
 
@@ -1431,7 +1432,7 @@ export function RunsModule() {
         );
       }
     } catch (err) {
-      if (isCurrent()) pushToast(t('runsModule.runNowCouldNot'), 'danger');
+      if (isCurrent()) pushToast(t(isWorkflowPermissionError(err) ? 'runsModule.permissionMissing' : 'runsModule.runNowCouldNot'), 'danger');
     }
   }
 
@@ -1590,7 +1591,7 @@ export function RunsModule() {
         row.enabled ? 'disabled' : 'enabled',
       );
     } catch (err) {
-      pushToast(t('runsModule.workflowTriggerUpdateCould'), 'danger');
+      pushToast(t(isWorkflowPermissionError(err) ? 'runsModule.permissionMissing' : 'runsModule.workflowTriggerUpdateCould'), 'danger');
     }
   }
 

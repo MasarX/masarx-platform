@@ -48,8 +48,8 @@ BEGIN
     'Template used for schedule task payload repair pgTAP coverage.',
     1,
     'active',
-    'client',
-    v_client,
+    'tenant',
+    v_org,
     'pgTAP fixture workflow template with dynamic task payload repair'
   );
 
@@ -80,9 +80,9 @@ BEGIN
     v_org,
     'schedule-payload-repair-' || left(v_user::text, 8) || '@example.com',
     'Schedule Payload Repair User',
-    'client_admin',
-    'client',
-    v_client
+    'ops_admin',
+    'tenant',
+    NULL
   );
 
   INSERT INTO public.users (id, organization_id, email, full_name, user_type, access_scope_type, access_scope_id)
@@ -195,7 +195,7 @@ BEGIN
   );
   RETURN NEXT is(
     (SELECT context_patch #>> '{binding_payload,task,context,scope_id}' FROM public.workflow_schedule_triggers WHERE id = v_trigger),
-    v_client::text,
+    v_org::text,
     'Repair keeps backend-owned nested task context scope_id authoritative'
   );
   RETURN NEXT is(

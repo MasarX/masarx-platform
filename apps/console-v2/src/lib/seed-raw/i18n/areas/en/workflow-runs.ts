@@ -133,6 +133,8 @@ const messages = {
       runNowSetupCheck: 'Run-now setup check blocked.',
       queuedScheduleRun: 'Queued - schedule run',
       runNowCouldNot: 'Run now could not be started. Review the schedule and try again.',
+      permissionMissing:
+        'You do not have a permission this workflow needs. Ask your organization admin for access.',
       taskDetailsRepaired: 'Task details repaired.',
       scheduleRepairCouldNot: 'Schedule repair could not be completed. Review the schedule and try again.',
       workflowTrigger: 'Workflow trigger {action} - {value}',
