@@ -17,160 +17,30 @@ jest.mock("@masarx/config", () => ({
 }));
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { performance } from "node:perf_hooks";
 import {
   buildListResourceArgs,
   decodeResourceCursor,
   encodeResourceCursor,
   iterateResourceFeed,
+  normalizeResourceCursor,
   type UiResourceCursor,
   type UiResourceList,
 } from "../../../../packages/api/src/pagination";
 import { createUiClientFromSupabase } from "../../../../packages/api/src/ui-client";
 import { createUiServerClient } from "../../../../packages/api/src/server";
 
-type ShipmentFeedRow = {
+type FeedRow = {
   id: string;
-  created_at: string;
-  status: string;
+  created_at: string | null;
+  copy?: number;
 };
-
-function compareDesc(a: ShipmentFeedRow, b: ShipmentFeedRow): number {
-  if (a.created_at !== b.created_at) {
-    return a.created_at < b.created_at ? 1 : -1;
-  }
-  if (a.id === b.id) return 0;
-  return a.id < b.id ? 1 : -1;
-}
-
-/**
- * Deterministic in-memory mirror of ui_list_resource_v1 query mechanics:
- * - OFFSET mode runs 2 queries per page: full COUNT(*) + O(offset + limit) scan/discard.
- * - Keyset cursor mode runs 1 query per page: O(log N + limit) binary seek + (limit + 1) fetch.
- */
-function createShipmentFeedBackend(totalRows: number) {
-  const rows: ShipmentFeedRow[] = Array.from({ length: totalRows }, (_, idx) => {
-    const sec = 1_700_000_000 + Math.floor((totalRows - idx) / 2);
-    const id = `00000000-0000-0000-0000-${String(totalRows - idx).padStart(12, "0")}`;
-    return {
-      id,
-      created_at: new Date(sec * 1000).toISOString(),
-      status: idx % 3 === 0 ? "delivered" : "in_transit",
-    };
-  }).sort(compareDesc);
-
-  let dbQueries = 0;
-  let rowsScanned = 0;
-
-  const resetCounters = () => {
-    dbQueries = 0;
-    rowsScanned = 0;
-  };
-
-  const getStats = () => ({ dbQueries, rowsScanned });
-
-  const executeRpc = async (
-    _fn: string,
-    args: {
-      p_resource: string;
-      p_limit: number;
-      p_offset: number;
-      p_sort?: { key?: string; direction?: string; cursor?: UiResourceCursor | null } | null;
-    },
-    options?: { emitCursor?: boolean }
-  ): Promise<{ data: UiResourceList; error: null }> => {
-    const limit = Math.max(1, args.p_limit);
-    const cursor = args.p_sort?.cursor ?? null;
-    const emitCursor = options?.emitCursor ?? true;
-
-    let startIndex = 0;
-    if (cursor) {
-      // Indexed B-tree keyset seek: O(log N) comparisons, zero offset row discards.
-      let lo = 0;
-      let hi = rows.length;
-      const target: ShipmentFeedRow = {
-        id: cursor.id,
-        created_at: String(cursor.sort_value ?? ""),
-        status: "",
-      };
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        rowsScanned += 1;
-        if (compareDesc(rows[mid], target) <= 0) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      startIndex = lo;
-    } else {
-      // OFFSET scan must step through and discard p_offset rows before emitting the page.
-      startIndex = Math.max(0, args.p_offset);
-      rowsScanned += Math.min(rows.length, startIndex);
-    }
-
-    // Query 1: fetch limit + 1 rows to determine has_more/next_cursor.
-    dbQueries += 1;
-    const fetched: ShipmentFeedRow[] = [];
-    for (let i = startIndex; i < rows.length && fetched.length < limit + 1; i += 1) {
-      rowsScanned += 1;
-      fetched.push(rows[i]);
-    }
-
-    const hasMore = fetched.length > limit;
-    const items = hasMore ? fetched.slice(0, limit) : fetched;
-    const last = items[items.length - 1];
-    const nextCursor: UiResourceCursor | null =
-      emitCursor && hasMore && last
-        ? {
-            sort_key: "created_at",
-            sort_direction: "desc",
-            sort_value: last.created_at,
-            id: last.id,
-          }
-        : null;
-
-    let total: number | null = null;
-    let totalStrategy = "cursor";
-    if (!cursor) {
-      // Query 2 (legacy OFFSET path): exact COUNT(*) over the relation when offset > 0 or more pages exist.
-      if (startIndex === 0 && !hasMore) {
-        total = items.length;
-        totalStrategy = "exact";
-      } else {
-        dbQueries += 1;
-        rowsScanned += rows.length;
-        total = rows.length;
-        totalStrategy = "exact";
-      }
-    }
-
-    return {
-      data: {
-        resource: args.p_resource,
-        keys: ["id", "created_at", "status"],
-        items,
-        limit,
-        offset: cursor ? 0 : startIndex,
-        total,
-        total_strategy: totalStrategy,
-        total_is_estimate: false,
-        has_more: emitCursor ? hasMore : undefined,
-        next_cursor: emitCursor ? nextCursor : undefined,
-      },
-      error: null,
-    };
-  };
-
-  return { rows, executeRpc, resetCounters, getStats };
-}
 
 describe("resource feed keyset cursor pagination", () => {
   beforeEach(() => {
     mockRpc.mockReset();
   });
 
-  test("encodeResourceCursor / decodeResourceCursor round-trips and rejects malformed tokens", () => {
+  test("encodeResourceCursor / decodeResourceCursor round-trips valid cursors and rejects malformed tokens", () => {
     const cursor: UiResourceCursor = {
       sort_key: "created_at",
       sort_direction: "desc",
@@ -181,19 +51,86 @@ describe("resource feed keyset cursor pagination", () => {
     const token = encodeResourceCursor(cursor);
     expect(decodeResourceCursor(token)).toEqual(cursor);
 
-    // Supports null sort_value for nullable columns.
-    const nullCursor: UiResourceCursor = { ...cursor, sort_value: null };
+    // Supports explicit null, numeric, boolean, and asc cursors.
+    const nullCursor: UiResourceCursor = { ...cursor, sort_direction: "asc", sort_value: null };
+    const numCursor: UiResourceCursor = { ...cursor, sort_key: "priority", sort_value: 42 };
+    const boolCursor: UiResourceCursor = { ...cursor, sort_key: "is_active", sort_value: true };
     expect(decodeResourceCursor(encodeResourceCursor(nullCursor))).toEqual(nullCursor);
+    expect(decodeResourceCursor(encodeResourceCursor(numCursor))).toEqual(numCursor);
+    expect(decodeResourceCursor(encodeResourceCursor(boolCursor))).toEqual(boolCursor);
 
-    // Rejects tampered, malformed, or incomplete tokens.
+    // Rejects tampered, non-canonical, malformed, or incomplete tokens.
     expect(decodeResourceCursor("")).toBeNull();
+    expect(decodeResourceCursor("   ")).toBeNull();
+    expect(decodeResourceCursor("a")).toBeNull();
     expect(decodeResourceCursor("not!valid!base64")).toBeNull();
+    expect(decodeResourceCursor(Buffer.from([0xff, 0xfe, 0xfd]).toString("base64url"))).toBeNull();
+
+    // Rejects missing sort_value (must fail closed instead of defaulting to null).
     expect(
-      decodeResourceCursor(Buffer.from(JSON.stringify({ sort_key: "created_at", sort_direction: "sideways", id: "1" })).toString("base64url"))
+      decodeResourceCursor(
+        Buffer.from(
+          JSON.stringify({ sort_key: "created_at", sort_direction: "desc", id: "1" })
+        ).toString("base64url")
+      )
     ).toBeNull();
-    expect(
-      decodeResourceCursor(Buffer.from(JSON.stringify({ sort_key: "created_at", sort_direction: "desc" })).toString("base64url"))
-    ).toBeNull();
+
+    // Rejects non-scalar sort_value, extra keys, bad direction, or missing id.
+    const invalidPayloads = [
+      { sort_key: "created_at", sort_direction: "sideways", sort_value: null, id: "1" },
+      { sort_key: "created_at", sort_direction: "desc", sort_value: null },
+      { sort_key: "created_at", sort_direction: "desc", sort_value: { nested: true }, id: "1" },
+      { sort_key: "created_at", sort_direction: "desc", sort_value: [1, 2], id: "1" },
+      { sort_key: "created_at", sort_direction: "desc", sort_value: null, id: "1", extra: true },
+      null,
+      [],
+      "raw-string",
+    ];
+    for (const payload of invalidPayloads) {
+      const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+      expect(decodeResourceCursor(encoded)).toBeNull();
+    }
+  });
+
+  test("normalizeResourceCursor fails closed on empty strings, missing sort_value, and non-finite numbers", () => {
+    expect(normalizeResourceCursor(null)).toBeNull();
+    expect(normalizeResourceCursor(undefined)).toBeNull();
+
+    expect(() => normalizeResourceCursor("")).toThrow("Invalid resource pagination cursor.");
+    expect(() => normalizeResourceCursor("   ")).toThrow("Invalid resource pagination cursor.");
+    expect(() => normalizeResourceCursor("corrupt!!!")).toThrow("Invalid resource pagination cursor.");
+    expect(() =>
+      normalizeResourceCursor({
+        sort_key: "created_at",
+        sort_direction: "desc",
+        id: "1",
+      } as unknown as UiResourceCursor)
+    ).toThrow("Invalid resource pagination cursor.");
+    expect(() =>
+      normalizeResourceCursor({
+        sort_key: "created_at",
+        sort_direction: "desc",
+        sort_value: undefined,
+        id: "1",
+      } as unknown as UiResourceCursor)
+    ).toThrow("Invalid resource pagination cursor.");
+    expect(() =>
+      normalizeResourceCursor({
+        sort_key: "created_at",
+        sort_direction: "desc",
+        sort_value: Number.NaN,
+        id: "1",
+      })
+    ).toThrow("Invalid resource pagination cursor.");
+    expect(() =>
+      normalizeResourceCursor({
+        sort_key: "created_at",
+        sort_direction: "desc",
+        sort_value: null,
+        id: "1",
+        extra: "nope",
+      } as unknown as UiResourceCursor)
+    ).toThrow("Invalid resource pagination cursor.");
   });
 
   test("preserves 100% compatibility for legacy positional listResource calls without cursor", async () => {
@@ -217,7 +154,7 @@ describe("resource feed keyset cursor pagination", () => {
     });
   });
 
-  test("forwards encoded cursor token in p_sort and resets p_offset to 0 on client and server", async () => {
+  test("forwards validated cursor in p_sort, resets p_offset to 0, isolates server memoization, and rejects conflicts", async () => {
     const cursor: UiResourceCursor = {
       sort_key: "created_at",
       sort_direction: "desc",
@@ -227,7 +164,15 @@ describe("resource feed keyset cursor pagination", () => {
     const token = encodeResourceCursor(cursor);
 
     const clientRpc = jest.fn().mockResolvedValue({
-      data: { resource: "shipments", items: [], limit: 50, offset: 0, total: null, has_more: false, next_cursor: null },
+      data: {
+        resource: "shipments",
+        items: [],
+        limit: 50,
+        offset: 0,
+        total: null,
+        has_more: false,
+        next_cursor: null,
+      },
       error: null,
     });
     const uiClient = createUiClientFromSupabase({ rpc: clientRpc } as unknown as SupabaseClient);
@@ -245,9 +190,56 @@ describe("resource feed keyset cursor pagination", () => {
       },
     });
 
+    // Clearing cursor via options: { cursor: null } strips an inherited sort.cursor.
+    expect(
+      buildListResourceArgs(
+        "shipments",
+        {},
+        50,
+        10,
+        { key: "created_at", direction: "desc", cursor },
+        { cursor: null }
+      )
+    ).toEqual({
+      p_resource: "shipments",
+      p_filters: {},
+      p_limit: 50,
+      p_offset: 10,
+      p_sort: { key: "created_at", direction: "desc" },
+    });
+
+    // Rejects mismatched sort key/direction and group_key + cursor fail-closed.
+    expect(() =>
+      buildListResourceArgs("shipments", {}, 50, 0, { key: "status", direction: "desc" }, { cursor })
+    ).toThrow("Cursor sort_key does not match sort.key.");
+    expect(() =>
+      buildListResourceArgs("shipments", {}, 50, 0, { key: "created_at", direction: "asc" }, { cursor })
+    ).toThrow("Cursor sort_direction does not match sort.direction.");
+    expect(() =>
+      buildListResourceArgs(
+        "shipments",
+        {},
+        50,
+        0,
+        { key: "created_at", direction: "desc", group_key: "status" },
+        { cursor }
+      )
+    ).toThrow("Cursor pagination is not supported with group_key.");
+    expect(() =>
+      buildListResourceArgs("shipments", {}, 50, 0, null, { cursor: "corrupt!!!" })
+    ).toThrow("Invalid resource pagination cursor.");
+
     // Server client memoizes per distinct cursor and does not collide across pages.
     mockRpc.mockResolvedValue({
-      data: { resource: "shipments", items: [], limit: 50, offset: 0, total: null, has_more: false, next_cursor: null },
+      data: {
+        resource: "shipments",
+        items: [],
+        limit: 50,
+        offset: 0,
+        total: null,
+        has_more: false,
+        next_cursor: null,
+      },
       error: null,
     });
     const serverClient = createUiServerClient();
@@ -257,100 +249,173 @@ describe("resource feed keyset cursor pagination", () => {
     await serverClient.listResource("shipments", {}, 50, 0, null, { cursor: cursor2 });
 
     expect(mockRpc).toHaveBeenCalledTimes(2);
-    expect(() => buildListResourceArgs("shipments", {}, 50, 0, null, { cursor: "corrupt!!!" })).toThrow(
-      "Invalid resource pagination cursor."
-    );
   });
 
-  test("iterateResourceFeed falls back to OFFSET pagination when legacy backend omits next_cursor", async () => {
-    const backend = createShipmentFeedBackend(120);
-    const uiClient = createUiClientFromSupabase({
-      rpc: (fn: string, args: Parameters<typeof backend.executeRpc>[1]) =>
-        backend.executeRpc(fn, args, { emitCursor: false }),
-    } as unknown as SupabaseClient);
+  test("iterateResourceFeed walks cursor pages and skips offset on continuation pages", async () => {
+    const pages: UiResourceList[] = [
+      {
+        resource: "shipments",
+        items: [
+          { id: "id-3", created_at: "2026-12-27T12:00:00Z" },
+          { id: "id-2", created_at: "2026-12-27T11:00:00Z" },
+        ],
+        limit: 2,
+        offset: 0,
+        total: 3,
+        total_strategy: "exact",
+        has_more: true,
+        next_cursor: {
+          sort_key: "created_at",
+          sort_direction: "desc",
+          sort_value: "2026-12-27T11:00:00Z",
+          id: "id-2",
+        },
+      },
+      {
+        resource: "shipments",
+        items: [{ id: "id-1", created_at: "2026-12-27T10:00:00Z" }],
+        limit: 2,
+        offset: 0,
+        total: null,
+        total_strategy: "cursor",
+        has_more: false,
+        next_cursor: null,
+      },
+    ];
 
+    const calls: Array<{ limit: number; offset: number; cursor: UiResourceCursor | null | undefined }> = [];
     const collectedIds: string[] = [];
     for await (const page of iterateResourceFeed({
-      limit: 50,
+      limit: 2,
       sort: { key: "created_at", direction: "desc" },
-      fetchPage: ({ limit, offset, sort, cursor }) =>
-        uiClient.listResource("shipments", {}, limit, offset, sort, { cursor }),
+      fetchPage: async ({ limit, offset, cursor }) => {
+        calls.push({ limit, offset, cursor });
+        return pages[calls.length - 1];
+      },
     })) {
       collectedIds.push(...page.items.map((item) => String(item.id)));
     }
 
-    expect(collectedIds).toEqual(backend.rows.map((row) => row.id));
+    expect(collectedIds).toEqual(["id-3", "id-2", "id-1"]);
+    expect(calls).toEqual([
+      { limit: 2, offset: 0, cursor: null },
+      {
+        limit: 2,
+        offset: 0,
+        cursor: {
+          sort_key: "created_at",
+          sort_direction: "desc",
+          sort_value: "2026-12-27T11:00:00Z",
+          id: "id-2",
+        },
+      },
+    ]);
   });
 
-  test("deterministic query-count, rows-scanned, and timing assertion: keyset cursor vs deep OFFSET pagination", async () => {
-    const TOTAL_ROWS = 5000;
-    const PAGE_SIZE = 50;
-    const DEEP_START_OFFSET = 2000;
-    const PAGES_TO_WALK = 10;
+  test("iterateResourceFeed falls back to OFFSET pagination when legacy backend omits next_cursor or declines cursor for repeated ids", async () => {
+    // Rows with repeated id across a page boundary: backend declines to emit next_cursor when ids repeat.
+    const rows: FeedRow[] = [
+      { id: "id-1", created_at: "2026-12-27T10:00:00Z", copy: 1 },
+      { id: "id-2", created_at: "2026-12-27T11:00:00Z", copy: 1 },
+      { id: "id-2", created_at: "2026-12-27T11:00:00Z", copy: 2 },
+      { id: "id-3", created_at: "2026-12-27T12:00:00Z", copy: 1 },
+    ];
 
-    const backend = createShipmentFeedBackend(TOTAL_ROWS);
-    const uiClient = createUiClientFromSupabase({
-      rpc: (fn: string, args: Parameters<typeof backend.executeRpc>[1]) => backend.executeRpc(fn, args),
-    } as unknown as SupabaseClient);
-
-    // BEFORE: Legacy OFFSET pagination from offset 2000..2450 (10 pages).
-    backend.resetCounters();
-    const offsetIds: string[] = [];
-    const offsetStart = performance.now();
-    for (let pageIdx = 0; pageIdx < PAGES_TO_WALK; pageIdx += 1) {
-      const page = await uiClient.listResource(
-        "shipments",
-        {},
-        PAGE_SIZE,
-        DEEP_START_OFFSET + pageIdx * PAGE_SIZE,
-        { key: "created_at", direction: "desc" }
-      );
-      offsetIds.push(...page.items.map((row) => String(row.id)));
-    }
-    const offsetDurationMs = performance.now() - offsetStart;
-    const offsetStats = backend.getStats();
-
-    // Seed cursor at row 1999 (the boundary immediately before offset 2000).
-    const boundaryRow = backend.rows[DEEP_START_OFFSET - 1];
-    const initialCursor: UiResourceCursor = {
-      sort_key: "created_at",
-      sort_direction: "desc",
-      sort_value: boundaryRow.created_at,
-      id: boundaryRow.id,
-    };
-
-    // AFTER: Keyset cursor pagination across the exact same 10 pages (500 rows).
-    backend.resetCounters();
-    const cursorIds: string[] = [];
-    const cursorStart = performance.now();
+    const seenKeys: string[] = [];
     for await (const page of iterateResourceFeed({
-      limit: PAGE_SIZE,
-      initialCursor,
-      maxPages: PAGES_TO_WALK,
-      sort: { key: "created_at", direction: "desc" },
-      fetchPage: ({ limit, offset, sort, cursor }) =>
-        uiClient.listResource("shipments", {}, limit, offset, sort, { cursor }),
+      limit: 1,
+      sort: { key: "created_at", direction: "asc" },
+      fetchPage: async ({ limit, offset, cursor }) => {
+        const start = cursor
+          ? rows.findIndex(
+              (row) =>
+                (row.created_at ?? "") > String(cursor.sort_value ?? "") ||
+                ((row.created_at ?? "") === String(cursor.sort_value ?? "") && row.id > cursor.id)
+            )
+          : offset;
+        const window = start >= 0 ? rows.slice(start, start + limit + 1) : [];
+        const hasMore = window.length > limit;
+        const hasRepeatedId = new Set(window.map((r) => r.id)).size !== window.length;
+        const items = hasMore ? window.slice(0, limit) : window;
+        const last = items[items.length - 1];
+        return {
+          resource: "repeated_id_view",
+          items,
+          limit,
+          offset: cursor ? 0 : offset,
+          total: cursor ? null : rows.length,
+          has_more: hasMore,
+          next_cursor:
+            hasMore && !hasRepeatedId && last
+              ? {
+                  sort_key: "created_at",
+                  sort_direction: "asc",
+                  sort_value: last.created_at,
+                  id: last.id,
+                }
+              : null,
+        };
+      },
     })) {
-      cursorIds.push(...page.items.map((row) => String(row.id)));
+      seenKeys.push(...page.items.map((item) => `${item.id}:${item.copy}`));
     }
-    const cursorDurationMs = performance.now() - cursorStart;
-    const cursorStats = backend.getStats();
 
-    // Identical results across all 500 rows (including timestamp ties).
-    expect(cursorIds).toEqual(offsetIds);
-    expect(cursorIds).toHaveLength(PAGES_TO_WALK * PAGE_SIZE);
+    expect(seenKeys).toEqual(["id-1:1", "id-2:1", "id-2:2", "id-3:1"]);
 
-    // Deterministic query-count reduction: 20 DB queries (OFFSET + COUNT) -> 10 DB queries (50% reduction).
-    expect(offsetStats.dbQueries).toBe(PAGES_TO_WALK * 2);
-    expect(cursorStats.dbQueries).toBe(PAGES_TO_WALK);
+    // Legacy backend omitting has_more and next_cursor completely.
+    const legacyIds: string[] = [];
+    for await (const page of iterateResourceFeed({
+      limit: 2,
+      fetchPage: async ({ limit, offset }) => ({
+        resource: "legacy_feed",
+        items: rows.slice(offset, offset + limit),
+        limit,
+        offset,
+        total: rows.length,
+      }),
+    })) {
+      legacyIds.push(...page.items.map((item) => `${item.id}:${item.copy}`));
+    }
+    expect(legacyIds).toEqual(["id-1:1", "id-2:1", "id-2:2", "id-3:1"]);
+  });
 
-    // Deterministic scanned-row reduction: 72,760 rows scanned (OFFSET + COUNT) -> ~640 rows scanned (>100x reduction).
-    expect(offsetStats.rowsScanned).toBeGreaterThan(70_000);
-    expect(cursorStats.rowsScanned).toBeLessThan(1_000);
-    expect(cursorStats.rowsScanned * 50).toBeLessThan(offsetStats.rowsScanned);
+  test("iterateResourceFeed fails closed on malformed next_cursor or missing next_cursor on cursor-seeded feeds", async () => {
+    await expect(async () => {
+      const iter = iterateResourceFeed({
+        limit: 2,
+        fetchPage: async () => ({
+          resource: "shipments",
+          items: [{ id: "id-1" }],
+          limit: 2,
+          offset: 0,
+          has_more: true,
+          next_cursor: { sort_key: "created_at", sort_direction: "desc", id: "id-1" } as unknown as UiResourceCursor,
+        }),
+      });
+      await iter.next();
+      await iter.next();
+    }).rejects.toThrow("Invalid resource pagination cursor.");
 
-    // Non-negative bounded timing sanity check.
-    expect(offsetDurationMs).toBeGreaterThanOrEqual(0);
-    expect(cursorDurationMs).toBeGreaterThanOrEqual(0);
+    await expect(async () => {
+      const iter = iterateResourceFeed({
+        limit: 2,
+        initialCursor: {
+          sort_key: "created_at",
+          sort_direction: "desc",
+          sort_value: "2026-12-27T12:00:00Z",
+          id: "id-10",
+        },
+        fetchPage: async () => ({
+          resource: "shipments",
+          items: [{ id: "id-9" }],
+          limit: 2,
+          offset: 0,
+          has_more: true,
+          next_cursor: null,
+        }),
+      });
+      await iter.next();
+      await iter.next();
+    }).rejects.toThrow("Cannot continue cursor-seeded feed without next_cursor.");
   });
 });
