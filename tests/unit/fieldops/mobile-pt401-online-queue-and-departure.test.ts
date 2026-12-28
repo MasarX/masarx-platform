@@ -809,7 +809,8 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       const dbThrown = await createSupabaseExecutor(dbErrorClient)("ui_me_v1", {}).catch((e: unknown) => e);
       expect(isRetriableNetworkError(dbThrown)).toBe(false);
 
-      // Bare "Network request failed" from ui_me_v1 preflight keeps background departure retryable (failed, never dead).
+      // Full 7-case preflight classification matrix through createRouteDepartureExecutor (ui_me_v1):
+      // 1) status: 0, empty code/hint, "Network request failed" -> retryable TypeError (status "failed").
       const bareRnMeClient = makeDepartureClient(DRIVER_A);
       bareRnMeClient.scopeRead.mockResolvedValue({
         data: null,
@@ -823,6 +824,61 @@ describe("P1.3 & P1.4 — PT401 online stop queueing and route departure requeue
       expect(bareResult).toMatchObject({ attempted: 1, succeeded: 0, failed: 1, dead: 0 });
       expect((await store.get(request.id))?.status).toBe("failed");
       await store.update(request.id, { status: "queued", attempt_count: 0, next_attempt_at: null });
+
+      // 2-5) HTTP 400 / 401 / 403 and status-less responses with empty code/hint and "Network request failed"
+      //      (where thrown error object omits status) MUST NOT be classified as transport.
+      for (const nonZeroStatus of [400, 401, 403, undefined] as const) {
+        const httpErrClient = makeDepartureClient(DRIVER_A);
+        httpErrClient.scopeRead.mockResolvedValue({
+          data: null,
+          ...(nonZeroStatus === undefined ? {} : { status: nonZeroStatus }),
+          error: { code: "", hint: "", message: "Network request failed" },
+        } as unknown as { data: unknown; error: unknown; status: number });
+        const exec = createRouteDepartureExecutor(httpErrClient.client, jest.fn(), undefined, { ownerUserId: DRIVER_A });
+        const thrown = await exec(ROUTE_DEPARTURE_RPC, request.args, "rpc").catch((e: unknown) => e);
+        expect(thrown).not.toBeInstanceOf(TypeError);
+        expect(isRetriableNetworkError(thrown)).toBe(false);
+        expect(shouldRetry(thrown)).toBe(false);
+      }
+
+      // 6) status: 401, code: "PT401" -> NOT transport (requeues via PT401, not retryable TypeError).
+      const pt401MeClient = makeDepartureClient(DRIVER_A);
+      pt401MeClient.scopeRead.mockResolvedValue({
+        data: null,
+        status: 401,
+        error: { code: "PT401", hint: "", message: "Auth session revoked" },
+      });
+      const pt401Thrown = await createRouteDepartureExecutor(
+        pt401MeClient.client,
+        jest.fn(),
+        undefined,
+        { ownerUserId: DRIVER_A },
+      )(ROUTE_DEPARTURE_RPC, request.args, "rpc").catch((e: unknown) => e);
+      expect(pt401Thrown).not.toBeInstanceOf(TypeError);
+      expect(isRetriableNetworkError(pt401Thrown)).toBe(false);
+      expect((pt401Thrown as { code?: unknown }).code).toBe("PT401");
+
+      // 7) status: 0 with non-empty code OR non-empty hint -> NOT transport.
+      for (const errorShape of [
+        { code: "P0001", hint: "", message: "Network request failed" },
+        { code: "", hint: "custom database hint", message: "Network request failed" },
+      ]) {
+        const nonTransportZeroClient = makeDepartureClient(DRIVER_A);
+        nonTransportZeroClient.scopeRead.mockResolvedValue({
+          data: null,
+          status: 0,
+          error: errorShape,
+        });
+        const thrown = await createRouteDepartureExecutor(
+          nonTransportZeroClient.client,
+          jest.fn(),
+          undefined,
+          { ownerUserId: DRIVER_A },
+        )(ROUTE_DEPARTURE_RPC, request.args, "rpc").catch((e: unknown) => e);
+        expect(thrown).not.toBeInstanceOf(TypeError);
+        expect(isRetriableNetworkError(thrown)).toBe(false);
+        expect(shouldRetry(thrown)).toBe(false);
+      }
 
       // End-to-end background sync with real createMobileClient throwing TypeError("Network request failed").
       const supabaseUrl = "https://rn-offline-test.supabase.co";
