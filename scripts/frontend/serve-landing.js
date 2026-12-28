@@ -29,6 +29,7 @@ function isTruthy(value) {
 }
 
 function contentType(filePath) {
+  if (path.basename(filePath) === "healthz") return "application/json; charset=utf-8";
   return MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
 }
 
