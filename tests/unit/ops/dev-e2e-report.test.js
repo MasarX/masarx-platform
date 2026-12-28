@@ -513,7 +513,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+}, 15_000);
 
 test('normalizes fixed categories without exposing unknown error text', () => {
   const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');
