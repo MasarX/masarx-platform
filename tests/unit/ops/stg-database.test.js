@@ -38,7 +38,6 @@ test.each([
   ['a missing project binding', { STG_DATABASE_BINDING: '' }],
   ['a final release tag', { GITHUB_REF: 'refs/tags/v0.3.0' }],
   ['a branch with a candidate name', { GITHUB_REF: 'refs/heads/v0.3.0-rc.12' }],
-  ['a dispatch', { GITHUB_EVENT_NAME: 'workflow_dispatch' }],
   ['a partial rerun', { GITHUB_RUN_ATTEMPT: '2' }],
   ['a different workflow', { GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/other.yml@' + tag }],
 ])('rejects %s before reaching Supabase', async (_name, overrides) => {

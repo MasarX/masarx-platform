@@ -25,9 +25,12 @@ function runPython(step, env, directory) {
   });
 }
 
-test('only numbered candidate pushes can enter the serialized staging lifecycle', () => {
+test('only an admitted numbered release candidate can enter the serialized staging lifecycle', () => {
   expect(staging.on).toEqual({
-    push: { tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+'] },
+    workflow_dispatch: { inputs: { expected_sha: {
+      description: 'Optional SHA for a manually selected release-candidate tag',
+      type: 'string', required: false,
+    } } },
   });
   expect(staging.permissions).toEqual({ contents: 'read' });
   expect(staging.concurrency).toEqual({ group: 'deploy-stg', 'cancel-in-progress': false, queue: 'max' });
@@ -48,6 +51,9 @@ test('only numbered candidate pushes can enter the serialized staging lifecycle'
       mode: 'deploy',
       expected_sha: '${{ needs.admit.outputs.sha }}',
       stg_database_binding: '${{ needs.admit.outputs.target }}',
+      artifact_run_id: '${{ needs.admit.outputs.artifact_run_id }}',
+      artifact_name: '${{ needs.admit.outputs.artifact_name }}',
+      artifact_sha256: '${{ needs.admit.outputs.artifact_sha256 }}',
     },
   });
   expect(staging.jobs['qualify-landing']).toMatchObject({
@@ -62,6 +68,8 @@ test('validates replay inputs before recording the wipe obligation and before mu
   expect(admit.environment).toEqual({ name: 'stg', deployment: false });
   expect(admit.steps.map(step => step.run).filter(Boolean)).toEqual([
     'bash scripts/deploy/verify-release-tag.sh',
+    expect.stringContaining('actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA'),
+    expect.stringContaining('release-manifest.json'),
     'node scripts/deploy/apply-guard.cjs',
     'node scripts/deploy/stg-database.cjs bind',
     'bash scripts/deploy/stg-database.sh install',
@@ -74,6 +82,9 @@ test('validates replay inputs before recording the wipe obligation and before mu
     target: '${{ steps.target.outputs.binding }}',
     receipt: '${{ steps.receipt.outputs.id }}',
     baseline: '${{ steps.baseline.outputs.sha }}',
+    artifact_run_id: '${{ steps.artifact_run.outputs.run }}',
+    artifact_name: '${{ steps.artifact_verify.outputs.name }}',
+    artifact_sha256: '${{ steps.artifact_verify.outputs.sha256 }}',
   });
   expect(admit.permissions.deployments).toBe('write');
   expect(reset.needs).toBe('admit');
@@ -146,6 +157,10 @@ test('reuses deploy jobs with a target environment and the release evidence perm
     mode: { type: 'string', default: 'deploy' },
     expected_sha: { type: 'string' },
     stg_database_binding: { type: 'string' },
+    artifact_name: { type: 'string' },
+    artifact_sha256: { type: 'string' },
+    artifact_run_id: { type: 'string' },
+    continuous_stg: { type: 'boolean', default: false },
   });
   expect(database.permissions.checks).toBe('read');
   for (const name of deployJobs) {
