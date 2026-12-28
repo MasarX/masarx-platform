@@ -23,7 +23,7 @@ jobs:
   ci-gate:
     name: ci-gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out the pull request merge revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
@@ -31,16 +31,15 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Set up the locked Node.js toolchain and shared npm cache
+      - name: Set up the locked Node.js toolchain
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node24)
         with:
           node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: package-lock.json
           package-manager-cache: false
 
       - name: Install locked workspace dependencies once
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        # Restores the shared caches. Only main can save them.
+        uses: ./.github/actions/ci-workspace-dependencies
 
       - name: Select affected pure unit tests from the protected base selector
         id: changes
@@ -90,6 +89,7 @@ jobs:
         if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''
         shell: bash
         env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
           UNIT_TESTS: ${{ steps.changes.outputs.unit_tests }}
         run: |
           set -euo pipefail
@@ -101,6 +101,8 @@ jobs:
 
       - name: Run full pure in-memory unit suite
         if: steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full == 'true'
+        env:
+          JEST_CACHE_DIR: ${{ runner.temp }}/jest-cache-unit
         run: npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/
 
       - name: Summarize skipped unit tests

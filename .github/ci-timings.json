@@ -1157,6 +1157,29 @@
       }
     }
   },
+  "ci_gate": {
+    "workflow": ".github/workflows/ci-gate.yml",
+    "measured_at": "2026-12-28",
+    "runs": 4,
+    "run_ids": [
+      52160475456,
+      52118943794,
+      52196266068,
+      52141334782
+    ],
+    "basis": "Initial sample from first attempts on pull request 2753, job completion minus start. The first two ran no unit tests. The third ran 104 selected test files and the fourth ran the full unit suite. Both completed their tests but reported failures. Nearest-rank p95 is the full-suite run. Replace with successful runs once 25 exist.",
+    "jobs": {
+      "ci-gate": {
+        "p95_minutes": 14.55,
+        "elapsed_seconds": [
+          130,
+          142,
+          201,
+          873
+        ]
+      }
+    }
+  },
   "load_performance": {
     "workflow": ".github/workflows/load-performance.yml",
     "measured_at": "2026-12-15",
