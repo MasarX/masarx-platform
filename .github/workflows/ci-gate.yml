@@ -47,6 +47,11 @@ jobs:
             if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_head^{commit}" 2>/dev/null; then
               git fetch --no-tags --depth=2 origin "$event_head"
             fi
+            if [[ "$event_head" =~ ^[a-f0-9]{40}$ ]] && git rev-parse --is-shallow-repository | grep -qx true; then
+              # The merge base can predate the two fetched PR commits. Complete the
+              # trusted origin history before asking Git to compute it.
+              git fetch --no-tags --unshallow origin "$event_head"
+            fi
             if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_base^{commit}" 2>/dev/null; then
               base="$event_base"
             fi
