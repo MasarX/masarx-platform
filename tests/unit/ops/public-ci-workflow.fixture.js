@@ -47,6 +47,7 @@ function evaluateJobExpression(expression, context) {
 }
 
 function successfulJobGraph(event, inputs = {}) {
+  const database = true;
   const needs = { admit: { result: 'success', outputs: { lane: eventLanes[event] } }, 'android-sign': { result: 'skipped', outputs: {} } };
   const context = {
     github: { event_name: event, ref: 'refs/heads/main', event: { repository: { fork: false } } },

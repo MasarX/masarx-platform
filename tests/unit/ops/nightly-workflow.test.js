@@ -213,7 +213,7 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   expect(admission.run).toContain('EXPECTED_SHA');
   expect(admission.run).toContain('"$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"');
   expect(upload.if).toBeUndefined();
-  expect(upload.with.name).toBe('console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+  expect(upload.with.name).toBe('console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/console-rotation-upload/*.png',
     '${{ runner.temp }}/console-rotation-upload/*.json',

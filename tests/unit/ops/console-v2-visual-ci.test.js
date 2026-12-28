@@ -256,7 +256,7 @@ test('treats a base selector without the visual gate as selecting the comparison
     };
     expect(select('')).toEqual({
       status: 0,
-      output: selectorOutput.replace('database=false\\n', 'console_v2_visual=true\\ndatabase=false\\n').replaceAll('\\n', '\n'),
+      output: selectorOutput.replace('database=false\\n', '').replaceAll('\\n', '\n') + 'console_v2_visual=true\n',
     });
     expect(select('console_v2_visual=false\\n').output).toContain('console_v2_visual=false\n');
     expect(select('console_v2_visual=false\\nconsole_v2_visual=true\\n').status).not.toBe(0);

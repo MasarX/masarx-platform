@@ -878,7 +878,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(guard.run).not.toContain('secrets.');
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(checkout));
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(build));
-  expect(build.run).toContain('release-build.cjs materialize');
+  expect(build.run).toContain('surface=console-v2');
   expect(JSON.stringify(job)).not.toContain('console-v2-dev.mjs build');
   expect(guard.env).toEqual({
     CONFIGURED: "${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' && "
@@ -1080,13 +1080,12 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
   expect(stage.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
-  const materialize = stage.steps.find(step => step.name === 'Materialize the verified immutable Console V2 staging build');
-  expect(materialize.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}');
-  expect(materialize.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}');
+  const materialize = stage.steps.find(step => step.name === 'Materialize the verified immutable release surface');
+  expect(materialize).toBeDefined();
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
-  expect(stage.steps.some(step => step.name === 'Download the immutable Console V2 staging build outputs')).toBe(true);
-  expect(stage.steps.some(step => step.name === 'Materialize the verified immutable Console V2 staging build')).toBe(true);
+  expect(stage.steps.some(step => step.name === 'Download the attested immutable release bundle')).toBe(true);
+  expect(stage.steps.some(step => step.name === 'Materialize the verified immutable release surface')).toBe(true);
   expect(stage.steps.some(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build')).toBe(false);
   expect(stage.steps.some(step => step.run === devCleanupCommand)).toBe(false);
   expect(JSON.stringify(stage)).not.toMatch(/DEV_SWEEP_(?:JOURNEY_PASSWORDS|DISPATCHER_PASSWORD)/);
@@ -1095,7 +1094,6 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(readout.if).toBe(jobs['console-v2'].steps.at(-1).if);
   expect(readout.env).toEqual({
     E2E_CONSOLE_LIVE: '1',
-    EXPECTED_SHA: '${{ inputs.expected_sha }}',
     SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',

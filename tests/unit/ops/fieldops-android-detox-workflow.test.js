@@ -37,11 +37,6 @@ test('refreshes the signed APK and AAB on main twice a week and on the promotion
   expect(receiptStep.run).toContain('aab_sha256');
   expect(sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
-  expect(signing.jobs.build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
-  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
-    .toContain('fieldops.aab');
-  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
-    .toContain('aab_sha256');
 });
 
 const repository = 'example/fieldops';

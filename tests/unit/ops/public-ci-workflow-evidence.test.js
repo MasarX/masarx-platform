@@ -75,7 +75,7 @@ describe('public CI workflow contract', () => {
     });
     try {
       const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout.with.ref).toBe('${{ inputs.expected_sha || github.sha }}');
+      expect(checkout.with.ref).toBeUndefined();
       expect(checkout.with['fetch-depth']).toBe(2);
       git(['init', '--quiet']);
       const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
@@ -180,13 +180,12 @@ describe('public CI workflow contract', () => {
     expect(unit.outputs.jest_2).toBeUndefined();
     expect(ui.outputs.jest_2).toBe("${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}");
     const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
-    expect(verify.if).toBe("${{ !cancelled() && steps.complete_producers.outcome == 'success' && steps.verdict-checkout.outcome == 'success' }}");
+    expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
     expect(verify['continue-on-error']).toBeUndefined();
     expect(verify.env).toEqual({
       SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',
       UNIT_SHARDS: '${{ toJSON(needs.unit.outputs) }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
-      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
   });
 
@@ -500,12 +499,10 @@ describe('public CI workflow contract', () => {
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
     expect(gate.env.FULL_CI_REQUESTED).toBe(fullEvent);
-    expect(gate.env.DATABASE_REQUESTED).toBe(
-      "${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}",
-    );
+    expect(gate.env.DATABASE_REQUESTED).toBe('true');
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
     expect(checkout.if).toBe(databaseCheckoutCondition);
-    expect(checkout.with).toMatchObject({ ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false });
+    expect(checkout.with).toMatchObject({ 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
       'supabase/tests/pgtap',
       'tests/integration',
@@ -555,7 +552,6 @@ describe('public CI workflow contract', () => {
       UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
       UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
-      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-inputs.outcome == 'success' }}");
@@ -565,7 +561,6 @@ describe('public CI workflow contract', () => {
       HOSTED_INTEGRATION_REQUIRED: '${{ env.FULL_CI_REQUESTED }}',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
-      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
   });

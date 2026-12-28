@@ -670,8 +670,7 @@ unzip() { printf 'unpacked\n'; }
 
   test('binds database evidence to the actual pull request rerun attempt', () => {
     const evidence = workflow.jobs['ci-gate'].steps.find(step => step.id === 'evidence');
-    expect(evidence.run).toContain("process.env.DATABASE_REQUESTED !== 'true' ? '1' : attempt");
-    expect(evidence.run).toContain('Database evidence is produced on every affected PR rerun');
+    expect(evidence.run).toContain("const run_attempt = gate && pr ? '1' : attempt");
   });
 
   test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
@@ -1197,7 +1196,7 @@ unzip() { printf 'unpacked\n'; }
     });
     expect(build.steps[1].uses).toMatch(checkout);
     expect(checkoutSource(build.steps[1])).toEqual({
-      ref: '${{ inputs.expected_sha || github.sha }}', repository: undefined, path: undefined, if: undefined,
+      ref: undefined, repository: undefined, path: undefined, if: undefined,
     });
     expect(shards.if.trim()).toBe(shardEvent);
     expect(PGTAP_SHARD_COUNT).toBe(6);

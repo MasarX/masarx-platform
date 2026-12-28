@@ -39,7 +39,10 @@ jobs:
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
           if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -s "${GITHUB_EVENT_PATH:-}" ]]; then
             event_base=$(jq -er '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)
-            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_base^{commit}"; then
+            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && ! git cat-file -e "$event_base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$event_base"
+            fi
+            if [[ "$event_base" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$event_base^{commit}" 2>/dev/null; then
               base="$event_base"
             fi
           fi

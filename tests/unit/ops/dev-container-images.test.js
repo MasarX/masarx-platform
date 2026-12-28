@@ -10,6 +10,7 @@ const repo = resolve(__dirname, '../../..');
 const imageDir = join(repo, 'config/ops/images/dev-runtime');
 const commit = 'a'.repeat(40);
 const mainRef = 'MasarX/masarx-platform/.github/workflows/main.yml@refs/heads/main';
+const nightlyRef = mainRef.replace('main.yml', 'nightly.yml');
 const next = 'b'.repeat(40);
 const sha256 = value => 'sha256:' + createHash('sha256').update(value).digest('hex');
 const image = name => readFileSync(join(imageDir, name), 'utf8');

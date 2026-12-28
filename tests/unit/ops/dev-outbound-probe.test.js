@@ -30,7 +30,7 @@ test('dispatch requires dev and main and shares the database apply concurrency g
   expect(job.if).toBe("needs.admit.outputs.lane == 'dev-outbound-probe'");
   expect(job.steps[1].env.DEPLOY_ENV).toBe('dev');
   expect(job.environment).toBe('dev');
-  expect(job.concurrency).toEqual({ group: deploy.jobs.database.concurrency.group, queue: 'max', 'cancel-in-progress': false });
+  expect(job.concurrency).toEqual({ group: deploy.jobs.database.concurrency.group, 'cancel-in-progress': false });
   expect(job.steps[0]).toEqual({
     uses: expect.stringMatching(/^actions\/checkout@[a-f0-9]{40}$/),
     with: { ref: '${{ github.sha }}', 'persist-credentials': false },

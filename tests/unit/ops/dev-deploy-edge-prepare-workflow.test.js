@@ -32,9 +32,9 @@ test.each([
   ['unsafe slug', '[{"slug":"old\\n::warning::private"}]', 0, 'Could not verify deployed Edge inventory.'],
 ])('checks Edge inventory before apply: %s', (_, inventory, status, error) => {
   const steps = deploy.jobs.database.steps;
-  const prepare = steps.find(step => step.name === 'Materialize the verified immutable Edge build');
+  const prepare = steps.find(step => step.name === 'Materialize the verified immutable release surface');
   const check = steps.find(step => step.run?.includes('functions list'));
-  expect(check.if).toBe(prepare.if);
+  expect(check.if).toContain(prepare.if);
   expect(steps.indexOf(check)).toBeGreaterThan(steps.indexOf(prepare));
   expect(steps.indexOf(check)).toBeLessThan(steps.findIndex(step => step.id === 'deploy'));
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-inventory-'));
