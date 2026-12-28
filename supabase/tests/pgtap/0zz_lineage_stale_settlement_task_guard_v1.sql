@@ -34,7 +34,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.role','service_role',TRUE);
   PERFORM set_config('request.jwt.claims','{"role":"service_role"}',TRUE);
   base:=jsonb_build_object('organization_id',org,'branch_id',branch,'kind','cod','scope_type','driver_shift',
-    'subject_type','user','subject_id',actor,'window_start_at',now()-interval '8 hours','window_end_at',now(),'actor_system','lineage_pgtap');
+    'subject_type','user','subject_id',gen_random_uuid(),'window_start_at',now()-interval '8 hours','window_end_at',now(),'actor_system','lineage_pgtap');
   SELECT settlement_batch_id INTO STRICT open_batch FROM public.create_settlement_batch_v1(base||'{"idempotency_key":"lineage-open"}');
   SELECT settlement_batch_id INTO STRICT locked_batch FROM public.create_settlement_batch_v1(base||'{"idempotency_key":"lineage-locked"}');
   SELECT settlement_batch_id INTO STRICT approved_batch FROM public.create_settlement_batch_v1(base||'{"idempotency_key":"lineage-approved"}');
