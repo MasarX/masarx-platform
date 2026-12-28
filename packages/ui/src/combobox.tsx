@@ -270,7 +270,7 @@ export function Combobox({
                     e.stopPropagation();
                     if (!disabled) selectOption(tag.value);
                   }}
-                  className="ml-0.5 text-current opacity-60 hover:opacity-100"
+                  className="ms-0.5 text-current opacity-60 hover:opacity-100"
                   aria-label={text("removeAria", { label: tag.label })}
                 >
                   ×
@@ -311,7 +311,7 @@ export function Combobox({
             spellCheck={false}
           />
         ) : null}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ms-auto flex items-center gap-1">
           {hasValue && !disabled ? (
             <button
               type="button"

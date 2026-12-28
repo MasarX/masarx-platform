@@ -135,6 +135,7 @@ Sources:
 | Automation OAuth refresh | `/api/automation-marketplace/oauth/refresh` (`POST`) | loading, error, denied | Authenticated, generation-bound credential refresh without automatic retries. |
 | Automation OAuth proof authorize | `/api/automation-marketplace/oauth-stub/authorize` (`GET`) | error, denied | Deterministic proof route; disabled outside explicitly authorized tests. |
 | Automation OAuth proof token | `/api/automation-marketplace/oauth-stub/token` (`POST`) | error, denied | Deterministic proof route; disabled outside explicitly authorized tests and never production provider configuration. |
+| Readiness probe | `/healthz` (`GET`, `HEAD`) | ready, unavailable | Unauthenticated JSON readiness probe (`{ ok, service: "console" }`, `Cache-Control: no-store`); returns 503 when required Supabase public config is missing or invalid. |
 
 ## Portal route matrix
 
@@ -217,6 +218,7 @@ Sources:
 | Shipment create resource | `/resources/shipments/new` | loading, error, denied, submitted, exists, unconfirmed | New shipment for senders and client admins (`shipments.create`) and staff (`shipments.write`): recipient, address, service, cash on delivery and reference. Staff also pick the sender and, under More options, set client, type, status, numbers and coordinates. A repeated reference links to the first shipment. After a lost reply it can be sent again only with a reference. |
 | Warehouse transfers list | `/resources/warehouse_transfers` | loading, empty, error, denied, stale | Transfers between branches with views by state, the actions each state allows, and the shipments and scans of one transfer. Items, cages, scans and baskets open from More lists. |
 | Warehouse transfer create resource | `/resources/warehouse_transfers/new` | loading, error, denied, submitted | New transfer: branches, times, and shipments added by scan, typing or a pasted list, through `create_warehouse_transfer_manifest_v1`. |
+| Readiness probe | `/healthz` (`GET`, `HEAD`) | ready, unavailable | Unauthenticated JSON readiness probe (`{ ok, service: "portal" }`, `Cache-Control: no-store`); returns 503 when required Supabase public config is missing or invalid. |
 
 ## Landing page matrix
 

@@ -60,37 +60,11 @@ jobs:
       mode: ${{ needs.classify-ref.outputs.mode }}
       expected_sha: ${{ inputs.expected_sha }}
 
-  # Keep inherited secrets out of the suite, which also runs on diagnostic branches.
-  promote-dev:
-    needs: [classify-ref, tier3]
-    if: github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main'
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-    uses: ./.github/workflows/deploy.yml
-    secrets: inherit
-    with:
-      environment: dev
-      mode: deploy
-      expected_sha: ${{ github.sha }}
-
-  publish-dev-images:
-    needs: [classify-ref, tier3]
-    if: github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main' && github.repository == 'MasarX/masarx-platform' && github.ref_protected
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    uses: ./.github/workflows/dev-container-images.yml
-    secrets: inherit
+  # Deployment is owned by main.yml. This scheduled workflow remains a diagnostics-only suite.
 
   # Design rotation screenshots (#2266): signed-in Console routes in English and Arabic against the
   # loopback synthetic fixture. A sibling of tier3, never inside it, so a capture failure turns the run
-  # red by name but cannot fail tier3 and skip promote-dev or publish-dev-images. It starts after
+  # red by name but cannot fail tier3. It starts after
   # tier3 finishes, whatever its result, so the run stays within the hosted job limit.
   console-route-screenshots:
     name: Console route screenshots
@@ -103,7 +77,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -138,7 +112,7 @@ jobs:
       - name: Admit the exact Console route screenshot set
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           node scripts/ci-hosted/console-rotation-captures.cjs \
@@ -148,7 +122,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node24)
         with:
-          name: console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/console-rotation-upload/*.png
             ${{ runner.temp }}/console-rotation-upload/*.json

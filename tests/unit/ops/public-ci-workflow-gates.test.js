@@ -75,8 +75,8 @@ describe('public CI workflow contract', () => {
     expect(jobs['append-only'].steps.indexOf(prBase)).toBeLessThan(jobs['append-only'].steps.indexOf(changes));
     expect(jobs.unit.env.LOCAL_GATE_BASE_SHA).toBeUndefined();
     expect(jobs.unit.steps.find(step => step.id === 'lint_base').env.SELF_GATE_BASE).toBe('${{ steps.self_gate.outputs.base }}');
-    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_visual', 'console_v2_vitest', 'partition_selection', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
-    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual']) {
+    expect(Object.keys(jobs['append-only'].outputs).sort()).toEqual(['console_v2_visual', 'console_v2_vitest', 'database', 'partition_selection', 'pr_base', 'pr_pin_attempt', 'provenance', 'typecheck', 'ui', 'unit']);
+    for (const gate of ['unit', 'ui', 'typecheck', 'console_v2_vitest', 'console_v2_visual', 'database']) {
       expect(jobs['append-only'].outputs[gate]).toBe(`\${{ steps.changes.outputs.${gate} }}`);
     }
     expect(jobs.ui.needs).toEqual(['policy-base']);
@@ -431,7 +431,7 @@ describe('public CI workflow contract', () => {
     const appendSteps = jobs['append-only'].steps;
     expect(appendSteps.findIndex(step => step.id === 'whitespace-fast'))
       .toBeLessThan(appendSteps.findIndex(step => step.id === 'changes'));
-    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$GITHUB_SHA"');
+    expect(jobs.unit.steps.find(step => step.id === 'lint_base').run).toContain('--unshallow origin "$CI_EXPECTED_SHA"');
     expect(jobs.unit.steps.find(step => step.id === 'lint_subject').if).toBe('matrix.shard == 1');
     const inventory = jobs.unit.steps.find(step => step.id === 'suite_coverage');
     expect(inventory.run).toBe('node scripts/ci-hosted/suite-coverage.cjs');
@@ -796,7 +796,7 @@ describe('public CI workflow contract', () => {
       git('switch', '-q', 'main');
       git('merge', '--no-ff', '-qm', 'test merge', 'candidate');
       const tested = git('rev-parse', 'HEAD');
-      const pin = { GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested, PR_HEAD: head, VERDICT_BASE: base };
+      const pin = { GITHUB_SHA: tested, CI_EXPECTED_SHA: tested, GITHUB_WORKFLOW_SHA: tested, PR_HEAD: head, VERDICT_BASE: base };
       const evidence = gate.find(step => step.id === 'evidence');
       expect(run(evidence, pin).status).toBe(0);
       const context = JSON.parse(fs.readFileSync(environment, 'utf8').split('GATE_PROVENANCE=')[1]);
@@ -808,7 +808,7 @@ describe('public CI workflow contract', () => {
       expect(run(steps.find(step => step.id === 'changes')).status).toBe(0);
       const decision = fs.readFileSync(output, 'utf8');
       const selected = Object.fromEntries(decision.trim().split('\n').map(line => line.split('=')));
-      expect(selected).toEqual({ unit: 'true', ui: 'true', typecheck: 'true', console_v2_vitest: 'true', console_v2_visual: 'true' });
+      expect(selected).toEqual({ unit: 'true', ui: 'true', typecheck: 'true', console_v2_vitest: 'true', console_v2_visual: 'true', database: 'false' });
       const replay = gate.find(step => step.name === 'Recompute required jobs from the protected selector');
       expect(run(replay, { ...pin, SELECTOR: JSON.stringify(selected) }).status).toBe(0);
       expect(run(replay, { ...pin, SELECTOR: JSON.stringify({ ...selected, ui: 'false' }) }).status).toBe(1);

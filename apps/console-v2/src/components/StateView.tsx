@@ -26,9 +26,9 @@ export interface StateViewProps {
 export function StateView({ kind, title, hint, capability, action, onRetry, className }: StateViewProps) {
   const { t } = useI18n();
   const titleFallback = kind === 'error' ? t('states.error.title', 'Something went wrong') : t(`states.${kind}.title`, kind);
-  // A retryable read uses the translated section-load hint that names the retry.
+  // Error states always fall back to localized catalog copy instead of raw English.
   const hintFallback = kind === 'error'
-    ? (onRetry ? t('states.deferredLoadErrorHint', GENERIC_VIEW_ERROR) : GENERIC_VIEW_ERROR)
+    ? t('states.deferredLoadErrorHint', GENERIC_VIEW_ERROR)
     : t(`states.${kind}.hint`, '');
   const resolvedTitle = sanitizeOperatorNode(title ?? titleFallback, titleFallback);
   const resolvedHint = sanitizeOperatorNode(hint ?? hintFallback, hintFallback);

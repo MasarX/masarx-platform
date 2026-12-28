@@ -13,6 +13,8 @@ name: Renderer upgrade rehearsal
       - 'config/ci/hosted-integration-images.json'
       - 'scripts/edge/runtime-image-contract.cjs'
       - 'scripts/ci-hosted/renderer-upgrade-rehearsal.cjs'
+      - 'scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs'
+      - 'supabase/migrations/*_upgrade_hygiene_fail_closed_v1.sql'
       - 'supabase/migrations/*_retire_pg_net_extension_v1.sql'
 
 permissions:
@@ -40,6 +42,8 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify upgrade hygiene contracts
+        run: node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static
       - name: Rehearse tagged renderer upgrade
         id: rehearse
         env:

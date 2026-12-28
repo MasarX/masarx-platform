@@ -45,11 +45,11 @@ test('runs the workspace visual scripts in the pinned image and resolves a linke
     // CI installs inside the checkout, so the checkout mount is the only one.
     expect(args()).toEqual([...head, ...tail]);
     expect(args().join(' ')).not.toContain('never-forwarded');
-    // A linked worktree also sees the shared checkout read-only and its install writable.
+    // A linked worktree sees both the shared checkout and dependency tree read-only.
     fs.rmSync(path.join(checkout, 'node_modules'), { recursive: true });
     fs.symlinkSync(shared, path.join(checkout, 'node_modules'));
     expect(args()).toEqual([...head,
-      '--volume', `${sharedCheckout}:${sharedCheckout}:ro`, '--volume', `${shared}:${shared}`, ...tail]);
+      '--volume', `${sharedCheckout}:${sharedCheckout}:ro`, '--volume', `${shared}:${shared}:ro`, ...tail]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -239,7 +239,7 @@ test('regenerates candidates for Design review only on manual main dispatches', 
 });
 
 test('treats a base selector without the visual gate as selecting the comparison', () => {
-  const selectorOutput = 'unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false\\n';
+  const selectorOutput = 'unit=false\\nui=false\\ntypecheck=false\\nconsole_v2_vitest=false\\ndatabase=false\\n';
   const stubs = [
     "git() { case \"$1\" in rev-parse) echo " + 'a'.repeat(40) + " ;; ls-tree) printf '100644 blob x\\tf\\n' ;; show) echo stub ;; esac; }",
     'node() { printf "$SELECTOR_OUT"; }',
@@ -255,7 +255,10 @@ test('treats a base selector without the visual gate as selecting the comparison
       });
       return { status: result.status, output: fs.readFileSync(output, 'utf8') };
     };
-    expect(select('')).toEqual({ status: 0, output: selectorOutput.replaceAll('\\n', '\n') + 'console_v2_visual=true\n' });
+    expect(select('')).toEqual({
+      status: 0,
+      output: selectorOutput.replace('database=false\\n', 'console_v2_visual=true\\ndatabase=false\\n').replaceAll('\\n', '\n'),
+    });
     expect(select('console_v2_visual=false\\n').output).toContain('console_v2_visual=false\n');
     expect(select('console_v2_visual=false\\nconsole_v2_visual=true\\n').status).not.toBe(0);
 
@@ -264,7 +267,7 @@ test('treats a base selector without the visual gate as selecting the comparison
     const replay = selector => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + '\n' + recompute], {
       encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir, GITHUB_WORKSPACE: dir, SELECTOR_OUT: selectorOutput, SELECTOR: JSON.stringify(selector) },
     }).status;
-    const selected = { unit: 'false', ui: 'false', typecheck: 'false', console_v2_vitest: 'false' };
+    const selected = { unit: 'false', ui: 'false', typecheck: 'false', console_v2_vitest: 'false', database: 'false' };
     expect(replay({ ...selected, console_v2_visual: 'true' })).toBe(0);
     expect(replay({ ...selected, console_v2_visual: 'false' })).toBe(1);
   } finally {

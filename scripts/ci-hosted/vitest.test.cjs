@@ -55,8 +55,15 @@ test('the PR gate reconciles UI, FieldOps and native Vitest IDs against independ
   const ui = {};
   const selection = { provenance: { ...context, producer_job: 'append-only' }, unitFiles: null, vitest: true };
   function verify() {
-    verifyPrPartitions(context, { unit: 'false', ui: 'true', partition_selection: JSON.stringify(selection) },
-      { partition_inventory: JSON.stringify(inventory) }, ui);
+    const previousAttempt = process.env.GITHUB_RUN_ATTEMPT;
+    process.env.GITHUB_RUN_ATTEMPT = context.run_attempt;
+    try {
+      verifyPrPartitions(context, { unit: 'false', ui: 'true', partition_selection: JSON.stringify(selection) },
+        { partition_inventory: JSON.stringify(inventory) }, ui);
+    } finally {
+      if (previousAttempt === undefined) delete process.env.GITHUB_RUN_ATTEMPT;
+      else process.env.GITHUB_RUN_ATTEMPT = previousAttempt;
+    }
   }
   for (const [suite, key, count] of [['ui', 'jest', 2], ['ui:fieldops', 'fieldops', 1], ['vitest', 'vitest', 2]]) {
     const assignments = [];

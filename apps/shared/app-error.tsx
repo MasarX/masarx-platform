@@ -24,21 +24,28 @@ type AppErrorContext = {
   layoutMaxWidth: string;
 };
 
+function readDocumentLocale(): string {
+  if (typeof document === "undefined") return "";
+  const dataLocale = document.documentElement?.dataset?.uiLocale?.trim();
+  if (dataLocale) return dataLocale;
+  return document.documentElement?.lang?.trim() || "";
+}
+
 function resolveAppErrorContext(): AppErrorContext {
+  const docLang = readDocumentLocale();
   try {
     const config = getPublicConfig();
     const uiDefaults = getUiDefaults();
+    const locale = docLang || config.locale;
     return {
       appName: config.appName,
-      locale: config.locale,
-      dir: resolveLocaleDir(config.locale, uiDefaults.rtlLocales),
+      locale,
+      dir: resolveLocaleDir(locale, uiDefaults.rtlLocales),
       layoutMode: uiDefaults.layout.mode,
       layoutMaxWidth: uiDefaults.layout.maxWidth,
     };
   } catch {
     const uiDefaults = getUiDefaults();
-    const docLang =
-      typeof document !== "undefined" ? document.documentElement?.lang?.trim() : "";
     const fallbackLocale = docLang || "en";
     return {
       appName: "App",
@@ -50,7 +57,11 @@ function resolveAppErrorContext(): AppErrorContext {
   }
 }
 
-function AppErrorContent({ error, reset }: ErrorPageProps) {
+function AppErrorContent({
+  error,
+  reset,
+  locale,
+}: ErrorPageProps & { locale?: string }) {
   React.useEffect(() => {
     reportClientError(error, {
       context: "AppErrorPage",
@@ -62,7 +73,7 @@ function AppErrorContent({ error, reset }: ErrorPageProps) {
 
   return (
     <PageContainer className="space-y-6">
-      <ErrorState error={error} onAction={reset} />
+      <ErrorState error={error} onAction={reset} locale={locale} />
     </PageContainer>
   );
 }
@@ -81,7 +92,7 @@ export function AppGlobalErrorPage(props: ErrorPageProps) {
           layout={layoutMode}
           layoutMaxWidth={layoutMaxWidth}
         >
-          <AppErrorContent {...props} />
+          <AppErrorContent {...props} locale={locale} />
         </AppShell>
       </body>
     </html>

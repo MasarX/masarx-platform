@@ -78,7 +78,8 @@ test("saved rules format matching rows and cells while preserving pinned column 
   expect(alpha).toHaveStyle({ backgroundColor: "#fef3c7", color: "#92400e", fontWeight: "bold" });
   const name = alpha.querySelector('[data-column-key="name"]');
   expect(name).toHaveAttribute("data-pinned", "true");
-  expect(name).toHaveStyle({ backgroundColor: "#fef3c7", left: "0px", width: "180px" });
+  expect(name).toHaveStyle({ backgroundColor: "#fef3c7", width: "180px" });
+  expect((name as HTMLElement).style.insetInlineStart).toBe("0");
   expect(alpha.querySelector('[data-column-key="amount"]')).toHaveStyle({
     backgroundColor: "#dcfce7", color: "#166534", fontWeight: "normal",
   });

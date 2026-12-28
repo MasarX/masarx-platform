@@ -1345,6 +1345,7 @@ async function main() {
       workflow_sha: 'a'.repeat(40), run_id: '123', run_attempt: '1', producer_job: 'ci-gate', leg: '' };
     const aggregateEnv = { BUILD_RESULT: 'success', DATABASE_PRESENT: 'true', PGTAP_RESULT: 'success',
       DATABASE_REPLAY_REQUESTED: 'false', GITHUB_SHA: context.tested_sha, GITHUB_RUN_ID: context.run_id,
+      CI_EXPECTED_SHA: context.tested_sha,
       GITHUB_RUN_ATTEMPT: context.run_attempt, GITHUB_REPOSITORY: context.repo, GITHUB_WORKFLOW_REF: context.workflow,
       GITHUB_WORKFLOW_SHA: context.workflow_sha, GATE_PROVENANCE: JSON.stringify(context), DATABASE_INVENTORY_ROOT: 'tested' };
     const built = { provenance: { ...context, producer_job: 'database-build' }, sha: aggregateEnv.GITHUB_SHA, ok: true, migrations: 2324, migrationTotal: 2324,

@@ -5,7 +5,7 @@
 // geocode belongs to an address (`geocodes.address_id`), so that is the join.
 // `buildRouteStopGeoPoints` owns the choice between several geocodes of one
 // address (valid, primary, confidence, newest); the dispatch map uses it too.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import * as api from '@/lib/api';
 import { qk, useResourceList } from '@/lib/queries';
@@ -53,6 +53,45 @@ export interface TrackedShipment {
   district: string | null;
   /** Null when no usable geocode exists for the shipment's address. */
   location: { lat: number; lng: number } | null;
+}
+
+/** Coalesce a burst of live query snapshots into one paint-frame update. */
+export function useLatestFrameValue<T>(value: T, applyImmediately?: (previous: T, next: T) => boolean): T {
+  const [latest, setLatest] = useState(value);
+  const pending = useRef<number | ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (Object.is(value, latest)) return undefined;
+    if (applyImmediately?.(latest, value)) {
+      setLatest(value);
+      return undefined;
+    }
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      pending.current = window.requestAnimationFrame(() => {
+        pending.current = null;
+        setLatest(value);
+      });
+    } else {
+      pending.current = setTimeout(() => {
+        pending.current = null;
+        setLatest(value);
+      }, 16);
+    }
+    return () => {
+      if (
+        pending.current != null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
+        window.cancelAnimationFrame(pending.current as number);
+      } else if (pending.current != null) {
+        clearTimeout(pending.current as ReturnType<typeof setTimeout>);
+      }
+      pending.current = null;
+    };
+  }, [applyImmediately, latest, value]);
+
+  return latest;
 }
 
 export function mapNumber(value: unknown): number | null {

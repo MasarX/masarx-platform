@@ -28,6 +28,7 @@ MasarX is a multi-tenant last-mile delivery platform where operators, 3PLs, and 
 ## Commands
 
 - Install: `npm ci --ignore-scripts` (Node version in `.nvmrc`; see [LOCAL_SETUP.md](docs/guides/LOCAL_SETUP.md#command-reference)).
+- Shared worktree install: `npm run deps:shared` (lockfile-SHA256 keyed, read-only hardlink/copy view; see [LOCAL_SETUP.md](docs/guides/LOCAL_SETUP.md#shared-dependencies-across-worktrees)). Use `npm run deps:shared:status` to inspect the store and invalidate only the matching entry.
 - Lint & format: `npm run lint:source`, `npm run lint:frontend`, `npm run format:check`, `npm run lint:docs:ssot`.
 - Typecheck: `npm run typecheck:frontend`, `npm run typecheck:fieldops`.
 - Unit & UI tests: `npm run test:unit -- --runTestsByPath <file>`, `npm run test:ui -- --runTestsByPath <file>`.

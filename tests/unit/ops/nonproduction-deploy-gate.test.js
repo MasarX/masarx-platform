@@ -457,6 +457,7 @@ function runExecutorPlan({
 
 const validReport = JSON.stringify({ seal_valid: true, delta: [] }, null, 2) + '\n';
 
+
 test.each([
   ['executor on an empty target', { mode: 'executor' }, 'executor_plan_preapply=fresh'],
   ['default executor', { state: 'ready' }, 'executor_plan_preapply=ready'],
@@ -536,7 +537,7 @@ test('wires the screen before any linked pre-apply writes', () => {
   expect(preapply).toContain('max(version) AS applied_revision');
   const historyGuard = [
     String.raw`\\if :fresh`,
-    String.raw`[\s\S]+?FROM pg_namespace[\s\S]+?FROM pg_depend[\s\S]+?AS empty_target \\gset`,
+    String.raw`[\s\S]+?\\i scripts/deploy/empty-target-guard\.sql`,
     String.raw`\\if :empty_target`,
     String.raw`\\else`,
     String.raw`\\echo missing_history_on_existing_schema`,

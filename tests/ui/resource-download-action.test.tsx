@@ -4,6 +4,7 @@ import { act } from "react";
 import {
   isTrustedDownloadUrl,
   safeDownloadUrls,
+  chunkLabelSelection,
   ResourceDownloadAction,
 } from "../../packages/ui/src/resource-download-action";
 import { ToastHost } from "../../packages/ui/src/use-toast";
@@ -76,7 +77,7 @@ test("download action is disabled without selection", () => {
   expect(button).toHaveTextContent("Download labels");
 });
 
-test("download action is disabled when selection exceeds max batch", () => {
+test("large selections stay enabled and are split into bounded batches", () => {
   renderWithToast(
     <ResourceDownloadAction
       resourceKey="shipments"
@@ -87,8 +88,22 @@ test("download action is disabled when selection exceeds max batch", () => {
   );
 
   const button = screen.getByRole("button", { name: "Download selected labels" });
-  expect(button).toBeDisabled();
+  expect(button).toBeEnabled();
   expect(button).toHaveTextContent("Download labels (2)");
+});
+
+test("chunkLabelSelection preserves order for 100k synthetic labels", () => {
+  const ids = Array.from({ length: 100_000 }, (_, index) => `label-${index}`);
+  const batches = chunkLabelSelection(ids, 500);
+  expect(batches).toHaveLength(200);
+  expect(batches[0]).toEqual(ids.slice(0, 500));
+  expect(batches.at(-1)).toEqual(ids.slice(-500));
+});
+
+test("invalid batch limits still make bounded forward progress", () => {
+  for (const limit of [0.5, 0, -1, NaN, Infinity]) {
+    expect(chunkLabelSelection(["1", "2"], limit)).toEqual([["1"], ["2"]]);
+  }
 });
 
 test("download action enables when selection is within batch", () => {
@@ -144,6 +159,61 @@ test("bulk download sends request-id with the download request", async () => {
         }),
       })
     );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("large label downloads issue bounded requests in order", async () => {
+  const fetchMock = jest.fn().mockResolvedValue({
+    ok: true,
+    headers: { get: jest.fn(() => null) },
+    json: async () => ({ urls: ["/download/one"] }),
+  });
+  const originalFetch = global.fetch;
+  global.fetch = fetchMock as unknown as typeof fetch;
+  try {
+    renderWithToast(
+      <ResourceDownloadAction
+        resourceKey="shipments"
+        downloadBasePath="/console/api/resource-download"
+        selectedIds={["1", "2", "3"]}
+        maxBatch={1}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Download selected labels" });
+    expect(button).toHaveTextContent("Download labels (3)");
+    await userEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(downloadTrustedFile).toHaveBeenCalledTimes(3);
+    const ids = fetchMock.mock.calls.map(([href]) => new URL(href, window.location.origin).searchParams.get("ids"));
+    expect(ids).toEqual(["1", "2", "3"]);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test.each([
+  ["unsafe URL", { urls: ["javascript:alert(1)"] }],
+  ["empty result", { urls: [] }],
+] as const)("a batch with %s retains its own request ID and prevents all activation", async (_, payload) => {
+  const originalFetch = global.fetch;
+  const response = (id: string, body: unknown) => ({
+    ok: true, headers: { get: () => id }, json: async () => body,
+  });
+  const fetchMock = jest.fn()
+    .mockResolvedValueOnce(response("first", { urls: ["/download/one"] }))
+    .mockResolvedValueOnce(response("second", payload))
+    .mockResolvedValueOnce(response("third", { urls: ["/download/three"] }));
+  global.fetch = fetchMock;
+  try {
+    renderWithToast(<ResourceDownloadAction resourceKey="shipments" downloadBasePath="/api/resource-download"
+      selectedIds={["1", "2", "3"]} maxBatch={1} />);
+    await userEvent.click(screen.getByRole("button", { name: "Download selected labels" }));
+    await waitFor(() => expect(document.querySelector('[data-tone="error"]')).toHaveTextContent("requestId=second"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(downloadTrustedFile).not.toHaveBeenCalled();
   } finally {
     global.fetch = originalFetch;
   }

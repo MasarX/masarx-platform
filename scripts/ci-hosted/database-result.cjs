@@ -10,21 +10,49 @@ const { validWall } = require('./file-cost.cjs');
 const { verifyShardPartition } = require('./shard-completeness.cjs');
 
 const PGTAP_SHARD_COUNT = 6;
+function isReusedDatabaseArtifact(file, { artifact, runId, currentAttempt, allow = false, provenance } = {}) {
+  if (!allow || !artifact || !runId || !Number.isSafeInteger(currentAttempt) || currentAttempt < 2) return false;
+  const producerDir = path.basename(path.dirname(file));
+  const prefix = `${artifact}-${runId}-`;
+  if (!producerDir.startsWith(prefix)) return false;
+  if (path.dirname(file) !== producerDir) return false;
+  const reusedAttemptText = producerDir.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(reusedAttemptText)) return false;
+  const reusedAttempt = Number(reusedAttemptText);
+  if (!Number.isSafeInteger(reusedAttempt) || reusedAttempt >= currentAttempt) return false;
+  return !provenance || provenance.run_attempt === reusedAttemptText;
+}
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
+  const expectedSha = env.CI_EXPECTED_SHA || env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
-  const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
+  const matchesProvenance = (record, producer_job, leg = '') => {
+    const actual = record?.provenance;
+    const expected = { ...context, producer_job, leg };
+    if (isDeepStrictEqual(actual, expected)) return true;
+    // A partial PR rerun may reuse a successful database artifact from attempt 1.
+    // Keep the producer, run, SHA, workflow, and leg bound while allowing only
+    // the attempt field to remain at the original attempt.
+    if (env.ALLOW_REUSED_DATABASE_ATTEMPT !== 'true' || !actual) return false;
+    const { run_attempt: _actualAttempt, ...actualRest } = actual;
+    const { run_attempt: _expectedAttempt, ...expectedRest } = expected;
+    if (!/^[1-9]\d*$/.test(_actualAttempt) || !/^[1-9]\d*$/.test(_expectedAttempt)) return false;
+    return BigInt(_actualAttempt) < BigInt(_expectedAttempt) && isDeepStrictEqual(actualRest, expectedRest);
+  };
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
-    && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
+    && context.tested_sha === expectedSha && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
-    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && context.head_sha === env.GITHUB_SHA
+    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA
+    && (env.GITHUB_EVENT_NAME === 'pull_request'
+      ? /^[a-f0-9]{40}$/.test(context.head_sha || '')
+      : context.head_sha === expectedSha)
     && /^[a-f0-9]{40}$/.test(context.base_sha);
   if (env.DATABASE_PRESENT === 'false') return { ok: ok && !build && env.PGTAP_RESULT === 'success' && shards.length === 0, markdown: 'Database subject absent; pgTAP skipped by design.\n' };
   ok = ok && env.DATABASE_PRESENT === 'true' && env.PGTAP_RESULT === 'success'
-    && /^[a-f0-9]{40}$/.test(env.GITHUB_SHA || '')
+    && /^[a-f0-9]{40}$/.test(expectedSha || '')
     && matchesProvenance(build, buildJob) && build.shard === undefined
-    && build?.sha === env.GITHUB_SHA && build?.ok === true
+    && build?.sha === expectedSha && build?.ok === true
     && Number.isInteger(build?.migrations) && build.migrations > 0 && build.migrations === build.migrationTotal
     && build?.migrationFailed === 0 && build?.migrationNotRun === 0 && build?.lint?.ok === true;
   const rollbackStages = (Array.isArray(build?.stages) ? build.stages : [])
@@ -48,7 +76,7 @@ function databaseResult(build, shards, inventory, env = process.env, entries = [
     const key = `${index}/${PGTAP_SHARD_COUNT}`;
     const matches = shards.filter(row => row.shard === key);
     const shard = matches.length === 1 ? matches[0] : undefined;
-    const passed = matchesProvenance(shard, 'database-pgtap', String(index)) && shard?.sha === env.GITHUB_SHA && shard?.ok === true && shard?.failed === 0
+    const passed = matchesProvenance(shard, 'database-pgtap', String(index)) && shard?.sha === expectedSha && shard?.ok === true && shard?.failed === 0
       && shard?.migrations === build?.migrationTotal && shard?.migrationFailed === 0 && shard?.migrationNotRun === 0
       && Number.isInteger(shard?.run) && shard.run > 0 && shard.run === shard.passed
       && Array.isArray(shard.selected) && shard.run === shard.selected.length && Array.isArray(shard.notRun) && shard.notRun.length === 0;
@@ -117,7 +145,14 @@ function main() {
       const artifact = build ? 'backend-summary' : 'pgtap-summary-' + String(row?.shard).split('/')[0];
       // download-artifact flattens a single match. Multiple matches must preserve the producer directory.
       const flat = build && files.length === 1 && file === name;
-      if (!flat && file !== path.join(artifact + '-' + suffix, name)) {
+      const reused = isReusedDatabaseArtifact(file, {
+        artifact,
+        runId: process.env.GITHUB_RUN_ID,
+        currentAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+        allow: process.env.ALLOW_REUSED_DATABASE_ATTEMPT === 'true',
+        provenance: row?.provenance,
+      });
+      if (!flat && file !== path.join(artifact + '-' + suffix, name) && !reused) {
         errors.push(`Invalid report artifact: ${file}`);
         return undefined;
       }
@@ -153,4 +188,4 @@ function main() {
   if (!result.ok || errors.length) process.exitCode = 1;
 }
 if (require.main === module) main();
-module.exports = { artifactIds, databaseResult, PGTAP_SHARD_COUNT };
+module.exports = { artifactIds, databaseResult, isReusedDatabaseArtifact, PGTAP_SHARD_COUNT };

@@ -53,6 +53,43 @@ test("streams quoted multiline/escaped CSV fields correctly across byte boundari
     ["name", "note"], ["one", 'line1\nline2 with "quotes"'],
   ]);
 });
+
+test("parses a 10k-row CSV with progress callbacks while yielding", async () => {
+  const text = [
+    "id,value",
+    ...Array.from({ length: 9_999 }, (_, index) => `${index + 1},synthetic-${index + 1}`),
+  ].join("\n");
+  const progress: number[] = [];
+  const budget = 32 * 1024;
+  const matrix = await parseBoundedCsv(csv(text, 64 * 1024), {
+    yieldEveryBytes: budget,
+    onProgress: ({ bytesRead }) => progress.push(bytesRead),
+  });
+  expect(matrix).toHaveLength(10_000);
+  expect(progress.length).toBeGreaterThan(1);
+  expect(progress.at(-1)).toBe(text.length);
+  progress.forEach((value, index) => {
+    const delta = value - (progress[index - 1] ?? 0);
+    expect(delta).toBeGreaterThan(0);
+    expect(delta).toBeLessThanOrEqual(budget);
+  });
+});
+
+test("a queued cancellation interrupts CSV parsing between chunks", async () => {
+  const controller = new AbortController();
+  const progress: number[] = [];
+  const bytes = new TextEncoder().encode("id,name\n1,first\n2,second");
+  await expect(parseBoundedCsv(bytes.buffer, {
+    yieldEveryBytes: 8,
+    signal: controller.signal,
+    onProgress: ({ bytesRead }) => {
+      progress.push(bytesRead);
+      if (bytesRead === 8) queueMicrotask(() => controller.abort());
+    },
+  })).rejects.toMatchObject({ name: "AbortError" });
+  expect(progress).toEqual([8]);
+});
+
 test.each([
   ["rows", 'header\n' + 'value\n'.repeat(TABULAR_LIMITS.rows + 1)],
   ["columns", Array(TABULAR_LIMITS.columns + 1).fill('x').join(',')],

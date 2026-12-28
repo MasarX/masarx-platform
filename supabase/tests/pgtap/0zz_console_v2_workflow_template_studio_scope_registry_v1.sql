@@ -5,10 +5,14 @@ SELECT plan(7);
 SELECT set_config('request.jwt.claims', '{"role":"service_role"}', TRUE);
 SELECT set_config('request.jwt.claim.role', 'service_role', TRUE);
 
+-- All registry assertions use the same service read context and unchanged settings.
+CREATE TEMP TABLE template_registry ON COMMIT DROP AS
+SELECT public.ui_read_registry_v1() AS registry;
+
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.template_registry)->'resources') item
      WHERE item->>'key' = 'workflow_template_directory'
   ),
   'workflow_template_directory is registered for Console V2 template studio reads'
@@ -17,7 +21,7 @@ SELECT ok(
 SELECT is(
   (
     SELECT item->>'relation'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.template_registry)->'resources') item
      WHERE item->>'key' = 'workflow_template_directory'
      LIMIT 1
   ),
@@ -28,7 +32,7 @@ SELECT is(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item,
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.template_registry)->'resources') item,
            jsonb_array_elements(item->'filters') filter
      WHERE item->>'key' = 'workflow_templates'
        AND filter->>'key' = 'scope_id'
@@ -41,7 +45,7 @@ SELECT ok(
 SELECT ok(
   EXISTS (
     SELECT 1
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') item,
+      FROM jsonb_array_elements((SELECT registry FROM pg_temp.template_registry)->'resources') item,
            jsonb_array_elements(item->'filters') filter
      WHERE item->>'key' = 'workflow_template_directory'
        AND filter->>'key' = 'scope_id'

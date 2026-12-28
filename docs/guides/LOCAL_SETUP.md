@@ -2,6 +2,18 @@
 
 Use the Node.js version in the root [`.nvmrc`](../../.nvmrc) and run `npm ci --ignore-scripts` from the repository root. Use a disposable database and generated data for work that writes application state. Follow the [data safety and privacy rules](../../AGENTS.md#data-safety-and-privacy).
 
+## Shared dependencies across worktrees
+
+For linked worktrees on the same machine, prepare the lockfile-keyed dependency view with `npm run deps:shared`. The command hashes the exact root `package-lock.json` with SHA-256 and stores an install under `$XDG_CACHE_HOME/masarx-node-modules/<sha256>/<platform>-<arch>-abi<node-abi>` on Unix, or `%LOCALAPPDATA%\masarx-node-modules\...` on Windows. Set `MASARX_NODE_MODULES_STORE` to choose another user-owned store. The lockfile hash is the invalidation key. Native packages also include the platform, architecture, and Node ABI in the variant directory.
+
+The first preparation runs `npm ci --ignore-scripts --no-audit --no-fund` through the Infra `t3-test-slot --install` contract when that guard is available. The guard uses its install queue, default two install slots, a 1,800-second runtime limit, nice 19, and idle I/O priority. If `t3-test-slot` is unavailable, the command falls back to the same locked `npm ci` directly. A guard timeout or failed install remains an error. Run the locked `npm ci` manually after fixing the cause when the fallback is needed.
+
+Each checkout receives a read-only `node_modules` view. Package files use hardlinks to the store when the filesystem supports them, and read-only copies otherwise. Relative workspace links for `apps/*` and `packages/*` are recreated in the checkout so they never point at another worktree. On Unix, the store and its parents are created with user-only access. Files are mode `0444` or executable `0555`, and directories are `0555`. On Windows, the store lives under the current user cache profile and uses the profile ACL. Do not write, patch, or run an installer inside the shared tree. If a tool needs a writable dependency tree, remove the managed view with `rm -rf node_modules` after checking its marker, then use the regular local install fallback. Windows hosts that deny dependency symlinks must enable Developer Mode or use the regular `npm ci` fallback.
+
+To invalidate one entry, remove the managed checkout view and its matching store directory. The status command prints the exact location. For example, run `npm run deps:shared:status`, remove the reported `<store>/<sha256>/<variant>` directory, then run `npm run deps:shared` again. A changed lockfile automatically selects a new entry. Never remove a store while another install is running. If the command reports an unmanaged `node_modules`, leave it in place and either remove it yourself after checking its contents or use the regular `npm ci` fallback.
+
+Tool caches stay writable outside the dependency view. Jest uses `.cache/jest` locally or `RUNNER_TEMP`, Console V2 Vite uses `apps/console-v2/.cache/vite`, FieldOps Metro uses `apps/fieldops/.cache/metro` and its existing `.metro` runtime area, and the Metro launcher sets Babel's cache path to `apps/fieldops/.cache/babel.json`. CI may override these with its temporary cache directories.
+
 Run lint, format, and targeted tests before pushing; see [DELIVERY.md](../../DELIVERY.md#checks).
 
 Run the application you are changing from the repository root.

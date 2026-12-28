@@ -19,6 +19,7 @@ type ErrorStateProps = {
   className?: string;
   variant?: ErrorStateVariant;
   testId?: string;
+  locale?: string;
 };
 
 /**
@@ -33,8 +34,9 @@ export function ErrorState({
   className,
   variant = "page",
   testId,
+  locale,
 }: ErrorStateProps) {
-  const t = createUiTranslator("ui.feedback.error");
+  const t = createUiTranslator("ui.feedback.error", { locale });
   const detail = error
     ? formatUiError(error, t("detailsFallback"))
     : null;
@@ -81,6 +83,8 @@ export function ErrorState({
         description={description ?? t("description")}
         variant={variant}
         action={action}
+        role="alert"
+        state="error"
       />
       {detail ? (
         <div className="space-y-2">

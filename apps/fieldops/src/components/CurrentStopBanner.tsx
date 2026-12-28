@@ -198,7 +198,7 @@ function buildStyles(tokens: ThemeTokens) {
     textColumn: {
       flex: 1,
       flexDirection: "column",
-      marginRight: tokens.spacing.sm,
+      marginEnd: tokens.spacing.sm,
     },
     headerRow: {
       flexDirection: "row",
@@ -209,7 +209,7 @@ function buildStyles(tokens: ThemeTokens) {
       fontSize: tokens.font.scale.sm,
       fontWeight: "800",
       color: tokens.color.accent,
-      marginRight: tokens.spacing.sm,
+      marginEnd: tokens.spacing.sm,
       fontFamily: tokens.font.sans,
     },
     statusChip: {

@@ -52,7 +52,7 @@ export function useTableSelection({
   const allSelected =
     selectionEnabled &&
     rowIds.length > 0 &&
-    rowIds.every((id) => selectedIds.has(id));
+    selectedIdList.length === rowIds.length;
 
   React.useEffect(() => {
     if (!selectionEnabled) return;

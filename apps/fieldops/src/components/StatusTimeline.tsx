@@ -135,7 +135,7 @@ export function buildStatusTimelineStyles(tokens: ThemeTokens) {
       // Half the label fontSize.lg (16) minus half the dot diameter keeps
       // the dot centered on the cap-height of the label.
       paddingTop: 4,
-      marginRight: tokens.spacing.md,
+      marginEnd: tokens.spacing.md,
     },
     // Horizontal mode: dot sits on its own row, connector extends to the
     // right. Label stacks below.

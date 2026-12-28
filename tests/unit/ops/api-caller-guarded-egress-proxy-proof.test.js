@@ -427,7 +427,7 @@ describe('API caller guarded egress proxy proof', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
-  }, 20_000);
+  });
 
   test('starts the response timeout after the proxy records CONNECT', async () => {
     jest.useFakeTimers();

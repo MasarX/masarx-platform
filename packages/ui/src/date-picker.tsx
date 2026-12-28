@@ -90,7 +90,7 @@ export function DatePicker({
           aria-haspopup="dialog"
           className={cn(
             formFieldClasses,
-            "text-left",
+            "text-start",
             !displayValue && "text-ui-muted",
             className
           )}

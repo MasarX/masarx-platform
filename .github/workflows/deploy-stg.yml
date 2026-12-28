@@ -1,8 +1,16 @@
 name: Deploy staging
 
 'on':
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc.[1-9]', 'v[0-9]+.[0-9]+.[0-9]+-rc.[1-9][0-9]+']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full SHA for the selected main commit
+        type: string
+        required: true
+      artifact_sha256:
+        description: SHA-256 digest of the immutable main-train source artifact
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -10,7 +18,6 @@ permissions:
 concurrency:
   group: deploy-stg
   cancel-in-progress: false
-  queue: max
 
 env:
   NPM_CONFIG_IGNORE_SCRIPTS: 'true'
@@ -24,6 +31,7 @@ jobs:
       deployment: false
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
       deployments: write
@@ -32,6 +40,9 @@ jobs:
       target: ${{ steps.target.outputs.binding }}
       receipt: ${{ steps.receipt.outputs.id }}
       baseline: ${{ steps.baseline.outputs.sha }}
+      artifact_run_id: ${{ steps.artifact_run.outputs.run }}
+      artifact_name: ${{ steps.artifact_verify.outputs.name }}
+      artifact_sha256: ${{ steps.artifact_verify.outputs.sha256 }}
     env: &stg-db-env
       DEPLOY_ENV: stg
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
@@ -41,7 +52,7 @@ jobs:
       - &stg-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the release tag and required CI check
@@ -49,7 +60,74 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_ONLY: 'true'
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: bash scripts/deploy/verify-release-tag.sh
+      - name: Resolve the successful main train for the admitted commit
+        id: artifact_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          candidate="$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA&per_page=100" \
+            | jq -er --arg sha "$RELEASE_SHA" '
+              [.[].workflow_runs[]
+                | select(.head_sha == $sha)
+                | select(.event == "push" or .event == "workflow_dispatch")
+                | select(.status == "completed" and .conclusion == "success")
+                | select((.id | tostring | test("^[1-9][0-9]*$")) and (.run_attempt | tostring | test("^[1-9][0-9]*$")))]
+              | max_by(.run_number)
+              | [.id, .run_attempt] | @tsv')"
+          IFS=$'\t' read -r run attempt <<< "$candidate"
+          printf 'run=%s\nattempt=%s\n' "$run" "$attempt" >> "$GITHUB_OUTPUT"
+      - name: Download the admitted immutable release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node24)
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.artifact_run.outputs.run }}
+          name: release-${{ steps.verify.outputs.sha }}
+          path: ${{ runner.temp }}/release-artifact
+          digest-mismatch: error
+      - name: Verify the admitted artifact manifest, digest, and provenance
+        id: artifact_verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.verify.outputs.sha }}
+          EXPECTED_ARTIFACT_SHA256: ${{ inputs.artifact_sha256 }}
+          ATTESTED_RUNNER_ENVIRONMENT: github-hosted
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-artifact"
+          test -s release-manifest.json
+          test -s build-manifest.json
+          test -s source.tar.gz
+          test -s SHA256SUMS
+          digest="$(sha256sum source.tar.gz | cut -d' ' -f1)"
+          [[ "$EXPECTED_ARTIFACT_SHA256" =~ ^[a-f0-9]{64}$ && "$digest" == "$EXPECTED_ARTIFACT_SHA256" ]]
+          sha256sum --check --strict --status SHA256SUMS
+          grep -Fxq "$digest  source.tar.gz" SHA256SUMS
+          jq -e --arg sha "$RELEASE_SHA" --arg digest "$digest" \
+            '.schema == 1 and .commit == $sha and .artifact == "source.tar.gz" and .artifact_sha256 == $digest and ((.build_run_id | type) == "number") and (.build_run_id > 0) and ((.build_run_attempt | type) == "number") and (.build_run_attempt > 0) and
+             (.images | type == "object" and length > 0 and all(.[]; (.digest | test("^sha256:[a-f0-9]{64}$")))) and
+             (.mobile_aab.archive == "builds/fieldops.aab" and (.mobile_aab.sha256 | test("^[a-f0-9]{64}$")))' \
+            release-manifest.json >/dev/null
+          verify_attested_subject() {
+            local subject="$1"
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+              --signer-digest "$RELEASE_SHA" --source-digest "$RELEASE_SHA" \
+              --source-ref "refs/heads/main" --format json \
+              | jq -e --arg runner "$ATTESTED_RUNNER_ENVIRONMENT" \
+                'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == $runner)' >/dev/null
+          }
+          subjects=(source.tar.gz release-manifest.json build-manifest.json images-manifest.json
+            builds/console.tar.gz builds/portal.tar.gz builds/console-v2.tar.gz builds/landing.tar.gz builds/edge.tar.gz builds/fieldops.aab)
+          for subject in "${subjects[@]}"; do
+            test -s "$subject"
+            verify_attested_subject "$subject"
+          done
+          printf 'name=release-%s\nsha256=%s\n' "$RELEASE_SHA" "$digest" >> "$GITHUB_OUTPUT"
       - name: Guard staging database history
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,6 +139,7 @@ jobs:
       - name: Bind the configured staging project
         id: target
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/deploy/stg-database.cjs bind
       - &stg-install-cli
@@ -72,6 +151,7 @@ jobs:
         run: bash scripts/deploy/stg-database.sh previous
       - name: Validate the linked migration inputs before reset
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
@@ -81,6 +161,7 @@ jobs:
       - name: Check empty Storage and record the cleanup obligation
         id: receipt
         env:
+          EXPECTED_SHA: ${{ steps.verify.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           STG_DATABASE_BINDING: ${{ steps.target.outputs.binding }}
@@ -108,12 +189,14 @@ jobs:
           bash scripts/deploy/stg-database.sh previous
       - name: Link the migration inputs to the admitted target
         env: &admitted-db
+          EXPECTED_SHA: ${{ needs.admit.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
         run: bash scripts/deploy/stg-database.sh prepare
       - name: Reset staging to an empty database
         env: &cleanup-db
+          EXPECTED_SHA: ${{ needs.admit.outputs.sha }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           STG_DATABASE_BINDING: ${{ needs.admit.outputs.target }}
@@ -128,6 +211,7 @@ jobs:
     needs: [admit, reset]
     permissions:
       actions: read
+      attestations: read
       checks: read
       contents: read
     # The shared database job requires ingress redaction before publication.
@@ -137,9 +221,12 @@ jobs:
       mode: deploy
       expected_sha: ${{ needs.admit.outputs.sha }}
       stg_database_binding: ${{ needs.admit.outputs.target }}
+      artifact_run_id: ${{ needs.admit.outputs.artifact_run_id }}
+      artifact_name: ${{ needs.admit.outputs.artifact_name }}
+      artifact_sha256: ${{ needs.admit.outputs.artifact_sha256 }}
 
   qualify-landing:
-    needs: deploy
+    needs: [admit, deploy]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -162,12 +249,18 @@ jobs:
         with:
           subject-checksums: release/SHA256SUMS
       - name: Record the qualified Landing archive
+        env:
+          RELEASE_SHA: ${{ needs.admit.outputs.sha }}
         run: |
-          printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Landing %s (%s), run %s attempt %s\n\n' "$GITHUB_REF_NAME" "${RELEASE_SHA:-$GITHUB_SHA}" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
 
   backup-restore:
     needs: [admit, qualify-landing]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     uses: ./.github/workflows/stg-backup.yml
     with:
       expected_sha: ${{ needs.admit.outputs.sha }}

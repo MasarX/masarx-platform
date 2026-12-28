@@ -226,6 +226,7 @@ describe('Next.js Console route inventory', () => {
     '/auth/callback': 'Exchanges the code for the Next.js Console session.',
     '/auth/invite-confirm': 'Confirms invites against the Next.js Console session.',
     '/auth/sign-out': 'Clears the Next.js Console session.',
+    '/healthz': 'Serves the Next.js Console readiness probe directly on the issuing host.',
   };
 
   it.each(pages)('maps %s to an existing V2 route on both hosts', (file) => {

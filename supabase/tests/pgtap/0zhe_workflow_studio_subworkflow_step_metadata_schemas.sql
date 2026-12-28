@@ -14,6 +14,7 @@ DECLARE
   v_org UUID := gen_random_uuid();
   v_client UUID := gen_random_uuid();
   v_user UUID := gen_random_uuid();
+  v_registry JSONB;
   v_result JSONB;
 BEGIN
   EXECUTE 'SET LOCAL ROLE postgres';
@@ -63,10 +64,12 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
 
+  v_registry := public.ui_read_registry_v1();
+
   RETURN NEXT is(
     COALESCE((
       SELECT value->>'relation'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements(v_registry->'resources') AS value
       WHERE value->>'key' = 'schema_registry'
       LIMIT 1
     ), ''),
@@ -77,7 +80,7 @@ BEGIN
   RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,client}'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements(v_registry->'resources') AS value
       WHERE value->>'key' = 'schema_registry'
       LIMIT 1
     ), ''),
@@ -88,7 +91,7 @@ BEGIN
   RETURN NEXT is(
     COALESCE((
       SELECT value->>'write_relation'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements(v_registry->'resources') AS value
       WHERE value->>'key' = 'schema_registry'
       LIMIT 1
     ), ''),
@@ -99,7 +102,7 @@ BEGIN
   RETURN NEXT is(
     COALESCE((
       SELECT value#>>'{scope_columns,sender}'
-      FROM jsonb_array_elements(public.ui_read_registry_v1()->'resources') AS value
+      FROM jsonb_array_elements(v_registry->'resources') AS value
       WHERE value->>'key' = 'schema_registry'
       LIMIT 1
     ), ''),

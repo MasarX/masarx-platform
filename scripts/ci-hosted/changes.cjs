@@ -61,12 +61,19 @@ function changedPaths(base, read = execFileSync) {
 
 const CONSOLE_V2_NON_IMPORT_TRIGGER_RE = /^(?:supabase\/)|^docs\/marketing\/landing-v2\/app\.css$/;
 const CONSOLE_V2_DIRECT_TRIGGER_RE = /^apps\/console-v2\//;
+const DATABASE_PR_TRIGGER_RE = /^supabase\/(?:migrations|functions)\//;
+
+function selectDatabase(files, event = 'pull_request') {
+  if (!files || event !== 'pull_request') return true;
+  return files.some(file => DATABASE_PR_TRIGGER_RE.test(file));
+}
 
 function selectWithTia(files, event = 'pull_request', options = {}) {
   const gatesSelected = {
     ...select(files, event),
     console_v2_vitest: selectConsoleV2Vitest(files, event),
     console_v2_visual: selectConsoleV2Visual(files, event),
+    database: selectDatabase(files, event),
   };
   if (options.computeTia === false || (!gatesSelected.unit && !gatesSelected.ui)) {
     return {
@@ -117,4 +124,4 @@ if (require.main === module) {
     console.log(`${gate}=${enabled}`);
   }
 }
-module.exports = { changedPaths, select, selectConsoleV2Visual, selectConsoleV2Vitest, selectWithTia };
+module.exports = { changedPaths, select, selectConsoleV2Visual, selectConsoleV2Vitest, selectDatabase, selectWithTia };

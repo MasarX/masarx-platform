@@ -357,7 +357,9 @@ describe('public CI workflow contract', () => {
     expect(workflow.on.pull_request.types).not.toContain('labeled');
     expect(Object.keys(workflow.on)).toEqual(['pull_request', 'workflow_call', 'workflow_dispatch']);
     expect(workflow.on.push).toBeUndefined();
-    expect(workflow.on.workflow_call).toBeNull();
+    expect(workflow.on.workflow_call).toEqual({ inputs: {
+      expected_sha: { description: 'Commit SHA to test when called by the nightly suite', type: 'string', required: false },
+    } });
     expect(workflow.on.workflow_dispatch).toBeDefined();
     expect(workflow.permissions).toEqual({ contents: 'read' });
   });
@@ -684,15 +686,15 @@ unzip() { printf 'unpacked\n'; }
     const nightlyCounts = Object.fromEntries(workflowEvents(nightly.on)
       .map(event => [event, peakHostedJobs(nightly.jobs, event, readCalledWorkflow)]));
     // Full CI runs one policy pin (#2659) before its dependents. Without it the graph keeps the 22-job bound,
-    // and with it peak concurrency is unchanged.
-    expect(ciCounts).toEqual({ pull_request: 6, schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
+    // and with it peak concurrency is unchanged. PRs run 6 light jobs plus 7 conditional DB/pgTAP jobs when DB paths change.
+    expect(ciCounts).toEqual({ pull_request: 13, schedule: 23, workflow_call: 23, workflow_dispatch: 23 });
     const { 'policy-base': pin, ...unpinnedJobs } = workflow.jobs;
     expect(pin.needs).toBeUndefined();
     const withoutPin = Object.fromEntries(Object.entries(unpinnedJobs).map(([id, job]) => [id,
       { ...job, needs: job.needs && [].concat(job.needs).filter(need => need !== 'policy-base') }]));
     const unpinnedCounts = Object.fromEntries(Object.keys(ciCounts)
       .map(event => [event, countHostedJobs(withoutPin, event, readCalledWorkflow)]));
-    expect(unpinnedCounts).toEqual({ pull_request: 6, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
+    expect(unpinnedCounts).toEqual({ pull_request: 13, schedule: 22, workflow_call: 22, workflow_dispatch: 22 });
     for (const event of Object.keys(ciCounts)) {
       expect(peakHostedJobs(workflow.jobs, event, readCalledWorkflow)).toBe(peakHostedJobs(withoutPin, event, readCalledWorkflow));
     }
@@ -706,6 +708,12 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.jobs.ui.env.FULL_CI).toBe(fullEvent);
     expect(workflow.jobs.ui.steps.find(step => step.id === 'chromium').if)
       .toBe("${{ !cancelled() && steps.self_gate.outputs.ui != 'false' && steps.install.outcome == 'success' && env.FULL_CI == 'true' }}");
+  });
+
+  test('binds database evidence to the actual pull request rerun attempt', () => {
+    const evidence = workflow.jobs['ci-gate'].steps.find(step => step.id === 'evidence');
+    expect(evidence.run).toContain("process.env.DATABASE_REQUESTED !== 'true' ? '1' : attempt");
+    expect(evidence.run).toContain('Database evidence is produced on every affected PR rerun');
   });
 
   test('selects only database replay, pgTAP and the diagnostic gate on a pgTAP dispatch', () => {
@@ -737,6 +745,10 @@ unzip() { printf 'unpacked\n'; }
       expect({ event, inputs, jobs: jobs.sort(), gateName })
         .toEqual({ event, inputs, jobs: [...expected].sort(), gateName: expectedGate });
     }
+    expect(successfulJobGraph('pull_request', {}, false, true)).toEqual({
+      jobs: ['database-build', 'database-pgtap', 'append-only', 'unit', 'ui', 'console-v2-visual', 'ci-gate'],
+      gateName: 'ci-gate',
+    });
     expect(successfulJobGraph('pull_request', {}, true)).toEqual({ jobs: ['ci-gate'], gateName: 'ci-gate' });
     for (const job of Object.values(workflow.jobs)) {
       for (const step of job.steps ?? []) {
@@ -750,7 +762,9 @@ unzip() { printf 'unpacked\n'; }
     const appendOnly = jobs['append-only'];
     const guard = appendOnly.steps.find(step => step.name === 'Migrations are append-only');
     expect(appendOnly.needs).toEqual(['policy-base']);
-    expect(appendOnly.steps[0].with).toEqual({ 'persist-credentials': false, 'fetch-depth': 2 });
+    expect(appendOnly.steps[0].with).toEqual({
+      ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false, 'fetch-depth': 2,
+    });
     expect(guard.if).toBeUndefined();
     expect(guard.run).toContain("base=$(git rev-parse --verify 'HEAD^1^{commit}')");
     expect(guard.run).toContain('node "$RUNNER_TEMP/guards/scripts/ci-hosted/base-guard.cjs" migrations.cjs "$base"');
@@ -769,12 +783,13 @@ unzip() { printf 'unpacked\n'; }
       expect(result.status).toBe(7);
     }
 
-    function selected(job, event, { action, draft = false, replay = false, replayResult = 'skipped', cancelled = false } = {}) {
-      const expression = job.if.slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
+    function selected(job, event, { action, draft = false, replay = false, replayResult = 'skipped', cancelled = false, database = false } = {}) {
+      const expression = job.if.trim().slice(3, -2).replace(/needs\.([\w-]+)/g, "needs['$1']");
       return runInNewContext(expression, {
         github: { event_name: event, event: { action, pull_request: { draft } } },
         inputs: { reuse_database_replay: replay },
         needs: {
+          'append-only': { result: 'success', outputs: { database: String(database) } },
           'database-replay-build': { result: replayResult },
         },
         cancelled: () => cancelled,
@@ -790,6 +805,10 @@ unzip() { printf 'unpacked\n'; }
       for (const action of publicCiPrTypes) {
         expect(selected(job, 'pull_request', { action })).toBe(!fullJobs.includes(name));
         expect(selected(job, 'pull_request', { action, draft: true })).toBe(false);
+        if (['database-build', 'database-pgtap'].includes(name)) {
+          expect(selected(job, 'pull_request', { action, database: true })).toBe(true);
+          expect(selected(job, 'pull_request', { action, draft: true, database: true })).toBe(false);
+        }
       }
     }
     expect(selected(jobs['database-build'], 'workflow_dispatch', { replay: true })).toBe(false);
@@ -893,6 +912,12 @@ unzip() { printf 'unpacked\n'; }
   function checkoutSource(step) {
     const { ref, repository, path } = step.with ?? {};
     return { ref, repository, path, if: step.if };
+  }
+
+  function defaultCheckoutSource(step) {
+    const source = checkoutSource(step);
+    if (source.ref === '${{ inputs.expected_sha || github.sha }}') source.ref = undefined;
+    return source;
   }
 
   test.each([
@@ -1012,7 +1037,7 @@ unzip() { printf 'unpacked\n'; }
       },
       // Only test inventory comes from the tested tree, in a separate checkout.
       'public-ci.yml/ci-gate/database-checkout': {
-        ref: '${{ github.sha }}',
+        ref: '${{ inputs.expected_sha || github.sha }}',
         path: 'tested',
         if: databaseCheckoutCondition,
       },
@@ -1057,7 +1082,7 @@ unzip() { printf 'unpacked\n'; }
               expect(checkouts[location]).toBeUndefined();
               checkouts[location] = checkoutSource(step);
             } else {
-              expect({ location, source: checkoutSource(step), onlyNamedCheckouts })
+              expect({ location, source: defaultCheckoutSource(step), onlyNamedCheckouts })
                 .toEqual({ location, source: {}, onlyNamedCheckouts: false });
               onlyNamedCheckouts = true;
             }
@@ -1119,7 +1144,7 @@ unzip() { printf 'unpacked\n'; }
     // These inline commands need no repository files before checkout.
     expect(beforeCheckout.sort()).toEqual([
       'public-ci.yml/ci-gate/Require complete Ui Jest shard results',
-      'public-ci.yml/ci-gate/Require the complete producer set',
+      'public-ci.yml/ci-gate/complete_producers',
       'public-ci.yml/ci-gate/evidence',
       'public-ci.yml/ci-gate/verdict-base',
       'public-ci.yml/database-build/Record database job start',
@@ -1206,7 +1231,7 @@ unzip() { printf 'unpacked\n'; }
     expect(workflow.on.workflow_dispatch.inputs.reuse_database_replay).toMatchObject({ type: 'boolean', default: false });
     expect(workflow.on.workflow_call?.inputs?.reuse_database_replay).toBeUndefined();
     expect(workflow.env.DATABASE_REPLAY_REQUESTED).toBe(replayEvent);
-    expect(coldBuild.if).toBe(coldBuildEvent);
+    expect(coldBuild.if.trim()).toBe(coldBuildEvent);
     expect(build.if).toBe(replayEvent);
     expect(build.steps).toEqual(coldBuild.steps);
     expect(build.steps[0]).toEqual({
@@ -1214,13 +1239,15 @@ unzip() { printf 'unpacked\n'; }
       run: 'echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"',
     });
     expect(build.steps[1].uses).toMatch(checkout);
-    expect(checkoutSource(build.steps[1])).toEqual({});
-    expect(shards.if).toBe(shardEvent);
+    expect(checkoutSource(build.steps[1])).toEqual({
+      ref: '${{ inputs.expected_sha || github.sha }}', repository: undefined, path: undefined, if: undefined,
+    });
+    expect(shards.if.trim()).toBe(shardEvent);
     expect(PGTAP_SHARD_COUNT).toBe(6);
     expect(shards.strategy.matrix.shard).toEqual(Array.from({ length: PGTAP_SHARD_COUNT }, (_, index) => index + 1));
     expect(shards.strategy['fail-fast']).toBe(false);
     expect(shards.env.PGTAP_SHARD).toBe('${{ matrix.shard }}/${{ strategy.job-total }}');
-    expect(shards.needs).toEqual(['database-replay-build', 'policy-base']);
+    expect(shards.needs).toEqual(['database-replay-build', 'policy-base', 'append-only']);
     for (const job of [coldBuild, build, shards]) {
       expect(job['timeout-minutes']).toBe(20);
       expect(job.steps.find(step => step.id === 'subject').run).toBe('node scripts/ci-hosted/tasks.cjs detect database');

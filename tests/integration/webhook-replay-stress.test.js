@@ -15,7 +15,7 @@ const pool = new Pool({ connectionString: DATABASE_URL });
 // eslint-disable-next-line no-restricted-syntax -- Implement the delay used by bounded replay readback.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REQUEST_TIMEOUT_MS = 15000;
-const WARMUP_REQUEST_TIMEOUT_MS = 60000;
+const WARMUP_REQUEST_TIMEOUT_MS = 50000;
 
 function requireEdgeWebhookDbJwt() {
   if (!WEBHOOK_DB_JWT) {
@@ -220,7 +220,7 @@ describe('Webhook replay stress (basic source)', () => {
       WARMUP_REQUEST_TIMEOUT_MS,
     );
     expectWebhookStatus(warmup, resolveExpectedStatus(basicContract));
-  }, WARMUP_REQUEST_TIMEOUT_MS + 5000);
+  }, 60000);
   afterAll(async () => { await pool.end(); });
 
   test('five rapid duplicates replay the original response', async () => {

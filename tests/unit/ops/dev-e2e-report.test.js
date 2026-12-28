@@ -51,13 +51,12 @@ test.each([
   }
 });
 
-test('DEV browser report is non-blocking and depends on both deploy jobs on main', () => {
-  expect(workflow.on.push).toBeUndefined();
+test('DEV browser report fails closed and depends on both deploy jobs on main', () => {
   expect(job.needs).toEqual(['console', 'portal']);
-  expect(job['continue-on-error']).toBe(true);
+  expect(job['continue-on-error']).toBeUndefined();
   expect(job.if).toBe("success() && inputs.environment == 'dev' && github.ref == 'refs/heads/main'");
   expect(job.steps[0].with).toMatchObject({
-    ref: '${{ github.sha }}',
+    ref: '${{ inputs.expected_sha || github.sha }}',
     'persist-credentials': false,
   });
   expect(workflow.jobs.summary.needs).not.toContain('e2e-report');
@@ -67,7 +66,7 @@ test('DEV browser report uses a separate queue and reads only the deploy outputs
   expect(job.environment).toEqual({ name: 'dev', deployment: false });
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(job.permissions).toBeUndefined();
-  expect(job.concurrency).toEqual({ group: 'dev-e2e-report', queue: 'max', 'cancel-in-progress': false });
+  expect(job.concurrency).toEqual({ group: 'dev-e2e-report', 'cancel-in-progress': false });
   const otherJobs = Object.values(workflow.jobs).filter(candidate => candidate !== job);
   expect(otherJobs.map(candidate => candidate.concurrency?.group)).not.toContain(job.concurrency.group);
   const origins = {
@@ -493,7 +492,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
     ], {
       env,
       stdio: 'ignore',
-      timeout: 20_000,
+      timeout: 9_000,
     });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
@@ -514,7 +513,7 @@ test('the pinned Playwright worker reports known errors without forwarding priva
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 test('normalizes fixed categories without exposing unknown error text', () => {
   const { describeCase } = require('../../../scripts/ci-hosted/signed-in-journeys.cjs');

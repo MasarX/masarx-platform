@@ -32,7 +32,21 @@ if ! suites="$("${gh_cli[@]}" api --paginate --slurp \
   exit 1
 fi
 
-if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "$tier3_suites" '
+# The main delivery train is the admitted producer for continuous promotion.
+# Keep the query optional for repositories that have not adopted that workflow.
+main_suites='[]'
+if main_suites="$(${gh_cli[@]} api --paginate --slurp \
+  "repos/$repo/actions/workflows/main.yml/runs?head_sha=$sha&per_page=100" \
+  | jq -c --arg sha "$sha" '[.[].workflow_runs[]
+    | select(.head_sha == $sha and (.check_suite_id | type == "number"))
+    | select((.event | IN("push", "workflow_dispatch")) and .head_branch == "main")
+    | .check_suite_id]')"; then
+  :
+else
+  main_suites='[]'
+fi
+
+if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "$tier3_suites" --argjson main_suites "$main_suites" '
   def evidence($names; $suites):
     .[].check_runs[]
     | select((.name as $name | $names | index($name)) != null
@@ -42,9 +56,14 @@ if ! jq -se --arg sha "$sha" --argjson suites "$suites" --argjson tier3_suites "
   # Nightly check suites belong to the caller. nightly-gate requires the reusable CI, extended tests and code-scanning-gate.
   [ .[1] | evidence(["nightly-gate", "tier3 / nightly-gate"]; $tier3_suites) ] as $tier3
   | [ .[1] | evidence(["code-scanning-gate", "tier3 / code-scanning-gate"]; $tier3_suites) ] as $scan
-  | ([ .[0] | evidence(["ci-gate"]; $suites) ] + $tier3 | latest_passed)
+  | [ .[1] | evidence(["nightly-gate", "Main delivery train / nightly-gate", "tier3 / nightly-gate",
+      "Full integration, pgTAP, browser, and mobile verification / nightly-gate"]; $main_suites) ] as $main_nightly
+  | $main_nightly as $main
+  | ([ .[0] | evidence(["ci-gate"]; $suites) ] + $tier3 + $main | latest_passed)
     and ($tier3 | length == 0 or latest_passed)
     and ($scan | length == 0 or latest_passed)
+    and (($main_suites | length) == 0 or (($main_nightly | length) > 0)
+      and ($main_nightly | latest_passed))
 ' <<< "$checks"$'\n'"$tier3_checks" > /dev/null; then
   printf '%s\n' 'Release requires a successful ci-gate or nightly-gate from the latest qualifying check on the exact SHA, and a successful latest Tier 3 nightly-gate and code-scanning-gate when present.' >&2
   exit 1

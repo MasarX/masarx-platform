@@ -493,7 +493,7 @@ export function ResourceTableClient({
 
   if (hybridEnabled && isError && !queryData) {
     return (
-      <div role="alert">
+      <div>
         <ErrorState
           error={error}
           variant="inline"

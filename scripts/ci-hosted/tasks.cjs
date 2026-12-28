@@ -38,10 +38,10 @@ function visualPreflight() {
 function visualDockerArgs(script, args, { cwd = root, env = process.env, uid = process.getuid?.(), gid = process.getgid?.() } = {}) {
   // A linked worktree may point node_modules at another checkout's install, whose workspace packages
   // link back into that checkout. Mount that checkout read-only at its own path so the links resolve.
-  // node_modules stays writable because Vite bundles its config into node_modules/.vite-temp.
+  // Dependency trees are read-only. Vite and other tool caches stay under the worktree's .cache directory.
   const modules = fs.realpathSync(path.join(cwd, 'node_modules'));
   const shared = path.dirname(modules) === fs.realpathSync(cwd) ? []
-    : ['--volume', `${path.dirname(modules)}:${path.dirname(modules)}:ro`, '--volume', `${modules}:${modules}`];
+    : ['--volume', `${path.dirname(modules)}:${path.dirname(modules)}:ro`, '--volume', `${modules}:${modules}:ro`];
   // The checkout mounts at its host path, so the nightly report and outcome paths under it resolve unchanged.
   const forwarded = ['CI', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'NIGHTLY_BROWSER_SUITE', 'NIGHTLY_OUTCOMES_FILE']
     .filter(name => env[name] !== undefined);

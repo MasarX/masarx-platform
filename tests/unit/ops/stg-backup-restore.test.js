@@ -65,14 +65,23 @@ test('uploads only the encrypted archive after a successful rehearsal called by 
   expect(workflow.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
   const job = workflow.jobs['backup-restore'];
   expect(job.environment).toEqual({ name: 'stg', deployment: false });
-  expect(job.if).toBe("github.ref_type == 'tag'");
+  expect(job.env).toEqual({ DEPLOY_ENV: 'stg' });
+  expect(job.if).toBe("github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')");
   expect(workflow.on.workflow_call.inputs).toEqual({
     expected_sha: { type: 'string', required: true },
     stg_database_binding: { type: 'string', required: true },
   });
-  expect(job.steps.at(-5).run).toBe('node scripts/deploy/apply-guard.cjs release-ref');
+  expect(job.steps.at(-6)).toMatchObject({
+    if: "github.ref_type == 'tag'",
+    run: 'node scripts/deploy/apply-guard.cjs release-ref',
+  });
+  expect(job.steps.at(-5)).toMatchObject({
+    if: "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
+    env: { DEPLOY_ENV: 'stg' },
+    run: 'node scripts/deploy/apply-guard.cjs',
+  });
   expect(job.steps.at(-4)).toMatchObject({
-    env: { STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
+    env: { EXPECTED_SHA: '${{ inputs.expected_sha }}', STG_DATABASE_BINDING: '${{ inputs.stg_database_binding }}' },
     run: 'node scripts/deploy/stg-database.cjs verify',
   });
   expect(job.steps.at(-3).run).toBe(`bash ${script}`);
@@ -113,7 +122,10 @@ test.each([true, false])('validates the annotated candidate before backup with m
   }
 });
 
-function runRestoreRehearsalCase(failStage, failure, host = poolerHost, legacyDump = 'false') {
+function runRestoreRehearsalCase(
+  failStage, failure, host = poolerHost, legacyDump = 'false',
+  { ref = 'refs/tags/v0.1.0-rc.1', event = 'push' } = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'stg-rehearsal-'));
   const summary = join(directory, 'summary');
   const archive = join(directory, 'stg-backup.tar.gpg');
@@ -130,8 +142,10 @@ function runRestoreRehearsalCase(failStage, failure, host = poolerHost, legacyDu
         GNUPGHOME: gpgHome,
         RUNNER_TEMP: directory,
         GITHUB_STEP_SUMMARY: summary,
-        GITHUB_REF: 'refs/tags/v0.1.0-rc.1',
+        GITHUB_REF: ref,
+        GITHUB_EVENT_NAME: event,
         GITHUB_SHA: 'a'.repeat(40),
+        EXPECTED_SHA: 'a'.repeat(40),
         GITHUB_RUN_ATTEMPT: '1',
         DEPLOY_TARGET_ENV: 'stg',
         SUPABASE_PROJECT_REF: 'a'.repeat(20),
@@ -181,4 +195,10 @@ test.each([
 
 test('runs the isolated synthetic restore for a legacy pg_net dump', () => {
   runRestoreRehearsalCase('', undefined, poolerHost, 'true');
+});
+
+test('runs the isolated synthetic restore for a manual main staging dispatch', () => {
+  runRestoreRehearsalCase('', undefined, poolerHost, 'false', {
+    ref: 'refs/heads/main', event: 'workflow_dispatch',
+  });
 });

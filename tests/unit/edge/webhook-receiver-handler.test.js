@@ -876,4 +876,105 @@ describe('webhook full entrypoint canonical identity', () => {
     expect(response.status).toBe(status);
     expect(app.calls).toEqual([]);
   });
+
+  test('post-intake dispatch lookup aborts at WEBHOOK_RPC_TIMEOUT_MS and still signals reserved inline wake', async () => {
+    const app = loadHandler({
+      env: { WEBHOOK_RPC_TIMEOUT_MS: '25' },
+      fetchImpl: (target, _call, options) => {
+        if (target.pathname === '/rest/v1/rpc/workflow_intake_webhook') {
+          return new Response(JSON.stringify({
+            status: 202,
+            webhook_id: INBOX_ID,
+            body: { status: 'accepted' },
+          }), {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'x-masarx-inline-outbound-wake': '1',
+            },
+          });
+        }
+        if (target.pathname === '/rest/v1/rpc/get_webhook_edge_dispatch_jobs') {
+          expect(options.signal).toBeInstanceOf(AbortSignal);
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted', 'AbortError'));
+            }, { once: true });
+          });
+        }
+        if (target.pathname === inlineWake) {
+          return new Response(null, { status: 202 });
+        }
+        throw new Error('Unexpected request: ' + target.pathname);
+      },
+    });
+
+    const response = await app.handler(request());
+    await app.drain();
+
+    expect(response.status).toBe(202);
+    expect(app.calls.map(call => new URL(call.url).pathname)).toEqual([
+      '/rest/v1/rpc/workflow_intake_webhook',
+      '/rest/v1/rpc/get_webhook_edge_dispatch_jobs',
+      inlineWake,
+    ]);
+    expectInlineWake(app.calls[2]);
+  });
+
+  test('post-intake api-caller dispatch sets redirect=error, finite AbortSignal, and isolates job timeouts', async () => {
+    const firstJobId = '55555555-5555-4555-8555-555555555555';
+    const secondJobId = '66666666-6666-4666-8666-666666666666';
+    const app = loadHandler({
+      fetchImpl: (target, call) => {
+        if (target.pathname === '/rest/v1/rpc/workflow_intake_webhook') {
+          return new Response(JSON.stringify({
+            status: 202,
+            webhook_id: INBOX_ID,
+            body: { status: 'accepted' },
+          }), {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'x-masarx-inline-outbound-wake': '1',
+            },
+          });
+        }
+        if (target.pathname === '/rest/v1/rpc/get_webhook_edge_dispatch_jobs') {
+          return new Response(JSON.stringify([
+            { job_id: firstJobId, timeout_seconds: -5 },
+            { job_id: secondJobId, timeout_seconds: 9999 },
+          ]), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (target.pathname === '/functions/v1/api-caller') {
+          if (call.body.job_id === firstJobId) {
+            return Promise.reject(new DOMException('The operation timed out', 'TimeoutError'));
+          }
+          return new Response(JSON.stringify({ success: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (target.pathname === inlineWake) {
+          return new Response(null, { status: 202 });
+        }
+        throw new Error('Unexpected request: ' + target.pathname);
+      },
+    });
+
+    const response = await app.handler(request());
+    await app.drain();
+
+    expect(response.status).toBe(202);
+    const dispatchCalls = app.calls.filter(call => new URL(call.url).pathname === '/functions/v1/api-caller');
+    expect(dispatchCalls).toHaveLength(2);
+    for (const call of dispatchCalls) {
+      expect(call.redirect).toBe('error');
+      expect(call.signal).toBeInstanceOf(AbortSignal);
+    }
+    expect(app.logs.find(log => log.event === 'edge.dispatch.invoke_failed')).toMatchObject({
+      outbound_call_id: firstJobId,
+    });
+    const wakeCall = app.calls.find(call => new URL(call.url).pathname === inlineWake);
+    expectInlineWake(wakeCall);
+  });
 });

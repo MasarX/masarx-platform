@@ -383,14 +383,14 @@ function TableDataRowContent({
             onDoubleClick={handleCellDoubleClick}
             className={cn(
               cellPadding,
-              "border-l border-ui-border/10 first:border-l-0",
+              "border-s border-ui-border/10 first:border-s-0",
               isPinned && pinnedCellClass,
-              isNumeric && "text-right tabular-nums",
+              isNumeric && "text-end tabular-nums",
               isEditable && !isEditing && "cursor-default",
               rowHighlightClass
             )}
             style={{
-              ...(isPinned ? { left: pinnedOffset } : null),
+              ...(isPinned ? { insetInlineStart: pinnedOffset } : null),
               ...(columnWidths[column.key] ? { width: columnWidths[column.key] } : null),
               ...conditionalStyle,
               ...selectionStyle,

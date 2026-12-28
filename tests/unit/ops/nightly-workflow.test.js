@@ -16,7 +16,7 @@ const artifactRetention = require('../../../config/ci/actions-artifact-retention
 
 const sha = 'a'.repeat(40);
 const branchJobs = ['extended-tests', 'console-route-screenshots'];
-const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'promote-dev', 'publish-dev-images', 'console-route-screenshots'];
+const fullSuite = ['hosted-ci', 'extended-tests', 'codeql', 'code-scanning-gate', 'nightly-gate', 'console-route-screenshots'];
 
 function classifyRef(ref, { event = 'workflow_dispatch', pin = sha, refType = 'branch', head = sha } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), 'nightly-ref-'));
@@ -92,7 +92,7 @@ function evaluateNightly(ref, options) {
   };
   const jobs = suiteJobs(ref, inputs);
   const github = { ref, repository: 'MasarX/masarx-platform', ref_protected: true, ...options?.github };
-  for (const id of ['promote-dev', 'publish-dev-images', 'console-route-screenshots']) {
+  for (const id of ['console-route-screenshots']) {
     if (canRun(nightly.jobs[id].if, { github, needs })) jobs.push(id);
   }
   return {
@@ -149,7 +149,7 @@ test('runs the complete hosted suite only on main and allows disposable branch d
     concurrency: { 'cancel-in-progress': false },
   });
   expect(nightly.jobs.tier3.secrets).toBeUndefined();
-  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'promote-dev', 'publish-dev-images', 'console-route-screenshots']);
+  expect(Object.keys(nightly.jobs)).toEqual(['classify-ref', 'tier3', 'console-route-screenshots']);
   expect(Object.keys(suite.on)).toEqual(['workflow_call']);
   expect(suite.permissions).toEqual({});
   for (const [id, job] of Object.entries(suite.jobs)) {
@@ -165,7 +165,10 @@ test('runs the complete hosted suite only on main and allows disposable branch d
   }
   expect(suite.jobs['hosted-ci'].uses).toBe('./.github/workflows/public-ci.yml');
   expect(suite.jobs['hosted-ci'].permissions.actions).toBe('read');
-  expect(publicCi.on.workflow_call).toBeNull();
+  expect(publicCi.on.workflow_call).toEqual({ inputs: {
+    expected_sha: { description: 'Commit SHA to test when called by the nightly suite', type: 'string', required: false },
+  } });
+  expect(suite.jobs['hosted-ci'].with).toEqual({ expected_sha: '${{ inputs.expected_sha || github.sha }}' });
   expect(publicCi.jobs['append-only'].steps.find(step => step.id === 'changes').if)
     .toBe("github.event_name == 'pull_request'");
   expect(publicCi.jobs['signed-in-browser'].uses).toBe('./.github/workflows/signed-in-browser.yml');
@@ -237,11 +240,11 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   expect(capture.run).toContain('for locale in en ar');
   expect(capture.run).toContain('--output="$RUNNER_TEMP/console-rotation-results/$locale"');
   expect(admit.if).toBeUndefined();
-  expect(admit.env).toEqual({ EXPECTED_SHA: '${{ github.sha }}' });
+  expect(admit.env).toEqual({ EXPECTED_SHA: '${{ inputs.expected_sha || github.sha }}' });
   expect(admit.run).toContain('node scripts/ci-hosted/console-rotation-captures.cjs');
   expect(admit.run).toContain('"$RUNNER_TEMP/console-rotation-results" "$RUNNER_TEMP/console-rotation-upload"');
   expect(upload.if).toBeUndefined();
-  expect(upload.with.name).toBe('console-route-screenshots-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+  expect(upload.with.name).toBe('console-route-screenshots-${{ inputs.expected_sha || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/console-rotation-upload/*.png',
     '${{ runner.temp }}/console-rotation-upload/*.json',
@@ -252,21 +255,14 @@ test('captures the Design rotation screenshots only in the nightly run and uploa
   expect(upload.with['retention-days'] * 24).toBeLessThanOrEqual(retention.max_age_hours);
 });
 
-test('keeps a failed screenshot capture from skipping DEV promotion or image publication', () => {
-  // A job inside tier3 fails tier3 and skips every job that needs it, so the capture stays a sibling.
+test('keeps screenshot diagnostics separate from the main delivery train', () => {
+  // Promotion and image publication are owned by main.yml, so nightly diagnostics cannot gate them.
   const job = nightly.jobs['console-route-screenshots'];
   expect(job.uses).toBeUndefined();
   expect(JSON.stringify(suite)).not.toContain('SWEEP_CONSOLE_ROTATION');
-  const promotionJobs = ['promote-dev', 'publish-dev-images'];
-  const ancestors = id => [].concat(nightly.jobs[id].needs ?? []).flatMap(need => [need, ...ancestors(need)]);
-  for (const id of promotionJobs) {
-    expect(ancestors(id)).not.toContain('console-route-screenshots');
-    expect(nightly.jobs[id].if).not.toContain('console-route-screenshots');
-    expect(JSON.stringify(nightly.jobs[id].with ?? {})).not.toContain('console-route-screenshots');
-    // Promotion still waits for Tier 3 alone.
-    expect(nightly.jobs[id].needs).toEqual(['classify-ref', 'tier3']);
-  }
-  expect(job.needs.filter(need => promotionJobs.includes(need))).toEqual([]);
+  expect(nightly.jobs['promote-dev']).toBeUndefined();
+  expect(nightly.jobs['publish-dev-images']).toBeUndefined();
+  expect(job.needs).toEqual(['classify-ref', 'tier3']);
 });
 
 test('requires the hosted suite, extended tests and exact-commit CodeQL before DEV promotion', () => {
@@ -275,9 +271,9 @@ test('requires the hosted suite, extended tests and exact-commit CodeQL before D
   expect(gate.needs).toEqual(['codeql']);
   expect(gate.needs).not.toContain('extended-tests');
   expect(gate.permissions).toEqual({ contents: 'read', 'security-events': 'read' });
-  expect(gate.steps[0].with).toEqual({ ref: '${{ github.sha }}', 'persist-credentials': false });
+  expect(gate.steps[0].with).toEqual({ ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false });
   expect(gate.steps.at(-1)).toMatchObject({
-    env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha }}' },
+    env: { GH_TOKEN: '${{ github.token }}', EXPECTED_SHA: '${{ inputs.expected_sha || github.sha }}' },
     run: 'node scripts/deploy/check-code-scanning-gate.cjs',
   });
   expect(suite.jobs['nightly-gate']).toMatchObject({
@@ -297,29 +293,31 @@ test.each([{ ref_protected: false }, { repository: 'fork/masarx-platform' }])(
   },
 );
 
-test('only the main DEV calls inherit secrets after Tier 3 succeeds', () => {
-  expect(nightly.jobs['publish-dev-images']).toEqual({
-    needs: ['classify-ref', 'tier3'],
-    if: "github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main' && github.repository == 'MasarX/masarx-platform' && github.ref_protected",
+test('the main delivery train owns promotion and image publication', () => {
+  const main = workflow('main.yml');
+  expect(main.jobs['publish-dev-images']).toMatchObject({
+    needs: ['verify-ref', 'verification'],
     permissions: { actions: 'read', checks: 'read', contents: 'read', packages: 'write',
       'id-token': 'write', attestations: 'write' },
     uses: './.github/workflows/dev-container-images.yml',
     secrets: 'inherit',
   });
   expect(suite.jobs['promote-dev']).toBeUndefined();
-  expect(nightly.jobs['promote-dev']).toEqual({
-    needs: ['classify-ref', 'tier3'],
-    if: "github.ref == 'refs/heads/main' && needs.classify-ref.outputs.mode == 'main'",
-    permissions: { actions: 'read', checks: 'read', contents: 'read' },
+  expect(nightly.jobs['promote-dev']).toBeUndefined();
+  expect(main.jobs['promote-dev']).toMatchObject({
+    needs: ['verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile'],
+    permissions: { actions: 'read', attestations: 'read', checks: 'read', contents: 'read' },
     uses: './.github/workflows/deploy.yml',
     secrets: 'inherit',
-    with: { environment: 'dev', mode: 'deploy', expected_sha: '${{ github.sha }}' },
+    with: { environment: 'dev', mode: 'deploy' },
   });
-  expect(workflow('deploy.yml').jobs.database.if).toContain(
-    "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)",
-  );
+  expect(main.jobs['promote-stg']).toMatchObject({
+    needs: ['verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile', 'promote-dev', 'stg_binding'],
+    uses: './.github/workflows/deploy.yml',
+    secrets: 'inherit',
+    with: { environment: 'stg', mode: 'deploy', continuous_stg: true },
+  });
 });
-
 test('partitions all hosted-extended suites 1-to-1 across the 2 matrix shards with zero overlap', () => {
   const shards = suite.jobs['extended-tests'].strategy.matrix.shard;
   expect(shards).toEqual(['console', 'portal-fieldops-v2']);

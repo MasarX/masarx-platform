@@ -108,6 +108,8 @@
     "dev:portal": "npm --prefix apps/portal run dev",
     "local:gc": "node scripts/ops/workspace/local-gc.js",
     "workspace:init": "node scripts/ops/workspace/init.js",
+    "deps:shared": "node scripts/ops/shared-node-modules.cjs --prepare",
+    "deps:shared:status": "node scripts/ops/shared-node-modules.cjs --status",
     "workspace:reset": "node scripts/ops/workspace/reset.js",
     "worker:tabular-import": "node scripts/workers/tabular-import-worker.js",
     "templates:validate": "node scripts/templates/validate-label-templates.js",
@@ -152,7 +154,8 @@
     "dev:console:v2": "npm --prefix apps/console-v2 run dev --",
     "dev:console:legacy": "npm --prefix apps/console run dev --",
     "runtime:registry:reconcile": "node scripts/ops/workspace/runtime-registry-reconcile.js",
-    "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js"
+    "local:proof-auth": "node scripts/ops/workspace/local-proof-auth.js",
+    "ci:upgrade-hygiene:rehearsal": "node scripts/ci-hosted/upgrade-hygiene-rehearsal.cjs --static"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

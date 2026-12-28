@@ -218,9 +218,14 @@ async function cleanup(db, fixture, authUsers, authHeaders, verifiedUserId, { ma
 }
 
 function isStagingDeployRef(env) {
+  const isCandidateTag = Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
+  const isContinuousMain = env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
+  const isManualMain = env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    && env.GITHUB_REF === 'refs/heads/main'
+    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/deploy-stg.yml@refs/heads/main`;
   return env.DEPLOY_ENV === 'stg' && env.DEPLOY_TARGET_ENV === 'stg'
     && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
-    && Boolean(env.STG_RELEASE_REF_PATTERN && env.GITHUB_REF?.match(env.STG_RELEASE_REF_PATTERN));
+    && (isCandidateTag || isContinuousMain || isManualMain);
 }
 
 function verifyFixtureSession(session, userId, exitCode) {

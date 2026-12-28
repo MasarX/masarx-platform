@@ -7,8 +7,13 @@ fail() {
   exit 1
 }
 
-[[ ${GITHUB_REF:-} == refs/tags/v*-rc.* && ${DEPLOY_TARGET_ENV:-} == stg &&
+manual_main=false
+if [[ ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
+  manual_main=true
+fi
+[[ ( ${GITHUB_REF:-} == refs/tags/v*-rc.* || $manual_main == true ) && ${DEPLOY_TARGET_ENV:-} == stg &&
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
+   ${EXPECTED_SHA:-} =~ ^[a-fA-F0-9]{40}$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration
 printf '%s' "${STG_BACKUP_POOLER_HOST:-}" | node scripts/utils/supabase-pooler.js host >/dev/null || fail configuration
 

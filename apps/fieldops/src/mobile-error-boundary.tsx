@@ -1,4 +1,5 @@
 import * as React from "react";
+import { getStrings, resolveLocaleCode } from "./i18n";
 import { logDebugFailure } from "./mobile-debug";
 
 export type ErrorCategory = "offline" | "permission" | "server" | "unknown";
@@ -13,6 +14,36 @@ export function classifyError(error: unknown): ErrorCategory {
   return "unknown";
 }
 
+export function resolveErrorBoundaryCopy(category: ErrorCategory, locale?: string) {
+  const strings = getStrings(resolveLocaleCode(locale)).errorBoundary;
+  if (category === "offline") {
+    return {
+      title: strings.offline.title,
+      body: strings.offline.recoveryHint,
+      tryAgain: strings.tryAgain,
+    };
+  }
+  if (category === "permission") {
+    return {
+      title: strings.permission.title,
+      body: strings.permission.body,
+      tryAgain: strings.tryAgain,
+    };
+  }
+  if (category === "server") {
+    return {
+      title: strings.server.title,
+      body: strings.server.body,
+      tryAgain: strings.tryAgain,
+    };
+  }
+  return {
+    title: strings.unknown.title,
+    body: strings.unknown.body,
+    tryAgain: strings.tryAgain,
+  };
+}
+
 type MobileErrorBoundaryFallback =
   | React.ReactNode
   | ((params: { retry: () => void; category: ErrorCategory }) => React.ReactNode);
@@ -20,6 +51,11 @@ type MobileErrorBoundaryFallback =
 type MobileErrorBoundaryProps = {
   children: React.ReactNode;
   fallback?: MobileErrorBoundaryFallback;
+  locale?: string;
+  /** Optional crash-reporting hook called when a child render error is caught. */
+  onError?: (error: unknown, info: React.ErrorInfo, category: ErrorCategory) => void;
+  /** Changing this value clears a caught error when navigating to another screen. */
+  resetKey?: unknown;
 };
 
 type MobileErrorBoundaryState = {
@@ -42,6 +78,8 @@ export class MobileErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: unknown, info: React.ErrorInfo) {
+    const category = this.state.category ?? classifyError(error);
+    this.props.onError?.(error, info, category);
     logDebugFailure(
       "react_render_error",
       {
@@ -52,13 +90,44 @@ export class MobileErrorBoundary extends React.Component<
     );
   }
 
+  componentDidUpdate(prevProps: MobileErrorBoundaryProps) {
+    if (
+      this.state.hasError &&
+      this.props.resetKey !== undefined &&
+      !Object.is(prevProps.resetKey, this.props.resetKey)
+    ) {
+      this.setState({ hasError: false, category: "unknown" });
+    }
+  }
+
   render() {
     if (this.state.hasError) {
+      const category = this.state.category ?? "unknown";
       const fallback = this.props.fallback;
       if (typeof fallback === "function") {
-        return fallback({ retry: this.handleRetry, category: this.state.category ?? "unknown" });
+        return fallback({ retry: this.handleRetry, category });
       }
-      return fallback ?? null;
+      if (fallback !== undefined) {
+        return fallback;
+      }
+      const locale = resolveLocaleCode(this.props.locale);
+      const copy = resolveErrorBoundaryCopy(category, locale);
+      return React.createElement(
+        "div",
+        {
+          role: "alert",
+          dir: locale === "ar" ? "rtl" : "ltr",
+          lang: locale,
+          "data-testid": "mobile-error-boundary-default",
+        },
+        React.createElement("p", null, copy.title),
+        React.createElement("p", null, copy.body),
+        React.createElement(
+          "button",
+          { type: "button", onClick: this.handleRetry, "data-testid": "mobile-error-boundary-retry" },
+          copy.tryAgain
+        )
+      );
     }
     return this.props.children;
   }

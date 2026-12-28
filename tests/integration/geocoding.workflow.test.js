@@ -13,7 +13,7 @@ const {
 } = require('./helpers/geocodingPolicy');
 
 loadEnv();
-jest.setTimeout(Number(process.env.GEOCODING_WORKFLOW_TEST_TIMEOUT_MS || 180000));
+jest.setTimeout(60_000);
 
 const pool = new Pool({
   connectionString:

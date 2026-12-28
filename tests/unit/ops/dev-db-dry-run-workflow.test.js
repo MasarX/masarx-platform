@@ -25,7 +25,8 @@ test('runs one manual dry-run job in dev with only read access and pinned GitHub
   expect(workflow.jobs.database.if).toBe(
     "inputs.mode == 'deploy' && (inputs.environment == 'stg' || "
     + "(inputs.environment == 'dev' && github.ref == 'refs/heads/main' && "
-    + "github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository)))",
+    + "(github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) || "
+    + "github.workflow_ref == format('{0}/.github/workflows/main.yml@refs/heads/main', github.repository))))",
   );
   expect(inputs.project_ref).toMatchObject({ type: 'string' });
   expect(workflow.permissions).toEqual({ contents: 'read' });

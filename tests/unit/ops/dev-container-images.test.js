@@ -33,23 +33,46 @@ afterEach(() => {
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
-test('only protected main Nightly can publish and reruns must repeat the gate', () => {
+test('only protected main Nightly or main delivery train can publish and reruns must repeat the gate', () => {
   const workflow = parse(readFileSync(join(repo, '.github/workflows/dev-container-images.yml'), 'utf8'));
-  expect(workflow.on).toEqual({ workflow_call: null, workflow_dispatch: null });
+  expect(workflow.on).toEqual({
+    workflow_call: {
+      inputs: {
+        expected_sha: {
+          description: 'Optional first-parent main commit SHA selected by main.yml',
+          type: 'string',
+          required: false,
+        },
+      },
+      outputs: {
+        manifest_artifact_id: {
+          description: 'Artifact ID for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_artifact_id }}',
+        },
+        manifest_sha256: {
+          description: 'SHA-256 for the signed image manifest',
+          value: '${{ jobs.publish.outputs.manifest_sha256 }}',
+        },
+      },
+    },
+    workflow_dispatch: null,
+  });
   expect(workflow.permissions).toEqual({});
   const { 'ci-gate': gate, publish } = workflow.jobs;
   expect(gate.if).toContain("github.repository == 'MasarX/masarx-platform'");
   expect(gate.if).toContain("github.ref == 'refs/heads/main' && github.ref_protected");
   expect(gate.permissions).toEqual({ actions: 'read', checks: 'read', contents: 'read' });
-  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" gh');
+  expect(gate.steps[1].run).toContain('require-ci-gate.sh "$GITHUB_REPOSITORY" "$EXPECTED_SHA" gh');
   expect(publish).toMatchObject({
     name: 'publish / Image digest manifest',
     needs: 'ci-gate',
     environment: 'dev-container-images',
     permissions: { contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' },
   });
-  expect(publish.if).toBe(
-    "${{ github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) && needs.ci-gate.outputs.attempt == github.run_attempt }}",
+  expect(publish.if.trim()).toBe(
+    "${{ (github.workflow_ref == format('{0}/.github/workflows/nightly.yml@refs/heads/main', github.repository) || "
+    + "github.workflow_ref == format('{0}/.github/workflows/main.yml@refs/heads/main', github.repository)) && "
+    + "needs.ci-gate.outputs.attempt == github.run_attempt }}",
   );
   const build = publish.steps.find(step => step.run === 'bash config/ops/images/dev-runtime/publish.sh');
   expect(build.env.MASARX_ENABLE_GHCR_BUILDCACHE).toBe("${{ vars.MASARX_ENABLE_GHCR_BUILDCACHE || 'false' }}");
@@ -365,6 +388,19 @@ test('manifest contains exactly the release identity, seven digest references an
   expect(Object.keys(edge).sort()).toEqual(['caddy', 'tailscale']);
   const manual = { ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' };
   expect(makeManifest({ ...args, env: manual })).toEqual(manifest);
+  const mainTrainPush = {
+    ...env,
+    GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'main.yml'),
+    GITHUB_EVENT_NAME: 'push',
+  };
+  expect(makeManifest({ ...args, env: mainTrainPush })).toEqual(manifest);
+  const mainTrainDispatch = {
+    ...mainTrainPush,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_SHA: next,
+    EXPECTED_SHA: commit,
+  };
+  expect(makeManifest({ ...args, env: mainTrainDispatch })).toEqual(manifest);
   for (const overrides of [
     { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_WORKFLOW_REF: nightlyRef.replace('nightly.yml', 'dev-container-images.yml') },

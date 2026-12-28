@@ -9,21 +9,18 @@ const deploy = workflow('deploy.yml');
 const ci = workflow('public-ci.yml');
 const edgeCommands = step => step.run.match(/^npm run edge:[^\n]+$/gm);
 
-test('installs the root lockfile with scripts disabled before preparing deploy edge packages', () => {
+test('installs locked dependencies before materializing the immutable Edge build', () => {
   const steps = deploy.jobs.database.steps;
   const install = steps.find(step => step.name === 'Install locked edge dependencies');
-  const prepare = steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
+  const materialize = steps.find(step => step.name === 'Materialize the verified immutable Edge build');
   expect(install).toMatchObject({
-    if: prepare.if,
+    if: materialize.if,
     uses: './.github/actions/ci-workspace-dependencies',
     with: { fresh: 'true' },
   });
   expect(deploy.env.NPM_CONFIG_IGNORE_SCRIPTS).toBe('true');
-  expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(prepare));
-  expect(edgeCommands(prepare)).toEqual([
-    'npm run edge:sync-shared',
-    'npm run edge:prepare-resource-import-exceljs',
-  ]);
+  expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(materialize));
+  expect(materialize.run).toContain('release-build.cjs materialize');
 });
 
 test.each([
@@ -38,7 +35,7 @@ test.each([
   ['unsafe slug', '[{"slug":"old\\n::warning::private"}]', 0, 'Could not verify deployed Edge inventory.'],
 ])('checks Edge inventory before apply: %s', (_, inventory, status, error) => {
   const steps = deploy.jobs.database.steps;
-  const prepare = steps.find(step => step.run?.includes("writeFileSync('edge-deploy.tsv'"));
+  const prepare = steps.find(step => step.name === 'Materialize the verified immutable Edge build');
   const check = steps.find(step => step.run?.includes('functions list'));
   expect(check.if).toBe(prepare.if);
   expect(steps.indexOf(check)).toBeGreaterThan(steps.indexOf(prepare));
@@ -66,13 +63,12 @@ exit "$STATUS"
   }
 });
 
-test('runs the deploy edge commands after locked dependencies are ready in CI lint', () => {
+test('runs the deploy Edge lock checks after locked dependencies are ready in CI lint', () => {
   const steps = ci.jobs.unit.steps;
   const install = steps.find(step => step.id === 'install');
   const detect = steps.find(step => step.id === 'edge_prep_inputs');
   const deno = steps.find(step => step.name === 'Install pinned Deno');
   const check = steps.find(step => step.name === 'Check deploy edge preparation');
-  const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
   expect(install.uses).toBe('./.github/actions/ci-workspace-dependencies');
   expect(detect.if).toBe("${{ !cancelled() && matrix.shard == 1 && steps.install.outcome == 'success' && (github.event_name == 'schedule' || steps.lint_base.outcome == 'success') && steps.lint_subject.outputs.present == 'true' }}");
   expect(detect.run).toContain('.github/actions/pinned-deno');
@@ -90,7 +86,7 @@ test('runs the deploy edge commands after locked dependencies are ready in CI li
   expect(steps.indexOf(install)).toBeLessThan(steps.indexOf(detect));
   expect(steps.indexOf(detect)).toBeLessThan(steps.indexOf(deno));
   expect(steps.indexOf(deno)).toBeLessThan(steps.indexOf(check));
-  expect(edgeCommands(check)).toEqual(edgeCommands(prepare));
+  expect(check.run).toContain('edge-frozen-lock.test.js');
 });
 
 test.each([

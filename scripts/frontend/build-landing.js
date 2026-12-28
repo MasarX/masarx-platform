@@ -573,6 +573,11 @@ function buildHeaders({
     "/assets/*",
     "  Cache-Control: public, max-age=604800",
     "",
+    "/healthz",
+    "  ! Cache-Control",
+    "  Cache-Control: no-store",
+    "  Content-Type: application/json; charset=utf-8",
+    "",
     "/track",
     "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
@@ -941,6 +946,7 @@ function main() {
     ],
   };
   writeFile(path.join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  writeFile(path.join(outDir, "healthz"), JSON.stringify({ ok: true, service: "landing" }) + "\n");
 
   console.log(`[landing] Built -> ${path.relative(repoRoot, outDir)}`);
   console.log("[landing] Assets minified with esbuild.");

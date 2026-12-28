@@ -109,7 +109,7 @@ const NavigationItemRow = React.memo(function NavigationItemRow({
     depth > 0 && "ms-3"
   );
   const linkClass = cn(
-    "flex min-w-0 flex-1 items-center gap-2 text-left",
+    "flex min-w-0 flex-1 items-center gap-2 text-start",
     disabled && "pointer-events-none"
   );
   const labelNode = (

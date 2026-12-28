@@ -314,6 +314,7 @@ const mainPushWorkflows = {
   [workflowPath('deploy')]: ['console-v2-stg', 'landing-stg'],
   [workflowPath('codeql')]: [],
   [workflowPath('warm-ci-npm-cache')]: [],
+  [workflowPath('main')]: [],
   [workflowPath('main-fast-guard')]: [],
   [workflowPath('privacy-on-push')]: [],
 };

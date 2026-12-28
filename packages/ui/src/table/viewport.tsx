@@ -122,7 +122,7 @@ export const TableViewport = React.memo(function TableViewport({
       >
         <table
           className={cn(
-            "min-w-full border-collapse text-left",
+            "min-w-full border-collapse text-start",
             rowDensity === "compact" ? "text-xs" : "text-sm"
           )}
         >

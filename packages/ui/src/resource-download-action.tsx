@@ -23,6 +23,18 @@ import { downloadTrustedFile } from "./file-download";
 
 export { DEFAULT_ALLOWED_DOWNLOAD_HOSTS, isTrustedDownloadUrl, safeDownloadUrls };
 
+/** Split large label selections into backend-sized requests without changing their order. */
+export function chunkLabelSelection(selectedIds: readonly string[], maxBatch: number): string[][] {
+  const size = Number.isFinite(maxBatch) && maxBatch >= 1
+    ? Math.floor(maxBatch)
+    : 1;
+  const batches: string[][] = [];
+  for (let offset = 0; offset < selectedIds.length; offset += size) {
+    batches.push(selectedIds.slice(offset, offset + size));
+  }
+  return batches;
+}
+
 type ResourceDownloadActionProps = {
   resourceKey: string;
   downloadBasePath: string;
@@ -101,15 +113,12 @@ export function ResourceDownloadAction({
     () => resolveScopeDigest(telemetry),
     [telemetry?.settingsResolutionId]
   );
-  const limit = maxBatch ?? uiDefaults.table.maxDownloadBatch;
+  const limit = Math.min(maxBatch ?? Infinity, uiDefaults.table.maxDownloadBatch);
   const selectionCount = selectedIds.length;
   const selectionDisabledReason = React.useMemo(() => {
     if (selectionCount === 0) return t("disabled.noSelection");
-    if (selectionCount > limit) {
-      return t("disabled.tooMany", { max: limit });
-    }
     return "";
-  }, [limit, selectionCount, t]);
+  }, [selectionCount, t]);
   const disabledReason = React.useMemo(
     () => disabledReasonOverride?.trim() || selectionDisabledReason,
     [disabledReasonOverride, selectionDisabledReason]
@@ -156,53 +165,55 @@ export function ResourceDownloadAction({
         meta: scopeMeta,
         requestId,
       });
-      const href = buildHref(downloadBasePath, {
-        resource: resourceKey,
-        ids: selectedIds.join(","),
-      });
-      if (!isTrustedDownloadRequestUrl(href)) {
-        const error = new Error(t("errors.requestFailed"));
-        (error as { requestId?: string }).requestId = requestId;
-        throw error;
+      const trustedUrls: string[] = [];
+      let failureCount = 0;
+      let firstFailure: Error | undefined;
+      const batches = chunkLabelSelection(selectedIds, limit);
+      for (const [index, batch] of batches.entries()) {
+        if (index > 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const href = buildHref(downloadBasePath, {
+          resource: resourceKey,
+          ids: batch.join(","),
+        });
+        if (!isTrustedDownloadRequestUrl(href)) {
+          const error = new Error(t("errors.requestFailed"));
+          (error as { requestId?: string }).requestId = requestId;
+          throw error;
+        }
+        const response = await fetch(href, {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+            [REQUEST_ID_HEADER]: requestId,
+          },
+          credentials: "include",
+        });
+        const batchRequestId = response.headers.get(REQUEST_ID_HEADER)?.trim() || requestId;
+        const payload = (await response.json().catch(() => null)) as BulkDownloadPayload | null;
+        const errors = Array.isArray(payload?.errors) ? payload.errors : [];
+        if (!response.ok) {
+          throw Object.assign(new Error(errors[0]?.error || t("errors.requestFailed")), { requestId: batchRequestId });
+        }
+        const urls = Array.isArray(payload?.urls) ? payload.urls : [];
+        if (!urls.length && !errors.length) {
+          throw Object.assign(new UiMessageError(t("errors.noUrls")), { requestId: batchRequestId });
+        }
+        if (safeDownloadUrls(urls).length !== urls.length) {
+          throw Object.assign(new UiMessageError("Blocked unsafe download URL returned by API."), { requestId: batchRequestId });
+        }
+        if (errors.length) {
+          firstFailure ??= Object.assign(new Error(errors[0]?.error || t("errors.requestFailed")), { requestId: batchRequestId });
+          failureCount += errors.length;
+        }
+        trustedUrls.push(...urls);
       }
-      const response = await fetch(href, {
-        method: "GET",
-        headers: {
-          accept: "application/json",
-          [REQUEST_ID_HEADER]: requestId,
-        },
-        credentials: "include",
-      });
-      const requestIdFromResponse = response.headers.get(REQUEST_ID_HEADER)?.trim();
-      const payload = (await response.json().catch(() => ({}))) as BulkDownloadPayload;
-      if (!response.ok) {
-        const error = new Error(
-          payload.errors?.[0]?.error || t("errors.requestFailed")
-        );
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
-        throw error;
-      }
-      const urls = Array.isArray(payload.urls)
-        ? payload.urls.filter(Boolean)
-        : [];
-      if (urls.length === 0) {
-        const backendError = payload.errors?.[0]?.error;
-        const error = backendError ? new Error(backendError) : new UiMessageError(t("errors.noUrls"));
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
-        throw error;
-      }
-      const trustedUrls = safeDownloadUrls(urls);
-      if (trustedUrls.length !== urls.length) {
-        const error = new UiMessageError("Blocked unsafe download URL returned by API.");
-        (error as { requestId?: string }).requestId = requestIdFromResponse ?? requestId;
-        throw error;
-      }
+      if (!trustedUrls.length) throw firstFailure ?? new UiMessageError(t("errors.noUrls"));
       let downloaded = 0;
       for (const url of trustedUrls) {
         if (await downloadTrustedFile(url)) downloaded += 1;
       }
       if (downloaded === 0) throw new Error(t("errors.requestFailed"));
-      const failed = (payload.errors?.length ?? 0) + trustedUrls.length - downloaded;
+      const failed = failureCount + trustedUrls.length - downloaded;
       setFeedback({ intent: "status", message: t(failed > 0 ? "status.partial" : selectionCount === 1 ? "status.single" : "status.success", { count: downloaded, failed }) });
       if (failed > 0) {
         toast({
@@ -247,6 +258,7 @@ export function ResourceDownloadAction({
     }
   }, [
     downloadBasePath,
+    limit,
     resourceKey,
     scopeDigest,
     scopeMeta,

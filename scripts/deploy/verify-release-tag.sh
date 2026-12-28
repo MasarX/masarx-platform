@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && -n "${EXPECTED_SHA:-}" ]]; then
+  expected="${EXPECTED_SHA:-}"
+  if [[ ! "$expected" =~ ^[0-9a-f]{40}$ ||
+        "$(git rev-parse HEAD)" != "$expected" ]]; then
+    echo '::error::Manual staging dispatch requires expected_sha to match the checked-out commit.'
+    exit 1
+  fi
+  if ! git rev-list --first-parent refs/remotes/origin/main | grep -Fx "$expected" > /dev/null; then
+    echo "::error::Manual staging commit $expected is not on the first-parent history of origin/main."
+    exit 1
+  fi
+  bash scripts/deploy/require-ci-gate.sh "$GITHUB_REPOSITORY" "$expected" "${GH_CLI:-gh}"
+  printf 'sha=%s\nkind=dispatch\n' "$expected" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
 if [[ "$GITHUB_REF" != refs/tags/v* || "$GITHUB_REF_NAME" == */* ]]; then
   echo '::error::Release requires a v* tag ref.'
   exit 1

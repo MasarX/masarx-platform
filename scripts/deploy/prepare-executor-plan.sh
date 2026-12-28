@@ -65,15 +65,7 @@ FROM supabase_migrations.schema_migrations \gset
 -- Screen before the planner correction or renderer hold can write to the database.
 \if :fresh
 -- An absent or empty history only permits bootstrap on an empty application schema.
-SELECT NOT EXISTS (
-         SELECT 1 FROM pg_namespace
-          WHERE nspname NOT LIKE 'pg\_%'
-            AND nspname NOT IN ('information_schema', 'public', 'supabase_migrations')
-            AND nspname <> ALL (string_to_array(:'managed_schemas', ','))
-       ) AND NOT EXISTS (
-         SELECT 1 FROM pg_depend
-          WHERE refclassid = 'pg_namespace'::regclass AND refobjid = to_regnamespace('public')
-       ) AS empty_target \gset
+\i scripts/deploy/empty-target-guard.sql
 \if :empty_target
 \else
 \echo missing_history_on_existing_schema

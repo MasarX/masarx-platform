@@ -16,6 +16,7 @@ gradle.beforeProject { project ->
         }
         project.dependencies.add('androidTestImplementation', "com.wix:detox:${System.getenv('DETOX_VERSION')}")
         def android = project.extensions.getByName('android')
+        android.buildTypes.getByName('release').signingConfig = null
         android.testBuildType = 'release'
         android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
         android.sourceSets.androidTest.java.srcDir(new File(System.getenv('DETOX_PROJECT'), 'androidTest'))

@@ -52,8 +52,8 @@ test('only the DEV deployment plan contains the credential-free acknowledgement'
   for (const environment of ['stg', 'prod', undefined]) {
     expect(Object.values(planDeploy(registry, environment)).flat().map(({ name }) => name)).not.toContain(targetName);
   }
-  const prepare = deploy.jobs.database.steps.find(step => step.name === 'Prepare edge packages and pinned CLI');
-  expect(prepare.run).toContain('functionsForDeploy(functions, process.env.DEPLOY_ENV)');
+  const materialize = deploy.jobs.database.steps.find(step => step.name === 'Materialize the verified immutable Edge build');
+  expect(materialize.run).toContain('release-build.cjs materialize');
 });
 
 function runProbe(env = {}) {
