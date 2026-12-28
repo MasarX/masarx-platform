@@ -38,7 +38,7 @@ test("default Console config retains its existing headers and canonical route be
   expect(config.redirects).toBeUndefined();
   expect(config.rewrites).toBeUndefined();
   const headers = await config.headers();
-  expect(headers).toHaveLength(2);
+  expect(headers).toHaveLength(3);
   expect(headers[0]?.headers).toContainEqual({ key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" });
 });
 
@@ -59,7 +59,10 @@ test.each([false, true])("invite confirmation omits only the global referrer pol
 
   expect(headersFor("/auth/invite-confirm")).toEqual(inviteHeaders);
   expect(headersFor("/auth/invite-confirm/")).toEqual(inviteHeaders);
-  for (const pathname of ["/", "/auth/callback", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath"]) {
+  for (const pathname of ["/auth/callback", "/auth/callback/", "/auth/sign-out", "/auth/sign-out/", "/api/resource-download", "/api/resource-download/"]) {
+    expect(headersFor(pathname)).toEqual({ ...defaults, "Referrer-Policy": "no-referrer" });
+  }
+  for (const pathname of ["/", "/signin", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath"]) {
     expect(headersFor(pathname)).toEqual(defaults);
   }
   expect(headersFor("/fieldops/")["Referrer-Policy"]).toBe(referrerPolicy);
@@ -209,7 +212,7 @@ test.each(["/auth/invite-confirm", "/auth/invite-confirm/", "/auth/invite-confir
 );
 
 test.each([
-  "/signin", "/shipments", "/fieldops-other", "/auth/callback", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath",
+  "/signin", "/shipments", "/fieldops-other", "/auth/invite-confirm-other", "/auth/invite-confirm/subpath",
 ])("Console security stays active for %s", async (pathname) => {
   await consoleConfig(true);
   const response = proxy(new NextRequest(`https://console-dev.example${pathname}`));
@@ -218,6 +221,17 @@ test.each([
   expect(response.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
 });
+
+test.each(["/auth/callback", "/auth/callback/", "/auth/sign-out", "/api/resource-download"])(
+  "Console proxy enforces no-referrer and no-store for %s",
+  async (pathname) => {
+    await consoleConfig(true);
+    const response = proxy(new NextRequest(`https://console-dev.example${pathname}`));
+    expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  },
+);
 
 test("non-DEV/default proxy preserves Console security even on the unused FieldOps path", async () => {
   await consoleConfig(false);
@@ -245,6 +259,9 @@ test("Portal config omits only the global referrer policy on /delivery-signing",
 
   expect(headersFor("/delivery-signing")).toEqual(signingHeaders);
   expect(headersFor("/delivery-signing/")).toEqual(signingHeaders);
+  for (const pathname of ["/auth/callback", "/auth/callback/", "/auth/sign-out", "/auth/sign-out/", "/api/resource-download", "/api/resource-download/"]) {
+    expect(headersFor(pathname)).toEqual({ ...defaults, "Referrer-Policy": "no-referrer" });
+  }
   for (const pathname of ["/", "/shipments", "/delivery-signing-other", "/delivery-signing/subpath"]) {
     expect(headersFor(pathname)).toEqual(defaults);
   }
@@ -257,6 +274,16 @@ test.each(["/delivery-signing", "/delivery-signing/", "/delivery-signing?token=1
     expect(response.headers.has("Content-Security-Policy")).toBe(false);
     expect(response.headers.has("Referrer-Policy")).toBe(false);
     expect(response.headers.has("x-nonce")).toBe(false);
+  },
+);
+
+test.each(["/auth/callback", "/auth/callback/", "/auth/sign-out", "/api/resource-download"])(
+  "Portal proxy enforces no-referrer and no-store for %s",
+  (pathname) => {
+    const response = portalProxy(new NextRequest(`https://portal.example${pathname}`));
+    expect(response.headers.get("Content-Security-Policy")).toContain("strict-dynamic");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   },
 );
 

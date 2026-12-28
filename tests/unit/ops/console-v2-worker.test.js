@@ -310,6 +310,10 @@ test('redirects the exact FieldOps path, including its query, without a static a
     { ...env, FIELDOPS_BASE_PATH: '/fieldops' });
   expect(response.status).toBe(307);
   expect(response.headers.get('location')).toBe('/fieldops/?check=1');
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  for (const { key, value } of buildStaticSecurityHeaders()) {
+    expect(response.headers.get(key)).toBe(value);
+  }
   expect(env.ASSETS.fetch).not.toHaveBeenCalled();
 });
 
@@ -1026,6 +1030,13 @@ test('staging uses only the configured staging Console V2 origin and allowlist',
   expect(() => targetOrigin({ ...staging, CONSOLE_V2_STG_ORIGIN: stagingOrigin })).toThrow('allowlist');
   expect(targetOrigin({ ...staging, CONSOLE_V2_STG_ORIGIN: stagingOrigin, CORS_ALLOW_ORIGIN: stagingOrigin }))
     .toBe(stagingOrigin);
+});
+
+test('production never falls back to the DEV Console V2 origin', () => {
+  const production = { DEPLOY_ENV: 'prod', CONSOLE_V2_DEV_ORIGIN: origin, CORS_ALLOW_ORIGIN: origin };
+  expect(() => targetOrigin(production)).toThrow('Set CONSOLE_V2_PROD_ORIGIN');
+  expect(targetOrigin({ ...production, CONSOLE_V2_PROD_ORIGIN: origin })).toBe(origin);
+  expect(() => targetOrigin({ ...production, DEPLOY_ENV: 'production' })).toThrow('DEPLOY_ENV must be dev, stg or prod');
 });
 
 test('staging runs the same live read with a staging-scoped synthetic dispatcher', async () => {

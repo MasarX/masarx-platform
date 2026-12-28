@@ -1,0 +1,119 @@
+name: Scheduled security and health
+
+'on':
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      deep_checks:
+        description: Run the repository health and security checks
+        type: boolean
+        default: true
+      dry_run:
+        description: Preview GHCR package retention without deleting anything
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: scheduled-security-health-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3
+        env:
+          CODEQL_OVERLAY_DATABASE_MODE: 'none'
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.3
+        with:
+          category: /language:${{ matrix.language }}
+
+  ghcr-retention:
+    name: Retain GHCR packages
+    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' && github.ref_protected }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .nvmrc
+            scripts/ci-hosted/ghcr-retention.cjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Prune old GHCR development images
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GHCR_ORG: MasarX
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || (inputs.dry_run == false && 'false' || 'true') }}
+        run: node scripts/ci-hosted/ghcr-retention.cjs
+
+  deep-health-security:
+    name: Deep repository health and security checks
+    if: ${{ github.repository == 'MasarX/masarx-platform' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.deep_checks) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Validate action pins and workflow bindings
+        run: |
+          npm run lint:ci:action-pins
+          npm run lint:workflow-bindings
+      - name: Run repository security gates
+        run: |
+          npm run security:scan:gate -- \
+            --baseline-file config/ci/security-audit-baseline.json \
+            --audit-file "$RUNNER_TEMP/npm-audit.json" \
+            --inventory-file "$RUNNER_TEMP/security-vulnerability-inventory.json" \
+            --matrix-file "$RUNNER_TEMP/security-priority-matrix.md" \
+            --summary-file "$RUNNER_TEMP/security-scan-summary.json"
+          npm run security:audit:inventory -- \
+            --audit-file "$RUNNER_TEMP/npm-audit.json" \
+            --out "$RUNNER_TEMP/security-vulnerability-inventory.json" \
+            --matrix-out "$RUNNER_TEMP/security-priority-matrix.md"
+      - name: Run hosted CI self-check
+        run: node scripts/ci-hosted/selfcheck.cjs
+      - name: Validate documentation sources of truth
+        run: npm run lint:docs:ssot

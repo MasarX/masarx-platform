@@ -7,6 +7,7 @@ const vm = require("vm");
 const esbuild = require("esbuild");
 const { loadEnv } = require("../utils/load-env");
 const { parseFlagArgs } = require("../utils/cli-args");
+const { hostedUrlProblem, isHostedRelease, validatePublicBuildConfig } = require("../ops/vercel/validate-build");
 const { readSharedUiTokenCss } = require("./landing-shared-tokens");
 const PUBLIC_ASSETS = require("../../packages/config/public-assets.json");
 
@@ -98,6 +99,22 @@ function isLocalSiteUrl(value) {
     );
   } catch {
     return false;
+  }
+}
+
+// Staging and production must not publish a site with local addresses or without working form protection.
+function validateHostedLandingConfig(env) {
+  // Check the key that the build publishes, including its fallback name.
+  validatePublicBuildConfig(
+    { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY },
+    { keyRequired: false, optionalUrls: ["LANDING_APP_URL", "LANDING_DOCS_URL"] },
+  );
+  if (!isHostedRelease(env)) return;
+  const siteUrlProblem = hostedUrlProblem(env.LANDING_SITE_URL);
+  if (siteUrlProblem) throw new Error(`LANDING_SITE_URL ${siteUrlProblem}.`);
+  const siteKey = String(env.LANDING_TURNSTILE_SITE_KEY || "").trim();
+  if (!siteKey || /^[123]x0{10,}[A-F]{2}$/.test(siteKey)) {
+    throw new Error("LANDING_TURNSTILE_SITE_KEY must be a real Turnstile site key, not empty or a Cloudflare test key.");
   }
 }
 
@@ -557,23 +574,31 @@ function buildHeaders({
     "  Cache-Control: public, max-age=604800",
     "",
     "/track",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
     "",
     "/track/*",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
     "",
     "/ar/track",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
     "",
     "/ar/track/*",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
     "",
     "/drivers/status/*",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
+    "  ! Cache-Control",
     "  Cache-Control: no-store",
     "",
     "/ar/drivers/status/*",
+    "  ! Referrer-Policy",
     "  Referrer-Policy: no-referrer",
+    "  ! Cache-Control",
     "  Cache-Control: no-store",
     "",
   ].join("\n");
@@ -664,7 +689,8 @@ function build404Page({ cssFile, assetBasePath, siteUrl, isDev }) {
 }
 
 function main() {
-  loadEnv();
+  // A developer's env files must not fill gaps in a staging or production build. Only a named file may.
+  loadEnv({ localFiles: !isHostedRelease(process.env) });
 
   const args = parseFlagArgs(process.argv.slice(2));
   const repoRoot = process.cwd();
@@ -690,6 +716,7 @@ function main() {
     LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT: process.env.LANDING_DRIVER_APPLICATION_DOCUMENTS_ENDPOINT,
     LANDING_TRACKING_ENDPOINT: process.env.LANDING_TRACKING_ENDPOINT,
   };
+  validateHostedLandingConfig(process.env);
   const formsDisabled = isDev && !Object.values(intakeEndpoints).some((value) => value?.trim());
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!formsDisabled && (isDev || supabaseUrl?.trim())) {

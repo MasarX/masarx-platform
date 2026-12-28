@@ -3,6 +3,7 @@ const { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } = require("next/const
 const { availableParallelism } = require("node:os");
 const { loadPublicEnv } = require("../../scripts/utils/load-public-env");
 const { buildStaticSecurityHeaders } = require("../shared/security-headers");
+const { validatePublicBuildConfig } = require("../../scripts/ops/vercel/validate-build");
 const { resolveBundleAnalyzer } = require("../shared/next-bundle-analyzer");
 const { resolveAllowedDevOrigins } = require("../shared/next-dev-origins");
 
@@ -76,9 +77,13 @@ const nextConfig = {
         headers: securityHeaders.filter(({ key }) => key !== "Referrer-Policy"),
       },
       {
-        // The delivery signing handler sets Referrer-Policy: no-referrer on each response.
-        source: "/:path((?!delivery-signing/?$).*)",
+        // Delivery signing sets its own referrer policy; auth and download routes use no-referrer below.
+        source: "/:path((?!(?:delivery-signing|auth/(?:callback|sign-out)|api/resource-download)/?$).*)",
         headers: securityHeaders.filter(({ key }) => key === "Referrer-Policy"),
+      },
+      {
+        source: "/:path((?:auth/(?:callback|sign-out)|api/resource-download)/?$)",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
     ];
   }
@@ -86,6 +91,9 @@ const nextConfig = {
 
 const wrappedConfig = withBundleAnalyzer(withNextIntl(nextConfig));
 module.exports = async (phase, context) => {
+  if (phase === PHASE_PRODUCTION_BUILD) {
+    validatePublicBuildConfig(process.env, { optionalUrls: ["NEXT_PUBLIC_SUPABASE_FUNCTIONS_URL"] });
+  }
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     require("../../scripts/frontend/prepare-map-worker").prepareMapWorker(__dirname);
   }

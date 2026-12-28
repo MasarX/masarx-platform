@@ -1,3 +1,5 @@
+import { sanitizeMobileLogRecord } from "./mobile-log-redaction";
+
 export type MobileTelemetryEvent = {
   event_type: string;
   captured_at: string;
@@ -74,16 +76,11 @@ function normalizeEvent(value: unknown): MobileTelemetryEvent | null {
   const capturedAt = truncateString(input.captured_at) ?? new Date().toISOString();
   if (!eventType) return null;
   const metadata = asRecord(input.metadata);
-  const safeMetadata: Record<string, unknown> = {};
-  for (const [key, raw] of Object.entries(metadata)) {
-    const safeKey = truncateString(key, 120);
-    if (!safeKey) continue;
-    if (typeof raw === "string") {
-      safeMetadata[safeKey] = truncateString(raw);
-      continue;
-    }
-    safeMetadata[safeKey] = raw;
-  }
+  const safeMetadata = sanitizeMobileLogRecord(metadata, {
+    depth: 3,
+    maxStringChars: MAX_STRING_CHARS,
+    maxKeyChars: 120,
+  });
   return {
     event_type: eventType,
     captured_at: capturedAt,

@@ -524,13 +524,17 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
     '  Cache-Control: public, max-age=0, must-revalidate, stale-while-revalidate=60',
     '',
     '/ar/track',
+    '  ! Referrer-Policy',
     '  Referrer-Policy: no-referrer',
     '',
     '/ar/track/*',
+    '  ! Referrer-Policy',
     '  Referrer-Policy: no-referrer',
     '',
     '/ar/drivers/status/*',
+    '  ! Referrer-Policy',
     '  Referrer-Policy: no-referrer',
+    '  ! Cache-Control',
     '  Cache-Control: no-store',
     '',
   ].join('\n'));
@@ -543,7 +547,10 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
     expect(marker.status).toBe(200);
     expect(marker.headers.get('Cache-Control')).toBe('no-store');
     expect(await marker.json()).toEqual({ commit, service });
-    expect((await request('/__masarx_health', { method: 'POST' })).status).toBe(405);
+    const methodNotAllowed = await request('/__masarx_health', { method: 'POST' });
+    expect(methodNotAllowed.status).toBe(405);
+    expect(methodNotAllowed.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(methodNotAllowed.headers.get('Cache-Control')).toBe('no-store');
     expect((await request('/assets/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
     expect((await request('/missing.js', { headers: { Accept: 'text/html' } })).status).toBe(404);
     expect((await request('/broken/%ff')).status).toBe(400);
@@ -552,6 +559,9 @@ test.each(['console-v2', 'landing'])('%s serves a release health response and th
       expect(await localized.text()).toBe('ar');
       expect(localized.headers.get('X-Content-Type-Options')).toBe('nosniff');
       expect(localized.headers.get('Referrer-Policy')).toBe('no-referrer');
+      const encodedTrack = await request('/ar/%74rack/');
+      expect(await encodedTrack.text()).toBe('ar');
+      expect(encodedTrack.headers.get('Referrer-Policy')).toBe('no-referrer');
       const driverStatus = await request('/ar/drivers/status/synthetic');
       expect(await driverStatus.text()).toBe('status');
       expect(driverStatus.headers.get('Referrer-Policy')).toBe('no-referrer');

@@ -24,6 +24,7 @@ import {
 } from '../data-source';
 import { SEED_MODE_ENABLED } from '../seed-loader';
 import { getSupabaseClient } from '../supabase';
+import { normalizeSafeExternalResourceUrl } from '../safe-url';
 import { asNonEmptyString } from './shared';
 
 function mergeResourceImportPrepareReadback(
@@ -382,9 +383,13 @@ export async function resolve_resource_download_url_v1(
     const rec = objectRecord(data);
     const outcomeError = backendOutcomeError(rec, 'ui-resource-download was rejected by the backend');
     if (outcomeError) throw outcomeError;
-    const url = asNonEmptyString(rec.url);
-    if (!url) {
+    const rawUrl = asNonEmptyString(rec.url);
+    if (!rawUrl) {
       throw new Error('ui-resource-download returned no signed URL');
+    }
+    const url = normalizeSafeExternalResourceUrl(rawUrl);
+    if (!url) {
+      throw new Error('ui-resource-download returned an untrusted signed URL');
     }
     return {
       ...rec,

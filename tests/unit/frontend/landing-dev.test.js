@@ -9,6 +9,13 @@ const test = globalThis.test ?? require("node:test").test;
 const repo = path.resolve(__dirname, "../../..");
 const devUrl = "https://dev.example.invalid";
 const otherUrl = "https://other.example.invalid";
+// Hosted builds refuse reserved test domains.
+const hostedUrl = ["https:", "", ["api", "masarx-synthetic", "com"].join(".")].join("/");
+const hosted = {
+  LANDING_SITE_URL: hostedUrl.replace("api", "www"),
+  LANDING_TURNSTILE_SITE_KEY: "0x4AAAAAAASynthetic",
+  NEXT_PUBLIC_SUPABASE_URL: hostedUrl,
+};
 const intake = {
   LANDING_CONTACT_ENDPOINT: `${devUrl}/marketing-lead-intake`,
   LANDING_TENANT_SIGNUP_ENDPOINT: `${devUrl}/tenant-signup-intake`,
@@ -21,17 +28,22 @@ const intake = {
 // Expected count per landing route of forms that send data; track/ also has the delivery-options, delivery-feedback and contact forms.
 const formCounts = { "": 4, "track/": 7, "drivers/": 4, "drivers/apply/": 4, "drivers/status/": 4 };
 
-function withBuild(env, check) {
+function withBuild(env, check, cwd = repo) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "landing-dev-test-"));
   try {
-    const result = spawnSync(process.execPath, ["scripts/frontend/build-landing.js", "--out", out], {
-      cwd: repo,
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/frontend/build-landing.js"), "--out", out], {
+      cwd,
       env: {
         ...process.env,
         ENV_FILE: "",
         LANDING_SITE_URL: "https://landing.example.invalid",
+        // CI sets a loopback app link for its own site build; hosted builds here must not inherit it.
+        LANDING_APP_URL: "",
+        LANDING_DOCS_URL: "",
         LANDING_DRIVER_STATUS_ENDPOINT: "",
         NEXT_PUBLIC_SUPABASE_URL: devUrl,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+        SUPABASE_ANON_KEY: "",
         ...intake,
         ...env,
       },
@@ -45,8 +57,9 @@ function withBuild(env, check) {
 
 for (const env of ["dev", "stg", "prod"]) {
   test(`landing robots rules and localized warnings in ${env}`, () => {
-    const origin = env === "dev" ? devUrl : otherUrl;
+    const origin = env === "dev" ? devUrl : hostedUrl;
     withBuild({
+      ...(env === "dev" ? {} : hosted),
       DEPLOY_ENV: env,
       NEXT_PUBLIC_SUPABASE_URL: origin,
       ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, origin)])),
@@ -57,12 +70,18 @@ for (const env of ["dev", "stg", "prod"]) {
       assert.equal(headers.includes("  X-Robots-Tag: noindex, nofollow\n"), expected);
       assert.match(headers, /Content-Security-Policy:[^\n]*form-action 'self'/);
       for (const route of ["/track", "/track/*", "/ar/track", "/ar/track/*"]) {
-        assert.match(headers, new RegExp(`^${route.replaceAll("*", "\\*")}\\n  Referrer-Policy: no-referrer$`, "m"));
+        assert.match(
+          headers,
+          new RegExp(`^${route.replaceAll("*", "\\*")}\\n  ! Referrer-Policy\\n  Referrer-Policy: no-referrer$`, "m"),
+        );
       }
       for (const route of ["/drivers/status/*", "/ar/drivers/status/*"]) {
         assert.match(
           headers,
-          new RegExp(`^${route.replaceAll("*", "\\*")}\\n  Referrer-Policy: no-referrer\\n  Cache-Control: no-store$`, "m"),
+          new RegExp(
+            `^${route.replaceAll("*", "\\*")}\\n  ! Referrer-Policy\\n  Referrer-Policy: no-referrer\\n  ! Cache-Control\\n  Cache-Control: no-store$`,
+            "m",
+          ),
         );
       }
       for (const [prefix, notice] of [
@@ -101,6 +120,7 @@ for (const env of ["dev", "stg", "prod"]) {
 
 test("staging rejects a Landing intake endpoint on a different origin without logging it", () => {
   withBuild({
+    ...hosted,
     DEPLOY_ENV: "stg",
     LANDING_CONTACT_ENDPOINT: `${otherUrl}/marketing-lead-intake`,
   }, (result) => {
@@ -108,6 +128,70 @@ test("staging rejects a Landing intake endpoint on a different origin without lo
     assert.ok(result.stderr.includes("LANDING_CONTACT_ENDPOINT must use the NEXT_PUBLIC_SUPABASE_URL origin"));
     assert.ok(!result.stderr.includes("example.invalid"));
   });
+});
+
+for (const [label, change, reason] of [
+  ["no backend address", { NEXT_PUBLIC_SUPABASE_URL: "" }, "NEXT_PUBLIC_SUPABASE_URL is required"],
+  ["a loopback backend", { NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" }, "NEXT_PUBLIC_SUPABASE_URL must be"],
+  ["a loopback site address", { LANDING_SITE_URL: "http://127.0.0.1:3333" }, "LANDING_SITE_URL must be"],
+  ["no site address", { LANDING_SITE_URL: "" }, "LANDING_SITE_URL is required"],
+  ["no Turnstile site key", { LANDING_TURNSTILE_SITE_KEY: "" }, "LANDING_TURNSTILE_SITE_KEY must be"],
+  ["a Turnstile test key", { LANDING_TURNSTILE_SITE_KEY: `1x${"0".repeat(20)}AA` }, "LANDING_TURNSTILE_SITE_KEY must be"],
+  ["a secret public key", { NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret"],
+  ["a secret fallback key", { SUPABASE_ANON_KEY: "sb_secret_synthetic" }, "must not hold a secret"],
+  ["a placeholder fallback key", { SUPABASE_ANON_KEY: "dummy-anon-key" }, "must be an anon JWT"],
+  ["a local app link", { LANDING_APP_URL: "http://localhost:3000" }, "LANDING_APP_URL must be"],
+]) {
+  test(`production refuses ${label}`, () => {
+    withBuild({
+      ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, hostedUrl)])),
+      ...hosted, DEPLOY_ENV: "prod", ...change,
+    }, (result) => {
+      assert.equal(result.status, 1);
+      assert.ok(result.stderr.includes(reason), result.stderr);
+    });
+  });
+}
+
+test("dev refuses a service-role fallback key", () => {
+  const key = [{ alg: "HS256" }, { role: "service_role" }]
+    .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url")).concat("synthetic-signature").join(".");
+  withBuild({ DEPLOY_ENV: "dev", SUPABASE_ANON_KEY: key }, (result) => {
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("must not hold a secret"), result.stderr);
+    assert.ok(!result.stderr.includes(key));
+  });
+});
+
+test("staging and production builds read only the env file that ENV_FILE names", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "landing-env-test-"));
+  try {
+    for (const name of ["docs", "packages"]) fs.symlinkSync(path.join(repo, name), path.join(root, name), "junction");
+    fs.mkdirSync(path.join(root, "config/env"), { recursive: true });
+    for (const file of ["config/env/.env.cloud", "config/env/.env.local", "config/env/.env", ".env"]) {
+      fs.writeFileSync(path.join(root, file), "SUPABASE_ANON_KEY=sb_publishable_local\n");
+    }
+    fs.writeFileSync(path.join(root, "release.env"), "SUPABASE_ANON_KEY=sb_publishable_named\n");
+    const release = {
+      ...Object.fromEntries(Object.entries(intake).map(([name, url]) => [name, url.replace(devUrl, hostedUrl)])),
+      ...hosted,
+    };
+    for (const [env, expected] of [
+      [{ DEPLOY_ENV: "dev" }, "sb_publishable_local"],
+      [{ ...release, DEPLOY_ENV: "stg" }, null],
+      [{ ...release, DEPLOY_ENV: "prod" }, null],
+      [{ ...release, DEPLOY_ENV: "prod", ENV_FILE: "missing.env" }, null],
+      [{ ...release, DEPLOY_ENV: "prod", ENV_FILE: "release.env", ENV_FILE_APPEND: "1" }, "sb_publishable_named"],
+    ]) {
+      withBuild({ SUPABASE_ANON_KEY: undefined, ...env }, (result, read) => {
+        assert.equal(result.status, 0, result.stderr);
+        const runtime = read(read("index.html").match(/runtime\.[a-f0-9]{8}\.js/)[0]);
+        assert.equal(runtime.match(/sb_publishable_\w+/)?.[0] ?? null, expected);
+      }, root);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("dev builds with all endpoints empty and disables every form", () => {

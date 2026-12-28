@@ -50,6 +50,11 @@ function landingHeaders(root, pathname) {
     const [pattern, ...entries] = policy.split(/\r?\n/);
     if (matchesHeaderPattern(pattern, pathname)) {
       for (const entry of entries) {
+        const trimmed = entry.trim();
+        if (trimmed.startsWith('!')) {
+          headers.delete(trimmed.slice(1).trim());
+          continue;
+        }
         const colon = entry.indexOf(':');
         headers.set(entry.slice(0, colon).trim(), entry.slice(colon + 1).trim());
       }
@@ -121,11 +126,19 @@ export function createStaticServer({ root, commit, service, gateway }) {
   }
 
   async function respond(req) {
-    if (!req.url?.startsWith('/') || req.url.startsWith('//')) return new Response(null, { status: 400 });
+    const errorHeaders = (extra = {}) => {
+      const headers = new Headers(assetHeaders);
+      headers.set('Cache-Control', 'no-store');
+      for (const [key, value] of Object.entries(extra)) headers.set(key, value);
+      return headers;
+    };
+    if (!req.url?.startsWith('/') || req.url.startsWith('//')) {
+      return new Response(null, { status: 400, headers: errorHeaders() });
+    }
     const url = new URL(origin + req.url);
     const method = req.method;
     if (method !== 'GET' && method !== 'HEAD') {
-      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+      return new Response(null, { status: 405, headers: errorHeaders({ Allow: 'GET, HEAD' }) });
     }
     if (url.pathname === '/__masarx_health') {
       return new Response(method === 'HEAD' ? null : JSON.stringify({ commit, service }), {
@@ -141,9 +154,10 @@ export function createStaticServer({ root, commit, service, gateway }) {
       }
       return worker.fetch(new Request(url, { method, headers }), workerEnv);
     }
-    const route = landingRoute(url.pathname);
+    const decodedPath = decodeURIComponent(url.pathname);
+    const route = landingRoute(decodedPath);
     if (route.redirect) {
-      const headers = landingHeaders(root, url.pathname);
+      const headers = landingHeaders(root, decodedPath);
       headers.set('Location', route.redirect + url.search);
       return new Response(null, { status: 301, headers });
     }

@@ -1066,7 +1066,11 @@
       } else {
         // Definite rejection: editable corrections must create a new payload, not replay old bytes.
         driverDocumentsPending = false; driverDocumentsRetry = ''; driverDocumentsPayload = null;
-        setDriverDocumentsStatus('driver_documents_failed');
+        setDriverDocumentsStatus(
+          data?.error?.code === 'unsupported_document_file_type'
+            ? 'driver_documents_unsupported_type'
+            : 'driver_documents_failed'
+        );
       }
     } catch {
       if (stillCurrent()) setDriverDocumentsStatus(driverDocumentsPending ? 'driver_documents_pending' : 'driver_documents_failed');
@@ -1106,8 +1110,7 @@
     const normalized = String(token || '').trim();
     if (!normalized) return;
     try {
-      writeStorageValue('sessionStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, normalized);
-      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
+      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, normalized);
     } catch {
       // ignore
     }
@@ -1130,8 +1133,7 @@
 
   function hydrateDriverStatusToken() {
     try {
-      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
-      const saved = readStorageValue('sessionStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
+      const saved = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
       if (!saved || !driverStatusForm) return;
       const input = driverStatusForm.querySelector('input[name="status_token"]');
       if (input && !input.value) input.value = saved;
@@ -1204,18 +1206,21 @@
   async function applyDriverRoute() {
     if (driverRoute.mode === 'default') return;
 
+    scrubDriverStatusTokenFromUrl();
+
     const isStatusRoute = driverRoute.mode === 'status';
     revealDriverSection({ focusStatus: isStatusRoute });
 
     if (!isStatusRoute) return;
 
     const input = getDriverStatusInput();
-    const token = String(driverRoute.token || '').trim();
+    const routeToken = String(driverRoute.token || '').trim();
+    const savedToken = readStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY);
+    const token = routeToken || savedToken;
     if (!input || !token) return;
 
-    scrubDriverStatusTokenFromUrl();
     input.value = token;
-    persistDriverStatusToken(token);
+    if (routeToken) persistDriverStatusToken(routeToken);
     await submitDriverStatusLookup();
   }
 

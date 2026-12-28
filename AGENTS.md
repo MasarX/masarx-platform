@@ -49,6 +49,13 @@ MasarX is a multi-tenant last-mile delivery platform where operators, 3PLs, and 
 - Rely on native GitHub controls (branch rulesets, Secret Scanning, Push Protection, Environments) and OS/IAM environment isolation rather than custom Python/Node guards.
 - Use plain `git` and `gh` directly.
 
+
+## Workflow model
+
+- Keep the repository aligned with the three-role workflow model: fast `ci-gate` for pull requests, the main full-suite/deploy workflow for `main`, and [`scheduled-security-health.yml`](.github/workflows/scheduled-security-health.yml) for scheduled CodeQL, package retention, and deep health/security checks.
+- Migrate scheduled checks into the scheduled workflow with least-privilege permissions and full SHA-pinned actions. Retire one-off diagnostic, probe, sweep, and cache schedules while preserving reusable operator scripts under `scripts/`. Keep required check names stable until branch rulesets and open pull requests are migrated.
+- OIDC is the preferred deployment credential path. Vercel, Cloudflare, and Supabase provider-side federation is not evidenced in this repository, so environment-scoped tokens remain a reviewed deviation until configured. Review date is **2027-03-31**.
+
 ## Data safety and privacy
 
 - Keep chats, logs, commits, and fixtures free of real credentials, `.env` files, and customer data; generate credential-shaped test fixtures synthetically at runtime.
