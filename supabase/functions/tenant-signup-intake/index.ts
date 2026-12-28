@@ -72,9 +72,7 @@ const extractAutoApproveErrorCode = (error: unknown): string => {
   if (error && typeof error === "object") {
     const code = readSafeErrorCode((error as { code?: unknown }).code);
     if (code) return code;
-  }
-  if (error instanceof Error) {
-    const msgCode = readSafeErrorCode(error.message);
+    const msgCode = readSafeErrorCode((error as { message?: unknown }).message);
     if (msgCode) return msgCode;
   }
   return "auto_approve_exception";
@@ -339,6 +337,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
             correlation_id: correlationId,
             code: readSafeErrorCode(errorObj.code) || "auto_approve_failed",
           });
+        } else {
+          const inviteErrorCode = readSafeErrorCode(approvalResult.last_error_code);
+          if (inviteErrorCode) {
+            logStructured("error", "tenant_signup_auto_approve_invite_failed", {
+              request_id: requestId,
+              correlation_id: correlationId,
+              code: inviteErrorCode,
+            });
+          }
         }
       } catch (error) {
         logStructured("error", "tenant_signup_auto_approve_failed", {
