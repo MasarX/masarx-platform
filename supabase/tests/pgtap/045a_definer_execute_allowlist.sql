@@ -531,6 +531,7 @@ INSERT INTO pg_temp.definer_execute_allowlist (signature, roles, reason, owner) 
   ('public.integration_plugin_migrate_runtime_assets_v1(text,uuid,text,jsonb)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.integration_plugin_rollback_v1(uuid,uuid,text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.integration_plugin_rotate_credentials_v1(uuid, text, jsonb, timestamp with time zone, text)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
+  ('public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)', '{authenticated}', 'pre-existing; authenticated API-route RLS policies call the tenant-bound predicate', 'postgres'),
   ('public.integration_plugin_submit_v1(uuid,text)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.integration_plugin_user_can_access_org_v1(uuid)', '{authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
   ('public.integration_plugin_validate_v1(uuid,jsonb,boolean)', '{anon,authenticated}', 'audit-static: authenticated-executable; caller checks present', 'postgres'),
@@ -1227,7 +1228,8 @@ SELECT set_eq(
      'public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)',
      'public.marketplace_private_pool_contains_v1(jsonb,uuid)',
      'public.marketplace_profile_network_visible_v1(text,text)',
-     'public.resolve_webhook_ingest_policy(uuid)'
+     'public.resolve_webhook_ingest_policy(uuid)',
+     'public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)'
    )
       AND has_function_privilege(caller.role_name, to_regprocedure(entry.signature), 'EXECUTE')$$,
   $$VALUES
@@ -1241,7 +1243,8 @@ SELECT set_eq(
     ('public.marketplace_pricing_suggestion_v1(text,jsonb,jsonb)', 'authenticated'),
     ('public.marketplace_private_pool_contains_v1(jsonb,uuid)', 'authenticated'),
     ('public.marketplace_profile_network_visible_v1(text,text)', 'authenticated'),
-    ('public.resolve_webhook_ingest_policy(uuid)', 'authenticated')$$,
+    ('public.resolve_webhook_ingest_policy(uuid)', 'authenticated'),
+    ('public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)', 'authenticated')$$,
   'verified direct callers retain only their exact supported roles'
 );
 

@@ -123,16 +123,18 @@ them directly. Authenticated execution also remains for
 `public.route_run_scan_out_reconciliation_v1(uuid)`,
 `public.resolve_ndr_branch_next_action_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb)`,
 `public.resolve_ndr_branch_next_action_v2(jsonb)`, and
-`public.get_root_scope_type_key_v1()`, and
-`public.resolve_webhook_ingest_policy(uuid)` because their existing workflow,
-sender, resource-import, route-execution, NDR policy, scope-hierarchy and Mapping
-Studio policy-readback contracts require it. All other reconciled signatures retain only the owner and
+`public.get_root_scope_type_key_v1()`,
+`public.resolve_webhook_ingest_policy(uuid)`, and
+`public.integration_plugin_scope_belongs_org_v1(text,uuid,uuid)` because their existing workflow,
+sender, resource-import, route-execution, NDR policy, scope-hierarchy, Mapping
+Studio policy-readback and API-route RLS contracts require it. All other reconciled signatures retain only the owner and
 `service_role` operational path.
 
 The eight retained Marketplace direct-caller signatures are listed in the allowlist
 test and checked against the exact overloads. The workflow scope validator, settings context resolver,
-resource-import policy, route reconciliation, NDR policy, scope hierarchy and
-webhook policy readback are covered by their existing access-boundary tests. The
+resource-import policy, route reconciliation, NDR policy, scope hierarchy,
+webhook policy readback and API-route RLS are covered by their existing
+access-boundary tests. The
 migration does not alter global default privileges.
 
 ## Feature flag implementation entries
