@@ -1,3 +1,5 @@
+import { logStructured } from '../../../../supabase/functions/_shared/mod.mjs';
+
 const DEFAULT_TOKEN_PATH_SEGMENT = 't';
 
 const isTruthy = (value) => /^(1|true|yes)$/i.test(String(value || '').trim());
@@ -733,18 +735,13 @@ export default {
         err && typeof err === 'object' && 'name' in err && err.name === 'AbortError'
           ? 'timeout'
           : 'upstream_fetch_failed';
-      console.error(
-        JSON.stringify({
-          timestamp: new Date().toISOString(),
-          level: 'error',
-          event: 'ingress.upstream.failed',
-          service: 'masarx-api-ingress-worker',
-          correlation_id: correlationId,
-          trace_id: trace?.traceId ?? null,
-          span_id: trace?.spanId ?? null,
-          error_type: errorType,
-        })
-      );
+      logStructured('error', 'ingress.upstream.failed', {
+        service: 'masarx-api-ingress-worker',
+        correlation_id: correlationId,
+        trace_id: trace?.traceId ?? null,
+        span_id: trace?.spanId ?? null,
+        error_type: errorType,
+      });
       return withCors(
         request,
         env,
