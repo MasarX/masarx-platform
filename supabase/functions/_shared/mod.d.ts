@@ -51,3 +51,5 @@ export declare function validateInternalEdgeClaims(
   role: string,
   options?: { nowSeconds?: number }
 ): { ok: true } | { ok: false; status: number; message: string };
+/** Extracts a validated client IP literal, preferring single-IP proxy headers and the rightmost X-Forwarded-For entry. */
+export declare function readClientIp(req: Request): string;

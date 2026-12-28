@@ -181,5 +181,5 @@ describe('ShipmentsModule · focused navigation (#1667)', () => {
     await waitFor(() => {
       expect(document.querySelector('.drawer')).toHaveTextContent(OFF_PAGE.tracking_number);
     });
-  }, 20000);
+  });
 });

@@ -2218,8 +2218,6 @@ test('a driver incident persists and reopens with an Arabic receipt', { tag: [ho
 });
 
 test('an Arabic Outbox replays a queued driver return and stays drained on reload', { tag: [hosted, '@proof'] }, async ({ page }, info) => {
-  // The automatic drainer can take one 30-second interval to pick up each reload's boot event.
-  test.setTimeout(210_000);
   const { drivers, organizationId } = fixture();
   const [driver] = drivers;
   const evidence: CaseEvidence = { drivers, rpcs: [] };

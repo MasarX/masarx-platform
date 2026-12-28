@@ -19,8 +19,6 @@ test.describe("console super admin read registry readiness", () => {
   test.skip(!demoContext.available && !strict, demoContext.reason ?? "Demo accounts missing.");
 
   test("platform checks every registry resource against its declared read scope", async ({ page }) => {
-    test.slow();
-    test.setTimeout(900_000);
 
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");

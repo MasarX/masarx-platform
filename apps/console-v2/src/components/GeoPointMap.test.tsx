@@ -60,7 +60,7 @@ describe('GeoPointMap', () => {
     expect(css).toMatch(/\.geo-point-map__controls\s*\{[\s\S]*position:\s*absolute;[\s\S]*left:\s*8px;[\s\S]*bottom:\s*8px;/);
     expect(css).toMatch(/\.geo-point-map__attribution\s*\{[\s\S]*right:\s*8px;[\s\S]*top:\s*8px;/);
     expect(css).not.toMatch(/\.geo-point-map__attribution\s*\{[\s\S]*bottom:\s*8px;/);
-  }, 20000);
+  });
 
   it('lets operators zoom, drag-pan, reset, and still select backend points', async () => {
     const user = userEvent.setup();

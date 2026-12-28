@@ -79,3 +79,26 @@ test("failed validation stops publish after saving the current editor", async ()
   await expect(result.current.publishDraft()).rejects.toThrow("Validation failed");
   expect(mockRpc.mock.calls.map(([name]) => name)).toEqual(["label_designer_update_draft", "label_designer_validate_label_design_draft"]);
 });
+
+test("a draft older than the design in use is refused with a way on, and its mark is read again", async () => {
+  mockRpc.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, error: { code: "draft_out_of_date", message: "raw" } });
+  const load = jest.fn();
+  const { result } = renderHook(() => useDraftActions({ ...state, drafts: [created], selectedDraftId: created.id }, jest.fn(), scope, load));
+  await expect(result.current.publishDraft()).rejects.toThrow("continue in a new draft");
+  expect(load).toHaveBeenLastCalledWith(created.id);
+});
+
+test("continuing saves the editor in a new draft before the old one is archived", async () => {
+  const old = { ...created, id: "old-draft", superseded_at: "2026-12-10" };
+  const load = jest.fn();
+  mockRpc.mockResolvedValueOnce({ ok: true, draft: created }).mockResolvedValueOnce({ ok: true });
+  const { result } = renderHook(() => useDraftActions({ ...state, drafts: [old], selectedDraftId: old.id }, jest.fn(), scope, load));
+  await act(async () => { await result.current.continueInNewDraft(); });
+  expect(mockRpc.mock.calls.map(([name]) => name)).toEqual(["label_designer_create_draft", "label_designer_archive_draft"]);
+  expect(mockRpc.mock.calls[0][1].p_draft_value).toEqual(JSON.parse(state.draftEditor));
+  expect(mockRpc.mock.calls[1][1].p_draft_id).toBe(old.id);
+  expect(load).toHaveBeenLastCalledWith(created.id);
+  mockRpc.mockReset().mockResolvedValue({ ok: false });
+  await expect(result.current.continueInNewDraft()).rejects.toThrow();
+  expect(mockRpc).toHaveBeenCalledTimes(1);
+});

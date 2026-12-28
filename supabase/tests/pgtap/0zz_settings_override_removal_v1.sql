@@ -131,6 +131,24 @@ SELECT is(pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L
 SELECT is(pg_temp.approve(current_setting('x.new'), 'override-removal-new')->>'error', NULL, 'and the new one approved');
 SELECT ok(NOT pg_temp.kept('workflow_binding_policy', pg_temp.id('01')), 'which takes the value away');
 
+-- A request to change a value is refused once a later one for the same setting is in use.
+CREATE FUNCTION pg_temp.request(p_version int) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.ask('a1', format('SELECT to_jsonb(r) FROM public.request_settings_change_v1(%L, %L, %L, %L::jsonb, %L) r',
+    'workflow_binding_policy', 'tenant', pg_temp.id('01'), jsonb_build_object('version', p_version, 'bindings', '{}'::jsonb), 'pgtap'))->>'settings_version_id';
+$f$;
+SELECT set_config('x.older', pg_temp.request(3), true);
+SELECT set_config('x.newer', pg_temp.request(4), true);
+SELECT is(pg_temp.approve(current_setting('x.newer'), 'superseded-newer')->>'error', NULL, 'the later request is approved first');
+SELECT public.upsert_settings_value_v1('workflow_binding_policy', 'tenant', pg_temp.id('01'), '{"version":5,"bindings":{}}', 'pgtap', 1, 'in use');
+SELECT is(pg_temp.approve(current_setting('x.older'), 'superseded-older')->>'error', 'settings_change_superseded', 'approving the older request is refused');
+SELECT is((SELECT cached_value->>'version' FROM public.settings WHERE category = 'workflow_binding_policy' AND scope_hash = pg_temp.id('01')), '5', 'the value in use stays');
+SELECT ok((SELECT approved_at IS NULL FROM public.settings_versions WHERE id = current_setting('x.older')::uuid), 'the older request is not marked approved');
+SELECT is(pg_temp.ask('a2', format('SELECT to_jsonb(public.transition_task_v1(%L, %L, %L, %L::jsonb, %L))', (SELECT id FROM public.tasks WHERE resource_id = current_setting('x.older')::uuid),
+  'rejected', 'old', '{"action_kind":"reject"}', 'superseded-refuse'))->>'error', NULL, 'and it can be refused');
+SELECT set_config('x.next', pg_temp.request(6), true);
+SELECT is(pg_temp.approve(current_setting('x.next'), 'superseded-next')->>'error', NULL, 'a new request is approved as before');
+SELECT is(has_function_privilege('authenticated', 'public.settings_change_superseded_v1(public.settings_versions)', 'EXECUTE'), FALSE, 'people cannot call the check');
+
 -- Settings of the organization that check their value on every write
 SELECT public.upsert_settings_value_v1(c, 'tenant', pg_temp.id('01'), v::jsonb, 'pgtap', 1, 'fixture')
 FROM (VALUES ('tenant_currency', '{"iso_code":"AED"}'), ('tenant_default_timezone', '{"iana":"Asia/Dubai"}'), ('organization_sign_in_policy', '{"allowed_email_domains":["example.test"]}')) x(c, v);

@@ -41,7 +41,6 @@ test.describe("resource unavailable diagnostics screenshots", () => {
 
   for (const config of appConfigs) {
     test(`${config.label} captures resource unavailable diagnostics`, async ({ page }) => {
-      test.setTimeout(600_000);
 
       const user = demoContext.users.find(
         (entry) => entry.scope_type === config.preferredScopeType

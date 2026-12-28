@@ -68,7 +68,8 @@
     "sample": "We could not read this shipment. Choose another or try again.",
     "upload": "The image was not uploaded. Try again in a moment.",
     "image": "We could not open the image. Try again in a moment.",
-    "deleteImage": "The image was not deleted. Try again in a moment."
+    "deleteImage": "The image was not deleted. Try again in a moment.",
+    "continue": "The draft was not moved. Your work is still here; try again."
   },
   "problems": "{count, plural, one {Fix # problem before you publish} other {Fix # problems before you publish}}",
   "done": {
@@ -77,7 +78,8 @@
     "check": "No problems found. You can publish it.",
     "publish": "Published. New labels use this design.",
     "upload": "Image uploaded.",
-    "deleteImage": "Image deleted."
+    "deleteImage": "Image deleted.",
+    "continue": "You are now working in a new draft. The old one is archived."
   },
   "leave": {
     "title": "Leave without saving?",
@@ -278,5 +280,11 @@
     "narrow": "This barcode is narrow. Test that it scans before you publish.",
     "tooNarrow": "This barcode is too narrow to scan. Make it wider.",
     "at": "{x} mm from left, {y} mm from top"
+  },
+  "outOfDate": {
+    "title": "This draft is older than the design in use",
+    "why": "Why?",
+    "text": "A newer design went live after you started this draft. Publishing would replace all of it, so it is held. Compare the two, then continue in a new draft or keep the design in use.",
+    "continue": "Continue in a new draft"
   }
 }
