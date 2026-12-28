@@ -34,7 +34,7 @@ SELECT pg_temp.i(k), 'ros ' || k || pg_temp.i(k), 1, 'draft', s, pg_temp.i(o)
 CREATE TEMP TABLE ros_step AS
 WITH added AS (
   INSERT INTO workflow_template_steps (workflow_template_id, sequence_order, operation_name, transition_condition, handler_key)
-  SELECT r.id, n, 'step ' || n, 'success', 'outbound_http'
+  SELECT r.id, n, 'step ' || n, 'success', 'workflow_control'
     FROM ros r, generate_series(1, 2) n WHERE r.key LIKE 'tpl%'
   RETURNING id, workflow_template_id, sequence_order)
 SELECT r.key, array_agg(a.id::text ORDER BY a.sequence_order DESC) AS reversed

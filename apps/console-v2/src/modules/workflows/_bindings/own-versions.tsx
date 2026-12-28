@@ -19,6 +19,7 @@ import {
 import { ToolFacts } from '@/modules/platform/tool-tabs';
 import { businessActionName, businessStageName, workflowName } from '../_shared/workflow-names';
 import { useWorkflowScope } from './workflow-scope';
+import { isWorkflowPermissionError } from '../_shared/permission-error';
 
 interface VersionRow extends WorkflowStageBinding {
   id: string;
@@ -237,7 +238,13 @@ function ChangeDialog({
       }
     >
       <p>{fill(text('body'), { name: row.when })}</p>
-      {mutation.isError ? <p role="alert">{text('failed')}</p> : null}
+      {mutation.isError ? (
+        <p role="alert">
+          {isWorkflowPermissionError(mutation.error)
+            ? t('workflowBindings.bindingsModule.permissionMissing')
+            : text('failed')}
+        </p>
+      ) : null}
     </Modal>
   );
 }

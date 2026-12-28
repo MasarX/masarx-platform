@@ -458,6 +458,7 @@
       "errorReference": "Reference: {id}",
       "capabilityDenied": "You do not have permission for this action. Ask your organization admin for access.",
       "capabilityDeniedWithLabel": "You do not have the {permission} permission. Ask your organization admin for access.",
+      "workflowNotForClients": "This workflow does something only your logistics provider can start. Ask them to run it for you.",
       "workflowFirst": "Workflow-first",
       "remove": "Remove",
       "invalidJson": "Enter valid JSON in this field, then submit again.",
