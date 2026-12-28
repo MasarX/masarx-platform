@@ -337,7 +337,7 @@ describe('public CI workflow contract', () => {
       expect(jobs[name].steps.find(step => step.id === 'evidence').env.POLICY_BASE)
         .toBe('${{ needs.policy-base.outputs.base }}');
     }
-    expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
+    expect(jobs['policy-base'].if).toBe("${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap' || inputs.reuse_database_replay) && !cancelled() }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
     expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
 
