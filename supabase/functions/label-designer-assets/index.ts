@@ -45,7 +45,236 @@ const decodeBase64 = (raw: string): Uint8Array => {
 };
 
 
+const BLOCKED_SVG_ACTIVE_ELEMENTS = new Set([
+  "script",
+  "foreignobject",
+  "iframe",
+  "object",
+  "embed",
+  "applet",
+  "frame",
+  "frameset",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "handler",
+  "listener",
+  "base",
+  "meta",
+  "link",
+]);
+
+const BLOCKED_SVG_FONT_ELEMENTS = new Set([
+  "font",
+  "font-face",
+  "font-face-src",
+  "font-face-uri",
+]);
+
+const SVG_URL_ATTRIBUTES = new Set([
+  "href",
+  "xlink:href",
+  "src",
+  "srcset",
+  "xml:base",
+  "base",
+  "action",
+  "formaction",
+  "poster",
+  "data",
+  "ping",
+  "background",
+  "dynsrc",
+  "lowsrc",
+  "codebase",
+  "cite",
+  "longdesc",
+  "profile",
+  "usemap",
+  "archive",
+  "classid",
+]);
+
+const SVG_CSS_PRESENTATION_ATTRIBUTES = new Set([
+  "style",
+  "fill",
+  "stroke",
+  "clip-path",
+  "mask",
+  "filter",
+  "marker-start",
+  "marker-mid",
+  "marker-end",
+  "cursor",
+  "shape-outside",
+  "offset-path",
+  "background",
+  "background-image",
+]);
+
+const SAFE_INLINE_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+const stripCssCommentsOutsideStrings = (raw: string): string => {
+  let out = "";
+  let quote: string | null = null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote || ch === "\n" || ch === "\r" || ch === "\f") quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "*") {
+      const end = raw.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+};
+
+type SvgRejection = { reason: string; message: string };
+
+const SVG_REJECTIONS = {
+  active: {
+    reason: "svg_active_content",
+    message: "SVG contains active content that is not allowed.",
+  },
+  embeddedImage: {
+    reason: "svg_embedded_image",
+    message: "SVG contains an embedded image. Upload the PNG, JPEG, or WebP directly or use a vector-only SVG.",
+  },
+  embeddedFont: {
+    reason: "svg_embedded_font",
+    message: "SVG contains an embedded font. Convert text to vector paths or remove the embedded font.",
+  },
+  externalRef: {
+    reason: "svg_external_reference",
+    message: "SVG contains an external reference that is not allowed.",
+  },
+} as const;
+
+const inspectSvgCssCandidate = (cleaned: string, isCssContext: boolean): SvgRejection | null => {
+  if (isCssContext && cleaned.includes("\\")) return SVG_REJECTIONS.externalRef;
+  if (/(?:expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:)/i.test(cleaned)) {
+    return SVG_REJECTIONS.active;
+  }
+  if (/@font-face\b/i.test(cleaned)) return SVG_REJECTIONS.embeddedFont;
+  if (/@import\b/i.test(cleaned)) return SVG_REJECTIONS.externalRef;
+  if (/(?:-webkit-)?image-set\s*\(/i.test(cleaned)) return SVG_REJECTIONS.externalRef;
+  if (/data\s*:\s*image\//i.test(cleaned)) {
+    if (/data\s*:\s*image\/svg\+xml/i.test(cleaned)) return SVG_REJECTIONS.active;
+    return SVG_REJECTIONS.embeddedImage;
+  }
+  if (/data\s*:/i.test(cleaned)) return SVG_REJECTIONS.active;
+  for (const match of cleaned.matchAll(/url\s*\(/gi)) {
+    const start = (match.index ?? 0) + match[0].length;
+    const closeIdx = cleaned.indexOf(")", start);
+    if (closeIdx === -1) return SVG_REJECTIONS.externalRef;
+    const target = cleaned.slice(start, closeIdx).trim().replace(/^["']|["']$/g, "").trim();
+    if (!target.startsWith("#")) return SVG_REJECTIONS.externalRef;
+  }
+  return null;
+};
+
+const inspectSvgCssOrAttrValue = (raw: string, isCssContext: boolean): SvgRejection | null => {
+  const beforeComments = raw.replace(/[\x00-\x1f\x7f]/g, "");
+  const beforeErr = inspectSvgCssCandidate(beforeComments, isCssContext);
+  if (beforeErr || !isCssContext) return beforeErr;
+  const afterOutsideStrings = stripCssCommentsOutsideStrings(raw).replace(/[\x00-\x1f\x7f]/g, "");
+  if (afterOutsideStrings !== beforeComments) {
+    const err = inspectSvgCssCandidate(afterOutsideStrings, true);
+    if (err) return err;
+  }
+  const afterAllComments = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/[\x00-\x1f\x7f]/g, "");
+  if (afterAllComments !== beforeComments && afterAllComments !== afterOutsideStrings) {
+    return inspectSvgCssCandidate(afterAllComments, true);
+  }
+  return null;
+};
+
+const inspectSvgDocument = (
+  doc: { doctype?: { internalSubset?: string | null } | null; childNodes?: { length: number; [index: number]: any } },
+  rawSource: string,
+): SvgRejection | null => {
+  // Refuse DOCTYPE internal subsets (e.g., <!ATTLIST ...> defaults); plain external DOCTYPE declarations remain allowed.
+  if (doc.doctype?.internalSubset && String(doc.doctype.internalSubset).trim().length > 0) {
+    return SVG_REJECTIONS.active;
+  }
+  const rootStart = rawSource.search(/<svg\b/i);
+  const prolog = rootStart > 0 ? rawSource.slice(0, rootStart) : rawSource;
+  if (/<!DOCTYPE\b[^>]*\[/i.test(prolog)) {
+    return SVG_REJECTIONS.active;
+  }
+
+  const stack: any[] = [];
+  const rootChildren = doc.childNodes;
+  if (rootChildren) {
+    for (let i = 0; i < rootChildren.length; i += 1) stack.push(rootChildren[i]);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    // Refuse processing instructions such as <?xml-stylesheet ...?>.
+    if (node.nodeType === 7 && String(node.target || "").toLowerCase() !== "xml") {
+      return SVG_REJECTIONS.active;
+    }
+    if (node.nodeType === 1) {
+      const localName = String(node.localName || node.nodeName || "").toLowerCase();
+      if (BLOCKED_SVG_ACTIVE_ELEMENTS.has(localName)) return SVG_REJECTIONS.active;
+      if (BLOCKED_SVG_FONT_ELEMENTS.has(localName)) return SVG_REJECTIONS.embeddedFont;
+      if (localName === "style") {
+        const cssErr = inspectSvgCssOrAttrValue(String(node.textContent || ""), true);
+        if (cssErr) return cssErr;
+      }
+      const attrs = node.attributes;
+      if (attrs) {
+        for (let i = 0; i < attrs.length; i += 1) {
+          const attr = attrs[i];
+          const attrLocal = String(attr.localName || attr.name || "").toLowerCase();
+          const attrName = String(attr.name || "").toLowerCase();
+          const attrVal = String(attr.value || "");
+          if (attrLocal.startsWith("on") || attrName.startsWith("on")) {
+            return SVG_REJECTIONS.active;
+          }
+          if (attrName === "xml:base" || attrLocal === "srcset" || attrName === "srcset") {
+            return SVG_REJECTIONS.externalRef;
+          }
+          if (SVG_URL_ATTRIBUTES.has(attrLocal) || SVG_URL_ATTRIBUTES.has(attrName)) {
+            const normalizedRef = attrVal.replace(/[\x00-\x1f\x7f]/g, "").trim();
+            if (!normalizedRef.startsWith("#")) {
+              if (/^(?:javascript|vbscript)\s*:/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              if (/^data\s*:\s*image\/svg\+xml/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              if (/^data\s*:\s*image\//i.test(normalizedRef)) return SVG_REJECTIONS.embeddedImage;
+              if (/^data\s*:/i.test(normalizedRef)) return SVG_REJECTIONS.active;
+              return SVG_REJECTIONS.externalRef;
+            }
+          }
+          const valErr = inspectSvgCssOrAttrValue(attrVal, SVG_CSS_PRESENTATION_ATTRIBUTES.has(attrLocal));
+          if (valErr) return valErr;
+        }
+      }
+    }
+    const children = node.childNodes;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) stack.push(children[i]);
+    }
+  }
+  return null;
+};
+
+let lastSvgRejection: SvgRejection | null = null;
+
 const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): string | null => {
+  lastSvgRejection = null;
   if (isPngContainer(bytes)) return "image/png";
   if (isJpegContainer(bytes)) return "image/jpeg";
   if (
@@ -84,11 +313,53 @@ const imageContentTypeFromBytes = (bytes: Uint8Array, contentType: string): stri
     const source = decoder.decode(bytes);
     const doc = new DOMParser({ onError: () => { throw new Error("Invalid SVG XML"); } })
       .parseFromString(source, "application/xml");
-    return doc.documentElement?.localName === "svg" && doc.documentElement.namespaceURI === "http://www.w3.org/2000/svg"
-      ? `image/svg+xml${!bom && charset !== undefined ? `; charset=${decoder.encoding}` : ""}` : null;
+    if (doc.documentElement?.localName !== "svg" || doc.documentElement.namespaceURI !== "http://www.w3.org/2000/svg") {
+      return null;
+    }
+    const rejection = inspectSvgDocument(doc, source);
+    if (rejection) {
+      lastSvgRejection = rejection;
+      return null;
+    }
+    return `image/svg+xml${!bom && charset !== undefined ? `; charset=${decoder.encoding}` : ""}`;
   } catch {
     return null;
   }
+};
+
+const normalizeStoredMime = (raw: string): string => {
+  const mime = raw.split(";", 1)[0].trim().toLowerCase();
+  return mime === "image/jpg" ? "image/jpeg" : mime;
+};
+
+const readStoredContentType = async (bucketApi: any, path: string): Promise<string> => {
+  try {
+    if (typeof bucketApi.info === "function") {
+      const { data, error } = await bucketApi.info(path);
+      if (!error && data) {
+        const raw = asString(data.contentType ?? data.content_type ?? data.metadata?.mimetype);
+        if (raw) return normalizeStoredMime(raw);
+      }
+    }
+  } catch {
+    // Fall back to list or fail closed below.
+  }
+  try {
+    if (typeof bucketApi.list === "function") {
+      const slash = path.lastIndexOf("/");
+      const folder = slash >= 0 ? path.slice(0, slash) : "";
+      const fileName = slash >= 0 ? path.slice(slash + 1) : path;
+      const { data, error } = await bucketApi.list(folder, { limit: 100, search: fileName });
+      if (!error && Array.isArray(data)) {
+        const match = data.find((entry: any) => entry?.name === fileName);
+        const raw = asString(match?.metadata?.mimetype ?? match?.content_type ?? match?.contentType);
+        if (raw) return normalizeStoredMime(raw);
+      }
+    }
+  } catch {
+    // Fail closed to forced attachment download.
+  }
+  return "";
 };
 
 const sanitizeFileName = (raw: string) => {
@@ -156,20 +427,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // current key plane. This handler validates the signed-in user's JWT through
   // the canonical API/RLS path before performing any asset operation.
   const headerToken = extractToken(req, { prefer: "authorization", allowWebhookHeader: false, allowQueryParam: false });
+  if (!headerToken) {
+    return json(403, { ok: false, error: { code: "auth_required", message: "Authentication required" } }, corsHeaders);
+  }
 
   let payload: unknown;
   try {
-    payload = (await parseRequestBody(req)).json;
+    // Cap the request stream before parsing (5 MiB binary file ~= 6.7 MiB base64 + JSON envelope).
+    payload = (await parseRequestBody(req, { maxBytes: 8 * 1024 * 1024 })).json;
   } catch (error) {
+    if ((error as { status?: number })?.status === 413) {
+      return json(413, { ok: false, error: { code: "payload_too_large" } }, corsHeaders);
+    }
     return rejectWithLog(400, "invalid_json", "Invalid JSON payload", error);
   }
 
   const mode = asString((payload as any)?.mode);
   const bodyUserJwt = asString((payload as any)?.user_jwt);
   if (!mode) return json(400, { ok: false, error: { code: "mode_required" } }, corsHeaders);
-  if (!headerToken && !bodyUserJwt) {
-    return json(403, { ok: false, error: { code: "auth_required", message: "Authentication required" } }, corsHeaders);
-  }
 
   try {
     const tryWhoami = async (jwt: string) => {
@@ -235,7 +510,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
         return json(403, { ok: false, error: { code: "forbidden_path" } }, corsHeaders);
       }
       const ttl = Number.isFinite(expires) && expires > 0 ? Math.min(600, Math.floor(expires)) : 60;
-      const { data, error } = await storageClient.storage.from(ASSET_BUCKET).createSignedUrls([path], ttl);
+      const bucketApi = storageClient.storage.from(ASSET_BUCKET);
+      // Decide forced download from stored content type (fail closed), never from the file extension alone.
+      const storedMime = await readStoredContentType(bucketApi, path);
+      const forceDownload = !storedMime || !SAFE_INLINE_RASTER_MIMES.has(storedMime);
+      const { data, error } = forceDownload
+        ? await bucketApi.createSignedUrls([path], ttl, { download: true })
+        : await bucketApi.createSignedUrls([path], ttl);
       const signed = data?.[0];
       if (error || !signed?.signedUrl) {
         return rejectWithLog(400, "signed_url_failed", "Could not create a signed URL", error ?? signed?.error ?? "Missing signed URL");
@@ -268,9 +549,29 @@ Deno.serve(async (req: Request): Promise<Response> => {
       const mime = contentType.split(";", 1)[0].trim().toLowerCase();
       const declaredMime = mime === "image/jpg" ? "image/jpeg" : mime;
       const detectedType = imageContentTypeFromBytes(bytes, contentType);
-      if (!detectedType) return json(400, { ok: false, error: { code: "invalid_image" } }, corsHeaders);
-      if (declaredMime !== "application/octet-stream" && detectedType.split(";", 1)[0] !== declaredMime) {
+      const svgRejection = lastSvgRejection;
+      if (!detectedType) {
+        return json(
+          400,
+          {
+            ok: false,
+            error: svgRejection
+              ? { code: "invalid_image", reason: svgRejection.reason, message: svgRejection.message }
+              : { code: "invalid_image" },
+          },
+          corsHeaders,
+        );
+      }
+      const detectedMime = detectedType.split(";", 1)[0];
+      if (declaredMime !== "application/octet-stream" && detectedMime !== declaredMime) {
         return json(400, { ok: false, error: { code: "image_mime_mismatch" } }, corsHeaders);
+      }
+      if (detectedMime === "image/svg+xml" && /\.(png|jpe?g|webp)$/i.test(safeName)) {
+        return json(
+          400,
+          { ok: false, error: { code: "image_mime_mismatch", message: "SVG file name cannot use a raster image extension." } },
+          corsHeaders,
+        );
       }
       contentType = detectedType;
 
