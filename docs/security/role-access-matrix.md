@@ -111,7 +111,7 @@ The registry and probe cover gateway mode and inventory. Individual handler asse
 
 Keep real personal and customer data, private identifiers, credentials and production payloads in approved storage. Tests use generated identities and records in disposable environments. Generate credential-shaped fixtures at runtime and keep environment files and real values out of Git. See the [data handling policy][data-safety], [test guide][test-guide], and [security guide][delivery].
 
-The **Append-only migrations** job in [public CI][public-ci] verifies append-only migrations, install-script policy, and dependency reviews on pull requests.
+The **ci-gate checks** job in [ci-gate][ci-gate] verifies **Append-only migrations**, install-script policy, and dependency reviews on pull requests, while [public CI][public-ci] enforces them in full-suite runs.
 
 [api-anon]: ../../supabase/tests/pgtap/0zz_api_anon_access_hardening.sql
 [background-work]: ../../supabase/tests/pgtap/0zz_console_background_work_v1.sql
@@ -119,6 +119,7 @@ The **Append-only migrations** job in [public CI][public-ci] verifies append-onl
 [change-cancel-return]: ../../supabase/tests/pgtap/0zz_shipment_change_request_cancel_return_v1.sql
 [change-route-freeze]: ../../supabase/tests/pgtap/0zz_shipment_change_request_route_freeze_v1.sql
 [capability-holders]: ../../supabase/tests/pgtap/0zz_console_capability_holders_v1.sql
+[ci-gate]: ../../.github/workflows/ci-gate.yml
 [console-menu]: ../../supabase/tests/pgtap/0zz_console_menu_reachability_v1.sql
 [console-reads]: ../../supabase/tests/pgtap/0zz_console_registry_reads_v2.sql
 [data-safety]: ../guides/DATA_SAFETY.md

@@ -94,10 +94,11 @@ jobs:
             [[ -n "$file" ]] || continue
             changed_any=true
             case "$file" in
-              .github/*|scripts/ci-hosted/*|scripts/deploy/*|config/ci/*|DELIVERY.md) ;;
-              tests/unit/ops/*workflow*.test.js|tests/unit/ops/hosted-*.test.js|tests/unit/ops/*-ci*.test.js|\
-              tests/unit/ops/actionlint-current-schema.test.js|tests/unit/ops/lint-action-pins.test.js|\
-              tests/unit/ops/workflow-binding-action-audit.test.js|tests/unit/ops/public-ci-workflow.fixture.js) ;;
+              .github/*|DELIVERY.md|docs/security/role-access-matrix.md) ;;
+              scripts/ci-hosted/database-replay.cjs|scripts/ci-hosted/database-selfcheck.cjs|scripts/ci-hosted/gate-unit-tests.cjs|scripts/ci-hosted/hosted-workflow-budget.cjs|scripts/ci-hosted/selfcheck.cjs) ;;
+              tests/unit/ops/actionlint-current-schema.test.js|tests/unit/ops/console-v2-auth-stack-workflow.test.js|tests/unit/ops/console-v2-worker.test.js|tests/unit/ops/hosted-workflow-budget.test.js) ;;
+              tests/unit/ops/lint-action-pins.test.js|tests/unit/ops/nightly-workflow.test.js|tests/unit/ops/public-ci-workflow-evidence.test.js|tests/unit/ops/public-ci-workflow-gates.test.js) ;;
+              tests/unit/ops/public-ci-workflow.fixture.js|tests/unit/ops/public-ci-workflow.test.js|tests/unit/ops/renderer-upgrade-rehearsal.test.js|tests/unit/ops/role-access-matrix.test.js|tests/unit/ops/workflow-timeout-limits.test.js) ;;
               *) config_only=false ;;
             esac
           done < <(git diff --name-only --no-renames "$base" HEAD)
@@ -130,8 +131,9 @@ jobs:
             [[ -s "$gate_file" ]]
             gate=$(node "$gate_file" "$base" <<< "$selected")
           elif [[ "$config_only" == true ]]; then
-            echo '::notice::Protected base has no gate-unit-tests.cjs. Skipping pure unit tests for a workflow/config-only change.'
-            gate=$'unit_full=false\nunit_tests='
+            fallback_tests='tests/unit/ops/actionlint-current-schema.test.js,tests/unit/ops/console-v2-auth-stack-workflow.test.js,tests/unit/ops/console-v2-worker.test.js,tests/unit/ops/hosted-workflow-budget.test.js,tests/unit/ops/lint-action-pins.test.js,tests/unit/ops/nightly-workflow.test.js,tests/unit/ops/public-ci-workflow-evidence.test.js,tests/unit/ops/public-ci-workflow-gates.test.js,tests/unit/ops/public-ci-workflow.test.js,tests/unit/ops/renderer-upgrade-rehearsal.test.js,tests/unit/ops/role-access-matrix.test.js,tests/unit/ops/workflow-timeout-limits.test.js'
+            echo '::notice::Protected base has no gate-unit-tests.cjs. Running bounded CI-contract unit tests for a workflow/config-only change.'
+            gate=$(printf 'unit_full=false\nunit_tests=%s' "$fallback_tests")
           else
             echo '::warning::Protected base has no gate-unit-tests.cjs. Running the full pure unit suite for a non-config change.'
             gate='unit_full=true'

@@ -1142,7 +1142,7 @@ unzip() { printf 'unpacked\n'; }
     expect(runRequired({ CORE_RESULT: 'failure', DATABASE_REQUESTED: 'true', DATABASE_RESULT: 'success' }).status).toBe(1);
   });
 
-  test('skips pure-unit fallback only for workflow/config-only changes without the protected gate helper', () => {
+  test('runs bounded CI-contract fallback only for allowlisted CI/config changes without the protected gate helper', () => {
     const gate = readWorkflow('ci-gate.yml');
     const selection = gate.jobs['ci-gate-checks'].steps.find(step => step.id === 'changes');
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gate-config-only-'));
@@ -1157,6 +1157,10 @@ unzip() { printf 'unpacked\n'; }
       env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', RUNNER_TEMP: fixture,
         GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
     });
+    const parseOutputs = () => Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => {
+      const sep = line.indexOf('=');
+      return [line.slice(0, sep), line.slice(sep + 1)];
+    }));
     try {
       git('init', '--quiet');
       for (const file of ['changes.cjs', 'workspace-tia.cjs']) {
@@ -1169,25 +1173,51 @@ unzip() { printf 'unpacked\n'; }
       fs.mkdirSync(path.join(fixture, '.github/workflows'), { recursive: true });
       fs.writeFileSync(path.join(fixture, '.github/workflows/synthetic.yml'), 'name: synthetic\non: workflow_dispatch\njobs: {}\n');
       fs.mkdirSync(path.join(fixture, 'tests/unit/ops'), { recursive: true });
-      fs.writeFileSync(path.join(fixture, 'tests/unit/ops/synthetic-workflow.test.js'), "test('contract fixture', () => {});\n");
+      fs.writeFileSync(path.join(fixture, 'tests/unit/ops/public-ci-workflow.test.js'), "test('contract fixture', () => {});\n");
+      fs.writeFileSync(path.join(fixture, 'scripts/ci-hosted/selfcheck.cjs'), "'use strict';\n");
+      fs.mkdirSync(path.join(fixture, 'docs/security'), { recursive: true });
+      fs.writeFileSync(path.join(fixture, 'docs/security/role-access-matrix.md'), '# Synthetic matrix\n');
       fs.writeFileSync(path.join(fixture, 'DELIVERY.md'), '# Synthetic delivery guide\n');
-      git('add', '--', '.github/workflows/synthetic.yml', 'tests/unit/ops/synthetic-workflow.test.js', 'DELIVERY.md');
-      git('commit', '--quiet', '-m', 'workflow-only change');
+      git('add', '--', '.github/workflows/synthetic.yml', 'tests/unit/ops/public-ci-workflow.test.js',
+        'scripts/ci-hosted/selfcheck.cjs', 'docs/security/role-access-matrix.md', 'DELIVERY.md');
+      git('commit', '--quiet', '-m', 'allowlisted ci/config change');
       fs.writeFileSync(output, '');
       const configOnly = run();
       expect({ status: configOnly.status, stderr: configOnly.stderr }).toEqual({ status: 0, stderr: '' });
-      const configOutputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
-      expect(configOutputs).toMatchObject({ config_only: 'true', unit_full: 'false', unit_tests: '' });
+      expect(configOnly.stdout).toContain(
+        '::notice::Protected base has no gate-unit-tests.cjs. Running bounded CI-contract unit tests for a workflow/config-only change.',
+      );
+      const configOutputs = parseOutputs();
+      expect(configOutputs).toMatchObject({ config_only: 'true', unit_full: 'false' });
+      const fallbackTests = configOutputs.unit_tests.split(',').filter(Boolean);
+      expect(fallbackTests.length).toBeGreaterThan(0);
+      expect(fallbackTests).toEqual(expect.arrayContaining([
+        'tests/unit/ops/public-ci-workflow.test.js',
+        'tests/unit/ops/hosted-workflow-budget.test.js',
+        'tests/unit/ops/role-access-matrix.test.js',
+        'tests/unit/ops/workflow-timeout-limits.test.js',
+      ]));
+      for (const testFile of fallbackTests) {
+        expect(fs.existsSync(path.resolve(__dirname, '../../..', testFile))).toBe(true);
+      }
 
-      fs.mkdirSync(path.join(fixture, 'apps/console/src'), { recursive: true });
-      fs.writeFileSync(path.join(fixture, 'apps/console/src/synthetic.js'), 'export {}\n');
-      git('add', '--', 'apps/console/src/synthetic.js');
-      git('commit', '--quiet', '-m', 'source change');
-      fs.writeFileSync(output, '');
-      const source = run();
-      expect({ status: source.status, stderr: source.stderr }).toEqual({ status: 0, stderr: '' });
-      const sourceOutputs = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('=')));
-      expect(sourceOutputs).toMatchObject({ config_only: 'false', unit_full: 'true' });
+      for (const [label, filePath, content] of [
+        ['unknown ci-hosted helper', 'scripts/ci-hosted/unknown-helper.cjs', "'use strict';\n"],
+        ['deploy script', 'scripts/deploy/synthetic.cjs', "'use strict';\n"],
+        ['ci config', 'config/ci/synthetic.json', '{}\n'],
+        ['unlisted ops test', 'tests/unit/ops/synthetic-workflow.test.js', "test('unlisted', () => {});\n"],
+        ['product source', 'apps/console/src/synthetic.js', 'export {}\n'],
+      ]) {
+        const target = path.join(fixture, filePath);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content);
+        git('add', '--', filePath);
+        git('commit', '--quiet', '-m', label);
+        fs.writeFileSync(output, '');
+        const res = run();
+        expect({ label, status: res.status, stderr: res.stderr }).toEqual({ label, status: 0, stderr: '' });
+        expect({ label, ...parseOutputs() }).toMatchObject({ label, config_only: 'false', unit_full: 'true' });
+      }
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
@@ -1219,12 +1249,15 @@ unzip() { printf 'unpacked\n'; }
     const selected = named('Run selected pure in-memory unit tests');
     const full = named('Run full pure in-memory unit suite');
     const skipped = named('Summarize skipped unit tests');
-    expect(steps.find(step => step.id === 'changes').run)
-      .toContain('gate=$(node "$gate_file" "$base" <<< "$selected")');
-    expect(steps.find(step => step.id === 'changes').run).toContain('config_only=true');
-    expect(steps.find(step => step.id === 'changes').run).toContain('|DELIVERY.md)');
-    expect(steps.find(step => step.id === 'changes').run)
-      .toContain("gate=$'unit_full=false\\nunit_tests='");
+    const changesRun = steps.find(step => step.id === 'changes').run;
+    expect(changesRun).toContain('gate=$(node "$gate_file" "$base" <<< "$selected")');
+    expect(changesRun).toContain('config_only=true');
+    expect(changesRun).toContain('DELIVERY.md|docs/security/role-access-matrix.md');
+    expect(changesRun).not.toContain('scripts/ci-hosted/*');
+    expect(changesRun).not.toContain('scripts/deploy/*');
+    expect(changesRun).not.toContain('config/ci/*');
+    expect(changesRun).toContain('Protected base has no gate-unit-tests.cjs. Running bounded CI-contract unit tests');
+    expect(changesRun).toContain("gate=$(printf 'unit_full=false\\nunit_tests=%s' \"$fallback_tests\")");
     expect(selected.run).toContain('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath');
     expect(full.run).toBe('npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
     const runs = (step, outputs) => runInNewContext(step.if, { steps: { changes: { outputs } } });

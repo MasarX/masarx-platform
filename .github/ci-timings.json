@@ -1169,7 +1169,7 @@
     ],
     "basis": "Initial sample from first attempts on pull request 2753, job completion minus start. The first two ran no unit tests. The third ran 104 selected test files and the fourth ran the full unit suite. Both completed their tests but reported failures. Nearest-rank p95 is the full-suite run. Replace with successful runs once 25 exist.",
     "jobs": {
-      "ci-gate": {
+      "ci-gate-checks": {
         "p95_minutes": 14.55,
         "elapsed_seconds": [
           130,
@@ -1177,6 +1177,13 @@
           201,
           873
         ]
+      },
+      "ci-gate": {
+        "measured_at": "2026-12-28",
+        "runs": 39,
+        "p95_minutes": 3.35,
+        "max_minutes": 3.35,
+        "basis": "Projected from the ci-gate verdict job in public-ci.yml (39 PR runs 46399306950 to 46462318793, p95 3.35 minutes) until ci-gate.yml aggregator runs are sampled."
       }
     }
   },
