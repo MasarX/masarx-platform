@@ -4,11 +4,11 @@ BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
 DO $grant$ BEGIN EXECUTE format('GRANT ui_rpc_executor TO %I', current_user); END; $grant$;
-SELECT plan(69);
+SELECT plan(77);
 
 CREATE TEMP TABLE omc(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO omc(key) SELECT unnest(ARRAY['org_a', 'org_b', 'client_a', 'sender_a', 'ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b',
-  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown', 'run', 'queued']);
+  'driver_b', 'platform', 'address_a', 'client_b', 'address_b', 'shipment_a', 'file_a', 'file_b', 'unknown', 'run', 'queued']);
 GRANT SELECT ON omc TO authenticated, ui_rpc_executor;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM omc WHERE key = $1 $$;
 -- Runs one statement as a signed-in user, in the given role, and answers with the number of rows or the error code.
@@ -36,7 +36,8 @@ BEGIN
   INSERT INTO organizations(id, name, slug, billing_status, default_settings)
   SELECT id, 'Managed ' || key, 'omc-' || id, 'trial', '{"kept": true}' FROM omc WHERE key LIKE 'org\__';
   PERFORM set_config('app.organization_onboarding_source', '', true);
-  INSERT INTO clients(id, organization_id, name, slug, status) VALUES (pg_temp.i('client_a'), pg_temp.i('org_a'), 'Client', 'omc-' || pg_temp.i('client_a'), 'active');
+  INSERT INTO clients(id, organization_id, name, slug, status) VALUES (pg_temp.i('client_a'), pg_temp.i('org_a'), 'Client', 'omc-' || pg_temp.i('client_a'), 'active'),
+    (pg_temp.i('client_b'), pg_temp.i('org_b'), 'Client', 'omc-' || pg_temp.i('client_b'), 'active');
   INSERT INTO senders(id, client_id, name, status) VALUES (pg_temp.i('sender_a'), pg_temp.i('client_a'), 'Sender', 'active');
   INSERT INTO users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
   SELECT pg_temp.i(k), pg_temp.i(o), pg_temp.i(k) || '@example.test', k, t, 'active', s, pg_temp.i(sid)
@@ -50,7 +51,10 @@ BEGIN
   SELECT r.organization_id, u.id, r.id, u.id FROM users u JOIN rbac_roles r ON r.organization_id = u.organization_id AND r.key = 'ops_admin'
    WHERE u.id IN (pg_temp.i('ops_a'), pg_temp.i('ops_b')) ON CONFLICT DO NOTHING;
   INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status)
-  VALUES (pg_temp.i('address_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'omc', 'Riyadh', 'Riyadh', 'pending');
+  VALUES (pg_temp.i('address_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'omc', 'Riyadh', 'Riyadh', 'pending'),
+         (pg_temp.i('address_b'), pg_temp.i('org_b'), pg_temp.i('client_b'), 'omc', 'Riyadh', 'Riyadh', 'pending');
+  INSERT INTO shipments(id, organization_id, client_id, service_type, tracking_number, status)
+  VALUES (pg_temp.i('shipment_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'delivery', 'OMC' || left(pg_temp.i('shipment_a')::text, 8), 'pending');
   INSERT INTO artifacts(id, organization_id, storage_bucket, storage_key)
   SELECT pg_temp.i(f), pg_temp.i(o), 'fieldops-evidence', pg_temp.i(o) || '/' || f FROM (VALUES ('file_a', 'org_a'), ('file_b', 'org_b')) v(f, o);
 END;
@@ -158,6 +162,19 @@ GRANT SELECT ON public.scope_projection_contracts TO authenticated;
 SELECT is(pg_temp.run(u, format('INSERT INTO api.address_versions(organization_id, client_id, address_id, source_type) VALUES (%L, %L, %L, ''manual'')',
     pg_temp.i('org_a'), pg_temp.i('client_a'), pg_temp.i('address_a'))), expected, format('%s %s an address version', u, CASE expected WHEN '1' THEN 'adds' ELSE 'cannot add' END))
   FROM (VALUES ('driver_a', '42501'), ('admin_a', '42501'), ('user_a', '42501'), ('ops_b', '42501'), ('ops_a', '1')) v(u, expected);
+SELECT is(pg_temp.run(u, format('INSERT INTO api.address_versions(organization_id, client_id, address_id, source_type) VALUES (%L, %L, %L, ''manual'')',
+    pg_temp.i('org_a'), pg_temp.i('client_b'), pg_temp.i('address_b'))), '42501', format('%s cannot add an address version for a client of another organization', u))
+  FROM unnest(ARRAY['ops_a', 'platform']) u;
+SELECT is((SELECT count(*) FROM address_versions WHERE address_id = pg_temp.i('address_b') AND organization_id <> pg_temp.i('org_b')), 0::bigint, 'the address of the other organization keeps its own versions only');
+-- Shipments, addresses and recipients: a key binds the client to the organization. It is checked at the end of the transaction, here at once.
+SELECT is(pg_temp.run('ops_a', 'SET CONSTRAINTS ALL IMMEDIATE; ' || format(change, pg_temp.i('client_b'), pg_temp.i('org_a'), pg_temp.i('shipment_a'))), '23503', what)
+  FROM (VALUES
+    ('UPDATE api.shipments SET client_id = %1$L WHERE id = %3$L', 'an own shipment cannot move to a client of another organization'),
+    ('INSERT INTO api.shipments(client_id, organization_id, service_type, tracking_number, status) VALUES (%1$L, %2$L, ''delivery'', ''OMC-NEW'', ''pending'')', 'a new shipment cannot name one'),
+    ('INSERT INTO api.addresses(client_id, organization_id, raw_input, city, province, validation_status) VALUES (%1$L, %2$L, ''omc'', ''Riyadh'', ''Riyadh'', ''pending'')', 'a new address cannot name one'),
+    ('INSERT INTO api.recipients(client_id, organization_id, name, phone_number) VALUES (%1$L, %2$L, ''Person'', ''+966500000009'')', 'a new recipient cannot name one')) v(change, what);
+SELECT is(pg_temp.run('ops_a', format('SET CONSTRAINTS ALL IMMEDIATE; INSERT INTO api.shipments(client_id, organization_id, service_type, tracking_number, status) VALUES (%L, %L, ''delivery'', ''OMC-OWN'', ''pending'')',
+    pg_temp.i('client_a'), pg_temp.i('org_a'))), '1', 'a new shipment for an own client is accepted');
 
 -- 4. FieldOps roles.
 CREATE FUNCTION pg_temp.role_row(p_person text) RETURNS text LANGUAGE sql AS $$
