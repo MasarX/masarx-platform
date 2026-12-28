@@ -222,7 +222,7 @@ function isStagingDeployRef(env) {
   const isContinuousMain = env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
   const isManualMain = env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && env.GITHUB_REF === 'refs/heads/main'
-    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/deploy-stg.yml@refs/heads/main`;
+    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@refs/heads/main`;
   return env.DEPLOY_ENV === 'stg' && env.DEPLOY_TARGET_ENV === 'stg'
     && ['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)
     && (isCandidateTag || isContinuousMain || isManualMain);
