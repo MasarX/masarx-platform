@@ -73,9 +73,66 @@ export async function runFieldOpsLocalSignOut(steps: FieldOpsLocalSignOutSteps):
   return signedOut;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function hasNonEmptyText(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Returns true if a persisted KV row holds local operational evidence without an accepted server
+ * receipt (staged pending-evidence photos/signatures, unaccepted completions, return scans, or
+ * incident readbacks). Fails safe (returns true) on unrecognized/malformed shapes under those prefixes.
+ */
+export function hasUnsyncedFieldOpsCacheRow(key: string, value: unknown): boolean {
+  if (value == null) return false;
+  if (key.startsWith("pending-evidence:v1:")) {
+    const rec = asRecord(value);
+    if (!rec || !Array.isArray(rec.records)) return true;
+    return rec.records.length > 0;
+  }
+  if (
+    key.startsWith("fieldops:completion-readback:") &&
+    !key.startsWith("fieldops:completion-readback-target:")
+  ) {
+    const rec = asRecord(value);
+    if (!rec) return true;
+    const accepted = asRecord(rec.accepted);
+    return !(accepted && hasNonEmptyText(accepted.taskEventId));
+  }
+  if (key.startsWith("fieldops:return-scan:v1:")) {
+    const rec = asRecord(value);
+    if (!rec) return true;
+    if (rec.version === 2 && Array.isArray(rec.scans)) {
+      return rec.scans.some((entry) => {
+        const row = asRecord(entry);
+        return !(row && hasNonEmptyText(row.scanEventId));
+      });
+    }
+    if (rec.version === 1) {
+      return !hasNonEmptyText(rec.scanEventId);
+    }
+    return true;
+  }
+  if (key.startsWith("fieldops:incident-readback:v1:")) {
+    const rec = asRecord(value);
+    if (!rec || !Array.isArray(rec.records)) return true;
+    return rec.records.some((entry) => {
+      const row = asRecord(entry);
+      const accepted = asRecord(row?.accepted);
+      return !(accepted && hasNonEmptyText(accepted.taskEventId));
+    });
+  }
+  return false;
+}
+
 export interface FieldOpsRevokedSessionCleanupSteps {
   readonly hasOfflineScope: boolean;
-  readonly outboxStore: Pick<OutboxStore, "list" | "clear">;
+  readonly outboxStore: Pick<OutboxStore, "list" | "clear" | "clearIfSynced">;
   readonly cacheStore: Pick<KeyValueStore, "clear">;
   readonly storage: MobileStorageAdapter;
   readonly clearQueryCache: () => void;
@@ -83,9 +140,9 @@ export interface FieldOpsRevokedSessionCleanupSteps {
 
 /**
  * Cleans up local session state when the server ends the session (PT401).
- * Keeps owner-scoped SQLite outbox/cache rows intact when unsynced deliveries exist so
- * they remain locked to this driver until they sign in again; wipes SQLite rows when
- * no unsynced work remains.
+ * Atomically checks (in one SQLite transaction where supported) for any non-succeeded outbox row
+ * (including `dead`) or local evidence without an accepted server receipt. Preserves owner-scoped
+ * SQLite rows locked to this driver whenever unsynced work exists; wipes SQLite only when fully synced.
  */
 export async function runFieldOpsRevokedSessionCleanup(
   steps: FieldOpsRevokedSessionCleanupSteps
@@ -93,14 +150,21 @@ export async function runFieldOpsRevokedSessionCleanup(
   let preservedUnsyncedWork = false;
   if (steps.hasOfflineScope) {
     try {
-      const unsynced = await steps.outboxStore.list({
-        status: ["queued", "in_flight", "failed"],
-        limit: 1,
-      });
-      if (unsynced.length > 0) {
-        preservedUnsyncedWork = true;
+      if (typeof steps.outboxStore.clearIfSynced === "function") {
+        const outcome = await steps.outboxStore.clearIfSynced({
+          hasUnsyncedKeyValue: hasUnsyncedFieldOpsCacheRow,
+        });
+        preservedUnsyncedWork = outcome.preservedUnsyncedWork;
       } else {
-        await Promise.allSettled([steps.outboxStore.clear(), steps.cacheStore.clear()]);
+        const unsynced = await steps.outboxStore.list({
+          status: ["queued", "in_flight", "failed", "dead"],
+          limit: 1,
+        });
+        if (unsynced.length > 0) {
+          preservedUnsyncedWork = true;
+        } else {
+          await Promise.allSettled([steps.outboxStore.clear(), steps.cacheStore.clear()]);
+        }
       }
     } catch {
       preservedUnsyncedWork = true;

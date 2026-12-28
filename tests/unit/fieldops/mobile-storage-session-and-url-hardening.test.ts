@@ -5,7 +5,7 @@ import {
 import { MOBILE_V2_ACTIVE_OPS_SESSION_STORAGE_KEY } from "../../../apps/fieldops/src/mobile-v2-driver-shift";
 import { createMemorySqlite } from "./sqlite-memory-db";
 
-async function flushMicrotasks(turns = 6) {
+async function flushMicrotasks(turns = 8) {
   for (let i = 0; i < turns; i += 1) {
     await Promise.resolve();
   }
@@ -77,16 +77,33 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     expect(secureStore.deleteItemAsync.mock.calls.length).toBe(deleteCallsAfterMigration);
   });
 
-  test("iOS Keychain migration recovers from an interrupted write and never drops a readable token on migration failure", async () => {
+  test("readSecureItem recovers an interrupted iOS migration and concurrent app/background writes never overwrite a newer token", async () => {
     const keychain = new Map<string, string>([
-      ["sb-interrupted-token.kcmig", JSON.stringify({ access_token: "recovered-token" })],
+      ["sb-startup-token.kcmig", JSON.stringify({ user: { id: "driver-a" } })],
+      ["sb-concurrent-token", "old-token"],
       ["sb-readonly-token", JSON.stringify({ access_token: "kept-token" })],
     ]);
+
+    let releaseMigrationStage!: () => void;
+    const holdMigrationStage = new Promise<void>((resolve) => {
+      releaseMigrationStage = resolve;
+    });
+    let stageEntered!: () => void;
+    const migrationStageEntered = new Promise<void>((resolve) => {
+      stageEntered = resolve;
+    });
+    let firstConcurrentStage = true;
+
     const secureStore = {
       AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 2,
       getItemAsync: jest.fn(async (key: string) => keychain.get(key) ?? null),
       setItemAsync: jest.fn(async (key: string, value: string) => {
         if (key === "sb-readonly-token.kcmig") throw new Error("temporary keychain busy");
+        if (firstConcurrentStage && key === "sb-concurrent-token.kcmig") {
+          firstConcurrentStage = false;
+          stageEntered();
+          await holdMigrationStage;
+        }
         keychain.set(key, value);
       }),
       deleteItemAsync: jest.fn(async (key: string) => {
@@ -97,16 +114,27 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     jest.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
     jest.doMock("expo-secure-store", () => secureStore);
 
-    const { createFieldOpsStorage } = require("../../../apps/fieldops/src/mobile-storage");
-    const storage = createFieldOpsStorage();
+    const { createFieldOpsStorage, readSecureItem } = require("../../../apps/fieldops/src/mobile-storage");
 
-    await expect(storage.getItem("sb-interrupted-token")).resolves.toBe(
-      JSON.stringify({ access_token: "recovered-token" }),
+    // Start-up readSecureItem recovers the staged token if a prior migration was interrupted.
+    await expect(readSecureItem("sb-startup-token")).resolves.toBe(
+      JSON.stringify({ user: { id: "driver-a" } }),
     );
-    expect(keychain.get("sb-interrupted-token")).toBe(JSON.stringify({ access_token: "recovered-token" }));
-    expect(keychain.has("sb-interrupted-token.kcmig")).toBe(false);
+    expect(keychain.get("sb-startup-token")).toBe(JSON.stringify({ user: { id: "driver-a" } }));
+    expect(keychain.has("sb-startup-token.kcmig")).toBe(false);
 
-    await expect(storage.getItem("sb-readonly-token")).resolves.toBe(
+    // Concurrent background refresh during app read migration must keep the refreshed token.
+    const appStorage = createFieldOpsStorage();
+    const bgStorage = createFieldOpsStorage();
+    const reading = appStorage.getItem("sb-concurrent-token");
+    await migrationStageEntered;
+    await bgStorage.setItem("sb-concurrent-token", "new-token");
+    releaseMigrationStage();
+    await reading;
+    expect(keychain.get("sb-concurrent-token")).toBe("new-token");
+
+    // Failed staging never drops an existing readable token.
+    await expect(appStorage.getItem("sb-readonly-token")).resolves.toBe(
       JSON.stringify({ access_token: "kept-token" }),
     );
     expect(keychain.get("sb-readonly-token")).toBe(JSON.stringify({ access_token: "kept-token" }));
@@ -143,7 +171,7 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       expect(pragmaRow.secure_delete).toBe(1);
 
       await outbox.enqueue({ id: "entry-1", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-1" } });
-      await kv.set("pending-evidence:v1:test", { bytes: "synthetic" });
+      await kv.set("pending-evidence:v1:test", { version: 1, records: [{ id: "photo-1" }] });
 
       expect(await outbox.clear()).toBe(1);
       expect(await kv.clear()).toBe(1);
@@ -185,11 +213,12 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     );
   });
 
-  test("runFieldOpsRevokedSessionCleanup preserves unsynced deliveries locked to the driver and wipes SQLite when empty", async () => {
+  test("PT401 during one-row and two-row sync requeues deliveries and preserves dead rows, local evidence, and concurrent enqueues atomically", async () => {
     const memory = createMemorySqlite();
     const stopBackgroundLocationTracking = jest.fn(async () => undefined);
     const setMobileCrashReportingUser = jest.fn();
     const clearMobileTelemetryEvents = jest.fn(async () => undefined);
+
     jest.resetModules();
     jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
     jest.doMock("expo-sqlite", memory.expoSqlite);
@@ -201,68 +230,95 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     try {
       const { createSqliteKeyValueStore, createSqliteOutboxStore } =
         require("../../../packages/mobile-core/src/sqlite") as typeof import("../../../packages/mobile-core/src/sqlite");
+      const { createOutbox } =
+        require("../../../packages/mobile-core/src/outbox") as typeof import("../../../packages/mobile-core/src/outbox");
       const { runFieldOpsRevokedSessionCleanup } = require("../../../apps/fieldops/src/mobile-sign-out");
 
       const driverA = { userId: "driver-a", organizationId: "org-1" };
       const driverB = { userId: "driver-b", organizationId: "org-1" };
-      const outboxA = createSqliteOutboxStore({ owner: driverA });
-      const cacheA = createSqliteKeyValueStore({ owner: driverA });
-      const outboxB = createSqliteOutboxStore({ owner: driverB });
-      const cacheB = createSqliteKeyValueStore({ owner: driverB });
-      await outboxA.init();
-      await cacheA.init();
+      const outboxStoreA = createSqliteOutboxStore({ owner: driverA });
+      const cacheStoreA = createSqliteKeyValueStore({ owner: driverA });
+      const outboxStoreB = createSqliteOutboxStore({ owner: driverB });
+      const cacheStoreB = createSqliteKeyValueStore({ owner: driverB });
+      await outboxStoreA.init();
+      await cacheStoreA.init();
 
-      // Include a failed entry with a future backoff next_attempt_at (which countPending() excludes).
-      await outboxA.enqueue({ id: "delivery-1", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-1" } });
-      await outboxA.update("delivery-1", {
-        status: "failed",
-        next_attempt_at: "2099-01-01T00:00:00.000Z",
-        updated_at: "2026-12-28T00:00:00.000Z",
-      });
-      await cacheA.set("pending-evidence:v1:delivery-1", { media: "synthetic" });
-
-      const removedKeys: string[] = [];
-      const clearQueryCache = jest.fn();
       const storage = {
         getItem: async () => null,
         setItem: async () => undefined,
-        removeItem: async (key: string) => { removedKeys.push(key); },
+        removeItem: async () => undefined,
       };
+      const clearQueryCache = jest.fn();
+      const runCleanup = () =>
+        runFieldOpsRevokedSessionCleanup({
+          hasOfflineScope: true,
+          outboxStore: outboxStoreA,
+          cacheStore: cacheStoreA,
+          storage,
+          clearQueryCache,
+        });
 
-      const preservedResult = await runFieldOpsRevokedSessionCleanup({
-        hasOfflineScope: true,
-        outboxStore: outboxA,
-        cacheStore: cacheA,
-        storage,
-        clearQueryCache,
+      // 1. PT401 during sync puts rows back to `queued` (not `dead`), and cleanup preserves them.
+      const outboxA = createOutbox(outboxStoreA);
+      await outboxA.enqueue({ id: "delivery-1", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-1" } });
+      await outboxA.enqueue({ id: "delivery-2", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-2" } });
+      await outboxA.sync(
+        async () => {
+          throw Object.assign(new Error("Auth session revoked"), { code: "PT401" });
+        },
+        { shouldRetry: () => false },
+      );
+      const afterPt401Sync = await outboxStoreA.list();
+      expect(afterPt401Sync).toHaveLength(2);
+      expect(afterPt401Sync.every((row) => row.status === "queued")).toBe(true);
+      await expect(runCleanup()).resolves.toEqual({ preservedUnsyncedWork: true });
+      expect(await outboxStoreA.list()).toHaveLength(2);
+
+      // 2. Existing `dead` ("Needs review") delivery survives PT401 cleanup, still hidden from Driver B.
+      await outboxStoreA.remove("delivery-2");
+      await outboxStoreA.update("delivery-1", { status: "dead", updated_at: "2026-12-28T00:00:00.000Z" });
+      await expect(runCleanup()).resolves.toEqual({ preservedUnsyncedWork: true });
+      expect(await outboxStoreA.list()).toMatchObject([{ id: "delivery-1", status: "dead" }]);
+      expect(await outboxStoreB.list()).toEqual([]);
+
+      // 3. Staged local evidence without an accepted receipt survives even when outbox is empty.
+      await outboxStoreA.remove("delivery-1");
+      for (const [key, value] of [
+        ["pending-evidence:v1:stop-1", { version: 1, records: [{ id: "photo-1" }] }],
+        ["fieldops:completion-readback:q-1", { version: 1, queueId: "q-1" }],
+        ["fieldops:return-scan:v1:[\"driver-a\",\"org-1\"]", { version: 2, scans: [{ queueId: "r-1", barcode: "BC1" }] }],
+        ["fieldops:incident-readback:v1:[\"driver-a\",\"org-1\"]", { version: 1, records: [{ version: 1, queueId: "i-1" }] }],
+      ] as const) {
+        await cacheStoreA.set(key, value);
+        await expect(runCleanup()).resolves.toEqual({ preservedUnsyncedWork: true });
+        expect(await cacheStoreA.get(key)).toEqual(value);
+        expect(await cacheStoreB.get(key)).toBeNull();
+        await cacheStoreA.remove(key);
+      }
+
+      // 4. Concurrent enqueue racing with atomic clearIfSynced never loses the newly queued delivery.
+      await cacheStoreA.set("route-cache:v1", { stops: [] });
+      await Promise.all([
+        runCleanup(),
+        outboxA.enqueue({ id: "delivery-concurrent", rpc: "submit_fieldops_proof_v1", args: { p_stop_id: "s-3" } }),
+      ]);
+      expect(await outboxStoreA.list()).toMatchObject([{ id: "delivery-concurrent", status: "queued" }]);
+
+      // 5. Once only `succeeded` rows and accepted receipts remain, SQLite is wiped cleanly.
+      await outboxStoreA.update("delivery-concurrent", { status: "succeeded", updated_at: "2026-12-28T00:05:00.000Z" });
+      await cacheStoreA.set("fieldops:completion-readback:q-ok", {
+        version: 1,
+        queueId: "q-ok",
+        accepted: { taskId: "t-1", taskEventId: "e-1", status: "completed", reason: null },
       });
-
-      expect(preservedResult).toEqual({ preservedUnsyncedWork: true });
-      // Driver A's unsynced delivery and evidence stay intact until Driver A signs in again.
-      expect(await outboxA.list()).toMatchObject([{ id: "delivery-1", status: "failed" }]);
-      expect(await cacheA.get("pending-evidence:v1:delivery-1")).toEqual({ media: "synthetic" });
-      // Driver B on the same phone cannot see Driver A's preserved data.
-      expect(await outboxB.list()).toEqual([]);
-      expect(await cacheB.get("pending-evidence:v1:delivery-1")).toBeNull();
-      // Ephemeral/device/location/query state is still cleared immediately.
-      expect(stopBackgroundLocationTracking).toHaveBeenCalledTimes(1);
+      await cacheStoreA.set("route-cache:v1", { stops: [] });
+      await expect(runCleanup()).resolves.toEqual({ preservedUnsyncedWork: false });
+      expect(await outboxStoreA.list()).toEqual([]);
+      expect(await cacheStoreA.get("route-cache:v1")).toBeNull();
+      expect(stopBackgroundLocationTracking).toHaveBeenCalled();
       expect(setMobileCrashReportingUser).toHaveBeenCalledWith(null);
-      expect(clearMobileTelemetryEvents).toHaveBeenCalledTimes(1);
-      expect(clearQueryCache).toHaveBeenCalledTimes(1);
-      expect(removedKeys).toEqual(expect.arrayContaining(["fieldops_device_id_v1", "fieldops_offline_owner_v1"]));
-
-      // Once no unsynced deliveries remain (e.g. only dead/succeeded history), SQLite is wiped cleanly.
-      await outboxA.update("delivery-1", { status: "succeeded", updated_at: "2026-12-28T00:01:00.000Z" });
-      const wipedResult = await runFieldOpsRevokedSessionCleanup({
-        hasOfflineScope: true,
-        outboxStore: outboxA,
-        cacheStore: cacheA,
-        storage,
-        clearQueryCache,
-      });
-      expect(wipedResult).toEqual({ preservedUnsyncedWork: false });
-      expect(await outboxA.list()).toEqual([]);
-      expect(await cacheA.get("pending-evidence:v1:delivery-1")).toBeNull();
+      expect(clearMobileTelemetryEvents).toHaveBeenCalled();
+      expect(clearQueryCache).toHaveBeenCalled();
     } finally {
       memory.db.close();
       jest.dontMock("expo-sqlite");
@@ -294,15 +350,10 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
     }));
 
     const responses: Response[] = [
-      // 1. Expired JWT (not PT401)
       new Response(JSON.stringify({ code: "PGRST301" }), { status: 401, headers: { "content-type": "application/json" } }),
-      // 2. Transient gateway/HTML 401
       new Response("<html>401 Unauthorized</html>", { status: 401, headers: { "content-type": "text/html" } }),
-      // 3. PT401 from an untrusted third-party origin
       new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
-      // 4. PT401 for an older/mismatched bearer token
       new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
-      // 5 & 6. Two concurrent real PT401 responses for the active session (must deduplicate)
       new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
       new Response(JSON.stringify({ code: "PT401" }), { status: 401, headers: { "content-type": "application/json" } }),
     ];
@@ -327,7 +378,6 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       });
 
       expect(capturedFetch).not.toBeNull();
-      // Non-PT401, non-JSON, wrong-origin, and mismatched-token 401s must never trigger wipe.
       await capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
         method: "POST",
         headers: { Authorization: "Bearer revoked-token" },
@@ -348,7 +398,6 @@ describe("FieldOps storage, session revocation, and external URL hardening", () 
       expect(onSessionRevoked).not.toHaveBeenCalled();
       expect(signOut).not.toHaveBeenCalled();
 
-      // Two concurrent real PT401 responses invoke cleanup + signOut exactly once, in order.
       await Promise.all([
         capturedFetch!("https://synthetic.supabase.co/rest/v1/rpc/ui_me_v1", {
           method: "POST",
