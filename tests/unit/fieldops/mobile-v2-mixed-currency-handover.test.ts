@@ -144,6 +144,20 @@ describe("resolveMobileV2CodHandovers (#1279)", () => {
         hasUnrecordedCash: true,
       }),
     ).toEqual([]);
+
+    for (const badCurrency of ["", "   ", "US", "INVALID"]) {
+      expect(
+        resolveMobileV2CodHandovers({
+          routeCashTotals: [
+            { currency: "AED", collectedAmount: 100 },
+            { currency: badCurrency, collectedAmount: 15 },
+          ],
+          ledgerTotals,
+          hasUnrecordedCash: false,
+          fallback: { currency: "SAR", amount: 100 },
+        }),
+      ).toEqual([]);
+    }
   });
 
   test("merges independent per-currency readbacks without overwriting another currency", () => {
@@ -254,6 +268,29 @@ describe("MobileV2CodLedgerScreen mixed-currency handovers (#1279)", () => {
       expect(disabledButton.getAttribute("aria-disabled")).toBe("true");
     },
   );
+
+  test("disables single-currency handover when caller supplies empty handoverOptions (server expected_currency null)", () => {
+    const onHandOver = jest.fn();
+    render(
+      React.createElement(MobileV2CodLedgerScreen, {
+        theme,
+        locale: "en-SA",
+        timeZone: "UTC",
+        collected: 0,
+        expected: 120,
+        handoverOptions: [],
+        currency: "SAR",
+        stops: [{ id: "STP-1", seq: 1, customer: "Customer SAR", amount: 120, currency: "SAR", state: "pending" }],
+        hasUnrecordedCash: false,
+        onHandOver,
+      }),
+    );
+
+    const disabledButton = screen.getByRole("button", { name: EN_STRINGS.codLedgerCard.handOverLabel });
+    expect(disabledButton.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(disabledButton);
+    expect(onHandOver).not.toHaveBeenCalled();
+  });
 });
 
 describe("MobileV2CashDropScreen mixed-currency selection (#1279)", () => {

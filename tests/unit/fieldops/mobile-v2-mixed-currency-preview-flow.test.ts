@@ -435,4 +435,359 @@ describe("MobileV2PreviewScreen wired mixed-currency handover flow (#1279)", () 
     expect(signCalls).toHaveLength(0);
     view.unmount();
   });
+
+  test("blocks double taps and second-currency submissions across COD Ledger and Cash Drop until readback settles, then releases on settlement and error", async () => {
+    const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const { mapFieldopsCashDropEnvelope, projectMobileV2TodaySummary } = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+
+    const rows = [
+      { id: "stop:1", seq: 1, customer: "Customer AED", address: "Addr 1", sla: "10:00", status: "done" as const, cod: 100, codCurrency: "AED", fragile: false, attempts: 1 },
+      { id: "stop:2", seq: 2, customer: "Customer SAR", address: "Addr 2", sla: "11:00", status: "done" as const, cod: 50, codCurrency: "SAR", fragile: false, attempts: 1 },
+    ];
+    let latestServerDrop: MobileV2CashDropLastDrop | null = null;
+    let failNextSign = false;
+    const signCalls: Array<Record<string, unknown>> = [];
+    const rpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === "sign_fieldops_cash_drop_v2") {
+        signCalls.push(args);
+        if (failNextSign) {
+          failNextSign = false;
+          return { data: null, error: { message: "simulated sign failure" } };
+        }
+        const currency = String(args.p_currency);
+        const decisionLogId = currency === "AED" ? aedDecisionId : sarDecisionId;
+        const expected = Number(args.p_expected_amount);
+        const actual = Number(args.p_actual_amount);
+        latestServerDrop = {
+          decisionLogId,
+          state: "balanced",
+          expectedSar: expected,
+          actualSar: actual,
+          varianceSar: 0,
+          currency,
+          submittedAt: "2026-12-28T10:15:00Z",
+        };
+        return {
+          data: {
+            ok: true,
+            decision_log_id: decisionLogId,
+            state: "balanced",
+            currency,
+            variance_amount: 0,
+          },
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
+
+    const baseCashDrop = mapFieldopsCashDropEnvelope({
+      expected_sar: 0,
+      expected_currency: null,
+      route_cash_totals: [
+        { currency: "AED", collected_amount: 100 },
+        { currency: "SAR", collected_amount: 50 },
+      ],
+      safe_location: "Test safe",
+      latest_drop: null,
+    });
+
+    let resolveReadback: (() => void) | null = null;
+    let rejectNextReadback = false;
+    const refetchCashDrop = jest.fn(async () => {
+      if (rejectNextReadback) {
+        rejectNextReadback = false;
+        throw new Error("readback network failure");
+      }
+      await new Promise<void>((resolve) => {
+        resolveReadback = resolve;
+      });
+      if (liveState !== undefined) {
+        liveState.cashDrop = { ...baseCashDrop, lastDrop: latestServerDrop };
+      }
+      return { data: liveState?.cashDrop };
+    });
+
+    liveState = {
+      context: {
+        activeRole: "driver",
+        policyContext: { organization_id: "30000000-0000-4000-8000-000000000001" },
+        supabase: { schema: () => ({ rpc }) } as unknown as MobileV2RpcContext["supabase"],
+      },
+      route: {
+        rows,
+        totalStops: rows.length,
+        routeId: "TEST-ROUTE",
+        routeRunId,
+        manifestSummary: null,
+        today: projectMobileV2TodaySummary(rows),
+      },
+      cashDrop: baseCashDrop,
+      refetchCashDrop,
+      refetchRoute: jest.fn(async () => ({ data: liveState?.route })),
+      refetchEor: jest.fn(async () => ({ data: undefined })),
+    };
+
+    const view = render(React.createElement(MobileV2PreviewScreen));
+
+    // 1) COD Ledger: synchronous double tap and second currency tap are blocked before and during readback
+    openTab("mobile-cod-ledger");
+    const ledger = findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen");
+    act(() => {
+      ledger?.onHandOver?.("AED");
+      ledger?.onHandOver?.("AED");
+      ledger?.onHandOver?.("SAR");
+    });
+
+    await waitFor(() => expect(refetchCashDrop).toHaveBeenCalledTimes(1));
+    expect(signCalls).toHaveLength(1);
+    expect(signCalls[0]).toMatchObject({ p_currency: "AED", p_expected_amount: 100, p_actual_amount: 100 });
+    // Even after the mutation itself resolved, submitting stays true until refetch readback settles.
+    expect(findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.submitting).toBe(true);
+
+    // Tapping SAR while AED readback is still pending must be blocked.
+    act(() => {
+      findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.onHandOver?.("SAR");
+    });
+    expect(signCalls).toHaveLength(1);
+
+    // Once AED readback settles, submitting clears and SAR handover is permitted.
+    act(() => {
+      resolveReadback?.();
+      resolveReadback = null;
+    });
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.submitting).toBe(false),
+    );
+    expect(findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.lastHandoffs).toEqual([
+      expect.objectContaining({ decisionLogId: aedDecisionId, currency: "AED" }),
+    ]);
+
+    act(() => {
+      findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.onHandOver?.("SAR");
+    });
+    await waitFor(() => expect(refetchCashDrop).toHaveBeenCalledTimes(2));
+    expect(signCalls).toHaveLength(2);
+    expect(signCalls[1]).toMatchObject({ p_currency: "SAR", p_expected_amount: 50, p_actual_amount: 50 });
+    act(() => {
+      resolveReadback?.();
+      resolveReadback = null;
+    });
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen")?.submitting).toBe(false),
+    );
+
+    // 2) Cash Drop: synchronous double tap and cross-currency submit blocked while readback is pending
+    openTab("mobile-cash-drop");
+    const cashDropAed = findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen");
+    act(() => cashDropAed?.onCountedChange(100));
+    act(() => {
+      const current = findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen");
+      current?.onSubmit?.();
+      current?.onSubmit?.();
+    });
+    await waitFor(() => expect(refetchCashDrop).toHaveBeenCalledTimes(3));
+    expect(signCalls).toHaveLength(3);
+    expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(true);
+
+    // Switching to SAR and attempting submit before AED readback settles stays blocked.
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSelectCurrency?.("SAR"));
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onCountedChange(50));
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSubmit?.());
+    expect(signCalls).toHaveLength(3);
+
+    // Settle AED readback, then verify lock also releases on readback rejection and on mutation error.
+    act(() => {
+      resolveReadback?.();
+      resolveReadback = null;
+    });
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(false),
+    );
+
+    rejectNextReadback = true;
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSubmit?.());
+    await waitFor(() => expect(signCalls).toHaveLength(4));
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(false),
+    );
+
+    failNextSign = true;
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSubmit?.());
+    await waitFor(() => expect(signCalls).toHaveLength(5));
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(false),
+    );
+
+    // After error release, a fresh SAR submit succeeds cleanly.
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSubmit?.());
+    await waitFor(() => expect(refetchCashDrop).toHaveBeenCalledTimes(5));
+    expect(signCalls).toHaveLength(6);
+    act(() => {
+      resolveReadback?.();
+      resolveReadback = null;
+    });
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(false),
+    );
+
+    view.unmount();
+  });
+
+  test("fails closed on non-mixed routes when server explicitly sends expected_currency null with empty route_cash_totals", () => {
+    const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const { mapFieldopsCashDropEnvelope, projectMobileV2TodaySummary } = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+
+    const rows = [
+      { id: "stop:1", seq: 1, customer: "Customer SAR", address: "Addr 1", sla: "10:00", status: "pending" as const, cod: 150, codCurrency: "SAR", fragile: false, attempts: 0 },
+    ];
+    const rpc = jest.fn(async () => ({ data: [], error: null }));
+
+    liveState = {
+      context: {
+        activeRole: "driver",
+        policyContext: { organization_id: "30000000-0000-4000-8000-000000000001" },
+        supabase: { schema: () => ({ rpc }) } as unknown as MobileV2RpcContext["supabase"],
+      },
+      route: {
+        rows,
+        totalStops: rows.length,
+        routeId: "TEST-ROUTE",
+        routeRunId,
+        manifestSummary: null,
+        today: projectMobileV2TodaySummary(rows),
+      },
+      cashDrop: mapFieldopsCashDropEnvelope({
+        expected_sar: 0,
+        expected_currency: null,
+        route_cash_totals: [],
+        safe_location: "Test safe",
+        latest_drop: null,
+      }),
+      refetchCashDrop: jest.fn(async () => ({ data: liveState?.cashDrop })),
+      refetchRoute: jest.fn(async () => ({ data: liveState?.route })),
+      refetchEor: jest.fn(async () => ({ data: undefined })),
+    };
+
+    const view = render(React.createElement(MobileV2PreviewScreen));
+
+    openTab("mobile-cod-ledger");
+    const ledger = findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen");
+    expect(ledger?.handoverOptions).toEqual([]);
+    act(() => ledger?.onHandOver?.());
+    act(() => ledger?.onHandOver?.("SAR"));
+
+    openTab("mobile-cash-drop");
+    const cashDrop = findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen");
+    expect(cashDrop).toMatchObject({
+      currency: null,
+      currencyOptions: undefined,
+      hasUnrecordedCash: false,
+    });
+    act(() => cashDrop?.onSubmit?.());
+
+    const signCalls = rpc.mock.calls.filter(([name]) => name === "sign_fieldops_cash_drop_v2");
+    expect(signCalls).toHaveLength(0);
+    view.unmount();
+  });
+
+  test("preserves explicit server expected_currency and expected_sar on non-mixed routes when route_cash_totals is empty", async () => {
+    const { MobileV2PreviewScreen } = require(previewModule) as typeof import("../../../apps/fieldops/src/mobile-v2-preview-screen");
+    const { mapFieldopsCashDropEnvelope, projectMobileV2TodaySummary } = jest.requireActual(rpcModule) as typeof import("../../../apps/fieldops/src/mobile-v2-rpc-hooks");
+
+    // Non-mixed route whose pending stop carries a different currency (AED) than
+    // the server's explicit expected_currency ("SAR") and expected_sar (250).
+    const rows = [
+      { id: "stop:1", seq: 1, customer: "Customer AED Pending", address: "Addr 1", sla: "10:00", status: "pending" as const, cod: 100, codCurrency: "AED", fragile: false, attempts: 0 },
+    ];
+    let latestServerDrop: MobileV2CashDropLastDrop | null = null;
+    const signCalls: Array<Record<string, unknown>> = [];
+    const rpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
+      if (name === "sign_fieldops_cash_drop_v2") {
+        signCalls.push(args);
+        latestServerDrop = {
+          decisionLogId: sarDecisionId,
+          state: "balanced",
+          expectedSar: Number(args.p_expected_amount),
+          actualSar: Number(args.p_actual_amount),
+          varianceSar: 0,
+          currency: String(args.p_currency),
+          submittedAt: "2026-12-28T10:20:00Z",
+        };
+        return {
+          data: {
+            ok: true,
+            decision_log_id: sarDecisionId,
+            state: "balanced",
+            currency: String(args.p_currency),
+            variance_amount: 0,
+          },
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    });
+
+    const baseCashDrop = mapFieldopsCashDropEnvelope({
+      expected_sar: 250,
+      expected_currency: "SAR",
+      route_cash_totals: [],
+      safe_location: "Test safe",
+      latest_drop: null,
+    });
+
+    liveState = {
+      context: {
+        activeRole: "driver",
+        policyContext: { organization_id: "30000000-0000-4000-8000-000000000001" },
+        supabase: { schema: () => ({ rpc }) } as unknown as MobileV2RpcContext["supabase"],
+      },
+      route: {
+        rows,
+        totalStops: rows.length,
+        routeId: "TEST-ROUTE",
+        routeRunId,
+        manifestSummary: null,
+        today: projectMobileV2TodaySummary(rows),
+      },
+      cashDrop: baseCashDrop,
+      refetchCashDrop: jest.fn(async () => {
+        if (liveState !== undefined) {
+          liveState.cashDrop = { ...baseCashDrop, lastDrop: latestServerDrop };
+        }
+        return { data: liveState?.cashDrop };
+      }),
+      refetchRoute: jest.fn(async () => ({ data: liveState?.route })),
+      refetchEor: jest.fn(async () => ({ data: undefined })),
+    };
+
+    const view = render(React.createElement(MobileV2PreviewScreen));
+
+    openTab("mobile-cod-ledger");
+    const ledger = findElementByName<MobileV2CodLedgerScreenProps>(latestChildren(), "MobileV2CodLedgerScreen");
+    expect(ledger?.handoverOptions).toEqual([{ currency: "SAR", amount: 250 }]);
+
+    openTab("mobile-cash-drop");
+    const cashDrop = findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen");
+    expect(cashDrop).toMatchObject({
+      currency: "SAR",
+      expectedSar: 250,
+      currencyOptions: undefined,
+    });
+
+    act(() => cashDrop?.onCountedChange(250));
+    act(() => findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.onSubmit?.());
+    await waitFor(() => expect(signCalls).toHaveLength(1));
+    expect(signCalls[0]).toMatchObject({
+      p_currency: "SAR",
+      p_expected_amount: 250,
+      p_actual_amount: 250,
+      p_route_run_id: routeRunId,
+    });
+    await waitFor(() =>
+      expect(findElementByName<MobileV2CashDropScreenProps>(latestChildren(), "MobileV2CashDropScreen")?.submitting).toBe(false),
+    );
+
+    view.unmount();
+  });
 });

@@ -1632,7 +1632,12 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     .filter((stop) => stop.state === "paid" && stop.currency === null)
     .map((stop) => stop.id), [liveCodLedgerStops]);
   const liveHasUnrecordedCash = unrecordedCashAmount !== undefined || unrecordedCashStopIds.length > 0;
-  const liveCashDropMixed = liveCodLedgerMixed || routeCashTotals.filter((total) => total.currency !== null).length > 1;
+  const routeRecordedCurrencies = new Set(
+    routeCashTotals
+      .map((total) => total.currency?.trim().toUpperCase())
+      .filter((currency): currency is string => currency !== undefined && /^[A-Z]{3}$/.test(currency)),
+  );
+  const liveCashDropMixed = liveCodLedgerMixed || routeRecordedCurrencies.size > 1;
   const ledgerHasOnlyUnrecordedStops = liveCodLedgerStops.length > 0 && liveCodLedgerTotals.length === 0;
   const singleCashDropFallbackCurrency = isShowcase
     ? SAMPLE_COD_LEDGER.currency
@@ -1648,11 +1653,18 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     : liveCodLedgerRouteExpected > 0
       ? liveCodLedgerRouteExpected
       : liveCashDrop.expectedSar;
+  const shouldMergeCodLedgerTotals =
+    !isShowcase && (liveCashDropMixed || liveCashDrop.expectedCurrency === undefined);
+  const codLedgerFallbackAmount = isShowcase
+    ? SAMPLE_COD_LEDGER.expected
+    : liveCodLedgerSingle?.currency === singleCashDropFallbackCurrency && liveCodLedgerRouteExpected > 0
+      ? liveCodLedgerRouteExpected
+      : liveCashDrop.expectedSar;
   const liveCashDropHandovers = React.useMemo(
     () =>
       resolveMobileV2CodHandovers({
         routeCashTotals: isShowcase ? undefined : liveCashDrop.routeCashTotals,
-        ledgerTotals: isShowcase ? undefined : liveCodLedgerTotals,
+        ledgerTotals: shouldMergeCodLedgerTotals ? liveCodLedgerTotals : undefined,
         hasUnrecordedCash: isShowcase ? false : liveHasUnrecordedCash || ledgerHasOnlyUnrecordedStops,
         fallback:
           singleCashDropFallbackCurrency === null
@@ -1666,6 +1678,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
       liveCashDrop.routeCashTotals,
       liveCodLedgerTotals,
       liveHasUnrecordedCash,
+      shouldMergeCodLedgerTotals,
       singleCashDropFallbackCurrency,
     ],
   );
@@ -1673,20 +1686,21 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
     () =>
       resolveMobileV2CodHandovers({
         routeCashTotals: isShowcase ? undefined : liveCashDrop.routeCashTotals,
-        ledgerTotals: liveCodLedgerTotals,
+        ledgerTotals: shouldMergeCodLedgerTotals ? liveCodLedgerTotals : undefined,
         hasUnrecordedCash: isShowcase ? false : liveHasUnrecordedCash || ledgerHasOnlyUnrecordedStops,
         fallback:
           singleCashDropFallbackCurrency === null
             ? null
-            : { currency: singleCashDropFallbackCurrency, amount: liveCodLedgerExpected },
+            : { currency: singleCashDropFallbackCurrency, amount: codLedgerFallbackAmount },
       }),
     [
+      codLedgerFallbackAmount,
       isShowcase,
       ledgerHasOnlyUnrecordedStops,
       liveCashDrop.routeCashTotals,
-      liveCodLedgerExpected,
       liveCodLedgerTotals,
       liveHasUnrecordedCash,
+      shouldMergeCodLedgerTotals,
       singleCashDropFallbackCurrency,
     ],
   );
@@ -2089,6 +2103,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
   const [tripStageReadbackPending, setTripStageReadbackPending] = React.useState(false);
   const inductParcelMutation = useFieldopsInductParcelMutation();
   const signCashDropMutation = useFieldopsSignCashDropMutation();
+  const cashDropSubmitInFlightRef = React.useRef(false);
+  const [cashDropReadbackPending, setCashDropReadbackPending] = React.useState(false);
+  const cashDropSubmitting = signCashDropMutation.isPending || cashDropReadbackPending;
+  const releaseCashDropSubmitLock = React.useCallback(() => {
+    cashDropSubmitInFlightRef.current = false;
+    setCashDropReadbackPending(false);
+  }, []);
   const requestWithdrawMutation = useFieldopsRequestWalletWithdrawMutation();
   const submitHoldDecisionMutation = useFieldopsSubmitHoldDecisionMutation();
   const releaseHubPickupMutation = useFieldopsReleaseHubPickupMutation();
@@ -6329,8 +6350,15 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             handoverOptions={liveCodLedgerHandovers}
             currency={liveCodLedgerCurrency}
             hasUnrecordedCash={liveHasUnrecordedCash}
-            submitting={signCashDropMutation.isPending}
+            submitting={cashDropSubmitting}
             onHandOver={(requestedCurrency) => {
+              if (
+                cashDropSubmitInFlightRef.current ||
+                signCashDropMutation.isPending ||
+                cashDropReadbackPending
+              ) {
+                return;
+              }
               if (liveHasUnrecordedCash) return;
               const normalizedRequested = requestedCurrency?.trim().toUpperCase();
               const handover =
@@ -6341,83 +6369,106 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                     : null;
               if (handover === null) {
                 setToast({
-                  id: `cod-handoff-mixed-${Date.now()}`,
-                  message: strings.liveReads.codMixedCurrencyHandover,
+                  id: `cod-handoff-blocked-${Date.now()}`,
+                  message: liveCashDropMixed
+                    ? strings.liveReads.codMixedCurrencyHandover
+                    : strings.cashDrop.currencyRequiredToSign,
                   kind: "warning",
                 });
                 return;
               }
               const handoffAmount = handover.amount;
-              signCashDropMutation.mutate(
-                {
-                  p_expected_amount: handoffAmount,
-                  p_actual_amount: handoffAmount,
-                  p_currency: handover.currency,
-                  p_route_run_id: activeRouteRunId,
-                  p_supervisor_name: null,
-                  p_photo_id: null,
-                },
-                {
-                  onSuccess: async (write) => {
-                    const [cashDropReadback] = await Promise.all([
-                      cashDropRpc.refetch(),
-                      routeRpc.refetch(),
-                      eorRpc.refetch(),
-                    ]);
-                    const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
-                    if (
-                      !isShowcase &&
-                      !mobileV2CashDropMatchesWrite(
-                        confirmedDrop,
-                        write,
-                        handoffAmount,
-                        handoffAmount,
-                      )
-                    ) {
-                      setToast({
-                        id: `cod-handoff-readback-err-${Date.now()}`,
-                        message: strings.cashDrop.handoffConfirmationMismatch,
-                        kind: "danger",
-                      });
-                      return;
-                    }
-                    recordVerifiedCashDrop(
-                      confirmedDrop ?? {
-                        decisionLogId: write.decision_log_id,
-                        state: write.state ?? "balanced",
-                        expectedSar: handoffAmount,
-                        actualSar: handoffAmount,
-                        varianceSar: 0,
-                        currency: handover.currency,
-                        submittedAt: new Date().toISOString(),
-                      },
-                      handover.currency,
-                    );
-                    setToast({
-                      id: `cod-handoff-${Date.now()}`,
-                      message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale }))
-                      ),
-                      kind: "success",
-                    });
+              cashDropSubmitInFlightRef.current = true;
+              setCashDropReadbackPending(true);
+              try {
+                signCashDropMutation.mutate(
+                  {
+                    p_expected_amount: handoffAmount,
+                    p_actual_amount: handoffAmount,
+                    p_currency: handover.currency,
+                    p_route_run_id: activeRouteRunId,
+                    p_supervisor_name: null,
+                    p_photo_id: null,
                   },
-                  onError: (err) => {
-                    if (isMobileV2WriteQueued(err)) {
-                      setToast({
-                        id: `cod-handoff-queued-${Date.now()}`,
-                        message: strings.delivered.waitingToSend,
-                        kind: "info",
-                      });
-                      return;
-                    }
-                    setToast({
-                      id: `cod-handoff-err-${Date.now()}`,
-                      message: strings.cashDrop.handoffFailed,
-                      kind: "danger",
-                    });
+                  {
+                    onSuccess: async (write) => {
+                      try {
+                        const [cashDropReadback] = await Promise.all([
+                          cashDropRpc.refetch(),
+                          routeRpc.refetch(),
+                          eorRpc.refetch(),
+                        ]);
+                        const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
+                        if (
+                          !isShowcase &&
+                          !mobileV2CashDropMatchesWrite(
+                            confirmedDrop,
+                            write,
+                            handoffAmount,
+                            handoffAmount,
+                          )
+                        ) {
+                          setToast({
+                            id: `cod-handoff-readback-err-${Date.now()}`,
+                            message: strings.cashDrop.handoffConfirmationMismatch,
+                            kind: "danger",
+                          });
+                          return;
+                        }
+                        recordVerifiedCashDrop(
+                          confirmedDrop ?? {
+                            decisionLogId: write.decision_log_id,
+                            state: write.state ?? "balanced",
+                            expectedSar: handoffAmount,
+                            actualSar: handoffAmount,
+                            varianceSar: 0,
+                            currency: handover.currency,
+                            submittedAt: new Date().toISOString(),
+                          },
+                          handover.currency,
+                        );
+                        setToast({
+                          id: `cod-handoff-${Date.now()}`,
+                          message: strings.cashDrop.handoffSaved.replace("{amount}", () =>
+                            isolateFieldOpsValue(formatMobileV2CurrencyCompact(handoffAmount, handover.currency, { locale: ctx.locale }))
+                          ),
+                          kind: "success",
+                        });
+                      } catch {
+                        setToast({
+                          id: `cod-handoff-readback-err-${Date.now()}`,
+                          message: strings.cashDrop.handoffConfirmationMismatch,
+                          kind: "danger",
+                        });
+                      } finally {
+                        releaseCashDropSubmitLock();
+                      }
+                    },
+                    onError: (err) => {
+                      try {
+                        if (isMobileV2WriteQueued(err)) {
+                          setToast({
+                            id: `cod-handoff-queued-${Date.now()}`,
+                            message: strings.delivered.waitingToSend,
+                            kind: "info",
+                          });
+                          return;
+                        }
+                        setToast({
+                          id: `cod-handoff-err-${Date.now()}`,
+                          message: strings.cashDrop.handoffFailed,
+                          kind: "danger",
+                        });
+                      } finally {
+                        releaseCashDropSubmitLock();
+                      }
+                    },
                   },
-                },
-              );
+                );
+              } catch (err) {
+                releaseCashDropSubmitLock();
+                throw err;
+              }
             }}
           />
           </MobileV2ListStateView>
@@ -6451,7 +6502,7 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             mixedCurrencies={false}
             hasUnrecordedCash={liveHasUnrecordedCash}
             unrecordedAmount={unrecordedCashAmount}
-            submitting={signCashDropMutation.isPending}
+            submitting={cashDropSubmitting}
             photoCaptured={cashPhotoArtifactId !== null}
             photoArtifactId={cashPhotoArtifactId}
             photoCaptureBusy={cashPhotoCaptureBusy}
@@ -6487,107 +6538,135 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
             }}
             onCapturePhoto={registerCashDropArtifact}
             onSubmit={() => {
+              if (
+                cashDropSubmitInFlightRef.current ||
+                signCashDropMutation.isPending ||
+                cashDropReadbackPending
+              ) {
+                return;
+              }
               const countedSar = cashCountedEffective;
               const targetCurrency = liveCashDropCurrency;
               const expectedAmount = liveCashDropExpected;
               const supervisor = cashSupervisorEffective.trim();
               const photoId = countedSar !== expectedAmount ? cashPhotoArtifactId : null;
               if (countedSar === null || targetCurrency === null) return;
-              signCashDropMutation.mutate(
-                {
-                  p_expected_amount: expectedAmount,
-                  p_actual_amount: countedSar,
-                  p_currency: targetCurrency,
-                  p_route_run_id: activeRouteRunId,
-                  // Variance writes require a supervisor name + photo id;
-                  // pass-through preserves the migration's CHECK contract.
-                  p_supervisor_name: supervisor.length > 0 ? supervisor : null,
-                  // Variance photo evidence must be the persisted artifact id
-                  // returned by register_mobile_artifact_v1.
-                  p_photo_id: photoId,
-                },
-                {
-                  onSuccess: async (write) => {
-                    const [cashDropReadback] = await Promise.all([
-                      cashDropRpc.refetch(),
-                      eorRpc.refetch(),
-                    ]);
-                    const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
-                    if (
-                      !isShowcase &&
-                      !mobileV2CashDropMatchesWrite(
-                        confirmedDrop,
-                        write,
-                        expectedAmount,
-                        countedSar,
-                        photoId,
-                      )
-                    ) {
-                      setToast({
-                        id: `cd-readback-err-${Date.now()}`,
-                        message: strings.cashDrop.confirmationMismatch,
-                        kind: "danger",
-                      });
-                      return;
-                    }
-                    recordVerifiedCashDrop(
-                      confirmedDrop ?? {
-                        decisionLogId: write.decision_log_id,
-                        state: write.state ?? (countedSar === expectedAmount ? "balanced" : "variance"),
-                        expectedSar: expectedAmount,
-                        actualSar: countedSar,
-                        varianceSar: countedSar - expectedAmount,
-                        currency: targetCurrency,
-                        supervisorName: supervisor.length > 0 ? supervisor : null,
-                        photoId,
-                        photoArtifactRegistered: photoId !== null,
-                        submittedAt: new Date().toISOString(),
-                      },
-                      targetCurrency,
-                    );
-                    setToast({
-                      id: `cd-sub-${Date.now()}`,
-                      message: strings.cashDrop.submitted.replace("{amount}", () =>
-                        isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, targetCurrency, { locale: ctx.locale }))
-                      ),
-                      kind: "success",
-                    });
-                    setCashSupervisorByRoute((prev) => ({
-                      routeRunId: activeRouteRunId,
-                      byCurrency: {
-                        ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
-                        [targetCurrency]: "",
-                      },
-                    }));
-                    setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
-                    setCashPhotoCaptureError(null);
+              cashDropSubmitInFlightRef.current = true;
+              setCashDropReadbackPending(true);
+              try {
+                signCashDropMutation.mutate(
+                  {
+                    p_expected_amount: expectedAmount,
+                    p_actual_amount: countedSar,
+                    p_currency: targetCurrency,
+                    p_route_run_id: activeRouteRunId,
+                    // Variance writes require a supervisor name + photo id;
+                    // pass-through preserves the migration's CHECK contract.
+                    p_supervisor_name: supervisor.length > 0 ? supervisor : null,
+                    // Variance photo evidence must be the persisted artifact id
+                    // returned by register_mobile_artifact_v1.
+                    p_photo_id: photoId,
                   },
-                  onError: (err) => {
-                    if (isMobileV2WriteQueued(err)) {
-                      setToast({
-                        id: `cd-queued-${Date.now()}`,
-                        message: strings.delivered.waitingToSend,
-                        kind: "info",
-                      });
-                      setCashSupervisorByRoute((prev) => ({
-                        routeRunId: activeRouteRunId,
-                        byCurrency: {
-                          ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
-                          [targetCurrency]: "",
-                        },
-                      }));
-                      setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
-                      setCashPhotoCaptureError(null);
-                      return;
-                    }
-                    setToast({
-                      id: `cd-err-${Date.now()}`,
-                      message: strings.cashDrop.submitFailed,
-                      kind: "danger",
-                    });
+                  {
+                    onSuccess: async (write) => {
+                      try {
+                        const [cashDropReadback] = await Promise.all([
+                          cashDropRpc.refetch(),
+                          eorRpc.refetch(),
+                        ]);
+                        const confirmedDrop = cashDropReadback.data?.lastDrop ?? null;
+                        if (
+                          !isShowcase &&
+                          !mobileV2CashDropMatchesWrite(
+                            confirmedDrop,
+                            write,
+                            expectedAmount,
+                            countedSar,
+                            photoId,
+                          )
+                        ) {
+                          setToast({
+                            id: `cd-readback-err-${Date.now()}`,
+                            message: strings.cashDrop.confirmationMismatch,
+                            kind: "danger",
+                          });
+                          return;
+                        }
+                        recordVerifiedCashDrop(
+                          confirmedDrop ?? {
+                            decisionLogId: write.decision_log_id,
+                            state: write.state ?? (countedSar === expectedAmount ? "balanced" : "variance"),
+                            expectedSar: expectedAmount,
+                            actualSar: countedSar,
+                            varianceSar: countedSar - expectedAmount,
+                            currency: targetCurrency,
+                            supervisorName: supervisor.length > 0 ? supervisor : null,
+                            photoId,
+                            photoArtifactRegistered: photoId !== null,
+                            submittedAt: new Date().toISOString(),
+                          },
+                          targetCurrency,
+                        );
+                        setToast({
+                          id: `cd-sub-${Date.now()}`,
+                          message: strings.cashDrop.submitted.replace("{amount}", () =>
+                            isolateFieldOpsValue(formatMobileV2CurrencyCompact(countedSar, targetCurrency, { locale: ctx.locale }))
+                          ),
+                          kind: "success",
+                        });
+                        setCashSupervisorByRoute((prev) => ({
+                          routeRunId: activeRouteRunId,
+                          byCurrency: {
+                            ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                            [targetCurrency]: "",
+                          },
+                        }));
+                        setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
+                        setCashPhotoCaptureError(null);
+                      } catch {
+                        setToast({
+                          id: `cd-readback-err-${Date.now()}`,
+                          message: strings.cashDrop.confirmationMismatch,
+                          kind: "danger",
+                        });
+                      } finally {
+                        releaseCashDropSubmitLock();
+                      }
+                    },
+                    onError: (err) => {
+                      try {
+                        if (isMobileV2WriteQueued(err)) {
+                          setToast({
+                            id: `cd-queued-${Date.now()}`,
+                            message: strings.delivered.waitingToSend,
+                            kind: "info",
+                          });
+                          setCashSupervisorByRoute((prev) => ({
+                            routeRunId: activeRouteRunId,
+                            byCurrency: {
+                              ...(prev.routeRunId === activeRouteRunId ? prev.byCurrency : {}),
+                              [targetCurrency]: "",
+                            },
+                          }));
+                          setCashPhoto((photo) => (photo?.currency === targetCurrency ? null : photo));
+                          setCashPhotoCaptureError(null);
+                          return;
+                        }
+                        setToast({
+                          id: `cd-err-${Date.now()}`,
+                          message: strings.cashDrop.submitFailed,
+                          kind: "danger",
+                        });
+                      } finally {
+                        releaseCashDropSubmitLock();
+                      }
+                    },
                   },
-                },
-              );
+                );
+              } catch (err) {
+                releaseCashDropSubmitLock();
+                throw err;
+              }
             }}
           />
           </MobileV2ListStateView>

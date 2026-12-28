@@ -238,6 +238,8 @@ export function MobileV2CodLedgerScreen(
           : [];
   const showPerCurrencyHandover =
     !unrecordedPaid && (mixed || handoverOptions.length > 1) && handoverOptions.length > 1;
+  const noHandoverAvailable =
+    props.handoverOptions !== undefined && handoverOptions.length === 0;
   const heroLines = mixed
     ? (props.codTotals ?? []).map((t) => {
         const v = t.collected - t.armedExpected;
@@ -550,7 +552,7 @@ export function MobileV2CodLedgerScreen(
             size="lg"
             icon="cash"
             onPress={() => props.onHandOver?.()}
-            disabled={unrecordedPaid || (currency === null && !mixed) || props.submitting === true}
+            disabled={unrecordedPaid || noHandoverAvailable || (currency === null && !mixed) || props.submitting === true}
             accessibilityLabel={copy.handOverLabel}
           >
             {copy.handOver}

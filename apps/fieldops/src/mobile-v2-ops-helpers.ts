@@ -355,21 +355,19 @@ function normalizeIsoCurrencyCode(currency: string | null | undefined): string |
  * Resolve one handover entry per recorded route currency, preferring matching
  * server totals (`route_cash_totals` from `resolve_fieldops_cash_drop_v1`).
  * Refuses handover (returns `[]`) whenever any collection has an unrecorded
- * (`null`) currency, matching the server's `cash_drop_currency_not_recorded`.
+ * (`null`) or invalid currency, matching the server's `cash_drop_currency_not_recorded`.
  */
 export function resolveMobileV2CodHandovers(
   options: ResolveMobileV2CodHandoversInput,
 ): ReadonlyArray<MobileV2CodHandover> {
   if (options.hasUnrecordedCash === true) return Object.freeze([]);
   const serverTotals = options.routeCashTotals;
-  if (serverTotals?.some((total) => total.currency === null)) {
-    return Object.freeze([]);
-  }
 
   const serverByCurrency = new Map<string, number>();
   for (const total of serverTotals ?? []) {
     const code = normalizeIsoCurrencyCode(total.currency);
-    if (code === null || !Number.isFinite(total.collectedAmount)) continue;
+    if (code === null) return Object.freeze([]);
+    if (!Number.isFinite(total.collectedAmount)) continue;
     serverByCurrency.set(code, (serverByCurrency.get(code) ?? 0) + total.collectedAmount);
   }
 
