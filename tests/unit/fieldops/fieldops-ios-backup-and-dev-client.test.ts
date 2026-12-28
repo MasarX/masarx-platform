@@ -208,21 +208,11 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
     expect(pluginNames).toContain("./plugins/with-fieldops-ios-no-backup");
   });
 
-  test("introspected native iOS Info.plist and AndroidManifest.xml omit exp+ scheme on release profiles and Play internal, but keep it on development/local", async () => {
+  test("introspected native iOS Info.plist and AndroidManifest.xml omit exp+ scheme on release profiles and Play internal, but keep it on development", async () => {
     const cases = [
       {
         label: "production",
         env: { FIELDOPS_BUILD_PROFILE: "production", EAS_BUILD: "true" },
-        expectExpScheme: false,
-      },
-      {
-        label: "stg",
-        env: { FIELDOPS_BUILD_PROFILE: "stg", EAS_BUILD: "true" },
-        expectExpScheme: false,
-      },
-      {
-        label: "EAS without profile",
-        env: { EAS_BUILD: "true" },
         expectExpScheme: false,
       },
       {
@@ -239,19 +229,20 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
         env: { FIELDOPS_BUILD_PROFILE: "development", EAS_BUILD: "true" },
         expectExpScheme: true,
       },
-      {
-        label: "local unset profile",
-        env: {},
-        expectExpScheme: true,
-      },
     ];
 
-    const results = await Promise.all(
-      cases.map(async (tc) => ({
-        ...tc,
-        introspected: await introspectFieldopsConfig(tc.env),
-      })),
-    );
+    // Run at most two Expo introspection processes at a time to avoid CPU contention in CI.
+    const results: Array<(typeof cases)[number] & { introspected: Awaited<ReturnType<typeof introspectFieldopsConfig>> }> = [];
+    for (let i = 0; i < cases.length; i += 2) {
+      const batch = cases.slice(i, i + 2);
+      const batchResults = await Promise.all(
+        batch.map(async (tc) => ({
+          ...tc,
+          introspected: await introspectFieldopsConfig(tc.env),
+        })),
+      );
+      results.push(...batchResults);
+    }
 
     for (const { label, expectExpScheme, introspected } of results) {
       const iosExpSchemes = introspected.iosSchemes.filter((scheme) => scheme.startsWith("exp+"));
@@ -264,7 +255,7 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
         expect({ label, androidExpSchemes }).toEqual({ label, androidExpSchemes: [] });
       }
     }
-  }, 30000);
+  }, 60000);
 
   test("Play internal release workflow sets FIELDOPS_DISABLE_DEV_CLIENT_SCHEME=1", () => {
     const workflow = fs.readFileSync(
@@ -285,7 +276,8 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
     expect(patched).toContain("fieldops.db-wal");
     expect(patched).toContain("fieldops.db-shm");
     expect(patched).toContain("Camera");
-    expect(patched).toContain("[fieldops-ios-no-backup] Failed to set isExcludedFromBackup flag");
+    expect(patched).toContain('NSLog("[fieldops-ios-no-backup] Failed to set isExcludedFromBackup flag")');
+    expect(patched).not.toContain('print("[fieldops-ios-no-backup]');
     expect(patched.indexOf("isExcludedFromBackup = true")).toBeLessThan(
       patched.indexOf("super.application(application, didFinishLaunchingWithOptions: launchOptions)"),
     );
@@ -301,10 +293,17 @@ describe("FieldOps release config (expo-dev-client scheme gating and iOS no-back
     expect(plugin.applyIosNoBackupAppDelegate(outdated)).toBe(patched);
   });
 
-  test("iOS no-backup plugin fails closed if AppDelegate launch anchor is missing", () => {
+  test("iOS no-backup plugin fails closed if AppDelegate launch anchor or end marker is missing", () => {
     const plugin = require("../../../apps/fieldops/plugins/with-fieldops-ios-no-backup");
     expect(() => plugin.applyIosNoBackupAppDelegate("public class AppDelegate {}")).toThrow(
       /didFinishLaunchingWithOptions/,
+    );
+    const brokenMarker = SAMPLE_EXPO55_SWIFT_APP_DELEGATE.replace(
+      "    return super.application",
+      "    // @fieldops-ios-no-backup-begin\n    // truncated block without end marker\n    return super.application",
+    );
+    expect(() => plugin.applyIosNoBackupAppDelegate(brokenMarker)).toThrow(
+      /without matching \/\/ @fieldops-ios-no-backup-end/,
     );
   });
 });

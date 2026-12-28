@@ -16,7 +16,7 @@ const IOS_NO_BACKUP_SWIFT_LINES = [
   "    do {",
   "      try url.setResourceValues(noBackup)",
   "    } catch {",
-  "      print(\"[fieldops-ios-no-backup] Failed to set isExcludedFromBackup flag\")",
+  "      NSLog(\"[fieldops-ios-no-backup] Failed to set isExcludedFromBackup flag\")",
   "    }",
   "  }",
   "  let dbFiles = [\"fieldops.db\", \"fieldops.db-wal\", \"fieldops.db-shm\"]",
@@ -63,7 +63,9 @@ function applyIosNoBackupAppDelegate(contents) {
   if (beginIndex !== -1) {
     const endIndex = contents.indexOf(IOS_NO_BACKUP_BLOCK_END, beginIndex);
     if (endIndex === -1) {
-      return contents;
+      throw new Error(
+        `[${PLUGIN_NAME}] Found ${IOS_NO_BACKUP_BLOCK_BEGIN} without matching ${IOS_NO_BACKUP_BLOCK_END} in AppDelegate.swift.`,
+      );
     }
     const lineStart = contents.lastIndexOf("\n", beginIndex) + 1;
     const indent = contents.slice(lineStart, beginIndex);
