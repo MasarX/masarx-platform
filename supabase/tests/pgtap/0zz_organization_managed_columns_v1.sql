@@ -1,0 +1,123 @@
+-- pgTAP: an organization edits its own profile through the profile function, and platform staff set everything else.
+-- Driver documents, address versions and FieldOps roles name only records of their organization.
+BEGIN;
+SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
+CREATE EXTENSION IF NOT EXISTS pgtap;
+DO $grant$ BEGIN EXECUTE format('GRANT ui_rpc_executor TO %I', current_user); END; $grant$;
+SELECT plan(53);
+
+CREATE TEMP TABLE omc(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
+INSERT INTO omc(key) SELECT unnest(ARRAY['org_a', 'org_b', 'client_a', 'sender_a', 'ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b',
+  'driver_b', 'platform', 'address_a', 'file_a', 'file_b', 'unknown']);
+GRANT SELECT ON omc TO authenticated, ui_rpc_executor;
+CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM omc WHERE key = $1 $$;
+-- Runs one statement as a signed-in user, in the given role, and answers with the number of rows or the error code.
+CREATE FUNCTION pg_temp.run(p_user text, p_sql text, p_role text DEFAULT 'authenticated') RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v_rows bigint; v_out text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.i(p_user), 'role', 'authenticated')::text, true),
+          set_config('request.jwt.claim.sub', pg_temp.i(p_user)::text, true), set_config('request.jwt.claim.role', 'authenticated', true);
+  EXECUTE format('SET LOCAL ROLE %I', p_role);
+  BEGIN
+    EXECUTE p_sql;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    v_out := v_rows::text;
+  EXCEPTION WHEN OTHERS THEN
+    v_out := SQLSTATE;
+  END;
+  RESET ROLE;
+  RETURN v_out;
+END;
+$$;
+
+DO $fixture$
+BEGIN
+  PERFORM set_config('app.organization_onboarding_source', 'provision_demo_accounts_v1', true);
+  INSERT INTO organizations(id, name, slug, billing_status, default_settings)
+  SELECT id, 'Managed ' || key, 'omc-' || id, 'trial', '{"kept": true}' FROM omc WHERE key LIKE 'org\__';
+  PERFORM set_config('app.organization_onboarding_source', '', true);
+  INSERT INTO clients(id, organization_id, name, slug, status) VALUES (pg_temp.i('client_a'), pg_temp.i('org_a'), 'Client', 'omc-' || pg_temp.i('client_a'), 'active');
+  INSERT INTO senders(id, client_id, name, status) VALUES (pg_temp.i('sender_a'), pg_temp.i('client_a'), 'Sender', 'active');
+  INSERT INTO users(id, organization_id, email, full_name, user_type, status, access_scope_type, access_scope_id)
+  SELECT pg_temp.i(k), pg_temp.i(o), pg_temp.i(k) || '@example.test', k, t, 'active', s, pg_temp.i(sid)
+    FROM (VALUES
+      ('ops_a', 'org_a', 'ops_admin', 'tenant', NULL), ('driver_a', 'org_a', 'driver', 'tenant', NULL),
+      ('admin_a', 'org_a', 'client_admin', 'client', 'client_a'), ('user_a', 'org_a', 'sender_user', 'sender', 'sender_a'),
+      ('ops_b', 'org_b', 'ops_admin', 'tenant', NULL), ('driver_b', 'org_b', 'driver', 'tenant', NULL),
+      ('platform', 'org_b', 'super_admin', 'platform', NULL)) v(k, o, t, s, sid);
+  PERFORM provision_rbac_roles_from_templates_v1(pg_temp.i(o), ARRAY['ops_admin'], pg_temp.i(u)) FROM (VALUES ('org_a', 'ops_a'), ('org_b', 'ops_b')) v(o, u);
+  INSERT INTO rbac_user_role_assignments(organization_id, user_id, role_id, assigned_by_user_id)
+  SELECT r.organization_id, u.id, r.id, u.id FROM users u JOIN rbac_roles r ON r.organization_id = u.organization_id AND r.key = 'ops_admin'
+   WHERE u.id IN (pg_temp.i('ops_a'), pg_temp.i('ops_b')) ON CONFLICT DO NOTHING;
+  INSERT INTO addresses(id, organization_id, client_id, raw_input, city, province, validation_status)
+  VALUES (pg_temp.i('address_a'), pg_temp.i('org_a'), pg_temp.i('client_a'), 'omc', 'Riyadh', 'Riyadh', 'pending');
+  INSERT INTO artifacts(id, organization_id, storage_bucket, storage_key)
+  SELECT pg_temp.i(f), pg_temp.i(o), 'fieldops-evidence', pg_temp.i(o) || '/' || f FROM (VALUES ('file_a', 'org_a'), ('file_b', 'org_b')) v(f, o);
+END;
+$fixture$;
+
+-- 1. Organizations. Every column is either part of the profile or managed; a new column has to be placed here first.
+SELECT set_eq($$SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'organizations'$$,
+  ARRAY['name', 'timezone', 'locale', 'id', 'slug', 'billing_status', 'default_settings', 'created_at', 'updated_at'],
+  'every organization column is known to this test');
+SELECT is(pg_temp.run(u, format('UPDATE api.organizations SET %s WHERE id = %L', change, pg_temp.i('org_a'))), '0', format('%s cannot set %s directly', u, split_part(change, ' ', 1)))
+  FROM unnest(ARRAY['ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b']) u,
+       unnest(ARRAY['billing_status = ''active''', 'default_settings = ''{}''', 'slug = ''omc-changed''']) change;
+-- The shared editor runs as ui_rpc_executor, and the same policy decides.
+SELECT is(pg_temp.run(u, format('UPDATE public.organizations SET %s WHERE id = %L', change, pg_temp.i('org_a')), 'ui_rpc_executor'), '0',
+  format('%s cannot set %s through the shared editor role', u, split_part(change, ' ', 1)))
+  FROM unnest(ARRAY['ops_a', 'driver_a', 'admin_a', 'user_a', 'ops_b']) u, unnest(ARRAY['billing_status = ''active''', 'slug = ''omc-changed''']) change;
+SELECT is((SELECT concat_ws(' ', billing_status, slug = 'omc-' || id, default_settings) FROM organizations WHERE id = pg_temp.i('org_a')), 'trial t {"kept": true}',
+  'the managed columns are unchanged');
+SELECT ok(pg_get_expr(polqual, polrelid) LIKE '%is_platform_user()%' AND pg_get_expr(polqual, polrelid) NOT LIKE '%current_user_org_id%'
+    AND pg_get_expr(polqual, polrelid) = pg_get_expr(polwithcheck, polrelid), 'only platform staff pass the update policy')
+  FROM pg_policy WHERE polrelid = 'public.organizations'::regclass AND polname = 'organizations_update';
+
+-- The profile function keeps working, for the organization itself and for platform staff.
+CREATE FUNCTION pg_temp.profile(p_org text, p_change jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT format('SELECT api.ui_update_organization_profile_v1(%L::jsonb)', jsonb_build_object('organization_id', pg_temp.i(p_org)) || p_change);
+$$;
+SELECT is(pg_temp.run('ops_a', pg_temp.profile('org_a', '{"name":"Renamed","timezone":"Asia/Kuwait","locale":"ar","primary_color":"#112233"}')), '1',
+  'an operator edits name, time zone, locale and branding');
+SELECT is((SELECT concat_ws(' ', name, timezone, locale, default_settings #>> '{branding,primary_color}', default_settings->>'kept', billing_status)
+  FROM organizations WHERE id = pg_temp.i('org_a')), 'Renamed Asia/Kuwait ar #112233 true trial', 'the edit is saved and nothing else changed');
+SELECT is(pg_temp.run('ops_a', pg_temp.profile('org_a', change)), '22023', 'the profile function refuses ' || (SELECT jsonb_object_keys(change)))
+  FROM unnest(ARRAY['{"billing_status":"active"}', '{"default_settings":{}}', '{"slug":"omc-changed"}']::jsonb[]) change;
+SELECT is(pg_temp.run('ops_b', pg_temp.profile('org_a', '{"name":"Taken"}')), '42501', 'an operator cannot edit another organization');
+SELECT is(pg_temp.run('driver_a', pg_temp.profile('org_a', '{"name":"Taken"}')), '42501', 'a driver cannot edit the organization');
+SELECT is(pg_temp.run('platform', pg_temp.profile('org_a', '{"name":"By platform"}')), '1', 'platform staff edit a profile');
+SELECT is(pg_temp.run('platform', format('UPDATE api.organizations SET billing_status = ''active'' WHERE id = %L', pg_temp.i('org_a'))), '1', 'platform staff set the billing status');
+
+-- 2. The file of a driver document.
+CREATE FUNCTION pg_temp.document(p_file uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT format('INSERT INTO api.driver_documents(organization_id, user_id, doc_type, status, artifact_id) VALUES (%L, %L, ''license'', ''submitted'', %L)',
+    pg_temp.i('org_a'), pg_temp.i('driver_a'), p_file);
+$$;
+SELECT is(pg_temp.run('ops_a', pg_temp.document(pg_temp.i('file_b'))), '23503', 'a document cannot name a file of another organization');
+SELECT is(pg_temp.run('ops_a', pg_temp.document(pg_temp.i('unknown'))), '23503', 'an unknown file gets the same answer');
+SELECT is(pg_temp.run('ops_a', pg_temp.document(pg_temp.i('file_a'))), '1', 'a document names a file of its organization');
+SELECT is(pg_temp.run('ops_a', format('UPDATE api.driver_documents SET artifact_id = %L WHERE organization_id = %L', pg_temp.i('file_b'), pg_temp.i('org_a'))), '23503',
+  'a document cannot move to a file of another organization');
+SELECT is(pg_temp.run('ops_a', format('UPDATE api.driver_documents SET status = ''verified'' WHERE organization_id = %L', pg_temp.i('org_a'))), '1', 'the document can still be verified');
+SELECT is(pg_temp.run('ops_a', format('UPDATE api.driver_documents SET artifact_id = NULL WHERE organization_id = %L', pg_temp.i('org_a'))), '1', 'the file can be removed');
+
+-- 3. Address versions. A trigger that reads scope_projection_contracts refuses direct inserts before the policy does. The
+-- grant is only for this transaction, so that the policy itself is tested.
+GRANT SELECT ON public.scope_projection_contracts TO authenticated;
+SELECT is(pg_temp.run(u, format('INSERT INTO api.address_versions(organization_id, client_id, address_id, source_type) VALUES (%L, %L, %L, ''manual'')',
+    pg_temp.i('org_a'), pg_temp.i('client_a'), pg_temp.i('address_a'))), expected, format('%s %s an address version', u, CASE expected WHEN '1' THEN 'adds' ELSE 'cannot add' END))
+  FROM (VALUES ('driver_a', '42501'), ('admin_a', '42501'), ('user_a', '42501'), ('ops_b', '42501'), ('ops_a', '1')) v(u, expected);
+
+-- 4. FieldOps roles.
+CREATE FUNCTION pg_temp.role_row(p_person text) RETURNS text LANGUAGE sql AS $$
+  SELECT format('INSERT INTO api.fieldops_user_roles(organization_id, user_id, role_id) VALUES (%L, %L, ''driver'')', pg_temp.i('org_a'), pg_temp.i(p_person));
+$$;
+SELECT is(pg_temp.run('ops_a', pg_temp.role_row('driver_b')), '23503', 'a role cannot name a person of another organization');
+SELECT is(pg_temp.run('ops_a', pg_temp.role_row('unknown')), '23503', 'an unknown person gets the same answer');
+SELECT is(pg_temp.run('ops_a', pg_temp.role_row('driver_a')), '1', 'a role names a person of its organization');
+SELECT is(pg_temp.run('ops_a', format('UPDATE api.fieldops_user_roles SET user_id = %L WHERE organization_id = %L', pg_temp.i('driver_b'), pg_temp.i('org_a'))), '23503',
+  'a role cannot move to a person of another organization');
+SELECT is(pg_temp.run('ops_a', format('UPDATE api.fieldops_user_roles SET is_active = false WHERE organization_id = %L', pg_temp.i('org_a'))), '1', 'the role can still be switched off');
+
+SELECT * FROM finish();
+ROLLBACK;
