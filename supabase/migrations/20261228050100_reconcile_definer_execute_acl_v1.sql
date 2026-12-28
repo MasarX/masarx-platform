@@ -259,7 +259,7 @@ REVOKE EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) FROM 
 GRANT EXECUTE ON FUNCTION public.resolve_ndr_branch_next_action_v2(jsonb) TO authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.resolve_organization_id_for_scope_v1(text,uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.resolve_organization_id_for_scope_v1(text,uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.resolve_organization_id_for_scope_v1(text,uuid) TO anon, authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.resolve_organization_id_strict(text,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_organization_id_strict(text,uuid) TO service_role;
@@ -313,7 +313,7 @@ REVOKE EXECUTE ON FUNCTION public.resolve_workflow_binding_v1(text,text,jsonb) F
 GRANT EXECUTE ON FUNCTION public.resolve_workflow_binding_v1(text,text,jsonb) TO service_role;
 
 REVOKE EXECUTE ON FUNCTION public.resolve_workflow_context_org_id(jsonb,uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.resolve_workflow_context_org_id(jsonb,uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.resolve_workflow_context_org_id(jsonb,uuid) TO anon, authenticated, service_role;
 
 REVOKE EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.route_run_scan_out_reconciliation_v1(uuid) TO authenticated, service_role;
