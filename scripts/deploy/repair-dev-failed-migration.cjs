@@ -156,7 +156,7 @@ function linkedPooler() {
   ).trim();
 }
 
-async function repairWithClient(client) {
+function assertRepairEnvironment() {
   requireThat(
     process.env.DEPLOY_ENV === "dev",
     "Failed migration repair is DEV-only",
@@ -173,6 +173,10 @@ async function repairWithClient(client) {
     process.env.SUPABASE_DB_PASSWORD,
     "DEV database password is required",
   );
+}
+
+async function repairWithClient(client) {
+  assertRepairEnvironment();
   const source = readFileSync(migrationPath, "utf8");
   const { body, trustedLines, sourceDigest } = buildRepairSql(source);
   await client.query("BEGIN");
@@ -215,6 +219,7 @@ async function repairWithClient(client) {
 }
 
 async function repair() {
+  assertRepairEnvironment();
   const { Client } = require("pg");
   const client = new Client({
     connectionString: sessionPoolerUrl(
