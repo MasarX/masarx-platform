@@ -25,6 +25,11 @@ test.each([
   ["https://db.example.test/masarx", "ci", /PostgreSQL/],
   ["postgres://db.production.example/masarx", "stg", /production/],
   ["postgres://localhost/masarx", "prod", /ci, dev or stg/],
-])("refuses unsafe rehearsal configuration", (url, environment, error) => {
-  expect(() => assertNonProductionDatabaseUrl(url, environment)).toThrow(error);
-});
+])(
+  "refuses unsafe rehearsal configuration %s in %s",
+  (url, environment, error) => {
+    expect(() => assertNonProductionDatabaseUrl(url, environment)).toThrow(
+      error,
+    );
+  },
+);
