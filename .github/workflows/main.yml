@@ -3662,7 +3662,7 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          sha256sum --check --strict release/SHA256SUMS
+          (cd release && sha256sum --check --strict SHA256SUMS)
           digest="$(sha256sum release/masarx-release.tar.gz | cut -d' ' -f1)"
           test "$digest" = "${RELEASE_DIGEST:?Missing admitted release digest}"
           jq -e --arg sha "$EXPECTED_SHA" --arg digest "$digest" \
@@ -4513,7 +4513,7 @@ jobs:
           set -euo pipefail
           if [[ "$DEPLOY_ENV" == dev ]]; then
             if ! WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/pages-deploy.ndjson" \
-              tooling/apps/deploy/node_modules/.bin/wrangler pages deploy dist/landing \
+              tooling/apps/deploy/node_modules/.bin/wrangler pages deploy "$RUNNER_TEMP/landing-pages" \
               --project-name "$CLOUDFLARE_PAGES_PROJECT_LANDING" --branch "$DEPLOY_ENV" --commit-dirty=true >/dev/null 2>&1; then
               echo '::error::Dev Landing publication failed'
               exit 1
@@ -5943,6 +5943,7 @@ jobs:
       CONSOLE_V2_STG_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
       CONSOLE_V2_TARGET_ORIGIN: ${{ vars.CONSOLE_V2_STG_ORIGIN }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       STG_DATABASE_BINDING: ${{ needs.stg-admit.outputs.target }}
       RELEASE_ARTIFACT_RUN_ID: ${{ needs.stg-admit.outputs.bundle_run_id }}
       RELEASE_ARTIFACT_NAME: ${{ needs.stg-admit.outputs.bundle_name }}
@@ -6093,7 +6094,9 @@ jobs:
       needs.stg-database.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    env: *stg-deploy-env
+    env:
+      DEPLOY_ENV: stg
+      STG_RELEASE_REF_PATTERN: '^refs/heads/main$'
     steps:
       - *deploy-summary-guard
       - *deploy-summary-report

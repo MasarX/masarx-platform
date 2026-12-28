@@ -210,7 +210,8 @@ async function evaluate(get, env, record) {
   if (!workflowFile) throw new Error('Invalid GITHUB_WORKFLOW_REF');
   const workflow = '/actions/workflows/' + encodeURIComponent(workflowFile) + '/runs';
   const releaseCandidateTag = env.GITHUB_REF?.startsWith('refs/tags/');
-  const continuousStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
+  const continuousStaging = env.DEPLOY_ENV === 'stg' && env.GITHUB_REF === 'refs/heads/main' &&
+    (env.DEPLOY_CONTINUOUS_STG === 'true' || env.GITHUB_EVENT_NAME === 'push');
   const manualMainStaging = env.DEPLOY_ENV === 'stg' && env.DEPLOY_CONTINUOUS_STG !== 'true'
     && env.GITHUB_EVENT_NAME === 'workflow_dispatch'
     && env.GITHUB_REF === 'refs/heads/main';
@@ -244,7 +245,7 @@ async function evaluate(get, env, record) {
     }
     record('G1: no superseding push');
     record('G3: not applicable to push');
-  } else if (!isTag) {
+  } else if (!releaseCandidateTag && env.GITHUB_EVENT_NAME !== 'push') {
     record('G1: not applicable to dispatch');
     if (env.EXPECTED_SHA !== tip || env.GITHUB_SHA !== tip) {
       record('G3: expected_sha must equal both the main tip and github.sha');
@@ -267,7 +268,7 @@ async function evaluate(get, env, record) {
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
-  const histories = isTag ? [{ workflow, branches: [''], checkName: 'stg-database' }] : [
+  const histories = stagingDeploy ? [{ workflow, branches: [''], checkName: 'stg-database' }] : [
     { workflow, branches: ['main'], checkName: 'database' },
     ...legacyDevHistories.map(({ file, ...history }) => ({ workflow: `/actions/workflows/${file}/runs`, ...history })),
   ];

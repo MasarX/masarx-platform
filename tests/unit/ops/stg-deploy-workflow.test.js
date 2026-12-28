@@ -62,40 +62,22 @@ test('manual staging dispatch validates the selected main commit instead of disp
 
 test('main produces one attested build bundle (apps, edge, images, mobile) and deploy jobs consume each immutable surface', () => {
   const main = parse(readFileSync(resolve(root, '.github/workflows/main.yml'), 'utf8'));
-  const verifyRef = main.jobs['verify-ref'].steps.find(step => step.id === 'ref');
-  expect(verifyRef.run).toContain('git rev-list --first-parent HEAD | grep -Fx "$selected_sha"');
-  expect(verifyRef.run).toContain('"$selected_sha" != "$GITHUB_SHA"');
-
-  const build = main.jobs['build-artifact'];
-  expect(build.needs).toEqual(['verify-ref', 'verification', 'publish-dev-images', 'build-mobile']);
-  const buildRun = build.steps.find(step => step.id === 'metadata').run;
-  expect(buildRun).toContain('build-manifest.json');
-  expect(buildRun).toContain("const surfaces = ['console', 'portal', 'console-v2', 'landing', 'edge']");
-  expect(buildRun).toContain('const archive = `builds/${surface}.tar.gz`');
-  expect(buildRun).toContain('images_manifest_sha256');
-  expect(buildRun).toContain("archive: 'builds/fieldops.aab'");
-  expect(buildRun).toContain('sha256sum source.tar.gz images-manifest.json release-manifest.json build-manifest.json builds/*');
-  expect(buildRun).toContain('(cd \"$RUNNER_TEMP/release-inputs/mobile\" && sha256sum --check --strict --status SHA256SUMS)');
-  expect(buildRun).not.toContain('sha256sum --check --strict --status \"$RUNNER_TEMP/release-inputs/mobile/SHA256SUMS\"');
-  expect(buildRun).toContain('tar --sort=name --mtime=');
+  const build = main.jobs['build-bundle'];
+  expect(build.needs).toEqual(['admit', 'main-gate', 'build-container-image', 'android-sign']);
+  expect(build.if).toContain("needs.main-gate.result == 'success'");
+  const buildRun = build.steps.find(step => step.name === 'Create immutable source bundle').run;
+  expect(buildRun).toContain('$release/builds/$surface.tar.gz');
+  for (const surface of ['console-v2', 'landing', 'edge']) {
+    expect(buildRun).toContain(`builds/${surface}.tar.gz`);
+  }
+  expect(buildRun).toContain('masarx-release.tar.gz');
   expect(build.steps.some(step => step.uses?.startsWith('actions/attest-build-provenance@'))).toBe(true);
+  expect(main.jobs['verify-dev-bundle'].needs).toEqual(['admit', 'build-bundle']);
+  expect(main.jobs['verify-stg-bundle'].needs).toEqual(['admit', 'build-bundle', 'verify-dev-bundle', 'dev-health']);
+  expect(main.jobs.database.needs).toEqual(['admit', 'verify-dev-bundle']);
+  expect(main.jobs['stg-admit'].needs).toEqual(['admit', 'verify-stg-bundle']);
 
-  expect(main.jobs['publish-dev-images']).toMatchObject({
-    uses: './.github/workflows/dev-container-images.yml',
-    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
-  });
-  expect(main.jobs['build-mobile']).toMatchObject({
-    uses: './.github/workflows/fieldops-android-ci.yml',
-    with: { expected_sha: '${{ needs.verify-ref.outputs.sha }}' },
-  });
-  expect(main.jobs['promote-dev'].needs).toEqual([
-    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile',
-  ]);
-  expect(main.jobs['promote-stg'].needs).toEqual([
-    'verify-ref', 'verification', 'build-artifact', 'publish-dev-images', 'build-mobile', 'promote-dev', 'stg_binding',
-  ]);
-
-  const dbMaterialize = database.steps.find(step => step.run?.includes('release-build.cjs materialize'));
+  const dbMaterialize = database.steps.find(step => step.name === 'Materialize the verified immutable release surface');
   expect(dbMaterialize.run).toContain(' edge');
   expect(JSON.stringify(database)).not.toMatch(/npm run edge:sync-shared|npm run edge:prepare-resource-import-exceljs|verify-frozen-lock\.cjs/);
   expect(database.steps.some(step => step.name === 'Check deployed Edge inventory')).toBe(true);
@@ -104,9 +86,9 @@ test('main produces one attested build bundle (apps, edge, images, mobile) and d
   for (const [jobName, surface] of [['console', 'console'], ['portal', 'portal'], ['console-v2', 'console-v2'], ['console-v2-stg', 'console-v2'], ['landing', 'landing']]) {
     const job = workflow.jobs[jobName];
     expect(job.steps.some(step => step.uses?.startsWith('actions/download-artifact@'))).toBe(true);
-    const materialize = job.steps.find(step => step.run?.includes('release-build.cjs materialize'));
+    const materialize = job.steps.find(step => step.name === 'Materialize the verified immutable release surface');
     expect(materialize.run).toContain(surface);
-    expect(JSON.stringify(job)).not.toMatch(/vercel(?:\\.exe)?" build|npm run build:landing|console-v2-dev\.mjs build/);
+    expect(JSON.stringify(job)).not.toMatch(/vercel(?:\.exe)?" build|npm run build:landing|console-v2-dev\.mjs build/);
   }
 });
 

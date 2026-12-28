@@ -1286,8 +1286,8 @@
     "jobs": {
       "stg-rollback": {
         "p95_minutes": 3.0,
-        "runs": 5,
-        "reason": "The rollback job includes checkout and the bounded surface restoration hook. Keep its existing five-minute deadline until 25 green main delivery train runs are sampled."
+        "reason": "Projected until the first successful main delivery train rollback run. Keep the existing five-minute deadline and replace this projection with measured p95 data after 25 green train runs.",
+        "status": "projected"
       }
     }
   },
@@ -1414,6 +1414,13 @@
         "jobs": [
           ".github/workflows/main.yml/build-bundle",
           ".github/workflows/main.yml/verify-dev-bundle"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "reason": "The consolidated staging rollback job has no successful sample yet. Measure its first applicable rollback run and replace the projected p95.",
+        "jobs": [
+          ".github/workflows/main.yml/stg-rollback"
         ]
       }
     ]

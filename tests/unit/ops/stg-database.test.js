@@ -30,6 +30,15 @@ test('binds a staging candidate to the independently marked Supabase project', a
   );
 });
 
+test('accepts a main-train push from the consolidated workflow', async () => {
+  const request = jest.fn(async () => Response.json([marker('stg')]));
+  await expect(stagingTarget({
+    ...env,
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_WORKFLOW_REF: 'fixture/repo/.github/workflows/main.yml@refs/heads/main',
+  }, { request })).resolves.toMatchObject({ binding: digest(ref) });
+});
+
 test.each([
   ['DEV environment configuration', { DEPLOY_TARGET_ENV: 'dev' }],
   ['production environment configuration', { DEPLOY_TARGET_ENV: 'prod' }],
