@@ -266,6 +266,7 @@ export function createSqliteOutboxStore(params: SqliteStoreParams = {}): OutboxS
         await db.execAsync(`ALTER TABLE ${tableName} ADD COLUMN display_json TEXT NULL`);
       }
       await addOwnerColumns(db, tableName);
+      await db.execAsync(`CREATE INDEX IF NOT EXISTS ${tableName}_owner_status_next_idx ON ${tableName} (owner_user_id, owner_organization_id, status, next_attempt_at)`);
       await db.execAsync("COMMIT");
     } catch (error) {
       await db.execAsync("ROLLBACK");
@@ -674,6 +675,7 @@ export function createSqliteKeyValueStore(params: SqliteStoreParams = {}): KeyVa
       ].join("\n")
     );
     await addOwnerColumns(db, tableName);
+    await db.execAsync(`CREATE INDEX IF NOT EXISTS ${tableName}_owner_updated_idx ON ${tableName} (owner_user_id, owner_organization_id, updated_at)`);
     const values = ownerValues(owner);
     if (values) {
       const [userId, organizationId] = values;
