@@ -422,14 +422,14 @@ test.describe("landing smoke", () => {
     await expect(page.locator("[data-contact-status]")).toContainText("Too many requests");
   });
 
-  test("shows deduped confirmation when backend reports duplicate", async ({ page }) => {
+  test("shows uniform under-review confirmation with backend reference", async ({ page }) => {
     await patchRuntimeConfig(page, {
       contactEndpoint: LANDING_CONTACT_ENDPOINT_MOCK,
       turnstileSiteKey: "",
     });
     await mockContactEndpoint(
       page,
-      routePayload({ ok: true, deduped: true }, 200),
+      routePayload({ ok: true, id: "0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11" }, 200),
     );
 
     await page.goto("/?motion=off");
@@ -440,7 +440,8 @@ test.describe("landing smoke", () => {
     await contactForm.locator('input[name="organization_name"]').fill("MasarX");
     await contactForm.locator('button[type="submit"]').click();
 
-    await expect(page.locator("[data-contact-status]")).toHaveText("Your request was already received.");
+    await expect(page.locator("[data-contact-status]")).toContainText("Your request is under review.");
+    await expect(page.locator("[data-contact-status]")).toContainText("0b0e7f5e-52ef-4f3a-9d0f-3f0f3f6c2a11");
   });
 
   test("maps backend validation and availability errors to user-facing states", async ({ page }) => {
