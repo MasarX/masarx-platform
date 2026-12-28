@@ -3,11 +3,12 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(72);
+SELECT plan(79);
 
 CREATE TEMP TABLE rko(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO rko(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'staff', 'client_a', 'client_b', 'client_other', 'shipment', 'tpl_a', 'record']);
 INSERT INTO rko(key, id) VALUES ('org_platform', '00000000-0000-0000-0000-000000000000');
+GRANT SELECT ON rko TO authenticated;
 CREATE FUNCTION pg_temp.i(text) RETURNS uuid LANGUAGE sql AS $$ SELECT id FROM rko WHERE key = $1 $$;
 CREATE FUNCTION pg_temp.act(p_key text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', jsonb_strip_nulls(jsonb_build_object('sub', pg_temp.i(p_key),
@@ -29,7 +30,8 @@ INSERT INTO workflow_templates(id, name, version, status, scope_type, scope_id) 
 INSERT INTO rko(key, id) SELECT 'shared', id FROM workflow_templates WHERE name = 'manual_review_v1' AND scope_type = 'global' AND status = 'active' LIMIT 1;
 SELECT pg_temp.act(NULL);
 
--- Start as somebody, for an organization or without naming one, and say whose run it is.
+-- Start as somebody, for an organization or without naming one, and say whose run it is. The database role stays the owner, as in the
+-- functions through which signed-in people start a workflow. pg_temp.start_directly below also takes their role.
 CREATE FUNCTION pg_temp.start(p_context jsonb, p_org text DEFAULT NULL, p_as text DEFAULT NULL, p_template text DEFAULT 'shared') RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE v_run uuid;
 BEGIN
@@ -86,8 +88,9 @@ $$;
 ALTER TABLE workflow_runs DISABLE TRIGGER USER;
 SELECT set_config('x.old_client', pg_temp.earlier('old-client', jsonb_build_object('client_id', pg_temp.i('client_a')))::text, true);
 ALTER TABLE workflow_runs ENABLE TRIGGER USER;
-SELECT is(pg_temp.start(pg_temp.key('old-client'), 'org_a')::text, current_setting('x.old_client'), 'an earlier run that names only its client is found by the organization of the client');
+SELECT is(pg_temp.org_of(pg_temp.start(pg_temp.key('old-client'), 'org_a')), 'org_a', 'an earlier run that names only a client is not found by the organization of the client');
 SELECT is(pg_temp.org_of(pg_temp.start(pg_temp.key('old-client'), 'org_b')), 'org_b', 'and not by another one');
+SELECT is(pg_temp.start(pg_temp.key('old-client'))::text, current_setting('x.old_client'), 'a start that has no organization either finds it');
 
 -- The index decides when two starts meet.
 SELECT throws_ok($$SELECT pg_temp.earlier('user', jsonb_build_object('organization_id', pg_temp.i('org_a')))$$, '23505', NULL, 'one organization cannot have two runs with one key');
@@ -110,6 +113,7 @@ UPDATE workflow_runs SET context = context || '{"organization_id":"   "}' WHERE 
 SELECT is((SELECT context ? 'organization_id' FROM workflow_runs WHERE id = pg_temp.start(pg_temp.key('blank'))), false, 'nor by a step');
 SELECT throws_ok(format('SELECT pg_temp.start(pg_temp.key(%L) || %L, NULL, %L, %L)', 'invalid', '{"organization_id":"not-a-uuid"}', w, t), '42501', NULL, COALESCE(w, 'the server') || ' cannot start a run of ' || t || ' for an organization that is no id')
   FROM (VALUES (NULL, 'shared'), (NULL, 'tpl_a'), ('staff', 'shared'), ('staff', 'tpl_a')) x(w, t);
+SELECT throws_ok($$SELECT pg_temp.start(pg_temp.key('server') || '{"organization_id":"not-a-uuid"}')$$, '42501', 'workflow_run_organization_mismatch', 'also when a run without an organization already has the key');
 -- Rows from before this rule can have any spelling. The index reads them the same way, and they can still change.
 ALTER TABLE workflow_runs DISABLE TRIGGER USER;
 SELECT set_config('x.odd', pg_temp.earlier('odd', jsonb_build_object('organization_id', ' ' || upper(pg_temp.i('org_a')::text)))::text, true), set_config('x.odd_none', pg_temp.earlier('odd-none', '{"organization_id":"not-a-uuid"}')::text, true);
@@ -192,18 +196,34 @@ SELECT is(pg_temp.prepare('started_by_run_id', run), pg_temp.prepare('started_by
 SELECT ok((pg_temp.prepare('webhook_source_id', pg_temp.i('client_' || o)) LIKE '%"out_of_scope": 1%') = (o = 'other'), 'source of client ' || o || ': a print keeps to the client of its webhook source') FROM unnest(ARRAY['a', 'other']) o;
 SELECT is(pg_temp.prepare('webhook_source_id', pg_temp.i('client_b')), pg_temp.prepare('webhook_source_id', gen_random_uuid()), 'a webhook source of another organization counts as missing');
 
--- A run from before a run had to have an organization goes back only to the organization whose records it names, and only if it names
--- no other one's.
-INSERT INTO domain_events(id, organization_id, event_type, resource_type, resource_id, status, payload) SELECT pg_temp.i('client_b'), pg_temp.i('org_b'), 'key.other', 'shipment', gen_random_uuid(), 'failed', '{}';
-CREATE TEMP TABLE rko_old(key text, context jsonb, finder text);
-INSERT INTO rko_old VALUES ('names nothing', '{}', NULL), ('names an unknown record', jsonb_build_object('shipment_id', gen_random_uuid()), NULL),
-  ('names a shipment', jsonb_build_object('shipment_id', pg_temp.i('shipment')), 'org_a'),
-  ('names it as resource', jsonb_build_object('resource_type', 'shipment', 'resource_id', pg_temp.i('shipment')), 'org_a'),
-  ('names the organization in its payload', jsonb_build_object('payload', jsonb_build_object('organization_id', pg_temp.i('org_b'))), 'org_b'),
-  ('names records of two', jsonb_build_object('shipment_id', pg_temp.i('shipment'), 'domain_event_id', pg_temp.i('client_b')), NULL);
+-- What an earlier run without an organization names was never checked, so no organization gets it back.
+CREATE TEMP TABLE rko_old(key text, context jsonb);
+INSERT INTO rko_old VALUES ('names nothing', '{}'), ('names a shipment', jsonb_build_object('shipment_id', pg_temp.i('shipment'))),
+  ('names a shipment, and another organization in its payload', jsonb_build_object('shipment_id', pg_temp.i('shipment'), 'payload', jsonb_build_object('organization_id', pg_temp.i('org_b')))),
+  ('names a shipment, and a client of another organization', jsonb_build_object('shipment_id', pg_temp.i('shipment'), 'client_id', pg_temp.i('client_b')));
+ALTER TABLE workflow_runs DISABLE TRIGGER USER;
 CREATE TEMP TABLE rko_old_run AS SELECT o.*, pg_temp.earlier(key, context) AS run FROM rko_old o;
-SELECT is((SELECT string_agg(o, ',') FROM unnest(ARRAY['org_a', 'org_b']) o WHERE pg_temp.start(pg_temp.key(r.key), o) = r.run), r.finder, 'an earlier run that ' || r.key || COALESCE(' is found by ' || r.finder || ' only', ' is found by no organization')) FROM rko_old_run r;
-SELECT is(pg_temp.start(pg_temp.key('names nothing')), (SELECT run FROM rko_old_run WHERE key = 'names nothing'), 'the server, which names no organization, still finds its own');
+ALTER TABLE workflow_runs ENABLE TRIGGER USER;
+SELECT is((SELECT array_agg(o ORDER BY o) FROM unnest(ARRAY['org_a', 'org_b']) o WHERE pg_temp.start(pg_temp.key(r.key), o) <> r.run), ARRAY['org_a', 'org_b'], 'an earlier run that ' || r.key || ' is found by no organization') FROM rko_old_run r;
+SELECT is((SELECT count(*)::int FROM rko_old_run r WHERE pg_temp.start(pg_temp.key(r.key)) = r.run), 4, 'a start that has no organization either finds each of them');
+
+-- A direct call with the role of signed-in people. It finds a run that they may see. The table lets only the server add one, and an
+-- earlier run changes nothing about that.
+CREATE FUNCTION pg_temp.start_directly(p_context jsonb, p_as text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE v_run uuid;
+BEGIN
+  PERFORM pg_temp.act(p_as);
+  SET LOCAL ROLE authenticated;
+  v_run := public.start_workflow_run(pg_temp.i('shared'), p_context);
+  RESET ROLE;
+  PERFORM pg_temp.act(NULL);
+  RETURN v_run;
+END;
+$$;
+SELECT is(pg_temp.start_directly(pg_temp.key('staff'), 'staff'), pg_temp.start(pg_temp.key('staff'), 'org_platform'), 'platform staff find the run of the platform');
+SELECT is(pg_temp.start_directly(pg_temp.key('user'), 'ops_' || o), pg_temp.start(pg_temp.key('user'), 'org_' || o), 'a user of organization ' || o || ' finds the run of it') FROM unnest(ARRAY['a', 'b']) o;
+SELECT throws_ok(format('SELECT pg_temp.start_directly(pg_temp.key(%L) || %L, %L)', k, c, 'staff'), '42501', 'new row violates row-level security policy for table "workflow_runs"', 'platform staff, ' || n)
+  FROM (VALUES ('fresh', '{}', 'a direct first start'), ('names nothing', '{}', 'the same start with an earlier run'), ('names nothing', jsonb_build_object('organization_id', pg_temp.i('org_a'))::text, 'and for an organization')) x(k, c, n);
 
 -- A failed request counts as ended only when the work of its own organization ended.
 SELECT upsert_tenant_domain_event_policy(pg_temp.i('org_b'), jsonb_build_object('key.synthetic', jsonb_build_object('workflow_template_id', pg_temp.i('shared'))));
@@ -212,6 +232,10 @@ CREATE FUNCTION pg_temp.ended() RETURNS uuid LANGUAGE sql AS $$ SELECT public.do
 CREATE TEMP TABLE rko_ended AS SELECT o, pg_temp.start(jsonb_build_object('resource_type', 'shipment', 'resource_id', e.resource_id), o) AS run FROM domain_events e, unnest(ARRAY['org_a', 'org_b']) o WHERE e.organization_id = pg_temp.i('org_b') AND e.event_type = 'key.synthetic';
 UPDATE workflow_runs SET workflow_status = 'failed', failure_reason = 'x' WHERE id = (SELECT run FROM rko_ended WHERE o = 'org_a');
 SELECT is(pg_temp.ended(), NULL, 'the ended run of another organization does not end a request');
+ALTER TABLE workflow_runs DISABLE TRIGGER USER;
+UPDATE workflow_runs SET context = jsonb_build_object('payload', jsonb_build_object('organization_id', pg_temp.i('org_b')), 'client_id', pg_temp.i('client_b')) WHERE id = (SELECT run FROM rko_ended WHERE o = 'org_a');
+ALTER TABLE workflow_runs ENABLE TRIGGER USER;
+SELECT is(pg_temp.ended(), NULL, 'nor does an earlier run without an organization');
 UPDATE workflow_runs SET workflow_status = 'failed', failure_reason = 'x' WHERE id = (SELECT run FROM rko_ended WHERE o = 'org_b');
 SELECT is(pg_temp.ended(), (SELECT run FROM rko_ended WHERE o = 'org_b'), 'the ended run of its organization does');
 
