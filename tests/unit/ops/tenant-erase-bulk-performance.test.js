@@ -50,9 +50,10 @@ function stubTables(steps) {
     for (const match of text.matchAll(/\bt\.(\w+)|(?:^|[\s,])(\w+) = /g)) {
       const column = match[1] ?? match[2];
       if (columns.has(column)) continue;
+      const bytea = new RegExp(`\\b${column} = (?:CASE WHEN t\\.${column} IS NOT NULL THEN )?'[^']*'::bytea`).test(change);
       const json = /^(metadata|context|payload|details|row_old|row_new)$/.test(column) || new RegExp(
         `\\b${column} = (?:'\\{\\}'::jsonb|jsonb_build_object|public\\.jsonb_|CASE WHEN t\\.${column} IS NOT NULL THEN jsonb)`).test(text);
-      columns.set(column, column === 'enabled' ? 'boolean' : json ? 'jsonb'
+      columns.set(column, column === 'enabled' ? 'boolean' : bytea ? 'bytea' : json ? 'jsonb'
         : /_id$/.test(column) && column !== 'external_id' && column !== 'device_id' ? 'uuid' : 'text');
     }
   }

@@ -110,12 +110,17 @@ export function formatCapabilityDenied(capability: string | null, fallback: stri
   return label ? template.replace("{permission}", label) : template;
 }
 
+// The server's refusal of a step or an input that a workflow of one client or sender may not use.
+const WORKFLOW_LEVEL_ERROR_PATTERN = /\bworkflow_(?:step|input)_not_allowed\b/;
+
 // Visible error text is the caller's translated fallback plus an opaque reference ID; backend text never passes through (#723).
 export function formatUiError(error: unknown, fallback: string) {
   if (error instanceof UiMessageError) return formatUiMessage(error.message, fallback);
   // Retain blocked-state classification without exposing the rest of the message.
   const denial = getCapabilityDenial(error);
-  return denial ? formatCapabilityDenied(denial.capability, fallback) : withUiErrorReference(fallback, error);
+  if (denial) return formatCapabilityDenied(denial.capability, fallback);
+  if (WORKFLOW_LEVEL_ERROR_PATTERN.test(getUiErrorMessage(error) ?? "")) return commonUiCopy(uiLocale(), "workflowNotForClients") ?? fallback;
+  return withUiErrorReference(fallback, error);
 }
 
 // The explicit path for app-authored text meant to be shown; never pass backend text here.
