@@ -764,14 +764,17 @@ describe('webhook-tester · UI surface (market parity)', () => {
       window.history.replaceState({}, '', '/integrations/webhook-tester');
       renderWithProviders(<WebhookTesterModule />, {
         identity: {
-          user: { id: 'usr_current_admin', organization_id: 'org_current' },
-          scope: { tenant: { id: 'org_current', label: 'Current Org', rank: 2 } },
+          user: { id: 'usr_admin_rashed', organization_id: 'org_rashed' },
+          scope: { tenant: { id: 'org_rashed', label: 'Rashed Logistics', rank: 2 } },
           capabilities: ['all'],
         },
       });
 
       await waitFor(() => expect(sessionStorage.length).toBe(0));
-      expect(screen.queryByLabelText(/Source token/i)).toBeNull();
+      const realTestTab = await screen.findByRole('tab', { name: 'Send a real test' });
+      expect(realTestTab).toHaveAttribute('aria-selected', 'false');
+      await userEvent.click(realTestTab);
+      expect(screen.getByLabelText(/Source token/i)).toHaveValue('');
       expect(screen.queryByDisplayValue('src_handoff_token_other_owner')).toBeNull();
     } finally {
       sessionStorage.clear();

@@ -50,19 +50,21 @@ function identity(
   organizationId: string,
   accessScope = 'tenant',
   supportSession: IdentitySupportSession | null = null,
+  options?: { accessScopeId?: string | null; capabilities?: string[] },
 ) {
+  const capabilities = options?.capabilities ?? [];
   return {
     user: {
       id: userId,
       name: userId,
       role: 'ops_admin',
-      capabilities: [],
+      capabilities,
       access_scope_type: accessScope,
-      access_scope_id: null,
+      access_scope_id: options?.accessScopeId ?? null,
       organization_id: organizationId,
     },
     scope: { tenant: { id: organizationId, label: organizationId, rank: 2 } },
-    capabilities: [],
+    capabilities,
     supportSession,
   };
 }
@@ -435,5 +437,101 @@ describe('IdentityProvider cache isolation', () => {
     await act(async () => endSlowRead(identity('user_a', 'org_a')));
 
     await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('user_b/org_b:B rows'));
+  });
+
+  it('remounts, clears cached wider rows, and closes an open dialog when the same person has narrowed scope or capabilities within the same organization', async () => {
+    await open(
+      identity('user_a', 'org_a', 'platform', null, {
+        capabilities: ['shipments.read', 'webhooks.write'],
+      }),
+      { withGuard: true },
+    );
+    await act(async () => screen.getByRole('button', { name: 'Show token' }).click());
+    expect(screen.getByTestId('one-time-token-dialog')).toHaveTextContent('one-time-source-secret');
+    expect(screenMounts).toBe(1);
+
+    // Same rights in a different capability order: must stay mounted without closing the dialog.
+    let finishSame: (value: unknown) => void = () => undefined;
+    auth.hydrate.mockReturnValueOnce(new Promise((resolve) => (finishSame = resolve)));
+    await emit('TOKEN_REFRESHED', { user: { id: 'user_a' } });
+    await act(async () =>
+      finishSame(
+        identity('user_a', 'org_a', 'platform', null, {
+          capabilities: ['webhooks.write', 'shipments.read'],
+        }),
+      ),
+    );
+    expect(screen.getByTestId('one-time-token-dialog')).toHaveTextContent('one-time-source-secret');
+    expect(screenMounts).toBe(1);
+
+    // Delayed identity read that narrows scope (platform -> tenant) and removes webhooks.write in the SAME org.
+    let finishNarrow: (value: unknown) => void = () => undefined;
+    auth.hydrate.mockReturnValueOnce(new Promise((resolve) => (finishNarrow = resolve)));
+    readRows.mockResolvedValue('Narrow rows');
+
+    await emit('TOKEN_REFRESHED', { user: { id: 'user_a' } });
+    await act(async () =>
+      finishNarrow(
+        identity('user_a', 'org_a', 'tenant', null, {
+          capabilities: ['shipments.read'],
+        }),
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('user_a/org_a:Narrow rows'));
+    expect(screen.queryByTestId('one-time-token-dialog')).toBeNull();
+    expect(screenMounts).toBe(2);
+    expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+  });
+
+  it('fails closed after the identity refresh timeout and recovers on the next refresh', async () => {
+    await open(identity('user_a', 'org_a'), { withGuard: true });
+    await act(async () => screen.getByRole('button', { name: 'Show token' }).click());
+    expect(screen.getByTestId('one-time-token-dialog')).toBeInTheDocument();
+
+    vi.useFakeTimers();
+    try {
+      auth.hydrate.mockReturnValueOnce(new Promise(() => undefined));
+      await emit('TOKEN_REFRESHED', { user: { id: 'user_a' } });
+      expect(screen.getByTestId('one-time-token-dialog')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000);
+      });
+
+      expect(screen.getByTestId('app-guard-auth-error')).toBeInTheDocument();
+      expect(screen.queryByTestId('one-time-token-dialog')).toBeNull();
+      expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+
+    auth.hydrate.mockResolvedValue(identity('user_a', 'org_a'));
+    readRows.mockResolvedValue('Recovered rows');
+    await emit('TOKEN_REFRESHED', { user: { id: 'user_a' } });
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('user_a/org_a:Recovered rows'));
+  });
+
+  it('keeps the same person stored intake token when a transient identity re-read fails', async () => {
+    await open(identity('user_a', 'org_a'), { withGuard: true });
+    stashExternalIntakeSourceToken('api-gateway', {
+      token: 'synthetic-transient-token',
+      source_id: 'whs_a',
+      user_id: 'user_a',
+      organization_id: 'org_a',
+    });
+
+    auth.hydrate.mockRejectedValueOnce(new Error('503 Service Unavailable'));
+    await emit('TOKEN_REFRESHED', { user: { id: 'user_a' } });
+
+    await waitFor(() => expect(screen.getByTestId('app-guard-auth-error')).toBeInTheDocument());
+    expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+    expect(
+      peekExternalIntakeSourceToken('api-gateway', { user_id: 'user_a', organization_id: 'org_a' }),
+    ).toMatchObject({
+      token: 'synthetic-transient-token',
+      user_id: 'user_a',
+      organization_id: 'org_a',
+    });
   });
 });
