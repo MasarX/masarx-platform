@@ -161,6 +161,14 @@ describe("resource feed keyset cursor pagination", () => {
     ).toThrow("Invalid resource pagination cursor.");
     expect(() =>
       normalizeResourceCursor({
+        sort_key: "precise_value",
+        sort_direction: "desc",
+        sort_value: 123456789012345.67,
+        id: "1",
+      })
+    ).toThrow("Invalid resource pagination cursor.");
+    expect(() =>
+      normalizeResourceCursor({
         sort_key: "created_at",
         sort_direction: "desc",
         sort_value: null,

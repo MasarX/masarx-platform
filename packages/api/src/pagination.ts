@@ -86,15 +86,21 @@ function parseCursorPayload(decoded: string): unknown {
   return parsed;
 }
 
+function isSafeCursorNumber(value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (Number.isInteger(value)) return Number.isSafeInteger(value);
+  const significantDigits = String(value)
+    .replace(/^[+-]/, "")
+    .replace(/[.eE+-]/g, "")
+    .replace(/^0+/, "").length;
+  return significantDigits <= 15;
+}
+
 function isValidSortValue(value: unknown): value is string | number | boolean | null {
   return (
     value === null ||
     typeof value === "string" ||
-    (
-      typeof value === "number" &&
-      Number.isFinite(value) &&
-      (!Number.isInteger(value) || Number.isSafeInteger(value))
-    ) ||
+    (typeof value === "number" && isSafeCursorNumber(value)) ||
     typeof value === "boolean"
   );
 }
