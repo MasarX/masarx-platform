@@ -169,7 +169,12 @@ function materialize(root, expectedCommit, expectedSourceDigest, surface) {
     config.name = workerName;
     config.main = resolve('tooling/apps/console-v2-worker/index.mjs');
     config.assets = { ...config.assets, directory: output };
-    config.vars = { ...config.vars, DEV_ORIGIN: origin };
+    config.vars = {
+      ...config.vars,
+      DEV_ORIGIN: origin,
+      TRUSTED_EXTERNAL_DATA_ORIGINS: process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS?.trim() ?? '',
+      MAP_TILE_ORIGINS: process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS?.trim() ?? '',
+    };
     if (process.env.NEXT_PUBLIC_SUPABASE_URL) config.vars.SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
     if (process.env.DEPLOY_ENV === 'stg') {
       // The immutable build contains the DEV FieldOps export so it can be promoted once.

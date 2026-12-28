@@ -1103,6 +1103,8 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(releaseBuild).toContain("delete config.vars.FIELDOPS_BASE_PATH");
   expect(releaseBuild).toContain("map-tile-runtime.invalid");
   expect(releaseBuild).toContain("trusted-data-runtime.invalid");
+  expect(releaseBuild).toContain('TRUSTED_EXTERNAL_DATA_ORIGINS: process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS');
+  expect(releaseBuild).toContain('MAP_TILE_ORIGINS: process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS');
 });
 
 test('loads the dispatcher fixture graph with native Node ESM', () => {
