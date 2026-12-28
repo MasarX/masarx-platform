@@ -3621,7 +3621,9 @@ jobs:
           --artifact "release-bundle-$GITHUB_SHA"
       - name: Publish immutable pull-controller handoff
         if: vars.DEV_DEPLOY_TARGET == 'self-hosted'
+        id: upload_dev_deploy_request
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
         with:
           name: dev-deploy-request-${{ github.sha }}
           path: ${{ runner.temp }}/dev-deploy-request.json
@@ -3629,6 +3631,9 @@ jobs:
           retention-days: 7
           include-hidden-files: false
           compression-level: 0
+      - name: Require successful pull-controller handoff upload
+        if: always() && steps.upload_dev_deploy_request.outcome == 'failure'
+        run: exit 1
 
   database:
     needs: [admit, verify-dev-bundle]
@@ -3711,6 +3716,7 @@ jobs:
           echo '::error::Database configuration is required to complete ingress redaction.'
           exit 1
       - name: Require hosted Landing configuration
+        if: ${{ !(env.DEPLOY_ENV == 'dev' && env.DEV_DEPLOY_TARGET == 'self-hosted') }}
         id: turnstile-config
         env:
           LANDING_TURNSTILE_SITE_KEY: &landing-turnstile-site-key ${{ vars.LANDING_TURNSTILE_SITE_KEY }}
@@ -5859,7 +5865,6 @@ jobs:
       bundle_name: ${{ needs.verify-stg-bundle.outputs.artifact_name }}
     env: &stg-db-env
       DEPLOY_ENV: stg
-      DEV_DEPLOY_TARGET: ${{ vars.DEV_DEPLOY_TARGET }}
       DEPLOY_TARGET_ENV: ${{ vars.DEPLOY_TARGET_ENV }}
       SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}

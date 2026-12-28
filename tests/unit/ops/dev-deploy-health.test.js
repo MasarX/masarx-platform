@@ -101,6 +101,7 @@ test('keeps deploy workflow permissions read-only', () => {
     .filter(([, job]) => job.permissions && (job.environment?.name ?? job.environment) === 'dev').map(([name, job]) => [name, job.permissions])))
     .toEqual({
       database: { actions: 'read', checks: 'read', contents: 'read' },
+      'self-hosted-dev': { actions: 'read', contents: 'read' },
       'build-bundle': { actions: 'read', contents: 'read', 'id-token': 'write', attestations: 'write' },
       console: { actions: 'read', contents: 'read' },
       'console-v2': { actions: 'read', contents: 'read' },
