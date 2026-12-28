@@ -157,6 +157,7 @@ describe("mobile telemetry storage", () => {
       metadata: {
         message: "x".repeat(5000),
         authorization: "Bearer super-secret-token",
+        note: "kept",
         ["k".repeat(150)]: "value",
       },
     });
@@ -166,7 +167,8 @@ describe("mobile telemetry storage", () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.event_type).toBe("mobile.notice");
     expect(String(parsed[0]?.metadata?.message || "").length).toBe(4000);
-    expect(parsed[0]?.metadata?.authorization).toBe("Bearer super-secret-token");
+    expect(parsed[0]?.metadata?.authorization).toBeUndefined();
+    expect(parsed[0]?.metadata?.note).toBe("kept");
     expect(Object.keys(parsed[0]?.metadata || {})).not.toContain("k".repeat(150));
   });
 
