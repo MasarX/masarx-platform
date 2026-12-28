@@ -68,7 +68,7 @@ jobs:
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
-          for file in changes.cjs workspace-tia.cjs gate-unit-tests.cjs; do
+          for file in changes.cjs workspace-tia.cjs; do
             if [[ "$(git ls-tree "$base" -- "scripts/ci-hosted/$file")" != '100644 blob '* ]]; then
               echo "::error::Missing base selector scripts/ci-hosted/$file"
               exit 1
@@ -87,7 +87,15 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
           done
           # Workflow, config and document changes run the tests that read them, not the full suite.
-          gate=$(node "$selector_dir/gate-unit-tests.cjs" "$base" <<< "$selected")
+          gate_file="$selector_dir/gate-unit-tests.cjs"
+          if [[ "$(git ls-tree "$base" -- scripts/ci-hosted/gate-unit-tests.cjs)" == '100644 blob '* ]]; then
+            git show "$base:scripts/ci-hosted/gate-unit-tests.cjs" > "$gate_file"
+            [[ -s "$gate_file" ]]
+            gate=$(node "$gate_file" "$base" <<< "$selected")
+          else
+            echo '::warning::Protected base has no gate-unit-tests.cjs. Running the full pure unit suite.'
+            gate='unit_full=true'
+          fi
           grep -qE '^unit_full=(true|false)$' <<< "$gate"
           printf '%s\n' "$gate" >> "$GITHUB_OUTPUT"
           printf 'Protected selector result\n%s\n%s\n' "$selected" "$gate" >> "$GITHUB_STEP_SUMMARY"

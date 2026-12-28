@@ -653,9 +653,11 @@ assert.ok(migrationGuard?.run.includes('node "$guard_dir/base-guard.cjs" migrati
 const changeSelection = ciGateSteps.find(step => step.id === 'changes');
 const selectedUnit = ciGateSteps.find(step => step.name === 'Run selected pure in-memory unit tests');
 const fullUnit = ciGateSteps.find(step => step.name === 'Run full pure in-memory unit suite');
-assert.ok(changeSelection?.run.includes('gate=$(node "$selector_dir/gate-unit-tests.cjs" "$base" <<< "$selected")'));
+assert.ok(changeSelection?.run.includes('gate=$(node "$gate_file" "$base" <<< "$selected")'));
 assert.ok(changeSelection?.run.includes('gate-unit-tests.cjs'));
 assert.ok(changeSelection?.run.includes('git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'));
+assert.ok(changeSelection?.run.includes("gate='unit_full=true'"));
+assert.ok(changeSelection?.run.includes("git ls-tree \"$base\" -- scripts/ci-hosted/gate-unit-tests.cjs"));
 assert.equal(selectedUnit?.if, "steps.changes.outputs.unit == 'true' && steps.changes.outputs.unit_full != 'true' && steps.changes.outputs.unit_tests != ''");
 assert.ok(selectedUnit?.run.includes('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath'));
 assert.equal(fullUnit?.if, "steps.changes.outputs.unit_full == 'true'");
