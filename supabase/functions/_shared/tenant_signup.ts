@@ -453,7 +453,13 @@ export const approveTenantSignupRequest = async (
   }
 
   const result = getObject(data);
-  if (result.ok === true && sendInviteEmail && !inviteResult.inviteEmailSent && !asString(result.last_error_code)) {
+  if (
+    result.ok === true &&
+    result.status === "approved" &&
+    sendInviteEmail &&
+    !inviteResult.inviteEmailSent &&
+    !asString(result.last_error_code)
+  ) {
     return { ...result, last_error_code: "invite_email_failed" };
   }
   return result;

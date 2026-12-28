@@ -370,6 +370,19 @@ describe('public intake deduplication boundaries', () => {
     },
   );
 
+  test('tenant-signup-intake does not synthesize invite_email_failed when review_apply returns ok:true for a non-approved status', async () => {
+    const app = loadHandler('tenant-signup-intake', {
+      createResult: { id: ATTEMPT_ID, status: 'pending', deduped: false, auto_approve: true },
+      inviteUserByEmailImpl: async () => ({ data: null, error: { message: 'smtp_down' } }),
+      createUserImpl: async () => ({ data: { user: { id: EXISTING_ID } }, error: null }),
+      reviewApplyResult: { data: { ok: true, status: 'rejected' }, error: null },
+    });
+    const res = await app.handler(makeRequest('tenant-signup-intake'));
+    expect(res.status).toBe(200);
+    await Promise.all(app.waitUntilTasks);
+    expect(app.logs.filter((entry) => entry.level === 'error')).toEqual([]);
+  });
+
   test('tenant-signup-intake without EdgeRuntime still completes auto-approval and logs failures with no unhandled rejection', async () => {
     const unhandled = [];
     const onUnhandled = (reason) => unhandled.push(reason);

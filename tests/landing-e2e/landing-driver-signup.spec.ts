@@ -573,5 +573,70 @@ for (const locale of ["en", "ar"] as const) {
       await expect(clearBtn).toBeHidden();
       expect(lookups).toBe(1);
     });
+
+    test("clears token from address bar after switching language with blocked storage", async ({ page }) => {
+      const switchedBase = locale === "ar" ? "/drivers/status/" : "/ar/drivers/status/";
+      await patchRuntimeConfig(page, {
+        driverApplicationStatusEndpoint: LANDING_DRIVER_STATUS_ENDPOINT_MOCK,
+        turnstileSiteKey: "",
+      });
+      await page.addInitScript(() => {
+        const blocked = () => { throw new DOMException("Storage blocked", "QuotaExceededError"); };
+        Object.defineProperty(Storage.prototype, "setItem", { configurable: true, value: blocked });
+      });
+      let lookups = 0;
+      await mockDriverStatusEndpoint(page, async (route) => {
+        lookups += 1;
+        await routePayload({ ok: true, status: "pending_review" }, 200)(route);
+      });
+
+      await page.goto(`${statusBase}TOK-LANG-${locale}?motion=off`);
+      await expect.poll(() => lookups).toBe(1);
+      await page.locator("[data-lang-toggle]").click();
+      await expect(page).toHaveURL(new RegExp(`${switchedBase}TOK-LANG-${locale}`));
+
+      await page.locator("[data-driver-status-clear]").click();
+      await expect(page).toHaveURL(new RegExp(`${switchedBase}(?:\\?.*)?$`));
+      expect(page.url()).not.toContain(`TOK-LANG-${locale}`);
+
+      await page.reload();
+      await expect(page.locator('[data-driver-status-form] input[name="status_token"]')).toHaveValue("");
+      expect(lookups).toBe(1);
+    });
+
+    test("strips status token from page_url on signup and clears signup receipt on clear with blocked storage", async ({ page }) => {
+      let signupPayload: Record<string, unknown> | null = null;
+      await patchRuntimeConfig(page, {
+        driverSignupEntryKey: "fixture-driver-entry",
+        driverSignupEndpoint: LANDING_DRIVER_SIGNUP_ENDPOINT_MOCK,
+        driverApplicationStatusEndpoint: LANDING_DRIVER_STATUS_ENDPOINT_MOCK,
+        turnstileSiteKey: "",
+      });
+      await page.addInitScript(() => {
+        const blocked = () => { throw new DOMException("Storage blocked", "QuotaExceededError"); };
+        Object.defineProperty(Storage.prototype, "setItem", { configurable: true, value: blocked });
+      });
+      await mockDriverStatusEndpoint(page, routePayload({ ok: true, status: "pending_review" }, 200));
+      await mockDriverSignupEndpoint(page, async (route) => {
+        signupPayload = route.request().postDataJSON() as Record<string, unknown>;
+        await routePayload({
+          ok: true,
+          id: "ref-9999",
+          application_status_token: "TOK-NEW-SIGNUP",
+        }, 200)(route);
+      });
+
+      await page.goto(`${statusBase}TOK-PAGEURL-${locale}?motion=off`);
+      await expect(page).toHaveURL(new RegExp(`${statusBase}TOK-PAGEURL-${locale}`));
+      await fillDriverForm(page);
+      await page.locator('[data-driver-form] button[type="submit"]').click();
+      await expect.poll(() => signupPayload).not.toBeNull();
+      expect(String(signupPayload?.page_url || "")).toMatch(new RegExp(`${statusBase}\\?motion=off$`));
+      expect(String(signupPayload?.page_url || "")).not.toContain(`TOK-PAGEURL-${locale}`);
+      await expect(page.locator("[data-driver-status]")).toContainText("ref-9999");
+
+      await page.locator("[data-driver-status-clear]").click();
+      await expect(page.locator("[data-driver-status]")).toHaveText("");
+    });
   });
 }

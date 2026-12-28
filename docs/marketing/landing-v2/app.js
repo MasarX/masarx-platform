@@ -128,8 +128,8 @@
     return buildLangPath(lang);
   }
 
-  function getPathLang() {
-    const pathname = normalizeBasePath(window.location.pathname || '/');
+  function getPathLang(rawPathname = window.location.pathname || '/') {
+    const pathname = normalizeBasePath(rawPathname || '/');
     const arPath = normalizeBasePath(buildLangPath('ar'));
     if (pathname === arPath || pathname.startsWith(`${arPath}/`)) return 'ar';
     return 'en';
@@ -1147,6 +1147,10 @@
     } catch {
       saved = false;
     }
+    if (!saved) {
+      // Remove any earlier applicant's token if storage is full and cannot store the new one.
+      writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
+    }
     if (driverStatusForm) {
       const input = driverStatusForm.querySelector('input[name="status_token"]');
       if (input) input.value = normalized;
@@ -1158,6 +1162,8 @@
 
   function clearDriverStatusSession() {
     state.driverStatusLookupGeneration += 1;
+    state.driverReceiptReference = '';
+    setIntakeStatus('driver', '');
     writeStorageValue('localStorage', DRIVER_STATUS_TOKEN_STORAGE_KEY, '');
     const input = getDriverStatusInput();
     if (input) input.value = '';
@@ -1185,23 +1191,39 @@
     updateDriverStatusClearControl();
   }
 
-  function scrubDriverStatusTokenFromUrl() {
+  function sanitizeDriverStatusUrl(href = window.location.href) {
     try {
-      const nextUrl = new URL(window.location.href);
-      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', pathLang);
+      const nextUrl = new URL(href, window.location.href);
+      const urlLang = getPathLang(nextUrl.pathname);
+      const relativePath = resolveLocalizedContentPath(nextUrl.pathname || '/', urlLang);
       let changed = false;
 
       if (relativePath.startsWith('/drivers/status/')) {
-        nextUrl.pathname = `${buildLangPath(pathLang)}drivers/status/`;
+        nextUrl.pathname = `${buildLangPath(urlLang)}drivers/status/`;
         changed = true;
       }
       if (nextUrl.searchParams.has('token')) {
         nextUrl.searchParams.delete('token');
         changed = true;
       }
-      if (changed && window.history && typeof window.history.replaceState === 'function') {
-        const search = nextUrl.searchParams.toString();
-        const cleanUrl = `${nextUrl.pathname}${search ? `?${search}` : ''}${nextUrl.hash}`;
+      return { url: nextUrl, changed };
+    } catch {
+      return null;
+    }
+  }
+
+  function getSanitizedPageUrl() {
+    const sanitized = sanitizeDriverStatusUrl(window.location.href);
+    return sanitized ? sanitized.url.href : window.location.href;
+  }
+
+  function scrubDriverStatusTokenFromUrl() {
+    const sanitized = sanitizeDriverStatusUrl(window.location.href);
+    if (!sanitized || !sanitized.changed) return;
+    try {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        const search = sanitized.url.searchParams.toString();
+        const cleanUrl = `${sanitized.url.pathname}${search ? `?${search}` : ''}${sanitized.url.hash}`;
         window.history.replaceState(window.history.state, '', cleanUrl);
       }
     } catch {
@@ -1471,7 +1493,7 @@
       role,
       notes: String(fd.get('notes') || '').trim(),
       locale: root.lang || 'en',
-      page_url: window.location.href,
+      page_url: getSanitizedPageUrl(),
       referrer: document.referrer || '',
       marketing: {
         ...marketingParams,
@@ -1574,7 +1596,7 @@
       organization_name: String(fd.get('organization_name') || '').trim(),
       phone: String(fd.get('phone') || '').trim(),
       locale: root.lang || 'en',
-      page_url: window.location.href,
+      page_url: getSanitizedPageUrl(),
       referrer: document.referrer || '',
       experience_summary: String(fd.get('experience_summary') || '').trim(),
       capabilities_requested: capabilities,
