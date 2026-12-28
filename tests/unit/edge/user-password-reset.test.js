@@ -194,8 +194,13 @@ describe('user-password-reset', () => {
     expect(app.calls[1]).toEqual(['service', 'email', 'person@example.test', { redirectTo: portalRedirect }]);
   });
 
-  test.each(['', 'http://console.example.test'])('fails closed when no valid callback origin is configured (%j)', async (originValue) => {
-    const app = load({ envOverrides: { CONSOLE_V2_ORIGIN: originValue, PORTAL_ORIGIN: '' } });
+  test.each([
+    ['missing CONSOLE_V2_ORIGIN and PORTAL_ORIGIN', { CONSOLE_V2_ORIGIN: '', PORTAL_ORIGIN: '' }],
+    ['non-HTTPS CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: 'http://console.example.test', PORTAL_ORIGIN: portalOrigin }],
+    ['missing PORTAL_ORIGIN with valid CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: consoleOrigin, PORTAL_ORIGIN: '' }],
+    ['non-HTTPS PORTAL_ORIGIN with valid CONSOLE_V2_ORIGIN', { CONSOLE_V2_ORIGIN: consoleOrigin, PORTAL_ORIGIN: 'http://portal.example.test' }],
+  ])('fails closed before calling force_password_reset_v1 when callback configuration is incomplete (%s)', async (_label, envOverrides) => {
+    const app = load({ envOverrides });
     expect(await app.send(valid)).toEqual({ status: 503, body: { ok: false, error: { code: 'password_reset_configuration_unavailable' } } });
     expect(app.calls).toEqual([]);
   });

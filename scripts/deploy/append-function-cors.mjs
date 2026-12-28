@@ -1,5 +1,8 @@
 import { appendFileSync } from 'node:fs';
 import { parseCorsOriginAllowlist } from '../../supabase/functions/_shared/cors.mjs';
+import vercelValidation from '../ops/vercel/validate-build.js';
+
+const { getDevWebAlias } = vercelValidation;
 
 const allowedOriginKeys = {
   API_GATEWAY_CORS_ALLOW_ORIGINS: ['API_GATEWAY_CORS_ALLOW_ORIGINS'],
@@ -30,18 +33,30 @@ const optionalOriginVars = new Set([
 ]);
 const singleOriginVars = new Set(['CONSOLE_WEBHOOK_TESTER_ORIGIN', 'PORTAL_ORIGIN']);
 
+function resolveConfiguredValue(variable, env) {
+  const raw = env[variable];
+  if (variable === 'PORTAL_ORIGIN' && (raw === undefined || raw === '')) {
+    // DEV derives its canonical Portal alias from CORS_ALLOW_ORIGIN until PORTAL_DEV_ORIGIN is exported explicitly.
+    if (env.DEPLOY_ENV === 'dev' && env.CORS_ALLOW_ORIGIN) {
+      try {
+        return `https://${getDevWebAlias('portal', env.CORS_ALLOW_ORIGIN)}`;
+      } catch {
+        return '';
+      }
+    }
+  }
+  return raw;
+}
+
 const lines = [];
 const counts = [];
 for (const [variable, keys] of Object.entries(allowedOriginKeys)) {
-  const value = process.env[variable];
-  // Production must have Console V2 and Portal origins: without them, auth invitations and resets fail.
+  const value = resolveConfiguredValue(variable, process.env);
+  // Production must have Console V2 origin: without it, tenant/platform auth invitations and resets fail.
   if (!value && variable === 'CONSOLE_WEBHOOK_TESTER_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
     // Leave the secret unset: the receiver then denies cross-origin preflights, and no empty value reaches `secrets set`.
     // shortcut: an origin set by an earlier deploy stays until removed with `secrets unset`; add that step if an environment drops its Console V2 origin.
     counts.push(`${variable}: 0 origin(s)`);
-    continue;
-  }
-  if (!value && variable === 'PORTAL_ORIGIN' && process.env.DEPLOY_ENV !== 'prod') {
     continue;
   }
   if (!value && optionalOriginVars.has(variable)) {

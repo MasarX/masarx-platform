@@ -19,6 +19,7 @@ const valid = {
   CLOUDFLARE_PAGES_PROJECT_LANDING: "landing",
   LANDING_TURNSTILE_SITE_KEY: "synthetic-site-key",
   CONSOLE_V2_STG_ORIGIN: "https://console-v2.example.test",
+  PORTAL_STG_ORIGIN: "https://portal.example.test",
   CORS_ALLOW_ORIGIN: "https://console-v2.example.test," + origins,
   API_GATEWAY_CORS_ALLOW_ORIGINS: "https://console-v2.example.test," + origins,
   LABEL_RENDERER_CORS_ALLOW_ORIGINS:

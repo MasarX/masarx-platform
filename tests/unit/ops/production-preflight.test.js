@@ -181,6 +181,8 @@ test.each([
   ['a DEV function address', {}, { LABEL_RENDERER_INVOKE_URL: `${managedUrl(otherRefs[0])}/functions/v1/label-renderer` }, 'Edge LABEL_RENDERER_INVOKE_URL points to a DEV'],
   ['a token for another role', {}, { WEBHOOK_DB_JWT: releaseEdge.API_CALLER_DB_JWT }, 'Edge WEBHOOK_DB_JWT is not a usable edge_webhook_role token (role)'],
   ['an expired token', {}, { MARKETING_DB_JWT: createEdgeDbJwt({ secret, role: 'edge_marketing_role', nowSec: now / 1000 - 7200, ttlSec: 3600 }) }, '(expiry)'],
+  ['a multi-origin Portal callback', {}, { PORTAL_ORIGIN: `${site('portal')},${site('portal-alt')}` }, 'Edge PORTAL_ORIGIN must be a single HTTPS origin'],
+  ['a multi-origin Console V2 callback', {}, { CONSOLE_V2_ORIGIN: `${site('console-v2')},${site('console-alt')}` }, 'Edge CONSOLE_V2_ORIGIN must be a single HTTPS origin'],
 ])('refuses %s without printing any value', (_label, env, edge, expected) => {
   const settings = [{ ...releaseEnv, ...env }, { ...releaseEdge, ...edge }];
   const output = productionConfigProblems(...settings, now).join('\n');

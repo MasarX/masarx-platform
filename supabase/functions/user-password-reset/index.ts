@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { extractToken, logStructured, parseRequestBody, readEnv, resolveCorrelationId, resolveTraceContext } from "./_shared/mod.mjs";
 import {
   AUTH_CALLBACK_PATH,
-  hasAnyValidCallbackSurfaceConfig,
+  hasCompleteCallbackSurfaceConfig,
   resolveAuthCallbackUrl,
 } from "./_shared/auth-callback-origin.ts";
 
@@ -100,8 +100,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const callerRedirectTo = asString(payload?.redirect_to);
   if (!UUID.test(targetUserId)) return failure(400, "target_user_id_required");
   if (!reason) return failure(400, "reason_required");
-  // Fail closed up front when callback origin settings are missing or malformed.
-  if (!hasAnyValidCallbackSurfaceConfig(CALLBACK_ORIGIN_CONFIG)) {
+  // Fail closed up front when either callback surface is missing or malformed so sessions are never revoked without a valid recovery redirect.
+  if (!hasCompleteCallbackSurfaceConfig(CALLBACK_ORIGIN_CONFIG)) {
     return failure(503, "password_reset_configuration_unavailable");
   }
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SERVICE_KEY) return failure(500, "server_misconfigured");

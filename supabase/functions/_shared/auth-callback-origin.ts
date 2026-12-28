@@ -96,7 +96,7 @@ export const parseSurfaceOriginAllowlist = (
   return { defaultOrigin, allowedOrigins, valid: true };
 };
 
-export const hasAnyValidCallbackSurfaceConfig = (config: SurfaceOriginConfig): boolean => {
+export const hasCompleteCallbackSurfaceConfig = (config: SurfaceOriginConfig): boolean => {
   const consoleSurface = parseSurfaceOriginAllowlist(
     config.consoleV2Origin,
     config.consoleV2AllowedOrigins,
@@ -106,7 +106,7 @@ export const hasAnyValidCallbackSurfaceConfig = (config: SurfaceOriginConfig): b
     config.portalAllowedOrigins,
   );
   if (!consoleSurface.valid || !portalSurface.valid) return false;
-  return Boolean(consoleSurface.defaultOrigin || portalSurface.defaultOrigin);
+  return Boolean(consoleSurface.defaultOrigin && portalSurface.defaultOrigin);
 };
 
 const resolveAllowedCallerCallbackUrl = (

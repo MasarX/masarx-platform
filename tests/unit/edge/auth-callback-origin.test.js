@@ -416,7 +416,7 @@ describe('user-password-reset scope-aware callback routing', () => {
     ]);
   });
 
-  test.each(['client', 'sender'])('fails closed with 503 and records failed intent when Portal origin is missing for %s target', async (scope) => {
+  test.each(['client', 'sender'])('fails closed with 503 before revoking sessions when Portal origin is missing for %s target', async (scope) => {
     const app = loadReset({
       scopeType: scope,
       env: { PORTAL_ORIGIN: '', PORTAL_ALLOWED_ORIGINS: '' },
@@ -428,17 +428,10 @@ describe('user-password-reset scope-aware callback routing', () => {
     });
     expect(res.status).toBe(503);
     expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
-    expect(app.calls).toEqual([
-      ['user', 'force_password_reset_v1', { p_args: { target_user_id: TARGET, reason: 'Lost device' } }],
-      ['service', 'complete_password_reset_v1', {
-        p_intent_id: 'intent-1',
-        p_email_sent: false,
-        p_error_code: 'password_reset_configuration_unavailable',
-      }],
-    ]);
+    expect(app.calls).toEqual([]);
   });
 
-  test.each(['tenant', 'platform'])('fails closed with 503 and records failed intent when Console V2 origin is missing for %s target', async (scope) => {
+  test.each(['tenant', 'platform'])('fails closed with 503 before revoking sessions when Console V2 origin is missing for %s target', async (scope) => {
     const app = loadReset({
       scopeType: scope,
       env: { CONSOLE_V2_ORIGIN: '', CONSOLE_V2_ALLOWED_ORIGINS: '' },
@@ -450,27 +443,21 @@ describe('user-password-reset scope-aware callback routing', () => {
     });
     expect(res.status).toBe(503);
     expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
-    expect(app.calls).toEqual([
-      ['user', 'force_password_reset_v1', { p_args: { target_user_id: TARGET, reason: 'Lost device' } }],
-      ['service', 'complete_password_reset_v1', {
-        p_intent_id: 'intent-1',
-        p_email_sent: false,
-        p_error_code: 'password_reset_configuration_unavailable',
-      }],
-    ]);
+    expect(app.calls).toEqual([]);
   });
 
-  test('does not leak Portal target scope when caller is unauthorized and PORTAL_ORIGIN is missing', async () => {
-    const app = loadReset({
-      scopeType: 'client',
-      requestError: { code: '42501' },
-      env: { PORTAL_ORIGIN: '', PORTAL_ALLOWED_ORIGINS: '' },
-    });
-    const res = await app.send({ target_user_id: TARGET, reason: 'Probe' });
-    expect(res.status).toBe(403);
-    expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_forbidden' } });
-    expect(app.calls).toHaveLength(1);
-    expect(app.calls[0][0]).toBe('user');
+  test('does not leak Portal vs Console target scope or touch DB when caller is unauthorized and PORTAL_ORIGIN is missing', async () => {
+    for (const scopeType of ['client', 'tenant']) {
+      const app = loadReset({
+        scopeType,
+        requestError: { code: '42501' },
+        env: { PORTAL_ORIGIN: '', PORTAL_ALLOWED_ORIGINS: '' },
+      });
+      const res = await app.send({ target_user_id: TARGET, reason: 'Probe' });
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ ok: false, error: { code: 'password_reset_configuration_unavailable' } });
+      expect(app.calls).toEqual([]);
+    }
   });
 
   test('fails closed when force_password_reset_v1 omits access_scope_type', async () => {

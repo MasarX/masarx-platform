@@ -36,8 +36,10 @@ const secrets = {
 };
 const appAllowlists = ['CORS_ALLOW_ORIGIN', 'API_GATEWAY_CORS_ALLOW_ORIGINS', 'LABEL_RENDERER_CORS_ALLOW_ORIGINS'];
 const publicAllowlists = ['LANDING_CORS_ALLOW_ORIGINS', 'PUBLIC_TRACKING_CORS_ALLOW_ORIGINS'];
-// Console and Portal publish at generated preview URLs, so a stable origin is checked only when one is supplied.
-const optionalOrigins = ['CONSOLE_STG_ORIGIN', 'PORTAL_STG_ORIGIN'];
+// Console publishes at generated preview URLs, so its stable origin is checked only when supplied.
+// Portal staging origin is required because Edge auth callbacks fail closed without PORTAL_ORIGIN.
+const optionalOrigins = ['CONSOLE_STG_ORIGIN'];
+const optionalAllowlists = ['CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ALLOWED_ORIGINS'];
 
 // Returns setting names and statuses only. Never add a value or a parser error to these lists.
 async function checkStagingEnv(env) {
@@ -64,8 +66,12 @@ async function checkStagingEnv(env) {
     else report(name, 'malformed');
   };
   if (supplied('CONSOLE_V2_STG_ORIGIN')) readOrigin('CONSOLE_V2_STG_ORIGIN');
+  if (supplied('PORTAL_STG_ORIGIN')) readOrigin('PORTAL_STG_ORIGIN');
   const unchecked = optionalOrigins.filter(name => !present(env[name] ?? ''));
   for (const name of optionalOrigins) if (!unchecked.includes(name)) readOrigin(name);
+  for (const name of optionalAllowlists) {
+    if (present(env[name] ?? '') && !origins(env[name])) report(name, 'malformed');
+  }
 
   for (const name of [...appAllowlists, ...publicAllowlists]) {
     if (!supplied(name)) continue;

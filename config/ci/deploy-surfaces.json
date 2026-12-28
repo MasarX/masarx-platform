@@ -1926,6 +1926,7 @@
           "CORS_ALLOW_ORIGIN",
           "CLOUDFLARE_WORKER_CONSOLE_V2",
           "CONSOLE_V2_DEV_ORIGIN",
+          "CONSOLE_V2_ALLOWED_ORIGINS",
           "NEXT_PUBLIC_UI_MAP_TILE_ORIGINS",
           "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS"
         ],
@@ -1935,12 +1936,14 @@
           "CORS_ALLOW_ORIGIN",
           "CLOUDFLARE_WORKER_CONSOLE_V2",
           "CONSOLE_V2_STG_ORIGIN",
+          "CONSOLE_V2_ALLOWED_ORIGINS",
           "CONSOLE_V2_LEGACY_REDIRECTS",
           "NEXT_PUBLIC_UI_MAP_TILE_ORIGINS",
           "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS"
         ],
         "prod": [
-          "CONSOLE_V2_PROD_ORIGIN"
+          "CONSOLE_V2_PROD_ORIGIN",
+          "CONSOLE_V2_ALLOWED_ORIGINS"
         ]
       },
       "preview": {
@@ -2092,7 +2095,22 @@
         "NEXT_PUBLIC_SUPABASE_ANON_KEY"
       ],
       "allowed_var_keys_by_stage": {
-        "prod": []
+        "dev": [
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "PORTAL_DEV_ORIGIN",
+          "PORTAL_ALLOWED_ORIGINS"
+        ],
+        "stg": [
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+          "PORTAL_STG_ORIGIN",
+          "PORTAL_ALLOWED_ORIGINS"
+        ],
+        "prod": [
+          "PORTAL_PROD_ORIGIN",
+          "PORTAL_ALLOWED_ORIGINS"
+        ]
       },
       "preview": {
         "topologies_supported": [

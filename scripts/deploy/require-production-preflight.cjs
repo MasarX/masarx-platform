@@ -25,6 +25,9 @@ const edgeOrigins = [
 const edgeOptionalOrigins = [
   'CONSOLE_V2_ALLOWED_ORIGINS', 'PORTAL_ALLOWED_ORIGINS',
 ];
+const edgeSingleOrigins = new Set([
+  'CONSOLE_V2_ORIGIN', 'CONSOLE_WEBHOOK_TESTER_ORIGIN', 'PORTAL_ORIGIN',
+]);
 const edgeRequired = [
   'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY',
   'API_CALLER_GUARDED_EGRESS_PROXY_PASSWORD', 'API_CALLER_GUARDED_EGRESS_PROXY_USERNAME',
@@ -92,7 +95,12 @@ function productionConfigProblems(env, edge, now = Date.now()) {
   for (const [name, expected] of Object.entries(edgeExact)) {
     if (edge[name] !== expected) problems.push(`Edge ${name} must be ${expected}`);
   }
-  for (const name of edgeOrigins) checkOrigins(`Edge ${name}`, edge[name]);
+  for (const name of edgeOrigins) {
+    checkOrigins(`Edge ${name}`, edge[name]);
+    if (edgeSingleOrigins.has(name) && String(edge[name] ?? '').includes(',')) {
+      problems.push(`Edge ${name} must be a single HTTPS origin`);
+    }
+  }
   for (const name of edgeOptionalOrigins) {
     if (edge[name] !== undefined && String(edge[name]).trim() !== '') checkOrigins(`Edge ${name}`, edge[name]);
   }
