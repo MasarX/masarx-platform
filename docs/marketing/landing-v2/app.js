@@ -889,14 +889,14 @@
     });
   }
 
-  function contactReceiptStatus(data, deduped) {
+  function contactReceiptStatus(data) {
     const value = (key) => data?.[key] ?? data?.result?.[key];
     const status = String(value('queue_status') || value('status') || '').trim().toLowerCase();
     if (status === 'rejected' || status === 'declined') return 'form_status_rejected';
     if (value('auto_approve_applied') === true) return 'form_status_auto_approve_applied';
     if (status === 'provisioning') return 'form_status_provisioning';
     if (status === 'approved') return 'form_status_approved';
-    return deduped ? 'form_status_deduped' : 'form_status_under_review';
+    return 'form_status_under_review';
   }
 
 
@@ -1066,7 +1066,11 @@
       } else {
         // Definite rejection: editable corrections must create a new payload, not replay old bytes.
         driverDocumentsPending = false; driverDocumentsRetry = ''; driverDocumentsPayload = null;
-        setDriverDocumentsStatus('driver_documents_failed');
+        setDriverDocumentsStatus(
+          data?.error?.code === 'unsupported_document_file_type'
+            ? 'driver_documents_unsupported_type'
+            : 'driver_documents_failed'
+        );
       }
     } catch {
       if (stillCurrent()) setDriverDocumentsStatus(driverDocumentsPending ? 'driver_documents_pending' : 'driver_documents_failed');
@@ -1440,10 +1444,9 @@
         return;
       }
 
-      const deduped = Boolean(data && typeof data === 'object' && data.deduped === true);
       setIntakeStatus(
         action,
-        contactReceiptStatus(data, deduped),
+        contactReceiptStatus(data),
         'success'
       );
       appendBackendReference(config.status, reference);

@@ -41,6 +41,10 @@ export function uploadErrorKey(error: unknown): string {
       : message === "rows"
         ? "rows"
         : "unreadable";
+  // Before the sign-in check: the server sends these refusals with the same code.
+  if (/only platform staff can import it/i.test(message)) return "platformOnly";
+  if (/it belongs to the whole organization/i.test(message))
+    return "organizationOnly";
   if (isAuthorizationUiError(error) || /^unauthorized/i.test(message))
     return "signIn";
   if (

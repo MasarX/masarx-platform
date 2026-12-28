@@ -1,5 +1,5 @@
 import { parsePin, parseShortAddress } from "../../../apps/portal/app/resources/shipments/change/_parts/address-input";
-import { readChange, reviewConfirmed } from "../../../apps/portal/app/operations/customer-shipment-changes/_parts/change-request";
+import { applyProblem, readChange, reviewConfirmed } from "../../../apps/portal/app/operations/customer-shipment-changes/_parts/change-request";
 import { blockedReason, readChanges } from "../../../apps/portal/app/operations/shipment-amend-cancel/_parts/operations";
 import { inTypedOrder, latestUpdate, readNumbers, stepOf, unmatched } from "../../../apps/portal/app/tracking/_parts/lookup";
 
@@ -61,6 +61,10 @@ describe("change requests", () => {
     expect(reviewConfirmed({ ...answer, current_snapshot: {} }, "case-1", "approved")).toBe(false);
     expect(reviewConfirmed({ ...answer, error: { code: "x" } }, "case-1", "approved")).toBe(false);
   });
+  it("maps route-freeze apply failures to the dedicated route_frozen message key", () => {
+    expect(applyProblem("shipment_route_frozen")).toBe("route_frozen");
+    expect(applyProblem("shipment_status_not_allowed")).toBe("moved_on");
+  });
 });
 
 describe("shipment changes by staff", () => {
@@ -71,14 +75,24 @@ describe("shipment changes by staff", () => {
         modify: { allowed: true },
         cancel: { allowed: false, reason: "shipment_delete_window_expired" },
         address: { allowed: false, reason: "shipment_status_not_allowed", allowed_statuses: ["pending", "pending"] },
-        reschedule: { allowed: false, reason: "something_new" },
+        reschedule: { allowed: false, reason: "shipment_route_frozen" },
       },
     } as unknown as Parameters<typeof blockedReason>[1];
     expect(blockedReason("modify", options)).toBeNull();
     expect(blockedReason("cancel", options)).toEqual({ key: "window", hours: 24 });
     expect(blockedReason("address", options)).toEqual({ key: "status", allowed: ["pending"] });
-    expect(blockedReason("reschedule", options)).toEqual({ key: "other" });
+    expect(blockedReason("reschedule", options)).toEqual({ key: "routeFrozen" });
     expect(blockedReason("return", options)).toEqual({ key: "unknown" });
+    expect(
+      blockedReason("modify", {
+        operations: { modify: { allowed: false, reason: "shipment_route_snapshot_unavailable" } },
+      } as unknown as Parameters<typeof blockedReason>[1])
+    ).toEqual({ key: "unknown" });
+    expect(
+      blockedReason("modify", {
+        operations: { modify: { allowed: false, reason: "something_new" } },
+      } as unknown as Parameters<typeof blockedReason>[1])
+    ).toEqual({ key: "other" });
   });
 
   it("sends only filled boxes and refuses broken JSON", () => {

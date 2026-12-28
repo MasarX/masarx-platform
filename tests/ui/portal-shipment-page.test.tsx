@@ -151,6 +151,37 @@ it("links staff to the changes that are open and says why the rest are not", () 
   expect(card).toHaveTextContent("Cancel: the time to cancel has passed");
 });
 
+it("explains route freeze on shipment detail when closed or partially open", () => {
+  const closed = show(
+    detail({
+      shipment: { ...core.shipment, status: "pending" },
+      staffChanges: [
+        { key: "modify", allowed: false, reason: "routeFrozen" },
+        { key: "cancel", allowed: false, reason: "routeFrozen" },
+        { key: "return", allowed: false, reason: "status" },
+      ],
+    }),
+  );
+  const closedCard = screen.getByTestId("portal-shipment-changes");
+  expect(closedCard).toHaveTextContent(
+    "The delivery route is final. You can no longer change or cancel this shipment.",
+  );
+  expect(closedCard).not.toHaveTextContent("Nothing can be changed while the shipment is:");
+  closed.unmount();
+
+  show(
+    detail({
+      staffChanges: [
+        { key: "reschedule", allowed: true, reason: null },
+        { key: "cancel", allowed: false, reason: "routeFrozen" },
+      ],
+    }),
+  );
+  expect(screen.getByTestId("portal-shipment-changes")).toHaveTextContent(
+    "Cancel: the delivery route is final",
+  );
+});
+
 it("says the history failed instead of showing it empty", () => {
   show(<HistoryCard history={{ data: [], failed: true }} />);
   expect(screen.getByRole("alert")).toHaveTextContent(

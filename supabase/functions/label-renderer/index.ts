@@ -37,7 +37,17 @@ const ensureRendererDeps = (): Promise<void> => {
   }
   return rendererDepsPromise;
 };
-import { canonicalStorageKey, classifyError, isEdgeSmokeRequest, logStructured, parseStorageObjectUrl, readEnv, resolveCorrelationId } from "./_shared/mod.mjs";
+import {
+  canonicalStorageKey,
+  classifyError,
+  isEdgeSmokeRequest,
+  logStructured,
+  parseStorageObjectUrl,
+  readEnv,
+  recordFailureDiagnostic,
+  resolveCorrelationId,
+  resolveTraceContext,
+} from "./_shared/mod.mjs";
 import { resolveCorsPolicy } from "./_shared/cors.mjs";
 import { authorizeLabelRendererRequest, resolveLabelRendererOperation, verifyLabelRendererToken } from "./auth.mjs";
 import { BARCODE_MAX_CHARS, canonicalBarcodeType, encodeAdditionalBarcode, rotateBarcodePoint } from "./barcode.ts";
@@ -3038,6 +3048,7 @@ const completeProcessedLabelJobs = async (
   client: ReturnType<typeof ensureSupabase>,
   leasedJobs: LabelJob[],
   results: LabelJobProcessResult[],
+  traceContext: { correlationId?: string | null; traceId?: string | null } = {},
 ) => {
   const payload = results.map((result) => ({
     job_id: result.job_id,
@@ -3049,6 +3060,7 @@ const completeProcessedLabelJobs = async (
     error_reason: result.status === "ok" ? null : result.error ?? "label_render_failed",
   }));
   const attempts = results.some((result) => result.status === "failed") ? 2 : 1;
+  const jobById = new Map(leasedJobs.map((job) => [job.id, job]));
   // Older databases reject the envelope. Never downgrade a guarded write to a legacy array.
   const p_results = attempts === 1 ? payload : {
     leased_results_v1: payload.map((result, index) => {
@@ -3073,8 +3085,15 @@ const completeProcessedLabelJobs = async (
       if (attempts === 1) throw error;
       const retry = attempt < attempts;
       for (const result of results) {
+        const job = jobById.get(result.job_id);
         logRenderer(retry ? "warn" : "error", retry ? "complete_label_jobs_retry" : "complete_label_jobs_failed", {
-          job_id: result.job_id, attempt, stage: "complete_label_jobs", error,
+          ...(traceContext.correlationId ? { correlation_id: traceContext.correlationId } : {}),
+          ...(traceContext.traceId ? { trace_id: traceContext.traceId } : {}),
+          job_id: result.job_id,
+          ...(job?.shipment_id ? { shipment_id: job.shipment_id } : {}),
+          attempt,
+          stage: "complete_label_jobs",
+          error,
         });
       }
       if (!retry) return rendererInternalErrorBody(error);
@@ -3812,6 +3831,30 @@ const buildBundleArtifactFromTargets = async (
   return await buildBundleDocument(targets, options);
 };
 
+const recordLabelDecisionDiagnostic = async (
+  client: ReturnType<typeof ensureSupabase>,
+  payload: Record<string, unknown>,
+  options: {
+    recordKind: string;
+    correlationId?: string | null;
+    traceId?: string | null;
+    organizationId?: string | null;
+    bundleId?: string | null;
+  },
+) =>
+  recordFailureDiagnostic({
+    service: "label-renderer",
+    correlationId: options.correlationId ?? null,
+    traceId: options.traceId ?? null,
+    entityIds: {
+      organization_id: options.organizationId ?? null,
+      bundle_id: options.bundleId ?? null,
+    },
+    recordKind: options.recordKind,
+    write: () => client.rpc("log_decision", payload),
+    logger: logStructured,
+  });
+
 const logDecisionBestEffort = async (
   payload: Record<string, unknown>,
   context: string,
@@ -3836,6 +3879,7 @@ const handlePrintRequest = async (
   payload: any,
   correlationId: string,
   integration: IntegrationContext | null,
+  traceId?: string | null,
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> => {
   if (!integration) {
     return { statusCode: 401, body: { status: "error", error: "Unauthorized token" } };
@@ -4351,14 +4395,34 @@ const handlePrintRequest = async (
               error_reason: rendered.error ?? "single_file_passthrough_failed",
             },
           ];
-          const { error: completeFailError } = await callRendererRpc(
-            client,
-            "complete_label_jobs",
-            { p_results: failPayload },
-            edgeDbMode,
-          );
-          if (completeFailError) {
-            logRenderer("warn", "complete_failed_label_job_failed", { error: completeFailError });
+          const maxAttempts = 2;
+          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+              if (attempt > 1) await sleep(100);
+              const { error: completeFailError } = await callRendererRpc(
+                client,
+                "complete_label_jobs",
+                { p_results: failPayload },
+                edgeDbMode,
+              );
+              if (completeFailError) throw completeFailError;
+              break;
+            } catch (completeFailError) {
+              const retry = attempt < maxAttempts;
+              logRenderer(
+                retry ? "warn" : "error",
+                retry ? "complete_label_jobs_retry" : "complete_failed_label_job_failed",
+                {
+                  correlation_id: correlationId,
+                  ...(traceId ? { trace_id: traceId } : {}),
+                  job_id: singleJobId,
+                  ...(leasedJob.shipment_id ? { shipment_id: leasedJob.shipment_id } : {}),
+                  attempt,
+                  stage: "complete_label_jobs",
+                  error: completeFailError,
+                },
+              );
+            }
           }
           throw new Error(rendered.error ?? "single-file passthrough render failed");
         }
@@ -4483,8 +4547,9 @@ const handlePrintRequest = async (
         };
 
         if (!workflowManagedPrint) {
-          try {
-            await client.rpc("log_decision", {
+          await recordLabelDecisionDiagnostic(
+            client,
+            {
               p_organization_id: incomingOrgId,
               p_decision_category: "label_print",
               p_resource_type: "label_bundle",
@@ -4511,10 +4576,15 @@ const handlePrintRequest = async (
                 provider_name: integration.kind === "provider" ? integration.providerName : null,
               },
               p_decision_reason: null,
-            });
-          } catch (_err) {
-            // ignore
-          }
+            },
+            {
+              recordKind: "label_bundle_decision",
+              correlationId,
+              traceId,
+              organizationId: incomingOrgId,
+              bundleId,
+            },
+          );
         }
 
         scheduleMetricEmit("label_bundle.completed", {
@@ -5064,9 +5134,11 @@ const handlePrintRequest = async (
       });
     } catch (uploadError) {
       const failure = rendererFailure("bundle_upload_failed", uploadError);
-      try {
-        if (!workflowManagedPrint) {
-          await client.rpc("log_decision", {
+      let decisionPersisted: boolean | null = null;
+      if (!workflowManagedPrint) {
+        const decisionOutcome = await recordLabelDecisionDiagnostic(
+          client,
+          {
             p_organization_id: incomingOrgId,
             p_decision_category: "label_print",
             p_resource_type: "label_bundle",
@@ -5083,15 +5155,26 @@ const handlePrintRequest = async (
               strategy: "direct",
             },
             p_decision_reason: "upload_failed",
-          });
-        }
-      } catch (_err) {
-        // ignore
+          },
+          {
+            recordKind: "label_bundle_upload_failure_decision",
+            correlationId,
+            traceId,
+            organizationId: incomingOrgId,
+            bundleId,
+          },
+        );
+        decisionPersisted = decisionOutcome.persisted;
       }
-      recordStep("bundle_labels", bundleStart, { ok: false, ...failure });
+      recordStep("bundle_labels", bundleStart, {
+        ok: false,
+        ...failure,
+        ...(decisionPersisted === null ? {} : { failure_log_persisted: decisionPersisted }),
+      });
       return await returnPrintResponse(500, {
         status: "error",
         ...failure,
+        ...(decisionPersisted === null ? {} : { failure_log_persisted: decisionPersisted }),
         artifact_kind: "bundle",
         steps,
       });
@@ -5518,7 +5601,7 @@ const handlePrintRequest = async (
       workflow_progress_enabled: false,
       metadata: printInput.metadata ?? null,
     },
-  }, integration, { preloadedPdfBytesByPath });
+  }, integration, { preloadedPdfBytesByPath, correlationId, traceId });
   recordStep("bundle_labels", bundleStart, {
     status: bundleResult.statusCode,
     outcome: bundleResult.body?.status ?? null,
@@ -5544,7 +5627,7 @@ const handlePrintRequest = async (
 const handleBundleRequest = async (
   payload: any,
   integration: IntegrationContext | null,
-  options: { preloadedPdfBytesByPath?: Map<string, Uint8Array> } = {},
+  options: { preloadedPdfBytesByPath?: Map<string, Uint8Array>; correlationId?: string | null; traceId?: string | null } = {},
 ): Promise<{ statusCode: number; body: Record<string, unknown> }> => {
   if (!integration) {
     return { statusCode: 401, body: { status: "error", error: "Unauthorized token" } };
@@ -5673,8 +5756,9 @@ const handleBundleRequest = async (
       ...targets[0],
       fileUrl: passthroughPath,
     };
-    try {
-      await client.rpc("log_decision", {
+    await recordLabelDecisionDiagnostic(
+      client,
+      {
         p_organization_id: bundleInput.organization_id,
         p_decision_category: "label_print",
         p_resource_type: "label_bundle",
@@ -5682,7 +5766,7 @@ const handleBundleRequest = async (
         p_decision_point: "bundle_edge",
         p_decision_outcome: "completed",
         p_performed_by_system: "label_renderer",
-        p_correlation_id: null,
+        p_correlation_id: options.correlationId ?? null,
         p_decision_inputs: {
           counts: {
             requested: 1,
@@ -5719,10 +5803,15 @@ const handleBundleRequest = async (
           provider_name: integration.kind === "provider" ? integration.providerName : null,
         },
         p_decision_reason: null,
-      });
-    } catch (err) {
-      logRenderer("warn", "passthrough_bundle_decision_log_failed", { error: err });
-    }
+      },
+      {
+        recordKind: "label_bundle_decision",
+        correlationId: options.correlationId ?? null,
+        traceId: options.traceId ?? null,
+        organizationId: bundleInput.organization_id,
+        bundleId,
+      },
+    );
     scheduleMetricEmit(
       "label_bundle.completed",
       {
@@ -5971,8 +6060,10 @@ const withCors = (res: Response, corsHeaders: Record<string, string>) => {
 
 Deno.serve(async (req: Request): Promise<Response> => {
   const corsHeaders: Record<string, string> = {};
+  let trace: ReturnType<typeof resolveTraceContext> | null = null;
   try {
     const correlationId = resolveCorrelationId(req);
+    trace = resolveTraceContext(req, correlationId);
     corsHeaders["x-correlation-id"] = correlationId;
     Object.assign(corsHeaders, resolveCorsPolicy(req, {
       hostedAllowedOrigins: readEnv("LABEL_RENDERER_CORS_ALLOW_ORIGINS"),
@@ -6021,7 +6112,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const integration = INTERNAL_INTEGRATION;
 
     if (operation === "print") {
-      const printResult = await handlePrintRequest(payload, correlationId, integration);
+      const printResult = await handlePrintRequest(payload, correlationId, integration, trace.trace_id);
       return withCors(new Response(JSON.stringify(printResult.body), {
         status: printResult.statusCode,
         headers: { "content-type": "application/json" },
@@ -6029,7 +6120,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     if (operation === "bundle") {
-      const bundleResult = await handleBundleRequest(payload, integration);
+      const bundleResult = await handleBundleRequest(payload, integration, {
+        correlationId,
+        traceId: trace.trace_id,
+      });
       return withCors(new Response(JSON.stringify(bundleResult.body), {
         status: bundleResult.statusCode,
         headers: { "content-type": "application/json" },
@@ -6140,7 +6234,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const results = await mapWithConcurrency(leasedJobs, jobConcurrency, (job) =>
       processLabelJob(client, job, correlationId, integration)
     );
-    const completionError = await completeProcessedLabelJobs(client, leasedJobs, results);
+    const completionError = await completeProcessedLabelJobs(client, leasedJobs, results, {
+      correlationId,
+      traceId: trace.trace_id,
+    });
     const single = leasedJobs.length === 1 && maxJobs === 1;
     if (completionError) {
       const jobs = results.map((result) => ({
@@ -6230,7 +6327,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (err) {
     corsHeaders["x-correlation-id"] ??= resolveCorrelationId();
     try {
-      logRenderer("error", "request_failed", { error: err });
+      logRenderer("error", "request_failed", {
+        correlation_id: corsHeaders["x-correlation-id"],
+        ...(trace?.trace_id ? { trace_id: trace.trace_id } : {}),
+        error: err,
+      });
     } catch {
       // Logging must not prevent the classified response.
     }

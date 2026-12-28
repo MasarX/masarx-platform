@@ -3,7 +3,7 @@ import { previewRuntimeMapping } from "./studio-mapping-preview.mjs";
 import { submitStudioTest } from "./studio-test-submit.mjs";
 import { readStudioTest } from "./studio-test-readback.mjs";
 import { projectStudioPayload } from "./studio-response.mjs";
-import { isPublicIpAddress } from "../api-caller/egress.mjs";
+import { isPublicIpAddress, matchesDomainDenyPattern, matchesDomainPattern } from "../api-caller/egress.mjs";
 import {
   buildErrorEnvelope,
   databaseErrorCodeForLog,
@@ -1052,19 +1052,9 @@ const collectSecretDiagnostics = (
 };
 
 const isPrivateOrLocalHost = (host: string): boolean => {
-  const lowered = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const lowered = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (lowered === "localhost" || lowered.endsWith(".localhost") || lowered.endsWith(".local")) return true;
   return (lowered.includes(":") || /^[\d.]+$/.test(lowered)) && !isPublicIpAddress(lowered);
-};
-
-const hostMatchesPolicy = (host: string, pattern: string, deny = false): boolean => {
-  const name = host.toLowerCase().replace(/\.$/, "");
-  const rule = pattern.trim().toLowerCase().replace(/\.$/, "");
-  if (rule === "*") return true;
-  const suffix = rule.startsWith("*.") ? rule.slice(2) : rule;
-  return deny
-    ? name === suffix || name.endsWith(`.${suffix}`)
-    : rule.startsWith("*.") ? name.endsWith(`.${suffix}`) : name === rule;
 };
 
 const resolveStudioEgressPreview = async (
@@ -1341,14 +1331,14 @@ const buildStudioReview = async (
             settings_resolution_id: egressResolutionId,
           });
         }
-        if (domainDenylist.some((pattern) => hostMatchesPolicy(parsed.hostname, pattern, true))) {
+        if (domainDenylist.some((pattern) => matchesDomainDenyPattern(parsed.hostname, pattern))) {
           pushDiagnostic(diagnostics, { level: "error", blocking: true, code: "egress_domain_denied",
             fieldPath: `${outbound.fieldPrefix}.url_template`, message: `Provider host is denied (${parsed.hostname}).`,
             why: "The tenant egress denylist takes precedence over the allowlist.",
             recommended_fix: "Choose an approved provider host or request a policy review.",
             source_policy: "integration_plugin_egress_policy", settings_resolution_id: egressResolutionId });
         }
-        if (domainAllowlist.length > 0 && !domainAllowlist.some((pattern) => hostMatchesPolicy(parsed.hostname, pattern))) {
+        if (domainAllowlist.length > 0 && !domainAllowlist.some((pattern) => matchesDomainPattern(parsed.hostname, pattern))) {
           pushDiagnostic(diagnostics, { level: "error", blocking: true, code: "egress_domain_not_allowlisted",
             fieldPath: `${outbound.fieldPrefix}.url_template`, message: `Provider host is not allowlisted (${parsed.hostname}).`,
             why: "The tenant egress policy restricts outbound requests to approved hosts.",
@@ -1500,10 +1490,14 @@ const persistFailureOperationReport = async (
   userClient: ReturnType<typeof createClient>,
   correlationId: string,
   report: JsonRecord,
+  traceId?: string | null,
+  organizationId?: string | null,
 ): Promise<{ persisted: boolean; report: JsonRecord | null }> => {
   const outcome = await recordFailureDiagnostic({
     service: SERVICE_NAME,
     correlationId,
+    traceId: traceId ?? null,
+    entityIds: organizationId ? { organization_id: organizationId } : null,
     recordKind: "plugin_studio_operation_report",
     write: () => userClient.rpc("ui_create_mapping_operation_report_v1", {
       p_report: report,
@@ -1960,6 +1954,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Direct save requires mappings.write for tabular_import.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -1998,6 +1994,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "No eligible save mode is available for this user and artifact.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -2038,6 +2036,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
             normalizedContract,
             errorMessage: "Submit blocked by review diagnostics.",
           }),
+          trace.trace_id,
+          organizationId,
         );
 
         return studioResponse(
@@ -2212,6 +2212,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           normalizedContract: completedNormalizedContract,
           errorMessage: message,
         }),
+        trace.trace_id,
+        organizationId,
       );
       reportPersisted = reportOutcome.persisted;
     }
