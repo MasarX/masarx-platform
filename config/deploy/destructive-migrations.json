@@ -70,5 +70,13 @@
     "actor": "tree-publisher[bot]",
     "approvedAt": "2026-12-28T05:22:00Z",
     "reason": "Replaces the unique index for workflow start keys with one that also counts the organization of the run, in the same transaction. Deletes no table, column or row. An independent review confirmed that the new index can be built over existing rows."
+  },
+  {
+    "file": "20261228106000_list_read_access_trusted_policy_v1.sql",
+    "sha256": "9cf58e47be4fcf09eb8e3d6cf418f3f1d56d5700e0eb0b07302f265c7de7c60f",
+    "issue": 2757,
+    "actor": "tree-publisher[bot]",
+    "approvedAt": "2026-12-28T20:36:46Z",
+    "reason": "The receipt seal must update a runtime SHA-256 comment on one fixed table after the reviewed privilege delta. PostgreSQL COMMENT accepts only a literal, so the migration uses fixed-target quoted SQL. The exact migration hash is pinned here and no catalog DML or dynamic identifiers are permitted."
   }
 ]
