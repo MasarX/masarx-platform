@@ -16,7 +16,10 @@ import {
 } from "./mobile-v2-pod-readback";
 import type { MobileV2Pickup } from "./mobile-v2-pickups-screen";
 import { taskRouteStopId } from "./mobile-v2-route-departure";
-import { isMobileV2WriteQueued } from "./mobile-v2-rpc-hooks";
+import {
+  isMobileV2StopParcelScanReadbackError,
+  isMobileV2WriteQueued,
+} from "./mobile-v2-rpc-hooks";
 import type { MobileV2Task } from "./mobile-v2-tasks-types";
 
 export const MOBILE_V2_STOP_PARCEL_SCAN_TYPE = "stop_parcel";
@@ -168,8 +171,8 @@ export function mobileV2StopParcelIsScanned(data: unknown, barcode: string): boo
 }
 
 export type MobileV2StopParcelScanOutcome =
-  | { readonly kind: "confirmed" }
-  | { readonly kind: "unconfirmed" }
+  | { readonly kind: "confirmed"; readonly readbackError?: unknown }
+  | { readonly kind: "unconfirmed"; readonly readbackError?: unknown }
   | { readonly kind: "queued" }
   | { readonly kind: "refused"; readonly error: unknown };
 
@@ -177,6 +180,9 @@ export type MobileV2StopParcelScanOutcome =
  * Record one scan, then read the stop back until the server confirms it.
  * A refused write never refetches, so the stop keeps its previous status.
  * A retryable failure is already in the outbox (`callRpcOrEnqueue`).
+ * #1012: when the server accepts the write without a readable `scan_event_id`,
+ * refetch the stop to classify the outcome as `confirmed` or `unconfirmed`
+ * while preserving the malformed-readback error.
  */
 export async function submitMobileV2StopParcelScan(input: {
   readonly args: MobileV2StopParcelScanArgs;
@@ -187,12 +193,17 @@ export async function submitMobileV2StopParcelScan(input: {
   readonly isRetryable: (error: unknown) => boolean;
   readonly readbackOptions?: MobileV2PodReadbackOptions;
 }): Promise<MobileV2StopParcelScanOutcome> {
+  let readbackError: unknown;
   try {
     await input.record(input.args);
   } catch (error) {
-    return isMobileV2WriteQueued(error) || input.isRetryable(error)
-      ? { kind: "queued" }
-      : { kind: "refused", error };
+    if (isMobileV2StopParcelScanReadbackError(error)) {
+      readbackError = error;
+    } else {
+      return isMobileV2WriteQueued(error) || input.isRetryable(error)
+        ? { kind: "queued" }
+        : { kind: "refused", error };
+    }
   }
   const barcode = String(input.args.p_scan.barcode ?? "");
   const readback = await refreshMobileV2PodReadback(
@@ -203,7 +214,10 @@ export async function submitMobileV2StopParcelScan(input: {
     }],
     input.readbackOptions,
   );
-  return readback.ok ? { kind: "confirmed" } : { kind: "unconfirmed" };
+  if (readback.ok) {
+    return readbackError === undefined ? { kind: "confirmed" } : { kind: "confirmed", readbackError };
+  }
+  return readbackError === undefined ? { kind: "unconfirmed" } : { kind: "unconfirmed", readbackError };
 }
 
 /**
@@ -231,7 +245,7 @@ function readPickupPicked(data: unknown, pickupId: string): number | null {
 }
 
 export type MobileV2PickupParcelScanOutcome =
-  | { readonly kind: "confirmed"; readonly picked: number }
+  | { readonly kind: "confirmed"; readonly picked: number; readonly readbackError?: unknown }
   | Exclude<MobileV2StopParcelScanOutcome, { readonly kind: "confirmed" }>;
 
 /**
@@ -261,5 +275,8 @@ export async function submitMobileV2PickupParcelScan(input: {
     isRetryable: input.isRetryable,
     readbackOptions: input.readbackOptions,
   });
-  return outcome.kind === "confirmed" ? { kind: "confirmed", picked } : outcome;
+  if (outcome.kind !== "confirmed") return outcome;
+  return outcome.readbackError === undefined
+    ? { kind: "confirmed", picked }
+    : { kind: "confirmed", picked, readbackError: outcome.readbackError };
 }

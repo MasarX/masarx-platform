@@ -17,6 +17,7 @@ import { getStrings } from "../../../apps/fieldops/src/i18n";
 import { MobileV2PickupDetailScreen } from "../../../apps/fieldops/src/mobile-v2-pickup-detail-screen";
 import type { MobileV2Pickup } from "../../../apps/fieldops/src/mobile-v2-pickups-screen";
 import {
+  isMobileV2StopParcelScanReadbackError,
   isRetryableRpcError,
   parsePickupList,
   recordMobileV2StopParcelScan,
@@ -167,6 +168,36 @@ describe("pickup parcel scan write and read-back", () => {
     expect(outcome.kind).toBe("refused");
     expect(enqueue).not.toHaveBeenCalled();
     expect(refetchPickups).not.toHaveBeenCalled();
+  });
+
+  test("#1012: an accepted write missing scan_event_id reads pickups back to confirm or report unconfirmed", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data: [{}], error: null }, { enqueue });
+    const confirmed = await submitMobileV2PickupParcelScan({
+      args: pickupArgs()!,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchPickups: jest.fn()
+        .mockResolvedValueOnce({ data: readPickups(1) })
+        .mockResolvedValueOnce({ data: readPickups(2) }),
+      pickup,
+      isRetryable: isRetryableRpcError,
+      readbackOptions: { attempts: 3, delayMs: 0 },
+    });
+    expect(confirmed.kind).toBe("confirmed");
+    expect(confirmed.kind === "confirmed" ? confirmed.picked : null).toBe(2);
+    expect(confirmed.kind === "confirmed" && isMobileV2StopParcelScanReadbackError(confirmed.readbackError)).toBe(true);
+
+    const unconfirmed = await submitMobileV2PickupParcelScan({
+      args: pickupArgs()!,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchPickups: jest.fn().mockResolvedValue({ data: readPickups(1) }),
+      pickup,
+      isRetryable: isRetryableRpcError,
+      readbackOptions: { attempts: 2, delayMs: 0 },
+    });
+    expect(unconfirmed.kind).toBe("unconfirmed");
+    expect(unconfirmed.kind === "unconfirmed" && isMobileV2StopParcelScanReadbackError(unconfirmed.readbackError)).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });
 

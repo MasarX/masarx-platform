@@ -2125,7 +2125,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
                         refetchStop: stopDetailRpc.refetch,
                         isRetryable: isRetryableRpcError,
                       });
-                      emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode: eventMode });
+                      emitMobileV2TraceEvent("stop_scan.result", {
+                        outcome: outcome.kind,
+                        mode: eventMode,
+                        ...("readbackError" in outcome && outcome.readbackError !== undefined
+                          ? { malformedReadback: true }
+                          : {}),
+                      });
                       if (stopScanPipelineRef.current?.key === pipelineKey) {
                         setStopScanStatus(
                           outcome.kind === "confirmed"
@@ -2179,7 +2185,13 @@ function PreviewBody(props: PreviewBodyProps): React.ReactElement {
           pickup,
           isRetryable: isRetryableRpcError,
         });
-      emitMobileV2TraceEvent("stop_scan.result", { outcome: outcome.kind, mode });
+      emitMobileV2TraceEvent("stop_scan.result", {
+        outcome: outcome.kind,
+        mode,
+        ...("readbackError" in outcome && outcome.readbackError !== undefined
+          ? { malformedReadback: true }
+          : {}),
+      });
       // `in` on the stop|pickup union leaves `picked` unknown; read it as a number once.
       const picked = "picked" in outcome && typeof outcome.picked === "number" ? outcome.picked : null;
       setStopScanStatus(
