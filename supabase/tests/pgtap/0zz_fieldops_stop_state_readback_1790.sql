@@ -190,7 +190,10 @@ BEGIN
       SELECT COALESCE(
         jsonb_object_agg(
           t.task_id,
-          jsonb_strip_nulls(jsonb_build_object('present', TRUE, 'closeout', t.meta->'closeout'))
+          CASE
+            WHEN t.meta->'closeout' IS NULL THEN jsonb_build_object('present', TRUE)
+            ELSE jsonb_build_object('present', TRUE, 'closeout', t.meta->'closeout')
+          END
         ),
         '{}'::jsonb
       )

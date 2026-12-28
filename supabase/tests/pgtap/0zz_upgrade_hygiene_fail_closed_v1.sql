@@ -75,6 +75,7 @@ DECLARE
   v_lbl_overlap uuid := gen_random_uuid();
   v_lbl_non_numeric uuid := gen_random_uuid();
   v_lbl_unsectioned_bad_dims uuid := gen_random_uuid();
+  v_lbl_max_dims uuid := gen_random_uuid();
   v_lbl_client1 uuid := gen_random_uuid();
   v_lbl_client2 uuid := gen_random_uuid();
   v_lbl_sender1 uuid := gen_random_uuid();
@@ -388,6 +389,38 @@ BEGIN
     RETURN NEXT ok(FALSE, 'assert_label_template_published must reject unsectioned text auto dimensions');
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on unsectioned text auto dimensions');
+  END;
+
+  -- Explicit max_width/max_height dimensions use the same positive-finite rule
+  -- as validate_label_renderer_config, including the publish exception path.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_max_dims, v_org, 'uh_max_dims', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 288, 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'max_width', 'auto', 'max_height', -5)
+      )
+    ),
+    '[]'::jsonb
+  );
+  PERFORM public.validate_label_template(v_lbl_max_dims, v_org, NULL);
+  SELECT validation_status, validation_errors
+    INTO v_status, v_errors
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_max_dims AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'failed'
+    AND (SELECT count(*) FROM jsonb_array_elements(v_errors) e WHERE e->>'code' = 'block_dim_invalid') = 2,
+    'validate_label_template rejects malformed text max_width/max_height values'
+  );
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_max_dims, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject malformed text max_width/max_height values');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on malformed text max_width/max_height values');
   END;
 
   -- Malformed design-token floor values (e.g., min_font_size:'invalid', barcode_min_module_width:'bad',
@@ -738,6 +771,30 @@ BEGIN
     RETURN NEXT ok(FALSE, 'assert_label_template_published must reject non-finite text block width NaN');
   EXCEPTION WHEN SQLSTATE 'P0001' THEN
     RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on non-finite text block width NaN');
+  END;
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","max_width":-5}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject non-positive text max_width');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on non-positive text max_width');
+  END;
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","max_height":"auto"}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject malformed text max_height');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on malformed text max_height');
   END;
 
   UPDATE public.label_template_validation
