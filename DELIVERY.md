@@ -66,6 +66,8 @@ The job summary lists each surface's rollback outcome:
 - `restored`: the previous version is active and passed the same health check. `unchanged`: it was already active.
 - `restored-unhealthy`, `restored-unverified`, `unavailable` or `failed`: an operator must check that surface.
 
+Production objectives and uptime probes are in [service-slos.json](config/ops/service-slos.json); no monitor reads them yet. For outages, use the [incident runbook](docs/ops/incident-runbook.md).
+
 After a failed `dev-health` job, re-run all jobs. Re-running only the failed jobs reports `stale-publication`, because the other surfaces were already rolled back.
 
 ### Landing archive retention and rollback

@@ -111,7 +111,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const message = error instanceof Error ? error.message : "invalid_request";
     const code = message === "unsupported_content_type" ? "unsupported_content_type" : "invalid_json";
     const status = code === "unsupported_content_type" ? 415 : 400;
-    return json(status, { ok: false, error: { code, message } }, cors.headers);
+    return json(status, { ok: false, error: { code } }, cors.headers);
   }
 
   if (!uuidRegex.test(statusToken)) {
