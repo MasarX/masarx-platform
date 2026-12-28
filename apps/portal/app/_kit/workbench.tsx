@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslations } from "next-intl";
 import { createUiClient, type UiSort } from "@masarx/api";
 import {
@@ -127,6 +128,10 @@ export type WorkbenchProps<R extends Row> = {
 };
 
 const DENSITY = { compact: "h-8", comfortable: "h-11", roomy: "h-14" } as const;
+const VIRTUALIZATION_MIN_ROWS = 100;
+const VIRTUALIZATION_OVERSCAN = 8;
+const ROW_HEIGHT = { compact: 32, comfortable: 44, roomy: 56 } as const;
+const GROUP_ROW_HEIGHT = 36;
 const focusInset =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ui-accent";
 
@@ -337,13 +342,21 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   const visible = columns.filter((column, index) => index === 0 || !hidden.includes(column.key));
   const density = prefs.density ?? "comfortable";
   const group = prefs.group && groups.includes(prefs.group) ? (byKey.get(prefs.group) ?? null) : null;
-  const sections: { key: string; rows: R[] }[] = [];
-  for (const row of rows) {
-    const key = group ? String(plain(group, row)) : "";
-    const section = sections.find((entry) => entry.key === key);
-    if (section) section.rows.push(row);
-    else sections.push({ key, rows: [row] });
-  }
+  const sections = React.useMemo(() => {
+    const next: { key: string; rows: R[] }[] = [];
+    const bySection = new Map<string, { key: string; rows: R[] }>();
+    for (const row of rows) {
+      const key = group ? String(plain(group, row)) : "";
+      const section = bySection.get(key);
+      if (section) section.rows.push(row);
+      else {
+        const created = { key, rows: [row] };
+        bySection.set(key, created);
+        next.push(created);
+      }
+    }
+    return next;
+  }, [group, rows]);
 
   const open = state.open ? (rows.find((row) => rowId(row) === state.open) ?? null) : null;
   const picked = rows.filter((row) => selected.includes(rowId(row)));
@@ -723,10 +736,93 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
   };
 
   const span = visible.length + (selectable ? 1 : 0);
+  const tableContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const virtualized = Boolean(memory && rows.length >= VIRTUALIZATION_MIN_ROWS);
+  const virtualRows = React.useMemo(
+    () => sections.flatMap((section) => [
+      ...(group ? [{ type: "group" as const, key: `group:${section.key}`, section }] : []),
+      ...section.rows.map((row) => ({ type: "row" as const, key: rowId(row), row })),
+    ]),
+    [group, rowId, sections],
+  );
+  const estimatedRowHeight = phone ? 56 : ROW_HEIGHT[density];
+  const rowVirtualizer = useVirtualizer({
+    count: virtualized ? virtualRows.length : 0,
+    getScrollElement: () => tableContainerRef.current,
+    estimateSize: (index) => virtualRows[index]?.type === "group"
+      ? GROUP_ROW_HEIGHT
+      : estimatedRowHeight,
+    overscan: VIRTUALIZATION_OVERSCAN,
+    initialRect: { width: 0, height: 640 },
+  });
+  const renderedVirtualRows = virtualized ? rowVirtualizer.getVirtualItems() : [];
+  const fallbackCount = virtualized ? Math.min(virtualRows.length, 40) : virtualRows.length;
+  const rowsToRender = virtualized && renderedVirtualRows.length
+    ? renderedVirtualRows
+    : virtualRows.slice(0, fallbackCount).map((_row, index) => ({ index, start: 0, end: 0, size: 0, key: index }));
+  const paddingTop = renderedVirtualRows.length ? renderedVirtualRows[0]!.start : 0;
+  const lastVirtualRow = renderedVirtualRows[renderedVirtualRows.length - 1];
+  const paddingBottom = lastVirtualRow
+    ? Math.max(0, rowVirtualizer.getTotalSize() - lastVirtualRow.end)
+    : virtualized
+      ? Math.max(0, rowVirtualizer.getTotalSize() - fallbackCount * estimatedRowHeight)
+      : 0;
+  const tableRow = (row: R) => {
+    const key = rowId(row);
+    const edge = alert?.(row) && "border-s-[3px] border-ui-danger";
+    return (
+      <tr
+        key={key}
+        className={cn(
+          "border-b border-ui-border/70",
+          state.open === key || selected.includes(key) ? "bg-ui-accent-soft/60" : "hover:bg-ui-highlight/50"
+        )}
+      >
+        {selectable ? (
+          <td className={cn("ps-4", edge)}>
+            <input
+              type="checkbox"
+              aria-label={t("selectRow", { name: title(row) })}
+              checked={selected.includes(key)}
+              onChange={() =>
+                setSelected(selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key])
+              }
+              className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
+            />
+          </td>
+        ) : null}
+        {visible.map((column, index) => {
+          const content = column.cell ? column.cell(row) : plain(column, row);
+          return (
+            <td
+              key={column.key}
+              className={cn(
+                "px-3 first:ps-4",
+                DENSITY[density],
+                column.mono && "whitespace-nowrap font-mono text-[13px] tabular-nums",
+                column.align === "end" && "text-end",
+                index === 0 && !selectable && edge
+              )}
+            >
+              {index === 0 ? (
+                firstCell(row, content)
+              ) : column.cell ? (
+                <bdi>{content}</bdi>
+              ) : (
+                <bdi className="block max-w-[20rem] truncate" title={String(content).length > 32 ? String(content) : undefined}>
+                  {content}
+                </bdi>
+              )}
+            </td>
+          );
+        })}
+      </tr>
+    );
+  };
   const table = (
-    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={label}>
+    <div ref={tableContainerRef} className="max-h-[calc(100vh-14rem)] overflow-auto" tabIndex={0} role="region" aria-label={label}>
       <table className="w-full border-collapse text-start">
-        <thead>
+        <thead className="sticky top-0 z-10 bg-ui-surface">
           <tr className="border-b border-ui-border bg-ui-highlight/60 text-xs text-ui-subtle">
             {selectable ? (
               <th scope="col" className="w-10 ps-4 text-start">
@@ -772,69 +868,24 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
             })}
           </tr>
         </thead>
-        {sections.map((section) => (
-          <tbody key={section.key}>
-            {group ? (
-              <tr>
-                <th scope="colgroup" colSpan={span} className="h-9 border-b border-ui-border bg-ui-highlight/40 px-4 text-start font-semibold">
-                  {groupHead(section)}
-                </th>
-              </tr>
-            ) : null}
-            {section.rows.map((row) => {
-              const key = rowId(row);
-              const edge = alert?.(row) && "border-s-[3px] border-ui-danger";
+        <tbody>
+          {paddingTop > 0 ? <tr aria-hidden="true"><td colSpan={span} style={{ height: paddingTop }} /></tr> : null}
+          {rowsToRender.map((virtualRow) => {
+            const item = virtualRows[virtualRow.index];
+            if (!item) return null;
+            if (item.type === "group") {
               return (
-                <tr
-                  key={key}
-                  className={cn(
-                    "border-b border-ui-border/70",
-                    state.open === key || selected.includes(key) ? "bg-ui-accent-soft/60" : "hover:bg-ui-highlight/50"
-                  )}
-                >
-                  {selectable ? (
-                    <td className={cn("ps-4", edge)}>
-                      <input
-                        type="checkbox"
-                        aria-label={t("selectRow", { name: title(row) })}
-                        checked={selected.includes(key)}
-                        onChange={() =>
-                          setSelected(selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key])
-                        }
-                        className="block h-4 w-4 accent-[rgb(var(--ui-accent))]"
-                      />
-                    </td>
-                  ) : null}
-                  {visible.map((column, index) => {
-                    const content = column.cell ? column.cell(row) : plain(column, row);
-                    return (
-                      <td
-                        key={column.key}
-                        className={cn(
-                          "px-3 first:ps-4",
-                          DENSITY[density],
-                          column.mono && "whitespace-nowrap font-mono text-[13px] tabular-nums",
-                          column.align === "end" && "text-end",
-                          index === 0 && !selectable && edge
-                        )}
-                      >
-                        {index === 0 ? (
-                          firstCell(row, content)
-                        ) : column.cell ? (
-                          <bdi>{content}</bdi>
-                        ) : (
-                          <bdi className="block max-w-[20rem] truncate" title={String(content).length > 32 ? String(content) : undefined}>
-                            {content}
-                          </bdi>
-                        )}
-                      </td>
-                    );
-                  })}
+                <tr key={item.key}>
+                  <th scope="colgroup" colSpan={span} className="h-9 border-b border-ui-border bg-ui-highlight/40 px-4 text-start font-semibold">
+                    {groupHead(item.section)}
+                  </th>
                 </tr>
               );
-            })}
-          </tbody>
-        ))}
+            }
+            return tableRow(item.row);
+          })}
+          {paddingBottom > 0 ? <tr aria-hidden="true"><td colSpan={span} style={{ height: paddingBottom }} /></tr> : null}
+        </tbody>
       </table>
     </div>
   );
@@ -861,6 +912,23 @@ export function Workbench<R extends Row>(props: WorkbenchProps<R>) {
         ) : (
           <Blank action={emptyAction}>{empty ?? t("none")}</Blank>
         )}
+      </div>
+    );
+  } else if (phone && virtualized) {
+    body = (
+      <div ref={tableContainerRef} className="max-h-[calc(100vh-14rem)] overflow-auto" role="region" aria-label={label}>
+        <ul className="divide-y divide-ui-border/70">
+          {paddingTop > 0 ? <li aria-hidden="true" style={{ height: paddingTop }} /> : null}
+          {rowsToRender.map((virtualRow) => {
+            const item = virtualRows[virtualRow.index];
+            if (!item) return null;
+            if (item.type === "group") {
+              return <li key={item.key} role="presentation"><h2 className="border-b border-ui-border bg-ui-highlight/60 px-4 py-2 font-semibold">{groupHead(item.section)}</h2></li>;
+            }
+            return <li key={item.key}>{phoneRow(item.row)}</li>;
+          })}
+          {paddingBottom > 0 ? <li aria-hidden="true" style={{ height: paddingBottom }} /> : null}
+        </ul>
       </div>
     );
   } else if (phone) {
