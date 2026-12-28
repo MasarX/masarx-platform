@@ -30,22 +30,28 @@ function planUnits(files, { select = selectWithTia, root = process.cwd() } = {})
   const plan = (mode, reason, tests = []) => ({ mode, tests, contracts, reason });
   if (!source.length) return plan('skip', 'Only workflow, CI configuration or documentation files changed.');
 
-  const changedContractTests = source.filter(file => /^tests\/unit\/ops\/.+\.test\.[cm]?js$/.test(file));
-  if (changedContractTests.length) {
-    return plan('selected', `${changedContractTests.length} changed CI contract test file(s).`, changedContractTests);
+  const contractTests = source.filter(file => /^tests\/unit\/ops\/.+\.test\.[cm]?js$/.test(file));
+  const existingContractTests = contractTests.filter(file => fs.existsSync(`${root}/${file}`));
+  const deletedContractTest = contractTests.length !== existingContractTests.length;
+  const productSource = source.filter(file => !/^tests\/unit\/ops\/.+\.test\.[cm]?js$/.test(file));
+  if (!productSource.length) {
+    if (deletedContractTest) return plan('full', 'A CI contract test was deleted, so the full suite is required.');
+    return plan('selected', `${existingContractTests.length} changed CI contract test file(s).`, existingContractTests);
   }
 
-  const selection = select(source, 'pull_request', { root });
-  if (selection.unit === false) return plan('skip', `The protected selector maps no unit test to: ${list(source)}.`);
+  const selection = select(productSource, 'pull_request', { root });
+  if (selection.unit === false) return existingContractTests.length
+    ? plan('selected', `${existingContractTests.length} changed CI contract test file(s).`, existingContractTests)
+    : plan('skip', `The protected selector maps no unit test to: ${list(productSource)}.`);
   if (selection.unit !== true || selection.tia_mode !== 'tia') {
-    return plan('full', `The import graph cannot bound the effect of: ${list(source)}.`);
+    return plan('full', `The import graph cannot bound the effect of: ${list(productSource)}.`);
   }
   const affected = selection.affected_unit_tests.split(',').filter(Boolean);
-  const tests = affected.filter(file => !browserFixture.test(file));
+  const tests = [...new Set([...affected.filter(file => !browserFixture.test(file)), ...existingContractTests])];
   if (tests.length) return plan('selected', `${tests.length} affected test files.`, tests);
   return plan('skip', affected.length
     ? `Only browser fixture suites are affected. The full suite runs them on main: ${list(affected)}.`
-    : `No unit test imports: ${list(source)}. Their UI or browser tests run on main.`);
+    : `No unit test imports: ${list(productSource)}. Their UI or browser tests run on main.`);
 }
 
 function main([base, listFile], env = process.env) {
