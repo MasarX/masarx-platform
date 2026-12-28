@@ -15,6 +15,7 @@ export function isRetriableNetworkError(error: unknown) {
     if (
       message.includes("fetch failed") ||
       message.includes("failed to fetch") ||
+      message.includes("network request failed") ||
       message.includes("networkerror")
     ) {
       return true;
