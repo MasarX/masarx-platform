@@ -589,6 +589,7 @@ jobs:
     # DEV diagnostics and deploys use the same database.
     concurrency: &dev-database-lock
       group: dev-release
+      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)

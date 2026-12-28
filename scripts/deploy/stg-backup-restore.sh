@@ -15,6 +15,7 @@ fi
    ${SUPABASE_PROJECT_REF:-} =~ ^[a-z]{20}$ &&
    ${EXPECTED_SHA:-} =~ ^[a-fA-F0-9]{40}$ &&
    -n ${STG_BACKUP_DB_PASSWORD:-} && ${STG_BACKUP_PASSPHRASE:-} =~ ^[a-fA-F0-9]{64}$ ]] || fail configuration
+[[ "$EXPECTED_SHA" == "${GITHUB_SHA:-}" ]] || fail 'commit does not match github.sha'
 printf '%s' "${STG_BACKUP_POOLER_HOST:-}" | node scripts/utils/supabase-pooler.js host >/dev/null || fail configuration
 
 archive="$RUNNER_TEMP/stg-backup.tar.gpg"

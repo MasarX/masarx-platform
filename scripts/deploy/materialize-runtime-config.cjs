@@ -30,10 +30,14 @@ if (surface === 'landing') {
   replacements.set('0x4AAAAAAAruntime', String(process.env.LANDING_TURNSTILE_SITE_KEY || '').trim());
 }
 
+const optionalMarkers = new Set(['0x4AAAAAAAruntime']);
 for (const [marker, value] of replacements) {
-  if (!value) throw new Error(`Missing runtime configuration for ${surface}: ${marker}`);
-  if (/^https:\/\//.test(marker) && !/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(value)) {
-    throw new Error(`Invalid runtime URL for ${surface}`);
+  if (!value && !optionalMarkers.has(marker)) throw new Error(`Missing runtime configuration for ${surface}: ${marker}`);
+  if (/^https:\/\//.test(marker) && value) {
+    const urls = value.split(/\s+/).filter(Boolean);
+    if (!urls.length || !urls.every(url => /^https:\/\/[^\s/]+(?:\/[^\s]*)?$/.test(url))) {
+      throw new Error(`Invalid runtime URL for ${surface}`);
+    }
   }
 }
 

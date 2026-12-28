@@ -11,12 +11,6 @@ const legacyDevHistories = [
   { file: 'nightly.yml', branches: ['main'], checkName: 'promote-dev / database', caller: 'promote-dev' },
   { file: 'deploy.yml', branches: deploymentBranches, checkName: 'database' },
 ];
-// Staging may still have a failed apply from the pre-consolidation workflows.
-// Keep those receipts in the guard window while the three-workflow train ages them out.
-const legacyStagingHistories = [
-  { file: 'deploy-stg.yml', branches: [''], checkName: 'deploy / database', caller: 'deploy' },
-  { file: 'main.yml', branches: ['main'], checkName: 'promote-stg / database', caller: 'promote-stg' },
-];
 const queuedStatuses = ['queued', 'waiting', 'pending', 'requested'];
 const activeStatuses = [...queuedStatuses, 'in_progress'];
 const shaPattern = /^[0-9a-f]{40}$/;
@@ -274,10 +268,7 @@ async function evaluate(get, env, record) {
   const isoSecond = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
   const created = encodeURIComponent(`${isoSecond(historyStart)}..${isoSecond(new Date(now))}`);
   let latest;
-  const histories = stagingDeploy ? [
-    { workflow, branches: [''], checkName: 'stg-database' },
-    ...legacyStagingHistories.map(({ file, ...history }) => ({ workflow: `/actions/workflows/${file}/runs`, ...history })),
-  ] : [
+  const histories = stagingDeploy ? [{ workflow, branches: [''], checkName: 'stg-database' }] : [
     { workflow, branches: ['main'], checkName: 'database' },
     ...legacyDevHistories.map(({ file, ...history }) => ({ workflow: `/actions/workflows/${file}/runs`, ...history })),
   ];

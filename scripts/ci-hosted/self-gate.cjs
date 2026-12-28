@@ -140,21 +140,19 @@ function evaluateSelfGate({
       source: 'trusted_base_selector',
     };
     if (selectivePush) {
-      const selector = require(changesPath);
-      const files = selector.changedPaths(base, (command, args, options) =>
-        execFileSync(command, args, { ...options, cwd }));
-      if (isCiOnlyChange(files)) {
-        return {
-          ...selected,
-          unit: 'false',
-          ui: 'true',
-          console_v2_vitest: 'true',
-          tia_mode: 'full',
-          affected_unit_tests: '',
-          source: 'trusted_current_selector_ci_only',
-        };
-      }
-      return { ...selected, ui: 'true', console_v2_vitest: 'true', source: 'trusted_current_selector' };
+      // Main pushes execute the full contract lanes. Workflow/config-only changes still
+      // exercise CI helpers, and production changes are never narrowed to a TIA subset.
+      return {
+        ...selected,
+        unit: 'true',
+        ui: 'true',
+        console_v2_vitest: 'true',
+        tia_mode: 'full',
+        affected_unit_tests: '',
+        affected_ui_tests: '',
+        affected_console_v2_tests: '',
+        source: 'trusted_current_selector_full_push',
+      };
     }
     return selected;
   } catch (err) {

@@ -1281,12 +1281,11 @@
   "main_delivery_train": {
     "workflow": ".github/workflows/main.yml",
     "measured_at": "2026-12-28",
-    "runs": 5,
-    "basis": "Projected from the measured staging rollback hook before the first main delivery train push; resample after 25 green main pushes under #1044.",
+    "runs": 0,
     "jobs": {
       "stg-rollback": {
-        "p95_minutes": 3.0,
-        "reason": "Initial bounded rollback baseline before the first successful main delivery train run. Measure and replace after 25 green train runs while retaining the five-minute timeout cap.",
+        "p95_minutes": null,
+        "reason": "No successful main delivery train rollback sample exists yet. Measure the first applicable run while retaining the five-minute timeout cap.",
         "status": "unsampled"
       }
     }
@@ -1414,6 +1413,14 @@
         "jobs": [
           ".github/workflows/main.yml/build-bundle",
           ".github/workflows/main.yml/verify-dev-bundle"
+        ]
+      },
+      {
+        "status": "unsampled",
+        "p95_minutes": null,
+        "reason": "No successful main delivery train rollback sample exists yet. Measure the first applicable run while retaining the five-minute timeout cap.",
+        "jobs": [
+          ".github/workflows/main.yml/stg-rollback"
         ]
       }
     ]
