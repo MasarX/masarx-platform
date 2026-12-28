@@ -69,6 +69,9 @@ DECLARE
   v_lbl_healthy_v1 uuid := gen_random_uuid();
   v_lbl_broken_v2 uuid := gen_random_uuid();
   v_lbl_stale_bad uuid := gen_random_uuid();
+  v_lbl_sectioned uuid := gen_random_uuid();
+  v_lbl_overlap uuid := gen_random_uuid();
+  v_lbl_non_numeric uuid := gen_random_uuid();
   v_lbl_client1 uuid := gen_random_uuid();
   v_lbl_client2 uuid := gen_random_uuid();
   v_lbl_sender1 uuid := gen_random_uuid();
@@ -81,6 +84,7 @@ DECLARE
   v_lbl_ids uuid[];
   v_status text;
   v_rule_version text;
+  v_errors jsonb;
 BEGIN
   PERFORM pg_temp.uh_sign_out();
 
@@ -246,8 +250,11 @@ BEGIN
     'Cancelled workflow run is no longer stale'
   );
 
-  -- 5) Label validation: stamping validation_rule_version on upsert, revalidating pending/stale rows,
-  --    and resolve_label_template checking rule version without breaking healthy templates.
+  -- 5) Label validation: stamping validation_rule_version on upsert, preserving
+  --    validate_label_renderer_config + section containment + token floors + sections_pending,
+  --    preserving label_template_specs immutability, invalidating on mutable label_sections
+  --    and label_design_tokens UPDATE/DELETE, hardening assert_label_template_published,
+  --    and avoiding unsafe numeric casts during revalidation.
   INSERT INTO public.label_template_specs (
     id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
   )
@@ -256,7 +263,7 @@ BEGIN
     jsonb_build_object(
       'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
       'blocks', jsonb_build_array(
-        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'height', 20)
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'max_width', 80, 'font_size', 12)
       )
     ),
     '[]'::jsonb
@@ -273,32 +280,283 @@ BEGIN
     FROM public.label_template_validation
    WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
   RETURN NEXT ok(
-    v_status = 'passed' AND v_rule_version = '20261228100000-v1',
-    'validate_label_template stamps validation_rule_version on ON CONFLICT DO UPDATE'
+    v_status = 'passed' AND v_rule_version = '20261228101000-v1',
+    'validate_label_template preserves validate_label_renderer_config (text max_width) and stamps active rule version on ON CONFLICT DO UPDATE'
   );
 
-  -- Editing renderer_config invalidates validation to pending; assert_label_template_published must revalidate pending rows.
-  UPDATE public.label_template_specs
-     SET renderer_config = jsonb_build_object(
-       'page', jsonb_build_object('width_inch', 4, 'height_inch', 6, 'margin_inch', 0.1),
-       'blocks', jsonb_build_array(
-         jsonb_build_object('type', 'text', 'x', 24, 'y', 24, 'width', 80, 'height', 20)
+  -- Immutability of label_template_specs must remain enforced.
+  BEGIN
+    UPDATE public.label_template_specs
+       SET renderer_config = jsonb_build_object(
+         'page', jsonb_build_object('width_inch', 4, 'height_inch', 6),
+         'blocks', jsonb_build_array()
        )
-     )
-   WHERE id = v_lbl_healthy_v1 AND organization_id = v_org;
+     WHERE id = v_lbl_healthy_v1 AND organization_id = v_org;
+    RETURN NEXT ok(FALSE, 'Updating label_template_specs.renderer_config must be blocked by immutability trigger');
+  EXCEPTION WHEN OTHERS THEN
+    RETURN NEXT ok(
+      SQLERRM LIKE '%immutable%',
+      'label_template_specs remains immutable on UPDATE'
+    );
+  END;
 
-  RETURN NEXT is(
-    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
-    'pending',
-    'Updating label_template_specs.renderer_config invalidates validation cache to pending'
+  -- Overlap detection from validate_label_renderer_config must be enforced.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_overlap, v_org, 'uh_overlap', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_inch', 4, 'height_inch', 6),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'height', 20),
+        jsonb_build_object('type', 'text', 'x', 40, 'y', 25, 'width', 80, 'height', 20)
+      )
+    ),
+    '[]'::jsonb
+  );
+  SELECT validation_status, validation_errors
+    INTO v_status, v_errors
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_overlap AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'failed'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_errors) e WHERE e->>'code' = 'blocks_overlap'
+    ),
+    'validate_label_template preserves validate_label_renderer_config overlap detection'
   );
 
-  PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+  -- Non-numeric font_size/token values must not throw 22P02 during validation/revalidation.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_non_numeric, v_org, 'uh_non_numeric', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 288, 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 80, 'height', 20, 'font_size', 'auto')
+      )
+    ),
+    '[]'::jsonb
+  );
+  INSERT INTO public.label_design_tokens (organization_id, template_id, token_key, token_type, value)
+  VALUES (v_org, v_lbl_non_numeric, 'min_font_size', 'font_size', '10'::jsonb);
+  SELECT validation_status, validation_errors
+    INTO v_status, v_errors
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_non_numeric AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'failed'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_errors) e WHERE e->>'code' = 'font_size_invalid'
+    ),
+    'Non-numeric font_size fails closed with font_size_invalid instead of crashing with 22P02'
+  );
+
+  -- Sectioned template: sections_pending before sections exist, then passed after insert,
+  -- then invalidated on label_sections UPDATE/DELETE and label_design_tokens UPDATE/DELETE.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_sectioned, v_org, 'uh_sectioned', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_inch', 4, 'height_inch', 6),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 50, 'height', 20, 'font_size', 12, 'section_key', 'header')
+      )
+    ),
+    '[]'::jsonb
+  );
+  SELECT validation_status, validation_errors
+    INTO v_status, v_errors
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'pending'
+    AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_errors) e WHERE e->>'code' = 'sections_pending'
+    ),
+    'Sectioned template without label_sections records pending with sections_pending'
+  );
+
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject sections_pending template');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed while sections_pending');
+  END;
+
+  INSERT INTO public.label_sections (
+    organization_id, template_id, section_key, x, y, width, height, padding_top, padding_right, padding_bottom, padding_left
+  )
+  VALUES (v_org, v_lbl_sectioned, 'header', 10, 10, 100, 40, 2, 2, 2, 2);
+
   RETURN NEXT is(
-    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
     'passed',
-    'assert_label_template_published revalidates pending rows and passes healthy templates'
+    'Inserting matching label_sections revalidates sectioned template to passed'
   );
+
+  -- Updating mutable label_sections to shrink bounds invalidates cache to pending, and revalidation fails closed.
+  UPDATE public.label_sections
+     SET width = 30
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org AND section_key = 'header';
+
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'pending',
+    'Updating label_sections invalidates label_template_validation cache to pending'
+  );
+
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must fail closed after section shrinks below block');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(
+      EXISTS (
+        SELECT 1
+          FROM public.label_template_validation v,
+               jsonb_array_elements(v.validation_errors) e
+         WHERE v.template_id = v_lbl_sectioned
+           AND v.organization_id = v_org
+           AND e->>'code' = 'block_outside_section'
+      ),
+      'assert_label_template_published revalidates invalidated section change and fails closed on block_outside_section'
+    );
+  END;
+
+  -- Restoring section width invalidates to pending and revalidation passes again.
+  UPDATE public.label_sections
+     SET width = 100
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org AND section_key = 'header';
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'pending',
+    'Restoring label_sections invalidates validation cache to pending'
+  );
+  PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'passed',
+    'assert_label_template_published revalidates restored section to passed'
+  );
+
+  -- Mutable label_design_tokens UPDATE/DELETE invalidates cache and enforces token floors.
+  INSERT INTO public.label_design_tokens (organization_id, template_id, token_key, token_type, value)
+  VALUES (v_org, v_lbl_sectioned, 'min_font_size', 'font_size', '10'::jsonb);
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'passed',
+    'Inserting satisfied min_font_size token keeps template passed'
+  );
+
+  UPDATE public.label_design_tokens
+     SET value = '16'::jsonb
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org AND token_key = 'min_font_size';
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'pending',
+    'Updating label_design_tokens invalidates validation cache to pending'
+  );
+
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must fail closed when updated min_font_size exceeds block font_size');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(
+      EXISTS (
+        SELECT 1
+          FROM public.label_template_validation v,
+               jsonb_array_elements(v.validation_errors) e
+         WHERE v.template_id = v_lbl_sectioned
+           AND v.organization_id = v_org
+           AND e->>'code' = 'font_size_below_min'
+      ),
+      'assert_label_template_published revalidates updated token and fails closed on font_size_below_min'
+    );
+  END;
+
+  DELETE FROM public.label_design_tokens
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org AND token_key = 'min_font_size';
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'pending',
+    'Deleting label_design_tokens invalidates validation cache to pending'
+  );
+  PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'passed',
+    'assert_label_template_published revalidates after token delete to passed'
+  );
+
+  -- Deleting label_sections invalidates to pending and revalidation returns sections_pending (fails closed).
+  DELETE FROM public.label_sections
+   WHERE template_id = v_lbl_sectioned AND organization_id = v_org AND section_key = 'header';
+  RETURN NEXT is(
+    (SELECT validation_status FROM public.label_template_validation WHERE template_id = v_lbl_sectioned AND organization_id = v_org),
+    'pending',
+    'Deleting label_sections invalidates validation cache to pending'
+  );
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_sectioned, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must fail closed after deleting all sections');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed after deleting all sections');
+  END;
+
+  -- Hardened assert_label_template_published text-only exception regressions:
+  -- empty errors, missing code, non-text block, or negative text dim must fail closed;
+  -- only explicit text-block omitted-dim block_dim_invalid errors under active rule version pass.
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject failed row with empty validation_errors');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on failed row with empty validation_errors');
+  END;
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"block":{"type":"text"}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject malformed error missing code');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on malformed error missing code');
+  END;
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","width":-5}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject negative text block width');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on negative text block width');
+  END;
+
+  UPDATE public.label_template_validation
+     SET validation_status = 'failed',
+         validation_errors = '[{"code":"block_dim_invalid","block":{"type":"text","x":20,"y":20}}]'::jsonb,
+         validation_rule_version = '20261228101000-v1'
+   WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org;
+  PERFORM public.assert_label_template_published(v_lbl_healthy_v1, v_org);
+  RETURN NEXT ok(TRUE, 'assert_label_template_published allows explicit text-only omitted-dim block_dim_invalid under active rule version');
+
+  -- Revalidate healthy v1 cleanly back to passed before resolve_label_template tests.
+  PERFORM public.validate_label_template(v_lbl_healthy_v1, v_org, NULL);
 
   -- Add an invalid v2 alongside stale healthy v1; resolve_label_template (latest) must still resolve healthy v1.
   INSERT INTO public.label_template_specs (
@@ -361,7 +619,7 @@ BEGIN
   );
   RETURN NEXT is(
     (SELECT validation_rule_version FROM public.label_template_validation WHERE template_id = v_lbl_healthy_v1 AND organization_id = v_org),
-    '20261228100000-v1',
+    '20261228101000-v1',
     'resolve_label_template upgrades validation_rule_version after revalidating healthy template'
   );
 
