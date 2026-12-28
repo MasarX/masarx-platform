@@ -1983,7 +1983,7 @@ export async function recordMobileV2StopParcelScan(
   if (scanEventId === null) {
     emitMobileV2TraceEvent("rpc.error", {
       rpc: "record_scan_event_v1",
-      message: "unexpected stop parcel scan readback",
+      message: "unexpected stop parcel scan readback", // i18n-literal-ok: structured telemetry diagnostic, not user-facing copy
     });
     throw new MobileV2StopParcelScanReadbackError();
   }
