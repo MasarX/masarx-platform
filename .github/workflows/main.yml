@@ -3575,6 +3575,63 @@ jobs:
           done
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
+  self-hosted-dev:
+    name: Deploy the verified bundle to configured DEV host
+    needs: [admit, verify-dev-bundle, main-gate]
+    if: >-
+      ${{ needs.admit.outputs.lane == 'train' && !cancelled() &&
+      needs.main-gate.result == 'success' && needs.verify-dev-bundle.result == 'success' &&
+      vars.DEV_DEPLOY_TARGET == 'self-hosted' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: dev
+    permissions:
+      actions: read
+      contents: read
+    env:
+      DEV_DEPLOY_TARGET: ${{ vars.DEV_DEPLOY_TARGET }}
+      DEV_SELF_HOSTED_SSH_HOST: ${{ vars.DEV_SELF_HOSTED_SSH_HOST }}
+      DEV_SELF_HOSTED_SSH_PORT: ${{ vars.DEV_SELF_HOSTED_SSH_PORT }}
+      DEV_SELF_HOSTED_SSH_USER: ${{ vars.DEV_SELF_HOSTED_SSH_USER }}
+      DEV_SELF_HOSTED_REMOTE_ROOT: ${{ vars.DEV_SELF_HOSTED_REMOTE_ROOT }}
+      DEV_SELF_HOSTED_DEPLOY_COMMAND: ${{ vars.DEV_SELF_HOSTED_DEPLOY_COMMAND }}
+      DEV_SELF_HOSTED_SSH_PRIVATE_KEY: ${{ secrets.DEV_SELF_HOSTED_SSH_PRIVATE_KEY }}
+      DEV_SELF_HOSTED_SSH_KNOWN_HOSTS: ${{ secrets.DEV_SELF_HOSTED_SSH_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          name: release-bundle-${{ github.sha }}
+          path: release
+      - name: Verify immutable release bundle
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_DIGEST: ${{ needs.verify-dev-bundle.outputs.digest }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check --strict SHA256SUMS)
+          test "$(sha256sum release/masarx-release.tar.gz | cut -d' ' -f1)" = "$EXPECTED_DIGEST"
+          test "$(gzip -dc release/masarx-release.tar.gz | git get-tar-commit-id)" = "$EXPECTED_SHA"
+      - name: Write ephemeral SSH trust files
+        id: ssh-files
+        env:
+          PRIVATE_KEY: ${{ secrets.DEV_SELF_HOSTED_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEV_SELF_HOSTED_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/dev-self-hosted-key"
+          known_hosts_file="$RUNNER_TEMP/dev-self-hosted-known-hosts"
+          umask 077
+          printf '%s\n' "$PRIVATE_KEY" > "$key_file"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known_hosts_file"
+          printf 'key_file=%s\nknown_hosts_file=%s\n' "$key_file" "$known_hosts_file" >> "$GITHUB_OUTPUT"
+      - name: Transfer and activate the verified bundle
+        env:
+          DEV_SELF_HOSTED_KEY_FILE: ${{ steps.ssh-files.outputs.key_file }}
+          DEV_SELF_HOSTED_KNOWN_HOSTS_FILE: ${{ steps.ssh-files.outputs.known_hosts_file }}
+        run: node scripts/deploy/self-hosted-dev.cjs --archive release/masarx-release.tar.gz --sha "$GITHUB_SHA"
+
   database:
     needs: [admit, verify-dev-bundle]
     if: >-
@@ -3617,7 +3674,7 @@ jobs:
       - name: Guard configuration
         id: guard
         env:
-          CONFIGURED: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
+          CONFIGURED: ${{ vars.DEV_DEPLOY_TARGET != 'self-hosted' && secrets.SUPABASE_ACCESS_TOKEN != '' && secrets.SUPABASE_DB_PASSWORD != '' && secrets.SUPABASE_JWT_SECRET != '' && vars.SUPABASE_PROJECT_REF != '' }}
         run: &guard-deploy-configuration |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             dev:refs/heads/main) ;;
@@ -3637,12 +3694,14 @@ jobs:
             if [[ "$DEPLOY_ENV" == stg ]]; then
               echo "::error::$GITHUB_JOB is not configured for staging. Check the target marker and required environment settings."
               exit 1
+            elif [[ "${DEV_DEPLOY_TARGET:-}" == self-hosted ]]; then
+              echo "::notice::$GITHUB_JOB skipped: self-hosted DEV target selected"
             elif [[ "$GITHUB_JOB" != database ]]; then
               echo "::notice::$GITHUB_JOB skipped: not configured"
             fi
           fi
       - name: Require database configuration for ingress redaction
-        if: steps.guard.outputs.configured != 'true'
+        if: steps.guard.outputs.configured != 'true' && vars.DEV_DEPLOY_TARGET != 'self-hosted'
         run: |
           echo '::error::Database configuration is required to complete ingress redaction.'
           exit 1
