@@ -894,9 +894,14 @@ BEGIN
        WHERE entry->>'object_kind' <> 'function'
           OR entry->>'privilege' <> 'EXECUTE'
           OR entry->>'column_name' IS NOT NULL
-          OR (entry->>'object_id')::oid NOT IN (
-            'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
-            'public.audit_capture_row_change()'::regprocedure::oid
+          OR NOT EXISTS (
+            SELECT 1
+            FROM pg_proc AS candidate
+            JOIN pg_namespace AS candidate_schema ON candidate_schema.oid = candidate.pronamespace
+            WHERE candidate.oid = (entry->>'object_id')::oid
+              AND candidate_schema.nspname = 'public'
+              AND candidate.proname IN ('ui_rpc_request_is_service_v1', 'audit_capture_row_change')
+              AND pg_get_function_identity_arguments(candidate.oid) = ''
           )
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
