@@ -863,7 +863,7 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   const job = jobs['console-v2'];
   const [guard] = job.steps;
   const checkout = job.steps.find(step => step.uses?.startsWith('actions/checkout@'));
-  const build = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build');
+  const build = job.steps.find(step => step.name === 'Materialize the verified immutable Console V2 build');
   const deploy = job.steps.find(step => step.id === 'deploy');
   const readout = job.steps.find(step => step.run === 'node scripts/deploy/console-v2-dev.mjs readout');
   expect(on).not.toHaveProperty('pull_request');
@@ -872,12 +872,15 @@ test('the main-branch DEV workflow scopes deploy and readout secrets to their st
   expect(job.environment).toBe('dev');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_ACCOUNT_ID');
   expect(job.env).not.toHaveProperty('CLOUDFLARE_API_TOKEN');
+  expect(job.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
   expect(guard.name).toBe('Guard Console V2 DEV configuration');
   expect(guard.if).toBeUndefined();
   expect(guard['continue-on-error']).toBeUndefined();
   expect(guard.run).not.toContain('secrets.');
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(checkout));
   expect(job.steps.indexOf(guard)).toBeLessThan(job.steps.indexOf(build));
+  expect(build.run).toContain('release-build.cjs materialize');
+  expect(JSON.stringify(job)).not.toContain('console-v2-dev.mjs build');
   expect(guard.env).toEqual({
     CONFIGURED: "${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 != '' && vars.CONSOLE_V2_DEV_ORIGIN != '' && "
       + "vars.SUPABASE_PROJECT_REF != '' && secrets.CLOUDFLARE_CONSOLE_V2_API_TOKEN != '' && "
@@ -937,13 +940,11 @@ test.each([
   expect(result.stderr).toBe('');
 });
 
-test('the Next.js Console build binds redirect origins to their own environments', () => {
+test('the Console deploy consumes the immutable prebuilt output', () => {
   const { jobs } = parse(readFileSync(resolve(__dirname, '../../../.github/workflows/deploy.yml'), 'utf8'));
-  const { env } = jobs.console.steps.find(step => step.name === 'Build prebuilt app');
-  expect(env.CONSOLE_V2_LEGACY_REDIRECTS).toBe('${{ vars.CONSOLE_V2_LEGACY_REDIRECTS }}');
-  expect(env.CONSOLE_V2_ORIGIN).toBe(
-    "${{ (inputs.environment == 'stg' && vars.CONSOLE_V2_STG_ORIGIN) || ((inputs.environment || 'dev') == 'dev' && vars.CONSOLE_V2_DEV_ORIGIN) || (inputs.environment == 'prod' && vars.CONSOLE_V2_PROD_ORIGIN) || '' }}",
-  );
+  const materialize = jobs.console.steps.find(step => step.name === 'Materialize the verified immutable Console build');
+  expect(materialize.run).toContain('release-build.cjs materialize');
+  expect(JSON.stringify(jobs.console)).not.toContain('vercel" build');
 });
 
 const dispatcherCredentialDiagnostic =
@@ -1074,10 +1075,15 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(stage.steps[0].run).toBe(jobs.database.steps[0].run);
   expect(stage.env.DEPLOY_TARGET_ENV).toBe(jobs.database.env.DEPLOY_TARGET_ENV);
   expect(stage.env.CONSOLE_V2_STG_ORIGIN).toBe('${{ vars.CONSOLE_V2_STG_ORIGIN }}');
+  expect(stage.env.CLOUDFLARE_WORKER_CONSOLE_V2).toBe('${{ vars.CLOUDFLARE_WORKER_CONSOLE_V2 }}');
+  const materialize = stage.steps.find(step => step.name === 'Materialize the verified immutable Console V2 staging build');
+  expect(materialize.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS }}');
+  expect(materialize.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS).toBe('${{ vars.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS }}');
   expect(stage.env).not.toHaveProperty('CONSOLE_V2_DEV_ORIGIN');
   const devCleanupCommand = 'node scripts/deploy/console-v2-dev.mjs cleanup-dev-fixtures';
-  expect(stage.steps.slice(1, -1)).toEqual(jobs['console-v2'].steps.slice(1, -2)
-    .filter(step => step.run !== devCleanupCommand));
+  expect(stage.steps.some(step => step.name === 'Download the immutable Console V2 staging build outputs')).toBe(true);
+  expect(stage.steps.some(step => step.name === 'Materialize the verified immutable Console V2 staging build')).toBe(true);
+  expect(stage.steps.some(step => step.run === 'node scripts/deploy/console-v2-dev.mjs build')).toBe(false);
   expect(stage.steps.some(step => step.run === devCleanupCommand)).toBe(false);
   expect(JSON.stringify(stage)).not.toMatch(/DEV_SWEEP_(?:JOURNEY_PASSWORDS|DISPATCHER_PASSWORD)/);
   const readout = stage.steps.at(-1);
@@ -1085,11 +1091,20 @@ test('the staging job runs the verified DEV publishing and readout steps with st
   expect(readout.if).toBe(jobs['console-v2'].steps.at(-1).if);
   expect(readout.env).toEqual({
     E2E_CONSOLE_LIVE: '1',
+    EXPECTED_SHA: '${{ inputs.expected_sha }}',
     SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     SUPABASE_DB_PASSWORD: '${{ secrets.SUPABASE_DB_PASSWORD }}',
     SUPABASE_PROJECT_REF: '${{ vars.SUPABASE_PROJECT_REF }}',
   });
   expect(jobs.summary.needs).toContain('console-v2-stg');
+  const releaseBuild = readFileSync(resolve(__dirname, '../../../scripts/deploy/release-build.cjs'), 'utf8');
+  expect(releaseBuild).toContain("if (process.env.DEPLOY_ENV === 'stg')");
+  expect(releaseBuild).toContain("rmSync(join(output, 'fieldops')");
+  expect(releaseBuild).toContain("delete config.vars.FIELDOPS_BASE_PATH");
+  expect(releaseBuild).toContain("map-tile-runtime.invalid");
+  expect(releaseBuild).toContain("trusted-data-runtime.invalid");
+  expect(releaseBuild).toContain('TRUSTED_EXTERNAL_DATA_ORIGINS: process.env.NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS');
+  expect(releaseBuild).toContain('MAP_TILE_ORIGINS: process.env.NEXT_PUBLIC_UI_MAP_TILE_ORIGINS');
 });
 
 test('loads the dispatcher fixture graph with native Node ESM', () => {
@@ -1190,7 +1205,7 @@ test.each(['success', 'wrong page', 'wrong origin', 'wrong identity', 'failed du
       if (scenario === 'failed list') failedListResponse.resolve({ ok: () => false, status: () => 504 });
     },
   }));
-  jest.replaceProperty(process, 'env', { ...process.env, ...env, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
+  jest.replaceProperty(process, 'env', { ...process.env, ...env, CI_EXPECTED_SHA: env.GITHUB_SHA, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
     DEV_SWEEP_JOURNEY_PASSWORDS: randomUUID() });
   const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
   const operations = [];

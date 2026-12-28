@@ -30,7 +30,7 @@ const { exceptions, assess, objectsAt, outOfOrder, orderFloor } = require('./mig
 const { targetBase, targetFile } = require('./target-policy.cjs');
 const { validatePolicy, validateGaps } = require('./file-cost.cjs');
 const { guardPlan } = require('./base-guard.cjs');
-const { changedPaths, select, selectConsoleV2Vitest } = require('./changes.cjs');
+const { changedPaths, select, selectConsoleV2Vitest, selectDatabase } = require('./changes.cjs');
 const { compileRegistry, loadDeploySurfaceRegistry, resolveImpactSelectionForPaths } = require('../ops/ci/deploy-surface-registry');
 const { DEFAULT_CONFIG_PATH, runLint } = require('../tooling/docs-ssot-lint.js');
 const { workflowIgnore, installCommand, checkInstallPolicy, enforceWorkflowInventory } = require('./install-policy.cjs');
@@ -562,7 +562,7 @@ const policyPin = {
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
   // Changing the pin script means reviewing it again and updating this digest in the same critical change.
-  runSha256: 'bda2f720eb5b4fb5e99603f70e6762a1d842dd89a4e670600193fb56bc872d52',
+  runSha256: '47484f8cc5113e84880de8a8a74c9d643aa846062a6cc899a1a58654466b67c8',
   workflow: { permissions: { contents: 'read' }, defaults: { run: { shell: 'bash' } } },
   inheritedEnv: /^(?:BASH_ENV|ENV|BASHOPTS|SHELLOPTS|BASH_FUNC_.*|GIT_.*|LD_.*|PATH|HOME|XDG_CONFIG_HOME|DEFAULT_BRANCH)$/,
 };
@@ -592,9 +592,11 @@ function policyPinAllowance(jobs, event, readWorkflow, file) {
   return peakHostedJobs(jobs, event, readWorkflow) === peakHostedJobs(unpinned, event, readWorkflow) ? 1 : 0;
 }
 
+// The full suite and the promotions and image publication that follow it occupy separate runner waves.
+const peakLimitedWorkflows = ['./.github/workflows/main.yml', './.github/workflows/nightly.yml'];
+
 function checkHostedJobLimit(jobs, event, readWorkflow, file = '') {
-  // The Tier 3 suite and subsequent DEV promotion and image publication occupy separate runner waves.
-  const total = (file === './.github/workflows/nightly.yml' ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
+  const total = (peakLimitedWorkflows.includes(file) ? peakHostedJobs : countHostedJobs)(jobs, event, readWorkflow);
   const pinned = policyPinAllowance(jobs, event, readWorkflow, file);
   const count = total - pinned;
   assert.ok(count <= hostedJobLimit, `${event} can select ${count} hosted CI jobs (limit ${hostedJobLimit})` +
@@ -637,8 +639,9 @@ for (const { job, output, legs } of Object.values(prLayout)) {
   }
 }
 const prAdmission = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'pull_request');
-// unit (1 consolidated PR leg) and ui (2 shards) start at t=0 in parallel with append-only.
-assert.equal(prAdmission.planned, 7);
+// unit (1 consolidated PR leg), ui (2 shards), append-only (1), plus conditional database-build (1)
+// and database-pgtap (6 shards) on supabase/{migrations,functions} PRs.
+assert.equal(prAdmission.planned, 14);
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);
@@ -652,6 +655,7 @@ assert.equal(nightlySchedule.planned, 22);
 assert.deepEqual(nightlySchedule.downstream, []);
 assert.deepEqual(prAdmission.reserve, {
   './.github/workflows/codeql.yml': 2,
+  './.github/workflows/main.yml': 22,
   './.github/workflows/warm-ci-npm-cache.yml': 2,
 });
 assert.throws(() => hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, 'merge_group'),
@@ -676,12 +680,23 @@ for (const [file, { on }] of Object.entries(hostedWorkflows)) {
 }
 
 const ciJobs = hostedWorkflows['./.github/workflows/public-ci.yml'].jobs;
-// Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin.
+// Full CI runs 22 counted jobs plus the policy pin. Pull requests never run the pin (6 light + 7 conditional DB jobs).
 for (const [event, expected, pin] of [
-  ['pull_request', 6, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
+  ['pull_request', 13, 0], ['workflow_call', 22, 1], ['schedule', 22, 1], ['workflow_dispatch', 22, 1],
 ]) {
   assert.equal(policyPinAllowance(ciJobs, event, readHostedWorkflow, policyPin.file), pin, event);
   assert.equal(countHostedJobs(ciJobs, event, readHostedWorkflow) - pin, expected, event);
+}
+for (const file of ['supabase/migrations/20260101000000_test.sql', 'supabase/functions/api-caller/index.ts']) {
+  assert.equal(selectDatabase([file], 'pull_request'), true, file);
+}
+for (const file of ['apps/console/app/page.tsx', 'DELIVERY.md', 'tests/unit/synthetic.test.js', 'supabase/config.toml']) {
+  assert.equal(selectDatabase([file], 'pull_request'), false, file);
+}
+assert.equal(selectDatabase([], 'pull_request'), false);
+assert.equal(selectDatabase(undefined, 'pull_request'), true);
+for (const event of ['push', 'schedule', 'workflow_dispatch', 'workflow_call']) {
+  assert.equal(selectDatabase(['DELIVERY.md'], event), true, event);
 }
 // A leading negated input guard skips its job only in the dispatch case that sets the input.
 const inputToggle = {

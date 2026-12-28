@@ -32,7 +32,8 @@ export async function withVerifiedPreviews(env, origins, output, use, newContext
       const [marker, bypass] = previews[index];
       const context = await newContext();
       contexts.set(origin, context);
-      await readServedSha(origin, marker, env.GITHUB_RUN_ID, env.GITHUB_SHA, async url => {
+      const expectedSha = env.CI_EXPECTED_SHA || env.EXPECTED_SHA || env.GITHUB_SHA;
+      await readServedSha(origin, marker, env.GITHUB_RUN_ID, expectedSha, async url => {
         if (bypass) {
           // Vercel sets the bypass cookie on a redirect. Keep the secret on this first request.
           const response = await context.get(url.href, {

@@ -93,7 +93,7 @@ test('routes the attested candidate archive separately from version publication'
   expect(publish.steps.find(step => step.uses?.startsWith('actions/download-artifact@')).with).toEqual({
     'github-token': '${{ github.token }}',
     'run-id': '${{ steps.candidate.outputs.run }}',
-    name: 'landing-candidate-${{ steps.candidate.outputs.attempt }}',
+    name: 'release-${{ needs.verify.outputs.sha }}',
     path: 'release',
   });
 });

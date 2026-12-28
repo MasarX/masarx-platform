@@ -105,7 +105,7 @@ test('writes a commit-bound record beside every capture and uploads both', () =>
     /image: name \+ '\.png', app, route: new URL\(page\.url\(\)\)\.pathname, state, role: activeRole,\s+locale, theme, viewport, commit,/,
   );
   const { jobs } = parse(readFileSync(resolve(root, '.github/workflows/public-ci.yml'), 'utf8'));
-  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  expect(previewSweepRun().split('\n')[0]).toBe('test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"');
   const upload = jobs.ui.steps.find(step => step.name === 'Upload signed-in preview screenshots');
   expect(upload.with.path.trim().split('\n')).toEqual([
     '${{ runner.temp }}/signed-in-previews/*.png',

@@ -21,6 +21,11 @@ test('refreshes the signed APK on main twice a week within its artifact retentio
   expect(signing.jobs.build.if).toBe("github.ref == 'refs/heads/main'");
   expect(signing.jobs.sign.steps.find(step => step.with?.name?.startsWith('fieldops-android-ci-'))
     .with['retention-days']).toBe(7);
+  expect(signing.jobs.build.steps.find(step => step.id === 'build').run).toContain(':app:bundleRelease');
+  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
+    .toContain('fieldops.aab');
+  expect(signing.jobs.sign.steps.find(step => step.name === 'Verify both signatures and write the receipt').run)
+    .toContain('aab_sha256');
 });
 
 const repository = 'example/fieldops';

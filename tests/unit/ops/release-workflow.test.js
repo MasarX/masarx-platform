@@ -73,10 +73,10 @@ describe('release workflow contract', () => {
     expect(sharedGate).toContain('commits/$sha/check-runs?check_name=ci-gate&filter=all');
     expect(publish.needs).toBe('verify');
     expect(publish.env.RELEASE_SHA).toBe('${{ needs.verify.outputs.sha }}');
-    expect(candidate.run).toContain('actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA');
+    expect(candidate.run).toContain('actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA');
   });
 
-  test('pins GitHub-owned actions and verifies the staging attestation before publishing', () => {
+  test('pins GitHub-owned actions and verifies the main-train attestation before publishing', () => {
     const pinnedJobs = [
       ['.github/workflows/release-on-tag.yml', [publish]],
       [verifierPath, [verify]],
@@ -92,13 +92,13 @@ describe('release workflow contract', () => {
     const attest = staging.jobs['qualify-landing'].steps.find(step => step.uses?.startsWith('actions/attest-build-provenance@'));
     expect(attest?.with['subject-checksums']).toBe('release/SHA256SUMS');
     const publication = publish.steps.at(-1);
-    expect(archiveVerification.run).toContain('gh attestation verify landing.tar.gz');
+    expect(archiveVerification.run).toContain('gh attestation verify "$subject"');
     expect(archiveVerification.env.ATTESTED_RUNNER_ENVIRONMENT).toBe('github-hosted');
     expect(publication.run).toContain('"$current_sha" != "$RELEASE_SHA"');
-    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/landing.tar.gz release/SHA256SUMS');
+    expect(publication.run).toContain('gh release create "$RELEASE_TAG" release/source.tar.gz release/release-manifest.json release/build-manifest.json release/images-manifest.json release/SHA256SUMS release/builds/*.tar.gz release/builds/fieldops.aab');
     expect(publication.run).toContain('--verify-tag');
     expect(publish.steps.map(step => step.id || step.name)).toEqual([
-      'Check out release-note sources at the verified commit', 'candidate', 'Download the archive from that staging attempt', 'archive', 'Publish GitHub release',
+      'Check out release-note sources at the verified commit', 'candidate', 'Download the immutable artifact from that main train', 'archive', 'Publish GitHub release',
     ]);
   });
 
@@ -307,31 +307,36 @@ describe('Landing archive promotion and rollback', () => {
   test.each([
     ['exact successful attempt', [run], true],
     ['exact successful dispatch', [{ ...run, event: 'workflow_dispatch' }], true],
-    ['older run after unrelated newer runs', [run, { ...run, run_number: 11, head_sha: 'b'.repeat(40) },
-      { ...run, run_number: 12, head_branch: 'v2.0.0-rc.1' }, { ...run, run_number: 13, head_repository: { id: 2 } }], true],
-    ['newer failed run for the same candidate SHA', [run, { ...run, run_number: 11, conclusion: 'failure' }], false],
-    ['newer pending run for the same candidate SHA', [run, { ...run, run_number: 11, status: 'in_progress' }], false],
-    ['missing staging run', [], false],
+    ['older run after unrelated newer runs', [run, { ...run, run_number: 11, head_sha: 'b'.repeat(40) }], true],
+    ['newer failed run for the same commit SHA', [run, { ...run, run_number: 11, conclusion: 'failure' }], false],
+    ['newer pending run for the same commit SHA', [run, { ...run, run_number: 11, status: 'in_progress' }], false],
+    ['missing main train run', [], false],
     ['wrong SHA', [{ ...run, head_sha: 'b'.repeat(40) }], false],
-    ['malformed candidate tag', [{ ...run, head_branch: `${tag}-rc.02` }], false],
     ['missing attempt number', [{ ...run, run_attempt: null }], false],
-  ])('selects a staging run only with eligible evidence: %s', (_label, runs, accepted) => {
+  ])('selects a main train run only with eligible evidence: %s', (_label, runs, accepted) => {
     const result = shell(`
       gh() {
-        test "$*" = "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/workflows/deploy-stg.yml/runs?head_sha=$RELEASE_SHA&per_page=100"
+        test "$*" = "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs?head_sha=$RELEASE_SHA&per_page=100"
         printf '%s' "$RUNS"
       }
       ${candidate.run}`,
     { RUNS: JSON.stringify(runs.map(row => ({ workflow_runs: [row] }))) });
     expect(result.status).toBe(accepted ? 0 : 1);
     const output = path.join(directory, 'github-output');
-    if (accepted) expect(fs.readFileSync(output, 'utf8')).toBe(`run=10\nattempt=2\ntag=${candidateTag}\n`);
+    if (accepted) expect(fs.readFileSync(output, 'utf8')).toBe('run=10\nattempt=2\n');
     else expect(fs.existsSync(output)).toBe(false);
   });
 
   const attestation = `
     gh() {
-      test "$*" = "attestation verify landing.tar.gz --repo $REPO --signer-workflow $REPO/.github/workflows/deploy-stg.yml --signer-digest $RELEASE_SHA --source-digest $RELEASE_SHA --source-ref refs/tags/$CANDIDATE_TAG --format json" || return 2
+      test "$1 $2" = "attestation verify" || return 2
+      case "$3" in
+        source.tar.gz|release-manifest.json|build-manifest.json|images-manifest.json|builds/*.tar.gz|builds/fieldops.aab) ;;
+        *) return 2 ;;
+      esac
+      test "$4 $5" = "--repo $REPO" || return 2
+      test "$6 $7" = "--signer-workflow $REPO/.github/workflows/main.yml" || return 2
+      test "$8 $9" = "--signer-digest $RELEASE_SHA" || return 2
       test "$ATTESTED" = true || return 1
       printf '%s' "$ATTESTATION_RESULTS"
     }
@@ -344,13 +349,42 @@ describe('Landing archive promotion and rollback', () => {
     'release and rollback verification with %s', state => {
       const release = path.join(directory, 'release');
       fs.mkdirSync(release);
-      const archive = Buffer.from('fixture Landing archive bytes');
+      const archive = Buffer.from('fixture source archive bytes');
       const digest = createHash('sha256').update(archive).digest('hex');
+      const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
+      const imageManifestDigest = createHash('sha256').update(imageManifest).digest('hex');
+      const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
+      const mobileAabDigest = createHash('sha256').update(mobileAab).digest('hex');
       if (state !== 'missing archive') {
-        fs.writeFileSync(path.join(release, 'landing.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
+        fs.writeFileSync(path.join(release, 'source.tar.gz'), state === 'changed archive' ? 'changed bytes' : archive);
       }
+      fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
+        schema: 1, commit: sha, artifact: 'source.tar.gz', artifact_sha256: digest,
+        images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
+        build_run_id: 1, build_run_attempt: 2,
+        mobile_aab: { archive: 'builds/fieldops.aab', sha256: mobileAabDigest },
+      }));
+      fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({
+        schema: 1, commit: sha, builds: {},
+      }));
+      fs.mkdirSync(path.join(release, 'builds'));
+      fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
+      fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
+      for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
+        fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
+      }
+      const releaseManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'release-manifest.json'))).digest('hex');
+      const buildManifestDigest = createHash('sha256').update(fs.readFileSync(path.join(release, 'build-manifest.json'))).digest('hex');
       if (state !== 'missing checksum') {
-        fs.writeFileSync(path.join(release, 'SHA256SUMS'), `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  landing.tar.gz\n`);
+        fs.writeFileSync(path.join(release, 'SHA256SUMS'), [
+          `${state === 'changed checksum' ? 'c'.repeat(64) : digest}  source.tar.gz`,
+          `${releaseManifestDigest}  release-manifest.json`,
+          `${buildManifestDigest}  build-manifest.json`,
+          `${imageManifestDigest}  images-manifest.json`,
+          ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
+            `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
+          `${mobileAabDigest}  builds/fieldops.aab`,
+        ].join('\n') + '\n');
       }
       const trustedRunner = 'fixture-hosted';
       const runnerEnvironment = state === 'unexpected signing runner' ? 'fixture-other' : trustedRunner;
@@ -359,7 +393,7 @@ describe('Landing archive promotion and rollback', () => {
         ATTESTED: String(state !== 'invalid attestation'),
         ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate } } }]),
         ATTESTED_RUNNER_ENVIRONMENT: trustedRunner,
-        LANDING_DIGEST: digest,
+        SOURCE_DIGEST: digest,
       };
       const verified = shell(attestation + archiveVerification.run, env);
       expect(verified.status === 0).toBe(state === 'valid');
@@ -369,7 +403,7 @@ describe('Landing archive promotion and rollback', () => {
       expect(restored.status === 0).toBe(state === 'valid');
       if (state === 'valid') {
         expect(fs.readFileSync(path.join(release, 'github-output'), 'utf8')).toBe(`digest=${digest}\n`);
-        expect(fs.readFileSync(path.join(release, 'landing.tar.gz'))).toEqual(archive);
+        expect(fs.readFileSync(path.join(release, 'source.tar.gz'))).toEqual(archive);
       }
     },
   );
@@ -398,28 +432,69 @@ describe('Landing archive promotion and rollback', () => {
   });
 
   test('rollback refuses an archive and checksum that agree with each other but not with the release record', () => {
-    const swapped = 'swapped Landing archive bytes';
+    const swapped = 'swapped source archive bytes';
     const digest = createHash('sha256').update(swapped).digest('hex');
-    fs.writeFileSync(path.join(directory, 'landing.tar.gz'), swapped);
-    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `${digest}  landing.tar.gz\n`);
+    fs.writeFileSync(path.join(directory, 'source.tar.gz'), swapped);
+    fs.writeFileSync(path.join(directory, 'release-manifest.json'), '{}\n');
+    fs.writeFileSync(path.join(directory, 'build-manifest.json'), '{}\n');
+    fs.writeFileSync(path.join(directory, 'images-manifest.json'), '{}\n');
+    fs.mkdirSync(path.join(directory, 'builds'));
+    const subjects = ['console', 'portal', 'console-v2', 'landing', 'edge'];
+    for (const surface of subjects) fs.writeFileSync(path.join(directory, `builds/${surface}.tar.gz`), `${surface} build`);
+    fs.writeFileSync(path.join(directory, 'builds/fieldops.aab'), 'mobile build\n');
+    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), [
+      `${digest}  source.tar.gz`,
+      ...['release-manifest.json', 'build-manifest.json', 'images-manifest.json']
+        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
+      ...subjects.map(surface => `builds/${surface}.tar.gz`)
+        .map(file => `${createHash('sha256').update(fs.readFileSync(path.join(directory, file))).digest('hex')}  ${file}`),
+      `${createHash('sha256').update(fs.readFileSync(path.join(directory, 'builds/fieldops.aab'))).digest('hex')}  builds/fieldops.aab`,
+    ].join('\n') + '\n');
     const docs = fs.readFileSync(path.resolve(__dirname, '../../../DELIVERY.md'), 'utf8');
     const rollback = docs.split('### Landing archive retention and rollback')[1].split('```bash\n')[1].split('```')[0];
     const env = {
       ATTESTED: 'true', ATTESTED_RUNNER_ENVIRONMENT: 'fixture-hosted',
       ATTESTATION_RESULTS: JSON.stringify([{ verificationResult: { signature: { certificate: { runnerEnvironment: 'fixture-hosted' } } } }]),
     };
-    expect(shell(attestation + rollback, { ...env, LANDING_DIGEST: digest }).status).toBe(0);
-    expect(shell(attestation + rollback, { ...env, LANDING_DIGEST: 'e'.repeat(64) }).status).not.toBe(0);
+    expect(shell(attestation + rollback, { ...env, SOURCE_DIGEST: digest }).status).toBe(0);
+    expect(shell(attestation + rollback, { ...env, SOURCE_DIGEST: 'e'.repeat(64) }).status).not.toBe(0);
   });
 
-  test('publishes the verified archive and checksum without changing either asset', () => {
-    const archive = Buffer.from('fixture staging archive');
+  test('publishes the verified archive, manifests, and checksum without changing any asset', () => {
+    const archive = Buffer.from('fixture main train archive');
     const digest = createHash('sha256').update(archive).digest('hex');
-    const checksum = `${digest}  landing.tar.gz\n`;
+    const checksum = `${digest}  source.tar.gz\n`;
     const release = path.join(directory, 'release');
     fs.mkdirSync(release);
-    fs.writeFileSync(path.join(release, 'landing.tar.gz'), archive);
-    fs.writeFileSync(path.join(release, 'SHA256SUMS'), checksum);
+    fs.writeFileSync(path.join(release, 'source.tar.gz'), archive);
+    const imageManifest = Buffer.from('{"console":"sha256:' + '1'.repeat(64) + '"}\n');
+    const mobileAab = Buffer.from('fixture signed FieldOps AAB bytes');
+    fs.mkdirSync(path.join(release, 'builds'));
+    fs.writeFileSync(path.join(release, 'images-manifest.json'), imageManifest);
+    fs.writeFileSync(path.join(release, 'builds/fieldops.aab'), mobileAab);
+    for (const surface of ['console', 'portal', 'console-v2', 'landing', 'edge']) {
+      fs.writeFileSync(path.join(release, `builds/${surface}.tar.gz`), `${surface} build`);
+    }
+    const fullChecksum = [
+      checksum.trim(),
+      `${createHash('sha256').update(imageManifest).digest('hex')}  images-manifest.json`,
+      ...['console', 'portal', 'console-v2', 'landing', 'edge'].map(surface =>
+        `${createHash('sha256').update(fs.readFileSync(path.join(release, `builds/${surface}.tar.gz`))).digest('hex')}  builds/${surface}.tar.gz`),
+      `${createHash('sha256').update(mobileAab).digest('hex')}  builds/fieldops.aab`,
+    ].join('\n') + '\n';
+    fs.writeFileSync(path.join(release, 'release-manifest.json'), JSON.stringify({
+      schema: 1,
+      commit: sha,
+      images: { console: { digest: 'sha256:' + '1'.repeat(64) } },
+      build_run_id: 1,
+      build_run_attempt: 2,
+      mobile_aab: {
+        archive: 'builds/fieldops.aab',
+        sha256: createHash('sha256').update(mobileAab).digest('hex'),
+      },
+    }));
+    fs.writeFileSync(path.join(release, 'build-manifest.json'), JSON.stringify({ schema: 1, commit: sha, builds: {} }));
+    fs.writeFileSync(path.join(release, 'SHA256SUMS'), fullChecksum);
     const publication = shell(`
       node() {
         test "$*" = "scripts/ci-hosted/milestone-release-notes.cjs" || return 2
@@ -433,14 +508,17 @@ describe('Landing archive promotion and rollback', () => {
             test "\${*: -2}" = '--notes-file release/notes.md' || return 2
             grep -Fxq 'Synthetic milestone release notes' release/notes.md || return 2
             mkdir published
-            cp -- "$4" "$5" published/
+            for asset in "\${@:4}"; do
+              [[ "$asset" == --repo ]] && break
+              cp -- "$asset" published/
+            done
             ;;
           *) return 2 ;;
         esac
       }
-      ${publish.steps.at(-1).run}`, { LANDING_DIGEST: digest, STAGING_RUN: '10', STAGING_ATTEMPT: '2' });
+      ${publish.steps.at(-1).run}`, { SOURCE_DIGEST: digest, MAIN_TRAIN_RUN: '10', MAIN_TRAIN_ATTEMPT: '2' });
     expect(publication.status).toBe(0);
-    expect(fs.readFileSync(path.join(directory, 'published/landing.tar.gz'))).toEqual(archive);
-    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(checksum);
+    expect(fs.readFileSync(path.join(directory, 'published/source.tar.gz'))).toEqual(archive);
+    expect(fs.readFileSync(path.join(directory, 'published/SHA256SUMS'), 'utf8')).toBe(fullChecksum);
   });
 });

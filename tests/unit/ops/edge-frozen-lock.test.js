@@ -12,28 +12,16 @@ const root = path.resolve(__dirname, '../../..');
 const script = 'scripts/edge/verify-frozen-lock.cjs';
 const installer = 'scripts/edge/install-pinned-deno.sh';
 
-test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree before using DEV credentials', jobName => {
+test.each(['database', 'database-dry-run'])('%s checks the Edge build before using DEV credentials', jobName => {
   const workflow = yaml.parse(fs.readFileSync(path.join(root, '.github/workflows/deploy.yml'), 'utf8'));
   const job = workflow.jobs[jobName];
-  const stepName = jobName === 'database' ? 'Build Edge bundles for upload' : 'Verify Edge frozen lock';
+  const stepName = jobName === 'database' ? 'Materialize the verified immutable Edge build' : 'Verify Edge frozen lock';
   const build = job.steps.find(step => step.name === stepName);
   const install = job.steps.find(step => step.name === 'Install pinned Deno');
   const before = job.steps.slice(0, job.steps.indexOf(build));
-  const prepare = before.find(step => step.run?.includes('npm run edge:sync-shared'));
   const dev = job.steps.find(step => step.id === 'deploy' || step.id === 'measure');
 
-  expect(build.run).toBe(`node ${script}`);
-  expect(build.env).toBeUndefined();
-  expect(build['continue-on-error']).toBeUndefined();
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(before).toContain(install);
-  expect(install.uses).toBe('./.github/actions/pinned-deno');
-  expect(install.with).toBeUndefined();
-  expect(install.if).toBe(build.if);
-  const installScript = fs.readFileSync(path.join(root, installer), 'utf8');
-  expect(installScript).toMatch(/\/v2\.9\.6\/deno-.*\.zip/);
-  expect(installScript).toContain('sha256sum --check');
-  expect(prepare.run).toContain('npm run edge:sync-shared\nnpm run edge:prepare-resource-import-exceljs');
   expect(job.steps.indexOf(dev)).toBeGreaterThan(job.steps.indexOf(build));
   expect(dev.run).toContain(' link --project-ref ');
   expect(dev.run).toContain(' db push ');
@@ -41,14 +29,36 @@ test.each(['database', 'database-dry-run'])('%s checks the prepared Edge tree be
   expect(prebuildSteps.replace(/\$\{\{ secrets\.[A-Z_]+ != '' \}\}/g, ''))
     .not.toMatch(/\bsecrets\./);
   if (jobName === 'database') {
+    expect(build.run).toBe('node scripts/deploy/release-build.cjs materialize "$RUNNER_TEMP/release-artifact" "$EXPECTED_COMMIT" "$EXPECTED_SOURCE_DIGEST" edge');
+    expect(build.env).toEqual({
+      EXPECTED_COMMIT: '${{ inputs.expected_sha }}',
+      EXPECTED_SOURCE_DIGEST: '${{ inputs.artifact_sha256 }}',
+    });
+    expect(build['continue-on-error']).toBeUndefined();
+    expect(install).toBeUndefined();
+    expect(JSON.stringify(before)).not.toMatch(/npm run edge:sync-shared|npm run edge:prepare-resource-import-exceljs|verify-frozen-lock\.cjs/);
     const probe = before.find(step => step.id === 'guard');
     expect(Object.entries(probe.env)).toEqual([
       ['CONFIGURED', expect.stringMatching(/^\$\{\{ (?:secrets\.[A-Z_]+ != '' && ){3}vars\.[A-Z_]+ != '' \}\}$/)],
     ]);
-    expect(build.if).toBe(prepare.if);
+    const artifactVerify = before.find(step => step.name === 'Verify the release manifest and source digest');
+    expect(artifactVerify).toBeDefined();
+    expect(job.steps.indexOf(artifactVerify)).toBeLessThan(job.steps.indexOf(build));
     expect(dev.if).not.toContain('edge_lock');
     expect(dev.run).toContain(' functions deploy ');
   } else {
+    expect(build.run).toBe(`node ${script}`);
+    expect(build.env).toBeUndefined();
+    expect(build['continue-on-error']).toBeUndefined();
+    expect(before).toContain(install);
+    expect(install.uses).toBe('./.github/actions/pinned-deno');
+    expect(install.with).toBeUndefined();
+    expect(install.if).toBe(build.if);
+    const installScript = fs.readFileSync(path.join(root, installer), 'utf8');
+    expect(installScript).toMatch(/\/v2\.9\.6\/deno-.*\.zip/);
+    expect(installScript).toContain('sha256sum --check');
+    const prepare = before.find(step => step.run?.includes('npm run edge:sync-shared'));
+    expect(prepare.run).toContain('npm run edge:sync-shared\nnpm run edge:prepare-resource-import-exceljs');
     expect(build.if).toBeUndefined();
     expect(dev.if).toBeUndefined();
     expect(JSON.stringify(before)).not.toMatch(/\bsecrets\./);

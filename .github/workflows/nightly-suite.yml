@@ -25,6 +25,8 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/public-ci.yml
+    with:
+      expected_sha: ${{ inputs.expected_sha || github.sha }}
 
   extended-tests:
     name: Extended local browser and Edge tests (${{ matrix.shard }})
@@ -40,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -100,7 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -109,7 +111,7 @@ jobs:
       - name: Require no open high or critical alerts on main
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: node scripts/deploy/check-code-scanning-gate.cjs
 
   nightly-gate:

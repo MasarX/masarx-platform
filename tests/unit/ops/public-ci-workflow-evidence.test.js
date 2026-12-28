@@ -75,7 +75,7 @@ describe('public CI workflow contract', () => {
     });
     try {
       const checkout = steps.find(step => step.uses?.startsWith('actions/checkout@'));
-      expect(checkout.with.ref).toBeUndefined();
+      expect(checkout.with.ref).toBe('${{ inputs.expected_sha || github.sha }}');
       expect(checkout.with['fetch-depth']).toBe(2);
       git(['init', '--quiet']);
       const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'];
@@ -180,12 +180,13 @@ describe('public CI workflow contract', () => {
     expect(unit.outputs.jest_2).toBeUndefined();
     expect(ui.outputs.jest_2).toBe("${{ matrix.shard == 2 && steps.jest_gate.outputs.reports || '' }}");
     const verify = gate.steps.find(step => step.run === 'node scripts/ci-hosted/test-selection-guard.cjs --verify-pr');
-    expect(verify.if).toBe("${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}");
+    expect(verify.if).toBe("${{ !cancelled() && steps.complete_producers.outcome == 'success' && steps.verdict-checkout.outcome == 'success' }}");
     expect(verify['continue-on-error']).toBeUndefined();
     expect(verify.env).toEqual({
       SELECTOR: '${{ toJSON(needs.append-only.outputs) }}',
       UNIT_SHARDS: '${{ toJSON(needs.unit.outputs) }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
   });
 
@@ -206,7 +207,7 @@ describe('public CI workflow contract', () => {
     );
     const selector = { provenance: JSON.stringify(provenance('append-only')), pr_pin_attempt: '1',
       pr_base: provenance('append-only').base_sha, unit: 'true', ui: 'true', console_v2_vitest: 'true', typecheck: 'true' };
-    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
+    const env = { ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: sha, CI_EXPECTED_SHA: sha, GITHUB_EVENT_NAME: 'pull_request', UI_REQUESTED: 'true',
       GATE_PROVENANCE: JSON.stringify(provenance('ci-gate')), SELECTOR: JSON.stringify(selector), UNIT_SHARDS: JSON.stringify(matrix('unit', ['1'])) };
     const reports = path.join(cwd, 'ci-reports');
     const output = path.join(cwd, 'output');
@@ -339,7 +340,7 @@ describe('public CI workflow contract', () => {
     }
     expect(jobs['policy-base'].if).toBe("${{ github.event_name != 'pull_request' && !cancelled() }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
-    expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
+    expect(jobs['ci-gate'].steps[0].run).toContain("full_only_jobs = {'policy-base', ");
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'policy-pin-'));
     const cwd = path.join(root, 'example/project');
@@ -371,7 +372,7 @@ describe('public CI workflow contract', () => {
       git('switch', '-qc', 'topic');
       git('commit', '-q', '--allow-empty', '-m', 'branch under test');
       const tested = git('rev-parse', 'HEAD');
-      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
+      const dispatch = { GITHUB_REF: 'refs/heads/topic', GITHUB_SHA: tested, CI_EXPECTED_SHA: tested, GITHUB_WORKFLOW_SHA: tested,
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/topic' };
 
       expect(run(pinStep, dispatch).status).toBe(0);
@@ -381,7 +382,7 @@ describe('public CI workflow contract', () => {
         [{ DEFAULT_BRANCH: 'bad..name' }, 'Invalid default branch.'],
         [{ DEFAULT_BRANCH: 'absent' }, 'Could not resolve the default branch.'],
         [{ GITHUB_REPOSITORY: 'example/absent' }, 'Could not resolve the default branch.'],
-        [{ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'main' }, 'Invalid policy commit.'],
+        [{ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: 'main', CI_EXPECTED_SHA: 'main' }, 'Invalid policy commit.'],
       ]) {
         const failed = run(pinStep, { ...dispatch, ...extra });
         expect(failed).toMatchObject({ status: 1, stderr: expect.stringContaining('::error::' + error) });
@@ -423,7 +424,7 @@ describe('public CI workflow contract', () => {
       expect(run(evidence, { ...dispatch, GITHUB_JOB: 'append-only' }).stderr).toContain('Invalid evidence base');
       const onMain = { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/heads/main' };
       git('switch', '-q', 'main');
-      const mainRun = { ...onMain, GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
+      const mainRun = { ...onMain, GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced };
       expect(run(pinStep, mainRun).status).toBe(0);
       expect(outputs()).toEqual({ base: advanced });
       expect(run(evidence, { ...mainRun, POLICY_BASE: advanced, GITHUB_JOB: 'ci-gate' }).stderr).toBe('');
@@ -432,7 +433,7 @@ describe('public CI workflow contract', () => {
         .toContain('Wrong default-branch policy pin');
       expect(run(evidence, { ...mainRun, GITHUB_JOB: 'append-only' }).stderr).toContain('Wrong default-branch policy pin');
       expect(run(evidence, { GITHUB_EVENT_NAME: 'pull_request', POLICY_BASE: pinned, GITHUB_JOB: 'unit', GITHUB_REF: 'refs/pull/1/merge',
-        GITHUB_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
+        GITHUB_SHA: advanced, CI_EXPECTED_SHA: advanced, GITHUB_WORKFLOW_SHA: advanced,
         GITHUB_WORKFLOW_REF: 'example/project/.github/workflows/public-ci.yml@refs/pull/1/merge' }).stderr)
         .toContain('Unexpected policy pin');
       git('switch', '-q', 'topic');
@@ -498,10 +499,13 @@ describe('public CI workflow contract', () => {
     const baseCheckout = gate.steps.find(step => step.id === 'verdict-checkout');
     const checkout = gate.steps.find(step => step.id === 'database-checkout');
     expect(gate.permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
-    expect(gate.env.DATABASE_REQUESTED).toBe(fullEvent);
+    expect(gate.env.FULL_CI_REQUESTED).toBe(fullEvent);
+    expect(gate.env.DATABASE_REQUESTED).toBe(
+      "${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}",
+    );
     expect(gate.env.DRAFT_REQUEST).toBe("${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}");
     expect(checkout.if).toBe(databaseCheckoutCondition);
-    expect(checkout.with).toMatchObject({ ref: '${{ github.sha }}', 'persist-credentials': false });
+    expect(checkout.with).toMatchObject({ ref: '${{ inputs.expected_sha || github.sha }}', 'persist-credentials': false });
     expect(checkout.with['sparse-checkout'].split('\n')).toEqual(expect.arrayContaining([
       'supabase/tests/pgtap',
       'tests/integration',
@@ -551,15 +555,17 @@ describe('public CI workflow contract', () => {
       UI_SHARD_COUNT: '${{ needs.ui.outputs.shard_count }}',
       UI_INVENTORY: '${{ needs.unit.outputs.ui_inventory }}',
       UI_SHARDS: '${{ toJSON(needs.ui.outputs) }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     const aggregate = gate.steps.at(-1);
     expect(aggregate.if).toBe("${{ always() && steps.database-inputs.outcome == 'success' }}");
     expect(aggregate['continue-on-error']).toBeUndefined();
     expect(aggregate.env).toEqual({
       DATABASE_INVENTORY_ROOT: 'tested',
-      HOSTED_INTEGRATION_REQUIRED: 'true',
+      HOSTED_INTEGRATION_REQUIRED: '${{ env.FULL_CI_REQUESTED }}',
       BUILD_RESULT: "${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}",
       PGTAP_RESULT: '${{ needs.database-pgtap.result }}',
+      ALLOW_REUSED_DATABASE_ATTEMPT: "${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}",
     });
     expect(aggregate.run).toBe('node scripts/ci-hosted/database-result.cjs');
   });
@@ -608,7 +614,7 @@ describe('public CI workflow contract', () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-context-'));
     const output = path.join(cwd, 'output');
     const env = {
-      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), JEST_SHARD: '1/2',
+      ...process.env, GITHUB_RUN_ID: '1', GITHUB_SHA: 'a'.repeat(40), CI_EXPECTED_SHA: key === 'GITHUB_SHA' ? value : 'a'.repeat(40), JEST_SHARD: '1/2',
       UI_REQUESTED: 'true', GITHUB_OUTPUT: output, [key]: value,
     };
     const context = { run: env.GITHUB_RUN_ID, sha: env.GITHUB_SHA };

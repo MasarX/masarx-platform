@@ -4,6 +4,11 @@ name: ci
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
+    inputs:
+      expected_sha:
+        description: Commit SHA to test when called by the nightly suite
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       suites:
@@ -51,6 +56,7 @@ env:
   LANDING_CONTACT_ENDPOINT: /__landing-contact
   LANDING_TENANT_SIGNUP_ENDPOINT: /__tenant-signup
   LANDING_ENABLE_INTAKE_MOCKS: '1'
+  CI_EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
 
 jobs:
   policy-base:
@@ -72,7 +78,7 @@ jobs:
           target_ref="refs/heads/$DEFAULT_BRANCH"
           git check-ref-format "$target_ref" || fail 'Invalid default branch.'
           if [[ "$GITHUB_REF" == "$target_ref" ]]; then
-            base="$GITHUB_SHA"
+            base="$CI_EXPECTED_SHA"
           else
             # Branch dispatch tests the branch but the default branch owns policy.
             target=$(timeout 30 git ls-remote --exit-code --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$target_ref") ||
@@ -85,8 +91,11 @@ jobs:
 
   database-build:
     name: From-zero database build
-    needs: [policy-base]
-    if: ${{ github.event_name != 'pull_request' && !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() }}
+    needs: [policy-base, append-only]
+    if: >-
+      ${{ !inputs.reuse_database_replay && inputs.suites != 'pgtap' && !cancelled() &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}
     env:
       LOAD_PERFORMANCE_REQUESTED: &full_ci ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
@@ -99,6 +108,7 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &gate_context
@@ -113,7 +123,7 @@ jobs:
           node - <<'NODE'
           const { appendFileSync } = require('node:fs');
           const { execFileSync } = require('node:child_process');
-          const { GITHUB_REPOSITORY: repo, GITHUB_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
+          const { GITHUB_REPOSITORY: repo, GITHUB_SHA: github_sha, CI_EXPECTED_SHA: tested_sha, GITHUB_WORKFLOW_REF: workflow,
             GITHUB_WORKFLOW_SHA: workflow_sha, GITHUB_RUN_ID: run_id, GITHUB_RUN_ATTEMPT: attempt,
             GITHUB_JOB: job, GITHUB_EVENT_NAME: event, GITHUB_REF: ref, DEFAULT_BRANCH, PR_HEAD, POLICY_BASE } = process.env;
           const leg = process.env.RUNNER_LEG || (process.env.PGTAP_SHARD || '').split('/')[0];
@@ -122,11 +132,12 @@ jobs:
           const pr = event === 'pull_request';
           const gate = job === 'ci-gate';
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8', timeout: 30000 }).trim();
-          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(tested_sha) || workflow_sha !== tested_sha ||
+          if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(github_sha) || !sha.test(tested_sha) || !sha.test(workflow_sha) ||
               !workflow?.startsWith(repo + '/.github/workflows/') || !workflow.endsWith('@' + ref) ||
               !id.test(run_id) || !id.test(attempt) || !job || (leg && !id.test(leg))) {
             throw new Error('Invalid evidence context');
           }
+          if (pr && (workflow_sha !== github_sha || tested_sha !== github_sha)) throw new Error('Wrong pull request evidence SHA');
           if (!gate && git('rev-parse', 'HEAD') !== tested_sha) throw new Error('Wrong tested checkout');
           const remote = process.env.GITHUB_SERVER_URL + '/' + repo;
           const objects = process.env.RUNNER_TEMP + '/parents.git';
@@ -161,7 +172,9 @@ jobs:
           }
           if (!sha.test(base_sha)) throw new Error('Invalid evidence base');
           // A verdict-only rerun consumes the original measurements. Never relabel a later producer.
-          const run_attempt = gate && pr ? '1' : attempt;
+          // Database evidence is produced on every affected PR rerun. Keep verdict-only
+          // reruns on the original attempt, but bind database reruns to this attempt.
+          const run_attempt = gate && pr && process.env.DATABASE_REQUESTED !== 'true' ? '1' : attempt;
           const context = { schema: 1, repo, base_sha, head_sha: pr ? PR_HEAD : tested_sha, tested_sha,
             workflow, workflow_sha, run_id, run_attempt, producer_job: job, leg };
           appendFileSync(process.env.GITHUB_OUTPUT, 'base=' + base_sha + '\nprovenance=' + JSON.stringify(context) + '\n');
@@ -298,12 +311,16 @@ jobs:
 
   database-pgtap:
     name: Database pgTAP (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [database-replay-build, policy-base]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.database-replay-build.result != 'failure' }}
+    needs: [database-replay-build, policy-base, append-only]
+    if: >-
+      ${{ !cancelled() && needs.database-replay-build.result != 'failure' &&
+      (github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 1 || 6 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     outputs:
@@ -322,8 +339,9 @@ jobs:
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 2
       - *gate_context
       - *timing_begin
       - name: Detect subject
@@ -430,11 +448,13 @@ jobs:
       ui: ${{ steps.changes.outputs.ui }}
       console_v2_vitest: ${{ steps.changes.outputs.console_v2_vitest }}
       console_v2_visual: ${{ steps.changes.outputs.console_v2_visual }}
+      database: ${{ steps.changes.outputs.database }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - &verify_pr_workflow_checkout
@@ -505,7 +525,15 @@ jobs:
           gates=$(node "$selector_dir/changes.cjs" "$base")
           # A base selector without the visual gate (before #683) runs the visual check.
           grep -q '^console_v2_visual=' <<< "$gates" || gates+=$'\nconsole_v2_visual=true'
-          for gate in unit ui typecheck console_v2_vitest console_v2_visual; do
+          # A base selector before conditional PR DB verification checks supabase/migrations and supabase/functions.
+          if ! grep -q '^database=' <<< "$gates"; then
+            if [[ -n "$(git diff --no-renames --name-only "$base" HEAD -- supabase/migrations supabase/functions)" ]]; then
+              gates+=$'\ndatabase=true'
+            else
+              gates+=$'\ndatabase=false'
+            fi
+          fi
+          for gate in unit ui typecheck console_v2_vitest console_v2_visual database; do
             [[ "$(grep -c "^$gate=" <<< "$gates")" == 1 ]]
             grep -Ex "$gate=(true|false)" <<< "$gates" >> "$GITHUB_OUTPUT"
           done
@@ -543,7 +571,7 @@ jobs:
         run: |
           if ! git diff --quiet "$BASE" HEAD -- scripts/ci-hosted/{changes,workspace-tia}.cjs; then
             proposal=$(node scripts/ci-hosted/changes.cjs "$BASE")
-            for key in unit ui typecheck console_v2_vitest console_v2_visual; do
+            for key in unit ui typecheck console_v2_vitest console_v2_visual database; do
               [[ "$(grep -c "^$key=" <<< "$proposal")" == 1 ]]
               value=$(grep -Ex "$key=(true|false)" <<< "$proposal")
               if [[ "$value" == "$key=false" && "$(jq -r --arg key "$key" '.[$key]' <<< "$PROTECTED")" != false ]]; then
@@ -621,6 +649,7 @@ jobs:
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
@@ -679,10 +708,10 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
             LOCAL_GATE_BASE_SHA="$SELF_GATE_BASE"
-          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' || "$GITHUB_EVENT_NAME" == 'workflow_call' || "$GITHUB_EVENT_NAME" == 'push' ]]; then
             git fetch --no-tags --filter=blob:none origin "$DEFAULT_BRANCH"
             if [[ "$(git rev-parse --is-shallow-repository)" == 'true' ]]; then
-              git fetch --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+              git fetch --no-tags --filter=blob:none --unshallow origin "$CI_EXPECTED_SHA"
             fi
             LOCAL_GATE_BASE_SHA=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
           fi
@@ -940,6 +969,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 2
       - *verify_pr_workflow_checkout
@@ -1102,7 +1132,7 @@ jobs:
         env:
           FORCE_COLOR: '0'
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"
           for locale in en ar; do
             echo "Preview sweep locale: $locale"
             SWEEP_LOCALE="$locale" node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
@@ -1139,7 +1169,7 @@ jobs:
           SWEEP_CONSOLE_JOURNEYS: '1'
           FORCE_COLOR: '0'
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$CI_EXPECTED_SHA"
           node scripts/ci-hosted/playwright-terminal.cjs -c scripts/ci-hosted/preview-sweep.config.cjs 2>&1 |
             sed -u -nE \
               -e '/^Running [0-9]+ tests? using [0-9]+ worker/p' \
@@ -1183,6 +1213,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1247,6 +1278,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1301,6 +1333,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1422,6 +1455,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1462,6 +1496,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
+          ref: ${{ inputs.expected_sha || github.sha }}
           persist-credentials: false
           fetch-depth: 1
       - *timing_begin
@@ -1503,13 +1538,15 @@ jobs:
       contents: read
       pull-requests: read
     env:
-      DATABASE_REQUESTED: *full_ci
+      FULL_CI_REQUESTED: *full_ci
+      DATABASE_REQUESTED: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.append-only.result == 'success' && needs.append-only.outputs.database == 'true') }}
       DATABASE_PRESENT: ${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}
       DRAFT_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       UI_REQUESTED: ${{ needs.append-only.result != 'success' || needs.append-only.outputs.ui != 'false' }}
       VERDICT_BASE: ${{ needs.append-only.outputs.pr_base }}
     steps:
       - name: Require the complete producer set
+        id: complete_producers
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           PGTAP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'pgtap' }}
@@ -1522,12 +1559,16 @@ jobs:
           import json, os, sys, time
           started = time.monotonic()
           needs = json.loads(os.environ['NEEDS_JSON'])
-          full_jobs = {'policy-base', 'database-build', 'database-replay-build', 'database-pgtap', 'build-console',
-                       'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          database_jobs = {'database-build', 'database-pgtap'}
+          full_only_jobs = {'policy-base', 'database-replay-build', 'build-console',
+                            'build-portal-landing', 'e2e', 'signed-in-browser', 'fieldops-android-detox'}
+          full_jobs = full_only_jobs | database_jobs
           expected = full_jobs | {'append-only', 'unit', 'ui', 'console-v2-visual', 'visual-baselines'}
           draft = os.environ['DRAFT_REQUEST'] == 'true'
           pgtap_only = os.environ['PGTAP_ONLY'] == 'true'
           pgtap_jobs = {'policy-base', 'database-replay-build', 'database-pgtap'}
+          full_ci_requested = os.environ.get('FULL_CI_REQUESTED', os.environ['DATABASE_REQUESTED']) == 'true'
+          database_requested = os.environ['DATABASE_REQUESTED'] == 'true'
           inactive_build = ('database-build' if os.environ['DATABASE_REPLAY_REQUESTED'] == 'true'
                             else 'database-replay-build')
           if draft:
@@ -1546,7 +1587,7 @@ jobs:
           for name in sorted(expected):
               result = needs.get(name, {}).get('result', 'missing')
               allowed = {'success'}
-              if draft or (name in full_jobs and os.environ['DATABASE_REQUESTED'] != 'true'):
+              if draft or (name in full_only_jobs and not full_ci_requested) or (name in database_jobs and not database_requested):
                   allowed = {'skipped'}
               elif pgtap_only and name not in pgtap_jobs:
                   allowed = {'skipped'}
@@ -1607,9 +1648,10 @@ jobs:
           UI_SHARD_COUNT: ${{ needs.ui.outputs.shard_count }}
           UI_INVENTORY: ${{ needs.unit.outputs.ui_inventory }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+          ALLOW_REUSED_DATABASE_ATTEMPT: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
         run: |
           node - <<'NODE'
-          const { GITHUB_RUN_ID: run, GITHUB_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
+          const { GITHUB_RUN_ID: run, CI_EXPECTED_SHA: sha, UI_SHARD_COUNT, UI_INVENTORY, UI_SHARDS } = process.env;
           if (!/^[1-9]\d*$/.test(run) || !/^[a-f0-9]{40}$/.test(sha)) {
             throw new Error('Invalid Ui Jest run ID or checkout SHA');
           }
@@ -1626,7 +1668,13 @@ jobs:
             if (!validAttempt(latestAttempt) || BigInt(expectedAttempt) > BigInt(latestAttempt) ||
                 BigInt(actualAttempt) > BigInt(latestAttempt)) return false;
             if (String(actualAttempt) === String(expectedAttempt)) return true;
-            return BigInt(actualAttempt) > BigInt(expectedAttempt);
+            // Re-run failed jobs may reuse successful attempt-1 selector/unit/UI
+            // evidence. Database producers remain bound to the current attempt.
+            const reusable = process.env.GITHUB_EVENT_NAME === 'pull_request'
+              && process.env.DATABASE_REQUESTED === 'true'
+              && BigInt(actualAttempt) < BigInt(expectedAttempt)
+              && ['append-only', 'unit', 'ui'].includes(actualRest.producer_job);
+            return reusable || BigInt(actualAttempt) > BigInt(expectedAttempt);
           };
           const context = JSON.parse(process.env.GATE_PROVENANCE);
           const keys = (value, expected) => value && isDeepStrictEqual(Object.keys(value).sort(), expected);
@@ -1738,16 +1786,24 @@ jobs:
         run: |
           result=$(cd "$RUNNER_TEMP/parents.git" && node "$GITHUB_WORKSPACE/scripts/ci-hosted/changes.cjs" "$VERDICT_BASE")
           grep -q '^console_v2_visual=' <<< "$result" || result+=$'\nconsole_v2_visual=true'
-          for key in unit ui typecheck console_v2_vitest console_v2_visual; do
+          if ! grep -q '^database=' <<< "$result"; then
+            if [[ -n "$(git -C "$RUNNER_TEMP/parents.git" diff --no-renames --name-only "$VERDICT_BASE" HEAD -- supabase/migrations supabase/functions)" ]]; then
+              result+=$'\ndatabase=true'
+            else
+              result+=$'\ndatabase=false'
+            fi
+          fi
+          for key in unit ui typecheck console_v2_vitest console_v2_visual database; do
             expected=$(grep -Ex "$key=(true|false)" <<< "$result")
             [[ "$expected" == "$key=$(jq -r --arg key "$key" '.[$key]' <<< "$SELECTOR")" ]] || { echo "::error::Incorrect $key selection"; exit 1; }
           done
       - name: Verify logical partitions using the pinned base
-        if: ${{ !cancelled() && steps.verdict-checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.complete_producers.outcome == 'success' && steps.verdict-checkout.outcome == 'success' }}
         env:
           SELECTOR: ${{ toJSON(needs.append-only.outputs) }}
           UNIT_SHARDS: ${{ toJSON(needs.unit.outputs) }}
           UI_SHARDS: ${{ toJSON(needs.ui.outputs) }}
+          ALLOW_REUSED_DATABASE_ATTEMPT: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
         run: node scripts/ci-hosted/test-selection-guard.cjs --verify-pr
       - name: Check out trusted database policy and evaluator
         id: database-policy
@@ -1768,7 +1824,7 @@ jobs:
         if: ${{ always() && env.DATABASE_REQUESTED == 'true' && steps.database-policy.outcome == 'success' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.expected_sha || github.sha }}
           path: tested
           persist-credentials: false
           sparse-checkout: |
@@ -1783,7 +1839,7 @@ jobs:
           BUILD_ID: ${{ needs.database-build.outputs.summary_id || needs.database-replay-build.outputs.summary_id }}
           SHARD_IDS: ${{ toJSON(needs.database-pgtap.outputs) }}
         run: |
-          [[ "$(git rev-parse HEAD)" == "$POLICY_SHA" && "$(git -C tested rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$POLICY_SHA" && "$(git -C tested rev-parse HEAD)" == "$CI_EXPECTED_SHA" ]]
           [[ -s scripts/ci-hosted/database-result.cjs && ! -L scripts/ci-hosted/database-result.cjs ]]
           present=false
           migrations=$(git -C tested ls-tree HEAD -- supabase/migrations)
@@ -1832,7 +1888,8 @@ jobs:
         if: *database_checked_out
         env:
           DATABASE_INVENTORY_ROOT: tested
-          HOSTED_INTEGRATION_REQUIRED: 'true'
+          HOSTED_INTEGRATION_REQUIRED: ${{ env.FULL_CI_REQUESTED }}
           BUILD_RESULT: ${{ env.DATABASE_REPLAY_REQUESTED == 'true' && needs.database-replay-build.result || needs.database-build.result }}
           PGTAP_RESULT: ${{ needs.database-pgtap.result }}
+          ALLOW_REUSED_DATABASE_ATTEMPT: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 }}
         run: node scripts/ci-hosted/database-result.cjs

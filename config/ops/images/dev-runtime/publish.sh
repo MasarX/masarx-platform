@@ -67,8 +67,10 @@ verify_edge_images() {
 protected_nightly() {
   [[ ${GITHUB_REPOSITORY:-} == MasarX/masarx-platform &&
      ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
-     ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/nightly.yml@$GITHUB_REF" &&
-     ( ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ]]
+     ( ( ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/nightly.yml@$GITHUB_REF" &&
+         ( ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ) ||
+       ( ${GITHUB_WORKFLOW_REF:-} == "$GITHUB_REPOSITORY/.github/workflows/main.yml@$GITHUB_REF" &&
+         ( ${GITHUB_EVENT_NAME:-} == push || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) ) ) ]]
 }
 
 buildkit_cache_args() {
@@ -84,7 +86,7 @@ buildkit_cache_args() {
 
 main() {
 dir=${RUNNER_TEMP:?}/dev-container-images
-sha=${GITHUB_SHA:?}
+sha=${EXPECTED_SHA:-${GITHUB_SHA:?}}
 registry=ghcr.io/masarx
 builder=masarx-dev-runtime-builder
 products=(console console-v2 portal landing migrate)

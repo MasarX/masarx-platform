@@ -6,6 +6,12 @@ const { join } = require('node:path');
 const { decodeJwtPayload } = require('../utils/jwt');
 
 const candidate = /^refs\/tags\/v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.[1-9]\d*$/;
+const shaPattern = /^[a-f0-9]{40}$/;
+const continuousMain = env => env.DEPLOY_CONTINUOUS_STG === 'true' && env.GITHUB_REF === 'refs/heads/main';
+const manualMainDispatch = env => env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+  && env.GITHUB_REF === 'refs/heads/main'
+  && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/deploy-stg.yml@refs/heads/main`
+  && shaPattern.test(env.EXPECTED_SHA ?? '');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const task = 'staging-database-cleanup';
 const cleaned = 'Staging database cleanup verified';
@@ -25,9 +31,15 @@ async function jsonRequest(request, url, token, options, provider) {
 
 async function stagingTarget(env, { bind = false, request = fetch } = {}) {
   const ref = env.SUPABASE_PROJECT_REF;
-  if (env.GITHUB_ACTIONS !== 'true' || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_RUN_ATTEMPT !== '1' ||
-      env.DEPLOY_TARGET_ENV !== 'stg' || !candidate.test(env.GITHUB_REF ?? '') ||
-      env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/deploy-stg.yml@' + env.GITHUB_REF ||
+  const candidateContext = candidate.test(env.GITHUB_REF ?? '');
+  const continuousContext = continuousMain(env)
+    && env.GITHUB_WORKFLOW_REF === `${env.GITHUB_REPOSITORY}/.github/workflows/main.yml@refs/heads/main`;
+  const manualContext = manualMainDispatch(env);
+  const supportedEvent = env.GITHUB_EVENT_NAME === 'push' || env.GITHUB_EVENT_NAME === 'workflow_dispatch';
+  if (env.GITHUB_ACTIONS !== 'true' || !supportedEvent || env.GITHUB_RUN_ATTEMPT !== '1' ||
+      env.DEPLOY_TARGET_ENV !== 'stg' ||
+      (!candidateContext && !continuousContext && !manualContext) ||
+      (candidateContext && env.GITHUB_WORKFLOW_REF !== env.GITHUB_REPOSITORY + '/.github/workflows/deploy-stg.yml@' + env.GITHUB_REF) ||
       !/^[a-z]{20}$/.test(ref ?? '') || !env.SUPABASE_ACCESS_TOKEN ||
       env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, '') !== 'https://' + ref + '.supabase.co') {
     throw new Error('Staging database configuration or candidate context could not be verified.');
@@ -99,8 +111,9 @@ async function emptyCandidateStorage(management, ref, request = fetch) {
 }
 
 function cleanupRecord(env, binding, request = fetch) {
+  const targetSha = (env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.EXPECTED_SHA) || env.GITHUB_SHA;
   if (!env.GH_TOKEN || !/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY ?? '') ||
-      !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '')) {
+      !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID ?? '') || !shaPattern.test(targetSha ?? '')) {
     throw new Error('Staging cleanup record configuration is invalid.');
   }
   const records = '/deployments';
@@ -123,7 +136,7 @@ function cleanupRecord(env, binding, request = fetch) {
   async function current() {
     const id = requireId(Number(env.STG_CLEANUP_ID));
     const entry = await api(records + '/' + id);
-    if (entry?.id !== id || entry.task !== task || entry.environment !== 'stg' || entry.sha !== env.GITHUB_SHA ||
+    if (entry?.id !== id || entry.task !== task || entry.environment !== 'stg' || entry.sha !== targetSha ||
         entry.payload?.binding !== expected.binding || entry.payload?.run !== expected.run) {
       throw new Error('Staging cleanup record does not match this candidate and database.');
     }
@@ -152,7 +165,7 @@ function cleanupRecord(env, binding, request = fetch) {
         }
       }
       const created = await api(records, {
-        task, environment: 'stg', ref: env.GITHUB_SHA, payload: expected, transient_environment: true,
+        task, environment: 'stg', ref: targetSha, payload: expected, transient_environment: true,
         production_environment: false, auto_merge: false, required_contexts: [],
       });
       return requireId(created?.id);

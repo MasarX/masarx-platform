@@ -1771,6 +1771,20 @@
         "LANDING_TURNSTILE_SITE_KEY"
       ],
       "allowed_var_keys_by_stage": {
+        "dev": [
+          "CLOUDFLARE_PAGES_PROJECT_LANDING",
+          "LANDING_TURNSTILE_SITE_KEY",
+          "LANDING_SITE_URL",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+        ],
+        "stg": [
+          "CLOUDFLARE_PAGES_PROJECT_LANDING",
+          "LANDING_TURNSTILE_SITE_KEY",
+          "LANDING_SITE_URL",
+          "NEXT_PUBLIC_SUPABASE_URL",
+          "NEXT_PUBLIC_SUPABASE_ANON_KEY"
+        ],
         "prod": []
       },
       "preview": {
@@ -1901,7 +1915,9 @@
       "allowed_var_keys": [
         "NEXT_PUBLIC_SUPABASE_URL",
         "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-        "CORS_ALLOW_ORIGIN"
+        "CORS_ALLOW_ORIGIN",
+        "NEXT_PUBLIC_UI_MAP_TILE_ORIGINS",
+        "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS"
       ],
       "allowed_var_keys_by_stage": {
         "dev": [
@@ -1909,7 +1925,9 @@
           "NEXT_PUBLIC_SUPABASE_ANON_KEY",
           "CORS_ALLOW_ORIGIN",
           "CLOUDFLARE_WORKER_CONSOLE_V2",
-          "CONSOLE_V2_DEV_ORIGIN"
+          "CONSOLE_V2_DEV_ORIGIN",
+          "NEXT_PUBLIC_UI_MAP_TILE_ORIGINS",
+          "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS"
         ],
         "stg": [
           "NEXT_PUBLIC_SUPABASE_URL",
@@ -1917,7 +1935,9 @@
           "CORS_ALLOW_ORIGIN",
           "CLOUDFLARE_WORKER_CONSOLE_V2",
           "CONSOLE_V2_STG_ORIGIN",
-          "CONSOLE_V2_LEGACY_REDIRECTS"
+          "CONSOLE_V2_LEGACY_REDIRECTS",
+          "NEXT_PUBLIC_UI_MAP_TILE_ORIGINS",
+          "NEXT_PUBLIC_UI_TRUSTED_EXTERNAL_DATA_ORIGINS"
         ],
         "prod": [
           "CONSOLE_V2_PROD_ORIGIN"
