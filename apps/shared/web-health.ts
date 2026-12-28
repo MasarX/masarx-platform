@@ -1,5 +1,19 @@
 export type WebHealthService = "console" | "portal";
 
+export interface WebHealthEnv {
+  NEXT_PUBLIC_SUPABASE_URL?: string;
+  NEXT_PUBLIC_SUPABASE_ANON_KEY?: string;
+}
+
+function readPublicWebHealthEnv(): WebHealthEnv {
+  // Literal process.env.NEXT_PUBLIC_* reads allow Next.js build-time inlining,
+  // matching packages/config/src/index.ts.
+  return {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  };
+}
+
 function isValidSupabaseOrigin(raw: string | undefined): boolean {
   const value = String(raw ?? "").trim();
   if (!value) return false;
@@ -15,19 +29,19 @@ function isValidSupabaseOrigin(raw: string | undefined): boolean {
   }
 }
 
-export function isWebSurfaceReady(
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  const anonKey = String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim();
+export function isWebSurfaceReady(env?: WebHealthEnv): boolean {
+  const resolved = env ?? readPublicWebHealthEnv();
+  const anonKey = String(resolved.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim();
   return (
-    isValidSupabaseOrigin(env.NEXT_PUBLIC_SUPABASE_URL) && anonKey.length > 0
+    isValidSupabaseOrigin(resolved.NEXT_PUBLIC_SUPABASE_URL) &&
+    anonKey.length > 0
   );
 }
 
 export function buildWebHealthResponse(
   service: WebHealthService,
   method: "GET" | "HEAD" = "GET",
-  env: Record<string, string | undefined> = process.env,
+  env?: WebHealthEnv,
 ): Response {
   const ready = isWebSurfaceReady(env);
   return new Response(

@@ -1,7 +1,9 @@
 const { spawnSync } = require('node:child_process');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
 const { cloudflareApi } = require('../../../config/ci/managed-hosting.json');
 const { buildStaticSecurityHeaders } = require('../../../apps/shared/security-headers');
 const { buildWebHealthResponse } = require('../../../apps/shared/web-health.ts');
@@ -10,6 +12,7 @@ const portalHealthRoute = require('../../../apps/portal/app/healthz/route.ts');
 const { buildHeaders } = require('../../../scripts/frontend/build-landing.js');
 const {
   restorePagesDeployment,
+  restoreVercelAlias,
   verifyAndRollback,
 } = require('../../../scripts/deploy/post-deploy-verify.cjs');
 
@@ -61,6 +64,33 @@ describe('Web and worker /healthz readiness endpoints', () => {
       if (prevKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
       else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = prevKey;
     }
+  });
+
+  test('web-health.ts supports Next.js build-time literal process.env.NEXT_PUBLIC_* inlining with runtime process.env cleared', async () => {
+    const source = readFileSync(join(root, 'apps/shared/web-health.ts'), 'utf8');
+    expect(source).toContain('process.env.NEXT_PUBLIC_SUPABASE_URL');
+    expect(source).toContain('process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY');
+
+    // Simulate Next.js DefinePlugin replacing only literal process.env.NEXT_PUBLIC_* expressions.
+    const inlined = source
+      .replaceAll('process.env.NEXT_PUBLIC_SUPABASE_URL', JSON.stringify(validEnv.NEXT_PUBLIC_SUPABASE_URL))
+      .replaceAll('process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY', JSON.stringify(validEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY));
+    const { outputText } = ts.transpileModule(inlined, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+
+    const sandboxModule = { exports: {} };
+    vm.runInNewContext(outputText, {
+      module: sandboxModule,
+      exports: sandboxModule.exports,
+      Response,
+      URL,
+      process: { env: {} }, // Runtime process.env cleared
+    });
+
+    const res = sandboxModule.exports.buildWebHealthResponse('console', 'GET');
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true, service: 'console' });
   });
 
   test.each([
@@ -138,14 +168,18 @@ describe('Web and worker /healthz readiness endpoints', () => {
 });
 
 describe('restorePagesDeployment', () => {
-  test('restores the previous Pages deployment and confirms canonical_deployment readback', async () => {
+  test('restores the previous Pages deployment in approved prod and confirms canonical_deployment readback', async () => {
     const cf = jest.fn()
       .mockResolvedValueOnce({ canonical_deployment: { id: candidateId } })
       .mockResolvedValueOnce({ id: previousId })
       .mockResolvedValueOnce({ canonical_deployment: { id: previousId } });
 
-    await expect(restorePagesDeployment({ previous: previousId, candidate: candidateId }, cf))
-      .resolves.toBe('restored');
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName: 'prod',
+      prodRollbackApproved: true,
+    }, cf)).resolves.toBe('restored');
     expect(cf.mock.calls).toEqual([
       [''],
       [`/deployments/${previousId}/rollback`, 'POST'],
@@ -153,21 +187,99 @@ describe('restorePagesDeployment', () => {
     ]);
   });
 
+  test.each(['dev', 'stg'])('fails closed with zero API calls when Pages rollback is invoked in %s', async (envName) => {
+    const cf = jest.fn();
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName,
+      prodRollbackApproved: true,
+    }, cf)).rejects.toThrow('Pages canonical_deployment rollback is production-only');
+    expect(cf).not.toHaveBeenCalled();
+  });
+
+  test('fails closed with zero API calls when Pages rollback is invoked in prod without approval', async () => {
+    const cf = jest.fn();
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName: 'prod',
+      prodRollbackApproved: false,
+    }, cf)).rejects.toThrow('Production Pages rollback requires explicit owner approval');
+    expect(cf).not.toHaveBeenCalled();
+  });
+
   test('returns unchanged when previous is already active and fails closed on drift or unconfirmed readback', async () => {
     const alreadyActive = jest.fn().mockResolvedValueOnce({ canonical_deployment: { id: previousId } });
-    await expect(restorePagesDeployment({ previous: previousId, candidate: candidateId }, alreadyActive))
-      .resolves.toBe('unchanged');
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName: 'prod',
+      prodRollbackApproved: true,
+    }, alreadyActive)).resolves.toBe('unchanged');
 
     const drifted = jest.fn().mockResolvedValueOnce({ canonical_deployment: { id: rollbackId } });
-    await expect(restorePagesDeployment({ previous: previousId, candidate: candidateId }, drifted))
-      .rejects.toThrow('Active Pages deployment changed');
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName: 'prod',
+      prodRollbackApproved: true,
+    }, drifted)).rejects.toThrow('Active Pages deployment changed');
 
     const unconfirmed = jest.fn()
       .mockResolvedValueOnce({ canonical_deployment: { id: candidateId } })
       .mockResolvedValueOnce({ id: previousId })
       .mockResolvedValueOnce({ canonical_deployment: { id: candidateId } });
-    await expect(restorePagesDeployment({ previous: previousId, candidate: candidateId }, unconfirmed))
-      .rejects.toThrow('Could not confirm the restored Pages deployment');
+    await expect(restorePagesDeployment({
+      previous: previousId,
+      candidate: candidateId,
+      envName: 'prod',
+      prodRollbackApproved: true,
+    }, unconfirmed)).rejects.toThrow('Could not confirm the restored Pages deployment');
+  });
+});
+
+describe('restoreVercelAlias (environment-aware)', () => {
+  test('rejects preview deployment target or -dev hostname in prod', async () => {
+    const request = jest.fn(async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname.includes('/domains/')) {
+        return Response.json({ name: 'console.masarx.example', projectId: 'prj_console', verified: true });
+      }
+      if (parsed.pathname.startsWith('/v4/aliases/')) {
+        return Response.json({ alias: 'console.masarx.example', projectId: 'prj_console', deploymentId: 'dpl_cand_console' });
+      }
+      if (parsed.pathname.startsWith('/v13/deployments/')) {
+        return Response.json({ id: 'dpl_prev_console', projectId: 'prj_console', readyState: 'READY', target: 'preview' });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    await expect(restoreVercelAlias(
+      'console',
+      {
+        origin: 'https://console.masarx.example',
+        previous: 'dpl_prev_console',
+        candidate: 'dpl_cand_console',
+        envName: 'prod',
+        prodRollbackApproved: true,
+      },
+      { VERCEL_ORG_ID: 'team_fixture', VERCEL_PROJECT_ID: 'prj_console', VERCEL_TOKEN: 'vercel-token' },
+      request,
+    )).rejects.toThrow('Previous prod web deployment binding failed');
+
+    await expect(restoreVercelAlias(
+      'console',
+      {
+        origin: 'https://console-dev.masarx.example',
+        previous: 'dpl_prev_console',
+        candidate: 'dpl_cand_console',
+        envName: 'prod',
+        prodRollbackApproved: true,
+      },
+      { VERCEL_ORG_ID: 'team_fixture', VERCEL_PROJECT_ID: 'prj_console', VERCEL_TOKEN: 'vercel-token' },
+      jest.fn(),
+    )).rejects.toThrow('Refusing DEV web alias hostname in prod');
   });
 });
 
@@ -213,14 +325,16 @@ describe('verifyAndRollback', () => {
         {
           surface: 'landing',
           origin: origins.landing,
-          rollback: {
-            kind: 'pages',
-            projectName: 'landing-fixture',
-            accountId: account,
-            token: 'cf-token',
-            previous: previousId,
-            candidate: candidateId,
-          },
+          ...(envName === 'prod' && {
+            rollback: {
+              kind: 'pages',
+              projectName: 'landing-fixture',
+              accountId: account,
+              token: 'cf-token',
+              previous: previousId,
+              candidate: candidateId,
+            },
+          }),
         },
         {
           surface: 'ingress',
@@ -248,11 +362,13 @@ describe('verifyAndRollback', () => {
           apiKey: 'sb_publishable_fixture',
         },
       ],
-      edgeSmoke: {
-        projectRef: 'a'.repeat(20),
-        anonKey: 'sb_publishable_fixture',
-        origins: { landing: origins.landing, tracking: origins.landing },
-      },
+      ...(envName === 'dev' && {
+        edgeSmoke: {
+          projectRef: 'a'.repeat(20),
+          anonKey: 'sb_publishable_fixture',
+          origins: { landing: origins.landing, tracking: origins.landing },
+        },
+      }),
     };
   }
 
@@ -300,14 +416,13 @@ describe('verifyAndRollback', () => {
     }
   });
 
-  test('automatically rolls back all rollback-capable surfaces on smoke breach and verifies restored health', async () => {
+  test('automatically rolls back rollback-capable dev surfaces on smoke breach and verifies restored health', async () => {
     const log = { log: jest.fn(), error: jest.fn() };
     const cfResp = result => Response.json({ success: true, result });
     const state = {
       consoleAlias: 'dpl_cand_console',
       consoleV2Version: candidateId,
       ingressVersion: candidateId,
-      landingDeployment: candidateId,
     };
 
     const request = jest.fn(async (url, init = {}) => {
@@ -331,7 +446,7 @@ describe('verifyAndRollback', () => {
         }
       }
 
-      // Cloudflare Worker & Pages API
+      // Cloudflare Worker API
       if (parsed.href.startsWith(`${cloudflareApi}/accounts/${account}/workers/scripts/`)) {
         const isConsoleV2 = parsed.pathname.includes('/scripts/console-v2-dev/');
         const key = isConsoleV2 ? 'consoleV2Version' : 'ingressVersion';
@@ -348,13 +463,6 @@ describe('verifyAndRollback', () => {
         if (parsed.pathname.endsWith('/schedules') && method === 'GET') {
           return cfResp({ schedules: [{ cron: '* * * * *' }] });
         }
-      }
-      if (parsed.pathname === `/client/v4/accounts/${account}/pages/projects/landing-fixture` && method === 'GET') {
-        return cfResp({ canonical_deployment: { id: state.landingDeployment } });
-      }
-      if (parsed.pathname === `/client/v4/accounts/${account}/pages/projects/landing-fixture/deployments/${previousId}/rollback` && method === 'POST') {
-        state.landingDeployment = previousId;
-        return cfResp({ id: previousId });
       }
 
       // Simulate console-v2 smoke breach on '/' while candidate is active; restored previous lacks /healthz (404) but serves '/'
@@ -385,7 +493,7 @@ describe('verifyAndRollback', () => {
     expect(Object.fromEntries(result.rollbackOutcomes)).toEqual({
       console: 'restored',
       'console-v2': 'restored',
-      landing: 'restored',
+      landing: 'unavailable',
       ingress: 'restored',
       database: 'unavailable',
     });
@@ -393,8 +501,141 @@ describe('verifyAndRollback', () => {
       consoleAlias: 'dpl_prev_console',
       consoleV2Version: previousId,
       ingressVersion: previousId,
+    });
+  });
+
+  test('executes approved prod rollback for non-dev Vercel alias (target=production) and Pages canonical_deployment with POST success', async () => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const cfResp = result => Response.json({ success: true, result });
+    const state = {
+      consoleAlias: 'dpl_cand_console',
+      landingDeployment: candidateId,
+    };
+    const posts = [];
+
+    const request = jest.fn(async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'POST') posts.push(parsed.pathname);
+
+      if (parsed.origin === 'https://api.vercel.com') {
+        if (parsed.pathname.includes('/domains/console.masarx.example')) {
+          return Response.json({ name: 'console.masarx.example', projectId: 'prj_console', verified: true });
+        }
+        if (parsed.pathname === '/v4/aliases/console.masarx.example') {
+          return Response.json({ alias: 'console.masarx.example', projectId: 'prj_console', deploymentId: state.consoleAlias });
+        }
+        if (parsed.pathname === '/v13/deployments/dpl_prev_console') {
+          return Response.json({ id: 'dpl_prev_console', projectId: 'prj_console', readyState: 'READY', target: 'production' });
+        }
+        if (parsed.pathname === '/v2/deployments/dpl_prev_console/aliases' && method === 'POST') {
+          state.consoleAlias = 'dpl_prev_console';
+          return Response.json({ alias: 'console.masarx.example' });
+        }
+      }
+
+      if (parsed.pathname === `/client/v4/accounts/${account}/pages/projects/landing-prod` && method === 'GET') {
+        return cfResp({ canonical_deployment: { id: state.landingDeployment } });
+      }
+      if (parsed.pathname === `/client/v4/accounts/${account}/pages/projects/landing-prod/deployments/${previousId}/rollback` && method === 'POST') {
+        state.landingDeployment = previousId;
+        return cfResp({ id: previousId });
+      }
+
+      if (parsed.origin === 'https://console.masarx.example' && parsed.pathname === '/healthz') {
+        return state.consoleAlias === 'dpl_cand_console'
+          ? new Response('down', { status: 503 })
+          : Response.json({ ok: true, service: 'console' });
+      }
+      if (parsed.pathname === '/healthz') return Response.json({ ok: true });
+      return new Response('<html>ok</html>', { status: 200 });
+    });
+
+    const prodPlan = {
+      envName: 'prod',
+      surfaces: [
+        {
+          surface: 'console',
+          origin: 'https://console.masarx.example',
+          rollback: {
+            kind: 'vercel-alias',
+            surface: 'console',
+            previous: 'dpl_prev_console',
+            candidate: 'dpl_cand_console',
+            orgId: 'team_fixture',
+            projectId: 'prj_console',
+            token: 'vercel-token',
+          },
+        },
+        {
+          surface: 'landing',
+          origin: 'https://masarx.example',
+          rollback: {
+            kind: 'pages',
+            projectName: 'landing-prod',
+            accountId: account,
+            token: 'cf-token',
+            previous: previousId,
+            candidate: candidateId,
+          },
+        },
+      ],
+    };
+
+    const result = await verifyAndRollback(prodPlan, {
+      request,
+      wait: jest.fn(),
+      prodRollbackApproved: true,
+      log,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(Object.fromEntries(result.rollbackOutcomes)).toEqual({
+      console: 'restored',
+      landing: 'restored',
+    });
+    expect(posts).toContain('/v2/deployments/dpl_prev_console/aliases');
+    expect(posts).toContain(`/client/v4/accounts/${account}/pages/projects/landing-prod/deployments/${previousId}/rollback`);
+    expect(state).toEqual({
+      consoleAlias: 'dpl_prev_console',
       landingDeployment: previousId,
     });
+  });
+
+  test.each(['dev', 'stg'])('fails closed on Pages rollback in %s with zero POST mutations', async (envName) => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const request = jest.fn(async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname === '/healthz') return new Response('down', { status: 503 });
+      return new Response('<html>ok</html>', { status: 200 });
+    });
+
+    const result = await verifyAndRollback({
+      envName,
+      surfaces: [
+        {
+          surface: 'landing',
+          origin: `https://${envName}.landing-fixture.pages.dev`,
+          rollback: {
+            kind: 'pages',
+            projectName: 'landing-fixture',
+            accountId: account,
+            token: 'cf-token',
+            previous: previousId,
+            candidate: candidateId,
+          },
+        },
+      ],
+    }, {
+      request,
+      wait: jest.fn(),
+      prodRollbackApproved: true,
+      log,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.rollbackOutcomes.get('landing')).toBe('failed');
+    expect(request.mock.calls.some(([, init]) => (init?.method || 'GET').toUpperCase() === 'POST')).toBe(false);
   });
 
   test('keeps production rollback owner-gated unless PROD_ROLLBACK_APPROVED is explicitly granted', async () => {
@@ -420,7 +661,6 @@ describe('verifyAndRollback', () => {
       wait: jest.fn(),
       prodRollbackApproved: false,
       log,
-      runEdgeSmoke: jest.fn(async () => [{ name: 'api-gateway', outcome: 'PASS', status: 401 }]),
     });
 
     expect(result.ok).toBe(false);
@@ -433,6 +673,121 @@ describe('verifyAndRollback', () => {
     });
     // No POST mutation calls should have been made to Vercel or Cloudflare
     expect(request.mock.calls.some(([, init]) => (init?.method || 'GET').toUpperCase() === 'POST')).toBe(false);
+  });
+
+  test('handles console intentional cross-origin legacy redirect without false failure and rejects unexpected redirect origin', async () => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const request = jest.fn(async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname === '/healthz') return Response.json({ ok: true, service: 'console' });
+      if (parsed.pathname === '/') {
+        return new Response(null, {
+          status: 308,
+          headers: { location: 'https://console-v2.masarx.example/' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    // Default console readiness probe uses /healthz and does not false-fail on cross-origin / redirect.
+    const defaultResult = await verifyAndRollback({
+      envName: 'prod',
+      surfaces: [{ surface: 'console', origin: 'https://console.masarx.example' }],
+    }, { request, wait: jest.fn(), log });
+    expect(defaultResult.ok).toBe(true);
+
+    // Explicit legacyRedirectOrigin validates the redirect status and target origin.
+    const explicitResult = await verifyAndRollback({
+      envName: 'prod',
+      surfaces: [{
+        surface: 'console',
+        origin: 'https://console.masarx.example',
+        legacyRedirectOrigin: 'https://console-v2.masarx.example',
+      }],
+    }, { request, wait: jest.fn(), log });
+    expect(explicitResult.ok).toBe(true);
+
+    // Unexpected redirect target fails closed.
+    const mismatchResult = await verifyAndRollback({
+      envName: 'prod',
+      surfaces: [{
+        surface: 'console',
+        origin: 'https://console.masarx.example',
+        legacyRedirectOrigin: 'https://expected-v2.masarx.example',
+      }],
+    }, { request, wait: jest.fn(), log });
+    expect(mismatchResult.ok).toBe(false);
+    expect(mismatchResult.healthResults.get('console')).toEqual({ ok: false, reason: 'unexpected-redirect-origin' });
+  });
+
+  test.each(['stg', 'prod'])('gates dev-only edgeSmoke in %s so it fails closed without calling runEdgeSmoke', async (envName) => {
+    const log = { log: jest.fn(), error: jest.fn() };
+    const runEdgeSmoke = jest.fn();
+    const request = jest.fn(async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname === '/healthz') return Response.json({ ok: true });
+      return new Response('<html>ok</html>', { status: 200 });
+    });
+
+    const result = await verifyAndRollback({
+      envName,
+      surfaces: [{ surface: 'console', origin: 'https://console.masarx.example' }],
+      edgeSmoke: {
+        projectRef: 'a'.repeat(20),
+        anonKey: 'sb_publishable_fixture',
+        origins: { landing: 'https://masarx.example', tracking: 'https://masarx.example' },
+      },
+    }, {
+      request,
+      wait: jest.fn(),
+      prodRollbackApproved: false,
+      log,
+      runEdgeSmoke,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.healthResults.get('edge-smoke')).toEqual({ ok: false, reason: 'edge-smoke-dev-only' });
+    expect(runEdgeSmoke).not.toHaveBeenCalled();
+  });
+
+  test('CLI rejects conflicting --env dev against a prod plan with nonzero exit and zero rollback mutations', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'post-deploy-cli-conflict-'));
+    const planPath = join(dir, 'prod-plan.json');
+    try {
+      writeFileSync(planPath, JSON.stringify({
+        envName: 'prod',
+        surfaces: [
+          {
+            surface: 'console',
+            origin: 'https://console.masarx.example',
+            rollback: {
+              kind: 'vercel-alias',
+              surface: 'console',
+              previous: 'dpl_prev_console',
+              candidate: 'dpl_cand_console',
+              orgId: 'team_fixture',
+              projectId: 'prj_console',
+              token: 'vercel-token',
+            },
+          },
+        ],
+      }));
+
+      const env = { ...process.env };
+      delete env.PROD_ROLLBACK_APPROVED;
+
+      const res = spawnSync(
+        process.execPath,
+        [join(root, 'scripts/deploy/post-deploy-verify.cjs'), '--plan', planPath, '--env', 'dev'],
+        { cwd: root, encoding: 'utf8', env },
+      );
+
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toContain('CLI --env conflicts with plan envName');
+      expect(res.stdout).not.toContain('rollback=restored');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('fails closed on invalid environment or empty surfaces', async () => {

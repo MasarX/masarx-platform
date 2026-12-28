@@ -55,10 +55,10 @@ The DEV `dev-health` job runs [`dev-health.cjs`](scripts/deploy/dev-health.cjs) 
 
 | Surface | Health check | Automatic rollback |
 | --- | --- | --- |
-| Console, Portal | `/healthz` returns 200 with `ok: true` (503 if unconfigured) and `/` returns a page | Previous Vercel alias |
+| Console, Portal | `/healthz` returns 200 with `ok: true` (503 if unconfigured); Portal `/` returns a page and Console optionally validates legacy redirect | Previous Vercel alias |
 | Console V2 | `/healthz` returns 200 with `ok: true` (503 if bindings missing) and `/` returns a page | Previous Worker version |
 | Ingress | `/healthz` returns 200 with `ok: true`; it returns 503 without an upstream or rewrite rules | Previous Worker version and cron schedules |
-| Landing | `/healthz` returns 200 with `ok: true` and `/` returns a page | Previous Pages production deployment (or archive restore below) |
+| Landing | `/healthz` returns 200 with `ok: true` and `/` returns a page | Previous Pages production deployment (`prod` only, owner-approved); `dev`/`stg` use archive restore below |
 | Database, Edge Functions | `/auth/v1/health` plus the Edge smoke | None; roll forward |
 
 The job summary lists each surface's rollback outcome:
