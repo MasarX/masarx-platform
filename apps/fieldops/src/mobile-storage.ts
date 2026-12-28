@@ -117,15 +117,14 @@ async function recoverStagedIosValue(
 ): Promise<string | null> {
   if (!isIosMigrationEligible(secureStore, key)) return null;
   const stagedKey = stagingKeyFor(key);
-  const staged = await secureStore.getItemAsync(stagedKey).catch(() => null);
-  if (staged === null) return null;
-
   const options: SecureStoreOptions = {
     keychainAccessible: secureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
   };
-  await withKeyLock(key, async () => {
+  return withKeyLock(key, async () => {
     const current = await secureStore.getItemAsync(key).catch(() => null);
-    if (current !== null) return;
+    if (current !== null) return current;
+    const staged = await secureStore.getItemAsync(stagedKey).catch(() => null);
+    if (staged === null) return null;
     try {
       await secureStore.setItemAsync(key, staged, options);
       await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
@@ -133,8 +132,8 @@ async function recoverStagedIosValue(
     } catch {
       // Keep the staged value intact and still return it so the user is never signed out.
     }
+    return staged;
   });
-  return staged;
 }
 
 /**
@@ -204,8 +203,8 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
   const blockedKeys = new Set<string>();
 
   // expo-secure-store updates kSecValueData without changing kSecAttrAccessible on existing iOS
-  // Keychain items. Stage a THIS_DEVICE_ONLY copy first, then take the shared per-key lock and
-  // verify no concurrent write superseded the value before replacing the entry.
+  // Keychain items. Take the shared per-key lock before staging a THIS_DEVICE_ONLY copy so a
+  // concurrent sign-out or token refresh can never observe or be overwritten by a stale staging key.
   async function migrateExistingIosKey(
     secureStore: SecureStoreModule,
     key: string,
@@ -214,21 +213,21 @@ export function createFieldOpsStorage(): MobileStorageAdapter {
     options: SecureStoreOptions,
   ): Promise<void> {
     const stagedKey = stagingKeyFor(key);
-    await secureStore.setItemAsync(stagedKey, value, options);
     await withKeyLock(key, async () => {
       if ((sharedKeyVersions.get(key) ?? 0) !== startVersion) {
-        const stagedNow = await secureStore.getItemAsync(stagedKey).catch(() => null);
-        if (stagedNow === value) {
-          await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
-        }
+        return;
+      }
+      const migratedNow = await loadSharedMigratedKeys(secureStore);
+      if (migratedNow.has(key)) {
         return;
       }
       const latest = await secureStore.getItemAsync(key);
       if (latest !== value) {
-        const stagedNow = await secureStore.getItemAsync(stagedKey).catch(() => null);
-        if (stagedNow === value) {
-          await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
-        }
+        return;
+      }
+      await secureStore.setItemAsync(stagedKey, value, options);
+      if ((sharedKeyVersions.get(key) ?? 0) !== startVersion) {
+        await secureStore.deleteItemAsync(stagedKey).catch(() => undefined);
         return;
       }
       await secureStore.deleteItemAsync(key);
