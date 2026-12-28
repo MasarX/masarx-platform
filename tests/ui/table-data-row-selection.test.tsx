@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
+import { useTableSelection } from "../../packages/ui/src/table/table-selection";
 import { TableDataRow } from "../../packages/ui/src/table/data-row";
 import type { ResourceColumn } from "../../packages/ui/src/table/columns";
 import type { TranslateFn } from "../../packages/ui/src/table/types";
@@ -84,4 +85,21 @@ test("row selection checkbox stays visible when the row is selected", () => {
   renderRow(new Set<string>(["1"]));
   const checkbox = screen.getByRole("checkbox", { name: "Select row Alpha" });
   expect(checkbox.className).toContain("opacity-100");
+});
+
+test("select-all uses the current page even before stale selections are reconciled", () => {
+  const states: boolean[] = [];
+  const { result, rerender } = renderHook((pagedItems: { id: string }[]) => {
+    const selection = useTableSelection({
+      idKey: "id", selectionEnabled: true, pagedItems, displayRows: [], selectAllRef: { current: null },
+    });
+    states.push(selection.allSelected);
+    return selection;
+  }, { initialProps: [{ id: "1" }, { id: "2" }] });
+  act(() => result.current.toggleAllSelection());
+  expect(result.current.allSelected).toBe(true);
+  states.length = 0;
+  rerender([{ id: "2" }, { id: "3" }]);
+  expect(states).not.toContain(true);
+  expect(result.current.selectedIdList).toEqual(["2"]);
 });

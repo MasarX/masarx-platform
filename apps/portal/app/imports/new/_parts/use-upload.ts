@@ -10,6 +10,7 @@ import {
 import { readWholeFile, type ReadFile } from "./read-file";
 import {
   buildFile,
+  keepImportRows,
   rowIssues,
   type FileRow,
   type Fixes,
@@ -234,9 +235,10 @@ export function useUpload<Plan>(rules: UploadRules<Plan>) {
     if (!dryRun?.run_id || working || !canCreate) return;
     let runId = dryRun.run_id;
     if (sheet && problems.rows.size) {
-      const keep = sheet.rows
-        .map((_, index) => index + 1)
-        .filter((row) => !badRows.includes(row));
+      const keep = keepImportRows(
+        sheet.rows.map((_, index) => index + 1),
+        badRows,
+      );
       const rows = keep.map((row) => sheet.rows[row - 1] as FileRow);
       const next: Sheet<Plan> = badRows.length
         ? {
