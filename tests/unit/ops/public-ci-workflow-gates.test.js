@@ -706,7 +706,7 @@ describe('public CI workflow contract', () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'tier-one-selector-'));
     const changed = 'tests/unit/affected.test.js';
     const selector = 'scripts/ci-hosted/changes.cjs';
-    const selectorFiles = [selector, 'scripts/ci-hosted/workspace-tia.cjs'];
+    const selectorFiles = [selector, 'scripts/ci-hosted/workspace-tia.cjs', 'scripts/ci-hosted/gate-unit-tests.cjs'];
     const git = args => execFileSync('git', args, { cwd: fixture });
     try {
       git(['init', '--quiet']);

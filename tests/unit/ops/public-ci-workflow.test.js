@@ -985,7 +985,13 @@ unzip() { printf 'unpacked\n'; }
     ];
     const checkoutExceptions = {};
     const baseReads = {
-      'ci-gate.yml/ci-gate/changes': ['git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"'],
+      'ci-gate.yml/ci-gate/Require append-only migrations with protected-base guard': [
+        'git show "$base:$path" > "$guard_dir/$file"',
+        'node "$guard_dir/base-guard.cjs" migrations.cjs "$base"',
+      ],
+      'ci-gate.yml/ci-gate/changes': [
+        'git show "$base:scripts/ci-hosted/$file" > "$selector_dir/$file"',
+      ],
     };
     const checkouts = {};
     const reads = {};
@@ -1092,7 +1098,7 @@ unzip() { printf 'unpacked\n'; }
     const full = named('Run full pure in-memory unit suite');
     const skipped = named('Summarize skipped unit tests');
     expect(steps.find(step => step.id === 'changes').run)
-      .toContain('gate=$(node scripts/ci-hosted/gate-unit-tests.cjs "$base" <<< "$selected")');
+      .toContain('gate=$(node "$selector_dir/gate-unit-tests.cjs" "$base" <<< "$selected")');
     expect(selected.run).toContain('--maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/ --runTestsByPath');
     expect(full.run).toBe('npm run test:unit -- --maxWorkers=2 --testPathIgnorePatterns=tests/unit/e2e/');
     const runs = (step, outputs) => runInNewContext(step.if, { steps: { changes: { outputs } } });

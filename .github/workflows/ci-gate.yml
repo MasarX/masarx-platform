@@ -31,6 +31,24 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Require append-only migrations with protected-base guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          guard_dir="$RUNNER_TEMP/ci-gate-guards/scripts/ci-hosted"
+          mkdir -p "$guard_dir"
+          for file in base-guard.cjs target-policy.cjs migrations.cjs migration-functions.cjs sql-lexer.cjs; do
+            path="scripts/ci-hosted/$file"
+            [[ "$(git ls-tree "$base" -- "$path")" == '100644 blob '* ]] || {
+              echo "::error::Missing protected-base migration guard $path"
+              exit 1
+            }
+            git show "$base:$path" > "$guard_dir/$file"
+            [[ -s "$guard_dir/$file" ]]
+          done
+          node "$guard_dir/base-guard.cjs" migrations.cjs "$base"
+
       - name: Set up the locked Node.js toolchain
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node24)
         with:
@@ -50,7 +68,7 @@ jobs:
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
           selector_dir="$RUNNER_TEMP/ci-gate-selector"
           mkdir -p "$selector_dir"
-          for file in changes.cjs workspace-tia.cjs; do
+          for file in changes.cjs workspace-tia.cjs gate-unit-tests.cjs; do
             if [[ "$(git ls-tree "$base" -- "scripts/ci-hosted/$file")" != '100644 blob '* ]]; then
               echo "::error::Missing base selector scripts/ci-hosted/$file"
               exit 1
@@ -69,7 +87,7 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
           done
           # Workflow, config and document changes run the tests that read them, not the full suite.
-          gate=$(node scripts/ci-hosted/gate-unit-tests.cjs "$base" <<< "$selected")
+          gate=$(node "$selector_dir/gate-unit-tests.cjs" "$base" <<< "$selected")
           grep -qE '^unit_full=(true|false)$' <<< "$gate"
           printf '%s\n' "$gate" >> "$GITHUB_OUTPUT"
           printf 'Protected selector result\n%s\n%s\n' "$selected" "$gate" >> "$GITHUB_STEP_SUMMARY"
