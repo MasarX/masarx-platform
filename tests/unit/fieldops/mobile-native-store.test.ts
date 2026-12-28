@@ -164,4 +164,32 @@ describe("FieldOps native stores", () => {
     expect(outboxIndexes.map((index) => index.name)).toContain("outbox_owner_status_next_idx");
     expect(cacheIndexes.map((index) => index.name)).toContain("kv_store_owner_updated_idx");
   });
+
+  test("preparation rejects asynchronously and resets for a retry after SQLite failure", async () => {
+    const retryMemory = createMemorySqlite();
+    const openDatabaseAsync = jest.fn()
+      .mockRejectedValueOnce(new Error("synthetic SQLite open failure"))
+      .mockImplementation(retryMemory.expoSqlite().openDatabaseAsync);
+    try {
+      jest.resetModules();
+      jest.doMock("expo-sqlite", () => ({ openDatabaseAsync }), { virtual: true });
+      jest.doMock("react-native", () => ({ Platform: { OS: "android" } }), { virtual: true });
+      jest.doMock("../../../apps/fieldops/src/mobile-storage", () => ({
+        readSecureItem: jest.fn(async () => JSON.stringify({ access_token: "t", user: { id: A.userId } })),
+      }));
+      const native = require("../../../apps/fieldops/src/mobile-native-store") as Native;
+
+      const firstPreparation = native.prepareNativeStores(URL_A, { beforeSignIn: true });
+      expect(firstPreparation).toBeInstanceOf(Promise);
+      await expect(firstPreparation).rejects.toThrow("synthetic SQLite open failure");
+      await expect(native.prepareNativeStores(URL_A, { beforeSignIn: true })).resolves.toBeUndefined();
+
+      const indexes = retryMemory.db.prepare("PRAGMA index_list(outbox)").all() as Array<{ name: string }>;
+      expect(indexes.map((index) => index.name)).toContain("outbox_owner_status_next_idx");
+    } finally {
+      retryMemory.db.close();
+      for (const name of ["expo-sqlite", "react-native", "../../../apps/fieldops/src/mobile-storage"]) jest.dontMock(name);
+      jest.resetModules();
+    }
+  });
 });
