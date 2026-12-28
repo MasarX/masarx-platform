@@ -13,12 +13,12 @@ function readAndroidNodeBounds(testId) {
   const hierarchy = new DOMParser().parseFromString(readAndroidWindowHierarchy(), 'application/xml');
   const controls = Array.from(hierarchy.getElementsByTagName('node'))
     .filter(node => node.getAttribute('resource-id') === testId);
-  if (controls.length !== 1) return null;
+  if (controls.length !== 1) return { bounds: null, hierarchy };
   const bounds = controls[0].getAttribute('bounds') ?? '';
   const coords = bounds.match(/-?\d+/g)?.map(Number);
-  if (coords?.length !== 4) return null;
+  if (coords?.length !== 4) return { bounds: null, hierarchy };
   const [left, top, right, bottom] = coords;
-  return right > left && bottom > top ? bounds : null;
+  return { bounds: right > left && bottom > top ? bounds : null, hierarchy };
 }
 
 function waitForAndroidBoundsToSettle(testId, timeoutMs = 5_000) {
@@ -29,9 +29,9 @@ function waitForAndroidBoundsToSettle(testId, timeoutMs = 5_000) {
   let lastObserved = null;
   let samples = 0;
   while (samples < 2 || Date.now() < deadline) {
-    const current = readAndroidNodeBounds(testId);
+    const { bounds: current, hierarchy } = readAndroidNodeBounds(testId);
     samples += 1;
-    if (current !== null && current === previous) return;
+    if (current !== null && current === previous) return hierarchy;
     previous = current;
     lastObserved = current;
   }
@@ -41,6 +41,14 @@ function waitForAndroidBoundsToSettle(testId, timeoutMs = 5_000) {
 }
 
 async function scrollTo(matcher, stage, name, testId) {
+  stage(name, 'toBeVisible', testId);
+  try {
+    // Skip scrolling and OverScroller settle dumps when the control is already on screen.
+    await waitFor(element(matcher)).toBeVisible().withTimeout(250);
+    return null;
+  } catch {
+    // Control is off screen; fall through to the scroll path below.
+  }
   stage(name, 'toExist', testId);
   await waitFor(element(matcher)).toExist().withTimeout(15_000);
   stage(name, 'toBeVisible', testId);
@@ -48,8 +56,9 @@ async function scrollTo(matcher, stage, name, testId) {
     .whileElement(by.type('android.widget.ScrollView').withDescendant(matcher)).scroll(120, 'down');
   if (testId) {
     stage(`${name}-settled`, 'toBe', testId);
-    waitForAndroidBoundsToSettle(testId);
+    return waitForAndroidBoundsToSettle(testId);
   }
+  return null;
 }
 const startShiftId = 'mobile-v2-start-driver-shift';
 const startShift = by.id(startShiftId);
@@ -85,8 +94,23 @@ function expectAndroidControlEnabled(matches, expected) {
   expect(controls[0].getAttribute('enabled')).toBe(String(expected));
 }
 
-function expectAndroidThemeSelection(selectedTheme, availableThemes) {
+function matchesAndroidThemeSelection(hierarchy, selectedTheme, availableThemes) {
+  const nodes = Array.from(hierarchy.getElementsByTagName('node'));
+  return themeKeys.every(key => {
+    const id = themeOptionId(key);
+    const matches = nodes.filter(node => node.getAttribute('resource-id') === id);
+    if (availableThemes.includes(key)) {
+      return matches.length === 1 && matches[0].getAttribute('selected') === String(key === selectedTheme);
+    }
+    return matches.length === 0;
+  });
+}
+
+function expectAndroidThemeSelection(selectedTheme, availableThemes, settledHierarchy = null) {
   // Dark and Hi-Vis both map to native dark appearance; verify selected state per V2 theme pill.
+  if (settledHierarchy && matchesAndroidThemeSelection(settledHierarchy, selectedTheme, availableThemes)) {
+    return;
+  }
   const hierarchy = new DOMParser().parseFromString(readAndroidWindowHierarchy(), 'application/xml');
   const nodes = Array.from(hierarchy.getElementsByTagName('node'));
   for (const key of themeKeys) {
@@ -293,7 +317,7 @@ async function expectMoreThemeState(selectedTheme, availableThemes, stage, prefi
   stage(`${prefix}-appbar-theme`, 'toBeVisible', appBarId, selectedTheme);
   await visible(by.id(appBarId));
   const selectedId = themeOptionId(selectedTheme);
-  await scrollTo(by.id(selectedId), stage, `${prefix}-theme-option-${selectedTheme}`, selectedId);
+  const settledHierarchy = await scrollTo(by.id(selectedId), stage, `${prefix}-theme-option-${selectedTheme}`, selectedId);
   for (const key of themeKeys) {
     const optionId = themeOptionId(key);
     if (availableThemes.includes(key)) {
@@ -305,7 +329,7 @@ async function expectMoreThemeState(selectedTheme, availableThemes, stage, prefi
     }
   }
   stage(`${prefix}-android-theme-selected`, 'toBe', selectedId, selectedTheme);
-  expectAndroidThemeSelection(selectedTheme, availableThemes);
+  expectAndroidThemeSelection(selectedTheme, availableThemes, settledHierarchy);
 }
 
 async function expectProofScreenTheme(driver, expectedTheme, stage, prefix) {

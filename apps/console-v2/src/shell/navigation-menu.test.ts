@@ -3,14 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { getNavigation } from '@/lib/api';
+import * as api from '@/lib/api';
 import { CAP } from '@/lib/capabilities';
 import { ROUTE_TITLES, type RoutePath } from '@/lib/route-meta';
 // @ts-expect-error seed-raw is untyped JS
 import { navigation as seedNavigation } from '@/lib/seed-raw/navigation.js';
 import { loadNavigation } from './navigation';
-
-vi.mock('@/lib/api', () => ({ getNavigation: vi.fn() }));
 
 const root = resolve(__dirname, '../../../..');
 const menuTest = readFileSync(
@@ -34,8 +32,14 @@ const NO_SINGLE_CHECK: Partial<Record<RoutePath, string>> = {
 };
 
 const load = (items: unknown[]) => {
-  vi.mocked(getNavigation).mockReturnValue({ app: 'console', groups: [{ id: 'all', label: 'All', items }] });
-  return loadNavigation().groups.flatMap((group) => group.items);
+  const spy = vi
+    .spyOn(api, 'getNavigation')
+    .mockReturnValue({ app: 'console', groups: [{ id: 'all', label: 'All', items }] } as never);
+  try {
+    return loadNavigation().groups.flatMap((group) => group.items);
+  } finally {
+    spy.mockRestore();
+  }
 };
 const pathOf = (routePath: string) => routePath.split(/[?#]/, 1)[0] as RoutePath;
 const pages = Object.keys(ROUTE_TITLES) as RoutePath[];
@@ -57,10 +61,14 @@ function pageSource(route: RoutePath): string {
   throw new Error(`No module for ${route}`);
 }
 
+const CHECKED_PAGES = pages.filter((page) => !NO_SINGLE_CHECK[page] && !FORWARDS.has(page));
+
 describe('the stored Console menu', () => {
-  const items = load(
-    menu.map(({ route, capability }) => ({ key: route, label: route, icon: 'list', route, capability })),
-  );
+  let cachedItems: ReturnType<typeof load> | null = null;
+  const storedItems = () =>
+    (cachedItems ??= load(
+      menu.map(({ route, capability }) => ({ key: route, label: route, icon: 'list', route, capability })),
+    ));
 
   it('is read from the database test', () => {
     expect(menu.length).toBeGreaterThan(100);
@@ -72,16 +80,15 @@ describe('the stored Console menu', () => {
   });
 
   it('reaches every page', () => {
-    const reached = new Set(items.map((item) => pathOf(item.routePath)));
+    const reached = new Set(storedItems().map((item) => pathOf(item.routePath)));
     expect(pages.filter((page) => !reached.has(page) && !FORWARDS.has(page))).toEqual([]);
   });
 
-  it.each(
-    items
-      .filter((item) => !NO_SINGLE_CHECK[pathOf(item.routePath)])
-      .map((item) => [pathOf(item.routePath), item.capability] as const),
-  )('%s asks for %s, which the page checks', (route, capability) => {
-    const constant = Object.entries(CAP).find(([, value]) => value === capability)?.[0];
+  it.each(CHECKED_PAGES)('%s capability is checked by the page', (route) => {
+    const item = storedItems().find((entry) => pathOf(entry.routePath) === route);
+    expect(item).toBeDefined();
+    const constant = Object.entries(CAP).find(([, value]) => value === item?.capability)?.[0];
+    expect(constant).toBeDefined();
     expect(pageSource(route)).toMatch(new RegExp(`CAP\\.${constant}\\b`));
   });
 });

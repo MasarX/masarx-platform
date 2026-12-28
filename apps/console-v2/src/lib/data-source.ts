@@ -9464,6 +9464,8 @@ export interface LabelDesignDraft extends Record<string, unknown> {
   archived_at?: string | null;
   archived_by?: string | null;
   archive_reason?: string | null;
+  /** When the design now in use went live, on an open draft started before it. Publishing that draft is refused. */
+  superseded_at?: string | null;
 }
 
 export interface LabelDesignerDraftListResult extends Record<string, unknown> {

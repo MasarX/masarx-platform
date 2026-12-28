@@ -1,4 +1,5 @@
 import { resolveUiLocale } from "./i18n";
+import { getCachedNumberFormatter } from "./intl-cache";
 
 // Local COD presentation only: never infer collection from shipment state.
 const currencies = new Set(Intl.supportedValuesOf("currency"));
@@ -22,7 +23,7 @@ function minorUnits(value: unknown, currency: string): bigint | null {
   const text = String(value);
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
   if (!match || text.length > 40) return null;
-  const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+  const digits = getCachedNumberFormatter("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
   if (digits === undefined) return null;
   if (typeof value === "number" && Math.abs(value) * Number.EPSILON * 10 ** digits >= 0.5) return null;
   const fraction = match[3] ?? "";
@@ -61,11 +62,11 @@ export function formatCodMinor(
   locale?: string | null,
 ): string | null {
   if (value === null || !currency) return null;
-  const digits = new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+  const digits = getCachedNumberFormatter("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
   if (digits === undefined) return null;
   const absolute = (value < 0n ? -value : value).toString().padStart(digits + 1, "0");
   const decimal = (value < 0n ? "-" : "") + (digits ? absolute.slice(0, -digits) + "." + absolute.slice(-digits) : absolute);
-  const formatter = new Intl.NumberFormat(resolveUiLocale(locale?.trim()), {
+  const formatter = getCachedNumberFormatter(resolveUiLocale(locale?.trim()), {
     useGrouping: false,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

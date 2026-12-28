@@ -87,7 +87,6 @@ for (const config of appConfigs) {
     test(`${config.label} resource not registered surfaces error notice`, async ({
       page,
     }) => {
-      test.setTimeout(600_000);
       const baseUrl = config.baseUrl();
       const context = await fetchUserContext({
         app: config.app,
@@ -147,7 +146,6 @@ for (const config of appConfigs) {
     test(`${config.label} inline edit failure shows redacted error`, async ({
       page,
     }) => {
-      test.setTimeout(600_000);
       const baseUrl = config.baseUrl();
       const inlineEditUser =
         config.label === "portal"

@@ -22,7 +22,6 @@ test.describe("console onboarding readiness", () => {
   test("readiness page renders operator-ready defaults evidence", async ({
     page,
   }, testInfo) => {
-    test.slow();
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }

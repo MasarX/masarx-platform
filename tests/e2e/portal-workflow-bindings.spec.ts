@@ -16,7 +16,6 @@ test.describe("portal workflow bindings", () => {
   test("bindings workspace renders resolved scope and opens a workflow", async ({
     page,
   }, testInfo) => {
-    test.slow();
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }

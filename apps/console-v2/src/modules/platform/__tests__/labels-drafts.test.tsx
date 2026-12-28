@@ -744,7 +744,6 @@ describe('LabelsModule', () => {
 
     await openLabelDesignComposer(user);
     let composer = within(await screen.findByTestId('label-design-composer'));
-    await user.clear(composer.getByLabelText(/Draft name/i));
     fireEvent.change(composer.getByLabelText(/Draft name/i), { target: { value: 'Saved label draft' } });
     await user.click(composer.getByRole('button', { name: /recipient_name/i }));
     await user.click(composer.getByRole('button', { name: 'Create draft' }));
@@ -772,7 +771,6 @@ describe('LabelsModule', () => {
     await user.click(within(readbackCard).getByRole('button', { name: /Edit draft/i }));
     composer = within(await screen.findByTestId('label-design-composer'));
     expect(composer.getByLabelText(/Draft name/i)).toHaveValue('Saved label draft');
-    await user.clear(composer.getByLabelText(/Draft name/i));
     fireEvent.change(composer.getByLabelText(/Draft name/i), {
       target: { value: 'Saved label draft updated' },
     });
@@ -804,7 +802,7 @@ describe('LabelsModule', () => {
     expect(within(readbackCard).getByText(/Archived/)).toHaveTextContent('Saved label draft updated');
     expect(within(readbackCard).queryByRole('button', { name: /Edit draft/i })).not.toBeInTheDocument();
     expect(within(readbackCard).queryByRole('button', { name: /Archive draft/i })).not.toBeInTheDocument();
-  }, 30000);
+  });
 
   it('loads shipment sample payload and renderer preview from the visible designer without leaving context', async () => {
     vi.spyOn(api, 'label_designer_list_drafts').mockResolvedValue({ ok: true, drafts: [] });

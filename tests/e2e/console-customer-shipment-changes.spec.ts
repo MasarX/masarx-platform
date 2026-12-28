@@ -20,7 +20,6 @@ test.describe("console customer shipment changes", () => {
   test("review workspace shows diffs and resolves customer shipment changes", async ({
     page,
   }, testInfo) => {
-    test.slow();
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }

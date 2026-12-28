@@ -126,7 +126,6 @@ test("unconfigured OAuth cannot be enabled by provider-controlled metadata", asy
 });
 
 test("native version append feeds manual upgrade and fork isolation without direct table writes", async ({ page }) => {
-  test.slow();
   const { basePath, organizationId } = await signIn(page);
   assertE2EMutationsAllowed({ label: "automation-marketplace:upgrade-fork", details: "Publishes a new immutable version via the native listingId flow, then manually upgrades and forks its synthetic installed copy." });
   const listing = await publishWorkflowListingViaUi({ page, basePath, visibility: "tenant_shared", titlePrefix: "synthetic_marketplace_upgrade" });
