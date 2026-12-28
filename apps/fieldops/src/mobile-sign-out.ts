@@ -24,7 +24,7 @@ export const PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY = "fieldops_pending_push_token
 export type FieldOpsPushClearRpc = (
   fn: string,
   args: Record<string, unknown>,
-) => Promise<{ error?: unknown } | unknown>;
+) => PromiseLike<{ error?: unknown } | unknown>;
 
 type PendingPushTokenClear = {
   deviceId: string | null;

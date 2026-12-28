@@ -288,28 +288,31 @@ BEGIN
     RETURN 0;
   END IF;
 
-  -- Callers may clear their own device row by device_id or push_token, or clear a prior user's
-  -- shared-phone row only when presenting BOTH the exact previous device_id UUID and matching push_token.
-  UPDATE public.user_devices d
-     SET push_token = NULL,
-         updated_at = now()
-   WHERE d.push_token IS NOT NULL
-     AND (
-       (
-         d.organization_id = v_org
-         AND d.user_id = v_user
-         AND (
-           (p_device_id IS NOT NULL AND d.id = p_device_id)
-           OR (v_push IS NOT NULL AND d.push_token = v_push)
-         )
-       )
-       OR (
-         p_device_id IS NOT NULL
-         AND v_push IS NOT NULL
-         AND d.id = p_device_id
-         AND d.push_token = v_push
-       )
-     );
+  -- When both device_id and push_token are given (online sign-out or delayed offline-sign-out
+  -- clear on reconnect), clear ONLY the exact row matching BOTH id and push_token so a newly
+  -- registered row for the current driver sharing the same phone push token is never cleared.
+  IF p_device_id IS NOT NULL AND v_push IS NOT NULL THEN
+    UPDATE public.user_devices d
+       SET push_token = NULL,
+           updated_at = now()
+     WHERE d.id = p_device_id
+       AND d.push_token = v_push;
+  ELSIF p_device_id IS NOT NULL THEN
+    UPDATE public.user_devices d
+       SET push_token = NULL,
+           updated_at = now()
+     WHERE d.organization_id = v_org
+       AND d.user_id = v_user
+       AND d.id = p_device_id
+       AND d.push_token IS NOT NULL;
+  ELSE
+    UPDATE public.user_devices d
+       SET push_token = NULL,
+           updated_at = now()
+     WHERE d.organization_id = v_org
+       AND d.user_id = v_user
+       AND d.push_token = v_push;
+  END IF;
 
   GET DIAGNOSTICS v_cleared = ROW_COUNT;
   RETURN v_cleared;
@@ -332,5 +335,9 @@ $function$;
 
 REVOKE ALL ON FUNCTION api.clear_user_device_push_token_v1(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION api.clear_user_device_push_token_v1(uuid, text) TO authenticated, service_role;
+
+CREATE INDEX IF NOT EXISTS idx_user_devices_push_token_active
+  ON public.user_devices (push_token)
+  WHERE push_token IS NOT NULL;
 
 COMMIT;

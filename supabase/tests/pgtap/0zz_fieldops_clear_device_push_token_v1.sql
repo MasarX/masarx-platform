@@ -2,7 +2,7 @@ SET search_path TO public, pgtap, extensions, pg_temp;
 
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(7);
+SELECT plan(10);
 
 CREATE FUNCTION pg_temp.test_fieldops_clear_device_push_token()
 RETURNS SETOF text
@@ -13,6 +13,8 @@ DECLARE
   v_driver_a uuid := gen_random_uuid();
   v_driver_b uuid := gen_random_uuid();
   v_device_a uuid := gen_random_uuid();
+  v_device_a2 uuid := gen_random_uuid();
+  v_device_b uuid := gen_random_uuid();
   v_policy_id uuid;
   v_policy jsonb := jsonb_build_object(
     'enabled', TRUE,
@@ -22,9 +24,11 @@ DECLARE
     'enforce_rpcs', jsonb_build_array('register_user_device_v1')
   );
   v_hash_a text := encode(digest(gen_random_bytes(32), 'sha256'), 'hex');
+  v_hash_a2 text := encode(digest(gen_random_bytes(32), 'sha256'), 'hex');
   v_hash_b text := encode(digest(gen_random_bytes(32), 'sha256'), 'hex');
   v_token text := 'ExponentPushToken[shared-phone-' || replace(gen_random_uuid()::text, '-', '') || ']';
   v_remaining_token text;
+  v_fresh_token text;
 BEGIN
   INSERT INTO public.organizations (id, name, slug)
   VALUES (v_org, 'Shared Phone Test', 'shared-phone-' || v_org);
@@ -93,19 +97,61 @@ BEGIN
   SELECT push_token INTO v_remaining_token FROM public.user_devices WHERE id = v_device_a;
   RETURN NEXT is(v_remaining_token, NULL::text, 'driver A row has NULL push_token after online sign-out');
 
-  -- 5. Offline sign-out -> Driver B reconnects with exact queued (device_id, push_token) pair.
+  -- 5. Offline sign-out -> Driver B signs in online & registers first -> delayed clear (v_device_a, v_token)
+  --    clears ONLY Driver A's old row and keeps Driver B's fresh token intact (even under enforce).
+  UPDATE public.settings SET cached_value = '{"enabled":false,"mode":"off"}'::jsonb
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org;
   UPDATE public.user_devices SET push_token = v_token WHERE id = v_device_a;
+  INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256, push_token)
+  VALUES (v_device_b, v_org, v_driver_b, 'android', v_hash_b, v_token);
+  UPDATE public.settings SET cached_value = v_policy
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org;
+
   SET LOCAL ROLE authenticated;
   PERFORM set_config('request.jwt.claim.sub', v_driver_b::text, true);
   PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_driver_b)::text, true);
   RETURN NEXT is(
     api.clear_user_device_push_token_v1(v_device_a, v_token),
     1,
-    'queued shared-phone (device_id, push_token) pair clears prior driver push token on reconnect'
+    'queued shared-phone (device_id, push_token) pair clears prior driver push token on reconnect under enforce'
   );
 
-  -- 6. Defense in depth: Driver B registering the same push_token detaches it from Driver A.
   SET LOCAL ROLE postgres;
+  SELECT push_token INTO v_fresh_token FROM public.user_devices WHERE id = v_device_b;
+  RETURN NEXT is(
+    v_fresh_token,
+    v_token,
+    'delayed clear in Driver B session does not erase Driver B fresh push token'
+  );
+
+  -- 6. Offline sign-out -> Driver A signs back in on a new device row -> delayed clear (v_device_a, v_token)
+  --    clears ONLY old row v_device_a and keeps Driver A new row v_device_a2 intact.
+  UPDATE public.settings SET cached_value = '{"enabled":false,"mode":"off"}'::jsonb
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org;
+  UPDATE public.user_devices SET push_token = v_token WHERE id = v_device_a;
+  INSERT INTO public.user_devices (id, organization_id, user_id, device_platform, device_identifier_sha256, push_token)
+  VALUES (v_device_a2, v_org, v_driver_a, 'android', v_hash_a2, v_token);
+  UPDATE public.settings SET cached_value = v_policy
+  WHERE category = 'mobile_attestation_policy' AND scope_id = v_org;
+
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', v_driver_a::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('role', 'authenticated', 'sub', v_driver_a)::text, true);
+  RETURN NEXT is(
+    api.clear_user_device_push_token_v1(v_device_a, v_token),
+    1,
+    'delayed clear in Driver A next session clears only the old device row'
+  );
+
+  SET LOCAL ROLE postgres;
+  SELECT push_token INTO v_fresh_token FROM public.user_devices WHERE id = v_device_a2;
+  RETURN NEXT is(
+    v_fresh_token,
+    v_token,
+    'delayed clear in Driver A next session does not erase Driver A new device row push token'
+  );
+
+  -- 7. Defense in depth: Driver B registering the same push_token detaches it from Driver A.
   UPDATE public.settings SET cached_value = '{"enabled":false,"mode":"off"}'::jsonb
   WHERE category = 'mobile_attestation_policy' AND scope_id = v_org;
   UPDATE public.user_devices SET push_token = v_token WHERE id = v_device_a;

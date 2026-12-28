@@ -144,5 +144,77 @@ describe("FieldOps shared-phone cleanup (push token clear, temp camera photo del
     );
     expect(onClearLocalBlock).toContain("runFieldOpsLocalSignOut(");
     expect(onClearLocalBlock).toContain("clearOrQueuePushTokenOnSignOut");
+
+    // Mounted V2 shell stores push tokens, flushes pending clear before registration, and passes rpc on sign-out.
+    const v2Source = fs.readFileSync(path.join(repoRoot, "apps/fieldops/src/mobile-v2-preview-screen.tsx"), "utf8");
+    const registerStart = v2Source.indexOf("const normalizedPushToken = normalizePushToken(input.pushToken);");
+    const registerBlock = v2Source.slice(
+      registerStart,
+      v2Source.indexOf("if (error !== null && error !== undefined) throw error;", registerStart),
+    );
+    expect(registerBlock).toContain("rememberStoredPushToken");
+    expect(registerBlock).toContain("flushPendingPushTokenClear");
+    expect(registerBlock.indexOf("flushPendingPushTokenClear")).toBeLessThan(
+      registerBlock.indexOf('"register_user_device_v1"'),
+    );
+
+    const v2SignOutBlock = v2Source.slice(
+      v2Source.indexOf("await signOutMobileV2({"),
+      v2Source.indexOf("await signOutMobileV2({") + 450,
+    );
+    expect(v2SignOutBlock).toContain("rpc:");
+  });
+
+  test("signOutMobileV2 clears push token via rpc online and queues for reconnect flush when offline", async () => {
+    jest.resetModules();
+    jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
+    jest.doMock("../../../apps/fieldops/src/mobile-background-location", () => ({ stopBackgroundLocationTracking: jest.fn() }));
+    jest.doMock("../../../apps/fieldops/src/mobile-crash-reporting", () => ({ setMobileCrashReportingUser: jest.fn() }));
+    jest.doMock("../../../apps/fieldops/src/mobile-debug", () => ({ logDebugFailure: jest.fn() }));
+    jest.doMock("../../../apps/fieldops/src/mobile-telemetry", () => ({ clearMobileTelemetryEvents: jest.fn() }));
+
+    const signOutMod = require("../../../apps/fieldops/src/mobile-sign-out");
+    const { signOutMobileV2 } = require("../../../apps/fieldops/src/mobile-v2-sign-out");
+
+    const values = new Map<string, string>([
+      [signOutMod.STORAGE_KEYS.deviceId, "22222222-2222-4222-8222-222222222222"],
+    ]);
+    const storage = {
+      getItem: async (key: string) => values.get(key) ?? null,
+      setItem: async (key: string, value: string) => { values.set(key, value); },
+      removeItem: async (key: string) => { values.delete(key); },
+    };
+    const stores = {
+      outboxStore: { clear: jest.fn(async () => 0), list: jest.fn(async () => []), remove: jest.fn(async () => undefined) },
+      cacheStore: { clear: jest.fn(async () => 0) },
+      appQueryClient: { clear: jest.fn() },
+    };
+    const shellQueryClient = { clear: jest.fn() };
+    const auth = { signOut: jest.fn(async () => ({ error: null })) };
+
+    // Online V2 sign-out calls clear_user_device_push_token_v1 directly.
+    await signOutMod.rememberStoredPushToken(storage, "ExponentPushToken[v2-token]");
+    const onlineRpc = jest.fn(async () => ({ error: null }));
+    await signOutMobileV2({ auth, rpc: onlineRpc, stores, storage, shellQueryClient });
+    expect(onlineRpc).toHaveBeenCalledWith("clear_user_device_push_token_v1", {
+      p_device_id: "22222222-2222-4222-8222-222222222222",
+      p_push_token: "ExponentPushToken[v2-token]",
+    });
+    expect(values.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
+
+    // Offline V2 sign-out queues pending clear, then reconnect flushes it.
+    values.set(signOutMod.STORAGE_KEYS.deviceId, "22222222-2222-4222-8222-222222222222");
+    await signOutMod.rememberStoredPushToken(storage, "ExponentPushToken[v2-token]");
+    const offlineRpc = jest.fn(async () => ({ error: new Error("offline") }));
+    await signOutMobileV2({ auth, rpc: offlineRpc, stores, storage, shellQueryClient });
+    expect(values.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(true);
+
+    const reconnectRpc = jest.fn(async () => ({ error: null }));
+    await expect(signOutMod.flushPendingPushTokenClear(storage, reconnectRpc)).resolves.toBe(true);
+    expect(reconnectRpc).toHaveBeenCalledWith("clear_user_device_push_token_v1", {
+      p_device_id: "22222222-2222-4222-8222-222222222222",
+      p_push_token: "ExponentPushToken[v2-token]",
+    });
+    expect(values.has(signOutMod.PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY)).toBe(false);
   });
 });

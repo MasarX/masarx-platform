@@ -2978,7 +2978,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
 
   React.useEffect(() => {
     if (!effectiveOnline || !me?.user?.id) return;
-    void flushPendingPushTokenClear(storage, (fn, args) => client.rpc(fn as any, args as any)).catch(() => undefined);
+    void flushPendingPushTokenClear(storage, async (fn, args) => await client.rpc(fn as any, args as any)).catch(() => undefined);
   }, [client, effectiveOnline, me?.user?.id, storage]);
 
   React.useEffect(() => {
@@ -5021,7 +5021,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       composerCaptureEpoch.current += 1;
       await pendingEvidence.invalidate();
       await runFieldOpsLocalSignOut({
-        clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, (fn, args) => client.rpc(fn as any, args as any)),
+        clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any)),
         clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
         signOutLocal: () => client.auth.signOut({ scope: "local" }),
         afterClear: () => replaceEvidenceManagerAfterClear(async () => {
@@ -6676,7 +6676,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
                 composerCaptureEpoch.current += 1;
                 await pendingEvidence.invalidate();
                 await runFieldOpsLocalSignOut({
-                  clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, (fn, args) => client.rpc(fn as any, args as any)),
+                  clearServerPushToken: () => clearOrQueuePushTokenOnSignOut(storage, async (fn, args) => await client.rpc(fn as any, args as any)),
                   clearLocalData: () => clearCompletionReadbacks(() => clearEvidenceLocalState(pendingEvidence, () => outboxStore.clear(), () => cacheStore.clear()), async () => null),
                   signOutLocal: () => client.auth.signOut({ scope: "local" }),
                   afterClear: () => replaceEvidenceManagerAfterClear(async () => {
