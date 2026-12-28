@@ -2972,11 +2972,6 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
   });
 
   React.useEffect(() => {
-    if (!expoPushToken) return;
-    void rememberStoredPushToken(storage, expoPushToken).catch(() => undefined);
-  }, [expoPushToken, storage]);
-
-  React.useEffect(() => {
     if (!effectiveOnline || !me?.user?.id) return;
     void flushPendingPushTokenClear(storage, async (fn, args) => await client.rpc(fn as any, args as any)).catch(() => undefined);
   }, [client, effectiveOnline, me?.user?.id, storage]);
@@ -3006,6 +3001,7 @@ function BootstrapAuthed(props: BootstrapAuthedProps) {
       .mutateAsync({ pushToken: tokenToSync, reason: "push_token_sync" })
       .then((nextDeviceId) => {
         if (!nextDeviceId) return;
+        void rememberStoredPushToken(storage, tokenToSync).catch(() => undefined);
         syncedPushTokenRef.current = tokenToSync;
         failedPushTokenRef.current = null;
       })

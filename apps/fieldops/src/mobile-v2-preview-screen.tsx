@@ -9005,9 +9005,6 @@ function MobileV2NativeShellBody(props: {
           ? ((Constants as unknown as { deviceName: string }).deviceName.trim() || null)
           : null;
       const normalizedPushToken = normalizePushToken(input.pushToken);
-      if (normalizedPushToken !== null) {
-        await rememberStoredPushToken(storage, normalizedPushToken).catch(() => undefined);
-      }
       // Flush any offline-sign-out push-token clear BEFORE registering this session's device.
       await flushPendingPushTokenClear(storage, async (fn, args) =>
         await (rpcCtx.supabase as unknown as {
@@ -9050,6 +9047,8 @@ function MobileV2NativeShellBody(props: {
         await storage.setItem(MOBILE_V2_DEVICE_ID_STORAGE_KEY, nextDeviceId);
       }
       if (normalizedPushToken !== null) {
+        // Persist the push token only after the server accepted this registration.
+        await rememberStoredPushToken(storage, normalizedPushToken).catch(() => undefined);
         syncedPushTokenRef.current = normalizedPushToken;
         failedPushTokenRef.current = null;
         const activePushPolicy = mobilePushPolicyRef.current;
@@ -9083,11 +9082,6 @@ function MobileV2NativeShellBody(props: {
       storage,
     ],
   );
-
-  React.useEffect(() => {
-    if (expoPushToken === null) return;
-    void rememberStoredPushToken(storage, expoPushToken).catch(() => undefined);
-  }, [expoPushToken, storage]);
 
   React.useEffect(() => {
     if (!connectivity.online || rpcCtx.supabase === null) return;

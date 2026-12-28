@@ -21,6 +21,11 @@ export const STORAGE_KEYS = {
 /** Persists across sign-out when the device was offline so push-token removal completes on reconnect. */
 export const PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY = "fieldops_pending_push_token_clear_v1";
 
+/** Upper bound for server push-token clear/flush RPCs so weak networks never stall sign-out or startup. */
+export const DEFAULT_PUSH_TOKEN_CLEAR_TIMEOUT_MS = 4_000;
+
+const MAX_PENDING_PUSH_TOKEN_CLEARS = 8;
+
 export type FieldOpsPushClearRpc = (
   fn: string,
   args: Record<string, unknown>,
@@ -37,19 +42,71 @@ function normalizeNonEmpty(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function parsePendingPushTokenClear(raw: string | null): PendingPushTokenClear | null {
-  if (!raw) return null;
+function parseSinglePendingClear(value: unknown): PendingPushTokenClear | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const deviceId = normalizeNonEmpty(record.deviceId);
+  const pushToken = normalizeNonEmpty(record.pushToken);
+  if (!deviceId && !pushToken) return null;
+  return { deviceId, pushToken };
+}
+
+function samePendingClear(a: PendingPushTokenClear, b: PendingPushTokenClear): boolean {
+  return a.deviceId === b.deviceId && a.pushToken === b.pushToken;
+}
+
+function parsePendingPushTokenClears(raw: string | null): PendingPushTokenClear[] {
+  if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const record = parsed as Record<string, unknown>;
-    const deviceId = normalizeNonEmpty(record.deviceId);
-    const pushToken = normalizeNonEmpty(record.pushToken);
-    if (!deviceId && !pushToken) return null;
-    return { deviceId, pushToken };
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    const out: PendingPushTokenClear[] = [];
+    for (const item of items) {
+      const entry = parseSinglePendingClear(item);
+      if (!entry) continue;
+      if (!out.some((existing) => samePendingClear(existing, entry))) {
+        out.push(entry);
+      }
+    }
+    return out.slice(-MAX_PENDING_PUSH_TOKEN_CLEARS);
   } catch {
-    return null;
+    return [];
   }
+}
+
+async function writePendingPushTokenClears(
+  storage: MobileStorageAdapter,
+  entries: PendingPushTokenClear[],
+): Promise<void> {
+  if (entries.length === 0) {
+    await storage.removeItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => undefined);
+    return;
+  }
+  const bounded = entries.slice(-MAX_PENDING_PUSH_TOKEN_CLEARS);
+  const serialized = bounded.length === 1 ? JSON.stringify(bounded[0]) : JSON.stringify(bounded);
+  await storage.setItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY, serialized).catch(() => undefined);
+}
+
+async function enqueuePendingPushTokenClearEntry(
+  storage: MobileStorageAdapter,
+  entry: PendingPushTokenClear,
+): Promise<void> {
+  const raw = await storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null);
+  const existing = parsePendingPushTokenClears(raw);
+  if (!existing.some((item) => samePendingClear(item, entry))) {
+    existing.push(entry);
+  }
+  await writePendingPushTokenClears(storage, existing);
+}
+
+async function removePendingPushTokenClearEntry(
+  storage: MobileStorageAdapter,
+  entry: PendingPushTokenClear,
+): Promise<void> {
+  const raw = await storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null);
+  const existing = parsePendingPushTokenClears(raw);
+  const remaining = existing.filter((item) => !samePendingClear(item, entry));
+  await writePendingPushTokenClears(storage, remaining);
 }
 
 export async function rememberStoredPushToken(
@@ -61,17 +118,19 @@ export async function rememberStoredPushToken(
   await storage.setItem(STORAGE_KEYS.pushToken, normalized);
 }
 
-async function resolvePushTokenClearTarget(
+/**
+ * Resolves only the active signed-in session's device/token pair; never mixes a
+ * current driver's device id with an unrelated prior driver's queued token.
+ */
+async function resolveCurrentSessionPushTokenTarget(
   storage: MobileStorageAdapter,
 ): Promise<PendingPushTokenClear | null> {
-  const [rawDeviceId, rawPushToken, rawPending] = await Promise.all([
+  const [rawDeviceId, rawPushToken] = await Promise.all([
     storage.getItem(STORAGE_KEYS.deviceId).catch(() => null),
     storage.getItem(STORAGE_KEYS.pushToken).catch(() => null),
-    storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null),
   ]);
-  const pending = parsePendingPushTokenClear(rawPending);
-  const deviceId = normalizeNonEmpty(rawDeviceId) ?? pending?.deviceId ?? null;
-  const pushToken = normalizeNonEmpty(rawPushToken) ?? pending?.pushToken ?? null;
+  const deviceId = normalizeNonEmpty(rawDeviceId);
+  const pushToken = normalizeNonEmpty(rawPushToken);
   if (!deviceId && !pushToken) return null;
   return { deviceId, pushToken };
 }
@@ -80,66 +139,115 @@ export async function queuePendingPushTokenClear(
   storage: MobileStorageAdapter,
   options: { requirePushToken?: boolean } = {},
 ): Promise<boolean> {
-  const target = await resolvePushTokenClearTarget(storage);
+  const target = await resolveCurrentSessionPushTokenTarget(storage);
   if (!target) return false;
   if (options.requirePushToken && !target.pushToken) return false;
-  await storage.setItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY, JSON.stringify(target));
+  await enqueuePendingPushTokenClearEntry(storage, target);
   return true;
 }
 
 async function invokeClearPushTokenRpc(
   rpc: FieldOpsPushClearRpc,
   target: PendingPushTokenClear,
+  timeoutMs = DEFAULT_PUSH_TOKEN_CLEAR_TIMEOUT_MS,
 ): Promise<boolean> {
+  const boundedTimeoutMs =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : DEFAULT_PUSH_TOKEN_CLEAR_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const result = await rpc("clear_user_device_push_token_v1", {
-      p_device_id: target.deviceId,
-      p_push_token: target.pushToken,
+    const rpcPromise = Promise.resolve()
+      .then(() =>
+        rpc("clear_user_device_push_token_v1", {
+          p_device_id: target.deviceId,
+          p_push_token: target.pushToken,
+        }),
+      )
+      .then((result) => {
+        if (result && typeof result === "object" && "error" in result && (result as { error?: unknown }).error) {
+          return false;
+        }
+        return true;
+      })
+      .catch(() => false);
+
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), boundedTimeoutMs);
+      if (timer && typeof (timer as { unref?: () => void }).unref === "function") {
+        (timer as { unref: () => void }).unref();
+      }
     });
-    if (result && typeof result === "object" && "error" in result && (result as { error?: unknown }).error) {
-      return false;
+
+    return await Promise.race([rpcPromise, timeoutPromise]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
     }
-    return true;
-  } catch {
-    return false;
   }
 }
 
 /**
- * Attempts to clear the server-side push token before local sign-out ends the session.
- * If the phone is offline or the RPC fails, queues the target for automatic cleanup on reconnect.
+ * Queues the active session's push-token clear FIRST (so force-closing the app mid-request
+ * never drops it), then attempts a time-bounded RPC so sign-out never hangs on weak coverage.
+ * Removes the queued entry only when the server confirms success.
  */
 export async function clearOrQueuePushTokenOnSignOut(
   storage: MobileStorageAdapter,
   rpc: FieldOpsPushClearRpc,
+  options: { timeoutMs?: number } = {},
 ): Promise<{ status: "noop" | "cleared" | "queued" }> {
-  const target = await resolvePushTokenClearTarget(storage);
+  const target = await resolveCurrentSessionPushTokenTarget(storage);
   if (!target) return { status: "noop" };
 
-  const cleared = await invokeClearPushTokenRpc(rpc, target);
+  const shouldPersistForDelayedClear = target.pushToken !== null;
+  if (shouldPersistForDelayedClear) {
+    await enqueuePendingPushTokenClearEntry(storage, target);
+  }
+
+  const cleared = await invokeClearPushTokenRpc(rpc, target, options.timeoutMs);
   if (cleared) {
-    await storage.removeItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => undefined);
+    if (shouldPersistForDelayedClear) {
+      await removePendingPushTokenClearEntry(storage, target);
+    }
     return { status: "cleared" };
   }
 
-  await storage.setItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY, JSON.stringify(target)).catch(() => undefined);
-  return { status: "queued" };
+  return { status: shouldPersistForDelayedClear ? "queued" : "noop" };
 }
 
-/** Flushes a push-token removal that was queued during an offline sign-out. */
+/** Flushes push-token removals queued during prior offline/timed-out sign-outs with a bounded timeout. */
 export async function flushPendingPushTokenClear(
   storage: MobileStorageAdapter,
   rpc: FieldOpsPushClearRpc,
+  options: { timeoutMs?: number } = {},
 ): Promise<boolean> {
   const raw = await storage.getItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => null);
-  const pending = parsePendingPushTokenClear(raw);
-  if (!pending) return false;
+  const pendingEntries = parsePendingPushTokenClears(raw);
+  if (pendingEntries.length === 0) return false;
 
-  const cleared = await invokeClearPushTokenRpc(rpc, pending);
-  if (!cleared) return false;
+  const budgetMs =
+    typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_PUSH_TOKEN_CLEAR_TIMEOUT_MS;
+  const deadline = Date.now() + budgetMs;
+  const remaining: PendingPushTokenClear[] = [];
 
-  await storage.removeItem(PENDING_PUSH_TOKEN_CLEAR_STORAGE_KEY).catch(() => undefined);
-  return true;
+  for (let i = 0; i < pendingEntries.length; i += 1) {
+    const entry = pendingEntries[i];
+    const remainingBudgetMs = deadline - Date.now();
+    if (remainingBudgetMs <= 0) {
+      remaining.push(...pendingEntries.slice(i));
+      break;
+    }
+    const cleared = await invokeClearPushTokenRpc(rpc, entry, remainingBudgetMs);
+    if (!cleared) {
+      remaining.push(entry);
+    }
+  }
+
+  await writePendingPushTokenClears(storage, remaining);
+  return remaining.length === 0;
 }
 
 export async function clearStoredDeviceState(storage: MobileStorageAdapter) {
