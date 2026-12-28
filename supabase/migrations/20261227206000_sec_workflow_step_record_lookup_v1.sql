@@ -3,10 +3,11 @@
 -- their own lookups: geocoding, zone, basket and promise, which share a helper, the message about a new shipment, the label
 -- job, the manual review steps, and the wait for another run.
 --
--- The settings of a client, sender, source or resource count only for the organization that the context names. Both
--- functions that find settings from a context follow this rule, so every caller has it. For a scope of another
--- organization they answer as for an id that names nothing. Scopes of the platform work for every organization. A context
--- without an organization and one of the platform organization work as before, and so does the refusal of signed-in users.
+-- The settings of a client, sender, source or resource count only for the organization that the context names. The two
+-- functions that find settings for a step from a context follow this rule, and so do all their other callers. For a scope
+-- of another organization they answer as for an id that names nothing. Scopes of the platform work for every organization.
+-- A context without an organization and one of the platform organization work as before, and so does the refusal of
+-- signed-in users.
 --
 -- workflow_run_record_id_v1 returns the id when the record belongs to the organization of the run, and nothing otherwise. A
 -- record of another organization therefore gets the answer of a missing one. An id in a received document that names no
