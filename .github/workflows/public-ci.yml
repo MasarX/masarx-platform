@@ -1599,16 +1599,6 @@ jobs:
           sys.exit(0 if good else 1)
           PY
       - *gate_context
-      - name: Check out shard provenance helper
-        id: shard-provenance-checkout
-        if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node24)
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: scripts/ci-hosted/shard-completeness.cjs
-          sparse-checkout-cone-mode: false
       - name: Require complete Ui Jest shard results
         if: ${{ !cancelled() && env.DRAFT_REQUEST != 'true' && steps.evidence.outcome == 'success' && inputs.suites != 'pgtap' }}
         env:
@@ -1624,7 +1614,20 @@ jobs:
             throw new Error('Invalid Ui Jest run ID or checkout SHA');
           }
           const { isDeepStrictEqual } = require('node:util');
-          const { provenanceMatches } = require('./scripts/ci-hosted/shard-completeness.cjs');
+          // ci-gate deliberately runs this proof before any checkout. Keep the
+          // comparison self-contained so it cannot execute PR-controlled code.
+          const validAttempt = value => typeof value === 'string' && /^[1-9]\d*$/.test(value);
+          const provenanceMatches = (actual, expected) => {
+            if (!actual || !expected || typeof actual !== 'object' || typeof expected !== 'object') return false;
+            const { run_attempt: actualAttempt, ...actualRest } = actual;
+            const { run_attempt: expectedAttempt, ...expectedRest } = expected;
+            if (!isDeepStrictEqual(actualRest, expectedRest) || !validAttempt(actualAttempt) || !validAttempt(expectedAttempt)) return false;
+            const latestAttempt = process.env.GITHUB_RUN_ATTEMPT;
+            if (!validAttempt(latestAttempt) || BigInt(expectedAttempt) > BigInt(latestAttempt) ||
+                BigInt(actualAttempt) > BigInt(latestAttempt)) return false;
+            if (String(actualAttempt) === String(expectedAttempt)) return true;
+            return BigInt(actualAttempt) > BigInt(expectedAttempt);
+          };
           const context = JSON.parse(process.env.GATE_PROVENANCE);
           const keys = (value, expected) => value && isDeepStrictEqual(Object.keys(value).sort(), expected);
           const matches = (actual, producer_job, leg = '') => provenanceMatches(actual, { ...context, producer_job, leg });
