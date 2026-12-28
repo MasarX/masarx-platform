@@ -75,6 +75,10 @@ const WEBHOOK_RPC_TIMEOUT_MS =
   Number.isFinite(WEBHOOK_RPC_TIMEOUT_MS_RAW) && WEBHOOK_RPC_TIMEOUT_MS_RAW > 0
     ? WEBHOOK_RPC_TIMEOUT_MS_RAW
     : 10000;
+// api-caller enforces the provider timeout; the margin covers its own database work.
+const API_CALLER_DEFAULT_TIMEOUT_SECONDS = 60;
+const API_CALLER_MAX_TIMEOUT_SECONDS = 600;
+const API_CALLER_TIMEOUT_MARGIN_MS = 15_000;
 
 // One event or a batch of events as JSON. Files travel as links, not inline.
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -151,6 +155,7 @@ const resolveEdgeDispatchJobs = async (
     url: `${SUPABASE_URL}/rest/v1/rpc/get_webhook_edge_dispatch_jobs`,
     body: { p_webhook_id: webhookId },
     authAttempts: rpcAuthAttempts,
+    timeoutMs: WEBHOOK_RPC_TIMEOUT_MS,
   });
   if (!result.ok || !result.body) return [];
   return Array.isArray(result.body) ? result.body : [];
@@ -168,9 +173,18 @@ const invokeApiCaller = async (
   if (!SUPABASE_URL) return;
   if (!INTERNAL_JWT) return;
 
+  const boundedTimeoutSeconds =
+    typeof timeoutSeconds === "number" && Number.isFinite(timeoutSeconds) && timeoutSeconds > 0
+      ? Math.min(timeoutSeconds, API_CALLER_MAX_TIMEOUT_SECONDS)
+      : API_CALLER_DEFAULT_TIMEOUT_SECONDS;
+
   try {
     const response = await fetch(`${SUPABASE_URL}/functions/v1/api-caller`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(
+        boundedTimeoutSeconds * 1000 + API_CALLER_TIMEOUT_MARGIN_MS,
+      ),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${INTERNAL_JWT}`,
