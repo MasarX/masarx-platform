@@ -6,6 +6,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
+  isMobileV2StopParcelScanReadbackError,
+  isRetryableRpcError,
+  MobileV2StopParcelScanReadbackError,
   recordMobileV2StopParcelScan,
   type MobileV2OutboxHandle,
   type MobileV2RpcContext,
@@ -209,7 +212,7 @@ describe("V2 stop parcel scan submit", () => {
 
 describe("recordMobileV2StopParcelScan", () => {
   function ctxWith(
-    result: { data: unknown; error: { message: string } | null },
+    result: { data: unknown; error: { code?: string; message: string } | null },
     outbox?: MobileV2OutboxHandle,
   ) {
     const calls: Array<{ schema: string; name: string; params: unknown }> = [];
@@ -234,7 +237,7 @@ describe("recordMobileV2StopParcelScan", () => {
 
   test("rejects a refused write without queueing it", async () => {
     const enqueue = jest.fn();
-    const { ctx } = ctxWith({ data: null, error: { message: "42501: permission denied" } }, { enqueue });
+    const { ctx } = ctxWith({ data: null, error: { code: "42501", message: "42501: permission denied" } }, { enqueue });
     await expect(recordMobileV2StopParcelScan(ctx, args()!)).rejects.toThrow("42501");
     expect(enqueue).not.toHaveBeenCalled();
   });
@@ -246,8 +249,112 @@ describe("recordMobileV2StopParcelScan", () => {
     expect(enqueue).toHaveBeenCalledWith({ rpc: "record_scan_event_v1", args: { p_scan: args()!.p_scan } });
   });
 
-  test("rejects a readback without a scan event id", async () => {
-    const { ctx } = ctxWith({ data: [{}], error: null });
-    await expect(recordMobileV2StopParcelScan(ctx, args()!)).rejects.toThrow("stop parcel scan readback");
+  test("rejects a readback without a scan event id as a non-retryable readback error without queueing", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data: [{}], error: null }, { enqueue });
+    const thrown = await recordMobileV2StopParcelScan(ctx, args()!).catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(MobileV2StopParcelScanReadbackError);
+    expect(isMobileV2StopParcelScanReadbackError(thrown)).toBe(true);
+    expect((thrown as Error).message).toContain("stop parcel scan readback");
+    expect(isRetryableRpcError(thrown)).toBe(false);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  test("#1012: accepted-with-event confirms via stop readback without a readbackError", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data: [{ scan_event_id: "scan-event-1", created: true }], error: null }, { enqueue });
+    const scanArgs = args()!;
+    const refetchStop = jest.fn()
+      .mockResolvedValueOnce(stopWith("pending"))
+      .mockResolvedValueOnce(stopWith("scanned"));
+    const outcome = await submitMobileV2StopParcelScan({
+      args: scanArgs,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchStop,
+      isRetryable: isRetryableRpcError,
+      readbackOptions: { attempts: 3, delayMs: 0 },
+    });
+    expect(outcome).toEqual({ kind: "confirmed" });
+    expect("readbackError" in outcome).toBe(false);
+    expect(refetchStop).toHaveBeenCalledTimes(2);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["empty row", [{}]],
+    ["blank scan_event_id", [{ scan_event_id: "   " }]],
+    ["null payload", null],
+  ])("#1012: accepted-with-missing-event (%s) plus refetch-confirmed returns confirmed and preserves readbackError", async (_label, data) => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data, error: null }, { enqueue });
+    const scanArgs = args()!;
+    const refetchStop = jest.fn()
+      .mockResolvedValueOnce(stopWith("pending"))
+      .mockResolvedValueOnce(stopWith("scanned"));
+    const outcome = await submitMobileV2StopParcelScan({
+      args: scanArgs,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchStop,
+      isRetryable: isRetryableRpcError,
+      readbackOptions: { attempts: 3, delayMs: 0 },
+    });
+    expect(outcome.kind).toBe("confirmed");
+    expect(outcome.kind === "confirmed" && isMobileV2StopParcelScanReadbackError(outcome.readbackError)).toBe(true);
+    expect(refetchStop).toHaveBeenCalledTimes(2);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  test("#1012: accepted-with-missing-event plus refetch-not-confirmed returns unconfirmed and preserves readbackError", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data: [{}], error: null }, { enqueue });
+    const scanArgs = args()!;
+    const refetchStop = jest.fn().mockResolvedValue(stopWith("pending"));
+    const outcome = await submitMobileV2StopParcelScan({
+      args: scanArgs,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchStop,
+      isRetryable: isRetryableRpcError,
+      readbackOptions: { attempts: 2, delayMs: 0 },
+    });
+    expect(outcome.kind).toBe("unconfirmed");
+    expect(outcome.kind === "unconfirmed" && isMobileV2StopParcelScanReadbackError(outcome.readbackError)).toBe(true);
+    expect(refetchStop).toHaveBeenCalledTimes(2);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  test("#1012: accepted-with-missing-event when stop refetch errors returns unconfirmed without queueing or claiming refused", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith({ data: [{}], error: null }, { enqueue });
+    const refetchStop = jest.fn().mockRejectedValue(new Error("stop detail unavailable"));
+    const outcome = await submitMobileV2StopParcelScan({
+      args: args()!,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchStop,
+      isRetryable: () => false,
+      readbackOptions: { attempts: 2, delayMs: 0 },
+    });
+    expect(outcome.kind).toBe("unconfirmed");
+    expect(outcome.kind === "unconfirmed" && isMobileV2StopParcelScanReadbackError(outcome.readbackError)).toBe(true);
+    expect(refetchStop).toHaveBeenCalledTimes(2);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  test("#1012: explicit server refusal stays refused without refetching even if the error mimics readback text", async () => {
+    const enqueue = jest.fn();
+    const { ctx } = ctxWith(
+      { data: null, error: { code: "42501", message: "mobile_v2_rpc: unexpected stop parcel scan readback" } },
+      { enqueue },
+    );
+    const refetchStop = jest.fn();
+    const outcome = await submitMobileV2StopParcelScan({
+      args: args()!,
+      record: (a) => recordMobileV2StopParcelScan(ctx, a),
+      refetchStop,
+      isRetryable: isRetryableRpcError,
+    });
+    expect(outcome.kind).toBe("refused");
+    expect(outcome.kind === "refused" && isMobileV2StopParcelScanReadbackError(outcome.error)).toBe(false);
+    expect(refetchStop).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 });
