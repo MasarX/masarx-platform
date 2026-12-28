@@ -1283,6 +1283,9 @@
         "status": "unsampled",
         "reason": "Manual qualification, diagnostics and release operations lack a comparable successful sample. Measure each mode on its next full run.",
         "jobs": [
+          ".github/workflows/scheduled-security-health.yml/codeql",
+          ".github/workflows/scheduled-security-health.yml/ghcr-retention",
+          ".github/workflows/scheduled-security-health.yml/deep-health-security",
           ".github/workflows/console-v2-auth-qualification.yml/qualify",
           ".github/workflows/deploy.yml/api-schemas",
           ".github/workflows/deploy.yml/database-dry-run",
