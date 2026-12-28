@@ -133,8 +133,6 @@ SELECT pg_temp.finish(dispatcher, 'a dispatcher who works on tasks', 'settings_a
 SELECT pg_temp.finish(fleet, 'a fleet manager', 'transition_task_v1 requires tasks.complete permission') FROM f;
 SELECT pg_temp.finish(client_user, 'a client account', 'transition_task_v1 requires tenant/platform write scope') FROM f;
 SELECT pg_temp.finish(ops, 'the operator who asked', 'settings_approval_operator_task_resolve_v1 cannot resolve your own request') FROM f;
-SELECT set_config('request.jwt.claims', '{"role": "service_role"}', TRUE), set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', 'service_role', TRUE);
-SELECT throws_ok(format('UPDATE tasks SET status = ''completed'' WHERE id = %L', pg_temp.queue_task()), '42501', 'settings_approval_operator_task_resolve_v1 requires a person who approves', 'a job without a person cannot approve');
 SELECT pg_temp.act(second_ops) FROM f;
 SET LOCAL ROLE authenticated;
 CREATE TEMP TABLE decided AS SELECT pg_temp.open_task() AS id;

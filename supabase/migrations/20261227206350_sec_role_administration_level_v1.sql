@@ -4,7 +4,7 @@
 -- client or sender can hold such a permission for its own client, so assert_organization_level_v1() now asks for the level
 -- as well. Four more rules come with it: nobody approves their own permission request; a review task is resolved at
 -- organization level; finishing the queue task of a settings or access change needs the same review permission as deciding
--- about the change directly, from a recorded person; and the person named as the giver of a role belongs to the
+-- about the change directly; and the person named as the giver of a role belongs to the
 -- organization.
 --
 -- Organization accounts, platform staff and the service role keep their access. Signatures and grants of the replaced
@@ -1482,13 +1482,9 @@ BEGIN
 
   SELECT auth.uid() INTO v_user_id;
 
-  -- Finishing the task decides about the change, so it needs what the direct decision needs. A job without a person can
-  -- close the task as rejected, never as approved.
-  IF v_user_id IS NULL THEN
-    IF v_outcome = 'approved' THEN
-      RAISE EXCEPTION 'settings_approval_operator_task_resolve_v1 requires a person who approves' USING ERRCODE = '42501';
-    END IF;
-  ELSE
+  -- Finishing the task decides about the change, so it needs what the direct decision needs. The end of a task by a job
+  -- without a person is no approval; the step that applies the change refuses it.
+  IF v_user_id IS NOT NULL THEN
     PERFORM public.assert_organization_level_v1('settings_approval_operator_task_resolve_v1');
     IF NOT public.user_has_resource_capability_v1('manual_review_tasks', 'write') THEN
       RAISE EXCEPTION 'settings_approval_operator_task_resolve_v1 requires manual_review.resolve capability' USING ERRCODE = '42501';
