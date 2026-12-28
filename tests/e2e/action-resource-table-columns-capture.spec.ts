@@ -50,7 +50,6 @@ test.describe("resource table column screenshots", () => {
 
   for (const config of appConfigs) {
     test(`${config.label} captures resource table columns properties`, async ({ page }) => {
-      test.setTimeout(300_000);
 
       const user = demoContext.users.find(
         (entry) => entry.scope_type === config.preferredScopeType

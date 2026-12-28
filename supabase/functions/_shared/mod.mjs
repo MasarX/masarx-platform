@@ -1028,3 +1028,75 @@ export const validateInternalEdgeClaims = (claims, role, options = {}) => {
 
   return { ok: true };
 };
+
+const IPV4_PATTERN = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
+const IPV6_HEX_GROUP = /^[0-9a-f]{1,4}$/i;
+
+const isValidIpv4 = (value) => {
+  if (!IPV4_PATTERN.test(value)) return false;
+  return value.split(".").every((octet) => Number(octet) <= 255);
+};
+
+const isValidIpv6 = (value) => {
+  if (!value.includes(":") || value.length > 45) return false;
+  if (!/^[0-9a-f:.]+$/i.test(value)) return false;
+  const doubleColonParts = value.split("::");
+  if (doubleColonParts.length > 2) return false;
+
+  const parseSide = (side, allowIpv4Tail) => {
+    if (!side) return 0;
+    const parts = side.split(":");
+    let count = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!part) return -1;
+      if (allowIpv4Tail && i === parts.length - 1 && part.includes(".")) {
+        if (!isValidIpv4(part)) return -1;
+        count += 2;
+      } else if (IPV6_HEX_GROUP.test(part)) {
+        count += 1;
+      } else {
+        return -1;
+      }
+    }
+    return count;
+  };
+
+  if (doubleColonParts.length === 1) {
+    return parseSide(doubleColonParts[0], true) === 8;
+  }
+  const leftCount = parseSide(doubleColonParts[0], false);
+  const rightCount = parseSide(doubleColonParts[1], true);
+  return leftCount >= 0 && rightCount >= 0 && (leftCount + rightCount) < 8;
+};
+
+const normalizeIpLiteral = (value) => {
+  if (typeof value !== "string") return "";
+  let candidate = value.trim();
+  if (!candidate || candidate.length > 47 || candidate.includes(",") || /\s/.test(candidate)) {
+    return "";
+  }
+  if (candidate.startsWith("[") && candidate.endsWith("]")) {
+    candidate = candidate.slice(1, -1);
+  }
+  if (isValidIpv4(candidate)) return candidate;
+  if (isValidIpv6(candidate)) return candidate.toLowerCase();
+  return "";
+};
+
+// Prefer single-IP trusted proxy headers, then the rightmost proxy-appended X-Forwarded-For entry.
+export const readClientIp = (req) => {
+  if (!req || typeof req.headers?.get !== "function") return "";
+  for (const headerName of ["cf-connecting-ip", "x-real-ip"]) {
+    const ip = normalizeIpLiteral(req.headers.get(headerName));
+    if (ip) return ip;
+  }
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const entries = forwarded.split(",").map((part) => part.trim()).filter(Boolean);
+    const last = entries.length > 0 ? entries[entries.length - 1] : "";
+    const ip = normalizeIpLiteral(last);
+    if (ip) return ip;
+  }
+  return "";
+};

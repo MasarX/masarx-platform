@@ -137,27 +137,29 @@ describe('DispatchModule lifecycle wiring', () => {
       expect(document.querySelector('.run-row.is-active')).not.toBeNull();
     });
 
-    expect(screen.getByRole('button', { name: /Confirm departure/i })).toBeDisabled();
+    const confirmDepartureButton = screen.getByRole('button', { name: /Confirm departure/i });
+    const checkLoadButton = screen.getByRole('button', { name: /Check load/i });
+    expect(confirmDepartureButton).toBeDisabled();
     expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/Check the load before departure/i);
 
-    await user.click(screen.getByRole('button', { name: /Check load/i }));
+    await user.click(checkLoadButton);
     await waitFor(() => expect(reconcileSpy).toHaveBeenCalledTimes(1));
     await user.click(await findScanOutResultDrawerClose('Missing shipment SHP-1'));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Confirm departure/i })).toBeDisabled();
+      expect(confirmDepartureButton).toBeDisabled();
       expect(screen.getByTestId('departure-gate-hint')).toHaveTextContent(/Fix the load differences/i);
     });
 
-    await user.click(screen.getByRole('button', { name: /Check load/i }));
+    await user.click(checkLoadButton);
     await waitFor(() => expect(reconcileSpy).toHaveBeenCalledTimes(2));
     await user.click(await findScanOutResultDrawerClose(/None/i));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Confirm departure/i })).not.toBeDisabled();
+      expect(confirmDepartureButton).not.toBeDisabled();
     });
 
-    await user.click(screen.getByRole('button', { name: /Confirm departure/i }));
+    await user.click(confirmDepartureButton);
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-  }, 20000);
+  });
 
   it('keeps departure enabled when scan-out readback refreshes the assignment projection', async () => {
     const user = userEvent.setup();
