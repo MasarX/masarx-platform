@@ -14,13 +14,14 @@ test('the public lead route recovers follow-up for an existing contact without a
     const response = await submit({ company: 'Synthetic contact recovery' });
     expect(response.status).toBe(200);
     const receipt = await response.json();
-    expect(receipt).toMatchObject({
+    expect(receipt).toEqual({
       ok: true,
-      deduped: true,
-      id: leadId,
-      task_id: expect.any(String),
-      dispatch_id: expect.any(String),
+      id: expect.any(String),
     });
+    expect(receipt.id).not.toBe(leadId);
+    expect(receipt.deduped).toBeUndefined();
+    expect(receipt.task_id).toBeUndefined();
+    expect(receipt.dispatch_id).toBeUndefined();
     const { rows } = await db.query(
       `SELECT task.id AS task_id, dispatch.id AS dispatch_id
          FROM public.tasks AS task
@@ -30,6 +31,6 @@ test('the public lead route recovers follow-up for an existing contact without a
           AND task.resource_id = $1 AND dispatch.outcome = 'completed'`,
       [leadId],
     );
-    expect(rows).toEqual([{ task_id: receipt.task_id, dispatch_id: receipt.dispatch_id }]);
+    expect(rows).toEqual([{ task_id: expect.any(String), dispatch_id: expect.any(String) }]);
   });
 });

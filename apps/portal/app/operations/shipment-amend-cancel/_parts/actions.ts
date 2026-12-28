@@ -39,7 +39,14 @@ export async function changeShipment(_previous: ChangeState, formData: FormData)
     const { data: optionsData, error: optionsError } = await readShipmentAmendCancelOptions(shipmentId, client);
     if (optionsError) return fail({ message: formatUiError(optionsError, words("policyUnavailable")) });
     const options = (record(optionsData) ?? {}) as unknown as ShipmentAmendCancelOptions;
-    if (blockedReason(operation, options)) return fail({ code: "blocked" });
+    const blocked = blockedReason(operation, options);
+    if (blocked) {
+      if (blocked.key === "routeFrozen") {
+        revalidatePath("/operations/shipment-amend-cancel");
+        return fail({ code: "routeFrozen" });
+      }
+      return fail({ code: "blocked" });
+    }
 
     const input: Record<string, unknown> = { shipment_id: shipmentId, operation, surface: "portal" };
     const capture = () =>
@@ -80,7 +87,13 @@ export async function changeShipment(_previous: ChangeState, formData: FormData)
     if (error) return fail({ message: formatUiError(error, words("amendCancelFailedMessage")), locked: true });
     const payload = record(data);
     const problem = record(payload?.error);
-    if (payload?.ok === false || problem) return fail({ message: formatUiError(problem, words("amendCancelFailedMessage")) });
+    if (payload?.ok === false || problem) {
+      if (text(problem?.code) === "shipment_route_frozen") {
+        revalidatePath("/operations/shipment-amend-cancel");
+        return fail({ code: "routeFrozen" });
+      }
+      return fail({ message: formatUiError(problem, words("amendCancelFailedMessage")) });
+    }
 
     const workflow = text(payload?.workflow_status).toLowerCase();
     if ([workflow, text(payload?.status).toLowerCase()].some((status) => NOT_DONE.includes(status))) {
