@@ -13,11 +13,16 @@ const SERVICE_KEY = readEnv("EDGE_SUPABASE_SERVICE_ROLE_KEY", [
   "SERVICE_ROLE_KEY",
 ]) || readEnv("EDGE_SUPABASE_SECRET_KEY", ["SUPABASE_SECRET_KEY"]);
 
+const CONSOLE_V2_ORIGIN = readEnv("CONSOLE_V2_ORIGIN");
 const CALLBACK_PATH = "/auth/callback";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const asString = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const isJwtLike = (value: string): boolean => value.split(".").length === 3;
+const passwordResetRedirectUrl = (): string => {
+  const origin = normalizeHostedRedirectUrl(CONSOLE_V2_ORIGIN);
+  return origin ? new URL(CALLBACK_PATH, origin).toString() : "";
+};
 
 const newClient = (key: string, bearer: string | null) =>
   createClient(SUPABASE_URL, key, {
@@ -76,9 +81,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const reason = asString(payload?.reason);
   if (!UUID.test(targetUserId)) return failure(400, "target_user_id_required");
   if (!reason) return failure(400, "reason_required");
-  // Auth sends the link only to addresses on its own allow list. Every surface uses the Console callback page.
-  const redirectTo = normalizeHostedRedirectUrl(asString(payload.redirect_to));
-  if (!redirectTo || new URL(redirectTo).pathname !== CALLBACK_PATH) return failure(400, "invalid_redirect_to");
+  // Where a password reset link lands is pinned by server config, never taken from the caller.
+  const redirectTo = passwordResetRedirectUrl();
+  if (!redirectTo) return failure(503, "password_reset_configuration_unavailable");
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SERVICE_KEY) return failure(500, "server_misconfigured");
 
   // The operator's own token decides. Nothing below runs with the service key before this passes.

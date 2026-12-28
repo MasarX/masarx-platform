@@ -3,6 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
 import {
   asString,
+  readClientIp,
+  sha256Hex,
   type JsonRecord,
 } from "./_shared/marketplace_signup.ts";
 
@@ -20,6 +22,10 @@ const DRIVER_SIGNUP_CORS_ALLOW_ORIGINS = readEnv("DRIVER_SIGNUP_CORS_ALLOW_ORIGI
   "MARKETING_CORS_ALLOW_ORIGINS",
   "LANDING_CORS_ALLOW_ORIGINS",
 ]);
+const DRIVER_SIGNUP_IP_HASH_SALT = readEnv("DRIVER_SIGNUP_IP_HASH_SALT", [
+  "MARKETING_IP_HASH_SALT",
+]);
+const LOCAL_DRIVER_SIGNUP_IP_HASH_SALT = "local-driver-signup";
 const DRIVER_SIGNUP_RPC_SCHEMA =
   readEnv("DRIVER_SIGNUP_RPC_SCHEMA", ["EDGE_RPC_SCHEMA", "API_RPC_SCHEMA"]) || "api";
 
@@ -118,6 +124,27 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } catch (error) {
     const message = error instanceof Error ? error.message : "missing_supabase_configuration";
     return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+  }
+
+  // objectives:allow LOCALHOST Justification: local-only fallback client IP is required when loopback QA requests omit forwarded IP headers.
+  const clientIp = readClientIp(req) || (cors.localContext ? "127.0.0.1" : "");
+  const effectiveIpHashSalt =
+    DRIVER_SIGNUP_IP_HASH_SALT || (cors.localContext ? LOCAL_DRIVER_SIGNUP_IP_HASH_SALT : "");
+  if (!clientIp || !effectiveIpHashSalt) {
+    return json(500, { ok: false, error: { code: "server_misconfigured" } }, cors.headers);
+  }
+  const ipHash = await sha256Hex(`${effectiveIpHashSalt}:${clientIp}`);
+  const { data: rateData, error: rateError } = await serviceClient.rpc("driver_application_rate_limit_v1", {
+    p_action: "driver_application_status",
+    p_ip_hash: ipHash,
+  });
+  const rateResult = rateData && typeof rateData === "object" && !Array.isArray(rateData) ? (rateData as JsonRecord) : null;
+  if (rateError || !rateResult || rateResult.ok !== true) {
+    const rateCode = asString((rateResult?.error as JsonRecord | undefined)?.code);
+    if (rateCode === "rate_limited") {
+      return json(429, { ok: false, error: { code: "rate_limited" } }, cors.headers);
+    }
+    return json(503, { ok: false, error: { code: "rate_limit_unavailable" } }, cors.headers);
   }
 
   const { data, error } = await serviceClient.rpc("marketplace_application_status_by_token_v1", {

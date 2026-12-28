@@ -52,6 +52,9 @@ function load(name) {
   let handler;
   const client = {
     rpc: async (rpcName, args) => {
+      if (rpcName === 'driver_application_rate_limit_v1') {
+        return { data: { ok: true }, error: null };
+      }
       calls.push([rpcName, args]);
       if (rpcName === 'driver_application_document_reserve_v1') {
         const manifest = args.p_documents.map((d, i) => ({
@@ -83,6 +86,7 @@ function load(name) {
     EDGE_SUPABASE_URL: 'https://db.example.test',
     EDGE_SUPABASE_SECRET_KEY: 'sb_secret_fixture',
     DRIVER_SIGNUP_CORS_ALLOW_ORIGINS: ORIGIN,
+    DRIVER_SIGNUP_IP_HASH_SALT: 'fixture-driver-salt',
   };
   const sandbox = vm.createContext({
     Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder,
@@ -113,12 +117,12 @@ function load(name) {
     calls,
     sendRaw: (body) => handler(new Request(`https://edge.example.test/functions/v1/${name}`, {
       method: 'POST',
-      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-real-ip': '203.0.113.10' },
       body,
     })),
     send: (payload) => handler(new Request(`https://edge.example.test/functions/v1/${name}`, {
       method: 'POST',
-      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      headers: { origin: ORIGIN, 'content-type': 'application/json', 'x-real-ip': '203.0.113.10' },
       body: JSON.stringify(payload),
     })),
   };
