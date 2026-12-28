@@ -4,7 +4,7 @@ const { join } = require('node:path');
 
 const root = join(__dirname, '../../..');
 const migration = join(root, 'supabase/migrations/20261225025500_list_read_access_once_per_statement_v1.sql');
-const trustedPolicyMigration = join(root, 'supabase/migrations/20261227208003_list_read_access_trusted_policy_v1.sql');
+const trustedPolicyMigration = join(root, 'supabase/migrations/20261228050000_list_read_access_trusted_policy_v1.sql');
 const exceptionFile = join(root, 'config/ci/migration-append-only-exceptions.txt');
 
 test('landed list-read migration stays byte-for-byte pinned', () => {
