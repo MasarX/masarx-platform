@@ -1,13 +1,16 @@
 // settlements.arabic.test.tsx: the settlements board and batch drawer render their own copy in Arabic; batch ids, kinds and lookup labels stay as data (#302).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/render';
 import { findUntranslated } from '@/test/helpers/untranslated';
 import * as api from '@/lib/api';
 import { getLookups } from '@/lib/data-source';
 import { englishT } from '@/lib/i18n';
+import { useIdentity } from '@/lib/identity';
+import { ar as arBase } from '@/lib/seed-raw/i18n/ar';
 import ar from '@/lib/seed-raw/i18n/areas/ar/finance';
+import arScreens from '@/lib/seed-raw/i18n/areas/ar/finance-screens';
 import { SettlementsModule } from './settlements';
 
 const realCompleteList = api.ui_list_resource_complete;
@@ -78,6 +81,39 @@ describe('SettlementsModule in Arabic', () => {
     const drawer = [...document.querySelectorAll('.drawer .card, .drawer h4.eyebrow')];
     expect(drawer.length).toBeGreaterThan(2);
     expect(drawer.flatMap((element) => findUntranslated(element))).toEqual([]);
+  });
+
+  it.each([
+    { status: 'open', offAsWell: 0 },
+    { status: 'locked', offAsWell: 0 },
+    { status: 'approved', offAsWell: 1 },
+  ])('switches decisions about the own $status settlement off, with the reason', async ({ status, offAsWell }) => {
+    const user = userEvent.setup();
+    let signedInId = '';
+    function SignedIn() {
+      signedInId = useIdentity().user?.id ?? '';
+      return null;
+    }
+    const probe = renderWithProviders(<SignedIn />, { locale: 'ar', capabilities: ['all'] });
+    probe.unmount();
+    expect(signedInId).not.toBe('');
+    vi.mocked(api.ui_list_resource_complete).mockImplementation(async (resource, opts) => {
+      if (resource === 'settlement_batches') return listFromRows([{ ...settlementBatchRows[1], status, subject_id: signedInId }], opts);
+      if (resource === 'settlement_batch_summary') return listFromRows([{ ...settlementSummaryRows[1], status }], opts);
+      return realCompleteList(resource, opts);
+    });
+    renderWithProviders(<SettlementsModule />, { locale: 'ar', capabilities: ['all'] });
+    await user.click((await screen.findByText('sb_4518')).closest('.kanban__card') as HTMLElement);
+    const drawer = within(document.querySelector('.drawer') as HTMLElement);
+    for (const name of [arBase.common.approve, arBase.common.reject]) {
+      const button = await drawer.findByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', ar.settlements.reasons.ownSettlement);
+    }
+    const blocked = drawer.getAllByTitle(ar.settlements.reasons.ownSettlement);
+    // Closing an open settlement for the count stays possible. Posting an approved one does not.
+    expect(blocked).toHaveLength(2 + offAsWell);
+    if (status === 'open') expect(drawer.getByRole('button', { name: arScreens.financeUi.settlementAction.lock })).toBeEnabled();
   });
 
   it('keeps the English copy and reads Arabic from the catalog', () => {

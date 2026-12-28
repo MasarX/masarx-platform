@@ -327,7 +327,7 @@ function textOf(value: unknown): string {
 export function SettlementsModule() {
   // AGENTS.md §7 (CAPABILITY-GATED UI for reads): page-level fail-closed gate.
   const canRead = useCapability(CAP.SETTLEMENTS_READ);
-  const { scope, currentTenantId } = useIdentity();
+  const { scope, currentTenantId, user } = useIdentity();
   const { t, tCount, fmtCurrency, fmtDateTime, fmtNumber } = useI18n();
   const canReadFinance = useCapability(CAP.FINANCE_READ);
   const [view, setView] = useState<'board' | 'list'>('board');
@@ -581,15 +581,24 @@ export function SettlementsModule() {
     return undefined;
   }
 
+  // The server refuses to approve, reject or post the settlement of the signed-in person.
+  function decisionBlockedReason(item: SettlementBatchRow): string | undefined {
+    if (textOf(item.subject_id) && textOf(item.subject_id) === textOf(user?.id)) {
+      return t('settlements.reasons.ownSettlement');
+    }
+    return settlementTenantActionDisabledReason(item);
+  }
+
   function transitionDisabledReason(item: SettlementBatchRow): string | undefined {
-    const tenantReason = settlementTenantActionDisabledReason(item);
-    if (tenantReason) return tenantReason;
+    // Closing an open settlement for the count is no decision, so the person it is about may do it.
+    const blockedReason = item.status === 'open' ? settlementTenantActionDisabledReason(item) : decisionBlockedReason(item);
+    if (blockedReason) return blockedReason;
     return transitionMutation.isPending ? t('settlements.reasons.transitionRunning') : undefined;
   }
 
   function approveDisabledReason(item: SettlementBatchRow): string | undefined {
-    const tenantReason = settlementTenantActionDisabledReason(item);
-    if (tenantReason) return tenantReason;
+    const blockedReason = decisionBlockedReason(item);
+    if (blockedReason) return blockedReason;
     if (applyMutation.isPending) return t('settlements.reasons.approvalRunning');
     return settlementAllows(item.status, 'allows_approve')
       ? undefined
@@ -597,8 +606,8 @@ export function SettlementsModule() {
   }
 
   function rejectDisabledReason(item: SettlementBatchRow): string | undefined {
-    const tenantReason = settlementTenantActionDisabledReason(item);
-    if (tenantReason) return tenantReason;
+    const blockedReason = decisionBlockedReason(item);
+    if (blockedReason) return blockedReason;
     if (rejectMutation.isPending) return t('settlements.reasons.rejectionRunning');
     return settlementAllows(item.status, 'allows_reject')
       ? undefined
@@ -1036,8 +1045,8 @@ export function SettlementsModule() {
   approvalBlockRef.current = (id) => {
     const batch = batches.find((row) => row.id === id);
     if (!batch) return t('settlements.reasons.approveNotAllowed');
-    const tenantReason = settlementTenantActionDisabledReason(batch);
-    if (tenantReason) return tenantReason;
+    const blockedReason = decisionBlockedReason(batch);
+    if (blockedReason) return blockedReason;
     if (!settlementAllows(batch.status, 'allows_approve')) return t('settlements.reasons.approveNotAllowed');
     return batch.needsReview ? t('financeUi.settlements.bulk.reviewFirst') : undefined;
   };
