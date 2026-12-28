@@ -26,6 +26,8 @@ export type UiResourceFeedPageRequest = {
   cursor?: UiResourceCursor | null;
 };
 
+const ALLOWED_CURSOR_KEYS = new Set(["sort_key", "sort_direction", "sort_value", "id"]);
+
 function encodeBase64Url(input: string): string {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(input, "utf8").toString("base64url");
@@ -39,18 +41,25 @@ function encodeBase64Url(input: string): string {
 }
 
 function decodeBase64Url(token: string): string | null {
-  if (!token || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  if (!token || token.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
   try {
+    let bytes: Uint8Array;
     if (typeof Buffer !== "undefined") {
-      return Buffer.from(token, "base64url").toString("utf8");
+      const buf = Buffer.from(token, "base64url");
+      if (buf.toString("base64url") !== token) return null;
+      bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    } else {
+      const padded =
+        token.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (token.length % 4)) % 4);
+      const binary = atob(padded);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const roundTrip = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      if (roundTrip !== token) return null;
     }
-    const padded = token.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (token.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new TextDecoder().decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     return null;
   }
@@ -65,15 +74,33 @@ function isValidSortValue(value: unknown): value is string | number | boolean | 
   );
 }
 
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 function validateCursorObject(raw: unknown): UiResourceCursor | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  const sortKey = typeof record.sort_key === "string" ? record.sort_key.trim() : "";
-  const sortDirection = typeof record.sort_direction === "string" ? record.sort_direction.toLowerCase() : "";
-  const id = typeof record.id === "string" ? record.id.trim() : "";
-  const sortValue = "sort_value" in record ? record.sort_value : null;
+  const keys = Object.keys(record);
+  if (keys.length !== ALLOWED_CURSOR_KEYS.size || keys.some((key) => !ALLOWED_CURSOR_KEYS.has(key))) {
+    return null;
+  }
+  if (!hasOwn(record, "sort_key") || !hasOwn(record, "sort_direction") || !hasOwn(record, "sort_value") || !hasOwn(record, "id")) {
+    return null;
+  }
 
-  if (!sortKey || (sortDirection !== "asc" && sortDirection !== "desc") || !id || !isValidSortValue(sortValue)) {
+  const sortKey = typeof record.sort_key === "string" ? record.sort_key.trim() : "";
+  const sortDirection =
+    typeof record.sort_direction === "string" ? record.sort_direction.toLowerCase() : "";
+  const id = typeof record.id === "string" ? record.id.trim() : "";
+  const sortValue = record.sort_value;
+
+  if (
+    !sortKey ||
+    (sortDirection !== "asc" && sortDirection !== "desc") ||
+    !id ||
+    !isValidSortValue(sortValue)
+  ) {
     return null;
   }
 
@@ -94,6 +121,7 @@ export function encodeResourceCursor(cursor: UiResourceCursor): string {
 }
 
 export function decodeResourceCursor(token: string): UiResourceCursor | null {
+  if (typeof token !== "string") return null;
   const decoded = decodeBase64Url(token.trim());
   if (!decoded) return null;
   try {
@@ -109,7 +137,9 @@ export function normalizeResourceCursor(
   if (input === null || input === undefined) return null;
   if (typeof input === "string") {
     const trimmed = input.trim();
-    if (!trimmed) return null;
+    if (!trimmed) {
+      throw new Error("Invalid resource pagination cursor.");
+    }
     const parsed = decodeResourceCursor(trimmed);
     if (!parsed) {
       throw new Error("Invalid resource pagination cursor.");
@@ -135,6 +165,21 @@ export function buildListResourceArgs(
   const cursor = normalizeResourceCursor(rawCursor);
 
   if (!cursor) {
+    if (sort && Object.prototype.hasOwnProperty.call(sort, "cursor")) {
+      const rest: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(sort)) {
+        if (key !== "cursor") {
+          rest[key] = value;
+        }
+      }
+      return {
+        p_resource: resource,
+        p_filters: filters ?? {},
+        p_limit: limit,
+        p_offset: offset,
+        p_sort: Object.keys(rest).length > 0 ? (rest as UiSort) : null,
+      };
+    }
     return {
       p_resource: resource,
       p_filters: filters ?? {},
@@ -144,10 +189,25 @@ export function buildListResourceArgs(
     };
   }
 
+  if (typeof sort?.group_key === "string" && sort.group_key.trim()) {
+    throw new Error("Cursor pagination is not supported with group_key.");
+  }
+
+  const requestedKey = typeof sort?.key === "string" ? sort.key.trim() : "";
+  if (requestedKey && requestedKey !== cursor.sort_key) {
+    throw new Error("Cursor sort_key does not match sort.key.");
+  }
+
+  const requestedDirection =
+    typeof sort?.direction === "string" ? sort.direction.trim().toLowerCase() : "";
+  if (requestedDirection && requestedDirection !== cursor.sort_direction) {
+    throw new Error("Cursor sort_direction does not match sort.direction.");
+  }
+
   const nextSort: UiSort = {
     ...(sort ?? { key: cursor.sort_key, direction: cursor.sort_direction }),
-    key: sort?.key || cursor.sort_key,
-    direction: sort?.direction ?? cursor.sort_direction,
+    key: cursor.sort_key,
+    direction: cursor.sort_direction,
     cursor,
   };
 
@@ -171,7 +231,8 @@ export async function* iterateResourceFeed(params: {
   const limit = Math.max(1, Math.trunc(params.limit ?? 50));
   const maxPages = Math.max(1, Math.trunc(params.maxPages ?? 100));
   let cursor = normalizeResourceCursor(params.initialCursor);
-  let offset = cursor ? 0 : Math.max(0, Math.trunc(params.initialOffset ?? 0));
+  const startedWithCursor = cursor !== null;
+  let offset = startedWithCursor ? 0 : Math.max(0, Math.trunc(params.initialOffset ?? 0));
 
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const page = await params.fetchPage({
@@ -183,22 +244,38 @@ export async function* iterateResourceFeed(params: {
     yield page;
 
     const itemCount = Array.isArray(page.items) ? page.items.length : 0;
+    if (!startedWithCursor) {
+      offset += itemCount;
+    }
+
     if (page.has_more === false || itemCount === 0) {
       break;
     }
 
-    const nextCursor = page.next_cursor ? normalizeResourceCursor(page.next_cursor) : null;
+    const hasNextCursor = page.next_cursor !== undefined && page.next_cursor !== null;
+    const nextCursor = hasNextCursor ? normalizeResourceCursor(page.next_cursor) : null;
     if (nextCursor) {
       cursor = nextCursor;
-      offset = 0;
       continue;
     }
 
-    // Legacy backend fallback when next_cursor is not returned.
+    if (page.has_more === true) {
+      if (startedWithCursor) {
+        throw new Error("Cannot continue cursor-seeded feed without next_cursor.");
+      }
+      // Backend declined to emit a cursor (e.g. repeated resource ids or unprojected default sort);
+      // fall back to exact accumulated OFFSET so no rows are skipped.
+      cursor = null;
+      continue;
+    }
+
+    // Legacy backend fallback when has_more and next_cursor are omitted.
     if (itemCount < limit) {
       break;
     }
+    if (startedWithCursor) {
+      throw new Error("Cannot continue cursor-seeded feed without next_cursor.");
+    }
     cursor = null;
-    offset += itemCount;
   }
 }

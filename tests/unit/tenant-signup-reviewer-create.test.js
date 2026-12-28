@@ -23,7 +23,7 @@ function loadComponent(relativePath, imports) {
     module: compiledModule,
     exports: compiledModule.exports,
     require: (name) => Object.hasOwn(imports, name) ? imports[name] : require(name),
-    URL, URLSearchParams, process,
+    URL, URLSearchParams, process, Buffer, TextEncoder, TextDecoder,
   }, { filename });
   return compiledModule.exports;
 }
@@ -128,6 +128,7 @@ test('actual shared UI RPC client passes the token from the same verified-sessio
       listUiLookupValues: async () => [],
     },
     './scope-normalize': { normalizeUiScopeType: (scope) => scope },
+    './pagination': loadComponent('packages/api/src/pagination.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
   });
@@ -150,6 +151,7 @@ function actualClientPage(listUiLookupValues) {
     '@masarx/auth/server': { getVerifiedAccessToken: verifySession, createServerClient: (options) => ({ options }) },
     './rpc': { createRpc: () => async (fn, args) => fn === 'ui_me_v1' ? me() : rpc(fn, args), listUiLookupValues },
     './scope-normalize': { normalizeUiScopeType: (scope) => scope },
+    './pagination': loadComponent('packages/api/src/pagination.ts', {}),
     './marketplace-client': { attachMarketplaceClient: () => ({}) },
     './settings-change-compat': {},
   });
