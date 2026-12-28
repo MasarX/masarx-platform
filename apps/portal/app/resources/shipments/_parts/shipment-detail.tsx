@@ -574,6 +574,8 @@ function StaffChanges({
             {t("changeOpen")}
           </ActionLink>
         </>
+      ) : blocked.some((change) => change.reason === "routeFrozen") ? (
+        <p className="text-ui-muted">{t("changeRouteFrozen")}</p>
       ) : (
         <p className="text-ui-muted">{t("changeNone", { status })}</p>
       )}
@@ -588,11 +590,13 @@ function StaffChanges({
                   .join(t("comma"))}
                 {": "}
                 {t(
-                  reason === "window"
-                    ? "blockedWindow"
-                    : reason === "status"
-                      ? "blockedStatus"
-                      : "blocked",
+                  reason === "routeFrozen"
+                    ? "blockedRouteFrozen"
+                    : reason === "window"
+                      ? "blockedWindow"
+                      : reason === "status"
+                        ? "blockedStatus"
+                        : "blocked",
                   { status },
                 )}
               </li>

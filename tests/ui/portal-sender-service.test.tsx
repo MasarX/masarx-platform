@@ -169,6 +169,24 @@ describe("changing a shipment as staff", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Possible only while the shipment is:");
     expect(screen.getByTestId("x-return-submit")).toBeDisabled();
   });
+
+  it.each([
+    ["en", "The delivery route is final. You can no longer change or cancel this shipment."],
+    ["ar", "اعتُمد مسار التوصيل. لم يعد بإمكانك تعديل هذه الشحنة أو إلغاؤها."],
+  ] as const)("explains a frozen route in %s without leaking the server code", async (locale, expected) => {
+    const frozen = {
+      operations: {
+        modify: { allowed: false, reason: "shipment_route_frozen" },
+        reschedule: { allowed: false, reason: "shipment_route_frozen" },
+        address: { allowed: false, reason: "shipment_route_frozen" },
+        cancel: { allowed: false, reason: "shipment_route_frozen" },
+      },
+    } as unknown as React.ComponentProps<typeof ChangeForm>["options"];
+    const view = await show(<ChangeForm action={jest.fn()} shipmentId={SHIPMENT} options={frozen} current={{}} testId="x" />, { locale });
+    expect(screen.getByRole("status")).toHaveTextContent(expected);
+    expect(screen.getByTestId("x-modify-submit")).toBeDisabled();
+    expect(view.container.textContent).not.toContain("shipment_route_frozen");
+  });
 });
 
 describe("tracking", () => {

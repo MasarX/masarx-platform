@@ -16,7 +16,7 @@ const normaliseHostname = (value) => String(value || "")
   .trim()
   .toLowerCase()
   .replace(/^\[|\]$/g, "")
-  .replace(/\.$/, "");
+  .replace(/\.+$/, "");
 
 const parseIpv4 = (value) => {
   const parts = String(value || "").split(".");
@@ -103,11 +103,12 @@ export const isPublicIpAddress = (value) => {
 
 const isIpLiteral = (value) => Boolean(parseIpv4(normaliseHostname(value)) || parseIpv6(normaliseHostname(value)));
 
-const matchesDomainPattern = (host, pattern) => {
+export const matchesDomainPattern = (host, pattern) => {
   const normalizedHost = normaliseHostname(host);
   const normalizedPattern = normaliseHostname(pattern);
   if (!normalizedHost || !normalizedPattern) return false;
-  if (normalizedPattern === "*") return true;
+  // Only "*" itself allows every host. "*." names no domain, so it allows none.
+  if (normalizedPattern === "*") return String(pattern).trim() === "*";
   if (normalizedPattern.startsWith("*.")) {
     const suffix = normalizedPattern.slice(2);
     return normalizedHost.endsWith(`.${suffix}`);
@@ -115,14 +116,13 @@ const matchesDomainPattern = (host, pattern) => {
   return normalizedHost === normalizedPattern;
 };
 
-const matchesDomainDenyPattern = (host, pattern) => {
+export const matchesDomainDenyPattern = (host, pattern) => {
   const normalizedHost = normaliseHostname(host);
   const normalizedPattern = normaliseHostname(pattern);
   if (!normalizedHost || !normalizedPattern) return false;
   if (normalizedPattern === "*") return true;
-  const suffix = normalizedPattern.startsWith("*.")
-    ? normalizedPattern.slice(2)
-    : normalizedPattern;
+  // ".example.com" and "*.example.com" both deny example.com and everything under it.
+  const suffix = normalizedPattern.replace(/^\*?\./, "");
   return normalizedHost === suffix || normalizedHost.endsWith(`.${suffix}`);
 };
 
@@ -143,8 +143,8 @@ export const canonicalizeHttpsUrl = (value, httpAllowedHost) => {
   if (parsed.username || parsed.password) {
     throw new EgressPolicyError("Egress policy violation: URL userinfo is not allowed");
   }
-  if (!host) {
-    throw new EgressPolicyError("Egress policy violation: target hostname is missing");
+  if (!host || parsed.hostname.includes("..")) {
+    throw new EgressPolicyError("Egress policy violation: target hostname is missing or invalid");
   }
   parsed.hash = "";
   return parsed;
