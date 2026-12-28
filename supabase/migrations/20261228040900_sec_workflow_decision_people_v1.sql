@@ -9,6 +9,12 @@ COMMENT ON COLUMN public.workflow_runs.started_by IS 'The person who started the
 COMMENT ON COLUMN public.workflow_templates.steps_changed_by IS 'The person who changed the steps last. Set by the database.';
 COMMENT ON COLUMN public.workflow_templates.activated_by IS 'The person who activated the workflow last. Set by the database.';
 
+-- The signed-in person. Edge Functions and workers sign in with a name instead of a user id; they are no person.
+CREATE FUNCTION public.signed_in_person_v1()
+RETURNS UUID LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $$
+  SELECT public.mapping_studio_try_uuid_v1(COALESCE(NULLIF(current_setting('request.jwt.claim.sub', TRUE), ''), NULLIF(current_setting('request.jwt.claims', TRUE), '')::jsonb->>'sub'));
+$$;
+
 CREATE FUNCTION public.workflow_runs_record_starter_v1()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
 BEGIN
@@ -17,7 +23,7 @@ BEGIN
     RETURN NEW;
   END IF;
   NEW.started_by := COALESCE(
-    auth.uid(),
+    public.signed_in_person_v1(),
     (SELECT r.started_by FROM public.workflow_run_steps s JOIN public.workflow_runs r ON r.id = s.workflow_run_id
       WHERE s.id = public.mapping_studio_try_uuid_v1(NULLIF(current_setting('masarx.workflow_run_step_id', TRUE), ''))),
     (SELECT COALESCE(r.started_by, t.created_by) FROM public.workflow_run_triggers t LEFT JOIN public.workflow_runs r ON r.id = public.mapping_studio_try_uuid_v1(NEW.context#>>'{source,workflow_run_id}')
@@ -53,7 +59,7 @@ DECLARE
   v_run UUID;
 BEGIN
   IF v_step IS NULL THEN
-    IF NEW.subject_id = auth.uid() THEN
+    IF NEW.subject_id = public.signed_in_person_v1() THEN
       RAISE EXCEPTION 'settlement_own_decision: a settlement is decided by somebody else than the person it is about' USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
@@ -94,7 +100,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', '
 DECLARE
   v_refusal TEXT;
 BEGIN
-  IF auth.uid() IS NULL OR public.request_role_is_service_v1() THEN
+  IF public.signed_in_person_v1() IS NULL OR public.request_role_is_service_v1() THEN
     RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
   END IF;
 
@@ -113,9 +119,38 @@ BEGIN
     END IF;
   END IF;
 
-  UPDATE public.workflow_templates SET steps_changed_by = auth.uid()
-   WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.workflow_template_id ELSE NEW.workflow_template_id END AND steps_changed_by IS DISTINCT FROM auth.uid();
+  UPDATE public.workflow_templates SET steps_changed_by = public.signed_in_person_v1()
+   WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.workflow_template_id ELSE NEW.workflow_template_id END AND steps_changed_by IS DISTINCT FROM public.signed_in_person_v1();
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END;
+$$;
+
+-- The guard on schedules and follow-ups, with the same answer to who is signed in.
+CREATE OR REPLACE FUNCTION public.guard_workflow_start_rule_v1()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'extensions', 'pg_temp' AS $$
+DECLARE
+  v_column TEXT := TG_ARGV[0];
+  v_refusal TEXT;
+BEGIN
+  IF public.signed_in_person_v1() IS NULL OR NEW.enabled IS FALSE THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.enabled IS NOT FALSE AND to_jsonb(OLD)->>v_column IS NOT DISTINCT FROM to_jsonb(NEW)->>v_column
+       AND (OLD.context_patch, OLD.scope_type, OLD.scope_id) IS NOT DISTINCT FROM (NEW.context_patch, NEW.scope_type, NEW.scope_id) THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  PERFORM public.assert_workflow_start_right_v1((to_jsonb(NEW)->>v_column)::uuid, TG_TABLE_NAME);
+  IF NEW.scope_type IN ('client', 'sender') THEN
+    v_refusal := public.workflow_own_input_refusal_v1(NEW.context_patch,
+      CASE NEW.scope_type WHEN 'client' THEN NEW.scope_id ELSE (SELECT s.client_id FROM public.senders s WHERE s.id = NEW.scope_id) END,
+      CASE NEW.scope_type WHEN 'sender' THEN NEW.scope_id END);
+    IF v_refusal IS NOT NULL THEN
+      RAISE EXCEPTION '%', v_refusal USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
 END;
 $$;
 
@@ -125,10 +160,10 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', '
 DECLARE
   v_refusal TEXT;
 BEGIN
-  IF auth.uid() IS NULL OR public.request_role_is_service_v1() THEN
+  IF public.signed_in_person_v1() IS NULL OR public.request_role_is_service_v1() THEN
     RETURN NEW;
   END IF;
-  NEW.activated_by := auth.uid();
+  NEW.activated_by := public.signed_in_person_v1();
   IF public.is_platform_user() THEN
     RETURN NEW;
   END IF;
@@ -145,8 +180,8 @@ $$;
 CREATE TRIGGER trg_guard_workflow_activation_v1 BEFORE UPDATE OF status ON public.workflow_templates
   FOR EACH ROW WHEN (NEW.status = 'active' AND OLD.status IS DISTINCT FROM 'active') EXECUTE FUNCTION public.guard_workflow_activation_v1();
 
-REVOKE ALL ON FUNCTION public.workflow_runs_record_starter_v1(), public.workflow_run_people_v1(UUID), public.guard_own_settlement_v1(), public.workflow_step_edit_refusal_v1(TEXT, JSONB), public.guard_workflow_activation_v1() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.workflow_run_people_v1(UUID), public.workflow_step_edit_refusal_v1(TEXT, JSONB) TO service_role;
+REVOKE ALL ON FUNCTION public.signed_in_person_v1(), public.workflow_runs_record_starter_v1(), public.workflow_run_people_v1(UUID), public.guard_own_settlement_v1(), public.workflow_step_edit_refusal_v1(TEXT, JSONB), public.guard_workflow_activation_v1() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.signed_in_person_v1(), public.workflow_run_people_v1(UUID), public.workflow_step_edit_refusal_v1(TEXT, JSONB) TO service_role;
 GRANT EXECUTE ON FUNCTION public.workflow_runs_record_starter_v1(), public.guard_workflow_activation_v1() TO ui_rpc_executor;
 
 -- The sealed list of what ui_rpc_executor may do names the trigger functions granted above.

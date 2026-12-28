@@ -95,6 +95,13 @@ INSERT INTO workflow_template_status_changes (organization_id, workflow_template
 CREATE TEMP TABLE older_run AS SELECT who, start_workflow_run(workflow, jsonb_build_object('organization_id', org)) AS run FROM older, f;
 SELECT is(workflow_run_people_v1(run), ARRAY[ops], format('an older workflow belongs to who %s it', who)) FROM older_run, f;
 
+-- An Edge Function signs in with a name instead of a user id. It is no person, and its work goes on.
+SELECT set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', 'service_role', TRUE), set_config('request.jwt.claims', '{"sub": "edge-function", "role": "service_role"}', TRUE);
+SELECT lives_ok(format('SELECT start_workflow_run(%L, %L::jsonb)', others, jsonb_build_object('organization_id', org)), 'an Edge Function starts a workflow') FROM flows, f;
+SELECT is((SELECT count(*)::int FROM workflow_runs r, f WHERE r.context->>'organization_id' = org::text AND r.started_by IS NULL), 3, 'and its run has no person');
+SELECT lives_ok(format('UPDATE workflow_template_steps SET sequence_order = 5 WHERE workflow_template_id = %L', built), 'and changes a step') FROM flows;
+SELECT is((SELECT steps_changed_by = ops AND activated_by = second_ops FROM workflow_templates, flows, f WHERE workflow_templates.id = built), TRUE, 'the people behind the workflow stay the same');
+
 -- Nor through a schedule, or by changing what the run says about its start.
 CREATE TEMP TABLE scheduled AS SELECT pg_temp.batch(ops, 'locked') AS batch FROM f;
 CREATE TEMP TABLE schedule AS SELECT pg_temp.as_person(ops, format('SELECT api.ui_create_workflow_schedule_trigger_v1(%L, ''{"type": "interval", "interval_seconds": 3600, "timezone": "UTC"}'', %L::jsonb, TRUE, ''x'')->>''workflow_schedule_trigger_id''', others, jsonb_build_object('settlement_batch_id', batch)))::uuid AS id FROM f, flows, scheduled;
