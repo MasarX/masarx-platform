@@ -169,6 +169,8 @@ const messages = {
       cancel: 'Cancel',
       create: 'Create',
       bindingCreated: 'Binding created · {event} ({stage}) → {value} @{finalPriority}',
+      permissionMissing:
+        'You do not have a permission this workflow needs. Ask your organization admin for access.',
       workflowBindingCouldNot: 'Workflow binding could not be saved. Review the binding and try again.',
       eventTester: 'Event tester',
       close: 'Close',
