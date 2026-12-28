@@ -74,6 +74,7 @@ DECLARE
   v_lbl_bad_token_floor uuid := gen_random_uuid();
   v_lbl_overlap uuid := gen_random_uuid();
   v_lbl_non_numeric uuid := gen_random_uuid();
+  v_lbl_unsectioned_bad_dims uuid := gen_random_uuid();
   v_lbl_client1 uuid := gen_random_uuid();
   v_lbl_client2 uuid := gen_random_uuid();
   v_lbl_sender1 uuid := gen_random_uuid();
@@ -356,6 +357,38 @@ BEGIN
     ),
     'Non-numeric font_size fails closed with font_size_invalid instead of crashing with 22P02'
   );
+
+  -- Explicit malformed width/height values on an unsectioned text block must fail closed
+  -- through the same validate_label_template runtime path used by template inserts.
+  INSERT INTO public.label_template_specs (
+    id, organization_id, template_key, version, template_scope_type, template_scope_id, renderer_config, asset_refs
+  )
+  VALUES (
+    v_lbl_unsectioned_bad_dims, v_org, 'uh_unsectioned_bad_dims', 1, 'tenant', v_org,
+    jsonb_build_object(
+      'page', jsonb_build_object('width_pt', 288, 'height_pt', 432),
+      'blocks', jsonb_build_array(
+        jsonb_build_object('type', 'text', 'x', 20, 'y', 20, 'width', 'auto', 'height', 'auto')
+      )
+    ),
+    '[]'::jsonb
+  );
+  PERFORM public.validate_label_template(v_lbl_unsectioned_bad_dims, v_org, NULL);
+  SELECT validation_status, validation_errors
+    INTO v_status, v_errors
+    FROM public.label_template_validation
+   WHERE template_id = v_lbl_unsectioned_bad_dims AND organization_id = v_org;
+  RETURN NEXT ok(
+    v_status = 'failed'
+    AND (SELECT count(*) FROM jsonb_array_elements(v_errors) e WHERE e->>'code' = 'block_dim_invalid') = 2,
+    'Unsectioned text width/height auto values fail closed in validate_label_template'
+  );
+  BEGIN
+    PERFORM public.assert_label_template_published(v_lbl_unsectioned_bad_dims, v_org);
+    RETURN NEXT ok(FALSE, 'assert_label_template_published must reject unsectioned text auto dimensions');
+  EXCEPTION WHEN SQLSTATE 'P0001' THEN
+    RETURN NEXT ok(TRUE, 'assert_label_template_published fails closed on unsectioned text auto dimensions');
+  END;
 
   -- Malformed design-token floor values (e.g., min_font_size:'invalid', barcode_min_module_width:'bad',
   -- barcode_min_height:0) must fail closed rather than silently allowing below-floor templates to pass.
