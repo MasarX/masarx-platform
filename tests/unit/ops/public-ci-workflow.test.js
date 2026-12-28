@@ -1307,6 +1307,10 @@ unzip() { printf 'unpacked\n'; }
     // workflow-timeout-limits lists the workflow directory and never names ci-gate.yml.
     expect(gate.tests).toEqual(expect.arrayContaining([own, 'tests/unit/ops/workflow-timeout-limits.test.js']));
     expect(pick(['config/edge/functions.json']).tests).toContain('tests/unit/edge/functions-registry.test.js');
+    for (const file of ['.github/unknown-helper.cjs', 'scripts/ci-hosted/unknown-helper.cjs', 'config/unknown-settings.json']) {
+      expect(pick([file]).full).toBe(true);
+    }
+    expect(pick(['.github/workflows/ci-gate.yml', '.github/unknown-helper.cjs']).full).toBe(true);
     // The selector calls a document change "nothing affected", but some tests read documents.
     expect(pick(['DELIVERY.md'], 'tia').tests.length).toBeGreaterThan(0);
     // Only the tests/unit/e2e folder is left out, not pure tests whose names start with e2e.
@@ -1325,7 +1329,7 @@ unzip() { printf 'unpacked\n'; }
     expect(pick(['apps/console-v2/src/a.tsx'], 'full', '')).toEqual({ full: true, tests: [], unmatched: [] });
     expect(selectGateUnitTests(['apps/console-v2/src/a.tsx'], { unit: 'false', tia_mode: 'full', affected_unit_tests: '' }))
       .toEqual({ full: true, tests: [], unmatched: [] });
-    expect(pick(['apps/console-v2/src/a.tsx'], 'tia', 'tests/unit/e2e-env.test.ts').full).toBe(false);
+    expect(pick(['apps/console-v2/src/a.tsx'], 'tia', 'tests/unit/e2e-env.test.ts').full).toBe(true);
     expect(pick(['tests/ui/a.test.tsx'], 'tia').full).toBe(false);
     expect(selectGateUnitTests(['tests/ui/a.test.tsx'], { unit: 'false', tia_mode: 'full' }))
       .toEqual({ full: false, tests: [], unmatched: [] });

@@ -13,12 +13,13 @@ const PGTAP_SHARD_COUNT = 6;
 const cell = value => sanitize(value ?? 'UNKNOWN').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\|/g, '&#124;').replace(/[\r\n]+/g, ' ');
 function databaseResult(build, shards, inventory, env = process.env, entries = []) {
   const context = JSON.parse(env.GATE_PROVENANCE);
+  const expectedHead = env.GITHUB_EVENT_NAME === 'pull_request' ? env.PR_HEAD : env.GITHUB_SHA;
   const buildJob = env.DATABASE_REPLAY_REQUESTED === 'true' ? 'database-replay-build' : 'database-build';
   const matchesProvenance = (record, producer_job, leg = '') => isDeepStrictEqual(record?.provenance, { ...context, producer_job, leg });
   let ok = env.BUILD_RESULT === 'success' && context.producer_job === 'ci-gate' && context.schema === 1
     && context.tested_sha === env.GITHUB_SHA && context.run_id === env.GITHUB_RUN_ID && context.run_attempt === env.GITHUB_RUN_ATTEMPT
     && context.repo === env.GITHUB_REPOSITORY && context.workflow === env.GITHUB_WORKFLOW_REF
-    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && context.head_sha === env.GITHUB_SHA
+    && context.workflow_sha === env.GITHUB_WORKFLOW_SHA && context.head_sha === expectedHead
     && /^[a-f0-9]{40}$/.test(context.base_sha);
   if (env.DATABASE_PRESENT === 'false') return { ok: ok && !build && env.PGTAP_RESULT === 'success' && shards.length === 0, markdown: 'Database subject absent; pgTAP skipped by design.\n' };
   ok = ok && env.DATABASE_PRESENT === 'true' && env.PGTAP_RESULT === 'success'

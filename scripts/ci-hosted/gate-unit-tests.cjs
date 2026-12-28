@@ -8,7 +8,7 @@ const tia = require('./workspace-tia.cjs');
 
 // Dependencies, the toolchain and the Jest setup can change the result of any test.
 const FULL_SUITE_INPUT_RE = /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|\.npmrc|\.nvmrc|\.node-version|tsconfig[^/]*\.json|(?:jest|babel)\.[^/]+)$/;
-const CONFIG_ONLY_RE = /^(?:\.github|config|scripts\/ci-hosted|scripts\/ops\/ci|docs)\/|^[^/]+\.md$/;
+const CONFIG_ONLY_RE = /^(?:\.github\/workflows\/[^/]+\.ya?ml|\.github\/actions\/ci-workspace-dependencies\/action\.ya?ml|\.github\/ci-(?:settings|timings)\.json|config\/edge\/functions\.json|scripts\/ci-hosted\/(?:database-replay|database-selfcheck|gate-unit-tests|hosted-workflow-budget|selfcheck)\.cjs|docs\/security\/role-access-matrix\.md|DELIVERY\.md)$/;
 const DOCUMENT_RE = /^docs\/|^[^/]+\.md$/;
 const BROWSER_HELPER_TEST_RE = /^tests\/unit\/e2e\//;
 // A source change that selects no pure unit test proves nothing, so it runs the full suite.
@@ -48,6 +48,9 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
   // A full-mode source change with no affected-test list is an unsafe selector result. Force the
   // full pure suite before honoring the lane bit, so a malformed or stale selector cannot skip it.
   if (mode !== 'tia' && (files.length === 0 || files.some(isSource))) return { full: true, tests: [], unmatched: [] };
+  // TIA cannot prove a source change is covered when the affected list is empty or stale. Run the
+  // full pure suite for source changes in that mode instead of silently returning no tests.
+  if (mode === 'tia' && files.some(isSource)) return { full: true, tests: [], unmatched: [] };
   if (unit !== 'true') return { full: false, tests: [], unmatched: [] };
   const tests = new Set(affected.split(',').filter(isPureUnitTest));
   const unmatched = [];
@@ -64,7 +67,7 @@ function selectGateUnitTests(files, { unit, tia_mode: mode, affected_unit_tests:
   }
   // A config/document change with no related pure test is unsafe to skip. Fail closed with the
   // full pure suite instead of returning an empty selection that silently passes the gate.
-  if (!tests.size && inputs.length) return { full: true, tests: [], unmatched };
+  if (unmatched.length || (!tests.size && inputs.length)) return { full: true, tests: [], unmatched };
   return { full: false, tests: [...tests].sort(), unmatched };
 }
 

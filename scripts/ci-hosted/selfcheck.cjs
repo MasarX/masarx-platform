@@ -557,7 +557,7 @@ const {
 // that changes how bash or Git start. Any other value removes the allowance, so the job counts against the limit.
 const policyPin = {
   file: './.github/workflows/public-ci.yml', id: 'policy-base',
-  job: { name: 'Pin the default-branch policy', if: "${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap' || inputs.reuse_database_replay) && !cancelled() }}",
+  job: { name: 'Pin the default-branch policy', if: "${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}",
     'runs-on': 'ubuntu-24.04', 'timeout-minutes': 3, outputs: { base: '${{ steps.pin.outputs.base }}' } },
   step: { name: 'Resolve the policy commit for this run', id: 'pin',
     env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' } },
@@ -700,6 +700,10 @@ assert.equal(databasePgtap?.if, "\${{ needs.ci-gate-checks.outputs.database == '
 assert.equal(databasePgtap?.needs, 'ci-gate-checks');
 assert.equal(databasePgtap?.uses, './.github/workflows/public-ci.yml');
 assert.deepEqual(databasePgtap?.with, { suites: 'pgtap' });
+const publicWorkflowSource = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/public-ci.yml'), 'utf8');
+assert.ok(publicWorkflowSource.includes("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE"));
+assert.ok(publicWorkflowSource.includes("AFFECTED_REQUESTED: \${{ github.event_name == 'pull_request' && inputs.suites != 'pgtap' }}"));
+assert.ok(publicWorkflowSource.includes('fetch-depth: 2'));
 for (const event of ['workflow_dispatch', 'schedule']) {
   const signing = hostedAdmissionPlan(hostedWorkflows, hostedWorkflows, event, 'fieldops-android-ci.yml');
   assert.equal(signing.planned, 2, event);

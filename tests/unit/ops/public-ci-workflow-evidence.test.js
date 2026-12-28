@@ -337,7 +337,7 @@ describe('public CI workflow contract', () => {
       expect(jobs[name].steps.find(step => step.id === 'evidence').env.POLICY_BASE)
         .toBe('${{ needs.policy-base.outputs.base }}');
     }
-    expect(jobs['policy-base'].if).toBe("${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap' || inputs.reuse_database_replay) && !cancelled() }}");
+    expect(jobs['policy-base'].if).toBe("${{ (github.event_name != 'pull_request' || inputs.suites == 'pgtap') && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}");
     expect(jobs['policy-base'].needs).toBeUndefined();
     expect(jobs['ci-gate'].steps[0].run).toContain("full_jobs = {'policy-base', ");
 
@@ -361,6 +361,8 @@ describe('public CI workflow contract', () => {
     const outputs = () => Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n')
       .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     const evidence = jobs['ci-gate'].steps.find(step => step.id === 'evidence').run;
+    expect(jobs['ci-gate'].steps.find(step => step.id === 'evidence').env.PGTAP_ONLY).toBe('${{ inputs.suites == \'pgtap\' }}');
+    expect(evidence).toContain("PGTAP_ONLY !== 'true' && base_sha !== process.env.VERDICT_BASE");
     const pinStep = jobs['policy-base'].steps.find(step => step.id === 'pin').run;
     try {
       fs.mkdirSync(cwd, { recursive: true });
@@ -519,6 +521,10 @@ describe('public CI workflow contract', () => {
     expect(setupNode.with['package-manager-cache']).toBe(false);
     expect(setupNode.with.cache).toBeUndefined();
     expect(gate.env.DATABASE_PRESENT).toBe('${{ needs.database-build.outputs.present || needs.database-replay-build.outputs.present }}');
+    expect(gate.steps.find(step => step.name === 'Run tests: require database build and complete shard coverage').env.PR_HEAD)
+      .toBe('${{ github.event.pull_request.head.sha }}');
+    expect(fs.readFileSync(require.resolve('../../../scripts/ci-hosted/database-result.cjs'), 'utf8'))
+      .toContain("const expectedHead = env.GITHUB_EVENT_NAME === 'pull_request' ? env.PR_HEAD : env.GITHUB_SHA;");
     const downloads = gate.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
     expect(downloads.map(step => step.with['artifact-ids'])).toEqual([
       '${{ steps.database-inputs.outputs.build }}',

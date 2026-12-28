@@ -533,7 +533,7 @@ describe('public CI workflow contract', () => {
     expect(command).toContain("affected_jobs = {'console-v2-visual': ('console_v2_visual',)}");
     expect(command).toContain("elif name == 'console-v2-visual' and os.environ['VISUAL_INPUT'] == 'true':");
     expect(result.steps[0].env.VISUAL_INPUT).toBe('${{ inputs.regenerate_visual_baselines == true }}');
-    expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(result.steps[0].env.AFFECTED_REQUESTED).toBe("${{ github.event_name == 'pull_request' && inputs.suites != 'pgtap' }}");
     expect(command).toContain("gates = selector.get('outputs', {}) if selector.get('result') == 'success' else {}");
     expect(command).toContain("and all(gates.get(gate) == 'false' for gate in affected_jobs[name])):");
     expect(command).toContain('sys.exit(0 if good else 1)');
