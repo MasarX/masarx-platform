@@ -144,7 +144,66 @@ SET LOCAL ROLE authenticated;
 SELECT lives_ok(format('SELECT api.ui_request_access_policy_change_v1(''{"assignments": {}}'', ''tenant'', %L, ''Role level test 2'')', org), 'an operator asks for another change') FROM f;
 SELECT pg_temp.act(second_ops) FROM f;
 SELECT lives_ok(format('SELECT api.resolve_manual_review_task_v1(%L, ''rejected'', ''x'')', pg_temp.open_task()), 'a second operator still decides about the access rules');
+RESET ROLE;
+
+-- The content of a task proves nothing: a workflow step of an organization can create a task of this type with any metadata.
+SELECT pg_temp.act(ops) FROM f;
+SET LOCAL ROLE authenticated;
+SELECT lives_ok(format('SELECT api.ui_request_access_policy_change_v1(''{"assignments": {}}'', ''tenant'', %L, ''Role level test 3'')', org), 'an operator asks for a third change') FROM f;
+RESET ROLE;
+CREATE TEMP TABLE waiting AS SELECT pg_temp.open_task() AS change, pg_temp.queue_task() AS task, gen_random_uuid() AS other;
+INSERT INTO manual_review_tasks (id, organization_id, task_type, reason, status) SELECT other, org, 'zone_override_approval', 'Role level test', 'pending' FROM waiting, f;
+CREATE FUNCTION pg_temp.made_task(p_user UUID, p_org UUID, p_review UUID) RETURNS UUID LANGUAGE plpgsql AS $$
+DECLARE v_template UUID; v_run UUID;
+BEGIN
+  PERFORM pg_temp.act(p_user);
+  SET LOCAL ROLE authenticated;
+  v_template := api.ui_create_workflow_template_v1(jsonb_build_object('name', 'role level ' || gen_random_uuid(), 'scope_type', 'tenant', 'scope_id', p_org))->>'workflow_template_id';
+  PERFORM api.ui_create_workflow_template_step_v1(jsonb_build_object('workflow_template_id', v_template, 'operation_name', 'make_task', 'transition_condition', 'always', 'handler_key', 'task_enqueue', 'sequence_order', 1,
+    'metadata', jsonb_build_object('task_type_key', 'settings_approval', 'task_metadata', jsonb_build_object('manual_review_task_id', p_review))));
+  PERFORM api.ui_set_workflow_template_status_v1(v_template, 'active', 'activate');
+  v_run := api.ui_start_workflow_run_v1(v_template, jsonb_build_object('organization_id', p_org), TRUE)->>'workflow_run_id';
+  PERFORM api.progress_workflow_run_until_wait_v1(v_run, '{}'::jsonb, 1000, 3);
+  RESET ROLE;
+  RETURN (SELECT id FROM public.tasks WHERE organization_id = p_org AND metadata->>'parent_workflow_run_id' = v_run::text);
+END;
+$$;
+-- The operator of the other organization works on tasks there.
+SELECT pg_temp.act(other_ops) FROM f;
+SET LOCAL ROLE authenticated;
+SELECT lives_ok($$SELECT api.provision_rbac_roles_from_templates_v1('{"template_keys": ["ops_admin"]}')$$, 'another organization has its own operator role');
+RESET ROLE;
+INSERT INTO rbac_user_role_assignments (organization_id, user_id, role_id) SELECT other_org, other_ops, r.id FROM f JOIN rbac_roles r ON r.organization_id = other_org AND r.key = 'ops_admin' ON CONFLICT DO NOTHING;
+CREATE TEMP TABLE made AS SELECT m.* FROM f, waiting, LATERAL (VALUES
+  ('another organization', other_ops, pg_temp.made_task(other_ops, other_org, change), change),
+  ('a colleague', second_ops, pg_temp.made_task(second_ops, org, change), change),
+  ('the same organization for a review of another kind', ops, pg_temp.made_task(ops, org, other), other)) AS m(who, person, task, review);
+SELECT is((SELECT count(*)::int FROM made JOIN tasks t ON t.id = made.task WHERE t.metadata->>'manual_review_task_id' = made.review::text), 3, 'three tasks name a review they were not made for');
+CREATE FUNCTION pg_temp.finish_made(p_who TEXT, p_status TEXT) RETURNS TEXT LANGUAGE plpgsql AS $$
+DECLARE v_made RECORD;
+BEGIN
+  SELECT * INTO v_made FROM made WHERE who = p_who;
+  PERFORM pg_temp.act(v_made.person);
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM api.transition_task_v1(v_made.task, p_status, 'Role level test');
+    RESET ROLE;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ001', MESSAGE = (SELECT (SELECT status FROM public.tasks WHERE id = v_made.task) || ' ' || status || COALESCE(' ' || resolution_outcome, '') FROM public.manual_review_tasks WHERE id = v_made.review);
+  EXCEPTION WHEN SQLSTATE 'ZZ001' THEN RETURN SQLERRM;
+  END;
+END;
+$$;
+SELECT is(pg_temp.finish_made(who, s), s || ' pending', format('%s: setting such a task to %s decides nothing', who, s)) FROM made, unnest(ARRAY['completed', 'canceled']) s;
+
+-- A job without a person can close a change, but not approve it.
+SELECT set_config('request.jwt.claim.sub', '', TRUE), set_config('request.jwt.claim.role', 'service_role', TRUE), set_config('request.jwt.claims', '{"role": "service_role"}', TRUE);
+SELECT throws_ok(format('UPDATE public.tasks SET status = ''completed'' WHERE id = %L', task), '42501', 'settings_approval_operator_task_resolve_v1 needs a person who approves', 'a job cannot approve a change') FROM waiting;
+SELECT is((SELECT status FROM manual_review_tasks WHERE id = change), 'pending', 'so a person can still decide') FROM waiting;
+SELECT lives_ok(format('UPDATE public.tasks SET status = ''canceled'' WHERE id = %L', task), 'a job can close the task') FROM waiting;
+SELECT is((SELECT status || ' ' || resolution_outcome FROM manual_review_tasks WHERE id = change), 'resolved rejected', 'and that ends the change as rejected') FROM waiting;
+
 SELECT pg_temp.act(staff) FROM f;
+SET LOCAL ROLE authenticated;
 SELECT lives_ok($$SELECT api.rbac_create_role_v1('{"key": "role_level_staff", "name": "Staff"}')$$, 'platform staff can still add a role');
 RESET ROLE;
 

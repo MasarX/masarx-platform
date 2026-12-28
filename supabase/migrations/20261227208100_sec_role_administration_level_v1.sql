@@ -1470,10 +1470,14 @@ BEGIN
     RETURN NEW;
   END IF;
 
+  -- The task names its review, but only the review itself says which task was made for it.
   SELECT *
     INTO v_review
     FROM public.manual_review_tasks mrt
    WHERE mrt.id = v_manual_review_task_id
+     AND mrt.organization_id = NEW.organization_id
+     AND mrt.task_type = 'settings_approval'
+     AND mrt.metadata->>'operator_task_id' = NEW.id::text
    FOR UPDATE;
 
   IF NOT FOUND OR v_review.status = 'resolved' THEN
@@ -1482,13 +1486,18 @@ BEGIN
 
   SELECT auth.uid() INTO v_user_id;
 
-  -- Finishing the task decides about the change, so it needs what the direct decision needs. The end of a task by a job
-  -- without a person is no approval; the step that applies the change refuses it.
+  -- Finishing the task decides about the change, so it needs what the direct decision needs. A job without a person can
+  -- close an open change, but not approve it.
   IF v_user_id IS NOT NULL THEN
     PERFORM public.assert_organization_level_v1('settings_approval_operator_task_resolve_v1');
+    IF NOT public.is_platform_user() AND v_review.organization_id IS DISTINCT FROM public.current_user_org_id() THEN
+      RAISE EXCEPTION 'settings_approval_operator_task_resolve_v1 review is outside the organization of the account' USING ERRCODE = '42501';
+    END IF;
     IF NOT public.user_has_resource_capability_v1('manual_review_tasks', 'write') THEN
       RAISE EXCEPTION 'settings_approval_operator_task_resolve_v1 requires manual_review.resolve capability' USING ERRCODE = '42501';
     END IF;
+  ELSIF v_outcome = 'approved' THEN
+    RAISE EXCEPTION 'settings_approval_operator_task_resolve_v1 needs a person who approves' USING ERRCODE = '42501';
   END IF;
 
   IF EXISTS (
