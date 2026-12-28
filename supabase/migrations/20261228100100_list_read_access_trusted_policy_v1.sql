@@ -865,14 +865,14 @@ DECLARE
     'public.ui_rpc_request_is_service_v1()'::regprocedure::oid,
     'public.audit_capture_row_change()'::regprocedure::oid
   ];
-  SELECT jsonb_agg(entry) INTO current_plan
+  SELECT INTO current_plan jsonb_agg(entry)
   FROM (SELECT to_jsonb(p) AS entry FROM public.ui_rpc_executor_privilege_plan_v1() AS p
         ORDER BY p.object_kind, p.object_id, p.privilege, p.column_name) ordered;
-  SELECT COALESCE(jsonb_agg(entry), '[]'::jsonb) INTO added
+  SELECT INTO added COALESCE(jsonb_agg(entry), '[]'::jsonb)
   FROM (SELECT entry FROM jsonb_array_elements(current_plan) AS plan(entry)
         WHERE NOT prior_after @> jsonb_build_array(entry)
         ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
-  SELECT COALESCE(jsonb_agg(entry), '[]'::jsonb) INTO removed
+  SELECT INTO removed COALESCE(jsonb_agg(entry), '[]'::jsonb)
   FROM (SELECT entry FROM jsonb_array_elements(prior_after) AS plan(entry)
         WHERE NOT current_plan @> jsonb_build_array(entry)
         ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
@@ -887,7 +887,7 @@ DECLARE
      ) THEN
     RAISE EXCEPTION 'Unexpected executor plan after trusted policy rewrite: added %, removed %', added, removed;
   END IF;
-  SELECT jsonb_agg(entry) INTO expected_after
+  SELECT INTO expected_after jsonb_agg(entry)
   FROM (SELECT entry FROM jsonb_array_elements(prior_after || added) AS plan(entry)
         ORDER BY entry->>'object_kind', (entry->>'object_id')::oid, entry->>'privilege', entry->>'column_name') ordered;
   IF current_plan IS DISTINCT FROM expected_after THEN
