@@ -20,7 +20,7 @@ bash() {
   [[ "$1" == scripts/deploy/supabase-db-push.sh ]] || return 1
   shift
   # The real workflow enters this fallback only outside DEV. Run the helper
-  # under its explicit DEV retry contract while the outer branch remains stg.
+  # under its explicit DEV retry contract for the synthetic fallback fixture.
   if [[ ${DEPLOY_ENV:-} == stg ]]; then
     command bash "$DEPLOY_RETRY_HELPER" "$@"
   else
