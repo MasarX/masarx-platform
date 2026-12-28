@@ -34,6 +34,10 @@ import {
   signInConsoleWithPassword,
   signOutConsole,
 } from './auth';
+import {
+  peekExternalIntakeSourceToken,
+  stashExternalIntakeSourceToken,
+} from './external-intake-token-handoff';
 
 function makeClient() {
   return {
@@ -299,13 +303,17 @@ describe('lib/auth', () => {
     expect(authMocks.rpc).toHaveBeenCalledWith('ui_me_v1');
   });
 
-  it('signs out and clears the stored redirect', async () => {
+  it('signs out and clears the stored redirect and stashed intake tokens', async () => {
     localStorage.setItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY, '/operate/shipments');
+    stashExternalIntakeSourceToken('api-gateway', { token: 'synthetic-token', source_id: 'whs_1' });
+    stashExternalIntakeSourceToken('webhook-tester', { token: 'synthetic-token-2', source_id: 'whs_2' });
 
     await signOutConsole();
 
     expect(authMocks.client?.auth.signOut).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(CONSOLE_AUTH_REDIRECT_STORAGE_KEY)).toBeNull();
+    expect(peekExternalIntakeSourceToken('api-gateway')).toBeNull();
+    expect(peekExternalIntakeSourceToken('webhook-tester')).toBeNull();
   });
 
   it('stores and consumes only same-origin Console redirects', () => {

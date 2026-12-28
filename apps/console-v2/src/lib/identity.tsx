@@ -31,6 +31,7 @@ import {
 } from './auth';
 import { isMfaRequired } from '@masarx/ui/auth-assurance';
 import { hasWildcardCapability } from './capabilities';
+import { clearAllExternalIntakeSourceTokens } from './external-intake-token-handoff';
 import { removeUnownedSavedViews, savedViewKey } from './saved-view-key';
 import {
   assertValidUserAccessScope,
@@ -221,6 +222,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
       void queryClient.cancelQueries();
       queryClient.clear();
       ds.resetConsoleLiveMetadata();
+      clearAllExternalIntakeSourceTokens();
       setCacheEpoch((epoch) => epoch + 1);
     },
     [queryClient],
@@ -231,6 +233,7 @@ export function IdentityProvider({ children, mockValue }: IdentityProviderProps)
     (authStatus: 'unauthenticated' | 'loading') => {
       authGeneration.current += 1;
       refreshSessionInFlight.current = null;
+      clearAllExternalIntakeSourceTokens();
       claimCaches(null);
       setLiveScopeOverride(null);
       setLiveIdentity({ authStatus, authError: null, snapshot: null });

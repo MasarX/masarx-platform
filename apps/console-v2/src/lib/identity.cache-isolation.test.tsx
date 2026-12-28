@@ -25,6 +25,10 @@ vi.mock('./auth', () => ({
 }));
 
 import { liveMetadataCache } from './data-source';
+import {
+  peekExternalIntakeSourceToken,
+  stashExternalIntakeSourceToken,
+} from './external-intake-token-handoff';
 import { IdentityProvider, useIdentity } from './identity';
 
 function identity(userId: string, organizationId: string, accessScope = 'tenant') {
@@ -95,6 +99,7 @@ async function emit(event: string, session: Session) {
 describe('IdentityProvider cache isolation', () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     readRows = vi.fn();
     frames = [];
@@ -140,12 +145,44 @@ describe('IdentityProvider cache isolation', () => {
 
   it('empties the caches on sign-out', async () => {
     await open(identity('user_a', 'org_a'));
+    stashExternalIntakeSourceToken('api-gateway', { token: 'synthetic-intake-token-a', source_id: 'whs_a' });
+    stashExternalIntakeSourceToken('webhook-tester', {
+      token: 'synthetic-webhook-token-a',
+      source_id: 'whs_a',
+    });
 
     await emit('SIGNED_OUT', null);
 
     expect(screen.getByText('No access')).toBeInTheDocument();
     expect(queryClient.getQueriesData({}).filter(([, data]) => data !== undefined)).toEqual([]);
     expect(liveMetadataCache.workflowTemplateIds).toEqual({});
+    expect(peekExternalIntakeSourceToken('api-gateway')).toBeNull();
+    expect(peekExternalIntakeSourceToken('webhook-tester')).toBeNull();
+  });
+
+  it('clears stashed external intake source tokens when switching user or tenant', async () => {
+    await open(identity('admin', 'org_a', 'platform'));
+    stashExternalIntakeSourceToken('api-gateway', { token: 'synthetic-intake-token-a', source_id: 'whs_a' });
+    stashExternalIntakeSourceToken('webhook-tester', {
+      token: 'synthetic-webhook-token-a',
+      source_id: 'whs_a',
+    });
+    readRows.mockResolvedValue('B rows');
+
+    await act(async () => screen.getByRole('button', { name: 'Switch' }).click());
+
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('admin/org_b:B rows'));
+    expect(peekExternalIntakeSourceToken('api-gateway')).toBeNull();
+    expect(peekExternalIntakeSourceToken('webhook-tester')).toBeNull();
+
+    stashExternalIntakeSourceToken('api-gateway', { token: 'synthetic-intake-token-b', source_id: 'whs_b' });
+    auth.hydrate.mockResolvedValue(identity('user_c', 'org_c'));
+    readRows.mockResolvedValue('C rows');
+
+    await emit('SIGNED_IN', { user: { id: 'user_c' } });
+
+    await waitFor(() => expect(screen.getByTestId('rows')).toHaveTextContent('user_c/org_c:C rows'));
+    expect(peekExternalIntakeSourceToken('api-gateway')).toBeNull();
   });
 
   it('keeps the caches on a token refresh', async () => {
