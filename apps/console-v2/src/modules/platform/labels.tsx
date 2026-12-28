@@ -11,6 +11,7 @@ import { Chip } from '@/components/Chip';
 import { PageHeader } from '@/components/PageHeader';
 import { DataTable, type DataTableColumn } from '@/components/DataTable';
 import { StateView } from '@/components/StateView';
+import { UpgradeNotice } from '@/components/UpgradeNotice';
 import { DeferredView } from '@/components/DeferredView';
 import { pollWhileVisible } from '@/hooks/pollWhileVisible';
 import { useDrawer, useModal } from '@/hooks/useOverlay';
@@ -943,6 +944,7 @@ function LabelDesignDraftsPanel({
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const drafts = draftsQuery.data?.drafts ?? [];
   const visibleDrafts = drafts.slice(0, 6);
+  const outOfDate = canWrite ? drafts.filter((draft) => nonEmptyString(draft.superseded_at)) : [];
   const archiveDraftRow = async (draft: LabelDesignDraft) => {
     setArchiveError(null);
     try {
@@ -992,6 +994,15 @@ function LabelDesignDraftsPanel({
         <span className="dt-tb-spacer" />
         <span className="dt-tb-count mono">{tCount('platformLabels.labelDesignDraftsPanel.draftCount', drafts.length)}</span>
       </div>
+      <UpgradeNotice
+        affected={outOfDate.length}
+        title={tCount('upgradeNotice.labelDrafts.count', outOfDate.length)}
+        why={t('upgradeNotice.labelDrafts.why')}
+        testId="label-design-drafts-out-of-date"
+        action={
+          <Button label={t('upgradeNotice.labelDrafts.review')} size="sm" onClick={() => onEditDraft(outOfDate[0]!)} />
+        }
+      />
       {archiveError ? (
         <StateView kind="error" title={t('platformLabels.labelDesignDraftsPanel.draftArchiveFailed')} hint={archiveError} />
       ) : null}

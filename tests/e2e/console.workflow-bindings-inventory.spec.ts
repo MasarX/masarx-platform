@@ -44,7 +44,6 @@ test.describe("workflow bindings inventory", () => {
   test("DB bindings are surfaced in the console bindings workspace", async ({
     page,
   }) => {
-    test.slow();
 
     // Bindings come from the global registry, so a new tenant operator sees all of them.
     const user = await provisionGeneratedIdentity("ops_admin", { label: "workflow-bindings-inventory" });

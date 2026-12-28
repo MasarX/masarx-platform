@@ -242,6 +242,7 @@ test.each([
 test.each([
   ['no provider setup', {}, false],
   ['no guarded proxy', { API_CALLER_GUARDED_EGRESS_PROXY_URL: undefined }, true],
+  ['private guarded proxy', { API_CALLER_GUARDED_EGRESS_PROXY_URL: 'https://10.0.0.5' }, true],
   ['no service key', { EDGE_SUPABASE_SERVICE_ROLE_KEY: undefined }, true],
 ])('%s stops before an attempt starts', async (_name, env, configured) => {
   const h = setup({ env });

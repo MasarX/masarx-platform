@@ -1,7 +1,7 @@
 import { isTurnstileTestSecret, sanitizeTurnstileErrorCodes, turnstileHostnameFailure } from "./_shared/turnstile-local-test.mjs";
 import { resolveBrowserCorsPolicy } from "./_shared/cors.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readEnv } from "./_shared/mod.mjs";
+import { classifyError, databaseErrorCodeForLog, logStructured, parseRequestBody, readClientIp, readEnv } from "./_shared/mod.mjs";
 
 import { serveTrackingProof } from "./proof.ts";
 
@@ -77,23 +77,6 @@ const buildCorsHeaders = (req: Request) => resolveBrowserCorsPolicy(req, {
   localQaEnabled: readEnv("PUBLIC_EDGE_LOCAL_QA_ENABLED") === "1",
   allowedMethods: "POST, OPTIONS",
 });
-
-const readClientIp = (req: Request): string => {
-  const candidates = [
-    req.headers.get("cf-connecting-ip"),
-    req.headers.get("x-real-ip"),
-    req.headers.get("x-forwarded-for"),
-  ]
-    .filter(Boolean)
-    .map((v) => String(v));
-
-  for (const headerValue of candidates) {
-    const first = headerValue.split(",")[0]?.trim() ?? "";
-    if (first) return first;
-  }
-
-  return "";
-};
 
 const decodeHex = (buffer: ArrayBuffer) => {
   const bytes = new Uint8Array(buffer);
@@ -300,6 +283,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const turnstileToken = asString(payload.turnstile_token);
   if (clientIp) sensitiveLogValues.push(clientIp);
+  const rawCfConnectingIp = asString(req.headers.get("cf-connecting-ip"));
+  if (rawCfConnectingIp && rawCfConnectingIp !== clientIp) sensitiveLogValues.push(rawCfConnectingIp);
   sensitiveLogValues.push(
     ...[turnstileToken, asString(payload.session_token)].filter((value) => value.length >= 8),
   );

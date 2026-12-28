@@ -16,7 +16,6 @@ test.describe("console workflow bindings", () => {
   test("bindings workspace renders resolved scope and inventory", async ({
     page,
   }, testInfo) => {
-    test.slow();
     if (!demoContext.available) {
       throw new Error(demoContext.reason ?? "Demo accounts missing for strict E2E.");
     }
