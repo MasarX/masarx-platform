@@ -4,7 +4,7 @@
 BEGIN;
 SET LOCAL search_path TO public, pgtap, extensions, pg_temp;
 CREATE EXTENSION IF NOT EXISTS pgtap;
-SELECT plan(23);
+SELECT plan(29);
 
 CREATE TEMP TABLE wrs(key text PRIMARY KEY, id uuid DEFAULT gen_random_uuid());
 INSERT INTO wrs(key) SELECT unnest(ARRAY['org_a', 'org_b', 'ops_a', 'ops_b', 'tpl_a', 'set', 'use', 'client_a', 'client_b', 'sender_a', 'sender_b', 'recipient_a', 'recipient_b', 'address_a', 'address_b', 'shipment_a', 'shipment_b', 'stop_a', 'stop_b', 'plan_a', 'plan_b', 'review_a', 'review_b', 'review_mixed', 'file_b', 'box_b', 'staff', 'event_b', 'missing']);
@@ -91,6 +91,15 @@ CREATE FUNCTION pg_temp.settle_review(p_task text, p_action text) RETURNS jsonb 
   SELECT pg_temp.use('dispatch_exception_resolution_apply', '{}', jsonb_build_object('dispatch_exception_review_task_id', pg_temp.i(p_task), 'resolution_action', p_action));
 $$;
 CREATE FUNCTION pg_temp.apply_plan(p_plan text) RETURNS jsonb LANGUAGE sql AS $$ SELECT pg_temp.use('route_plan_apply', '{}', jsonb_build_object('route_plan_id', pg_temp.i(p_plan))); $$;
+-- What the task for a stop says, apart from the ids of the run and the task.
+CREATE FUNCTION pg_temp.stop_task(p_handler text, p_stop text) RETURNS jsonb LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.use(p_handler, jsonb_build_object('items_jsonpath', '$.items', 'task_type_key', 'route_stop_execute', 'resource_type', 'route_stop', 'resource_id_path', '$.context.resource_id'),
+    jsonb_build_object('items', jsonb_build_array(pg_temp.i(p_stop)), 'resource_type', 'route_stop', 'resource_id', pg_temp.i(p_stop)));
+  RETURN (SELECT t.metadata - ARRAY['parent_workflow_run_id', 'parent_workflow_step_id'] FROM workflow_run_steps s JOIN tasks t ON t.id::text = COALESCE(s.operation_result->>'task_id', s.operation_result #>> '{task_ids,0}')
+    WHERE s.handler_key = p_handler AND t.organization_id = pg_temp.i('org_a') AND t.resource_id = pg_temp.i(p_stop));
+END;
+$$;
 CREATE FUNCTION pg_temp.state_of(p_org uuid) RETURNS text LANGUAGE sql AS $$
   SELECT concat_ws(' ', (SELECT string_agg(md5(s::text), ',' ORDER BY s.id) FROM shipments s WHERE s.organization_id = p_org), (SELECT string_agg(md5(a::text), ',' ORDER BY a.id) FROM shipment_actions a WHERE a.organization_id = p_org),
     (SELECT string_agg(md5(r::text), ',' ORDER BY r.id) FROM route_runs r WHERE r.organization_id = p_org), (SELECT string_agg(md5(r::text), ',' ORDER BY r.id) FROM route_stops r WHERE r.organization_id = p_org),
@@ -116,9 +125,15 @@ SELECT pg_temp.b_unchanged('and no task is created');
 SELECT is(pg_temp.settle_review('review_mixed', 'return_to_sender'), pg_temp.settle_review('missing', 'return_to_sender'), 'an own review task for a shipment of another organization too');
 SELECT is(pg_temp.apply_plan('plan_b'), pg_temp.apply_plan('missing'), 'a route plan of another organization gets the answer of a missing one');
 SELECT pg_temp.b_unchanged('its plan stays frozen and no route is created');
+SELECT is(pg_temp.stop_task(handler, 'stop_b'), pg_temp.stop_task(handler, 'missing'), handler || ' gives a task for a stop of another organization no more than one for a missing stop')
+  FROM unnest(ARRAY['task_enqueue_many', 'task_enqueue']) handler;
+INSERT INTO wrs_review SELECT 'direct', t.task_id FROM create_task_system_v1(jsonb_build_object('task_type_key', 'route_stop_execute', 'idempotency_key', 'wrs-direct', 'actor_system', 'test', 'resource_type', 'route_stop', 'resource_id', pg_temp.i('stop_b'),
+  'context', jsonb_build_object('organization_id', pg_temp.i('org_a')))) t;
+SELECT is((SELECT metadata - 'actor_system' FROM tasks WHERE id = (SELECT task_id FROM wrs_review WHERE o = 'direct')), '{}'::jsonb, 'and so does a task that no workflow creates');
 
 -- Own records. The route goes to a partner fleet: the route, the stop and the shipment stay with the operator.
 SELECT is(a.assignment_mode, 'partner_fleet', 'the own route is handed to a partner fleet') FROM assign_route_run_v1(jsonb_build_object('route_run_id', (SELECT route_run_id FROM wrs_route WHERE o = 'a'), 'partner_id', 'partner-1', 'partner_name', 'Partner', 'actor_user_id', pg_temp.i('ops_a'))) a;
+SELECT throws_like(format('SELECT assign_route_run_v1(%L)', jsonb_build_object('route_run_id', (SELECT route_run_id FROM wrs_route WHERE o = 'a'), 'driver_user_id', pg_temp.i('ops_b'))), '%is not active inside organization%', 'a driver of another organization cannot get the route');
 SELECT is(pg_temp.apply_plan('plan_a')->>'step', 'completed', 'an own route plan is applied');
 SELECT is(pg_temp.settle_review('review_a', 'cancel')->>'step', 'completed', 'an own review task is resolved');
 SELECT is((SELECT count(*)::int FROM shipment_actions WHERE shipment_id = pg_temp.i('shipment_a') AND action_type = 'cancel_requested'), 1, 'and the history of its shipment says so');
@@ -126,6 +141,7 @@ SELECT is(pg_temp.finish_with(jsonb_build_object('status_reason', 'partial_deliv
 SELECT is(pg_temp.finish_with(jsonb_build_object('status_reason', 'customer_refused', 'artifact_ids', jsonb_build_array(pg_temp.i('file_b')))), pg_temp.finish_with(jsonb_build_object('status_reason', 'customer_refused', 'artifact_ids', jsonb_build_array(pg_temp.i('missing')))), 'and so does a proof file');
 SELECT is(pg_temp.finish_stop('stop_a', '{}')->>'step', 'completed', 'an own stop on the route of the partner fleet is finished');
 SELECT is((SELECT status FROM shipments WHERE id = pg_temp.i('shipment_a')), 'return_to_origin', 'and its shipment has the new status');
+SELECT is(pg_temp.stop_task(handler, 'stop_a') #>> '{customer,name}', 'Recipient a', handler || ' gives the task for a stop on the route of the partner fleet its contact details') FROM unnest(ARRAY['task_enqueue_many', 'task_enqueue']) handler;
 
 -- What a run says about its own stop.
 SELECT is(pg_temp.finish_with(jsonb_build_object('status_reason', 'customer_refused', 'otp_confirmed', true, 'otp_last4', '1234', 'task_event_id', pg_temp.i('event_b')))->>'step', 'completed', 'an own stop with the task event of another organization is finished');
