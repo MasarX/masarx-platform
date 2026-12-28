@@ -58,6 +58,7 @@ DECLARE
   v_cursor JSONB := NULL;
   v_cursor_id TEXT;
   v_cursor_sort_val TEXT;
+  v_cursor_sort_val_type TEXT;
   v_cursor_sort_is_null BOOLEAN := FALSE;
   v_id_type TEXT;
   v_sort_type TEXT;
@@ -79,6 +80,8 @@ DECLARE
   v_fetch_limit INT;
   v_page_offset INT;
   v_page_rows BIGINT;
+  v_page_distinct_ids BIGINT;
+  v_has_repeated_ids BOOLEAN := FALSE;
   v_has_more BOOLEAN := FALSE;
   v_last_item JSONB;
   v_next_cursor JSONB := NULL;
@@ -185,16 +188,31 @@ BEGIN
   END IF;
 
   IF jsonb_typeof(p_sort) = 'object' THEN
-    v_sort_key := NULLIF(p_sort->>'key', '');
-    v_sort_dir_input := lower(NULLIF(p_sort->>'direction', ''));
+    v_sort_key := NULLIF(btrim(p_sort->>'key'), '');
+    v_sort_dir_input := lower(NULLIF(btrim(p_sort->>'direction'), ''));
+    IF (p_sort ? 'cursor') AND jsonb_typeof(p_sort->'cursor') <> 'null' THEN
+      IF jsonb_typeof(p_sort->'cursor') <> 'object' THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 cursor must be a json object';
+      END IF;
+      v_cursor := p_sort->'cursor';
+    END IF;
     IF v_sort_key IS NOT NULL AND v_sort_key = ANY(v_projection_keys) THEN
       v_sort_col := v_sort_key;
       IF v_sort_dir_input IN ('asc', 'desc') THEN
         v_sort_dir := v_sort_dir_input;
+      ELSIF v_cursor IS NOT NULL AND v_sort_dir_input IS NOT NULL THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 invalid sort direction %', v_sort_dir_input;
       END IF;
-    END IF;
-    IF jsonb_typeof(p_sort->'cursor') = 'object' THEN
-      v_cursor := p_sort->'cursor';
+    ELSIF v_cursor IS NOT NULL THEN
+      IF v_sort_key IS NOT NULL THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 cursor pagination requires projected sort column %', v_sort_key;
+      END IF;
+      IF v_sort_dir_input IS NOT NULL AND v_sort_dir_input NOT IN ('asc', 'desc') THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 invalid sort direction %', v_sort_dir_input;
+      END IF;
+      IF v_sort_dir_input IN ('asc', 'desc') AND v_sort_dir_input IS DISTINCT FROM v_sort_dir THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_direction mismatch';
+      END IF;
     END IF;
   END IF;
 
@@ -230,15 +248,41 @@ BEGIN
     IF NOT COALESCE(v_id_column = ANY(v_projection_keys), FALSE) THEN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor pagination requires projected id column %', v_id_column;
     END IF;
+    IF NOT COALESCE(v_sort_col = ANY(v_projection_keys), FALSE) THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor pagination requires projected sort column %', v_sort_col;
+    END IF;
+    IF EXISTS (
+      SELECT 1
+        FROM jsonb_object_keys(v_cursor) AS cursor_key
+       WHERE cursor_key NOT IN ('sort_key', 'sort_direction', 'sort_value', 'id')
+    ) THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor contains unsupported keys';
+    END IF;
+    IF NOT (v_cursor ? 'id') OR jsonb_typeof(v_cursor->'id') <> 'string' THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor requires string id';
+    END IF;
     v_cursor_id := NULLIF(btrim(v_cursor->>'id'), '');
     IF v_cursor_id IS NULL THEN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor requires id';
     END IF;
-    IF (v_cursor ? 'sort_key') AND NULLIF(btrim(v_cursor->>'sort_key'), '') IS DISTINCT FROM v_sort_col THEN
+    IF NOT (v_cursor ? 'sort_key') OR jsonb_typeof(v_cursor->'sort_key') <> 'string' THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor requires sort_key';
+    END IF;
+    IF NULLIF(btrim(v_cursor->>'sort_key'), '') IS DISTINCT FROM v_sort_col THEN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_key mismatch';
     END IF;
-    IF (v_cursor ? 'sort_direction') AND lower(NULLIF(btrim(v_cursor->>'sort_direction'), '')) IS DISTINCT FROM v_sort_dir THEN
+    IF NOT (v_cursor ? 'sort_direction') OR jsonb_typeof(v_cursor->'sort_direction') <> 'string' THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor requires sort_direction';
+    END IF;
+    IF lower(NULLIF(btrim(v_cursor->>'sort_direction'), '')) IS DISTINCT FROM v_sort_dir THEN
       RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_direction mismatch';
+    END IF;
+    IF NOT (v_cursor ? 'sort_value') THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor requires sort_value';
+    END IF;
+    v_cursor_sort_val_type := jsonb_typeof(v_cursor->'sort_value');
+    IF v_cursor_sort_val_type NOT IN ('null', 'string', 'number', 'boolean') THEN
+      RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_value must be scalar or null';
     END IF;
 
     SELECT format_type(a.atttypid, a.atttypmod)
@@ -262,6 +306,10 @@ BEGIN
     END IF;
 
     IF v_sort_col = v_id_column THEN
+      IF v_cursor_sort_val_type = 'null'
+         OR NULLIF(btrim(v_cursor->>'sort_value'), '') IS DISTINCT FROM v_cursor_id THEN
+        RAISE EXCEPTION 'ui_list_resource_v1 cursor sort_value must match id when sorting by id';
+      END IF;
       v_keyset_where := format(
         '%I %s (%L)::%s',
         v_id_column,
@@ -270,7 +318,7 @@ BEGIN
         v_id_type
       );
     ELSE
-      v_cursor_sort_is_null := (v_cursor->'sort_value' IS NULL OR jsonb_typeof(v_cursor->'sort_value') = 'null');
+      v_cursor_sort_is_null := (v_cursor_sort_val_type = 'null');
       IF v_cursor_sort_is_null THEN
         IF v_sort_dir = 'asc' THEN
           v_keyset_where := format(
@@ -328,14 +376,18 @@ BEGIN
     -- its rows are computed. Both steps apply the view, its row policies and the same conditions.
     EXECUTE format(
       'WITH page AS MATERIALIZED (SELECT %1$I AS page_id FROM %2$I.%3$I WHERE %4$s ORDER BY %5$s LIMIT %6$s OFFSET %7$s)
-       SELECT (SELECT count(*) FROM page), (SELECT COALESCE(jsonb_agg(row_to_json(t)), ''[]''::jsonb) FROM (
+       SELECT (SELECT count(*) FROM page), (SELECT count(DISTINCT page_id) FROM page), (SELECT COALESCE(jsonb_agg(row_to_json(t)), ''[]''::jsonb) FROM (
          SELECT %8$s FROM %2$I.%3$I WHERE %4$s AND %1$I = ANY (ARRAY(SELECT page_id FROM page)) ORDER BY %5$s
        ) t)',
       v_id_column, v_schema, v_table, v_page_where, v_order_sql, v_fetch_limit, v_page_offset, v_select_cols
-    ) INTO v_page_rows, v_items;
+    ) INTO v_page_rows, v_page_distinct_ids, v_items;
   END IF;
   -- Tables take this path, and so does a view that repeats or omits an id.
-  IF v_page_rows IS DISTINCT FROM jsonb_array_length(COALESCE(v_items, '[]'::jsonb)) THEN
+  IF v_page_rows IS DISTINCT FROM jsonb_array_length(COALESCE(v_items, '[]'::jsonb))
+     OR v_page_distinct_ids IS DISTINCT FROM v_page_rows THEN
+    IF v_relkind = 'v' THEN
+      v_has_repeated_ids := TRUE;
+    END IF;
     v_sql := format(
       'SELECT COALESCE(jsonb_agg(row_to_json(t)), ''[]''::jsonb) FROM (SELECT %s FROM %I.%I WHERE %s ORDER BY %s LIMIT %s OFFSET %s) t',
       v_select_cols,
@@ -351,6 +403,11 @@ BEGIN
 
   v_items := COALESCE(v_items, '[]'::jsonb);
   v_has_more := jsonb_array_length(v_items) > v_limit;
+  IF v_has_more AND NOT v_has_repeated_ids AND v_id_column = ANY(v_projection_keys) THEN
+    SELECT count(*) <> count(DISTINCT NULLIF(btrim(elem ->> v_id_column), ''))
+      INTO v_has_repeated_ids
+      FROM jsonb_array_elements(v_items) AS elem;
+  END IF;
   IF v_has_more THEN
     SELECT COALESCE(jsonb_agg(elem ORDER BY ord), '[]'::jsonb)
       INTO v_items
@@ -362,15 +419,19 @@ BEGIN
   END IF;
 
   IF v_has_more
+     AND NOT v_has_repeated_ids
      AND v_group_key IS NULL
      AND v_id_column = ANY(v_projection_keys)
+     AND v_sort_col = ANY(v_projection_keys)
      AND jsonb_array_length(v_items) > 0 THEN
     v_last_item := v_items -> (jsonb_array_length(v_items) - 1);
-    IF NULLIF(btrim(v_last_item ->> v_id_column), '') IS NOT NULL THEN
+    IF NULLIF(btrim(v_last_item ->> v_id_column), '') IS NOT NULL
+       AND (v_last_item ? v_sort_col)
+       AND jsonb_typeof(v_last_item -> v_sort_col) IN ('null', 'string', 'number', 'boolean') THEN
       v_next_cursor := jsonb_build_object(
         'sort_key', v_sort_col,
         'sort_direction', v_sort_dir,
-        'sort_value', COALESCE(v_last_item -> v_sort_col, 'null'::jsonb),
+        'sort_value', v_last_item -> v_sort_col,
         'id', v_last_item ->> v_id_column
       );
     END IF;
